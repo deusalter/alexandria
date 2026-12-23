@@ -46,7 +46,9 @@
 <link rel="stylesheet" href="css/bringin.css">
 <link rel="stylesheet" href="css/sources.css">
 <link rel="stylesheet" href="css/questions.css">
+<link rel="stylesheet" href="css/table.css">
 <link rel="stylesheet" href="css/versions.css">
+<link rel="stylesheet" href="css/edge.css">
 <script src="/api/corpus.js?mode=lean"></script>
 <script type="module" src="js/main.js"></script>
 </head>
@@ -70,7 +72,7 @@
   <button id="back" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3 4.5 8l5 5"/></svg></button>
   <a class="wordmark" href="#morning">Alexandria</a>
   <nav id="places" aria-label="Places"></nav>
-  <div id="stamp" role="status" hidden></div>
+  <div id="stamp" hidden></div>
   <div id="tools">
     <a id="unsent" class="tool" hidden></a>
     <button id="to-search" class="tool" type="button">Search</button>
@@ -81,8 +83,9 @@
 
 <main id="main" tabindex="-1"></main>
 
-<aside id="hand" hidden aria-label="The agents' hand"></aside>
+<aside id="hand" hidden tabindex="-1" aria-label="The agents' hand"></aside>
 <div id="finder" role="dialog" aria-modal="true" aria-label="Search" hidden></div>
-<div id="toast" role="status" hidden></div>
+<div id="toast" hidden></div>
+<div id="say" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 </body>
 </html>

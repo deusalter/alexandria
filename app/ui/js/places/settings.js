@@ -7,6 +7,7 @@ import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
+import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
@@ -203,6 +204,25 @@ function keys(host) {
 }
 
 // ---------- about ----------
+/** Every part the app ships that somebody else made, a line each, opening to its notice. */
+function builtWith() {
+  const list = h('section', { class: 'set-built', 'aria-labelledby': 'built-with' }, h('h2', { id: 'built-with' }, 'Built with'));
+  fetch('/ui/THIRD-PARTY-LICENSES.json').then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then(({ parts, terms }) => {
+    for (const part of parts) {
+      const row = h('details', null, h('summary', null, `${[part.name, part.version].filter(Boolean).join(' ')}, ${part.licence}`));
+      row.addEventListener('toggle', () => {
+        if (!row.open || row.childElementCount > 1) return;
+        // A list the app wrote itself (`asIs`) keeps its lines; licence texts are set as prose.
+        const own = part.asIs ? part.notice.split('\n\n') : paragraphs(part.notice);
+        const shared = part.terms ? paragraphs(terms[part.terms]) : [];
+        row.append(h('div', { class: 'set-notice' }, [...own, ...shared].map(p => h('p', null, p))));
+      });
+      list.append(row);
+    }
+  }).catch(() => list.append(h('p', { class: 'set-soft' }, 'Written when the app is built: npm run licences')));
+  return list;
+}
+
 function about(host) {
   const desktop = window.alexandriaDesktop;
   const rows = A.meta && A.meta.version ? [line('Version', A.meta.version)] : [];
@@ -293,7 +313,7 @@ function about(host) {
     rows.push(line('Updates', btn, status));
   }
 
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(...rows));
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(...rows), builtWith());
   return stopProgress;
 }
 

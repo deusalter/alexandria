@@ -16,24 +16,20 @@
 //   unless it changed in substance. What can't be asked now is left: nothing waits in a queue.
 
 import path from 'node:path';
-import fsp from 'node:fs/promises';
 import crypto from 'node:crypto';
 import { withArchiveIndex } from '../archive.mjs';
-import { safeResolve, todayIso } from '../fs-atomic.mjs';
+import { todayIso } from '../fs-atomic.mjs';
 import { AGENT_DISPLAY_NAME, classifyCliError, getConversationRunner, probeSingleAgent } from '../agents/cli.mjs';
 import { recordOutbound } from '../memory/privacy.mjs';
 import { normalizeNotePath } from '../notes/privacy.mjs';
 import {
   assertIsolatedJudgeAgent,
   checkRefsPrivacy,
-  extractJsonObjectWithPredicate,
   runIsolatedAgentPrompt,
 } from './judge.mjs';
-import {
-  getLinkedNoteBodyOffset,
-  isLinkedNoteRef,
-  parseLinkedNoteContent,
-} from './linked-notes.mjs';
+import { isLinkedNoteRef } from './linked-notes.mjs';
+import { findShortlist, readChoice, readSearchAnswer, safeTag, sentText } from './bearing.mjs';
+import { firstOf, ftsAnyOf, getIndexCache, isBookDoc, isOwnDoc, loadPassages, lruGet, lruSet, privacyEntryFor, searchDocs, toItem } from './passages.mjs';
 import { getDiscoverySettings, releaseUsageSlot, reserveUsageSlot, WHILE_WRITING } from './store.mjs';
 import { forgetAsked, printOf, recallAsked, rememberAsked, sameSentence } from './while-writing-asked.mjs';
 import {
@@ -42,35 +38,16 @@ import {
   extractContentTokens,
   extractRawWords,
   isBoilerplateBlock,
-  isBoilerplateChapter,
   locateVerbatimQuote,
   normalizeText,
   splitSentencesWithOffsets,
   STOP_WORDS,
 } from './text-utils.mjs';
-import { isEditorialFootnote } from './units.mjs';
-import { loadStaticVectorModel } from '../vectors.mjs';
-
-// Frozen before the unseen evaluation set was opened (docs/quality-eval/README.md).
-export const MIN_FIT = 85; // how sure the agent must be that it is the very same idea, 0 to 100
-export const SHORTLIST_BOOKS = 20; // passages the agent reads, from books
-export const SHORTLIST_OWN = 20; // and from the person's own notes, letters and memories
-const CHAPTERS_PER_QUERY = 40;
-const NOTES_PER_QUERY = 60;
-const RECALLED_WEIGHT = 1.3;
-const RANK_OFFSET = 8;
-const PER_QUERY_RANKS = 80;
-const WINDOW_WORDS = 70;
-const MAX_WINDOWS = 20_000;
-const MAX_MATCHES = 4_000;
-const MAX_SENT_CHARS = 1_000;
 
 const MAX_PARAGRAPH_CHARS = 20_000;
 const MIN_PARAGRAPH_WORDS = 10;
 const AGENT_TIMEOUT_MS = 60_000;
 const CALLS_PER_PARAGRAPH = 2;
-const CHAPTER_LRU_LIMIT = 256;
-const NOTE_LRU_LIMIT = 512;
 const ANSWER_LIMIT = 100;
 const ANSWER_MS = 60 * 60 * 1000;
 
@@ -98,32 +75,12 @@ export function forgetWhileWritingTrouble(archiveDir) {
   troubles.delete(path.resolve(archiveDir));
 }
 
-const AGENT_TURN_IDS = new Set(['claude', 'codex', 'antigravity', 'claude-code']);
-const HUMAN_TURN_OWNERS = new Set(['owner', 'you', 'human', 'me', 'self', 'user']);
-
 const AX_QUOTE_RE = /<!--\s*ax-quote\s+([^\r\n]*?)-->/g;
 const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 const OBS_COMMENT_RE = /%%[\s\S]*?%%/g;
 const CITE_BRACKET_RE = /\[[^\[\]\r\n]*@[A-Za-z0-9_.:-]+[^\[\]\r\n]*\]/g;
 const CITE_KEY_RE = /@([A-Za-z0-9_.:-]+)/g;
 const QUOTED_SPAN_RE = /["“]([^"”\r\n]{16,320})["”]/g;
-
-function lruGet(map, key) {
-  if (!map.has(key)) return undefined;
-  const val = map.get(key);
-  map.delete(key);
-  map.set(key, val);
-  return val;
-}
-
-function lruSet(map, key, val, limit) {
-  if (map.has(key)) map.delete(key);
-  map.set(key, val);
-  if (map.size > limit) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
-}
 
 function extractAttr(attrs, name) {
   const m = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attrs);
@@ -192,195 +149,6 @@ export function parseDraftParagraph(rawParagraph) {
   };
 }
 
-// ---------- The archive's index, and the passages behind it ----------
-
-function getIndexCache(idx) {
-  const rev = idx.getRevision();
-  const prev = idx._whileWritingCache;
-  if (prev && prev.db === idx.db && prev.revision === rev) return prev;
-
-  const worksById = new Map();
-  for (const w of idx.db.prepare('SELECT id, title, short, author, year FROM works').all()) {
-    if (worksById.has(w.id)) continue;
-    worksById.set(w.id, {
-      id: w.id,
-      title: w.title,
-      short: w.short || w.title,
-      author: w.author || 'Unknown',
-      year: typeof w.year === 'number' && Number.isFinite(w.year) ? w.year : null,
-    });
-  }
-  const textsById = new Map();
-  for (const t of idx.db.prepare('SELECT id, work_id, dir_name, file_name, title, short, form, author FROM texts ORDER BY dir_name ASC, seq ASC').all()) {
-    if (textsById.has(t.id)) continue;
-    textsById.set(t.id, {
-      id: t.id,
-      workId: t.work_id,
-      dirName: t.dir_name,
-      fileName: t.file_name,
-      title: t.title,
-      short: t.short || t.title,
-      form: t.form || 'prose',
-      author: t.author || '',
-    });
-  }
-  const docs = new Map();
-  for (const d of idx.db.prepare("SELECT doc_id, ref_key, kind, entity_id, work_id, text_id FROM search_docs WHERE kind IN ('book', 'note', 'memory', 'note-doc')").all()) {
-    if (d.kind !== 'book' || d.text_id) docs.set(d.doc_id, d);
-  }
-  const cache = {
-    db: idx.db,
-    revision: rev,
-    worksById,
-    textsById,
-    docs,
-    chapterLru: new Map(),
-    noteLru: new Map(),
-  };
-  idx._whileWritingCache = cache;
-  return cache;
-}
-
-function ftsTermFor(word, stem) {
-  const cleanWord = normalizeText(word).replace(/[^a-z0-9]/g, '');
-  if (cleanWord.length < 3) return null;
-  const cleanStem = normalizeText(stem).replace(/[^a-z0-9]/g, '');
-  if (cleanStem.length >= 5 && cleanWord.startsWith(cleanStem)) return `"${cleanStem}"*`;
-  return `"${cleanWord}"`;
-}
-
-function ftsAnyOf(tok, max = 28) {
-  const terms = new Set();
-  for (let i = 0; i < tok.tokens.length && terms.size < max; i++) {
-    const t = ftsTermFor(tok.tokens[i], tok.stems[i]);
-    if (t) terms.add(t);
-  }
-  return [...terms].join(' OR ');
-}
-
-const isBookDoc = (d) => d.kind === 'book';
-const isOwnDoc = (d) => d.kind !== 'book';
-
-/** Every readable document that matches, best first. The join is done here: the table's rows hold whole chapters. */
-function searchDocs(idx, cache, matchExpr) {
-  if (!matchExpr) return [];
-  try {
-    return idx.db
-      .prepare(
-        `SELECT rowid AS id FROM search_fts WHERE search_fts MATCH ?
-         ORDER BY bm25(search_fts, 1.0, 0.5, 1.0) ASC, rowid ASC LIMIT ?`
-      )
-      .all(matchExpr, MAX_MATCHES)
-      .map((r) => cache.docs.get(r.id))
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
-const firstOf = (rows, test, max) => {
-  const out = [];
-  for (const r of rows) {
-    if (test(r) && out.push(r) >= max) break;
-  }
-  return out;
-};
-
-function blockPlainText(b) {
-  if (!b || typeof b !== 'object') return '';
-  if (Array.isArray(b.lines) && b.lines.length > 0) {
-    return b.lines.map((l) => (typeof l === 'string' ? l : String(l?.text || ''))).join('\n');
-  }
-  return typeof b.text === 'string' ? b.text : '';
-}
-
-async function readChapterCached(archiveDir, cache, textMeta) {
-  const cached = lruGet(cache.chapterLru, textMeta.id);
-  if (cached !== undefined) return cached;
-  const filePath = path.join(archiveDir, 'books', textMeta.dirName, 'text', textMeta.fileName);
-  try {
-    const ch = JSON.parse(await fsp.readFile(filePath, 'utf8'));
-    const rawBlocks = Array.isArray(ch?.blocks) ? ch.blocks : [];
-    const blocks = rawBlocks.map((b, bi) => {
-      const n = typeof b?.n === 'number' && Number.isFinite(b.n) ? b.n : bi + 1;
-      const id = typeof b?.id === 'string' && b.id ? b.id : `${textMeta.id}:${n}`;
-      return {
-        id,
-        kind: b?.kind || 'p',
-        type: b?.type || 'para',
-        text: blockPlainText(b),
-      };
-    });
-    const rawFns = Array.isArray(ch?.footnotes) ? ch.footnotes : [];
-    const footnotes = rawFns.map((fn, fi) => {
-      const id = typeof fn?.id === 'string' && fn.id ? fn.id : `${textMeta.id}:fn${fi + 1}`;
-      const text = Array.isArray(fn?.paragraphs)
-        ? fn.paragraphs.join('\n\n')
-        : (typeof fn?.text === 'string' ? fn.text : '');
-      return { id, mark: fn?.mark || String(fi + 1), text };
-    });
-    const parsed = {
-      id: textMeta.id,
-      title: textMeta.title,
-      short: textMeta.short,
-      form: textMeta.form,
-      words: typeof ch?.words === 'number' ? ch.words : undefined,
-      blocks,
-      footnotes,
-    };
-    lruSet(cache.chapterLru, textMeta.id, parsed, CHAPTER_LRU_LIMIT);
-    return parsed;
-  } catch {
-    lruSet(cache.chapterLru, textMeta.id, null, CHAPTER_LRU_LIMIT);
-    return null;
-  }
-}
-
-async function readLinkedNoteCached(archiveDir, cache, relPath) {
-  const key = relPath.toLowerCase();
-  const cached = lruGet(cache.noteLru, key);
-  if (cached !== undefined) return cached;
-  try {
-    const normRel = normalizeNotePath(relPath);
-    const abs = safeResolve(archiveDir, 'memory', 'notes', normRel);
-    const st = await fsp.stat(abs);
-    if (!st.isFile() || st.size > 4 * 1024 * 1024) {
-      lruSet(cache.noteLru, key, null, NOTE_LRU_LIMIT);
-      return null;
-    }
-    const raw = await fsp.readFile(abs, 'utf8');
-    const parsed = parseLinkedNoteContent(raw, normRel, {
-      mtimeMs: st.mtimeMs,
-      maxParas: 48,
-      minWords: 6,
-    });
-    const result = { ...parsed, raw, relPath: normRel };
-    lruSet(cache.noteLru, key, result, NOTE_LRU_LIMIT);
-    return result;
-  } catch {
-    lruSet(cache.noteLru, key, null, NOTE_LRU_LIMIT);
-    return null;
-  }
-}
-
-function buildOpenRouteForCandidate(item) {
-  if (item.kind === 'book') {
-    return item.textId ? `#reader/${item.textId}${item.blockId ? `?at=${item.blockId}` : ''}` : '#library';
-  }
-  if (item.kind === 'note') {
-    if (item.textId) return `#reader/${item.textId}?at=${item.ref}`;
-    return item.workId ? `#human-memory/notes/${item.workId}` : '#human-memory/notes';
-  }
-  if (item.kind === 'linked-note') {
-    const encoded = String(item.relPath || '').split('/').map(encodeURIComponent).join('/');
-    return `#human-memory/n/${encoded}`;
-  }
-  if (item.kind === 'memory') {
-    return `#human-memory/${item.ref}`;
-  }
-  return '#library';
-}
-
 function isDismissed(dismissedSet, ref) {
   if (!dismissedSet || dismissedSet.size === 0 || !ref) return false;
   if (dismissedSet.has(ref)) return true;
@@ -410,205 +178,6 @@ function isAlreadyCitedInParagraph(parsedPara, candidate) {
     }
   }
   return false;
-}
-
-/** Every readable passage in the given index rows: book paragraphs, Reader notes, memories, linked notes. */
-async function loadPassages(archiveDir, idx, cache, docRows, maybeYield) {
-  const chapters = await Promise.all(docRows.filter((r) => r.kind === 'book').map(async (r) => {
-    const tMeta = cache.textsById.get(r.text_id);
-    const ch = tMeta ? await readChapterCached(archiveDir, cache, tMeta) : null;
-    return ch ? { tMeta, ch } : null;
-  }));
-  const linked = await Promise.all(docRows
-    .filter((r) => r.kind === 'note-doc' && String(r.entity_id).startsWith('note:'))
-    .map((r) => readLinkedNoteCached(archiveDir, cache, r.entity_id.slice('note:'.length))));
-
-  const out = [];
-  for (const entry of chapters) {
-    if (!entry) continue;
-    await maybeYield();
-    const { tMeta, ch } = entry;
-    if (!ch.passages) {
-      const work = cache.worksById.get(tMeta.workId);
-      const author = work?.author || tMeta.author || 'Unknown';
-      const place = tMeta.short || tMeta.title || '';
-      const base = {
-        kind: 'book',
-        provenance: 'book',
-        workId: tMeta.workId,
-        textId: tMeta.id,
-        title: work?.short || work?.title || tMeta.workId,
-        author,
-        year: work?.year ?? null,
-        charOffset: 0,
-      };
-      ch.passages = [];
-      if (!isBoilerplateChapter(ch, author)) {
-        for (const b of ch.blocks) {
-          if (!b.text || isBoilerplateBlock(b.text, { kind: b.kind || 'p', isHuman: false })) continue;
-          ch.passages.push({ ...base, ref: b.id, blockId: b.id, blockType: 'block', place, text: b.text, rawText: b.text });
-        }
-        for (const fn of ch.footnotes) {
-          if (!fn.text || isBoilerplateBlock(fn.text, { kind: 'p', isHuman: false }) || isEditorialFootnote(fn.text, author)) continue;
-          ch.passages.push({ ...base, ref: fn.id, blockId: fn.id, blockType: 'footnote', place: `${place} (note ${fn.mark})`.trim(), text: fn.text, rawText: fn.text });
-        }
-      }
-    }
-    for (const p of ch.passages) out.push(p);
-  }
-
-  for (const parsed of linked) {
-    if (!parsed) continue;
-    parsed.passages ??= (Array.isArray(parsed.paras) ? parsed.paras : []).filter((p) => p.text).map((p) => ({
-      ref: `note:${parsed.relPath}`,
-      kind: 'linked-note',
-      blockType: 'linked-note',
-      provenance: 'human',
-      workId: `note-doc:${parsed.relPath.toLowerCase()}`,
-      title: parsed.title || path.posix.basename(parsed.relPath),
-      author: 'You',
-      year: parsed.year ?? null,
-      date: parsed.year ? `${parsed.year}-01-01` : null,
-      place: parsed.folder || 'Notes',
-      relPath: parsed.relPath,
-      folder: parsed.folder,
-      text: p.text,
-      rawText: parsed.raw,
-      charOffset: p.start,
-    }));
-    for (const p of parsed.passages) out.push(p);
-  }
-
-  for (const r of docRows) {
-    if (r.kind === 'note') out.push(...readerNotePassages(idx, cache, r));
-    else if (r.kind === 'memory') out.push(...memoryPassages(idx, r));
-  }
-  return out;
-}
-
-const yearOf = (date) => (typeof date === 'string' ? (parseInt(date.slice(0, 4), 10) || null) : null);
-
-// Only what the person wrote themselves: a bare highlight is the book's text, not theirs.
-function readerNotePassages(idx, cache, row) {
-  let a = null;
-  const loc = /^note-row:(.*):(\d+)$/.exec(String(row.ref_key || ''));
-  const columns = 'SELECT id, work_id, text_id, target, date, note FROM annotations';
-  if (loc) a = idx.db.prepare(`${columns} WHERE file_name = ? AND seq = ? LIMIT 1`).get(loc[1], Number(loc[2]));
-  if (!a) a = idx.db.prepare(`${columns} WHERE id = ? LIMIT 1`).get(row.entity_id);
-  const rawText = typeof a?.note === 'string' ? a.note : '';
-  const text = rawText.trim();
-  if (!text || isBoilerplateBlock(text, { isHuman: true })) return [];
-  const work = cache.worksById.get(a.work_id);
-  return [{
-    ref: a.id || row.entity_id,
-    kind: 'note',
-    blockType: 'annotation',
-    provenance: 'human',
-    workId: `notes:${a.work_id || 'archive'}`,
-    sourceWorkId: a.work_id || null,
-    targetRef: a.target || null,
-    textId: a.text_id || null,
-    blockId: a.target || null,
-    title: work ? `Your note on ${work.short}` : 'Your note',
-    author: 'You',
-    year: yearOf(a.date),
-    date: a.date || null,
-    place: work ? work.short : 'Notes',
-    text,
-    rawText,
-    charOffset: rawText.length - rawText.trimStart().length,
-  }];
-}
-
-// Letters keep their writer's name, and what an agent said in a conversation is left out.
-function memoryPassages(idx, row) {
-  const columns = 'SELECT id, data_json FROM memories';
-  let rec = null;
-  if (String(row.ref_key || '').startsWith('mem-file:')) {
-    rec = idx.db.prepare(`${columns} WHERE rel_path = ? LIMIT 1`).get(row.ref_key.slice('mem-file:'.length));
-  }
-  if (!rec) rec = idx.db.prepare(`${columns} WHERE id = ? LIMIT 1`).get(row.entity_id);
-  if (!rec) return [];
-  let m;
-  try { m = JSON.parse(rec.data_json); } catch { return []; }
-
-  const fromOther = m.voice === 'correspondent';
-  const other = m.with || 'Correspondent';
-  const segments = (Array.isArray(m.text) ? m.text : []).map((p) => ({ raw: String(p || ''), by: fromOther ? other : 'You' }));
-  for (const t of Array.isArray(m.turns) ? m.turns : []) {
-    const who = String(t?.who || '').trim();
-    const low = who.toLowerCase();
-    const by = AGENT_TURN_IDS.has(low) ? null
-      : HUMAN_TURN_OWNERS.has(low) ? 'You'
-        : who || (fromOther ? other : 'You');
-    segments.push({ raw: String(t?.text || ''), by });
-  }
-
-  const rawText = segments.map((s) => s.raw).join('\n\n');
-  const out = [];
-  let cursor = 0;
-  for (const seg of segments) {
-    const offset = cursor;
-    cursor += seg.raw.length + 2;
-    const text = seg.raw.trim();
-    if (!seg.by || !text || isBoilerplateBlock(text, { isHuman: true })) continue;
-    const mine = seg.by === 'You';
-    out.push({
-      ref: rec.id,
-      kind: 'memory',
-      blockType: 'memory',
-      provenance: mine ? 'human' : 'correspondent',
-      workId: `memory:${rec.id}`,
-      textId: rec.id,
-      title: mine ? (m.title || 'Your memory') : (m.title ? `${seg.by}: ${m.title}` : `Letter from ${seg.by}`),
-      author: seg.by,
-      year: yearOf(m.date),
-      date: m.date || null,
-      place: m.date || 'Your memory',
-      text,
-      rawText,
-      charOffset: offset + seg.raw.length - seg.raw.trimStart().length,
-    });
-  }
-  return out;
-}
-
-/** The passage as the person will see it, or null if the quote isn't exactly what the source says. */
-function toItem(passage, quote, relation, extra = {}) {
-  const hit = locateVerbatimQuote(passage.text, quote, { wholeWords: true });
-  if (!hit) return null;
-  let start = passage.charOffset + hit.start;
-  let end = passage.charOffset + hit.end;
-  if (passage.rawText.slice(start, end) !== hit.quote) {
-    // A linked note's paragraph can have had a comment cut out of it: find the words in the file itself.
-    const from = passage.kind === 'linked-note' ? getLinkedNoteBodyOffset(passage.rawText, passage.relPath || '') : 0;
-    const again = locateVerbatimQuote(passage.rawText.slice(from), hit.quote, { wholeWords: true });
-    if (!again) return null;
-    start = from + again.start;
-    end = from + again.end;
-  }
-  return {
-    ref: passage.ref,
-    kind: passage.kind,
-    provenance: passage.provenance,
-    quote: passage.rawText.slice(start, end),
-    start,
-    end,
-    title: passage.title,
-    author: passage.author,
-    year: passage.year ?? null,
-    place: passage.place || '',
-    workId: passage.workId || null,
-    textId: passage.textId || null,
-    blockId: passage.blockId || null,
-    ...(passage.relPath ? { relPath: passage.relPath } : {}),
-    ...(passage.folder !== undefined ? { folder: passage.folder } : {}),
-    open: buildOpenRouteForCandidate(passage),
-    relation,
-    judged: false,
-    agent: null,
-    ...extra,
-  };
 }
 
 // The sentence of the raw paragraph that holds `words`, or null when that can't be told: a guess would
@@ -731,168 +300,7 @@ ${paragraph}
 Reply with one JSON object only: {"idea": true, "same": [], "against": [], "recalled": [{"text": "", "from": ""}]} or {"idea": false}`;
 }
 
-function readSearchAnswer(raw) {
-  const got = extractJsonObjectWithPredicate(raw, (o) => typeof o.idea === 'boolean');
-  if (!got.ok) return null;
-  const line = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 600) : '');
-  const lines = (v, max) => (Array.isArray(v) ? v : []).map(line).filter(Boolean).slice(0, max);
-  const recalled = (Array.isArray(got.value.recalled) ? got.value.recalled : [])
-    .map((r) => ({ text: line(r?.text), from: line(r?.from) }))
-    .filter((r) => r.text)
-    .slice(0, 5);
-  const plain = [...lines(got.value.same, 4), ...lines(got.value.against, 3)];
-  if (got.value.idea !== true || plain.length + recalled.length === 0) return { idea: false };
-  return { idea: true, plain, recalled };
-}
-
-// ---------- 3. The search itself, on this computer ----------
-
-// Long passages are weighed in pieces of about 70 words, half overlapping, cut between sentences.
-function windowsOf(passage, model) {
-  if (passage.windows && (!model || passage.windows[0]?.vec)) return passage.windows;
-  const { text } = passage;
-  const spans = [];
-  if (countWords(text) <= WINDOW_WORDS * 1.4) {
-    spans.push([0, text.length]);
-  } else {
-    const s = splitSentencesWithOffsets(text);
-    const n = s.map((x) => countWords(text.slice(x.start, x.end)));
-    for (let i = 0; i < s.length;) {
-      let j = i;
-      let words = 0;
-      while (j < s.length && words < WINDOW_WORDS * 0.8) words += n[j++];
-      spans.push([s[i].start, s[j - 1].end]);
-      if (j >= s.length) break;
-      let next = i + 1;
-      let skipped = n[i];
-      while (next < j && skipped < words / 2) skipped += n[next++];
-      i = next;
-    }
-  }
-  passage.windows = spans.map(([start, end]) => {
-    const slice = text.slice(start, end);
-    const counts = new Map();
-    const { stems } = extractContentTokens(slice);
-    for (const st of stems) counts.set(st, (counts.get(st) || 0) + 1);
-    return { start, end, counts, length: stems.length, vec: model ? model.encode(slice) : null };
-  });
-  return passage.windows;
-}
-
-async function rankPassages(queries, passages, model, maybeYield) {
-  const windows = [];
-  const seen = new Set();
-  for (const p of passages) {
-    const key = `${p.ref} ${p.charOffset}`;
-    if (seen.has(key) || countWords(p.text) < 6) continue;
-    seen.add(key);
-    await maybeYield();
-    for (const w of windowsOf(p, model)) windows.push({ p, w });
-    if (windows.length >= MAX_WINDOWS) break;
-  }
-  if (windows.length === 0) return [];
-  const df = new Map();
-  let total = 0;
-  for (const { w } of windows) {
-    total += w.length;
-    for (const st of w.counts.keys()) df.set(st, (df.get(st) || 0) + 1);
-  }
-  const mean = total / windows.length || 1;
-
-  const ranked = new Map();
-  const addRanks = (scoreOf, weight) => {
-    const best = new Map();
-    for (const { p, w } of windows) {
-      const s = scoreOf(w);
-      if (s > 0 && !(best.get(p)?.s >= s)) best.set(p, { s, w });
-    }
-    [...best].sort((a, b) => b[1].s - a[1].s).slice(0, PER_QUERY_RANKS).forEach(([p, { w }], rank) => {
-      const e = ranked.get(p) || { p, w, rank: Infinity, score: 0 };
-      e.score += weight / (RANK_OFFSET + rank);
-      if (rank < e.rank) { e.rank = rank; e.w = w; }
-      ranked.set(p, e);
-    });
-  };
-  for (const { text, weight } of queries) {
-    const terms = [...new Set(extractContentTokens(text).stems)]
-      .filter((st) => df.has(st))
-      .map((st) => [st, Math.log(1 + (windows.length - df.get(st) + 0.5) / (df.get(st) + 0.5))]);
-    addRanks((w) => {
-      let s = 0;
-      for (const [st, idf] of terms) {
-        const n = w.counts.get(st);
-        if (n) s += (idf * n * 2.2) / (n + 1.2 * (0.25 + (0.75 * w.length) / mean));
-      }
-      return s;
-    }, weight);
-    await maybeYield();
-    if (model) {
-      const v = model.encode(text);
-      addRanks((w) => {
-        let s = 0;
-        for (let d = 0; d < v.length; d++) s += v[d] * w.vec[d];
-        return s;
-      }, weight);
-      await maybeYield();
-    }
-  }
-  return [...ranked.values()].sort((a, b) => b.score - a.score);
-}
-
-// Works in the library whose author or title the agent named beside a remembered passage.
-function worksNamed(cache, from) {
-  const said = ` ${normalizeText(from).replace(/[^a-z0-9]+/g, ' ')} `;
-  const out = [];
-  for (const w of cache.worksById.values()) {
-    const surname = normalizeText(w.author).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').pop() || '';
-    const title = normalizeText(w.short || w.title).replace(/[^a-z0-9]+/g, ' ').trim();
-    if ((surname.length >= 4 && said.includes(` ${surname} `)) || (title.length >= 5 && said.includes(` ${title} `))) out.push(w.id);
-    if (out.length >= 6) break;
-  }
-  return out;
-}
-
-async function findShortlist(archiveDir, idx, answer, keep, maybeYield) {
-  const cache = getIndexCache(idx);
-  const model = await loadStaticVectorModel({ archiveDir });
-  const queries = [
-    ...answer.plain.map((text) => ({ text, weight: 1 })),
-    ...answer.recalled.map((r) => ({ text: r.text, weight: RECALLED_WEIGHT, from: r.from })),
-  ];
-  const books = new Map();
-  const own = new Map();
-  for (const q of queries) {
-    const rows = searchDocs(idx, cache, ftsAnyOf(extractContentTokens(q.text)));
-    for (const r of firstOf(rows, isBookDoc, CHAPTERS_PER_QUERY)) books.set(r.doc_id, r);
-    for (const r of firstOf(rows, isOwnDoc, NOTES_PER_QUERY)) own.set(r.doc_id, r);
-    for (const workId of q.from ? worksNamed(cache, q.from) : []) {
-      for (const r of firstOf(rows, (d) => isBookDoc(d) && d.work_id === workId, 6)) books.set(r.doc_id, r);
-    }
-    await maybeYield();
-  }
-  // Books and the person's own writing are ranked apart, or a shelf of books would bury the notes.
-  const pick = async (rows, max) => {
-    const passages = (await loadPassages(archiveDir, idx, cache, [...rows.values()], maybeYield)).filter(keep);
-    const list = (await rankPassages(queries, passages, model, maybeYield)).slice(0, max * 3);
-    if (list.length === 0) return [];
-    const priv = await checkRefsPrivacy(archiveDir, list.map(({ p }) => privacyEntryFor(p)));
-    const barred = new Set(priv.excluded.map((e) => e.ref));
-    return list.filter(({ p }) => !barred.has(p.ref)).slice(0, max);
-  };
-  return [...await pick(books, SHORTLIST_BOOKS), ...await pick(own, SHORTLIST_OWN)];
-}
-
-const privacyEntryFor = (p) => ({
-  ref: p.ref,
-  type: p.blockType || p.kind,
-  workId: p.workId || null,
-  sourceWorkId: p.sourceWorkId || null,
-  textId: p.textId || null,
-  targetRef: p.targetRef || null,
-  workTitle: p.title || p.ref,
-});
-
-// ---------- 4. One passage, or none ----------
+// ---------- 3. One passage, or none ----------
 
 export function buildChoicePrompt(paragraph, passages) {
   const tag = safeTag(paragraph, ...passages);
@@ -914,32 +322,6 @@ ${passages.map((t, i) => `[${i + 1}] ${t}`).join('\n\n')}
 Reply with one JSON object only.
 {"point": "the paragraph's point in a few words", "choice": the passage's number or null, "its_point": "what that passage says, in a few words", "relation": "agrees" or "contradicts", "fit": 0 to 100, "quote": "the 6 to 40 words of the passage that matter, copied exactly", "sentence": "the first 8 words of the paragraph's sentence it bears on most, copied exactly"}
 "fit" is how sure you are that the writer would find it is about the very same idea: 90 and more for unmistakable, 70 for clearly the same idea, 50 for related only.`;
-}
-
-function safeTag(...texts) {
-  let tag;
-  do tag = crypto.randomBytes(6).toString('hex'); while (texts.some((t) => String(t).includes(tag)));
-  return tag;
-}
-
-const sentText = ({ p, w }) => (p.text.length <= MAX_SENT_CHARS ? p.text : p.text.slice(w.start, w.end)).trim();
-
-/** The chosen passage as an item, null for silence, or undefined when the answer can't be used. */
-function readChoice(raw, rawParagraph, shortlist, agent) {
-  const got = extractJsonObjectWithPredicate(raw, (o) => 'choice' in o);
-  if (!got.ok) return undefined;
-  const { choice, fit, relation, quote, sentence } = got.value;
-  if (choice === null || choice === 0) return null;
-  const picked = Number.isInteger(choice) ? shortlist[choice - 1] : undefined;
-  if (!picked || !Number.isFinite(fit) || !['agrees', 'contradicts'].includes(relation)) return undefined;
-  if (fit < MIN_FIT) return null;
-  // The words must be in what the agent was given, exactly: nothing it made up is ever shown.
-  const seen = typeof quote === 'string' ? locateVerbatimQuote(sentText(picked), quote, { wholeWords: true }) : null;
-  const n = seen ? countWords(seen.quote) : 0;
-  if (n < 4 || n > 60) return undefined;
-  const item = toItem(picked.p, seen.quote, relation, { judged: true, agent, fit });
-  const words = typeof sentence === 'string' ? sentence.slice(0, 300) : null;
-  return item ? { ...item, sentence: sentenceHolding(rawParagraph, words) } : undefined;
 }
 
 // ---------- The agent, only once the person has said yes ----------
@@ -1151,10 +533,11 @@ export async function findWhileWriting(archiveDir, opts = {}) {
         text: texts[i],
       })),
     ]);
-    const choice = readChoice(raw, rawParagraph, shortlist, agent);
-    await said(choice || null);
+    const choice = readChoice(raw, shortlist, agent);
+    const item = choice && { ...choice.item, sentence: sentenceHolding(rawParagraph, choice.words) };
+    await said(item || null);
     if (choice === undefined) return answer(echo, { agentSkippedReason: 'malformed' });
-    return answer(choice, { judged: true });
+    return answer(item, { judged: true });
   } catch (err) {
     if (err instanceof Stopped) return answer(echo, { agentSkippedReason: err.reason });
     throw err;

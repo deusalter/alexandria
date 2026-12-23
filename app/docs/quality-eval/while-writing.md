@@ -19,7 +19,7 @@ The goal, set before any engine was measured: at least 8 of 16 found and at most
 
 ## Frozen before the sealed set was opened
 
-Both prompts, `MIN_FIT` 85, 20 passages from books and 20 of the person's own, 40 chapters and 60 notes per search line, and every other number at the top of `server/connections/while-writing.mjs`.
+Both prompts, `MIN_FIT` 85, 20 passages from books and 20 of the person's own, 40 chapters and 60 notes per search line, and every other number at the top of `server/connections/while-writing.mjs` and `server/connections/bearing.mjs` (then one file).
 
 ## Development results at the freeze
 
