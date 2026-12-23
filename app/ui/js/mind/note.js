@@ -307,9 +307,9 @@ export async function note(P, at) {
   /** The first words of a new note make its file. */
   async function make(text) {
     let asked = title.value;
-    const post = title => api('POST', '/api/notes/file', { folder: P.folder, title, content: text });
     const name = fileName(asked);
     if (blank(text) && !name) return;
+    const post = title => api('POST', '/api/notes/file', { folder: P.folder, title, content: text });
     let made;
     try {
       made = await post(name).catch(e => {
