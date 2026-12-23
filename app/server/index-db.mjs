@@ -13,6 +13,7 @@ import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { watchTree } from './watch-tree.mjs';
 
 export const SCHEMA_VERSION = 6;
 
@@ -107,6 +108,22 @@ function parseCachedJson(raw) {
     throw ce;
   }
 }
+
+/** Keep only the entries in these lists of a record: a file written by hand or by an agent may hold a `null` among them. */
+function onlyEntries(record, ...lists) {
+  for (const key of lists) {
+    if (Array.isArray(record?.[key])) record[key] = record[key].filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+  }
+  return record;
+}
+export const cachedBook = (json) => onlyEntries(parseCachedJson(json), 'passages');
+export const cachedManuscript = (json) => onlyEntries(parseCachedJson(json), 'parts', 'characters');
+export const cachedAgentWork = (json) => onlyEntries(parseCachedJson(json), 'evidence', 'history', 'revisions', 'sources');
+export const cachedQuestion = (json) => {
+  const s = onlyEntries(parseCachedJson(json), 'followups');
+  onlyEntries(s.residue, 'crossrefs');
+  return s;
+};
 
 function sqlNullableStr(v) {
   if (v === undefined || v === null) return null;
@@ -394,8 +411,8 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
 
   const extraMeta = {};
   for (const key of [
-    'cover', 'binding', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
-    'sourceUrl', 'siteName', 'published', 'fetchedAt',
+    'cover', 'binding', 'guide', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
+    'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
     'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress',
   ]) {
@@ -1137,6 +1154,7 @@ export class ArchiveIndex extends EventEmitter {
     this.watching = false;
     this._watchers = [];
     this._watchDirtyPaths = new Set();
+    this._canvases = new Map(); // path -> what it was when it was told of last
     this._watchNeedsFullScan = false;
     this._watchTimer = null;
     this._watchRestartTimer = null;
@@ -2511,6 +2529,7 @@ export class ArchiveIndex extends EventEmitter {
     const touchedMsDirs = new Set();
     const touchedMemPaths = new Set();
     const touchedLinkedNoteRels = new Set();
+    const touchedCanvases = new Set();
     const touchedAgents = new Set();
     const touchedSummonFiles = new Set();
     let scanBooksMeta = false;
@@ -2574,6 +2593,8 @@ export class ArchiveIndex extends EventEmitter {
               conflictsCount: syncRes.conflicts.length,
             });
           }
+          // The last second version is gone: say so too, or an open window goes on showing it.
+          if (!syncRes.conflicts.length) syncChanges.push({ kind: 'sync', action: 'resolved' });
         } catch {
           // Non-fatal: continue normal indexing
         }
@@ -2635,6 +2656,8 @@ export class ArchiveIndex extends EventEmitter {
             const ext = path.posix.extname(rel).toLowerCase();
             if (LINKED_NOTE_EXTS.has(ext)) {
               touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
+            } else if (ext === '.canvas') {
+              touchedCanvases.add(rel);
             } else {
               scanAllLinkedNotes = true;
             }
@@ -2658,6 +2681,16 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     const changes = [...syncChanges];
+    // A canvas is in no table here, but one that is open follows its file. Windows also tells of a file that was only
+    // read: it is told of again only when it is another than the last time.
+    for (const rel of touchedCanvases) {
+      const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
+      if (st?.isDirectory()) { scanAllLinkedNotes = true; continue; }
+      const now = st ? `${st.mtimeMs}:${st.size}` : null;
+      if (this._canvases.get(rel) === now) continue;
+      this._canvases.set(rel, now);
+      changes.push({ kind: 'note-file', action: st ? 'updated' : 'removed', id: '', relPath: rel.slice('memory/notes/'.length) });
+    }
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;
@@ -3756,6 +3789,7 @@ export class ArchiveIndex extends EventEmitter {
       ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
     };
     norm.rev = annotationRevision(norm, fileWorkId);
+    if (typeof a.source === 'string' && a.source) norm.source = a.source; // where it was made, when that was not here
     return {
       hasExplicitId,
       norm,
@@ -4955,7 +4989,7 @@ export class ArchiveIndex extends EventEmitter {
     this._ensureOpen();
     const row = this._stmts.getWorkById.get(workId);
     if (!row) return null;
-    const work = parseCachedJson(row.meta_json);
+    const work = cachedBook(row.meta_json);
     const textIds = this.db
       .prepare('SELECT id FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC')
       .all(row.dir_name)
@@ -5113,7 +5147,7 @@ export class ArchiveIndex extends EventEmitter {
     const worksById = new Map();
     const dirOrder = new Map();
     for (let i = 0; i < workRows.length; i++) {
-      const w = parseCachedJson(workRows[i].meta_json);
+      const w = cachedBook(workRows[i].meta_json);
       w.anchorTexts = [];
       w.chapterCount = 0;
       w.annotationsInCorpus = 0;
@@ -5258,7 +5292,7 @@ export class ArchiveIndex extends EventEmitter {
       arr.push(parseCachedJson(r.data_json));
     }
     const manuscripts = msRows.map((r) => {
-      const m = parseCachedJson(r.data_json);
+      const m = cachedManuscript(r.data_json);
       m.chapters = chByDir.get(r.dir_name) || [];
       return m;
     });
@@ -5278,14 +5312,14 @@ export class ArchiveIndex extends EventEmitter {
     amRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
     for (const r of amRows) {
       if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
-        agentMemory[r.agent_id][r.bucket].push(parseCachedJson(r.data_json));
+        agentMemory[r.agent_id][r.bucket].push(cachedAgentWork(r.data_json));
       }
     }
 
     // 7. Summons
     const sumRows = db.prepare('SELECT id, date, data_json FROM summons').all();
     sumRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
-    const summons = sumRows.map((r) => parseCachedJson(r.data_json));
+    const summons = sumRows.map((r) => cachedQuestion(r.data_json));
 
     // 8. State
     const state = this.getState();
@@ -5569,7 +5603,7 @@ export class ArchiveIndex extends EventEmitter {
     };
 
     try {
-      const w = fs.watch(this.archiveDir, { recursive: true, persistent: false }, onFsEvent);
+      const w = watchTree(this.archiveDir, onFsEvent, { skip: (rel) => isIgnoredWatchPath(toPosixRel(rel)) });
       w.on('error', () => onWatchError(w));
       this._watchers.push(w);
       this.watching = true;

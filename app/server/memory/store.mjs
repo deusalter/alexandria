@@ -9,6 +9,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { linePrint } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import {
   getExclusions,
@@ -373,6 +374,11 @@ function hydrateReply(rawEntry) {
   return null;
 }
 
+// A list in a file that was written by hand or by an agent may hold a `null`, or be a single text. This is how it is
+// shown; what is written back is taken from the line itself (rawEntry).
+const given = (list) => (Array.isArray(list) ? list : [list]).filter((x) => x != null);
+const sourcesOf = (list) => given(list).filter((s) => s !== '' && !Array.isArray(s)).map((s) => (typeof s === 'object' ? s : { title: String(s) }));
+
 function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
   const kind = normalizeMemoryKind(rawEntry.kind) || BUCKET_TO_KIND[bucket] || 'understanding';
   const sure = typeof rawEntry.sure === 'number' && Number.isFinite(rawEntry.sure)
@@ -395,7 +401,7 @@ function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
   const history = hydrateHistory(rawEntry, sure);
   const reply = hydrateReply(rawEntry);
   const replies = Array.isArray(rawEntry.replies)
-    ? rawEntry.replies.slice()
+    ? given(rawEntry.replies)
     : (reply ? [{ text: reply.text, date: reply.date }] : []);
 
   return {
@@ -409,7 +415,9 @@ function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
     confidence: sure,
     evidence,
     history,
-    revisions: Array.isArray(rawEntry.revisions) ? rawEntry.revisions : history,
+    revisions: Array.isArray(rawEntry.revisions) ? given(rawEntry.revisions) : history,
+    ...(rawEntry.sources !== undefined && { sources: sourcesOf(rawEntry.sources) }),
+    ...(rawEntry.findings !== undefined && { findings: given(rawEntry.findings) }),
     status: normalizedStatus,
     rawStatus,
     reply,
@@ -1210,7 +1218,20 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
   });
 }
 
-async function moveEntryToTrash(archiveDir, entry) {
+/** What could not be taken out of its file was not removed, and must not count as removed. */
+async function writeOrTakeBack(filePath, rows, trashed) {
+  try {
+    await writeJsonlRows(filePath, rows);
+  } catch (err) {
+    for (const p of trashed) await fs.unlink(p).catch(() => {});
+    throw err;
+  }
+}
+
+// The line goes there as it was written: it is the only copy, and what is brought back.
+async function moveEntryToTrash(archiveDir, { entry: shown, rawEntry }) {
+  const { id, agent, kind, sure, confidence, rawStatus } = shown;
+  const entry = { ...shown, ...rawEntry, id, agent, kind, sure, confidence, rawStatus };
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const trashPath = safeResolve(
     archiveDir,
@@ -1221,6 +1242,7 @@ async function moveEntryToTrash(archiveDir, entry) {
   await atomicWriteJson(trashPath, {
     deletedAt: new Date().toISOString(),
     entry,
+    was: linePrint(rawEntry), // so that a sync with another computer does not bring it back
   });
   return trashPath;
 }
@@ -1236,9 +1258,9 @@ export async function deleteMemoryEntry(archiveDir, id) {
     }
     await materializeMissingIds(archiveDir, foundInitial.agent);
     const found = await locateEntry(archiveDir, id);
-    const trashPath = await moveEntryToTrash(archiveDir, found.entry);
+    const trashPath = await moveEntryToTrash(archiveDir, found);
     found.rows.splice(found.index, 1);
-    await writeJsonlRows(found.filePath, found.rows);
+    await writeOrTakeBack(found.filePath, found.rows, [trashPath]);
     return { ok: true, id: found.entry.id, agent: found.agent, trashPath };
   });
 }
@@ -1259,16 +1281,13 @@ export async function clearAgentMemory(archiveDir, rawAgent = null) {
 
     for (const agentId of agents) {
       const scanned = await scanAgentEntries(archiveDir, agentId);
-      const byFile = new Map();
-      for (const item of scanned) {
-        await moveEntryToTrash(archiveDir, item.entry);
-        deletedCount += 1;
-        deletedIds.push(item.id);
-        byFile.set(item.filePath, item.rows);
-      }
-      for (const [filePath, rows] of byFile.entries()) {
-        const kept = rows.filter((r) => !r.obj);
-        await writeJsonlRows(filePath, kept);
+      for (const filePath of new Set(scanned.map((item) => item.filePath))) {
+        const items = scanned.filter((item) => item.filePath === filePath);
+        const trashed = [];
+        for (const item of items) trashed.push(await moveEntryToTrash(archiveDir, item));
+        await writeOrTakeBack(filePath, items[0].rows.filter((r) => !r.obj), trashed);
+        deletedCount += items.length;
+        deletedIds.push(...items.map((item) => item.id));
       }
     }
 
