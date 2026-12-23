@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { detectGitConflictMarkers } from './names.mjs';
+import { done, laid } from '../../ui/js/laid.js';
 
 function stableCanonicalJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -7,6 +8,9 @@ function stableCanonicalJson(value) {
   const keys = Object.keys(value).sort();
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableCanonicalJson(value[k])}`).join(',')}}`;
 }
+
+/** What a line says, whatever the order of its fields. */
+export const linePrint = (obj) => crypto.createHash('sha256').update(stableCanonicalJson(obj)).digest('hex');
 
 function shortHash(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 6);
@@ -128,10 +132,19 @@ function mergeAgentMemoryPair(a, b) {
  * - When both computers edited the SAME annotation with different non-empty note text, flags a
  *   `recordConflicts` entry instead of silently picking one.
  * - Preserves unparseable lines verbatim.
+ * - `removed` holds the prints of lines that were taken out on purpose (`removed.mjs`): one that stands
+ *   in only one of the two copies stays out.
  */
-export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotations' } = {}) {
-  const primaryRecords = parseJsonlRecords(primaryRaw);
-  const incomingRecords = parseJsonlRecords(conflictRaw);
+export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotations', removed = null } = {}) {
+  const allPrimary = parseJsonlRecords(primaryRaw);
+  const allIncoming = parseJsonlRecords(conflictRaw);
+  const without = (records, others) => {
+    if (!removed?.size) return records;
+    const there = new Set(others.map((r) => r.canon));
+    return records.filter((r) => !r.obj || there.has(r.canon) || !removed.has(linePrint(r.obj)));
+  };
+  const primaryRecords = without(allPrimary, allIncoming);
+  const incomingRecords = without(allIncoming, allPrimary);
 
   const out = [];
   const byId = new Map(); // id -> index in `out`
@@ -142,7 +155,7 @@ export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotatio
   let reidCount = 0;
   let duplicateCount = 0;
   const recordConflicts = [];
-  let changed = false;
+  let changed = primaryRecords.length !== allPrimary.length;
 
   for (const rec of primaryRecords) {
     if (seenCanon.has(rec.canon)) {
@@ -275,10 +288,10 @@ export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotatio
 /**
  * Resolve git in-file conflict markers inside a `.jsonl` file by merging both sides by record.
  */
-export function mergeGitConflictedJsonl(rawText, { domain = 'annotations' } = {}) {
+export function mergeGitConflictedJsonl(rawText, { domain = 'annotations', removed = null } = {}) {
   const markers = detectGitConflictMarkers(rawText);
   if (!markers) return null;
-  return mergeJsonlContent(markers.oursText, markers.theirsText, { domain });
+  return mergeJsonlContent(markers.oursText, markers.theirsText, { domain, removed });
 }
 
 const ADDITIVE_STATE_MAPS = new Set([
@@ -314,15 +327,15 @@ function getKeyRevEntry(obj, key) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
   const seq = typeof entry.seq === 'number' && Number.isFinite(entry.seq) ? entry.seq : 0;
   const at = typeof entry.at === 'number' && Number.isFinite(entry.at) ? entry.at : 0;
-  const deleted = Boolean(entry.deleted);
-  return { seq, at, deleted };
+  const deleted = Boolean(entry.deleted), last = entry.last && typeof entry.last === 'object' && !Array.isArray(entry.last) ? entry.last : null;
+  return { seq, at, deleted, last };
 }
 
 /**
  * Smart per-key merge for `state.json` (theme, last place, per-book reading positions, `_rev`).
  *
  * Agrees with `PUT /api/state`'s `_rev` format:
- *   `_rev: { [key]: { seq, at, deleted?: true } }`
+ *   `_rev: { [key]: { seq, at, deleted?: true, last?: { [thing]: time } } }`
  *
  * Rules:
  * - For each key, compare `_rev[key].at` (falling back to file `mtimeMs` for legacy keys without `_rev[key]`,
@@ -330,6 +343,7 @@ function getKeyRevEntry(obj, key) {
  * - Honors `deleted: true` tombstones so a deleted/stepped-back key is never resurrected.
  * - Even for legacy files without `_rev`, never resurrects an arrangement key (`hand.state`, `arrangement*`, etc.)
  *   that is absent or cleared in the newer copy.
+ * - Joins lists that remember when each thing was put in or taken out (`last`, see `ui/js/laid.js`): the later counts.
  * - Unions additive per-book reading position maps so reading on Computer B does not erase positions from Computer A.
  * - Keeps `_rev[key].seq = Math.max(aSeq, bSeq)` so sequence numbers remain monotonic across sync.
  */
@@ -424,9 +438,12 @@ export function mergeStateJson(primaryObj, conflictObj, { primaryMtimeMs = 0, co
     } else if (bWins ? hasB : hasA) {
       merged[key] = winnerVal;
     }
+    // A list that remembers when each thing was put in or taken out keeps what was done on both computers.
+    const [ofWinner, ofLoser] = bWins ? [revB, revA] : [revA, revB]; let last = ofWinner?.last;
+    if (ofLoser?.last && Array.isArray(winnerVal) && Array.isArray(loserVal)) ({ list: merged[key], last } = laid(winnerVal, last, done(loserVal, ofLoser.last)));
 
     if (hasAnyRev || revA || revB) {
-      mergedRev[key] = { seq: maxSeq, at: winnerAt };
+      mergedRev[key] = { seq: maxSeq, at: winnerAt, ...(last && { last }) };
     }
   }
 
