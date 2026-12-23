@@ -70,13 +70,14 @@ await t.together([
   }),
   () => check('the same page is open when the text was made larger and smaller again, also one that begins in the middle of a word', async () => {
     const p = await t.page(M + '44', { w: 1920, h: 1080 }), r = await p.evaluate(async () => {
-      const { flow } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = { moved: [], broken: 0 }; flow.setType({ turned: true }); await rest(); const { size } = flow.type, all = flow.place().sheets;
-      for (let s = 2; s <= all; s++) {
+      const { flow } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = { moved: [], broken: 0 }; flow.setType({ turned: true }); await rest(); const first = flow.type.size;
+      // whether a page ends in the middle of a word is up to the browser: larger letters are tried until one does
+      for (let size = first; size === first || (!out.broken && size < first + 8); size++) for (let s = (flow.setType({ size }), await rest(), 2); s <= flow.place().sheets; s++) {
         await flow.go('t-moby-dick-44'); for (let i = 1; i < s; i++) flow.turn(1); while (flow.place().sheet !== s) await rest(); await new Promise((r) => setTimeout(r, 300));
         const a = flow.place(), text = flow.active.blocks.get(a.block)?.el._text || ''; if (/\p{L}{2}$/u.test(text.slice(0, a.at)) && /^\p{L}/u.test(text.slice(a.at))) out.broken++;
         for (const x of [size + 1, size]) { flow.setType({ size: x }); await rest(); } if (flow.place().sheet !== s) out.moved.push([s, flow.place().sheet]);
       }
-      return out;
+      flow.setType({ size: first }); await rest(); return out;
     });
     equal(r.moved, [], 'pages that were left'); ok(r.broken, 'one of them begins in the middle of a word');
     await p.evaluate(async () => { const { flow } = AX.state.page; await flow.go('t-moby-dick-44'); await flow.turn(1); }); await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2); await settle(p); const kept = () => p.locator('.read-thread i').count(), before = await kept(); await press(p, 'b'); await p.waitForSelector('[aria-pressed=true]:text-is("Bookmarked")'); equal(await kept(), before + 1, 'a bookmark there'); await press(p, 'b'); equal(await kept(), before, 'is found again, and not made twice'); await p.close();

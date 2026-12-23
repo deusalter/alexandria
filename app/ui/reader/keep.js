@@ -69,7 +69,7 @@ export function makeKeep(ctx) {
         if (!was) a = (await ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key })).annotation;
         if (a.note !== w.note) {
           const patchRev = was ? w.rev : a.rev, patch = (rev) => ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), { note: w.note, kind: 'note', ...(rev ? { rev } : {}) });
-          const res = await patch(patchRev).catch((e) => { const cur = e.status === 409 && e.data?.annotation; if (cur && own(cur) && read()[key]?.at === w.at) return patch(cur.rev); throw e; });
+          const res = await patch(patchRev).catch((e) => { const cur = e.status === 409 && e.data?.annotation; if (cur && w.from === me && !w.conflict && own(cur) && read()[key]?.at === w.at) return patch(cur.rev); throw e; });   // its own later words; those of another window wait for you
           a = res.annotation || { ...a, note: w.note, kind: 'note' };
         }
         arrived(a); ctx.remember?.(ctx.A.annotations.some((x) => x.id === a.id) ? 'change' : 'add', a); done.push(a);
