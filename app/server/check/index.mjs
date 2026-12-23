@@ -452,7 +452,7 @@ export async function resolveCheck(archiveDir, body) {
         const proof = await damagedSource(a.dir, item.parts?.find((p) => p.is === 'source' && p.why === 'broken')?.rel);
         if (proof) state.books = { ...state.books, [item.dir]: { ...state.books?.[item.dir], proof } };
       }
-      state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id)), ...back].sort(byRisk);
+      state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id || (b.whole && `${i.file}/`.startsWith(`${b.dir}/`)))), ...back].sort(byRisk);
       await keepState(a, state);
       await tell(a, done);
       const words = stuck.length ? `Taken back, but for ${stuck.length.toLocaleString('en')}.` : 'Taken back.';
@@ -473,7 +473,7 @@ export async function resolveCheck(archiveDir, body) {
     let failure = null;
     const madePrivate = new Set(await keepPrivate(a.dir, items).catch((err) => { throw plainly(err); })); // before any of them can be read
     const books = items.filter((i) => i.fix.kind === 'book');
-    const made = books.length ? await inWorker(a, { books: books.map((i) => ({ dir: i.dir, rels: i.fix.rels, from: i.fix.from, whole: i.fix.whole, without: i.fix.without })) }) : [];
+    const made = books.length ? await inWorker(a, { books: books.map((i) => ({ dir: i.dir, rels: i.fix.rels, from: i.fix.from, whole: i.fix.whole, without: i.fix.without, details: i.fix.details })) }) : [];
     for (const item of items) {
       // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
       try {

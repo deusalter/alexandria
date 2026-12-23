@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { atomicWriteFile, moveToTrash, todayIso } from '../fs-atomic.mjs';
 import { backupsHere, findFilesInBackups, findInBackups } from './backups.mjs';
-import { chapterIds, hashOf, isChapter, lookAtBooks, readChapter } from './books.mjs';
+import { hashOf, isChapter, lookAtBooks, readChapter } from './books.mjs';
 import { classifyArchiveFile, isSyncTempFile, parsePlaceholderFilename } from '../sync/names.mjs';
 import { findGone, readPast } from './gone.mjs';
 import { readOlderLetters } from './letters.mjs';
@@ -258,16 +258,15 @@ async function offerBooks(base, items, before, { full, until, backups }) {
     if (!full && was && was.stamp === item.stamp && was.source === item.source && String(was.meta) === String(item.meta) && !was.untried && (ofOwn || !others)) { item.fix = was.fix; continue; }
     if (Date.now() > until) { item.untried = untried = true; continue; } // the list is not kept waiting: the next reading goes on
     const own = item.whole ? [] : (await rebuildParts(base, { dir: item.dir, rels: item.parts.map((p) => p.rel) }).catch(() => [])).map((p) => p.rel);
-    asked.push({ item, own, dir: item.dir, whole: item.whole, hash: item.hash, ids: item.ids, parts: item.whole ? [] : item.parts.filter((p) => !own.includes(p.rel)) });
+    asked.push({ item, own, dir: item.dir, whole: item.whole, hash: item.hash, last: item.last, parts: item.whole ? [] : item.parts.filter((p) => !own.includes(p.rel)) });
   }
   const found = await findInBackups(base, asked.filter((b) => b.whole || b.parts.length), { backups, until: until + TRYING_MS });
   for (const { item, own, dir } of asked) {
-    const { from = {}, at = null, whole, without, lacks, damaged, late } = found.get(dir) || {};
-    delete item.ids;
+    const { from = {}, at = null, whole, without, lacks, damaged, details, late } = found.get(dir) || {};
     if (late) item.untried = untried = true;
     const rels = whole ? [] : await sparedIn(base, dir, [...own, ...Object.keys(from)]).catch(() => []);
     for (const rel of Object.keys(from)) if (!rels.includes(rel)) delete from[rel];
-    if (whole && !(late && lacks)) item.fix = { kind: 'book', whole, at, ...(lacks ? { lacks, without, damaged } : {}) };
+    if (whole && !(late && lacks)) item.fix = { kind: 'book', whole, at, details, ...(lacks ? { lacks, without, damaged } : {}) };
     else if (rels.length) item.fix = { kind: 'book', rels, from, at: own.length ? null : at };
   }
   return untried;
@@ -286,7 +285,7 @@ async function goneItems(base, gone, { inCloud, now }) {
     const whole = book && !(await statOrNull(path.join(base, book)));
     if (g.size <= MOST_BYTES) was.set(rel, (await readHistoryObject(base, g.obj, g.sha).catch(() => null))?.toString('utf8') || '');
     const meta = whole && json(was.get(rel));
-    items.push(makeItem('gone', whole ? book : rel, { known: rel, href: null, ...(whole ? { dir: book, whole: true, ...(meta ? { hash: hashOf(meta), ids: chapterIds(meta) } : {}) } : {}) }));
+    items.push(makeItem('gone', whole ? book : rel, { known: rel, href: null, ...(whole ? { dir: book, whole: true, ...(meta ? { hash: hashOf(meta), last: { meta, at: g.at, obj: g.obj, sha: g.sha } } : {}) } : {}) }));
   }
   return { items, was };
 }
@@ -494,6 +493,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
     const named = await nameFor(base, item, inCloud, was).catch(() => null);
     delete item.known;
     delete item.was;
+    delete item.last;
     if (named) Object.assign(item, typeof named === 'string' ? { name: named } : named);
   }));
 

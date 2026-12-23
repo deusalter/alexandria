@@ -168,18 +168,25 @@ export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
 
 /**
  * Everything asked for, ready to be put in place, one book after the other: from its own file, from the backups named
- * in `from`, or its whole folder from the backup `whole`, but for what cannot be read there. A book that fails gives
+ * in `from`, or its whole folder from the backup `whole`, but for what cannot be read there, and with the
+ * `details` the history has, when those are newer. A book that fails gives
  * nothing, or `{ full: true }` when there was no room for it.
  */
 export async function rebuildBooks(archiveDir, books) {
   const out = [];
   const stage = () => path.join(stagingDir(path.resolve(archiveDir)), crypto.randomBytes(6).toString('hex'));
-  for (const { dir, rels = [], from = {}, whole, without } of books) {
+  for (const { dir, rels = [], from = {}, whole, without, details } of books) {
     const made = [];
     try {
       if (whole) {
         const folder = stage();
-        out.push({ folder, files: await takeFromBackup(folder, whole, dir, null, { without }) });
+        const files = await takeFromBackup(folder, whole, dir, null, { without });
+        const newest = details && await (await import('../history/engine.mjs')).readHistoryObject(path.resolve(archiveDir), details.obj, details.sha).catch(() => null);
+        if (newest) {
+          await atomicWriteFile(path.join(folder, 'meta.json'), newest);
+          files.find((f) => f.rel === `${dir}/meta.json`).put = crypto.createHash('sha256').update(newest).digest('hex');
+        }
+        out.push({ folder, files });
         continue;
       }
       const own = rels.filter((rel) => !from[rel]);
