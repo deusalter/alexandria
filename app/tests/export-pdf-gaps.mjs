@@ -317,12 +317,12 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
     // long paragraphs run across page 3 (recto) and beyond so facing-page balance is exercised.
     const p1 = 'Short watch entry.';
     const p2 = 'The harbour lantern burned steadily through the fog while watchmen checked the moorings.';
-    const pLong = 'Across the outer anchorage the winter swell broke in long ridges over the shoals and the harbour master entered every barometer reading into the bound ledger before the watch changed at midnight. '.repeat(5).trim();
+    const pLong = 'Across the outer anchorage the winter swell broke in long ridges over the shoals and the harbour master entered every barometer reading into the bound ledger before the watch changed at midnight. '.repeat(9).trim();
     const spreadMd = [
       ...Array.from({ length: 15 }, (_, i) => `${p2} (${i + 1})`),
       p1,
       ...Array.from({ length: 18 }, (_, i) => `${p2} (${i + 16})`),
-      ...Array.from({ length: 6 }, () => pLong),
+      ...Array.from({ length: 4 }, () => pLong),
     ].join('\n\n');
     const spreadMs = await makeMs('ms-spread-balance', 'Spread Balance', spreadMd);
     const spreadBuilt = await buildBook(archiveDir, spreadMs, {

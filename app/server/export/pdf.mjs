@@ -1549,6 +1549,25 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         let activeNode = node;
         let split = splitBlockToFit(activeNode, targetLimit, isSole, { allowGiantListItem });
         syncPageFootnotes(sheet, fnMap, sheetFnState);
+        // If spread-balancing tightened targetLimit and caused an orphan-refused moveAll that would
+        // leave the recto page 2+ lines short (worse than normal), fall back to the full page limit.
+        if (split.action === 'moveAll' && targetLimit < allowedBottomFor(sheet) - 1 && !isSole) {
+          const prevEl = activeNode.previousElementSibling;
+          const prevBottom = prevEl ? prevEl.getBoundingClientRect().bottom : bounds.top;
+          const lineStep = Math.max(12, parseFloat(getComputedStyle(activeNode).lineHeight) || 18);
+          if (bounds.bottom - prevBottom > versoSpreadShortfall + lineStep * 0.5) {
+            versoSpreadShortfall = 0;
+            if (!isOverflowing(sheet)) {
+              continue;
+            }
+            targetLimit = allowedBottomFor(sheet);
+            const freshNode = beforeSnapshot.cloneNode(true);
+            body.replaceChild(freshNode, activeNode);
+            activeNode = freshNode;
+            split = splitBlockToFit(activeNode, targetLimit, isSole, { allowGiantListItem });
+            syncPageFootnotes(sheet, fnMap, sheetFnState);
+          }
+        }
         // If a split (e.g. a multi-block quotation at 6x9) still sits slightly past the bottom margin,
         // tighten the target limit from the unsplit snapshot so no line overflows the bottom margin.
         for (let retry = 0; retry < 3 && split.action === 'split' && isOverflowing(sheet); retry++) {
