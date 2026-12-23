@@ -91,8 +91,8 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
   }
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
+  askOnRedraw(stays);
   if (!stays) {
-    askOnRedraw();
     const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays where it is, with the keyboard in it
     if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
     state.place = null;
