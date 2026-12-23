@@ -10,12 +10,39 @@ import { makeTypeLine, fit, fits } from './type.js';
 import { makeOriginal } from './original.js';
 import { bookPage, bookText } from '../aloud/book.js';
 import { makeReading } from '../aloud/reading.js';
-import { altKey, macsPress, optionWrites } from '../js/commands.js';
+import { altKey, macsPress, keyed, optionWrites } from '../js/commands.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
 export const waiting = (name, whose) => h('div', { class: 'reader-wait', role: 'status' }, h('span', { class: 'wait-name' }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
 
 const REST = 2400, EDITING = 'input, textarea, select, [contenteditable]';
+
+function ocrLanguageLabel(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 'English';
+  if (/^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i.test(s)) {
+    try {
+      const dn = new Intl.DisplayNames(['en'], { type: 'language' });
+      const name = dn.of(s.replace(/_/g, '-').split('-')[0]);
+      if (name) return name;
+    } catch {}
+  }
+  return s;
+}
+
+function formatOcrError(msg) {
+  const s = String(msg || '').trim();
+  if (!s) return 'Could not read the text on this computer.';
+  const m = /Optical recognition for (.+?) \(([^)]+)\) is not installed on this computer\.\s*(.*)$/i.exec(s);
+  if (m) {
+    const lang = m[1].trim(), hint = m[3].trim();
+    if (/Windows Language Settings/i.test(hint)) return `${lang} language pack is not installed — add it in Windows Language Settings.`;
+    if (/Apple Vision/i.test(hint)) return `${lang} is not supported by Apple Vision on this Mac.`;
+    if (/Tesseract/i.test(hint)) return `${lang} language pack is not installed — add the Tesseract language pack.`;
+    return `${lang} language pack is not installed.`;
+  }
+  return s;
+}
 
 // ctx: { A, api, chapter(id), stuck(message, again), store, go(address), replace(address, {state}), furniture(P), glosses(P), ask(sel), local, session, scale(), tuned(), empty(host), remember, source, opened(P), quiet(yes), over(), original(work) }
 export function mount(host, route, ctx) {
@@ -29,11 +56,23 @@ export function mount(host, route, ctx) {
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
   const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, onclick: (e) => fn(e.currentTarget) }, name);
   const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), type: word('Type', 'Y', (b) => toggleType(b)) };
-  const file = ctx.original?.(book.work) || null, scan = !!file?.scan; if (file && !scan) buttons.original = word('Original', 'O', (b) => original.toggle(b, leafOf(at)));
-  const foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.search), h('div', { class: 'middle' }, place, status), h('div', { class: 'acts far' }, buttons.mark, buttons.original || '', buttons.type));
+  const file = ctx.original?.(book.work) || null;
+  let scan = !!file?.scan;
+  const actsFar = h('div', { class: 'acts far' }, buttons.mark, buttons.type);
+  const ensureOriginalButton = () => {
+    if (!file || scan || buttons.original) return;
+    buttons.original = word('Original', 'O', (b) => original.toggle(b, leafOf(at)));
+    actsFar.insertBefore(buttons.original, buttons.type);
+    letters.o = () => original.toggle(buttons.original, leafOf(at));
+    pressed();
+  };
+  const ocrFoot = book.work.sourceFormat === 'pdf' && book.work.scanned ? h('div', { class: 'ocr-foot', hidden: true }) : null;
+  const ocrNotice = h('div', { class: 'ocr-notice', role: 'alert', hidden: true });
+  const ocrCrop = h('div', { class: 'ocr-crop', role: 'tooltip', hidden: true });
+  const foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.search, ocrFoot), h('div', { class: 'middle' }, place, status), actsFar);
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), ribbon = h('div', { class: 'ribbon', 'aria-hidden': 'true', hidden: true });
   const turns = [-1, 1].map((d) => h('button', { type: 'button', class: 'turner ' + (d < 0 ? 'prev' : 'next'), tabindex: '-1', 'aria-label': d < 0 ? 'Page back' : 'Page on', onclick: () => flow.turn(flow.rtl ? -d : d) }, d < 0 ? '‹' : '›'));
-  const root = h('div', { class: 'reading-host' }, scroller, ...turns, ribbon, foot, thread, label); host.append(root);
+  const root = h('div', { class: 'reading-host' }, scroller, ...turns, ribbon, ocrNotice, foot, thread, label, ocrCrop); host.append(root);
 
   // ---- the page as it was printed: beside its words, or in place of them when it was only scanned ----
   const leaves = new Map();   // what a printed page calls itself
@@ -43,9 +82,14 @@ export function mount(host, route, ctx) {
   const leafOf = (p) => { const P = flow.active; if (!P || !p) return 0; const b = p.block ? P.blocks.get(p.block)?.b : P.chapter.blocks[0]; return (b?.pageBreaks || []).findLast((x) => x.offset <= (p.at || 0))?.page || b?.page || 0; };
 
   // ---- the page ----
+  const colophon = (P) => {
+    if (!book.work.machineReading && !P.chapter.machineReading) return '';
+    const lang = P.chapter.ocr?.language || book.work.ocr?.language || book.work.language || 'en';
+    return `Read by a machine · ${ocrLanguageLabel(lang)}`;
+  };
   const tuned = () => { const t = ctx.tuned?.() || {}; return fit({ ...type, ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null)), ...(scan && { turned: false }) }); };
   const flow = makeFlow(scroller, {
-    chapters: book.chapters, load: book.load, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)),
+    chapters: book.chapters, load: book.load, type: tuned(), scale: ctx.scale, asset: ctx.asset && ((src) => ctx.asset(book.work.id, src)), colophon,
     notesUnder: () => ctx.notesUnder?.(), foldLeft: () => ctx.foldLeft?.(),
     items(P) { notes.items(P); for (const g of ctx.glosses?.(P) || []) { const b = P.blocks.get(g.target); if (b) flow.add(P, 'left', { el: g.el, anchor: b.el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons }); } },
     furniture: (P) => ctx.furniture?.(P), onProgress() {},
@@ -63,7 +107,7 @@ export function mount(host, route, ctx) {
     thread.style.setProperty('--at', at.book.toFixed(4));
     const where = flow.type.turned ? `${at.sheet} of ${at.sheets}` : Math.round(at.book * 100) + '%';
     const name = top ? '' : c.title || c.label;
-    if (trail.length) place.replaceChildren(h('button', { type: 'button', class: 'way-back', title: 'Alt with the left arrow', onclick: back }, 'Back to ' + (trail.at(-1).textId === trail.at(-1).to ? 'where you were' : book.chapter(trail.at(-1).textId).label || book.chapter(trail.at(-1).textId).title)));
+    if (trail.length) place.replaceChildren(h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, 'Back to ' + (trail.at(-1).textId === trail.at(-1).to ? 'where you were' : book.chapter(trail.at(-1).textId).label || book.chapter(trail.at(-1).textId).title)));
     else place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' }, name)] : []), h('span', { class: 'read-n' }, where));
     const m = here(); buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(!!m)); ribbon.hidden = !m;
     keep(); clearTimeout(sheetKept);
@@ -176,7 +220,7 @@ export function mount(host, route, ctx) {
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
-    if (k === 'Escape') { if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (aloud?.line.open) { done(); aloud.line.close(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
+    if (k === 'Escape') { if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (aloud?.line.open) { done(); aloud.line.close(); } else if (line.open) { done(); line.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     if (original?.key(e)) { done(); return; }
@@ -214,7 +258,228 @@ export function mount(host, route, ctx) {
     if (p.flash) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
     aloud?.start(); wake(); return true;
   }
+  // ---- scanned pages: reading the text, live page updates, and pointing at uncertain words ----
+  let ocrPollTimer = 0, ocrSeq = 0, ocrAppliedDone = -1, ocrMode = null, ocrCountEl = null, ocrStopBtn = null, ocrStartBtn = null;
+  function showOcrNotice(msg) {
+    ocrNotice.replaceChildren(h('span', { class: 'ocr-notice-text' }, formatOcrError(msg)), h('button', { type: 'button', class: 'ocr-notice-close', 'aria-label': 'Dismiss', onclick: hideOcrNotice }, 'Close'));
+    ocrNotice.hidden = false;
+  }
+  function hideOcrNotice() { ocrNotice.hidden = true; ocrNotice.replaceChildren(); }
+  function renderOcrFoot(mode, done = 0, total = 0) {
+    if (!ocrFoot) return;
+    const prevFocus = document.activeElement;
+    if (mode === 'hidden') {
+      ocrMode = 'hidden';
+      ocrFoot.hidden = true;
+      ocrFoot.replaceChildren();
+      root.classList.remove('ocr-running');
+      return;
+    }
+    ocrFoot.hidden = false;
+    if (mode === 'running') {
+      root.classList.add('ocr-running');
+      const countText = `${done} of ${Math.max(1, total || book.work.pageCount || 1)}`;
+      if (ocrMode === 'running' && ocrCountEl) {
+        if (ocrCountEl.textContent !== countText) ocrCountEl.textContent = countText;
+        return;
+      }
+      ocrMode = 'running';
+      ocrCountEl = h('span', { class: 'ocr-count', role: 'status' }, countText);
+      ocrStopBtn = h('button', { type: 'button', class: 'ocr-stop', onclick: stopOcr }, 'Stop');
+      ocrFoot.replaceChildren(ocrCountEl, ocrStopBtn);
+      if (prevFocus === ocrStartBtn) ocrStopBtn.focus({ preventScroll: true });
+      return;
+    }
+    root.classList.remove('ocr-running');
+    if (ocrMode === 'ready' && ocrStartBtn) { ocrStartBtn.disabled = false; return; }
+    ocrMode = 'ready';
+    ocrStartBtn = h('button', { type: 'button', class: 'ocr-start', onclick: startOcr }, 'Read the text');
+    ocrFoot.replaceChildren(ocrStartBtn);
+    if (prevFocus === ocrStopBtn) ocrStartBtn.focus({ preventScroll: true });
+  }
+
+  async function syncOcrBook(st) {
+    if (dead || !st) return;
+    const o = st.ocr || null;
+    const done = Number(o?.done ?? (Array.isArray(o?.completedPages) ? o.completedPages.length : 0));
+    const total = Number(o?.total || book.work.pageCount || 1);
+    const hasText = Boolean(st.machineReading || done >= 1);
+    if (hasText) {
+      book.work.machineReading = true;
+      if (o) book.work.ocr = { ...o };
+      const inArchive = ctx.A.get(book.work.id);
+      if (inArchive) {
+        inArchive.machineReading = true;
+        if (o) inArchive.ocr = { ...o };
+      }
+    }
+    const shouldRefreshChapter = hasText && (done > ocrAppliedDone || scan || (o?.status === 'done' && ocrAppliedDone < total));
+    if (shouldRefreshChapter) {
+      const chId = book.chapters[0]?.id;
+      if (chId) {
+        try {
+          const fresh = await book.load(chId, { fresh: true });
+          if (dead) return;
+          ocrAppliedDone = Math.max(ocrAppliedDone, done);
+          const wasScan = scan;
+          if (wasScan) {
+            scan = false;
+            ensureOriginalButton();
+            original?.setScan(false);
+          }
+          for (const b of fresh.blocks) for (const x of [b, ...(b.pageBreaks || [])]) if (x.page && x.pageLabel) leaves.set(x.page, x.pageLabel);
+          const P = flow.pageOf(chId);
+          if (P) flow.updateChapter(P, fresh, { fromScan: wasScan });
+          if (wasScan) {
+            flow.setType(tuned());
+            const now = flow.place(); if (now) at = now;
+          }
+          paint();
+          tellPlace();
+          aloud?.draw();
+        } catch {
+          // Next poll tick retries quietly
+        }
+      }
+    }
+  }
+
+  async function pollOcr() {
+    clearTimeout(ocrPollTimer);
+    if (dead || !ocrFoot) return;
+    const mine = ++ocrSeq;
+    try {
+      const st = await ctx.api('GET', `/api/works/${encodeURIComponent(book.work.id)}/ocr`);
+      if (dead || mine !== ocrSeq) return;
+      const o = st.ocr || null;
+      const done = Number(o?.done ?? (Array.isArray(o?.completedPages) ? o.completedPages.length : 0));
+      const total = Number(o?.total || book.work.pageCount || 1);
+      const running = Boolean(st.active || o?.status === 'running');
+      if (running) {
+        renderOcrFoot('running', done, total);
+        await syncOcrBook(st);
+        if (!dead && mine === ocrSeq && ocrMode === 'running') ocrPollTimer = setTimeout(pollOcr, 500);
+      } else if (o?.status === 'done' || (total > 0 && done >= total)) {
+        await syncOcrBook(st);
+        if (dead || mine !== ocrSeq) return;
+        renderOcrFoot('hidden');
+      } else if (o?.status === 'failed') {
+        await syncOcrBook(st);
+        if (dead || mine !== ocrSeq) return;
+        renderOcrFoot('ready');
+        if (o.error) showOcrNotice(o.error);
+      } else {
+        if (done > 0) await syncOcrBook(st);
+        if (dead || mine !== ocrSeq) return;
+        renderOcrFoot('ready');
+      }
+    } catch {
+      if (!dead && mine === ocrSeq && ocrMode === 'running') ocrPollTimer = setTimeout(pollOcr, 1200);
+    }
+  }
+
+  async function startOcr() {
+    if (!ocrFoot || dead) return;
+    clearTimeout(ocrPollTimer);
+    const mine = ++ocrSeq;
+    hideOcrNotice();
+    if (ocrStartBtn) ocrStartBtn.disabled = true;
+    try {
+      const res = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/ocr/start`, {});
+      if (dead || mine !== ocrSeq) return;
+      const done = Number(res?.done ?? 0);
+      const total = Number(res?.total || book.work.pageCount || 1);
+      if (res?.status === 'done' || done >= total) {
+        await pollOcr();
+      } else {
+        renderOcrFoot('running', done, total);
+        ocrPollTimer = setTimeout(pollOcr, 350);
+      }
+    } catch (e) {
+      if (dead || mine !== ocrSeq) return;
+      renderOcrFoot('ready');
+      showOcrNotice(e.message);
+    }
+  }
+
+  async function stopOcr() {
+    if (!ocrFoot || dead) return;
+    clearTimeout(ocrPollTimer);
+    const mine = ++ocrSeq;
+    if (ocrStopBtn) ocrStopBtn.disabled = true;
+    try {
+      const res = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/ocr/stop`, {});
+      if (dead || mine !== ocrSeq) return;
+      const done = Number(res?.done ?? 0);
+      const total = Number(res?.total || book.work.pageCount || 1);
+      if (res?.status === 'done' || (total > 0 && done >= total)) renderOcrFoot('hidden');
+      else renderOcrFoot('ready');
+      await pollOcr();
+    } catch (e) {
+      if (dead || mine !== ocrSeq) return;
+      if (ocrStopBtn) ocrStopBtn.disabled = false;
+      showOcrNotice(e.message);
+    }
+  }
+
+  // Pointing at (or focusing) an uncertain word shows that cropped region of the original PDF page.
+  let cropSeq = 0, cropAnchor = null;
+  function hideCrop() { cropSeq++; cropAnchor = null; ocrCrop.hidden = true; ocrCrop.replaceChildren(); }
+  function positionCrop(target, w, hPx) {
+    const r = target.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const pad = 12, boxW = w + 18, boxH = hPx + 18;
+    const left = Math.max(pad, Math.min(vw - boxW - pad, r.left + r.width / 2 - boxW / 2));
+    const above = r.top - boxH - 10;
+    const top = above >= pad ? above : Math.min(vh - boxH - pad, r.bottom + 10);
+    ocrCrop.style.left = Math.round(left) + 'px';
+    ocrCrop.style.top = Math.round(top) + 'px';
+  }
+  async function showCrop(target) {
+    if (!original || !target || dead) return;
+    if (cropAnchor === target && !ocrCrop.hidden) return;
+    cropAnchor = target;
+    const mine = ++cropSeq;
+    const pageNum = Number(target.dataset.ocrPage) || leafOf(at) || 1;
+    const rawBox = target.dataset.ocrBox;
+    const box = rawBox ? rawBox.split(',').map(Number) : null;
+    // Fallback vertical estimate if an older OCR'd book lacks normalized coordinates
+    let frac = 0.2;
+    if (!box) {
+      const blk = target.closest('[data-block]');
+      const P = flow.active;
+      if (blk && P) {
+        const onPage = [...P.blocks.values()].filter((x) => x.b.page === pageNum);
+        const idx = onPage.findIndex((x) => x.el === blk);
+        if (idx >= 0 && onPage.length > 0) frac = 0.1 + (idx / Math.max(1, onPage.length)) * 0.72;
+      }
+    }
+    try {
+      const pic = await original.crop(pageNum, box, frac);
+      if (dead || mine !== cropSeq || !pic || !target.isConnected) return;
+      ocrCrop.replaceChildren(pic.canvas);
+      ocrCrop.hidden = false;
+      positionCrop(target, pic.width, pic.height);
+    } catch {
+      if (mine === cropSeq) hideCrop();
+    }
+  }
+  scroller.addEventListener('pointerover', (e) => { const u = e.target.closest?.('.ocr-unsure'); if (u) showCrop(u); });
+  scroller.addEventListener('pointerout', (e) => {
+    const u = e.target.closest?.('.ocr-unsure');
+    if (u && (!e.relatedTarget || !u.contains(e.relatedTarget))) hideCrop();
+  });
+  scroller.addEventListener('focusin', (e) => { const u = e.target.closest?.('.ocr-unsure'); if (u) showCrop(u); });
+  scroller.addEventListener('focusout', (e) => {
+    const u = e.target.closest?.('.ocr-unsure');
+    if (u && (!e.relatedTarget || !u.contains(e.relatedTarget))) hideCrop();
+  });
+  scroller.addEventListener('scroll', hideCrop, { passive: true });
+
+  ensureOriginalButton();
+  if (ocrFoot && !book.work.machineReading) renderOcrFoot('ready');
   const ready = show(route); paint(); pressed(); if (original?.open) original.draw(); notes.recover();   // words that a closed window left behind
+  if (ocrFoot) ready.then(() => { if (!dead) pollOcr(); });
 
   return {
     ready, flow, notes, key, work: book.work.id,
@@ -225,6 +490,6 @@ export function mount(host, route, ctx) {
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) notes.follow(P, book.marks(P.id, P.chapter.blocks)); } }); aloud?.draw(); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); notes.destroy(); aloud?.destroy(); panel.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); notes.destroy(); aloud?.destroy(); panel.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }

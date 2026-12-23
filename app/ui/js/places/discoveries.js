@@ -15,7 +15,7 @@ import { pile } from '../mind/pile.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
-import { directionOf } from '../script.js';
+import { runs } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
@@ -550,7 +550,7 @@ function index(page, kind) {
   const words = (n, side) =>
     h(
       'span',
-      { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}`, dir: directionOf(n.quote || '') },
+      { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}`, ...runs(n.quote || '') },
       h('bdi', { dir: 'auto' }, isNote(n.ref) ? noteLine(n.quote) : n.quote),
     );
   const row = (d, i) =>
