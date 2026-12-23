@@ -13,6 +13,7 @@ import {
   LANG_MAP,
   normalizeLanguage,
   computeFingerprint,
+  withWorkLock,
 } from './common.mjs';
 import {
   computeWorkFingerprint,
@@ -1103,82 +1104,77 @@ export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { pr
   if (!calibreMeta || typeof calibreMeta !== 'object') return null;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const metaPath = safeResolve(bookDir, 'meta.json');
-  const meta = await readJsonIfExists(metaPath, null);
-  if (!meta || typeof meta !== 'object') return null;
+  // You may change the details of the book in this very moment.
+  const next = await withWorkLock(path.resolve(bookDir), async () => {
+    const meta = await readJsonIfExists(metaPath, null);
+    if (!meta || typeof meta !== 'object') return null;
 
-  // Read first: when the disk is gone, the book is not taken for finished, and gets all of this when it is back.
-  let coverBuf = null;
-  if (calibreMeta.coverPath && !meta.coverCustom && (!preserveExisting || !meta.cover)) {
+    const next = { ...meta };
+    const isUnknownAuthor = !next.author || /^unknown$/i.test(String(next.author).trim());
+    const isBlankTitle = !next.title || /^(?:untitled|unknown)$/i.test(String(next.title).trim());
+
+    if (calibreMeta.title && (!preserveExisting || isBlankTitle)) {
+      next.title = calibreMeta.title;
+      next.short = computeShortTitle(calibreMeta.title);
+    }
+    if (calibreMeta.author && (!preserveExisting || isUnknownAuthor)) {
+      next.author = calibreMeta.author;
+      next.authorSort = calibreMeta.authorSort || computeAuthorSort(calibreMeta.author);
+    }
+    if (Number.isInteger(calibreMeta.year) && (!preserveExisting || !Number.isInteger(next.year))) {
+      next.year = calibreMeta.year;
+      next.yearLabel = String(calibreMeta.year);
+    }
+    if (calibreMeta.language && (!preserveExisting || !next.language)) next.language = calibreMeta.language;
+    if (calibreMeta.publisher && (!preserveExisting || !next.publisher)) next.publisher = calibreMeta.publisher;
+    if (calibreMeta.isbn && (!preserveExisting || !next.isbn)) next.isbn = calibreMeta.isbn;
+    if (calibreMeta.doi && (!preserveExisting || !next.doi)) next.doi = calibreMeta.doi;
+    if (calibreMeta.series && (!preserveExisting || !next.series)) {
+      next.series = calibreMeta.series;
+      if (typeof calibreMeta.seriesIndex === 'number' && Number.isFinite(calibreMeta.seriesIndex)) {
+        next.seriesIndex = calibreMeta.seriesIndex;
+      }
+    }
+    // A tag that came from Calibre before and is no longer here was taken away by you, and stays away.
+    if (Array.isArray(calibreMeta.tags) && calibreMeta.tags.length > 0) {
+      const cameBefore = Array.isArray(next.calibreTags) ? next.calibreTags : next.calibreKey ? calibreMeta.tags : [];
+      const fresh = preserveExisting ? calibreMeta.tags.filter((t) => !cameBefore.includes(t)) : calibreMeta.tags;
+      next.tags = [...new Set([...(Array.isArray(next.tags) ? next.tags : []), ...fresh])];
+      next.calibreTags = [...new Set([...cameBefore, ...calibreMeta.tags])];
+    }
+    if (calibreMeta.description && !next.description) {
+      next.description = calibreMeta.description;
+    }
+    if (Number.isInteger(calibreMeta.calibreId)) {
+      next.calibreId = calibreMeta.calibreId;
+    }
+    if (typeof calibreMeta.calibreKey === 'string' && calibreMeta.calibreKey.trim()) {
+      next.calibreKey = calibreMeta.calibreKey.trim();
+    }
+    next.fingerprint = computeFingerprint(next.title, next.author);
+
+    await atomicWriteJson(metaPath, next);
+    return next;
+  });
+  if (!next) return null;
+
+  // Copy Calibre's cover.jpg if present and the book has no custom cover yet (and not replacing an existing cover)
+  if (calibreMeta.coverPath && !next.coverCustom && (!preserveExisting || !next.cover)) {
+    let coverBuf = null;
     try {
       coverBuf = await fs.readFile(calibreMeta.coverPath);
     } catch (err) {
       if (await coverLost()) throw err;
     }
-  }
-
-  const next = { ...meta };
-  const isUnknownAuthor = !next.author || /^unknown$/i.test(String(next.author).trim());
-  const isBlankTitle = !next.title || /^(?:untitled|unknown)$/i.test(String(next.title).trim());
-
-  if (calibreMeta.title && (!preserveExisting || isBlankTitle)) {
-    next.title = calibreMeta.title;
-    next.short = computeShortTitle(calibreMeta.title);
-  }
-  if (calibreMeta.author && (!preserveExisting || isUnknownAuthor)) {
-    next.author = calibreMeta.author;
-    next.authorSort = calibreMeta.authorSort || computeAuthorSort(calibreMeta.author);
-  }
-  if (Number.isInteger(calibreMeta.year) && (!preserveExisting || !Number.isInteger(next.year))) {
-    next.year = calibreMeta.year;
-    next.yearLabel = String(calibreMeta.year);
-  }
-  if (calibreMeta.language && (!preserveExisting || !next.language)) next.language = calibreMeta.language;
-  if (calibreMeta.publisher && (!preserveExisting || !next.publisher)) next.publisher = calibreMeta.publisher;
-  if (calibreMeta.isbn && (!preserveExisting || !next.isbn)) next.isbn = calibreMeta.isbn;
-  if (calibreMeta.doi && (!preserveExisting || !next.doi)) next.doi = calibreMeta.doi;
-  if (calibreMeta.series && (!preserveExisting || !next.series)) {
-    next.series = calibreMeta.series;
-    if (typeof calibreMeta.seriesIndex === 'number' && Number.isFinite(calibreMeta.seriesIndex)) {
-      next.seriesIndex = calibreMeta.seriesIndex;
-    }
-  }
-  const hadCalibreAlready = Boolean(next.calibreKey);
-  const existingTags = Array.isArray(next.tags) ? next.tags : [];
-  if (
-    Array.isArray(calibreMeta.tags) &&
-    calibreMeta.tags.length > 0 &&
-    (!preserveExisting || (!hadCalibreAlready && existingTags.length === 0))
-  ) {
-    next.tags = [...new Set([...existingTags, ...calibreMeta.tags])];
-  }
-  if (calibreMeta.description && !next.description) {
-    next.description = calibreMeta.description;
-  }
-  if (Number.isInteger(calibreMeta.calibreId)) {
-    next.calibreId = calibreMeta.calibreId;
-  }
-  if (typeof calibreMeta.calibreKey === 'string' && calibreMeta.calibreKey.trim()) {
-    next.calibreKey = calibreMeta.calibreKey.trim();
-  }
-  next.fingerprint = computeFingerprint(next.title, next.author);
-
-  await atomicWriteJson(metaPath, next);
-
-  // Copy Calibre's cover.jpg if present and the book has no custom cover yet (and not replacing an existing cover)
-  if (coverBuf) {
     try {
-      if (coverBuf.length > 0) {
-        const res = await setWorkCover(archiveDir, workId, coverBuf);
-        if (res && res.work) {
-          // Clear coverCustom since this is the imported book's publisher/Calibre cover, not a manual override
-          const updated = await readJsonIfExists(metaPath, null);
-          if (updated && updated.coverCustom) {
-            delete updated.coverCustom;
-            await atomicWriteJson(metaPath, updated);
-            return updated;
-          }
-          return res.work;
-        }
+      if (coverBuf?.length > 0) {
+        await setWorkCover(archiveDir, workId, coverBuf);
+        // Clear coverCustom since this is the imported book's publisher/Calibre cover, not a manual override
+        return await withWorkLock(path.resolve(bookDir), async () => {
+          const { coverCustom, ...updated } = await readJsonIfExists(metaPath, null);
+          if (coverCustom) await atomicWriteJson(metaPath, updated);
+          return updated;
+        });
       }
     } catch {
       // Non-fatal: keep book's own cover or title-hashed spine

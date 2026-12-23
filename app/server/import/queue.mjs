@@ -511,6 +511,13 @@ export class ImportQueue extends EventEmitter {
     return true;
   }
 
+  /** The book is here, with its details. Only its cover is still to come. */
+  async _coverWaits(rec) {
+    if (!(await this._waitsForDisk(rec))) return false;
+    rec.calibreMeta = { coverPath: rec.calibreMeta.coverPath, onlyCover: true };
+    return true;
+  }
+
   _lookForDisks() {
     if (this.awayTimer || this.closed || !this.awayRoots.size) return;
     this.awayTimer = setTimeout(async () => {
@@ -1010,11 +1017,11 @@ export class ImportQueue extends EventEmitter {
       if (alreadyCommitted) {
         this.activeCommitted = true;
         let finalWork = alreadyCommitted;
-        if (rec.calibreMeta && !alreadyCommitted.calibreKey) {
+        if (rec.calibreMeta && (rec.calibreMeta.onlyCover || !alreadyCommitted.calibreKey)) {
           const { applyCalibreMetadata } = await import('./calibre.mjs');
           const updated = await applyCalibreMetadata(this.archiveDir, alreadyCommitted.id, rec.calibreMeta, {
             preserveExisting: rec.mode === 'replace',
-            coverLost: () => this._waitsForDisk(rec),
+            coverLost: () => this._coverWaits(rec),
           });
           if (updated) finalWork = updated;
         }
@@ -1169,7 +1176,7 @@ export class ImportQueue extends EventEmitter {
         const { applyCalibreMetadata } = await import('./calibre.mjs');
         const updated = await applyCalibreMetadata(this.archiveDir, finalWork.id, rec.calibreMeta, {
           preserveExisting: rec.mode === 'replace',
-          coverLost: () => this._waitsForDisk(rec),
+          coverLost: () => this._coverWaits(rec),
         });
         if (updated) finalWork = updated;
       }

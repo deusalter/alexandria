@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { applyCalibreMetadata, runCalibreImport } from '../server/import/calibre.mjs';
 import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
+import { updateWorkMeta } from '../server/import/works.mjs';
 import { calibreLibrary } from './helpers/calibre-library.mjs';
 
 let failed = 0;
@@ -89,16 +90,38 @@ await check('you can let go of those that wait, and a single file that was delet
   await close(archive);
 });
 
-await check('a cover that is lost with its disk leaves the book unfinished; one that is only gone does not', async () => {
-  const archive = path.join(root, 'three');
-  await fs.mkdir(path.join(archive, 'books/w-one'), { recursive: true });
-  const file = path.join(archive, 'books/w-one/meta.json');
-  await fs.writeFile(file, JSON.stringify({ id: 'w-one', title: 'One', author: 'Ada Tester' }));
-  const details = { title: 'Harbour One', calibreKey: 'calibre:1', coverPath: path.join(root, 'nowhere', 'cover.jpg') };
-  await assert.rejects(applyCalibreMetadata(archive, 'w-one', details, { coverLost: async () => true }));
-  assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).calibreKey, undefined);
-  await applyCalibreMetadata(archive, 'w-one', details);
-  assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).title, 'Harbour One');
+await check('the cover of a book whose disk goes just then comes later; its details are there at once, and what you change stays', async () => {
+  const archive = path.join(root, 'three'), library = path.join(root, 'Cover Library');
+  await calibreLibrary(library, [{ title: 'Harbour One', author: 'Ada Tester', tags: ['Sea'], cover: true, files: { txt: 'Harbour 1\nby nobody\n\nChapter 1\n\nThe tide was one foot high.\n' } }]);
+  const queue = queueOf(archive);
+  await queue.ensureLoaded();
+  queue.processing = true;
+  await runCalibreImport(archive, { folder: library });
+  const cover = 'Ada Tester/Harbour One (1)/cover.png', bytes = await fs.readFile(path.join(library, cover));
+  await fs.rm(path.join(library, cover)); // so that the disk goes when the cover is asked for, and not before
+  const waits = queue._coverWaits;
+  queue._coverWaits = async (rec) => { queue._coverWaits = waits; await unplug(library); return waits.call(queue, rec); };
+  queue.processing = false; queue._kickWorker();
+  await until('it waits', async () => (await queue.list()).away[0]?.count === 1);
+  const [then] = await meta(archive);
+  assert.deepEqual([then.title, then.tags, then.cover || null], ['Harbour One', ['Sea'], null]);
+  await updateWorkMeta(archive, then.id, { title: 'My Harbour', tags: [] });
+  await fs.writeFile(path.join(`${library} (away)`, cover), bytes);
+  await plugIn(library);
+  await until('it is done', async () => (await states(queue))[0] === 'done');
+  const [now] = await meta(archive);
+  assert.deepEqual([now.title, now.tags, Boolean(now.cover), now.coverCustom], ['My Harbour', [], true, undefined]);
+  await close(archive);
+});
+
+await check('when a book is replaced, tags that are new in Calibre come, and those you took away do not', async () => {
+  const archive = path.join(root, 'five'), file = path.join(archive, 'books/w-one/meta.json');
+  const apply = async (tags, preserveExisting = true) => (await applyCalibreMetadata(archive, 'w-one', { calibreKey: 'c:1', title: 'One', tags }, { preserveExisting })).tags;
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify({ id: 'w-one', title: 'One', author: 'Ada Tester', tags: ['mine'] }));
+  assert.deepEqual(await apply(['Nature', 'Sea']), ['mine', 'Nature', 'Sea']);
+  await updateWorkMeta(archive, 'w-one', { tags: ['mine', 'Sea'] });
+  assert.deepEqual(await apply(['Nature', 'Sea', 'Harbours']), ['mine', 'Sea', 'Harbours']);
 });
 
 await check('when the best format of a book cannot be read the next one is, and when none can the first is said', async () => {
