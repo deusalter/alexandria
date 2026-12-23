@@ -59,6 +59,15 @@ try {
     await onPage('Low Water');
   });
 
+  await check('the book you are pressing when another one comes is the one you get', async () => {
+    const book1 = page.locator('.shelf [role=option][aria-selected=false]').first(), id = await book1.getAttribute('id'), b = await book1.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
+    await elsewhere(() => importEpubApi(srv.baseUrl, book('Spring Tide'), 'spring.epub'));
+    await page.mouse.up();
+    await page.waitForFunction(id => document.getElementById(id)?.getAttribute('aria-selected') === 'true', id);
+    await onPage('Spring Tide');
+  });
+
   await check('the classic you chose stays chosen, with the keyboard on the shelf, when another is added elsewhere', async () => {
     await start('#library/classics');
     await page.waitForSelector('.shelf .offered');

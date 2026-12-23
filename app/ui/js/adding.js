@@ -100,7 +100,7 @@ async function show() {
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
   // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.
   const page = document.querySelector('#main .page');
-  for (let i = 0; menuOpen() || (i < 20 && document.querySelector('#main :active')); i++) await new Promise(done => setTimeout(done, 150));
+  for (let i = 0; menuOpen() || (i < 20 && document.querySelector('#main :active')); ) { if (!menuOpen()) i++; await new Promise(done => setTimeout(done, 150)); }
   if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
   if (document.activeElement?.classList.contains('adding-url-in')) return;
