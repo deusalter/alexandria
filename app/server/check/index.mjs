@@ -355,13 +355,13 @@ function said(done, asked) {
   return `${done.length.toLocaleString('en')} ${books ? 'book' : 'file'}${done.length === 1 ? ' is' : 's are'} ${how}.${left ? ` ${left.toLocaleString('en')} could not be, and ${left === 1 ? 'is' : 'are'} still listed.` : ''}${done.every((d) => d.kept) ? (books ? ' What was there is in the trash.' : ' The broken ones are in the trash.') : ''}`;
 }
 
-/** Do the one thing offered for an entry (or for several at once), or take back what was just done. */
 /** The line goes, so what it said of a book is said once more: it is so in the Reader too. */
 function leftSo(items) {
   if (items.length === 1) return `Left as it is.${items[0].stays ? ` ${items[0].stays}` : ''}`;
   return `Left as they are.${items.some((i) => i.stays) ? ` What is missing from them stays missing${items.some((i) => i.stays?.endsWith(' in the Reader.')) ? ' in the Reader' : ''}.` : ''}`;
 }
 
+/** Do the one thing offered for an entry (or for several at once), or take back what was just done. */
 export async function resolveCheck(archiveDir, body) {
   const a = of(archiveDir);
   const ids = Array.isArray(body?.ids) ? body.ids : typeof body?.id === 'string' ? [body.id] : [];
