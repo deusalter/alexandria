@@ -397,21 +397,17 @@ export async function runIsolatedAgentPrompt({
     throw err;
   }
   const activeRunner = getConversationRunner();
-  if (!activeRunner) {
-    if (allowContestAgents) assertIsolatedContestAgent(agentId);
-    else assertIsolatedJudgeAgent(agentId);
-  }
-  if (signal?.aborted) {
-    const err = new Error('Discovery check cancelled.');
-    err.aborted = true;
-    throw err;
-  }
-
-  const resolvedBin = activeRunner ? null : (bin || await resolveInstalledJudgeBin(agentId));
-  if (!activeRunner && !resolvedBin) {
-    const err = new Error(`Agent ${agentId} is not installed.`);
+  let resolvedBin = null;
+  try {
+    if (!activeRunner) {
+      if (allowContestAgents) assertIsolatedContestAgent(agentId);
+      else assertIsolatedJudgeAgent(agentId);
+    }
+    if (signal?.aborted) throw Object.assign(new Error('Discovery check cancelled.'), { aborted: true });
+    if (!activeRunner) resolvedBin = bin || await resolveInstalledJudgeBin(agentId);
+    if (!activeRunner && !resolvedBin) throw Object.assign(new Error(`Agent ${agentId} is not installed.`), { statusCode: 503 });
+  } catch (err) {
     if (archiveDir && outboundId) await markUnsent(archiveDir, outboundId, err.message).catch(() => {});
-    err.statusCode = 503;
     throw err;
   }
 

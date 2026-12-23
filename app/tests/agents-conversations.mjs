@@ -25,6 +25,7 @@ import {
 } from '../server/agents.mjs';
 import { createActionStreamSplitter } from '../server/agents/stream-splitter.mjs';
 import { buildAgentInvocation, streamAgentReply } from '../server/agents/cli.mjs';
+import { runIsolatedAgentPrompt } from '../server/connections/judge.mjs';
 import { startServer } from '../server/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -612,10 +613,13 @@ async function main() {
         const absent = { executable: path.join(archiveDir, 'no-such-program'), prefixArgs: [] };
         assert.ok((await tried(absent)).unsent, 'a program that is not there');
         assert.ok((await tried(absent, { signal: AbortSignal.abort() })).unsent, 'stopped before it began');
+        const { id } = await recordOutbound(archiveDir, { agent: 'claude', items: [{ ref: 't-sea-log-1:1', text: 'Words.' }] });
+        await assert.rejects(runIsolatedAgentPrompt({ agent: 'claude', prompt: 'Hello', archiveDir, outboundId: id, signal: AbortSignal.abort() }));
+        assert.ok((await listOutbound(archiveDir, { limit: 1 }))[0].unsent, 'a discovery check stopped before it began');
         const started = await tried({ executable: process.execPath, prefixArgs: [quits] });
         assert.equal(started.unsent, undefined, 'it had begun, and may have read the question');
         assert.equal(started.items[0].text, 'Words.');
-        assert.equal((await listOutbound(archiveDir, { limit: 3 })).filter((r) => r.unsent).length, 2);
+        assert.equal((await listOutbound(archiveDir, { limit: 4 })).filter((r) => r.unsent).length, 3);
       } finally {
         await fs.rm(quits, { force: true });
       }

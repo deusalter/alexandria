@@ -128,6 +128,8 @@ try {
     equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => x.children[1].textContent)), ['Refused · “lamps”', 'Not sent · The Northern Soundings'], 'Sent');
     await sent.nth(0).click(); equal(await page.locator('.see-sent:visible').innerText(), 'Access is off.', 'Refused'); await sent.nth(0).click();
     await sent.nth(1).click(); ok(/^Codex is not installed on this computer\./.test(await page.locator('.see-sent:visible').innerText()), 'it does not say why it did not leave');
+    const air = await page.locator('.see-sent:visible').evaluate(x => x.children[1].getBoundingClientRect().top - x.children[0].getBoundingClientRect().bottom);
+    ok(air >= 8, 'the reason touches the passage under it: ' + air);
   });
 
   await check('the command is copied whole, for an agent that is here', async () => {

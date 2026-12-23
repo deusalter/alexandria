@@ -67,8 +67,10 @@ function parseClaimsJson(raw) {
 
 const YOU = /^(?:you|human|owner)$/i;
 const SPOKEN_BY_AN_AGENT = new RegExp(`^\\s*[*_]*(?:${Object.values(AGENT_DISPLAY_NAME).join('|')}|Claude|Gemini|ChatGPT)[*_]*\\s*:`, 'i');
-/** What stands in a page of yours in your own voice: neither what you copied there as a quotation nor an agent's line. */
-const inYourVoice = (text) => String(text || '').split(/\r?\n/).filter((line) => !/^\s*>/.test(line) && !SPOKEN_BY_AN_AGENT.test(line)).join('\n');
+/** Without what you copied there as a quotation. */
+const unquoted = (text) => String(text || '').split(/\r?\n/).filter((line) => !/^\s*>/.test(line)).join('\n');
+/** What stands in a page of yours in your own voice: neither a quotation nor an agent's line. */
+const inYourVoice = (text) => unquoted(text).split('\n').filter((line) => !SPOKEN_BY_AN_AGENT.test(line)).join('\n');
 /** Whose words they are does not hang on capitals or on where a line breaks. */
 const saysIt = (text, quote) => {
   const [all, wanted] = [String(text || '').toLowerCase(), quote.toLowerCase()];
@@ -77,10 +79,10 @@ const saysIt = (text, quote) => {
 
 /** What you wrote yourself in the place `ref` names, or null when nothing there is yours. */
 async function yourWordsAt(archiveDir, ref, { annotationById, memoryById, manuscriptById }) {
-  if (ref.startsWith('a-')) return annotationById.get(ref)?.note || null; // a highlight alone holds a book's words
+  if (ref.startsWith('a-')) return inYourVoice(annotationById.get(ref)?.note) || null; // a highlight alone holds a book's words
   if (ref.startsWith('h-')) {
     const entry = memoryById.get(ref);
-    if (entry?.turns) return entry.turns.filter((t) => YOU.test(t?.who || '')).map((t) => t.text).join('\n');
+    if (entry?.turns) return entry.turns.filter((t) => YOU.test(t?.who || '')).map((t) => unquoted(t.text)).join('\n');
     return entry && YOU.test(entry.voice || 'you') ? inYourVoice((entry.text || []).join('\n')) : null;
   }
   if (ref.startsWith('ms-')) {
@@ -90,24 +92,24 @@ async function yourWordsAt(archiveDir, ref, { annotationById, memoryById, manusc
   }
   if (ref.startsWith('note:')) {
     const file = safeResolve(path.join(archiveDir, 'memory', 'notes'), ref.slice('note:'.length).split('#')[0]);
-    return inYourVoice(await fs.readFile(file, 'utf8')) || null;
+    return inYourVoice((await fs.readFile(file, 'utf8')).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '')) || null; // what stands above a note is about it
   }
   if (ref.startsWith('s-')) {
     const [id, turn] = ref.split(/[:#]/);
-    const talk = await readJsonIfExists(safeResolve(archiveDir, 'summons', `${id}.json`), null);
+    const talk = await readJsonIfExists(safeResolve(path.join(archiveDir, 'summons'), `${id}.json`), null);
     const mine = (talk?.turns || []).filter((t) => t?.by === 'you' && (!turn || t.id === turn)).map((t) => t.text);
-    return (talk && !talk.turns?.length ? talk.prompt : mine.join('\n')) || null;
+    return unquoted(talk && !talk.turns?.length ? talk.prompt : mine.join('\n')) || null;
   }
   return null;
 }
 
 async function computeEvidenceYours(archiveDir, ev, known) {
   const ref = typeof ev?.ref === 'string' ? ev.ref.trim() : '';
-  if (ref.startsWith('note-folder:')) return true;
+  const quote = typeof ev?.quote === 'string' ? ev.quote.trim() : '';
+  if (ref.startsWith('note-folder:')) return !quote; // a folder names no words: what is quoted from it cannot be found
   if (!known.said.has(ref)) known.said.set(ref, yourWordsAt(archiveDir, ref, known).catch(() => null));
   const yours = await known.said.get(ref);
   if (!yours?.trim()) return false;
-  const quote = typeof ev.quote === 'string' ? ev.quote.trim() : '';
   return !quote || saysIt(yours, quote);
 }
 
