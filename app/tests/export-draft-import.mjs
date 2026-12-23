@@ -175,6 +175,7 @@ try {
     assert.equal(imported.manuscript.subtitle, 'Notes from the Firth');
     assert.equal(imported.manuscript.byline, 'Clara Fenwick');
     assert.equal(imported.manuscript.author, 'Clara Fenwick');
+    assert.equal(imported.manuscript.targetWords, null, 'nobody has said how long it is to be');
     assert.equal(imported.chapters.length, 2);
 
     const ch1 = imported.chapters[0];
