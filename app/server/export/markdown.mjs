@@ -628,25 +628,31 @@ function parsePassageLocator(rawLocator) {
   return { label: 'page', value: s };
 }
 
+// A chapter's number, or two of them: "Chapter 2-3" and "Chapter II–IV" name both.
+const NUMBER = '(?:\\d+(?:[-\\u2013]\\d+)?|[ivxlcdm]+(?:[-\\u2013][ivxlcdm]+)?)';
+const NUMBERED = new RegExp(`^chapter\\s+(${NUMBER})\\b`, 'i');
+const BARE = new RegExp(`^chapter\\s+(${NUMBER})\\s*$`, 'i');
+const TITLED = new RegExp(`^chapter\\s+(${NUMBER})\\s*[:.\\-\\u2013\\u2014]\\s*(.+)$`, 'i');
+
 function formatChapterLocatorParts(chapter, chapterLabel) {
   const ch = String(chapter || '').trim();
   const lbl = String(chapterLabel || '').trim();
 
   // Only emit a chapter number when the book's own label or title states one (never from file index `ch.n`).
-  const lblNum = /^chapter\s+(\d+|[ivxlcdm]+)\b/i.exec(lbl);
+  const lblNum = NUMBERED.exec(lbl);
   if (lblNum) {
     const chLower = ch.toLowerCase();
     const lblLower = lbl.toLowerCase();
-    const extraTitle = ch && chLower !== lblLower && !/^chapter\s+(\d+|[ivxlcdm]+)\s*$/i.test(ch)
+    const extraTitle = ch && chLower !== lblLower && !BARE.test(ch)
       ? `, \u201C${ch}\u201D`
       : '';
     return { chNum: lblNum[1], extraTitle, sectionTitle: '' };
   }
 
   if (ch) {
-    const bareNum = /^chapter\s+(\d+|[ivxlcdm]+)\s*$/i.exec(ch);
+    const bareNum = BARE.exec(ch);
     if (bareNum) return { chNum: bareNum[1], extraTitle: '', sectionTitle: '' };
-    const numbered = /^chapter\s+(\d+|[ivxlcdm]+)\s*[:.\-\u2013\u2014]\s*(.+)$/i.exec(ch);
+    const numbered = TITLED.exec(ch);
     if (numbered) return { chNum: numbered[1], extraTitle: `, \u201C${numbered[2].trim()}\u201D`, sectionTitle: '' };
     return { chNum: '', extraTitle: '', sectionTitle: ch };
   }

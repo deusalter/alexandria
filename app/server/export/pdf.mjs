@@ -2162,7 +2162,9 @@ export function choosePlaywrightLaunchCandidates({ executablePath } = {}) {
   ];
 }
 
-function raceWithDeadline(promise, { deadline, signal, crashPromise }) {
+export function raceWithDeadline(promise, { deadline, signal, crashPromise }) {
+  // It may still fail after the time is up, when nobody is waiting for it: that must not bring the server down.
+  Promise.resolve(promise).catch(() => {});
   if (signal?.aborted) return Promise.reject(pdfAbortedError(signal.reason));
   const remaining = deadline - Date.now();
   if (remaining <= 0) return Promise.reject(pdfTimeoutError());

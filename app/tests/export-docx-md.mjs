@@ -477,6 +477,13 @@ try {
     assert.equal(onDisk, ch1Text);
   });
 
+  await check('A chapter label that names two chapters keeps both in a citation', async () => {
+    for (const [chapter, shown] of [['Chapter 2-3', /2[-\u2013]3/], ['Chapter II\u2013IV', /II[-\u2013]IV|2[-\u2013]4/i]]) {
+      const cited = await formatPassageCitation(tmpDir, { quote: 'The same words.', author: 'Clara Fenwick', title: 'Letters', chapter, locator: '\u00B64', style: 'chicago' });
+      assert.match(cited.citation, shown, cited.citation);
+    }
+  });
+
   await check('Passage citation resolves book/chapter/block via Scholar CSL in Chicago, Author-Date, MLA, APA, Plain, and custom CSL', async () => {
     const chi = await formatPassageCitation(tmpDir, {
       workId: 'w-moby-dick',
