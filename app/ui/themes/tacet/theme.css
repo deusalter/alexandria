@@ -211,6 +211,10 @@ html[data-theme=tacet][data-light=night] .page.reader .column {
 html[data-theme=tacet] .page.studio .desk-sides .column {
   box-shadow: -38px 0 0 0 var(--t-studio-leaf), 38px 0 0 0 var(--t-studio-leaf);
 }
+/* Only the page: it runs to the edges of the window. */
+html[data-theme=tacet] body.only-page {
+  --leaf: var(--t-studio-leaf);
+}
 
 html[data-theme=tacet] .column {
   background: var(--leaf);
@@ -234,6 +238,11 @@ html[data-theme=tacet] .page.studio .column {
   border-top: 6px solid var(--p-you);
   padding: 26px 22px 44px;
   box-shadow: 0 1px 0 var(--rule);
+}
+
+/* Notes: by day the page is the paper of the Studio, or it would be a frame on its own ground */
+html[data-theme=tacet]:not([data-light=night]) .nt-leaf {
+  --leaf: var(--t-studio-leaf);
 }
 
 html[data-theme=tacet] .page.studio .text-title {
@@ -295,7 +304,7 @@ html[data-theme=tacet] .pn {
   display: none;
 }
 
-html[data-theme=tacet] .blk {
+html[data-theme=tacet] .blk:where(:not(.letter, .blk-quote)) {
   margin-bottom: 0.35em;
 }
 
@@ -564,7 +573,7 @@ html[data-theme=tacet] .mk-agent.mk-inferred .who {
 }
 
 html[data-theme=tacet] .mk-agent .mk-name,
-html[data-theme=tacet] .mk-name[data-agent=claude] { color: var(--t-claude-t); }
+html[data-theme=tacet] :is(.mk-name[data-agent=claude], .desk-sides .said-spot:not([data-agent=codex], [data-agent=antigravity])) { color: var(--t-claude-t); }
 html[data-theme=tacet] .mk-name[data-agent=codex] { color: var(--t-codex-t); }
 html[data-theme=tacet] .mk-name[data-agent=antigravity] { color: var(--t-ag-t); }
 html[data-theme=tacet] .mk-agent .mk-name { color: var(--at); font-weight: 600; }
