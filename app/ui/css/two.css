@@ -27,7 +27,6 @@
 .du-none.empty { position: absolute; top: calc(100% + var(--s-5)); inset-inline: 0; z-index: 1; }
 .du-none > span:first-child { flex-basis: 100%; }
 .du-none .mbt { padding-inline: 0 var(--s-2); text-decoration: underline; text-underline-offset: 4px; }
-.du-calls { font: 400 var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
 .du-rows { grid-area: 3 / 1 / 4 / -1; overflow: hidden auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-4)); padding: var(--s-2) var(--s-4) var(--s-7); display: grid; align-content: start; row-gap: var(--s-5); mask-image: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); }
 .du-book { grid-area: 3 / 2; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; z-index: 1; }
 .du-book[hidden] { display: none; }
@@ -48,9 +47,6 @@ html .duo .du-point .du-say.mk-agent[data-agent] { font-size: var(--t-3); line-h
 .du-by { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .duo .ec-acts { padding: var(--s-2) 0 0; }
 .duo .ec-none { padding-top: var(--s-2); }
-.threads g[data-agent=claude] { --thread: var(--p-claude); }
-.threads g[data-agent=codex] { --thread: var(--p-codex); }
-.threads g[data-agent=antigravity] { --thread: var(--p-antigravity); }
 /* Both answers as they were given. */
 .whole > .du-rows { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(96 * var(--u)); }
 .whole > .du-rows > .du-whole { max-width: 38em; }
@@ -65,14 +61,6 @@ html .duo .du-point .du-say.mk-agent[data-agent] { font-size: var(--t-3); line-h
 .du-reply:focus-within { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
 html .duo .du-reply .dl-line:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
 .du-reply .dl-line { flex: 1; min-width: 0; max-height: 9em; color: var(--ground-ink); }
-/* In the margin: the objection is a slip of its own, hanging from the claim, in the colour and the letters of whoever makes it. */
-html .gloss > .gx-other.mk-agent[data-agent] { position: relative; box-sizing: border-box; z-index: 1; margin: var(--s-3) calc(-1 * var(--s-2)) 0 var(--s-3); padding: var(--s-2) var(--s-3) var(--s-2) calc(var(--s-4) + 2px); font-size: .94em; line-height: 1.45; }
-html[data-theme=mordant] .gloss > .gx-other.mk-agent[data-agent] { margin-bottom: calc(-1 * var(--s-5)); }
-html[data-theme=habitus] .gloss > .gx-other.mk-agent[data-agent] { border-inline-start: calc(4 * var(--u)) solid var(--a); }
-.gx-other .mk-name { display: block; }
-.gloss a.gloss-toggle { text-decoration: none; }
-.dl-who .dl-two { color: inherit; }
-.dl-who .du-calls { flex-basis: 100%; padding: var(--s-2) 0; color: var(--ink-soft); }
 
 /* In a narrow window the book lies above, and the two stay side by side under it; in a very narrow one they follow each other, point by point. */
 @media (max-width: 859px) {

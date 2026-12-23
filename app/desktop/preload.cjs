@@ -94,7 +94,7 @@ contextBridge.exposeInMainWorld('alexandriaDesktop', desktopApi);
 
 // ---------- 1. Crash recovery hydration (runs before page scripts) ----------
 const hydratedChIds = new Set();
-const UNSAVED = 'alexandria.unsaved'; // where the page keeps words that are not in the archive yet: '.<manuscript>' and '-notes'
+const UNSAVED = 'alexandria.unsaved'; // where the page keeps words that are not in the archive yet: '.<manuscript>', and '-notes <window> <note>'
 const keptUnsaved = new Set();
 
 function hydrateRecoveredDrafts() {
@@ -431,7 +431,7 @@ async function copyUnsaved(how = 'soon') {
     const key = 'unsaved:' + name.slice(UNSAVED.length), text = window.localStorage.getItem(name);
     let it = null;
     try { it = JSON.parse(text); } catch { /* not ours */ }
-    if (!it || !(name === UNSAVED + '-notes' ? Object.keys(it).length : it.order && !it.clean)) continue; // words, names or their order
+    if (!it || !(name.startsWith(UNSAVED + '-notes') ? Object.keys(it).length : it.order && !it.clean)) continue; // words, names or their order
     now.add(key);
     const payload = { key, title: '', text, route: window.location.hash || '', capturedAt: Date.now() };
     if (how === 'now') ipcRenderer.sendSync('desktop:save-draft-sync', payload);
@@ -468,10 +468,10 @@ function studioSaved() {
 
 // A note is out of the page's storage as soon as the archive has it. One the archive refuses stays there, and in the copy.
 function notesSettled() {
-  const until = Date.now() + 1000, name = UNSAVED + '-notes';
+  const until = Date.now() + 1000;
   return new Promise((resolve) => {
     const look = () => {
-      if (window.localStorage.getItem(name) === null || document.querySelector('.nt[data-unsaved]') || Date.now() > until) resolve();
+      if (!Object.keys(window.localStorage).some((name) => name.startsWith(UNSAVED + '-notes')) || document.querySelector('.nt[data-unsaved]') || Date.now() > until) resolve();
       else setTimeout(look, 20);
     };
     look();
@@ -503,10 +503,15 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   document.querySelectorAll('.nt[data-unsaved]').forEach((el) => el.removeAttribute('data-unsaved'));
   if (document.activeElement && document.activeElement.matches('.nt')) document.activeElement.blur();
   copyUnsaved('now');
-  const studio = studioSaved(), notes = keptUnsaved.has('unsaved:-notes') && notesSettled(), saved = await studio;
+  const studio = studioSaved(), notes = [...keptUnsaved].some((key) => key.startsWith('unsaved:-notes')) && notesSettled(), saved = await studio;
   await notes;
   await copyUnsaved('last');
-  if (studio) { ready({ saved, dirty: !saved }); return; }
+  if (studio) {
+    const typed = saved ? findOpenUnsavedComposers() : []; // the manuscript is safe; a question beside it is not sent yet
+    if (freeze) for (const field of typed) field.readOnly = true;
+    ready(typed.length ? { saved: false, dirty: true, reason: 'open-composer' } : { saved, dirty: !saved });
+    return;
+  }
   const info = syncTrackedEditor();
   if (freeze && info) {
     info.editor.readOnly = true;
