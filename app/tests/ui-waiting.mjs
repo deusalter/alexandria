@@ -73,6 +73,7 @@ try {
 
   await runner.check('the Library offers the page among its books; a book of yours is matched by hand', async () => {
     await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Outward Bound', author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'Chapter I. Outward', body: ['At dawn the cutter slipped past the breakwater into open water.'] }] }), 'outward.epub', srv.token);
+    for (let i = 1; i < 14; i++) await importEpubApi(srv.baseUrl, createSampleEpub({ title: `Pilot Book ${i}`, author: 'Ann Reed', year: String(1900 + i), chapters: [{ title: 'Chapter I', body: [`The ${i}. harbour of this coast has a light of its own.`] }] }), `pilot-${i}.epub`, srv.token);
     await open('#library');
     const pick = page.locator('[aria-label^="Which books"]').first();
     await comes(async () => (await waits()).total === 3);
@@ -80,16 +81,29 @@ try {
     await until(() => document.querySelector('.wait-one'));
     await turnTo('Middlemarch');
     await page.getByRole('button', { name: 'Match a book' }).click();
+    must(await page.locator('.menu-list button').count() === 15, 'Not every book can be matched: ' + await page.locator('.menu-list button').allTextContents());
     await page.locator('.menu-list button', { hasText: 'Northern Soundings' }).click();
     await until(() => /^None of these words are in/.test(document.getElementById('toast').textContent));
     must(await page.locator('.wait-head .primary').textContent() === 'Add the book', 'A book that has none of the words is taken for the one that is missing');
     await turnTo('The Second Voyage Out');
     await page.getByRole('button', { name: 'Match a book' }).click();
     must(await page.locator('.menu-list button').first().textContent() === 'Outward Bound', 'The likeliest book does not come first');
+    must(await page.locator('.menu-list > :nth-child(2)').evaluate(el => el.tagName) === 'HR' && await page.locator('.menu-list button').count() === 15, 'The others do not follow it, after a line');
     await page.keyboard.press('Enter');
     await until(() => /^1 highlight placed in Outward Bound/.test(document.getElementById('toast').textContent));
     await inHand('Middlemarch');
     must((await waits()).total === 2, 'The placed one still waits');
+  });
+
+  await runner.check('one is left out by keyboard alone', async () => {
+    await page.getByRole('button', { name: 'Match a book' }).focus();
+    for (let i = 0; i < 4 && !await page.evaluate(() => document.activeElement.matches('.wait-out')); i++) await page.keyboard.press('Tab');
+    must(await page.evaluate(() => document.activeElement.matches('.wait-out')), 'Tab does not come to it');
+    await until(() => getComputedStyle(document.activeElement).opacity === '1');
+    await page.keyboard.press('Space');
+    await until(() => document.querySelectorAll('.wait-one').length === 1);
+    await page.locator('#toast button').click();
+    await until(() => document.querySelectorAll('.wait-one').length === 2);
   });
 
   await runner.check('it goes back to the Library when nothing waits any more, and Undo comes back to it', async () => {

@@ -616,6 +616,12 @@ export class ImportQueue extends EventEmitter {
     return toPublicItem(rec);
   }
 
+  /** The Calibre books that wait here or are being read, by their keys. */
+  async comingFromCalibre() {
+    await this.ensureLoaded();
+    return new Set(this.records.filter((r) => (r.state === 'waiting' || r.state === 'reading') && r.calibreMeta?.calibreKey).map((r) => r.calibreMeta.calibreKey));
+  }
+
   async enqueueCalibreEntries(entries) {
     await this.ensureLoaded();
     if (!Array.isArray(entries) || entries.length === 0) return [];

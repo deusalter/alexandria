@@ -114,6 +114,19 @@ try {
     }
   });
 
+  await runner.check('books that are on their way already are not offered again', async () => {
+    const at = '**/api/import/calibre/dry-run';
+    await page.route(at, async route => { const answer = await route.fetch(), told = await answer.json(); for (const b of told.books) if (/^(Tide Bell|Salt Notes)$/.test(b.title)) b.state = 'coming'; await route.fulfill({ response: answer, json: told }); });
+    await open(); await lookInside(library); await main('Bring in 1 book');
+    await choose('Which books', 'On their way'); await until(() => document.querySelectorAll('.shelf [role=option]').length === 2);
+    must((await shelf()).every(b => !b[1]), 'They are drawn as left out');
+    must(/^on its way/.test(await page.locator('.shelf [aria-selected=true]').first().getAttribute('aria-description')), 'It does not say that it is on its way');
+    must(!/cannot be read|no file/.test(await page.locator('.lib-of').textContent()), 'It says that it cannot be read');
+    await page.unroute(at);
+    await open('lucubration'); await lookInside(library); await main('Bring in 3 books');
+    await choose('Order', 'by series'); await page.locator('.shelf').focus(); await page.keyboard.press('Home'); await word('Leave out the series').click(); await main('Bring in 1 book'); // as the next one finds it
+  });
+
   await runner.check('it stays as you left it when you look at something else', async () => {
     await page.evaluate(() => { location.hash = '#library'; }); await until(() => document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
     await page.goBack(); await main('Bring in 1 book');
@@ -146,7 +159,8 @@ try {
 
   await runner.check('many say how many are left, and go on when the app was closed half way', async () => {
     await open(); await lookInside(path.join(dir, 'Many')); await main('Bring in 24 books');
-    await page.getByRole('button', { name: 'None' }).click(); await main('Bring in'); await page.getByRole('button', { name: 'All', exact: true }).click(); await main('Bring in 24 books');
+    await page.getByRole('button', { name: 'None' }).focus(); await page.keyboard.press('Space'); await main('Bring in'); // Space presses the button you are on, not the book in hand
+    await page.getByRole('button', { name: 'All', exact: true }).click(); await main('Bring in 24 books');
     const was = here().length; await page.locator('.lib-go .primary').click();
     await until(() => /^Adding, \d+ left/.test(document.querySelector('.adding')?.textContent));
     await comes(() => here().length >= was + 2);

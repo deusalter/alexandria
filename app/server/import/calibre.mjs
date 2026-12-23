@@ -858,6 +858,7 @@ async function locateBookFiles(folder, b) {
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
   const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
   const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
+  const coming = await getImportQueue(archiveDir).comingFromCalibre(); // asked before what is here, so that a book that arrives meanwhile is one or the other
   const existing = await indexExistingWorks(archiveDir);
 
   const seriesCounts = new Map();
@@ -867,6 +868,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 
   let readyCount = 0;
   let alreadyInArchiveCount = 0;
+  let comingCount = 0;
   let unsupportedCount = 0;
   let missingFileCount = 0;
 
@@ -903,6 +905,9 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       } else if (existingWorkId) {
         state = 'here';
         alreadyInArchiveCount++;
+      } else if (coming.has(b.calibreKey)) {
+        state = 'coming';
+        comingCount++;
       } else {
         state = 'ready';
         readyCount++;
@@ -965,6 +970,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
     totalBooks: books.length,
     readyCount,
     alreadyInArchiveCount,
+    comingCount,
     unsupportedCount,
     missingFileCount,
     series,
@@ -1011,7 +1017,7 @@ export async function runCalibreImport(
 
   for (const b of plan.books) {
     if (selectedIds && !selectedIds.has(b.id)) continue;
-    if (!b._filePath || b.state === 'unsupported' || b.state === 'missing') {
+    if (!b._filePath || b.state === 'unsupported' || b.state === 'missing' || b.state === 'coming') {
       skipped++;
       continue;
     }

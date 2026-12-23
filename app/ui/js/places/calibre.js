@@ -36,7 +36,7 @@ async function look() {
       ...(b.state === 'here' ? { workId: b.workId } : { cover: b.cover ? { width: 2, height: 3, src: `/api/import/calibre/cover?folder=${encodeURIComponent(got.folder)}&id=${b.id}` } : null }),
     }));
     store.set('calibre.folder', got.folder);
-    Object.assign(mine, { folder: got.folder, books, out: new Set(), show: books.some(b => b.state === 'ready') ? 'ready' : books.some(b => b.state === 'here') ? 'here' : 'odd', sort: 'author' });
+    Object.assign(mine, { folder: got.folder, books, out: new Set(), show: SHOWS.find(([, , is]) => books.some(is))[0], sort: 'author' });
     await Promise.race([dye(mine, 120), new Promise(on => setTimeout(on, 1500))]); // the first of them come in their colours
   } catch (e) { mine.error = e.message; }
   mine.busy = false;
@@ -66,7 +66,7 @@ function where(page, close) {
   return { focus: () => box };
 }
 
-const SHOWS = [['ready', 'To bring in', b => b.state === 'ready'], ['here', 'Here already', b => b.state === 'here'], ['odd', 'Cannot be read', b => b.state !== 'ready' && b.state !== 'here']];
+const SHOWS = [['ready', 'To bring in', b => b.state === 'ready'], ['coming', 'On their way', b => b.state === 'coming'], ['here', 'Here already', b => b.state === 'here'], ['odd', 'Cannot be read', b => !['ready', 'coming', 'here'].includes(b.state)]], odd = SHOWS[3][2];
 const list = all => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]);
 const why = b => (b.state === 'missing' ? 'Its file is not in the Calibre library' : b.formats.length ? `Only in ${list(b.formats)}, which cannot be read here` : 'Calibre has no file of it');
 
@@ -83,7 +83,7 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
     ['tag', ['by tag', (a, b) => last('tag')(a, b) || a.tag.localeCompare(b.tag) || by(a, b), b => b.tag || 'No tag']],
   ].filter(([id]) => !['series', 'tag'].includes(id) || S.books.some(b => b[id])));
   const sort = orders[S.sort] ? S.sort : 'author', [, compare, groupOf] = orders[sort], shows = SHOWS.filter(([, , is]) => S.books.some(is));
-  const all = () => S.books.filter(SHOWS.find(s => s[0] === S.show)[2]).sort(compare).map(b => ({ ...b, offered: b.state === 'ready' ? S.out.has(b.n) : b.state !== 'here' }));
+  const all = () => S.books.filter(SHOWS.find(s => s[0] === S.show)[2]).sort(compare).map(b => ({ ...b, offered: b.state === 'ready' ? S.out.has(b.n) : odd(b) }));
   const standing = all(), groups = groupsOf(standing, groupOf), ready = S.books.filter(b => b.state === 'ready'), choose = key => id => { S[key] = id; redraw({ keepScroll: false }); };
 
   const line = addingLine(), [whole, none] = [['All', false], ['None', true]].map(([name, out]) => h('button', { type: 'button', class: 'word', onclick: () => leave(ready, out) }, name));
@@ -122,7 +122,7 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
     const at = document.activeElement, on = strip.contains(at) && [...strip.querySelectorAll('button')].indexOf(at);
     whole.setAttribute('aria-pressed', String(!S.out.size)); none.setAttribute('aria-pressed', String(!n));
     strip.replaceChildren(
-      h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.state === 'ready' || b.state === 'here' ? [b.series && b.series + (b.place ? ' ' + b.place : ''), b.yearLabel, b.format].filter(Boolean).join(' · ') : why(b))),
+      h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, odd(b) ? why(b) : [b.series && b.series + (b.place ? ' ' + b.place : ''), b.yearLabel, b.format].filter(Boolean).join(' · '))),
       h('div', { class: 'lib-go' },
         ready.length ? h('button', { type: 'button', class: 'primary', 'aria-disabled': n && !S.going ? null : 'true', onclick: bring }, S.going ? 'Bringing in…' : n ? `Bring in ${count(n, 'book')}` : 'Bring in') : null,
         h('div', { class: 'cal-words' }, theirs && b.state === 'ready' ? word((gone ? 'Bring in ' : 'Leave out ') + (sort === 'series' ? 'the series' : `all ${set.ids.length} here`), () => leave(theirs, !gone)) : null,
@@ -130,7 +130,7 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
     fitTitle(strip);
     if (on !== false) (strip.querySelectorAll('button')[on] || strip.querySelector('button'))?.focus({ preventScroll: true });
   }
-  const shelved = shelve(page, shelf, app, ctx, held, 'The books in this Calibre library', b => [b.state === 'here' ? 'in your books' : b.state !== 'ready' ? why(b) : S.out.has(b.n) ? 'left out' : '', b.series, b.yearLabel].filter(Boolean).join(', ')), draw = shelved.draw;
+  const shelved = shelve(page, shelf, app, ctx, held, 'The books in this Calibre library', b => [b.state === 'here' ? 'in your books' : b.state === 'coming' ? 'on its way' : odd(b) ? why(b) : S.out.has(b.n) ? 'left out' : '', b.series, b.yearLabel].filter(Boolean).join(', ')), draw = shelved.draw;
   app.onKey([' ', 'Delete'], () => { const b = inHand(); if (b.state === 'ready') leave([b], !S.out.has(b.n)); });
   return { destroy: () => { clearTimeout(shown); if (S) S.dyed = null; shelved.leave(); line.leave(); }, focus: () => strip.querySelector('.primary') };
 }

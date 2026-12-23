@@ -63,6 +63,7 @@ document.addEventListener('keydown', e => {
   for (const k of placeKeys) if (k.keys.includes(e.key)) {
     const at = document.activeElement;
     if (e.key === 'Enter' && at && at.id !== 'main' && !at.classList.contains('shelf') && at.matches(pressable)) return;
+    if (e.key === ' ' && at?.matches('button:not([role="option"]), summary')) return; // Space presses a button, whatever else it does in this place
     e.preventDefault(); k.fn(e); return;
   }
 });
