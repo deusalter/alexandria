@@ -387,15 +387,16 @@ function handleResize() {
 
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
+const FOOT = HOSTED ? 64 : 0;   // the app's line stands there, over the plate: nothing that is written lies under it
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   z0 = EMBED
-    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24) / (h * 1.06))
+    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24 - FOOT) / (h * 1.06))
     : Math.min((Wc - 40) / (w * 1.04), (Hc - 52) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0), z: z0 };
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + FOOT / 2 / z0, z: z0 };
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -2010,9 +2011,9 @@ function plateFit(inset = pressInset()) {
   const wb = (ARR.st && ARR.st.sort && ARR.world) ? ARR.world : world;
   const w = Math.max(1, wb.fx1 - wb.fx0), h = Math.max(1, wb.fy1 - wb.fy0);
   const availW = Math.max(280, Wc - inset - (EMBED ? 20 : 40));
-  const availH = EMBED ? Hc : (Hc - 120);
+  const availH = EMBED ? Hc - FOOT : (Hc - 120);
   const z = Math.min(availW / (w * 1.06), availH / (h * 1.06));
-  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2, z };
+  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2 + FOOT / 2 / z, z };
 }
 function adjustForPress(open) {
   if (!state.loaded) return;
