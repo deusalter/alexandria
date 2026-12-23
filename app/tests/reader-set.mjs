@@ -12,13 +12,61 @@ await check('words are broken only where the language allows, and nothing is los
   const soft = hy.soften(s); return [soft.replaceAll(SHY, '') === s, soft.replaceAll(SHY, '-').split(' ')];
 }, [true, ['An', 'ex-tra-or-di-nary', 'con-sid-er-a-tion;', 'Ahab,', 'Nantuck-eter,', 'hy-phen-ation,', 'water.', '‘Nantuck-eter’', '’con-sid-er-a-tion’', 'The', 'considerable']]);
 
+await check('each language is broken by its own rules, and a German noun like any other word', async () => {
+  const { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), said = { 'de-DE': 'Die Straßenbahnhaltestelle und der Schmetterling. Und dann', fr: 'L’homme s’entretenait aujourd’hui d’appartements. Et puis', es: 'Extraordinariamente la caballería, corazones. Ya está', it: 'Dell’architettura straordinaria. Così sia', pt: 'Os corações desenvolviam conversações. Fim ali', nl: 'Een buitengewone onafhankelijkheid. Tot dan', da: 'En usædvanlig selvstændighed. Slut her', pl: 'Nadzwyczajne opowiadała historie. No tak', el: 'Στις ανθρώπινες πολιτείες. Τέλος εδώ', la: 'Quousque tandem abutere patientia. Finis hic' }, out = {};
+  for (const [lang, s] of Object.entries(said)) { const soft = (await hyphenatorFor(lang)).soften(s); out[lang] = soft.replaceAll(SHY, '') === s ? soft.replaceAll(SHY, '-') : 'lost: ' + soft; } return out;
+}, { 'de-DE': 'Die Stra-ßen-bahn-hal-te-stelle und der Schmet-ter-ling. Und dann', fr: 'L’homme s’en-tre-te-nait au-jour-d’hui d’ap-par-te-ments. Et puis', es: 'Extra-or-di-na-ria-mente la ca-ba-lle-ría, co-ra-zo-nes. Ya está', it: 'Dell’ar-chi-tet-tura straor-di-na-ria. Così sia', pt: 'Os co-ra-ções de-sen-vol-viam con-ver-sa-ções. Fim ali', nl: 'Een bui-ten-ge-wone on-af-han-ke-lijk-heid. Tot dan', da: 'En usæd-van-lig selv-stæn-dig-hed. Slut her', pl: 'Nadzwy-czajne opo-wia-dała hi-sto-rie. No tak', el: 'Στις αν-θρώ-πι-νες πο-λι-τείες. Τέλος εδώ', la: 'Quousque tan-dem abu-tere pa-tien-tia. Finis hic' });
+
+await check('a book that says its language by name is broken by the rules of that language', async () => {
+  const { openBook } = await import('/ui/reader/book.js'), { hyphenatorFor } = await import('/ui/reader/hyphenate.js'), whole = [];
+  for (const language of ['Danish', 'German', 'Greek', 'English', 'Spanish', 'French', 'Italian', 'Latin', 'Dutch', 'Polish', 'Portuguese']) {
+    const work = { id: 'w', language }, text = { id: 't', workId: 'w', title: 'One' }, A = { get: (id) => ({ w: work, t: text })[id], isWorkTextsLoaded: () => true, texts: [text], annotationsOn: () => [] };
+    const c = await openBook({ A, chapter: async () => ({ ...text, blocks: [{ id: 'b', kind: 'p', text: 'One.' }] }) }, 't').load('t'), hy = await hyphenatorFor(c.lang); if (c.lang.length !== 2 || (language !== 'Greek' && !hy.breaks('extraordinariamente').length)) whole.push(language + ' ' + c.lang);
+  }
+  return whole;
+}, []);
+
+await check('a dash that brings in a name never stays behind at the end of a line', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), text = 'And the great whales wallow there upon the sea. —Hackluyt', box = document.createElement('div'); box.className = 'book'; box.style.cssText = 'position: absolute; font-size: 20px'; document.body.append(box);
+  const el = setBlock({ kind: 'p', text }, { lang: 'en' }); box.append(el); await document.fonts.ready; const torn = () => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), at = (i) => { let n; w.currentNode = el; while ((n = w.nextNode())) { if (i < n.data.length) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().top; } i -= n.data.length; } }; const d = text.indexOf('—'); return Math.abs(at(d) - at(d + 1)) > 5; };
+  let n = 0; for (let w = 160; w < 620; w += 3) { box.style.width = w + 'px'; if (torn()) n++; } const held = el.querySelector('.goes-on'), out = [n, held.textContent, el.textContent === text]; held.style.whiteSpace = 'normal'; let was = 0; for (let w = 160; w < 620; w += 3) { box.style.width = w + 'px'; if (torn()) was++; } box.remove();
+  return [...out, was > 0, ['one—two', 'a — b', '—Well, he said'].map((t) => !!setBlock({ kind: 'p', text: t }).querySelector('.goes-on'))];
+}, [0, '—H', true, true, [false, false, false]]);
+
+await check('the first words of a chapter that a book has in capitals stand in small ones, as its first line does', async () => {
+  const { led, opening, setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), hy = await hyphenatorFor('en');
+  const some = ['CERTAINLY that man', 'SIR THOMAS BROWNE (whose', 'IN the deep', '“HIST! Did', 'CLASSIFICATION, groups', 'A MAN who', 'WHEN I was', 'L’HOMME est'].map((t) => { const r = led(t); return r ? t.slice(...r) : null; }), none = ['Certainly that', 'IV. Of the sea', 'J. R. Smith said', 'I went', 'A man', 'INto', 'ALL OF IT IN CAPITALS', 'The WORD', '1. ONE', '', 'ΑΒ'].map(led);
+  const b = { id: 'b', kind: 'p', text: 'CERTAINLY that extraordinary man considered it.', refs: [{ at: 9, id: 'n1', mark: '1' }] }, set = (marks = []) => { const el = setBlock(b, { n: 1, marks, soften: (t) => hy.soften(t) }); opening(el, 'first'); el.querySelectorAll('[data-x]').forEach((x) => x.remove()); return el; };
+  const a = set(), marked = set([{ id: 'm', start: 0, end: 4, kind: 'mark' }]), leds = (el) => [...el.querySelectorAll('.led')].map((x) => x.textContent);
+  return [some, none.every((x) => x === null), leds(a), a.textContent.replaceAll(SHY, '') === b.text, leds(marked), marked.querySelector('mark').textContent, marked.textContent.replaceAll(SHY, '') === b.text];
+}, [['ERTAINLY', 'IR THOMAS BROWNE', 'N', 'IST', 'LASSIFICATION', ' MAN', 'HEN', '’HOMME'], true, ['ERTAINLY'], true, ['ERT', 'AINLY'], 'CERT', true]);
+
+await check('words in small capitals are left whole', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), el = setBlock({ kind: 'p', text: 'An extraordinary President considered the hyphenation there.', sc: [[17, 37]] }, { soften: (await hyphenatorFor('en')).soften });
+  const letter = setBlock({ kind: 'letter', text: 'Administration Buildings, Wednesday afternoon\nGentlemen,\nAn extraordinary consideration there.\nPresident Extraordinary Representative', dateline: 'Administration Buildings, Wednesday afternoon', salutation: 'Gentlemen,', signature: 'President Extraordinary Representative' }, { soften: (await hyphenatorFor('en')).soften });
+  return [el.querySelector('.sc').textContent, el.textContent.replaceAll(SHY, '-'), ...[...letter.querySelectorAll('.line')].map((l) => l.textContent.replaceAll(SHY, '-'))];
+}, ['President considered', 'An ex-tra-or-di-nary President considered the hy-phen-ation there.', 'Administration Buildings, Wednesday afternoon', 'Gentlemen,', 'An ex-tra-or-di-nary con-sid-er-a-tion there.', 'President Extraordinary Representative']);
+
+await check('in small capitals every letter is one, in German and Latin too', async () => {
+  const box = document.createElement('div'), lower = []; document.body.append(box); box.className = 'book'; box.style.cssText = 'position: absolute; width: 900px; font-size: 40px; --f-sc: "EB Garamond"'; await document.fonts.load('40px "EB Garamond"', 'fuv');
+  const wide = (lang, letter, first) => { box.lang = lang; box.innerHTML = `<p class="blk${first ? ' first' : ''}"><span class="${first ? '' : 'sc'}">${letter}</span></p>`; return box.querySelector('span').getBoundingClientRect().width; };
+  for (const first of [false, true]) for (const [lang, letters] of [['de', 'f'], ['la', 'uv']]) for (const x of letters) { const a = wide(lang, x, first), b = wide('en', x, first); if (!a || Math.abs(a - b) > .1) lower.push([lang, x, first, a, b].join(' ')); }
+  box.remove(); return lower;
+}, []);
+
+await check('a word whose accents are written apart is broken at the same places, never before an accent', async () => {
+  const { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), out = [];
+  for (const [lang, w] of [['nl', 'coördinatie'], ['pl', 'przedsiębiorstwo'], ['fr', 'évidemment']]) { const hy = await hyphenatorFor(lang), s = hy.soften(w.normalize('NFD') + ' en zo'), same = hy.soften(w + ' en zo'); if (s.normalize('NFC') !== same || !same.includes(SHY) || s.replaceAll(SHY, '') !== w.normalize('NFD') + ' en zo') out.push([lang, s, same]); }
+  return out;
+}, []);
+
 await check('a language without patterns is left whole', async () => { const { hyphenatorFor } = await import('/ui/reader/hyphenate.js'); return (await hyphenatorFor('fi')).soften('kirjastonhoitaja'); }, 'kirjastonhoitaja');
 
 await check('every offset in every kind of block goes to the page and back', async () => {
   const { setBlock } = await import('/ui/reader/set.js'), { offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor } = await import('/ui/reader/hyphenate.js');
   const soften = (await hyphenatorFor('en')).soften, bad = [];
   const blocks = [
-    { id: 'a', kind: 'p', text: 'Considerable extraordinary consideration of the hyphenation.', em: [[3, 20]], strong: [[10, 30]], refs: [{ at: 26, id: 'f', mark: '*' }] },
+    { id: 'a', kind: 'p', text: 'Considerable extraordinary consideration of the hyphenation.', em: [[3, 20]], strong: [[10, 30]], sc: [[31, 44]], refs: [{ at: 26, id: 'f', mark: '*' }] },
     { id: 'b', kind: 'verse', lines: [{ text: 'Midway upon the journey of our life', indent: 0 }, { text: 'I found myself within a forest dark,', indent: 1 }] },
     { id: 'c', kind: 'speech', speaker: 'Socrates', text: 'Where do you come from, Phaedrus my friend?' },
     { id: 'd', kind: 'letter', dateline: 'London', salutation: 'Dear Sir,', text: 'First paragraph here.\nSecond paragraph here.', signature: 'J.' },

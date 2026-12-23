@@ -111,7 +111,7 @@ html[data-theme=habitus][data-light=night] {
 }
 
 html[data-theme=habitus] ::selection {
-  background: var(--hb-carmine-wash);
+  background: color-mix(in srgb, var(--hb-carmine-wash) 85%, transparent);
   color: inherit;
 }
 
@@ -218,6 +218,7 @@ html[data-theme=habitus] .reader .text-head + p.first::first-line {
   font-size: 0.84em;
   letter-spacing: calc(.07em + var(--open-by, 0em));
 }
+html[data-theme=habitus] .reader .text-head + p.first :is(.led, .says) { font-variant-caps: inherit; }   /* its first line is in capitals already, small ones */
 html[data-theme=habitus] .text-head {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--ink);
