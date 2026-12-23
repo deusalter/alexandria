@@ -889,6 +889,8 @@ async function main() {
         await saveManuscriptChapter(deepDir, createdMs.id, 1, { title: 'Opening', text: msLine });
         await fs.mkdir(path.join(deepDir, 'memory', 'notes', 'journal'), { recursive: true });
         await fs.writeFile(path.join(deepDir, 'memory', 'notes', 'journal', 'cellar.md'), '# Cellar\n\n' + noteLine + '\n', 'utf8');
+        // Among many others: it is found wherever it lies.
+        await Promise.all(Array.from({ length: 150 }, (_, i) => fs.writeFile(path.join(deepDir, 'memory', 'notes', 'journal', `boats ${i}.md`), `Boat ${i} went out before six.\n`, 'utf8')));
 
         for (const msRef of ['all:manuscripts', createdMs.id, `${createdMs.id}/01`]) {
           const sMs = await runConversationTurn(deepDir, {

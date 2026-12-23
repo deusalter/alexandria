@@ -539,6 +539,14 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     }
   }
 
+  // Many small files, read some at a time: one after the other, a few thousand notes keep every question waiting.
+  const inTurn = async (files, look) => {
+    for (let i = 0; i < files.length && remaining.size > 0; i += 64) {
+      const some = files.slice(i, i + 64);
+      const texts = await Promise.all(some.map((x) => fs.readFile(x.full, 'utf8').catch(() => '')));
+      if (some.some((x, n) => texts[n] && look(x, texts[n]))) return;
+    }
+  };
   const notesRoot = safeResolve(archiveDir, 'memory', 'notes');
   const scannedNoteFolders = new Set();
   let scannedAllNotes = false;
@@ -559,8 +567,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     while (queue.length > 0 && remaining.size > 0) {
       const cur = queue.shift();
       const entries = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
+      const kept = [];
       for (const ent of entries) {
-        if (remaining.size === 0) return true;
         const full = path.join(cur, ent.name);
         if (ent.isDirectory()) {
           if (!ent.name.startsWith('.')) queue.push(full);
@@ -568,11 +576,10 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
           const relNote = path.relative(notesRoot, full).split(path.sep).join('/');
           const noteRef = `note:${relNote}`;
           const hit = matchExclusion(exclusions, noteRef, { kind: 'linked-note' }, archiveMap);
-          if (!hit) continue;
-          const content = stripFrontMatter(await fs.readFile(full, 'utf8').catch(() => ''));
-          if (content && testRawChunks(noteRef, hit || ex, content.split(/\n+/))) return true;
+          if (hit) kept.push({ full, noteRef, hit });
         }
       }
+      await inTurn(kept, (x, text) => testRawChunks(x.noteRef, x.hit, stripFrontMatter(text).split(/\n+/)));
     }
     return remaining.size === 0;
   };
