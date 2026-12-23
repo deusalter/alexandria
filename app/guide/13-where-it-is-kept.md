@@ -6,4 +6,4 @@ What you remove goes to a trash inside that folder, and *Settings*, *Archive* pu
 
 Nothing leaves this computer by itself. What you ask an agent goes to that agent, and so does what it looks through once you have let it look unasked. Looking up a source or a new version asks the network once, when you press it.
 
-`?` lists every key. This book can go to the trash like any other. *Settings*, *About* always has another.
+`?` lists every key. This book can go to the trash like any other. `F1` brings another.

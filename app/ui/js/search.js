@@ -57,7 +57,7 @@ async function chapters(words, signal) {
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
     .filter(({ w, name }) => w.chapterCount > 1 && terms.some(x => seek(fold(name), x) >= 0)) // not every chapter of a book that is called so
     .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: 0 }));
-  all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
+  all.sort((a, b) => !!a.work.guide - !!b.work.guide); all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
 async function notes(words, signal) {
@@ -144,7 +144,7 @@ function find(typed) {
     const i = x.quiet ? -1 : x.inside ? x.inside.findIndex(p => holds(p, terms)) : -1;
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 });
   }
-  for (const id in hits) hits[id].sort((a, b) => a.rank - b.rank);
+  for (const id in hits) hits[id].sort((a, b) => !!a.work?.guide - !!b.work?.guide || a.rank - b.rank); // the guide after your own
   const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }

@@ -1,11 +1,15 @@
 # The page
 
-You are in the Reader now, and this is what every book looks like in it. The space bar moves on. `[` and `]` go a chapter back and a chapter on. `C` opens the contents, and `F` finds a word in this book.
+You are in the Reader now, and this is what every book looks like in it. A book opens at the words where you stopped. It keeps that place when you change the size of the letters, the theme or the window.
 
-The line along the foot of the window is the whole book. Press it anywhere and you are there. When you have gone somewhere by the contents, a search or a note, the foot keeps the way back to the words you left.
+`Space` goes a page on, and with `Shift` a page back. `[` and `]` go a chapter back and a chapter on. While you read down the page the bar at the top goes; scroll up, or reach for it, and it is there again.
 
-`Y` opens *Type*: how large the letters are, how wide the column is, how far apart the lines stand, and whether pages turn or scroll. Set it once and every book is set that way.
+`C` opens the book’s contents, and your bookmarks and notes in it stand under the same head. `F` looks for words in this book, and the page moves along as you go through what it found. *Enter* stays there. *Esc* takes you back to the line you were reading.
 
-`B` hangs a ribbon at the head of the page. The place where you stop needs none. Each book keeps it to the word, and it holds when the letters grow or the window shrinks.
+Whenever you have jumped, the foot of the page offers the way back, and `Alt ←` takes it.
+
+`B` hangs a ribbon on the page. The thin line along the bottom edge is the whole book: the gaps part its chapters, the notches are your bookmarks. Press it anywhere and you are there.
+
+`Y` opens *Type*, which sets the page: how large the letters are, how far apart the lines, how wide the column. *Even* or *Ragged* is the right-hand edge. *Scroll* runs the book as a roll, *Turn* as leaves. *Numbers* counts the paragraphs, for when you have to tell somebody where a thing is said. Set it once and every book is set that way.
 
 A PDF still has its printed page. `O` opens it beside the words, and the two follow each other.

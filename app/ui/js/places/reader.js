@@ -115,7 +115,7 @@ function pageOf(it, id) {
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && now.arg === route.arg) { /* its chapters are on their way */ }
-  else if (now?.reader?.flow && (!route.query.get('at') && (now.arg === route.arg || !route.arg || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
+  else if (now?.reader?.flow && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };

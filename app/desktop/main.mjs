@@ -1170,6 +1170,7 @@ function rebuildMenu() {
       openGoto: () => runPageCommand('search', { action: 'open-goto' }),
       openSettings: () => runPageCommand('settings', { action: 'open-settings' }),
       openHelp: () => runPageCommand('keys', { action: 'open-help' }),
+      openGuide: () => runPageCommand('guide', { action: 'open-guide' }),
       navigate: (hash) => {
         const map = {
           '#library': 'go.library',

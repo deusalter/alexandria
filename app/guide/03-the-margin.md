@@ -1,6 +1,6 @@
 # The margin
 
-Choose a sentence on this page with the pointer. Four words come up beside it: *Mark*, *Note*, *Ask* and *Copy*.
+Choose a sentence on this page with the pointer. Four words come up beside it: *Mark*, *Note*, *Ask* and *Copy*. `M`, `N` and `A` do what the first three do.
 
 *Mark* draws a line under it. *Note* puts you in the right margin, level with the sentence, and you write. There is nothing to save. Your note is kept as you type it.
 
@@ -10,4 +10,4 @@ The book stands in the middle, your words on the right and an agent’s on the l
 
 *Copy* takes the words together with their source, so a passage you paste into a chapter of your own arrives already cited.
 
-Pressing a mark opens what you wrote on it, or takes it away.
+Press a mark to write on it, copy it, or remove it. The book itself is never written in. What you mark and note lies in files of its own, and is yours without the book.

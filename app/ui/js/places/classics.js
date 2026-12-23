@@ -1,4 +1,4 @@
-/* The ten classics that come with Alexandria, in outline until you add them, after the one book that is there already: the guide. An empty Library opens on them;
+/* The guide and the ten classics that come with Alexandria, in outline until you add them. An empty Library opens on them;
    after that they are at #library/classics, which Search finds. */
 import { addingLine, chooseFiles } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
@@ -79,7 +79,7 @@ export function mountClassics(page, app, fitTitle) {
     if (gone) return;
     for (const b of got.books) if (!b.workId && !adding.has(b.name)) added.delete(b.name); // removed since
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
-    guide = got.guide ? [{ ...got.guide, id: 'classic-guide', offered: false }] : [];
+    guide = got.guide ? [{ ...got.guide, id: 'classic-guide', offered: !got.guide.workId }] : []; // it is added when you first read it
     const list = shown();
     ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
       select(id) { ctx.selected = last = id; draw(); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };

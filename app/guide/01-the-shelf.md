@@ -6,8 +6,10 @@ Your books stand in the Library, each about as thick as it is long and bound in 
 
 To add books, let go of them anywhere on the window: one file, forty, or a whole folder. EPUB, PDF, Word, Markdown, HTML and plain text all become books here, and you can begin the first while the rest are still arriving. What you add is a copy. The file you dropped stays where it was.
 
-Some files have a poor idea of who they are. `E` opens a book’s details, where its title, its author, its year, its cloth and its cover can be put right.
+`E` opens a book’s details, where its title, its author, its year, its cloth and its cover can be put right.
 
 Seven numbers lead to seven places. `1` is this shelf, `2` the Reader, `3` the Studio, `4` your Notes, `5` the agents’ memory, `6` Discoveries and `7` the Graph. `/` searches all of them at once: a few letters of a title will do, and so will half a line you remember from somewhere in the middle.
 
-`Alt` with the left arrow goes back. Try it: press `1`, look at the shelf, and come back to this page.
+`Alt ←` goes back. Try it: press `1`, look at the shelf, and come back to this page.
+
+`F1` opens this book from anywhere, at the chapter about the place you are in. Pressed again, it takes you back there.

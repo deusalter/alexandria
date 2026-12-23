@@ -95,7 +95,9 @@ export function setBlock(b, o = {}) {
   else if (kind === 'image') {
     const src = o.asset ? o.asset(b.src) : b.src, bring = globalThis.__alexandriaLoadImage;   // the app's own fetch, which carries the archive's key
     const pic = h('img', { src: bring ? null : src, alt: b.alt || '', width: b.width, height: b.height, loading: bring ? null : 'lazy', decoding: 'async' }); bring?.(pic, src);
-    el = h('figure', { class: 'blk plate' }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
+    // It has its room before it has come: a picture above the place you go to does not push you away from it.
+    const room = b.width > 0 && b.height > 0 ? `--pic-w:${b.width}px;--pic-form:${(b.width / b.height).toFixed(4)}` : null;
+    el = h('figure', { class: 'blk plate' + (room ? ' sized' : ''), style: room }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
   } else if (kind === 'table') {
     const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, null, c)));
     el = h('figure', { class: 'blk table', tabindex: '0' }, h('table', null,

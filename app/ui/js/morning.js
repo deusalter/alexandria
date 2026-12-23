@@ -153,10 +153,12 @@ function open(kind, w, id, at = {}) {
 }
 /** Where a book begins to be read: after its title page and its list of contents. */
 const opening = w => ((w.toc || []).find(t => t.chars > 2000) || {}).textId || (w.anchorTexts || [])[0];
+/** Your books. The guide is one of them once you have marked something in it. */
+const books = () => { const marked = new Set(A.annotations.map(a => a.workId)); return A.works.filter(w => !w.guide || marked.has(w.id)); };
 /** The book you were last in, or the last that came. */
 function inHand() {
   const last = store.get('last.reader', null), was = last && workOf(last), begun = was && String(was.id).startsWith('w-') && A.get(was.id);
-  return { last, begun: !!begun, w: begun || [...A.works].sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
+  return { last, begun: !!begun, w: begun || books().sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
 }
 function reading() {
   const { last, begun, w } = inHand();
@@ -166,8 +168,8 @@ function reading() {
 }
 /** For a day with nothing new: words you once marked, or the opening of another book of yours. Each comes once in sixty days. */
 function shelf(id, day, shown) {
-  const marks = A.annotations.filter(a => count(a.quote || '') > 5 && A.get(a.workId)), now = inHand().w, books = A.works.filter(w => w !== now && opening(w));
-  const from = all => { const free = id ? all.filter(x => x.id === id) : all.filter(x => !shown.has(x.id)); return free[hash(day) % free.length]; }, a = from(marks), w = a ? A.get(a.workId) : from(books);
+  const marks = A.annotations.filter(a => count(a.quote || '') > 5 && A.get(a.workId)), now = inHand().w, others = books().filter(w => w !== now && opening(w));
+  const from = all => { const free = id ? all.filter(x => x.id === id) : all.filter(x => !shown.has(x.id)); return free[hash(day) % free.length]; }, a = from(marks), w = a ? A.get(a.workId) : from(others);
   if (!w) return null;
   return Object.assign(open('shelf', w, a ? a.textId : opening(w), a || {}), { id: (a || w).id, href: hrefFor((a || w).id) });
 }

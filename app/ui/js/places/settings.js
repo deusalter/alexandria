@@ -226,7 +226,9 @@ function builtWith() {
 
 function about(host) {
   const desktop = window.alexandriaDesktop;
-  const rows = [line('The guide', word('Read', openGuide)), ...(A.meta && A.meta.version ? [line('Version', A.meta.version)] : [])];
+  const guide = line('The guide', word('Read', () => openGuide()));
+  api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
+  const rows = [guide, ...(A.meta && A.meta.version ? [line('Version', A.meta.version)] : [])];
   let stopProgress = null;
 
   if (desktop && typeof desktop.checkForUpdates === 'function') {

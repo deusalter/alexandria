@@ -241,6 +241,7 @@ export function buildApplicationMenuTemplate({
     role: 'help',
     label: 'Help',
     submenu: [
+      { label: 'The Guide', accelerator: 'F1', registerAccelerator: false, click: call('openGuide') }, // the page hears F1 itself, where there is no such menu too
       {
         label: 'Keyboard Shortcuts',
         accelerator: 'CmdOrCtrl+/',

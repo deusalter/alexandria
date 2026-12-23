@@ -530,6 +530,7 @@ function interleaveByWork(rows) {
     const firstKey = rows[head].kindCode === 1 && rows[head].workIdx > 0 ? rows[head].workIdx : 0;
     if (firstKey > 0 && firstKey === lastKey && runLen >= 2) {
       for (let j = head + 1; j < rows.length; j++) {
+        if (rows[j].guide) break; // it stays after the others
         if (used[j]) continue;
         if (!(rows[j].kindCode === 1 && rows[j].workIdx === lastKey)) {
           pickIdx = j;
@@ -658,7 +659,11 @@ function getSearchMetaCache(idx) {
     }
   }
 
+  // The guide is about the app: what is found in it stands after what is found in your own.
+  const guide = idx.db.prepare(`SELECT id FROM works WHERE instr(meta_json, '"guide":"') > 0`).get();
+
   const cache = {
+    guideIdx: (guide && workIdToIdx.get(guide.id)) || 0,
     db: idx.db,
     revision: rev,
     dense,
@@ -1184,7 +1189,11 @@ export async function searchArchive(archiveDir, opts = {}) {
     const candidates = [];
     const deepIds = [];
 
-    const { dense, maxDocId, kindCode, workIdx, authorIdx, sparseMap } = meta;
+    const { dense, maxDocId, kindCode, workIdx, authorIdx, sparseMap, guideIdx } = meta;
+    if (guideIdx) {
+      const inGuide = (r) => (dense ? workIdx[r.doc_id] : sparseMap.get(r.doc_id)?.wi) === guideIdx;
+      ftsRows = [...ftsRows.filter((r) => !inGuide(r)), ...ftsRows.filter(inGuide)];
+    }
 
     for (let i = 0; i < ftsRows.length; i++) {
       const docId = ftsRows[i].doc_id;
@@ -1215,7 +1224,7 @@ export async function searchArchive(archiveDir, opts = {}) {
 
       if (total < DIVERSITY_WINDOW) {
         if (offset < DIVERSITY_WINDOW) {
-          candidates.push({ docId, kindCode: kc, workIdx: wi });
+          candidates.push({ docId, kindCode: kc, workIdx: wi, guide: guideIdx > 0 && wi === guideIdx });
         }
       } else if (total >= offset && total < offset + limit) {
         deepIds.push(docId);

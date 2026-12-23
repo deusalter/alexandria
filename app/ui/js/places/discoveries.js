@@ -597,7 +597,7 @@ const isFolder = id => String(id || '').startsWith('note-folder:');
 const clothOf = id => (isFolder(id) ? 'var(--p-you)' : (id && A.get(id) && A.get(id).spineColor) || null);
 /** Two leaves with your books on them: choose one on each side, or leave it open. */
 function choose(page) {
-  const books = A.works.filter(w => (w.anchorTexts || []).length),
+  const books = A.works.filter(w => !w.guide && (w.anchorTexts || []).length),
     sources = [...known.folders, ...books];
   if (books.length + known.notes < 2) {
     page.append(

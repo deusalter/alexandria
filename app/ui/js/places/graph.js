@@ -184,6 +184,7 @@ function forwardKeys(win) {
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
+    if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
       if (askOpen()) { stop(e); closeAsk(); return; }
       if (closeGraphSelection()) { stop(e); return; }

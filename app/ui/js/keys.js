@@ -44,6 +44,9 @@ function closeOne() {
   return true;
 }
 
+// F1 is heard wherever you are, also in a field that keeps its keys to itself.
+addEventListener('keydown', e => { const c = keyName(e) === 'F1' && commandFor('F1'); if (c) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) c.run(); } }, true);
+
 const pressable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"]';
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented) return;

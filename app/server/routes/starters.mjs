@@ -12,8 +12,9 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/guide',
-    async handler(_req, res, { archiveDir, sendJson }) {
-      sendJson(res, 200, await addGuide(archiveDir));
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const { beside } = await readJsonBody(req);
+      sendJson(res, 200, await addGuide(archiveDir, { beside: beside === true }));
     },
   },
   {

@@ -3,7 +3,7 @@
 import { openAsk } from './ask.js';
 import { command } from './commands.js';
 import { searchFor } from './search.js';
-import { openGuide } from './guide.js';
+import { guideHere } from './guide.js';
 import { hand } from './hand.js';
 import { graphHost } from './places/graph.js';
 import { PLACES, back, behind, go, lastText } from './router.js';
@@ -25,7 +25,7 @@ export function addEverywhere() {
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'questions', name: 'Questions', group: 'Everywhere', run: () => { const id = ((state.route?.surface === 'studio' ? state.route?.arg : lastText('studio')) || '').split('/')[0]; go(/^ms-[^/]+$/.test(id) ? '#questions/' + id : '#questions'); } },
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
-    { id: 'guide', name: 'The guide', group: 'Go', run: openGuide },
+    { id: 'guide', name: 'The guide', keys: ['F1'], group: 'Go', run: guideHere },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },

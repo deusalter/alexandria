@@ -40,8 +40,9 @@ html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: 
 .book .salutation { text-align: start; }
 .book .break { height: calc(var(--line) * 2); display: grid; place-items: center; text-indent: 0; color: var(--ink-soft); }
 .book .break.bare::after { content: var(--break, "⁂"); font-family: var(--f-text); font-size: 1.05em; line-height: 1; }
-.book .plate { text-indent: 0; margin: var(--line) 0; text-align: center; break-inside: avoid; }
-.book .plate img { max-width: 100%; max-height: 78vh; width: auto; height: auto; display: inline-block; vertical-align: top; }
+.book .plate { --pic-h: 78vh; text-indent: 0; margin: var(--line) 0; text-align: center; break-inside: avoid; }
+.book .plate img { max-width: 100%; max-height: var(--pic-h); width: auto; height: auto; display: inline-block; vertical-align: top; }
+.book .plate.sized img { width: min(100%, var(--pic-w), calc(var(--pic-h) * var(--pic-form))); aspect-ratio: var(--pic-form); }
 html[data-light=day] .book .plate img { mix-blend-mode: multiply; }
 html[data-light=night] .book .plate img { filter: brightness(.86); }
 .book figcaption, .book caption { font-size: var(--t-2); line-height: var(--l-3); font-style: italic; color: var(--ink-soft); margin-top: var(--s-2); text-align: center; text-wrap: balance; }
@@ -98,7 +99,7 @@ html[data-theme] .book .margin.right .note[data-no]::before { position: absolute
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
 .book.turned .text-head { padding-top: calc(var(--line) * 3); }
 .book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; }   /* a hanging quotation mark would be cut at the edge */
-.book.turned .plate img { max-height: calc(var(--page-h) - var(--line) * 3); }
+.book.turned .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }
 
 /* The next chapter follows on. */
