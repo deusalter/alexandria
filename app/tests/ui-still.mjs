@@ -53,7 +53,7 @@ try {
     fs.writeFileSync(path.join(dir, 'memory', 'yours', `2026-03-04-${slug}.md`), `---\ntitle: ${title}\ndate: 2026-03-04\n---\n\nThe chain lay bare.\n`);
     await app.page.waitForFunction((n) => (window.__told || 0) > n, before, { timeout: 10000 });
   };
-  const shows = (app, title) => app.page.waitForFunction((t) => document.getElementById('main').innerText.toLowerCase().includes(t.toLowerCase()), title, { timeout: 10000 });
+  const shows = (app, title) => app.page.waitForFunction((t) => document.getElementById('main').textContent.toLowerCase().includes(t.toLowerCase()), title, { timeout: 10000 });
 
   await runner.check('the Graph is still at rest, and nothing of it goes on when you have left', async () => {
     const app = await openWatched(browser, srv, { address: '#library', viewport: { width: 420, height: 300 } });
@@ -81,7 +81,7 @@ try {
     await app.page.locator('.dl-line').fill('What was the tide'); // Ask is open over your days
     await elsewhere(app, 'The harbour at low water');
     await app.quiet('Notes with Ask open, after something came');
-    assert.equal(await app.page.evaluate(() => document.getElementById('main').innerText.toLowerCase().includes('the harbour at low water')), false, 'the page was drawn again under your hands');
+    assert.equal(await app.page.evaluate(() => document.getElementById('main').textContent.toLowerCase().includes('the harbour at low water')), false, 'the page was drawn again under your hands');
     await app.page.keyboard.press('Escape');
     await shows(app, 'The harbour at low water');
     await app.quiet('Notes, after it was shown');

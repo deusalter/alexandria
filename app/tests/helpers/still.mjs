@@ -1,5 +1,6 @@
 // What goes on in a window of the app while nobody touches it. Used by ui-still.mjs.
 // A page is quiet when for a moment (REST) no timer of its own ran, no picture was asked for, nothing was sent and nothing moves.
+// A picture asked for and not drawn yet is waited for: on a busy machine it can come late.
 // Counts, not times: a busy machine takes longer to become quiet, and is judged by the same rule.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -37,7 +38,7 @@ function watchFrame() {
       if (typeof fn !== 'function') return real(fn, ms, ...rest);
       const at = where();
       const id = real((...args) => { if (set !== 'setInterval') P.armed.delete(key(id)); ran(set, at); return fn(...args); }, ms, ...rest);
-      P.armed.set(key(id), { what: set, ms: Number(ms) || 0, at });
+      P.armed.set(key(id), { what: set, ms: Number(ms) || 0, at, since: performance.now() });
       return id;
     };
     window[clear] = (id) => { P.armed.delete(key(id)); stop(id); };
@@ -50,7 +51,7 @@ function look() {
   const into = (w) => {
     try {
       const P = w.__still;
-      if (P) { all.rested = Math.min(all.rested, w.performance.now() - P.last); all.armed.push(...P.armed.values()); all.log.push(...P.log.slice(-40)); }
+      if (P) { all.rested = Math.min(all.rested, w.performance.now() - P.last); all.armed.push(...[...P.armed.values()].map((t) => ({ ...t, age: Math.round(w.performance.now() - t.since) }))); all.log.push(...P.log.slice(-40)); }
       for (const a of w.document.getAnimations()) {
         if (a.playState !== 'running') continue;
         const el = a.effect?.target;
@@ -89,10 +90,10 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   async function quiet(what, { within = 12000 } = {}) {
     const until = performance.now() + patient(within);
     for (;;) {
-      const now = await page.evaluate(look), since = performance.now() - asked;
-      if (now.rested > REST && since > REST && !open.size && !now.moving.length) return now;
+      const now = await page.evaluate(look), since = performance.now() - asked, due = now.armed.filter((t) => t.what === 'requestAnimationFrame');
+      if (now.rested > REST && since > REST && !open.size && !now.moving.length && !due.length) return now;
       if (performance.now() > until) {
-        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= REST && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= REST && `asks: ${tally(sent.slice(-10)).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
+        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= REST && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= REST && `asks: ${tally(sent.slice(-10)).join(', ')}`, due.length && `waits for a picture: ${due.map((t) => `${t.at}, for ${t.age} ms`).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
         throw new Error(`${what} is never still. ${why.filter(Boolean).join('. ')}`);
       }
       await wait(150);
