@@ -176,7 +176,7 @@ function sha256Buf(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function sha256FileStreaming(filePath) {
+export function sha256FileStreaming(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
     const stream = fsSync.createReadStream(filePath, { highWaterMark: 64 * 1024 });
@@ -906,9 +906,28 @@ async function measureHistoryObjects(archiveDir) {
   return { objects, totalBytes };
 }
 
+/** What may make way before a day of words does: pictures, sound, film and PDFs. A board or a screenplay is words. */
+const MAKES_WAY = /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?|heic|heif|mp3|m4a|wav|ogg|oga|opus|flac|aac|mp4|m4v|mov|webm|mkv|avi|ogv|pdf)$/i;
+
+/** The fewest of `loose` (`{ size, last }`) that free `over` bytes: the largest first, and once one is enough, the one gone longest. */
+function filesToLetGo(loose, over) {
+  const bySize = [...loose].sort((a, b) => b.size - a.size || b.last - a.last);
+  const out = [];
+  while (over > 0 && bySize.length) {
+    let pick = 0;
+    for (let i = 1; i < bySize.length && bySize[i].size >= over; i++) if (bySize[i].last >= bySize[pick].last) pick = i;
+    const [file] = bySize.splice(pick, 1);
+    out.push(file);
+    over -= file.size;
+  }
+  return out;
+}
+
 /**
- * Enforce GFS retention (daily / weekly / monthly) and a hard byte cap (`maxBytes`, counting
- * shared objects across computers ONCE), then garbage-collect unreferenced `history/objects/`.
+ * Enforce GFS retention (daily / weekly / monthly) and a byte cap (`maxBytes`, counting shared
+ * objects across computers ONCE), then garbage-collect unreferenced `history/objects/`. Over the cap,
+ * pictures, recordings and PDFs that are in no checkpoint and not in the newest day make way first (their
+ * days keep the name and hash), and whole days, the oldest first, only when that is not enough.
  */
 export async function pruneHistory(archiveDir, opts = {}) {
   return withHistoryLock(archiveDir, () => pruneHistoryUnlocked(archiveDir, opts));
@@ -968,57 +987,71 @@ async function pruneHistoryUnlocked(
     }
   }
 
-  let keptManifests = manifests.filter((m) => keepSet.has(m._fileName || `${m.id}.json`));
+  const kept = manifests.filter((m) => keepSet.has(m._fileName || `${m.id}.json`)).map((m) => ({ m, files: m.files }));
   const toDelete = manifests.filter((m) => !keepSet.has(m._fileName || `${m.id}.json`));
 
   const { objects } = await measureHistoryObjects(base);
+  const sizeOf = (f) => objects.get(f.obj)?.size ?? (f.size || 0);
 
   const computeReferencedBytes = (list) => {
     const refs = new Set();
     let bytes = 0;
-    for (const m of list) {
-      for (const f of m.files) {
+    for (const { files } of list) {
+      for (const f of files) {
         if (f.obj && !refs.has(f.obj)) {
           refs.add(f.obj);
-          const o = objects.get(f.obj);
-          bytes += o ? o.size : (f.size || 0);
+          bytes += sizeOf(f);
         }
       }
     }
     return { refs, bytes };
   };
 
-  let refInfo = computeReferencedBytes(keptManifests);
-  const pinnedManifests = keptManifests.filter((m, idx) => idx === 0 || !m.auto || Boolean(m.name));
-  const pinnedBytes = computeReferencedBytes(pinnedManifests).bytes;
-  // If pinned snapshots (the newest snapshot plus named/manual checkpoints) alone already exceed
-  // `maxBytes` (e.g. large attachments in the current archive or in a named checkpoint), keep a
-  // rolling historical delta budget above `pinnedBytes` so daily history is never wiped.
-  const effectiveCap =
-    typeof maxBytes === 'number' && maxBytes > 0
-      ? pinnedBytes >= maxBytes
-        ? pinnedBytes + Math.max(1024 * 1024, Math.round(maxBytes * 0.25))
-        : maxBytes
-      : 0;
+  let refInfo = computeReferencedBytes(kept);
+  const pinned = computeReferencedBytes(kept.filter(({ m }, idx) => idx === 0 || !m.auto || Boolean(m.name)));
+  // The newest snapshot and the named or manual checkpoints always stay. Whatever they take (large
+  // attachments, often), earlier days have a quarter of `maxBytes` above it, so that words written
+  // on them are never squeezed out by files.
+  const cap = typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : 0;
+  const quarter = Math.round(cap * 0.25);
+  const effectiveCap = cap && Math.max(cap, pinned.bytes + (pinned.bytes >= cap ? Math.max(1024 * 1024, quarter) : quarter));
 
-  if (effectiveCap > 0 && refInfo.bytes > effectiveCap && keptManifests.length > 1) {
-    while (refInfo.bytes > effectiveCap && keptManifests.length > 1) {
+  const droppedObjRefs = new Set();
+  // While a day cannot be read nothing is deleted from `objects/` (below): giving up files or days would gain no room.
+  if (effectiveCap > 0 && refInfo.bytes > effectiveCap && !(manifests._unreadableCount > 0)) {
+    const loose = new Map();
+    kept.forEach(({ files }, last) => {
+      for (const f of files) {
+        if (!f.obj || pinned.refs.has(f.obj) || !MAKES_WAY.test(f.obj)) continue;
+        if (!loose.has(f.obj)) loose.set(f.obj, { obj: f.obj, size: sizeOf(f), last });
+      }
+    });
+    for (const { obj } of filesToLetGo(loose.values(), refInfo.bytes - effectiveCap)) droppedObjRefs.add(obj);
+    for (const k of kept) {
+      if (k.files.some((f) => droppedObjRefs.has(f.obj))) {
+        k.files = k.files.map((f) => (droppedObjRefs.has(f.obj) ? { ...f, obj: null, referenceOnly: true } : f));
+      }
+    }
+    refInfo = computeReferencedBytes(kept);
+
+    while (refInfo.bytes > effectiveCap && kept.length > 1) {
       let dropIdx = -1;
-      for (let i = keptManifests.length - 1; i >= 1; i--) {
-        if (keptManifests[i].auto && !keptManifests[i].name) {
+      for (let i = kept.length - 1; i >= 1; i--) {
+        if (kept[i].m.auto && !kept[i].m.name) {
           dropIdx = i;
           break;
         }
       }
       // Never delete named/manual/pre-restore checkpoints to satisfy automatic byte cap.
       if (dropIdx === -1) break;
-      const [dropped] = keptManifests.splice(dropIdx, 1);
-      toDelete.push(dropped);
-      refInfo = computeReferencedBytes(keptManifests);
+      const [dropped] = kept.splice(dropIdx, 1);
+      toDelete.push(dropped.m);
+      refInfo = computeReferencedBytes(kept);
     }
   }
 
-  const droppedObjRefs = new Set();
+  // The records go first and what they name after them. A record that cannot be changed just now (open in
+  // another program) keeps everything it names, or that day could never be brought back.
   let prunedSnapshots = 0;
   for (const m of toDelete) {
     for (const f of m.files) {
@@ -1028,8 +1061,16 @@ async function pruneHistoryUnlocked(
     try {
       await fs.unlink(safeResolve(daysDir, fname));
       prunedSnapshots += 1;
+    } catch (err) {
+      if (err.code !== 'ENOENT') for (const f of m.files) if (f.obj) refInfo.refs.add(f.obj);
+    }
+  }
+  for (const { m, files } of kept) {
+    if (files === m.files) continue;
+    try {
+      await atomicWriteJson(safeResolve(daysDir, m._fileName || `${m.id}.json`), { ...m, ...computeSnapshotCounts(files), files });
     } catch {
-      // Ignore if already removed or locked.
+      for (const f of m.files) if (f.obj) refInfo.refs.add(f.obj);
     }
   }
 
@@ -1054,7 +1095,7 @@ async function pruneHistoryUnlocked(
 
   const after = await measureHistoryObjects(base);
   return {
-    kept: keptManifests.length,
+    kept: kept.length,
     prunedSnapshots,
     removedObjects,
     objectBytes: after.totalBytes,
@@ -1345,7 +1386,7 @@ export async function getHistoryDayFile(archiveDir, snapshotId, rawRelPath) {
     throw httpError(404, 'That page was not in the archive on that day.');
   }
   if (entry.referenceOnly || !entry.obj) {
-    throw httpError(415, 'That book source file is recorded by hash only and cannot be shown as text.');
+    throw httpError(415, 'Of that file only its name was kept on that day.');
   }
 
   const histBuf = await readHistoryObject(base, entry.obj, entry.sha256);
