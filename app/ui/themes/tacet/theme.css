@@ -226,6 +226,11 @@ html[data-theme=tacet] .page.studio .column {
   box-shadow: 0 1px 0 var(--rule);
 }
 
+/* Notes: by day the page is the paper of the Studio, or it would be a frame on its own ground */
+html[data-theme=tacet]:not([data-light=night]) .nt-leaf {
+  --leaf: var(--t-studio-leaf);
+}
+
 html[data-theme=tacet] .page.studio .text-title {
   font-family: var(--f-you);
   font-style: italic;
