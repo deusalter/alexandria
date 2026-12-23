@@ -5,18 +5,29 @@ import { agentName } from '../archive.js';
 import { agentsHere } from '../ask.js';
 import { h, picture } from '../dom.js';
 import { onKey } from '../keys.js';
-import { choice, toast } from '../pieces.js';
+import { choice, markChoice, toast } from '../pieces.js';
 import { go } from '../router.js';
-import { state } from '../state.js';
 import { store } from '../store.js';
 import { PAINTED, all, forgive, make, making, onChange, pictureOf, takeIn, throwAway, toHandOn, wear, worn } from './compositions.js';
 import { pictures } from './easel.js';
 
 const BLANK = 'blank';
-let last = null, // the sheet you had before you
+let place = null, // while it is open: { show(c, words) }
+  last = null, // the sheet you had before you
   wish = ''; // written, and not yet given to an agent
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const here = () => state.route.surface === 'graph' && state.route.arg === 'pictures';
+
+/** An agent paints one: { agent, graph, wish }. It is shown where you look, or you are told, if you have gone elsewhere. */
+async function paint(what) {
+  store.set('lastAgent', what.agent);
+  const c = await make(what);
+  if (!c && !making?.failed) return; // you stopped it
+  last = c ? c.id : BLANK;
+  if (c && what.wish === wish.trim()) wish = ''; // it has been granted
+  if (place) return c && place.show(c, `${c.title} is done.`);
+  const words = c ? `${agentName(c.agent)} has painted “${c.title}” of your graph.` : making.failed;
+  toast(words, 9000, { label: 'See it', run: () => go('#graph/pictures') });
+}
 
 // ---------- your graph in pencil ----------
 const pencils = {}; // graph → address of its picture as it is, drawn when it is wanted
@@ -122,7 +133,11 @@ export function picturesPlace(main, flown) {
     const { c } = s,
       on = worn()?.id === c.id;
     s.foot.replaceChildren(
-      h('h2', { class: 'sh-title', dir: 'auto' }, c.title),
+      h(
+        'h2',
+        { class: 'sh-title', dir: 'auto', 'data-long': c.title.length > 48 ? 'very' : c.title.length > 30 ? 'a bit' : null },
+        c.title,
+      ),
       h(
         'div',
         { class: 'sh-say mk-agent even', 'data-agent': c.agent },
@@ -165,7 +180,7 @@ export function picturesPlace(main, flown) {
         label: 'Undo',
         run: () =>
           undo().then(
-            c => (last = c.id) && here() && draw().then(() => bring(c.id)),
+            c => ((last = c.id), place?.show(c)),
             e => toast(e.message),
           ),
       });
@@ -216,7 +231,7 @@ export function picturesPlace(main, flown) {
         say(e.message);
       }
     };
-    const say = words => who.replaceChildren(h('p', { class: 'sh-failed', role: 'alert' }, words), ...(agents ? names() : []));
+    const say = words => who.replaceChildren(h('p', { class: 'sh-failed', role: 'alert' }, words), ...(agents?.length ? names() : []));
     const names = () => [
       h('span', { 'aria-hidden': 'true' }, 'Ask'),
       ...agents.map(a =>
@@ -227,21 +242,9 @@ export function picturesPlace(main, flown) {
         ),
       ),
     ];
-    async function start(agent) {
-      store.set('lastAgent', agent);
+    function start(agent) {
       forgive();
-      const kept = await make({ agent, graph, wish: wish.trim() });
-      if (!kept) return;
-      wish = line.value = '';
-      last = kept.id;
-      if (here())
-        gone ||
-          draw().then(() => {
-            bring(kept.id, { slow: false }); // it is the sheet you were looking at
-            said.textContent = `${kept.title} is done.`;
-          });
-      else
-        toast(`${agentName(agent)} has made “${kept.title}” of your graph.`, 9000, { label: 'See it', run: () => go('#graph/pictures') });
+      paint({ agent, graph, wish: wish.trim() });
     }
     /** Before the first time: what will be sent, as it is, and your yes. */
     function consent(m) {
@@ -260,6 +263,12 @@ export function picturesPlace(main, flown) {
       acts.replaceChildren(stop(m, 'Not now'));
       if (at === BLANK) yes.focus({ preventScroll: true });
     }
+    const which = choice('Which graph', Object.entries(PAINTED), graph, g => {
+        graph = g;
+        store.set('graph.painted', g);
+        draw_();
+      }),
+      fromFile = h('button', { type: 'button', class: 'mbt sh-file', onclick: () => file.click() }, 'From a file');
     const stop = (m, word) => h('button', { type: 'button', class: 'mbt sh-stop', onclick: () => m.stop() }, word);
     function draw_() {
       const m = making && !making.failed ? making : null;
@@ -290,16 +299,11 @@ export function picturesPlace(main, flown) {
         return;
       }
       delete who.dataset.doing;
+      if (line !== document.activeElement) line.value = wish;
       washes.replaceChildren();
       draft.hidden = true;
-      acts.replaceChildren(
-        choice('Which graph', Object.entries(PAINTED), graph, g => {
-          graph = g;
-          store.set('graph.painted', g);
-          draw_();
-        }),
-        h('button', { type: 'button', class: 'mbt sh-file', onclick: () => file.click() }, 'From a file'),
-      );
+      markChoice(which, graph);
+      if (acts.firstChild !== which) acts.replaceChildren(which, fromFile); // else the one you are on stays under your hand
       if (making?.failed) say(making.failed);
       else if (agents) who.replaceChildren(...(agents.length ? names() : [h('p', null, 'No agent is installed on this computer.')]));
     }
@@ -318,7 +322,7 @@ export function picturesPlace(main, flown) {
       try {
         const c = await takeIn(f);
         last = c.id;
-        if (!gone) await draw().then(() => bring(c.id));
+        await place?.show(c);
       } catch (e) {
         toast(e.message, 6000);
       }
@@ -356,6 +360,15 @@ export function picturesPlace(main, flown) {
     e => toast(e.message),
   );
 
+  const mine = (place = {
+    /** One that has just been kept. words: said once it is there, when it is the sheet you were waiting at. */
+    async show(c, words) {
+      await draw();
+      if (gone) return;
+      bring(c.id, { slow: !words });
+      if (words) said.textContent = words;
+    },
+  });
   onKey(['ArrowRight', 'PageDown'], () => step(1));
   onKey(['ArrowLeft', 'PageUp'], () => step(-1));
   onKey(['Home'], () => step(-1e4));
@@ -370,6 +383,7 @@ export function picturesPlace(main, flown) {
   return {
     destroy() {
       gone = true;
+      if (place === mine) place = null;
       clearTimeout(resting);
       off();
       removeEventListener('resize', stay);
