@@ -1,3 +1,4 @@
+/* global document, window */ // of the page that is printed
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
@@ -8,6 +9,7 @@ import { slugify } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
+  isShortEssay,
   loadManuscriptForExport,
   normalizeHref,
   parseInlines,
@@ -166,6 +168,7 @@ function toRoman(num) {
 function createChapterContext({ citationStyle, smartTypography, hyphenate, space, chapterCitations = null, book = {}, notesBefore = 0 }) {
   const footnotes = []; // { id, num, html }
   const usedFootnoteLabels = new Set();
+  const numberOf = new Map(); // a footnote you refer to more than once is one note with one number
   let imageAltCount = 0;
   const addFootnote = (blocks, renderBlocksFn) => {
     const num = notesBefore + footnotes.length + 1;
@@ -183,6 +186,7 @@ function createChapterContext({ citationStyle, smartTypography, hyphenate, space
     book,
     footnotes,
     usedFootnoteLabels,
+    numberOf,
     markImageAlt: () => { imageAltCount += 1; },
     getImageAltCount: () => imageAltCount,
     addFootnote,
@@ -229,9 +233,10 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
         ctx.usedFootnoteLabels?.add(node.label);
         for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.usedFootnoteLabels?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        const { id, num } = ctx.addFootnote(fnBlocks, renderBlocksFn);
+        const again = ctx.numberOf.get(node.label), { id, num } = again ? { num: again } : ctx.addFootnote(fnBlocks, renderBlocksFn);
+        ctx.numberOf.set(node.label, num);
         out = out.replace(/ +$/, '');
-        out += `&#8288;<sup class="fn-ref" data-fn-id="${id}">${num}</sup>`;
+        out += `&#8288;<sup class="fn-ref"${again ? '' : ` data-fn-id="${id}"`}>${num}</sup>`; // the note stands at the foot of the first page that has its number
       } else {
         out += escapeXml(`[${node.label}]`);
       }
@@ -518,10 +523,14 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
    * Split a paragraph <p> currently mounted inside container so the first part fits <= maxBottom,
    * respecting orphans and widows. Returns { action: 'moveAll' } or { action: 'split', restEl, snapshotHtml }.
    */
+  // A line reaches lower than its letters, by half the leading, and that has to be on the page too.
+  const below = (pEl, lines) => Math.max(0, pEl.getBoundingClientRect().bottom - lines[lines.length - 1].bottom);
+
   function splitParagraphToFit(pEl, maxBottom, minOrphans = 2, minWidows = 2, contClass = 'flow-block body-para cont-para') {
     const lines = getLineRects(pEl);
     const totalLines = lines.length;
     if (totalLines < minOrphans + minWidows) return { action: 'moveAll' };
+    maxBottom -= below(pEl, lines);
 
     let fittingLines = 0;
     for (const ln of lines) {
@@ -1295,9 +1304,11 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           syncPageFootnotes(sheet, fnMap, sheetFnState);
           let needsMove = isOverflowing(sheet);
           if (needsMove && peek.tagName === 'P' && peek.classList.contains('body-para')) {
-            const maxB = allowedBottomFor(sheet);
-            const fitLines = getLineRects(peek).filter((ln) => ln.bottom <= maxB + 0.5).length;
-            if (fitLines >= 2) needsMove = false;
+            // As the paragraph will be parted: two lines here at least, and two on the next page.
+            const lines = getLineRects(peek);
+            const maxB = lines.length ? allowedBottomFor(sheet) - below(peek, lines) : 0;
+            const fitLines = lines.filter((ln) => ln.bottom <= maxB + 0.5).length;
+            if (fitLines >= 2 && lines.length >= 4) needsMove = false;
           }
           body.removeChild(peek);
           syncPageFootnotes(sheet, fnMap, sheetFnState);
@@ -2547,7 +2558,6 @@ async function printWithPlaywright(htmlPath, pdfPath, statsPath, { deadline, sig
   }
 }
 
-const ESSAY_WORDS = 20000;
 /**
  * The whole book as one page of HTML that lays itself out into sheets (window.__ALEX_PAGINATE__). The PDF is printed
  * from it, and the preview shows it, so that what is seen before saving is what is saved.
@@ -2561,7 +2571,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const smallCapsLeadIn = options.smallCapsLeadIn !== false;
   // An essay is not a book of chapters: it opens with its title and author, its parts follow each other, and its notes are
   // numbered through. One as long as a book is set as a book, and a choice made otherwise holds.
-  const runsOn = ms.kind === 'essay' && ms.words <= ESSAY_WORDS && !ms.parts?.length && ms.chapters.length > 0 && options.rectoChapters !== true;
+  const runsOn = isShortEssay(ms) && options.rectoChapters !== true;
   const includeHalfTitle = runsOn ? options.includeHalfTitle === true : options.includeHalfTitle !== false;
   const includeBibliography = options.includeBibliography !== false;
   const citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough: runsOn });
@@ -2574,7 +2584,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
 
   const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
-  const warnings = [];
+  const warnings = [...(citePlan.warnings || [])];
   const book = bookWay(options.language ? { ...ms, language: options.language } : ms);
   const line = (text) => wayAttrs(lineWay(text, book), book); // what a title or a name is written with
 

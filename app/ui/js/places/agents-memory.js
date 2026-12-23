@@ -6,6 +6,7 @@ import { A, AGENTS, agentName, api, chapterOf, isChapter, openChapter } from '..
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
+import { arrow } from '../menu.js';
 import { sureWord, thread, threads } from '../mind/join.js';
 import { failed, sayUndo } from '../mind/undo.js';
 import { announce, linkTo, toast } from '../pieces.js';
@@ -345,7 +346,7 @@ function foot(agent, count, none) {
       }),
     );
   return b(
-    count ? 'Have it read you again' : 'Read me',
+    count ? 'Let it look again' : 'Let it get to know you',
     () => {
       about = agent;
       redraw();
@@ -386,10 +387,11 @@ function one(page, c, ctx) {
     return h('div', { class: 'cm-side ' + (isFor ? 'l' : 'r') }, all.length ? h('h3', null, isFor ? 'For' : 'Against') : null, list);
   };
 
+  const app = ['First recorded.', 'Revised entry.', 'Observed during Read me.', 'Withdrawn by agent.']; // written by the app, so not said in the agent's voice
   const steps = []; // how sure it has been: a word each time the word changed, and what it said had changed its mind
   for (const x of [...(c.history || []), { sure: c.sure }]) {
     if (steps.at(-1)?.word !== sureWord(x.sure)) steps.push({ word: sureWord(x.sure), notes: [] });
-    if (x.note) steps.at(-1).notes.push(x.note);
+    if (x.note && x.by !== 'you' && !app.includes(x.note)) steps.at(-1).notes.push(x.note);
   }
   const why = h('p', { class: 'cm-why voice', 'data-agent': c.agent, hidden: true }),
     whyOf = (s, e) => {
@@ -520,8 +522,8 @@ function one(page, c, ctx) {
         ? h(
             'div',
             { class: 'fd-step' },
-            b('←', () => to(i - 1), '', { disabled: i < 1, 'aria-label': 'The one before' }),
-            b('→', () => to(i + 1), '', { disabled: i === all.length - 1, 'aria-label': 'The next one' }),
+            b(arrow('back'), () => to(i - 1), '', { disabled: i < 1, 'aria-label': 'The one before' }),
+            b(arrow('on'), () => to(i + 1), '', { disabled: i === all.length - 1, 'aria-label': 'The next one' }),
           )
         : h('span'),
       h('span'),

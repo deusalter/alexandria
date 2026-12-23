@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { placeIn, spotFor } from '../ui/desk/late.js';
 import { turned } from '../ui/studio/picture.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
@@ -47,6 +48,15 @@ const checks = [
     const { p, file } = await open('One.\n\nTwo.', false); await put(p, 'One.'); let free; const held = new Promise((d) => { free = d; }); await p.route('**/pictures?name=*', async (r) => { await held; await r.continue(); });
     await p.setInputFiles('.desk-host input[type=file]', { name: 'lamp.png', mimeType: 'image/png', buffer: LAMP }); await p.waitForTimeout(100); await put(p, 'Two.'); await p.keyboard.type(' Three'); free(); await shown(p); await p.keyboard.type(' and four.'); await within(() => file() === `One.\n\n${L()}\n\nTwo. Three and four.`, () => file());
   }),
+  () => check('its place is found again by its words, also in a text that has moved', () => {
+    const into = (was, at, now) => { const { at: i, insert } = spotFor(now, placeIn(was, at), 'x'); return now.slice(0, i) + insert + now.slice(i); };
+    equal(into('One.\n\nTwo.', 2, 'One.\n\nTwo.'), 'One.\n\n![](x)\n\nTwo.', 'after its paragraph'); equal(into('One.\n\nTwo.', 8, 'One.\n\nTwo.\n'), 'One.\n\nTwo.\n\n![](x)\n', 'at the end'); equal(into('One.\n\nTwo.', 2, 'New.\n\nOne. And more.\n\nTwo.'), 'New.\n\nOne. And more.\n\n![](x)\n\nTwo.', 'moved, and written on'); equal(into('One.', 2, 'Other.'), 'Other.\n\n![](x)', 'its words are gone'); equal(into('', 0, ''), '![](x)', 'nothing yet'); equal(into('A.\nB.\n\nC.', 1, 'A.\nB.\n\nC.'), 'A.\nB.\n\n![](x)\n\nC.', 'a paragraph of two lines');
+  }),
+  () => check('left while it is being kept, the draft has it all the same; back again, it comes in beside what you write', async () => {
+    const choose = (p) => p.setInputFiles('.desk-host input[type=file]', { name: 'lamp.png', mimeType: 'image/png', buffer: LAMP }), slow = async (p) => { let free; const held = new Promise((d) => { free = d; }); await p.route('**/pictures?name=*', async (r) => { await held; await r.continue(); }); return free; }, on = 'One.\n\n' + L() + '\n\nTwo.';
+    const one = await open('One.\n\nTwo.', false), free = await slow(one.p); await put(one.p, 'One.'); await choose(one.p); await put(one.p, 'Two.'); await one.p.keyboard.type(' Three'); await one.p.evaluate(() => { location.hash = '#library'; }); await within(() => one.file() === 'One.\n\nTwo. Three', () => one.file()); free(); await within(() => one.file() === on + ' Three', () => one.file());
+    const two = await open('One.\n\nTwo.', false), let2 = await slow(two.p); await put(two.p, 'One.'); await choose(two.p); await two.p.waitForTimeout(100); await two.p.evaluate(() => { location.hash = '#library'; }); await two.p.waitForFunction(() => !document.querySelector('.desk-host')); await two.p.evaluate((ms) => { location.hash = '#studio/' + ms + '/01'; }, t.MS); await two.p.waitForFunction(() => window.AX?.state.page?.view); await put(two.p, 'Two.'); await two.p.keyboard.type(' Three'); let2(); await shown(two.p); await two.p.keyboard.type(' and four.'); await within(() => two.file() === on + ' Three and four.', () => two.file());
+  }),
   () => check('what cannot be read is said, and nothing changes', async () => {
     const { p, file } = await open('One.', false); await put(p, 'One.'); await p.setInputFiles('.desk-host input[type=file]', { name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('no') }); await p.waitForSelector('.read-status:has-text("broken.png could not be brought in")'); equal(file(), 'One.', 'as it was');
   }),
@@ -69,8 +79,8 @@ const checks = [
     const { p } = await open(`One.\n\n${L('Lit')}\n\nTwo.`); await shown(p); await put(p, 'One.'); const where = () => p.evaluate(() => { const v = AX.state.page.view, h = v.state.selection.main.head, l = v.state.doc.lineAt(h); return l.text.startsWith('![') ? h - l.from : l.text; }); await press(p, 'ArrowRight'); equal(await where(), 2, 'before the caption'); await press(p, 'End'); equal(await where(), 5, 'after it'); await press(p, 'ArrowRight'); equal(await where(), 'Two.', 'on to the next'); await press(p, 'ArrowLeft'); equal(await where(), 5, 'and back'); await p.click('.ed-plate'); const n = await where(); ok(n >= 2 && n <= 5, 'pressing the picture goes to its caption: ' + n);
   }),
   () => check('finding and replacing meet the caption, never the name of the file', async () => {
-    const { p, file } = await open(`The lamp burned.\n\n${L('A warm lamp room')}\n\n${L('A warm room')}\n\nAnother lamp.`); await shown(p, 2); await press(p, 'Control+h'); await p.fill('.desk-panel input[aria-label="Find"]', 'lamp'); await p.waitForFunction(() => document.querySelector('.desk-panel .pp-count')?.textContent === '4'); ok(!/!\[|\]\(|pictures/.test(await p.textContent('#find-list')), 'no signs in the list: ' + await p.textContent('#find-list'));
-    await p.fill('.desk-panel input[aria-label="Replace with"]', 'lantern'); await p.locator('.pp-row .pp-leave').first().click(); await p.click('.pp-foot .pp-do'); await within(() => file() === `The lantern burned.\n\n${L('A warm lantern room')}\n\n${L('A warm room')}\n\nAnother lantern.`, 'replaced: ' + file());
+    const { p, file } = await open(`The lamp burned.\n\n${L('A warm lamp room')}\n\n${L('A warm room')}\n\nAnother lamp.`); await shown(p, 2); await press(p, 'Control+h'); await p.fill('.desk-panel input[placeholder="Find"]', 'lamp'); await p.waitForFunction(() => document.querySelector('.desk-panel .pp-count')?.firstChild?.data === '4'); ok(!/!\[|\]\(|pictures/.test(await p.textContent('#find-list')), 'no signs in the list: ' + await p.textContent('#find-list'));
+    await p.fill('.desk-panel input[placeholder="Replace with"]', 'lantern'); await p.locator('.pp-row .pp-leave').first().click(); await p.click('.pp-foot .pp-do'); await within(() => file() === `The lantern burned.\n\n${L('A warm lantern room')}\n\n${L('A warm room')}\n\nAnother lantern.`, 'replaced: ' + file());
   }),
   () => check('a new chapter begins before a picture or after it, never inside', async () => {
     const text = `One.\n\n${L('A warm room')}\n\nTwo.`, { a, p } = await open(text); await shown(p); const files = () => { const { '01': first, ...more } = a.files(); return [first, Object.values(more).at(-1)]; }, reset = async () => { await press(p, 'Control+z'); await within(() => a.files()['01'] === text, 'undone: ' + a.files()['01']); };
