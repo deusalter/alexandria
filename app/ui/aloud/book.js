@@ -37,8 +37,8 @@ export function bookPage(o) {
   }
   return {
     show(now) {
-      const P = o.flow().pageOf(now.place.textId), el = elementOf(P, now.place), w = now.word; if (!P) return null; if (!now.place.block) return { seen: sees(P, P.col.querySelector('.text-title')) };
-      if (!el) return null; const word = rangeOf(el, w ? w.start : now.from, w ? w.end : now.from + 1); return { said: w && rangeOf(el, now.sentence.start, w.end), word: w && word, seen: sees(P, word) };
+      const P = o.flow().pageOf(now.place.textId), el = elementOf(P, now.place), w = now.word; if (!P) return null; if (!now.place.block) { const head = P.col.querySelector('.text-head'), said = document.createRange(); if (!head) return null; said.selectNodeContents(head); return { said, seen: sees(P, head.querySelector('.text-title')) }; }
+      if (!el) return null; const word = rangeOf(el, w ? w.start : now.from, w ? w.end : now.from + 1); return { said: rangeOf(el, now.sentence.start, now.sentence.end), word: w && word, seen: sees(P, word), first: now.sentence.start ? null : el };
     },
     follow(now) {
       const flow = o.flow(), P = flow.pageOf(now.place.textId), el = elementOf(P, now.place), at = now.word?.start ?? now.from; if (P && !now.place.block && flow.active === P && flow.place()?.block == null) return; if (el && flow.active === P) return flow.reveal(P, rangeOf(el, at, now.word?.end ?? at + 1));
