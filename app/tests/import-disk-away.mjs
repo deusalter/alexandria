@@ -31,6 +31,7 @@ async function until(said, test, ms = 20000) {
 }
 const unplug = async (dir) => { await until('the folder can be taken away', () => fs.rename(dir, `${dir} (away)`).then(() => true, () => false)); };
 const plugIn = (dir) => fs.rename(`${dir} (away)`, dir);
+const close = async (archive) => { await getImportQueue(archive).saveChain; closeImportQueue(archive); };
 const queueOf = (archive) => { const q = getImportQueue(archive); q.awayLookMs = 50; return q; };
 const meta = async (archive) => Promise.all((await fs.readdir(path.join(archive, 'books'))).filter((n) => !n.startsWith('.')).map(async (id) => JSON.parse(await fs.readFile(path.join(archive, 'books', id, 'meta.json'), 'utf8'))));
 
@@ -53,7 +54,7 @@ await check('the books of a disk that is gone wait for it, also over a restart, 
   await queue.enqueueBuffer(Buffer.from('# Inland\n\nNo tide here at all, only wheat and the road to the mill.\n'), 'inland.md');
   await until('the other book', async () => (await queue.list()).items.at(-1).state === 'done');
   await queue._persist();
-  closeImportQueue(archive);
+  await close(archive);
 
   queue = queueOf(archive);
   await until('it waits again', async () => (await queue.list()).away[0]?.count === left);
@@ -63,7 +64,7 @@ await check('the books of a disk that is gone wait for it, also over a restart, 
   const books = (await meta(archive)).filter((m) => m.author === 'Ada Tester');
   assert.equal(books.length, 12, 'each once');
   assert.ok(books.every((m) => m.calibreKey && m.cover && m.tags.includes('Sea')), 'with their covers and tags');
-  closeImportQueue(archive);
+  await close(archive);
 });
 
 await check('you can let go of those that wait, and a single file that was deleted is said to be gone', async () => {
@@ -85,7 +86,7 @@ await check('you can let go of those that wait, and a single file that was delet
   await until('it waits', async () => (await queue.list()).away[0]?.count === 1);
   await queue.cancelAllWaiting();
   assert.deepEqual([(await queue.list()).away, await states(queue)], [[], ['cancelled', 'done']]);
-  closeImportQueue(archive);
+  await close(archive);
 });
 
 await check('a cover that is lost with its disk leaves the book unfinished; one that is only gone does not', async () => {
@@ -118,7 +119,7 @@ await check('when the best format of a book cannot be read the next one is, and 
   await queue.act(items[1].id, 'retry');
   await until('tried once more', async () => (await states(queue))[1] === 'failed');
   assert.deepEqual((await queue.list()).items[1], items[1]);
-  closeImportQueue(archive);
+  await close(archive);
 });
 
 await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
