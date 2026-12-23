@@ -1,5 +1,5 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
-import { A, agentName, api, date } from '../archive.js';
+import { A, agentName, api, chapterOf, date } from '../archive.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast } from '../pieces.js';
@@ -77,10 +77,7 @@ export function mayRead(host) {
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
       // A folder made private closes all that is in it. One that is opened leaves a private one in it private.
-      const inside = may ? [] : rules.allow.filter(x => isFiled(x.ref) && low(x.ref) !== low(ref) && (ref === FOLDER + '.' || pathOf(x.ref).toLowerCase().startsWith(pathOf(ref).toLowerCase() + '/'))).map(x => x.ref);
-      const folder = r => (r === FOLDER + '.' ? '' : pathOf(r));
-      await api('PUT', '/api/notes/privacy', { folders: [ref, ...inside.filter(isFolder)].map(r => ({ folder: folder(r), allowAgents: may })) });
-      for (const r of inside.filter(x => !isFolder(x))) await send('DELETE', { ref: r, allow: '1' });
+      await api('PUT', '/api/notes/privacy', { folder: ref === FOLDER + '.' ? '' : pathOf(ref), allowAgents: may, inside: !may });
       forget();
     } else if (may) await send('DELETE', { ref });
     else await send('POST', { ref, label: name });
@@ -199,11 +196,17 @@ export function sent(host) {
       h('span', { class: 'see-when' }, date(dayOf(r)) + '  ' + clock(r.at)));
     const show = on => {
       body.hidden = !on; say.setAttribute('aria-expanded', String(on)); if (on) open.add(r.id); else open.delete(r.id);
-      if (on && !body.firstChild) body.append(...items.map(passage), ...((r.excluded || []).length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(r.excluded.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []));
+      if (on && !body.firstChild) body.append(...items.map(passage), ...((r.excluded || []).length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(r.excluded.map(kept))].join(', '))] : []));
       if (on && !body.firstChild) body.append(h('p', { class: 'see-under' }, 'No passages'));
     };
     if (open.has(r.id)) show(true);
     return h('div', { class: 'see-entry' }, say, body);
+  }
+  /** What was kept back, by its name: words from a book by the book, never by their address. */
+  function kept({ ref, matchedExclusion, title }) {
+    const by = [A.get(ref)?.workId, A.get(chapterOf(ref))?.workId, matchedExclusion].find(id => A.typeOf(id) === 'work');
+    const { name } = named(/^t-/.test(ref) && by ? by : ref || matchedExclusion || '', title, new Set());
+    return name === ref && !isFiled(ref) ? 'A passage' : name;
   }
   function passage(x) {
     const href = x.ref && hrefFor(x.ref), name = titled(x);

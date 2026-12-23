@@ -5,6 +5,7 @@ import path from 'node:path';
 import { getDiscoverySettings, reserveUsageSlot } from '../server/connections/store.mjs';
 import { isExcluded, recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { isNoteAllowedForAgents, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
+import { brokenWords } from './narrow.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [], ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -45,6 +46,15 @@ try {
     await turn('Pond', 'Agents may read'); await reads('Garden/Plans/Pond.md', true); equal(await isNoteAllowedForAgents(dir, 'Garden/Beds.md'), false, 'The note beside it');
     await start(); await row('Pond').waitFor(); equal((await shown()).map(x => x[0]), ['Garden', 'Pond'], 'Also after a new start');
     await turn('Garden', 'Agents may read'); await reads('Garden/Beds.md', true); await turn('Garden', 'Private'); await reads('Garden/Plans/Pond.md', false);
+  });
+
+  await check('a folder opened in a private folder follows it again when that one is closed, and is open when it is opened', async () => {
+    await page.fill('.see-find', 'plans'); await row('Plans').waitFor(); await turn('Plans', 'Agents may read'); await reads('Garden/Plans/Pond.md', true);
+    await start(); await row('Plans').waitFor();
+    await turn('Garden', 'Agents may read'); await reads('Garden/Beds.md', true); await turn('Garden', 'Private'); await reads('Garden/Plans/Pond.md', false);
+    await start(); await row('Garden').waitFor(); equal((await shown()).map(x => x[0]), ['Garden'], 'What is private');
+    await turn('Garden', 'Agents may read'); await reads('Garden/Plans/Pond.md', true); equal(await isNoteAllowedForAgents(dir, 'Garden/Letters/Roses.md'), false, 'What was private by itself');
+    await turn('Garden', 'Private'); await reads('Garden/Beds.md', false);
   });
 
   await check('a book is found, kept from agents by keyboard, and given back', async () => {
@@ -123,13 +133,14 @@ try {
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {
     const whole = 'The lead found <b>twelve fathoms</b>.\n\n  Over shingle. ' + 'And on. '.repeat(200) + 'The end.';
-    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }] });
+    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }, { ref: `${work.id.replace('w-', 't-')}-1:2`, matchedExclusion: work.id, title: 'Soundings' }, { ref: 't-gone-1:2' }] });
     await recordOutbound(dir, { agent: 'claude', items: [], promptChars: 12 });
+    await recordOutbound(dir, { agent: 'antigravity', items: [{ ref: 'note:Workshop/Bench.md', title: 'Bench', text: 'Words.' }] });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
-    equal(await sent.evaluateAll(all => all.map(x => [x.children[0].textContent, x.children[1].textContent])), [['Claude Code', 'Only your question'], ['Codex', 'The Northern Soundings']], 'Sent');
+    equal(await sent.evaluateAll(all => all.map(x => [x.children[0].textContent, x.children[1].textContent])), [['Antigravity', 'Bench'], ['Claude Code', 'Only your question'], ['Codex', 'The Northern Soundings']], 'Sent');
     ok(!await page.locator('.see-passage').count(), 'the words are there before you ask');
-    await sent.nth(1).focus(); await page.keyboard.press('Enter'); equal(await page.locator('.see-passage p').evaluate(p => p.textContent), whole, 'The words');
-    ok(/Kept from it: Beds$/.test(await page.locator('.see-sent:visible').innerText()), 'it does not say what was kept from it');
+    await sent.nth(2).focus(); await page.keyboard.press('Enter'); equal(await page.locator('.see-passage p').evaluate(p => p.textContent), whole, 'The words');
+    equal((await page.locator('.see-sent:visible').innerText()).split('\n').at(-1), 'Kept from it: Beds, The Northern Soundings, A passage', 'What was kept from it');
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
   });
 
@@ -144,6 +155,7 @@ try {
     for (const k of ['ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'Enter', ' ']) await page.keyboard.press(k); await waitForCondition(async () => await top() !== was, 'an arrow does not scroll'); equal(await rules(), before, 'What agents may read, after keys on a row that came');
     ok(await page.locator('.see-row', { hasText: name(213) }).getByRole('radio', { name: 'Agents may read' }).getAttribute('aria-checked') === 'true', 'a key changed a row'); await page.keyboard.press('Tab'); equal(await on(), name(213), 'Tab goes on to its choice');
     ok(await page.locator('.see-what .see-name').first().evaluate(e => e.textContent.length > 80 && e.scrollWidth <= e.clientWidth + 1), 'a title is cut');
+    await page.setViewportSize({ width: 600, height: 800 }); equal(await brokenWords(page, '.see-find + .see-list'), [], 'In the smallest window'); await page.setViewportSize({ width: 1280, height: 800 });
     await page.fill('.see-find', 'taken'); await waitForCondition(async () => await rows.count() === 12, 'other words do not begin again');
   });
 

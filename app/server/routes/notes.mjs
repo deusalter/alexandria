@@ -20,7 +20,6 @@ import {
 } from '../notes/store.mjs';
 import {
   getNotesPrivacy,
-  setFolderAgentAccess,
   setFoldersAgentAccess,
 } from '../notes/privacy.mjs';
 import { inTurn } from '../turns.mjs';
@@ -378,7 +377,7 @@ export const routes = [
       if (typeof body.folder !== 'string' || typeof body.allowAgents !== 'boolean') {
         throw httpError(400, 'Provide { folder, allowAgents } or { folders: [...] }.');
       }
-      const result = await setFolderAgentAccess(archiveDir, body.folder, body.allowAgents);
+      const result = await setFoldersAgentAccess(archiveDir, [body]);
       sendJson(res, 200, result);
     },
   },

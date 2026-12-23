@@ -392,6 +392,17 @@ async function run() {
       });
       assert.equal(badPriv2.status, 400);
 
+      // A folder closed with all that is in it takes the exceptions away, and writes no rule for what is inside.
+      const rules = (r) => [...r.json.folders, ...r.json.notes].filter((x) => x.ref.includes(':Shelf')).map((x) => [x.ref, x.allowAgents]);
+      const put = (body) => apiJson(curBase, 'PUT', '/api/notes/privacy', body);
+      await put({ folder: 'Shelf', allowAgents: false });
+      await put({ folder: 'Shelf/Open', allowAgents: true });
+      await put({ folder: 'Shelf/Shut', allowAgents: false });
+      await apiJson(curBase, 'POST', '/api/privacy/exclusions', { ref: 'note:Shelf/One.md', allow: true });
+      await apiJson(curBase, 'POST', '/api/privacy/exclusions', { ref: 'note:Shelfmark.md', allow: true });
+      assert.deepEqual(rules(await put({ folder: 'Shelf', allowAgents: false })), [['note-folder:Shelf', false], ['note-folder:Shelf/Open', true], ['note-folder:Shelf/Shut', false], ['note:Shelf/One.md', true], ['note:Shelfmark.md', true]]);
+      assert.deepEqual(rules(await put({ folder: 'shelf', allowAgents: false, inside: true })), [['note-folder:shelf', false], ['note-folder:Shelf/Shut', false], ['note:Shelfmark.md', true]].filter((x) => x[0].includes(':Shelf')));
+
       // Non-string title rejected with 400 instead of silently making Untitled.md
       const badTitle = await apiJson(curBase, 'POST', '/api/notes/file', { title: 5 });
       assert.equal(badTitle.status, 400);

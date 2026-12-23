@@ -362,11 +362,8 @@ export function column(P) {
 /** Private closes everything inside as well. Opening leaves a private folder inside it private, unless you say all. */
 async function mayRead(P, allowAgents, all) {
   try {
-    const { folders } = await api('GET', '/api/notes/privacy'),
-      inside = folders
-        .filter(f => f.folder.startsWith(P.folder + '/') && (allowAgents ? all && !f.allowAgents : f.allowAgents))
-        .sort((x, y) => x.folder.length - y.folder.length);
-    await api('PUT', '/api/notes/privacy', { folders: [P.folder, ...inside.map(f => f.folder)].map(folder => ({ folder, allowAgents })) });
+    const shut = all ? (await api('GET', '/api/notes/privacy')).folders.filter(f => f.folder.startsWith(P.folder + '/') && !f.allowAgents).sort((x, y) => x.folder.length - y.folder.length) : [];
+    await api('PUT', '/api/notes/privacy', { folders: [P.folder, ...shut.map(f => f.folder)].map(folder => ({ folder, allowAgents, inside: !allowAgents })) });
     forget();
     await P.redrawColumn();
   } catch (e) {

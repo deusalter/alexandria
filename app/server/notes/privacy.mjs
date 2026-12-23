@@ -229,12 +229,14 @@ export async function getNotesPrivacy(archiveDir) {
  * Set agent access for one or more folders in a single atomic update to
  * `<archive>/privacy/exclusions.json`.
  *
- * `entries`: `[{ folder: string, allowAgents: boolean }]`
+ * `entries`: `[{ folder: string, allowAgents: boolean, inside?: boolean }]`. A folder closed with `inside` closes all that
+ * is in it: what was opened there by a rule of its own loses that rule, and is as private as the folder around it.
  */
 export async function setFoldersAgentAccess(archiveDir, entries) {
   const normalized = (Array.isArray(entries) ? entries : []).map((e) => ({
     folder: normalizeFolderPath(e.folder),
     allowAgents: Boolean(e.allowAgents),
+    inside: e.inside === true,
   }));
 
   return enqueuePrivacy(archiveDir, async () => {
@@ -243,7 +245,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     const allowMap = new Map(doc.allow.map((x) => [x.ref.toLowerCase(), x]));
     const today = todayIso();
 
-    for (const { folder, allowAgents } of normalized) {
+    for (const { folder, allowAgents, inside } of normalized) {
       const ref = folderRef(folder);
       const refLower = ref.toLowerCase();
       const label = folder || 'Notes root';
@@ -252,6 +254,10 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
 
       if (!allowAgents) {
         itemsMap.set(refLower, { ref, kind: 'note-folder', label, added: today });
+        const within = folder ? `${folder.toLowerCase()}/` : '';
+        for (const other of inside ? [...allowMap.keys()] : []) {
+          if (/^note(-folder)?:/.test(other) && other.slice(other.indexOf(':') + 1).startsWith(within)) allowMap.delete(other);
+        }
       } else {
         // Check if any ancestor folder or global scope is excluded; if so, add explicit allow override
         const ancestorExcluded = ancestorFolders(folder, true)
