@@ -45,7 +45,7 @@ try {
     let lastKept = '';
     await waitForCondition(async () => {
       lastKept = JSON.stringify(await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json());
-      return lastKept.includes(`"theme":"${theme}"`) && lastKept.includes(`"light.${theme}":"${light}"`);
+      return lastKept.includes(`"theme":"${theme}"`) && lastKept.includes(`"light":"${light}"`);
     }, 'The server never kept ' + chosen, 10000).catch((err) => {
       throw new Error(`${err.message}: ${lastKept}`);
     });

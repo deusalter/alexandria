@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { slugify, todayIso } from '../fs-atomic.mjs';
+import { parseFrontMatter } from '../front-matter.mjs';
 import { buildSiblingLookup, isStructuredArchiveDir, originalNameOf, parseConflictFilename } from './names.mjs';
 
 const HEAD_BYTES = 16 * 1024;
@@ -29,18 +30,16 @@ async function entryHead(filePath) {
   try {
     file = await fs.open(filePath, 'r');
     const { bytesRead, buffer } = await file.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
-    const HEAD = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/;
-    const start = buffer.toString('utf8', 0, bytesRead);
-    let head = HEAD.exec(start);
-    if (!head && bytesRead === HEAD_BYTES && /^\uFEFF?---\r?\n/.test(start)) head = HEAD.exec(await fs.readFile(filePath, 'utf8'));
-    const field = (re) => {
-      const m = head && re.exec(head[1]);
-      return m ? m[1].replace(/^(["'])(.*)\1$/, '$2') : null;
-    };
+    const text = (raw) => raw.replace(/^\uFEFF/, '');
+    let start = text(buffer.toString('utf8', 0, bytesRead));
+    // The head may be longer than what was read.
+    if (bytesRead === HEAD_BYTES && /^---\r?\n/.test(start) && !/\n---\r?\n/.test(start)) start = text(await fs.readFile(filePath, 'utf8'));
+    const { fm } = parseFrontMatter(start);
+    const said = (key) => (typeof fm[key] === 'string' && fm[key] ? fm[key] : null);
     return {
-      id: field(/^id[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
-      date: field(/^date[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
-      title: field(/^title[ \t]*:[ \t]*(\S.*?)[ \t]*\r?$/m),
+      id: said('id'),
+      date: said('date'),
+      title: typeof fm.title === 'string' ? fm.title : null,
       day: todayIso((await file.stat()).mtime),
     };
   } catch {
@@ -141,7 +140,7 @@ export async function idsOfEntries(dirAbs) {
     const { date: said, title, day } = heads.get(name);
     const dated = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(stem(name));
     const date = said || dated?.[1] || day || todayIso();
-    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title || stem(name), 'entry')}` });
+    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
   }
   const given = new Map();
   for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) ? null : long, undated });
