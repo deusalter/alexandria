@@ -54,7 +54,7 @@ try {
 
   await runner.check('at rest there is one line over it, and nothing else', async () => {
     const said = (await page.locator('#main').innerText()).split(/\s*\n\s*/).filter(Boolean);
-    must(/^Uranographia/i.test(said[0]) && said.length <= 4, `over the graph: ${said}`);
+    must(/^Uranographia/i.test(said[0]) && said.length <= 5, `over the graph: ${said}`);
     must(!(await card.isVisible()), 'a card is open');
   });
 

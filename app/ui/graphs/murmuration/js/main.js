@@ -2576,7 +2576,9 @@ if (HOSTEDQ) document.body.classList.add('hosted');
 }
 $('#count').textContent = N === 0 ? 'empty archive' : `${plural(N, 'bird')} in ${plural(C, 'flock')}, ${plural(R_N, 'roost')} · ${plural(E, 'relation')}`;
 drawLegend();
-document.fonts.ready.then(() => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) f.cw = 0; drawLegend(); chromeDirty = true; if (sched) sched.nudge(); });
+// Until its face has come a name is as wide as another one: it is measured again, and put in its place again.
+const faceCame = () => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) { f.cw = 0; f.gen = -1; } drawLegend(); chromeDirty = true; if (sched) sched.nudge(); };
+document.fonts.ready.then(faceCame); document.fonts.addEventListener('loadingdone', faceCame);
 {
   const sr = streamRate < 1 ? `one bird for about every ${Math.round(1 / streamRate)} relations` : SKEIN > 1 ? `${SKEIN} birds for each relation` : 'one bird for each relation';
   const el = $('#streamrate'); if (el) el.textContent = sr;
