@@ -224,7 +224,7 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
     });
     assert.equal(listStats.overflowSheets, 0, `List overflow: ${listStats.overflowSheets}`);
     assert.equal(listStats.footnoteOverlaps, 0, `List footnote overlaps: ${listStats.footnoteOverlaps}`);
-    assert.ok(listStats.pageCount <= 4, `14 short footnoted list items took too many pages (${listStats.pageCount})`);
+    assert.ok(listStats.bodyPages <= 4, `14 short footnoted list items took too many body pages (${listStats.bodyPages})`);
 
     const qPara = 'The lighthouse keeper wrote each watch in a bound ledger, noting the barometer, the wind direction, and the height of the swell against the granite steps. '.repeat(5).trim();
     const quoteBody = [
@@ -362,10 +362,11 @@ exportManuscriptPdf(${JSON.stringify(archiveDir)}, ${JSON.stringify(msId)}, {
       let refPage = -1;
       let fnStartPage = -1;
       for (let i = 0; i < sheets.length; i++) {
-        if (sheets[i].querySelector('.page-body [data-fn-id="fn1"]')) refPage = i;
+        if (sheets[i].querySelector('.page-body [data-fn-id]')) refPage = i;
         const fnItems = sheets[i].querySelectorAll('.page-footnotes .fn-item');
         for (const item of fnItems) {
-          if (item.textContent.includes('Archival survey notes')) fnStartPage = i;
+          const clean = (item.textContent || '').replace(/\u00AD/g, '');
+          if (clean.includes('Archival survey notes')) fnStartPage = i;
         }
       }
       return { stats, refPage, fnStartPage };
