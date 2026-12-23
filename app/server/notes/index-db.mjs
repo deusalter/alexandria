@@ -2,11 +2,14 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { bare, bareWithPlaces, plain } from '../bare.mjs';
+import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
-import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { copyOfNote } from '../sync/pages.mjs';
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 6;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -154,6 +157,7 @@ function initSchema(db) {
       title,
       tags,
       body,
+      said UNINDEXED,
       tokenize='unicode61 remove_diacritics 2'
     );
 
@@ -243,9 +247,8 @@ export async function openNoteIndex(archiveDir) {
   } catch {
     // Corrupted cache: recreate cleanly because cache is strictly disposable.
     try { db?.close(); } catch {}
-    await fsp.rm(dbPath, { force: true }).catch(() => {});
-    await fsp.rm(`${dbPath}-wal`, { force: true }).catch(() => {});
-    await fsp.rm(`${dbPath}-shm`, { force: true }).catch(() => {});
+    // Set aside, not deleted: the archive check removes the copy once the new cache is whole.
+    for (const suffix of ['', '-wal', '-shm']) await fsp.rename(dbPath + suffix, `${dbPath}${suffix}.aside`).catch(() => {});
     db = new DatabaseSync(dbPath);
     initSchema(db);
   }
@@ -327,7 +330,30 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
       continue;
     }
     if (st.isDirectory()) {
-      // Parent directory mtime notification from atomicWriteFile on Windows
+      // Parent directory mtime notification from atomicWriteFile on Windows: still check
+      // whether an external file appeared or changed inside this folder.
+      let dirEntries;
+      try {
+        dirEntries = await fsp.readdir(absPath, { withFileTypes: true });
+      } catch {
+        return false;
+      }
+      for (const ent of dirEntries) {
+        if (!ent.isFile()) continue;
+        if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
+        const childRel = rel ? `${rel}/${ent.name}` : ent.name;
+        const childRow = lookupStmt.get(childRel, childRel.toLowerCase());
+        if (!childRow) return false;
+        let childSt;
+        try {
+          childSt = await fsp.lstat(path.join(absPath, ent.name));
+        } catch {
+          return false;
+        }
+        if (Math.round(childSt.mtimeMs) !== childRow.mtime_ms || childSt.size !== childRow.size) {
+          return false;
+        }
+      }
       continue;
     }
     if (!st.isFile()) return false;
@@ -417,6 +443,22 @@ function attachNotesWatcher(archiveDir, entry) {
     watcher.on('error', () => {
       try { watcher.close(); } catch {}
       if (entry.watcher === watcher) entry.watcher = null;
+      const latest = dbCache.get(key);
+      if (!latest || latest !== entry) return;
+      triggerWatcherSync(archiveDir, key, entry);
+      if (!entry.watchRestartTimer) {
+        entry.watchRestartTimer = setTimeout(() => {
+          entry.watchRestartTimer = null;
+          const cur = dbCache.get(key);
+          if (!cur || cur !== entry) return;
+          attachNotesWatcher(archiveDir, entry);
+          // Nobody was watching since the error: scan once more for files written in that gap.
+          triggerWatcherSync(archiveDir, key, entry);
+        }, 500);
+        if (typeof entry.watchRestartTimer.unref === 'function') {
+          entry.watchRestartTimer.unref();
+        }
+      }
     });
     entry.watcher = watcher;
   } catch {
@@ -429,6 +471,7 @@ export function closeNoteIndex(archiveDir) {
   const cached = dbCache.get(key);
   if (!cached) return;
   if (cached.watchTimer) clearTimeout(cached.watchTimer);
+  if (cached.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
   try {
     cached.watcher?.close();
   } catch {}
@@ -455,6 +498,7 @@ export function closeAllNoteIndexes() {
   for (const key of [...dbCache.keys()]) {
     const cached = dbCache.get(key);
     if (cached?.watchTimer) clearTimeout(cached.watchTimer);
+    if (cached?.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
     try {
       cached?.watcher?.close();
     } catch {}
@@ -489,9 +533,9 @@ export async function walkNotesRoot(archiveDir) {
     const subdirs = [];
     for (const entry of entries) {
       const name = entry.name;
-      if (name.startsWith('.') || isSyncTempFile(name)) continue;
+      if (name.startsWith('.')) continue;
       if (entry.isSymbolicLink()) continue; // Never follow symlinks inside archive notes
-      if (entry.isFile() && (detectCloudPlaceholder(name) || parseConflictFilename(name, siblingFileNames) !== null)) {
+      if (entry.isFile() && (isSyncTempFile(name) || detectCloudPlaceholder(name) || copyOfNote(name, siblingFileNames))) {
         continue;
       }
       const absChild = path.join(absDir, name);
@@ -994,7 +1038,9 @@ function writeFileRecordToDb(db, stmts, rec) {
     stmts.deleteFtsMap.run(rec.path);
   }
   if (rec.ftsBody || rec.title) {
-    const res = stmts.insertFts.run(rec.path, rec.title, rec.tags.join(' '), rec.ftsBody);
+    // The words as they are stand beside those that are searched, only where the two differ.
+    const body = bare(rec.ftsBody);
+    const res = stmts.insertFts.run(rec.path, bare(rec.title), bare(rec.tags.join(' ')), body, body === rec.ftsBody ? null : rec.ftsBody);
     stmts.upsertFtsMap.run(rec.path, Number(res.lastInsertRowid));
   }
 }
@@ -1029,7 +1075,7 @@ function prepareStatements(db) {
     upsertFtsMap: db.prepare('INSERT OR REPLACE INTO fts_map (path, fts_rowid) VALUES (?, ?)'),
     deleteFtsMap: db.prepare('DELETE FROM fts_map WHERE path = ?'),
     deleteFtsByRowid: db.prepare('DELETE FROM notes_fts WHERE rowid = ?'),
-    insertFts: db.prepare('INSERT INTO notes_fts (path, title, tags, body) VALUES (?, ?, ?, ?)'),
+    insertFts: db.prepare('INSERT INTO notes_fts (path, title, tags, body, said) VALUES (?, ?, ?, ?, ?)'),
   };
 }
 
@@ -1702,6 +1748,7 @@ export function queryUnresolvedLinks(db, { folder = null, limit = 5000 } = {}) {
 }
 
 function buildFtsMatchExpr(rawQuery) {
+  rawQuery = bare(rawQuery);
   const tokens = [];
   const phraseRe = /"([^"]+)"|(\S+)/g;
   let m;
@@ -1715,6 +1762,32 @@ function buildFtsMatchExpr(rawQuery) {
     }
   }
   return tokens.join(' AND ');
+}
+
+const WORDS = new RegExp(`[${WORD}]+`, 'gu');
+/** What a note says around the first of the words asked for, from the text as it was written. */
+function saidAround(said, rawQuery) {
+  const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean)
+    .map((words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'u'));
+  const firstIn = (text) => asked.map((rx) => rx.exec(text)).filter(Boolean).sort((a, b) => a.index - b.index)[0];
+  // Knowing where every letter stands is slow, so only the piece that holds the words is gone through that way.
+  const whole = said.slice(0, 200_000);
+  let from = -1, to = -1;
+  const lookIn = (piece, start) => {
+    if (!firstIn(plain(piece))) return false;
+    const { text, at, end } = bareWithPlaces(piece), m = firstIn(text);
+    if (m) { from = start + at[m.index]; to = start + end[m.index + m[0].length - 1]; }
+    return !!m;
+  };
+  let found = false;
+  for (const m of whole.matchAll(/[\s\S]{1,4000}(?:\s|$)|\S+/g)) if ((found = lookIn(m[0], m.index))) break;
+  // Words that stand on both sides of a cut are found in the whole.
+  if (!found && !lookIn(whole, 0)) return { text: said.slice(0, 160).trim(), start: 0, end: 0 };
+  let a = Math.max(0, from - 60), b = Math.min(said.length, to + 100);
+  if (a) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
+  if (b < said.length) b = Math.max(to, to + said.slice(to, b).search(/\s\S*$/));
+  const lead = a ? '…' : '';
+  return { text: lead + said.slice(a, b) + (b < said.length ? '…' : ''), start: lead.length + from - a, end: lead.length + to - a };
 }
 
 function parseMarkedSnippet(rawMarked) {
@@ -1821,11 +1894,11 @@ export function queryListSearch(
     try {
       const placeholders = ftsPageRows.map(() => '?').join(',');
       const snippetRows = db.prepare(
-        `SELECT rowid, snippet(notes_fts, 3, char(1), char(2), '…', 24) AS marked_snippet FROM notes_fts WHERE notes_fts MATCH ? AND rowid IN (${placeholders})`
+        `SELECT rowid, said, CASE WHEN said IS NULL THEN snippet(notes_fts, 3, char(1), char(2), '…', 24) END AS marked_snippet FROM notes_fts WHERE notes_fts MATCH ? AND rowid IN (${placeholders})`
       ).all(matchExpr, ...ftsPageRows.map((r) => r._ftsRowid));
-      const byRowid = new Map(snippetRows.map((s) => [s.rowid, s.marked_snippet]));
+      const byRowid = new Map(snippetRows.map((s) => [s.rowid, s.said ? saidAround(s.said, q) : parseMarkedSnippet(s.marked_snippet)]));
       for (const r of ftsPageRows) {
-        r.match = parseMarkedSnippet(byRowid.get(r._ftsRowid) || '');
+        r.match = byRowid.get(r._ftsRowid) || { text: '', start: 0, end: 0 };
         delete r._ftsRowid;
       }
     } catch {
@@ -1867,7 +1940,7 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
   params.push(cap);
 
   try {
-    return db.prepare(`
+    const rows = db.prepare(`
       SELECT
         f.path,
         f.folder,
@@ -1878,7 +1951,8 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
         f.opening,
         f.words,
         f.mtime_ms AS mtimeMs,
-        snippet(notes_fts, 3, '[[', ']]', '…', 24) AS snippet,
+        notes_fts.said AS said,
+        CASE WHEN notes_fts.said IS NULL THEN snippet(notes_fts, 3, '[[', ']]', '…', 24) END AS snippet,
         bm25(notes_fts, 0.0, 10.0, 5.0, 1.0) AS rank
       FROM notes_fts
       JOIN files f ON f.path = notes_fts.path
@@ -1886,6 +1960,11 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
       ORDER BY rank ASC
       LIMIT ?
     `).all(...params);
+    return rows.map(({ said, ...r }) => {
+      if (!said) return r;
+      const m = saidAround(said, q);
+      return { ...r, snippet: m.end > m.start ? `${m.text.slice(0, m.start)}[[${m.text.slice(m.start, m.end)}]]${m.text.slice(m.end)}` : m.text };
+    });
   } catch {
     return [];
   }

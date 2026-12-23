@@ -25,6 +25,7 @@ import {
   pathExists,
   safeReadDir,
   withArchiveLock,
+  shortTitleAlone,
 } from './util.mjs';
 
 export const CSL_TYPES = new Set([
@@ -1624,7 +1625,7 @@ export async function deleteSource(archiveDir, id) {
   });
 }
 
-const SYNTHETIC_EDITION_RE = /^(?:pdf|word|docx?|html?|xhtml|markdown|md|plain\s*text|txt|rtf|odt|epub|mobi|azw3?|e-?book)(?:\s+(?:file|format|version|edition|ed\.?))?$/i;
+const SYNTHETIC_EDITION_RE = /^(?:pdf|word|docx?|html?|xhtml|markdown|md|plain\s*text|txt|rtf|odt|epub|mobi|azw3?|e-?book|web(?:\s+page)?)(?:\s+(?:file|format|version|edition|ed\.?))?$/i;
 
 function isSyntheticEditionLabel(edition) {
   if (!edition || typeof edition !== 'string') return true;
@@ -1645,10 +1646,12 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
   }
 
   const buildInput = () => {
+    const isWeb = meta.sourceFormat === 'web';
+    const short = shortTitleAlone(meta.short, meta.title, normalizeNameList(meta.author));
     const cslInput = {
-      type: meta.kind === 'article' ? 'article-journal' : 'book',
+      type: isWeb ? 'webpage' : (meta.kind === 'article' ? 'article-journal' : 'book'),
       title: meta.title || workId,
-      ...(meta.short && meta.short !== meta.title ? { 'title-short': meta.short } : {}),
+      ...(short && short !== meta.title ? { 'title-short': short } : {}),
       ...(meta.author ? { author: meta.author } : {}),
       ...(meta.translator ? { translator: meta.translator } : {}),
       ...(meta.editor ? { editor: meta.editor } : {}),
@@ -1656,6 +1659,8 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
       ...(!isSyntheticEditionLabel(meta.edition) ? { edition: meta.edition } : {}),
       ...(meta.publisher ? { publisher: meta.publisher } : {}),
       ...(meta.publisherPlace ? { 'publisher-place': meta.publisherPlace } : {}),
+      ...(isWeb && meta.siteName ? { 'container-title': meta.siteName } : {}),
+      ...(meta.sourceUrl ? { URL: meta.sourceUrl } : {}),
       ...(meta.isbn || meta.ISBN ? { ISBN: meta.isbn || meta.ISBN } : {}),
       ...(meta.doi || meta.DOI ? { DOI: meta.doi || meta.DOI } : {}),
       ...(meta.note ? { note: meta.note } : {}),
@@ -1665,6 +1670,9 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
     const hasTranslator = Boolean(meta.translator && String(meta.translator).trim());
     const yearNum = meta.year != null && meta.year !== '' ? Number(meta.year) : null;
     const transYearNum = meta.translationYear != null && meta.translationYear !== '' ? Number(meta.translationYear) : null;
+    const publishedIso = typeof meta.published === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.published)
+      ? meta.published.split('-').map(Number)
+      : null;
 
     if (transYearNum != null && Number.isFinite(transYearNum)) {
       cslInput.issued = transYearNum;
@@ -1677,6 +1685,8 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
       } else if (meta.yearLabel) {
         cslInput['original-date'] = meta.yearLabel;
       }
+    } else if (publishedIso) {
+      cslInput.issued = { 'date-parts': [publishedIso] };
     } else if (yearNum != null && Number.isFinite(yearNum)) {
       cslInput.issued = yearNum;
     } else if (meta.yearLabel) {

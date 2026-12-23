@@ -21,6 +21,7 @@ import {
   extractDominantSpineColor,
   sanitizeAssetFilename,
   writeImportedWork,
+  decodeBrokenUtf8,
   safeResolve,
   todayIso,
 } from './common.mjs';
@@ -189,11 +190,11 @@ function decodeTextBuffer(buf) {
       return new TextDecoder('utf-16be').decode(buf);
     }
   }
-  // Strict UTF-8 check: if invalid UTF-8 bytes exist, fall back to Windows-1252
+  // Bytes that are not UTF-8 mean Windows-1252, unless nearly all the file is UTF-8 after all.
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf);
   } catch {
-    return new TextDecoder('windows-1252').decode(buf);
+    return decodeBrokenUtf8(buf);
   }
 }
 
@@ -245,6 +246,16 @@ function readZipBuffer(zip, entryPath, maxBytes = IMPORT_LIMITS.maxImageBytes) {
 
 function resolveRelativePath(baseDir, href, opts) {
   return resolveSafeZipPath(baseDir, href, opts);
+}
+
+// A picture whose address leads out of the book (from the root, up past it, or a file: address) is left
+// out: it is never read, and the book is not refused for it.
+function picturePath(baseDir, src) {
+  try {
+    return resolveRelativePath(baseDir, src).fullPath;
+  } catch {
+    return null;
+  }
 }
 
 function isIgnoredExternalUri(raw) {
@@ -454,8 +465,8 @@ function extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks) {
       const rawSrc = getAttr(imgEl, 'src') || getAttr(imgEl, 'xlink:href') || getAttr(imgEl, 'href');
       if (rawSrc && !isIgnoredExternalUri(rawSrc)) {
         const baseDir = path.posix.dirname(cp);
-        const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
-        const buf = readZipBuffer(zip, fullPath);
+        const fullPath = picturePath(baseDir === '.' ? '' : baseDir, rawSrc);
+        const buf = fullPath && readZipBuffer(zip, fullPath);
         if (buf) {
           const img = inspectAndSanitizeImage(buf, '', fullPath);
           if (img) return img;
@@ -738,7 +749,11 @@ function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   return false;
 }
 
-const EXACT_BACKMATTER_HEADING_RE = /^(?:colophon|imprint|uncopyright|copyright|copyright\s+notice|copyright\s+page|licence|license|title\s+page|half\s+title|about\s+the\s+publisher|about\s+this\s+edition|credits|publication\s+details|transcriber[’']?s?\s+notes?|original\s+transcriber[’']?s?\s+notes?|ebook\s+editor[’']?s?\s+notes?|editor[’']?s?\s+note\s+on\s+the\s+ebook|project\s+gutenberg\s+license|list\s+of\s+illustrations|illustrations)$/i;
+const EXACT_BACKMATTER_HEADING_RE = /^(?:colophon|uncopyright|copyright\s+notice|copyright\s+page|title\s+page|half\s+title|about\s+the\s+publisher|about\s+this\s+edition|publication\s+details|transcriber[’']?s?\s+notes?|original\s+transcriber[’']?s?\s+notes?|ebook\s+editor[’']?s?\s+notes?|editor[’']?s?\s+note\s+on\s+the\s+ebook|project\s+gutenberg\s+license|list\s+of\s+illustrations)$/i;
+const AMBIGUOUS_BACKMATTER_HEADING_RE = /^(?:copyright|licence|license|imprint|credits|illustrations)$/i;
+const UNAMBIGUOUS_BACK_FILE_RE = /(?:^|\/)(?:colophon|uncopyright|copyright-?page|transcriber|pg-?header|pg-?footer|halftitle|titlepage|title-?page|about-?the-?publisher|also-?by)\b/;
+const AMBIGUOUS_BACK_FILE_RE = /(?:^|\/)(?:imprint|copyright|license|licence|credits)\b/;
+const LEGAL_OR_CREDIT_SAMPLE_RE = /©|\(c\)|copyright\s+(?:©|\(c\)|\d{4}|by\b)|all\s+rights\s+reserved|no\s+part\s+of\s+this\s+(?:book|publication|work)\s+may\s+be\s+reproduced|without\s+(?:prior\s+)?written\s+permission|photograph\s+courtesy\s+of|illustration\s+credits|creative\s+commons|project\s+gutenberg|\bisbn\b|published\s+by\b|first\s+published\b|printed\s+in\b|public\s+domain\b|trademark\b/i;
 
 function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter, metaFlags }) {
   const pathLower = (sec.fullPath || '').toLowerCase();
@@ -752,22 +767,26 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
   const firstHeading = cleanHeadingTitle((sec.leadingHeadings || [])[0] || '').toLowerCase();
 
   // 1. Explicit publisher/licence/colophon/imprint/copyright landmarks or filenames -> keep at END
-  if (metaFlags.isBackBoilerplate) return 'back';
-  if (
-    /(?:^|\/)(?:imprint|colophon|uncopyright|copyright|copyright-?page|license|licence|transcriber|pg-?header|pg-?footer|halftitle|titlepage|title-?page|about-?the-?publisher|also-?by)\b/.test(pathLower)
-  ) {
+  if (metaFlags.isBackBoilerplate || UNAMBIGUOUS_BACK_FILE_RE.test(pathLower)) return 'back';
+  if (AMBIGUOUS_BACK_FILE_RE.test(pathLower) && (isBeforeBodymatter || totalWords < 350 || LEGAL_OR_CREDIT_SAMPLE_RE.test(combinedSample))) {
     return 'back';
   }
 
   // 2. Transcriber's notes, Ebook Editor's notes, PG edition notes, exact Colophon/Imprint/Licence headings -> keep at END
-  // Note: uses EXACT heading match for colophon/imprint/copyright so real titles like "The Colophon of Kells" stay in body!
+  // Note: uses EXACT heading match for colophon/imprint/copyright so real titles like "The Colophon of Kells" stay in body,
+  // and keeps substantive body chapters titled "Copyright" / "License" / "Credits" in reading order when they lack legal boilerplate.
   const hasBackSubheading = sec.bodyItems.some(
     (it) => it.kind === 'h' && /^(?:transcriber[’']?s?\s+notes?|original\s+transcriber[’']?s?\s+notes?|ebook\s+editor[’']?s?\s+notes?)$/i.test(cleanHeadingTitle(it.text))
   );
+  const isAmbiguousBackHeading =
+    AMBIGUOUS_BACKMATTER_HEADING_RE.test(labelLower) ||
+    AMBIGUOUS_BACKMATTER_HEADING_RE.test(headingLower) ||
+    AMBIGUOUS_BACKMATTER_HEADING_RE.test(firstHeading);
   if (
     EXACT_BACKMATTER_HEADING_RE.test(labelLower) ||
     EXACT_BACKMATTER_HEADING_RE.test(headingLower) ||
     EXACT_BACKMATTER_HEADING_RE.test(firstHeading) ||
+    (isAmbiguousBackHeading && (isBeforeBodymatter || totalWords < 350 || LEGAL_OR_CREDIT_SAMPLE_RE.test(combinedSample))) ||
     (isBeforeBodymatter && hasBackSubheading) ||
     /^(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
@@ -1257,7 +1276,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const resolveImage = (rawSrc, sourcePath) => {
     if (!rawSrc || isIgnoredExternalUri(rawSrc)) return null;
     const baseDir = sourcePath ? path.posix.dirname(sourcePath) : opfDir;
-    const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
+    const fullPath = picturePath(baseDir === '.' ? '' : baseDir, rawSrc);
+    if (!fullPath) return null;
     const key = fullPath.toLowerCase();
     if (assetCache.has(key)) return assetCache.get(key);
     const rawBuf = readZipBuffer(zip, fullPath);
@@ -1674,6 +1694,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       if (item.em && item.em.length) block.em = item.em;
       if (item.strong && item.strong.length) block.strong = item.strong;
       if (item.sc && item.sc.length) block.sc = item.sc;
+      if (item.ruby && item.ruby.length) block.ruby = item.ruby;
       if (item.dropcap) block.dropcap = item.dropcap;
       if (item.dir) block.dir = item.dir;
       if (item.lang) block.lang = item.lang;
@@ -1735,6 +1756,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
             shiftRangesOnDelete(block.em, delStart, delLen);
             shiftRangesOnDelete(block.strong, delStart, delLen);
             shiftRangesOnDelete(block.sc, delStart, delLen);
+            shiftRangesOnDelete(block.ruby, delStart, delLen);
             for (const other of resolvedRefs) {
               if (other === rem) {
                 other.markerEnd = delStart;
@@ -1760,6 +1782,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
           if (block.em && !block.em.length) delete block.em;
           if (block.strong && !block.strong.length) delete block.strong;
           if (block.sc && !block.sc.length) delete block.sc;
+          if (block.ruby) block.ruby = block.ruby.filter(([s, e]) => e > s);
+          if (block.ruby && !block.ruby.length) delete block.ruby;
 
           block.refs = resolvedRefs.map((r) => ({
             at: Math.max(0, Math.min(block.text.length, r.markerStart)),
@@ -1831,6 +1855,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       ...(entry.em ? { em: entry.em } : {}),
       ...(entry.strong ? { strong: entry.strong } : {}),
       ...(entry.sc ? { sc: entry.sc } : {}),
+      ...(entry.ruby ? { ruby: entry.ruby } : {}),
     }));
 
     const verseBlocks = blocks.filter((b) => b.kind === 'verse').length;
@@ -2017,6 +2042,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     onBeforeWrite: options.onBeforeWrite,
     onCommit: options.onCommit,
     signal: options.signal,
+    builtOnly: options.builtOnly,
   });
 }
 

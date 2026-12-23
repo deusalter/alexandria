@@ -21,6 +21,8 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { copyOfChapter, copyOfNote, besideWhichKept, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
+import { takenEntryIds } from '../memory/privacy.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
@@ -43,6 +45,7 @@ import {
   validateFolderChoices,
   walkVaultReadOnly,
   readManifest,
+  recordImportedFile,
   writeManifest,
   appendManifestJournal,
   clearManifestJournal,
@@ -604,7 +607,6 @@ function docxBufferToBlocks(buf) {
 
 async function scanExistingMemories(archiveDir) {
   const yourDir = safeResolve(archiveDir, 'memory', 'yours');
-  const existingIds = new Set();
   const existingFiles = new Set();
   let entries = [];
   try {
@@ -613,26 +615,9 @@ async function scanExistingMemories(archiveDir) {
     if (!err || err.code !== 'ENOENT') throw err;
   }
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
-    existingFiles.add(entry.name.toLowerCase());
-    try {
-      const raw = await fsp.readFile(safeResolve(yourDir, entry.name), 'utf8');
-      const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
-      if (fmMatch) {
-        const idMatch = /^id:\s*(.+)$/m.exec(fmMatch[1]);
-        if (idMatch) {
-          let val = idMatch[1].trim();
-          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-          }
-          if (val) existingIds.add(val);
-        }
-      }
-    } catch {
-      // ignore unreadable files
-    }
+    if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) existingFiles.add(entry.name.toLowerCase());
   }
-  return { existingIds, existingFiles };
+  return { existingIds: await takenEntryIds(archiveDir), existingFiles };
 }
 
 function allocateDaybookId(dateStr, slug, existingIds) {
@@ -853,7 +838,7 @@ export async function importObsidianVault(
     });
 
     const journalFile = async (relPath, entry) => {
-      vaultEntry.files[relPath] = entry;
+      recordImportedFile(vaultEntry, relPath, entry);
       await appendManifestJournal(archiveDir, {
         type: 'file',
         vaultKey,
@@ -1232,6 +1217,8 @@ export async function importObsidianVault(
               ? parseIsoDateCandidate(parsed.frontMatter?.data?.date ?? parsed.frontMatter?.data?.created)
               : null;
             const entryDate = nameDate || fmDate || mtimeToIsoDate(file.mtimeMs);
+            // Kept in the import's record, so nothing later takes the file's time for a date you wrote.
+            const dateFromFile = nameDate || fmDate ? null : entryDate;
 
             // Determine title & verbatim body
             const cleanedStem = file.stem.replace(/^\d{4}-\d{2}-\d{2}[\s._-]*/, '').trim();
@@ -1292,6 +1279,7 @@ export async function importObsidianVault(
                 file,
                 allowAgents,
                 entryDate,
+                dateFromFile,
                 slug,
                 title,
                 buildMemoryBuf,
@@ -1318,6 +1306,7 @@ export async function importObsidianVault(
                 file,
                 allowAgents,
                 entryDate,
+                dateFromFile,
                 slug,
                 title,
                 buildMemoryBuf,
@@ -1348,6 +1337,7 @@ export async function importObsidianVault(
                 file,
                 allowAgents,
                 entryDate,
+                dateFromFile,
                 slug,
                 title,
                 buildMemoryBuf,
@@ -1458,6 +1448,7 @@ export async function importObsidianVault(
                   ...(liveCls.prev || item.cls.prev || {}),
                   sourceSha256: item.srcHash,
                   lastConflictCopy: keptRel,
+                  copyDateFromFile: item.dateFromFile || undefined,
                   importedAt: new Date().toISOString(),
                 });
                 daybookEntries += 1;
@@ -1481,6 +1472,7 @@ export async function importObsidianVault(
                 ...item.cls.prev,
                 sourceSha256: item.srcHash,
                 lastConflictCopy: keptRel,
+                copyDateFromFile: item.dateFromFile || undefined,
                 importedAt: new Date().toISOString(),
               });
             } else {
@@ -1492,6 +1484,7 @@ export async function importObsidianVault(
                 destRelPath: item.destRel,
                 destSha256: sha256(item.outBuf),
                 memoryId: item.memId,
+                ...(item.dateFromFile ? { dateFromFile: item.dateFromFile } : {}),
                 importedAt: new Date().toISOString(),
               });
             }
@@ -1702,10 +1695,17 @@ export async function importObsidianVault(
             }
             chId = allocateChapterId(chNum);
           }
+          const destAbs = safeResolve(msDir, destFile);
+          if (cls.status === 'same' && !prevChMeta && !(await statIfExists(destAbs))) {
+            // You removed it here, and it is as it was in the vault: it stays removed, as a note does. Its number and
+            // its file's name may be another chapter's by now.
+            unchanged += 1;
+            await journalFile(ch.relPath, { ...cls.prev, destRelPath: null, chapterId: null });
+            continue;
+          }
           usedFilenames.add(destFile.toLowerCase());
           usedChapterIds.add(chId);
 
-          const destAbs = safeResolve(msDir, destFile);
           const destRel = `manuscripts/${msId}/${destFile}`;
           const prevImportedTitle = cls.prev?.importedTitle ?? null;
           let nextManifestRec = null;
@@ -1870,9 +1870,12 @@ export async function importObsidianVault(
       // across all chapters using a collision-free two-phase rename so saving ANY chapter in Studio
       // (including non-Latin or duplicate titles that share a slug) can NEVER overwrite another chapter.
       const diskFilesNow = new Set();
+      const keptHere = [];
+      const listedFiles = new Set(chapterMetaEntries.map((c) => String(c.file || '').toLowerCase()));
       try {
         for (const name of await fsp.readdir(msDir)) {
           if (name.toLowerCase().endsWith('.md')) diskFilesNow.add(name.toLowerCase());
+          if (isKeptFromObsidian(name) && !listedFiles.has(name.toLowerCase())) keptHere.push(name);
         }
       } catch {}
 
@@ -1930,6 +1933,33 @@ export async function importObsidianVault(
           const tmpFile = `.reorg-${process.pid}-${idx}-${crypto.randomBytes(4).toString('hex')}.md.tmp`;
           plannedRenames.push({ entryObj, oldFile: curFile, newFile: targetFile, tmpFile });
         }
+      }
+
+      // What was kept beside a chapter goes where that chapter goes: only the number says which one it belongs to.
+      const keptMoves = [];
+      const key = (name) => name.normalize('NFC').toLowerCase();
+      const filesBefore = existingChapters.map((c) => String(c?.file || '')).filter((f) => diskFilesNow.has(f.toLowerCase()));
+      for (const name of keptHere) {
+        const beside = besideWhichKept(name);
+        const keptNow = conflicts.some((c) => c.kept === `manuscripts/${msId}/${name}`);
+        const its = copyOfChapter(name, filesBefore)?.matchedSibling || (keptNow ? beside : null);
+        const r = its && plannedRenames.find((p) => key(p.oldFile) === key(its));
+        if (r) keptMoves.push({ oldFile: name, newFile: keptBeside(r.newFile, name) });
+        // Its chapter is gone, and another one may get that number now: it stays a chapter of its own, under a name
+        // without a number, also when its title begins with one.
+        else if (!its && /^\d+-./.test(beside)) keptMoves.push({ oldFile: name, newFile: name.replace(/^\d+-(?=(\d)?)/, (_, digit) => (digit ? 'chapter-' : '')) });
+      }
+      const keptLeaving = new Set(keptMoves.map((k) => k.oldFile.toLowerCase()));
+      for (const [i, k] of keptMoves.entries()) {
+        const taken = (name) =>
+          claimedFinalNames.has(name.toLowerCase()) ||
+          (diskFilesNow.has(name.toLowerCase()) && !keptLeaving.has(name.toLowerCase()));
+        const wanted = k.newFile;
+        for (let n = 2; taken(k.newFile); n += 1) k.newFile = wanted.replace(/(?:, \d+)?\)( \d+)?(\.md)$/i, `, ${n})$2`);
+        claimedFinalNames.add(k.newFile.toLowerCase());
+        plannedRenames.push({ entryObj: {}, ...k, tmpFile: `.reorg-${process.pid}-kept-${i}-${crypto.randomBytes(4).toString('hex')}.md.tmp` });
+        const said = conflicts.find((c) => c.kept === `manuscripts/${msId}/${k.oldFile}`);
+        if (said) said.movesTo = `manuscripts/${msId}/${k.newFile}`;
       }
 
       const reorgPlanPath = safeResolve(msDir, '.reorg-plan.json');
@@ -2019,6 +2049,10 @@ export async function importObsidianVault(
             await renameWithRetry(safeResolve(msDir, r.tmpFile), newAbs);
           }
           r.entryObj.file = r.newFile;
+        }
+        for (const c of conflicts) {
+          if (c.movesTo) c.kept = c.movesTo;
+          delete c.movesTo;
         }
         // Mark file moves complete so recovery never replays renames if interrupted before manuscript.json
         await atomicWriteJson(reorgPlanPath, {
@@ -2709,6 +2743,20 @@ export async function importObsidianVault(
 
     emitProgress('', true);
 
+    // Notes the app takes for a sync program's copy of another one, and so leaves out of its lists.
+    const syncCopies = [];
+    const namesIn = new Map(); // folder -> the names in it, in the archive and in the vault
+    for (const { file } of notesBucket) {
+      if (!namesIn.has(file.folder)) {
+        namesIn.set(file.folder, await fsp.readdir(path.join(notesRoot, ...file.folder.split('/'))).catch(() => []));
+      }
+      namesIn.get(file.folder).push(file.name);
+    }
+    for (const { file } of notesBucket) {
+      const copy = copyOfNote(file.name, namesIn.get(file.folder));
+      if (copy) syncCopies.push({ path: file.relPath, of: file.folder ? `${file.folder}/${copy.matchedSibling}` : copy.matchedSibling });
+    }
+
     const processed = copied + updated + unchanged + conflicts.length + excluded + errors.length;
     const remaining = Math.max(0, totalWork - processed);
     const stopped = Boolean(isStopping() && remaining > 0);
@@ -2736,6 +2784,7 @@ export async function importObsidianVault(
       unresolved,
       notUnderstood,
       conflicts,
+      syncCopies,
       skipped,
       errors,
       privacy: privacySummary,

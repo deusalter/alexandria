@@ -58,7 +58,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 10, high: 45, leading: 1.14, lines: 2 }),
         draw(w, b, { u, size, name: nameOf }) {
           const name = nameOf(w), H = b.h - words * u;
-          return [w.offered ? h('i', { class: 't-rest', style: { top: H / 2 + 'px' } }) : note(w, b.w, H), h('span', { class: 't-word', style: { top: H + 2 * u + 'px', fontSize: size(w) + 'px' } }, name)];
+          return [w.offered ? h('i', { class: 't-rest', style: { top: H / 2 + 'px' } }) : note(w, b.w, H), h('span', { class: 't-word', 'data-name': true, style: { top: H + 2 * u + 'px', fontSize: size(w) + 'px' } }, name)];
         },
         row(at, { u, floor, top, width, runs, last }) {
           const g = svg('svg', { class: 't-staff', width, height: floor, 'aria-hidden': 'true' }, at), high = floor - top - words * u, gap = high * .13, mid = top + high / 2;
@@ -112,7 +112,7 @@ kit.registerTheme({
 
       const blocks = [...P.col.querySelectorAll('[data-block]')];
       const brStroke = isStudio ? 'var(--p-you)' : 'var(--ink)';
-      const boxFill = isStudio ? 'var(--t-studio-leaf)' : 'var(--leaf)';
+      const boxFill = isStudio ? 'var(--t-studio-leaf)' : ctx.light === 'night' ? 'var(--ground)' : 'var(--leaf)';   // the sheet it stands on
       const boxText = isStudio ? 'var(--ink-you)' : 'var(--ink)';
       const colLeft = colR.left - pageR.left;
       const leftEdge = leftR.right - pageR.left;
@@ -144,9 +144,11 @@ kit.registerTheme({
       const brGap = Math.min(4 * z, Math.max(3, (bx - leftEdge) * 0.11));
       const maxBoxW = Math.max(16, (bx - leftEdge) - brGap - 8);
       const bx0 = bx;
+      // Turned pages: only what stands on the open page, and beside its own page. All are measured before anything is
+      // drawn: one drawn and the next measured, in turn, would lay the whole book out again for every paragraph.
+      const seen = blocks.map(blk => P.seen ? P.seen(blk) : blk.getBoundingClientRect());
       blocks.forEach((blk, idx) => {
-        // Turned pages: only what stands on the open page, and beside its own page.
-        const br = P.seen ? P.seen(blk) : blk.getBoundingClientRect();
+        const br = seen[idx];
         if (!br || br.height < 4 || blk.classList.contains('shut')) return; // a folded paragraph is only a line
         const bx = bx0 + (P.seen ? br.pageLeft - colR.left : 0);
         const y0 = br.top - pageR.top;

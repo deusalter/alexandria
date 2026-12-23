@@ -4,19 +4,20 @@ import { h } from '../reader/set.js';
 import { mount as openReader } from '../reader/index.js';
 import { pattern } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
-import { keyLabel } from '../js/commands.js';
+import { altKey, keyed } from '../js/commands.js';
 
 // o: { host, root, ctx (the Reader's), store, get() -> { work } or null, set(value), quote({ text, work, textId, block }), scale(), onClose(from) }
 export function makeBeside(o) {
   let open = false, reader = null, from = null, on = 0, rows = [], asked = 0;
-  const name = h('button', { type: 'button', class: 'beside-name', title: 'Another book', onclick: () => choose() }), shut = h('button', { type: 'button', class: 'beside-shut', 'aria-label': 'Close', title: `Close (${keyLabel('Alt B')})`, onclick: () => close() }, '×');
+  const name = h('button', { type: 'button', class: 'beside-name', title: 'Another book', onclick: () => choose() }), shut = h('button', { type: 'button', class: 'beside-shut', 'aria-label': 'Close', ...keyed('Alt B', 'Close'), onclick: () => close() }, '×');
   const place = h('div', { class: 'beside-place' }), el = h('aside', { class: 'desk-beside even', 'aria-label': 'Beside the manuscript', hidden: true }, h('div', { class: 'beside-head' }, name, shut), place); o.host.append(el);
 
   // In the pane the book has type and a place of its own; its marks and bookmarks are the book's.
   const own = { type: 'type.beside', 'last.reader': 'last.beside' }, store = { get: (k, d) => k === 'type' ? { ...o.store.get('type', {}), size: 18, chars: 60, turned: false, ...o.store.get(own.type, {}) } : o.store.get(own[k] || k, d), set: (k, v) => o.store.set(own[k] || k, v) };
   async function read(id, to) {
     leave(); const work = o.ctx.A.get(id); if (!work) return choose(); name.textContent = work.title; const mine = ++asked;
-    if (!o.ctx.A.isWorkTextsLoaded(work.id)) try { await o.ctx.A.loadWorkTexts(work.id); } catch (e) { if (mine === asked && open) place.replaceChildren(o.ctx.stuck(e.message, () => read(id))); return; }
+    for (let i = 0; i < 2 && !o.ctx.A.isWorkTextsLoaded(work.id); i++) try { await o.ctx.A.loadWorkTexts(work.id); }   // twice: the archive may have been read again meanwhile
+     catch (e) { if (mine === asked && open) place.replaceChildren(o.ctx.stuck(e.message, () => read(id))); return; }
     if (mine !== asked || !open) return;   // another book, or none, in the meantime
     const kept = o.store.get('place.' + work.id, null); reader = openReader(place, { arg: to?.text || kept?.textId || work.id, query: new URLSearchParams(), state: to ? { block: to.block, at: to.start } : null }, { ...o.ctx, store, ask: null, opened() {}, replace() {}, quiet() {}, furniture() {}, glosses: () => [], tuned: () => ({}), notesUnder: () => true, quote: (q) => o.quote({ ...q, work }) });
   }
@@ -41,8 +42,8 @@ export function makeBeside(o) {
     const it = reader; await it?.ready; const b = it === reader && place.querySelector(`[data-block="${CSS.escape(to.block)}"]`), r = b && rangeOf(b, to.start, to.end); if (r) CSS.highlights?.set('quoted', new Highlight(r));
   }
   function close() { if (!open) return; open = false; leave(); el.hidden = true; resize(); o.onClose(from); }
-  function focus() { reader ? reader.ready.then(() => reader?.focus()) : place.querySelector('input')?.focus(); }
+  function focus() { reader ? Promise.resolve(reader.ready).then(() => reader?.focus()) : place.querySelector('input')?.focus(); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.
-  function key(e) { if (!open || !el.contains(e.target)) return false; if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'b') return false; if (reader?.key(e)) return true; if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
+  function key(e) { if (!open || !el.contains(e.target)) return false; if (altKey(e) === 'b') return false; if (reader?.key(e)) return true; if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
   return { el, show, at, close, resize, key, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
 }

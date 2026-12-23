@@ -2,6 +2,7 @@
 import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { emit } from '../bus.js';
 import { h, picture as pictureOf } from '../dom.js';
+import { offer, takesBack } from '../mind/templates.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { state } from '../state.js';
@@ -31,7 +32,7 @@ const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
 
 /** For a theme that cannot draw one book alone. */
-function plainBook(el, ctx) {
+export function plainBook(el, ctx) {
   el._update = () => { const w = ctx.all[0], c = w.spineColor || '#7a6a58', picture = w.cover && w.binding !== 'cloth';
     el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } }, picture ? pictureOf(coverOf(w)) : [h('b', null, w.short || w.title), h('span', null, w.author)])); };
   el._update();
@@ -84,7 +85,7 @@ export function mountDetails(page, app, w) {
       const value = id === 'note' ? box.value : box.value.trim(); if (value === kept) return true;
       const patch = patchOf(value); if (!patch) return true; // emptied: it is put back when you leave it
       const before = kept; kept = value;
-      try { await write(patch, opts); if (undone) say('Undone'); else say('Saved', 'Undo', () => { box.value = was; keep({ undone: true }); box.focus(); }); return true; }
+      try { await write(patch, opts); if (undone) say('Undone'); else say('Saved', 'Undo', () => { box.value = was; box.dispatchEvent(new Event('input')); keep({ undone: true }); box.focus(); }); return true; }
       catch (e) { if (kept === value) kept = before; if (said.isConnected) say('Not saved.', 'Try again', () => keep()); else toast(e.message, 6000); return false; }
     }
     // One line stays one line, whatever is pasted.
@@ -94,7 +95,42 @@ export function mountDetails(page, app, w) {
     box.addEventListener('change', () => { if (!box.value.trim() && !patchOf('')) box.value = kept; keep(); });
     if (id !== 'note') box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); keep(); } });
     rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) box.value = kept = text(); } });
-    return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said);
+    return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, id === 'note' ? bookNames(box) : null);
+  }
+  /** An empty note of yours, once you are in it: the templates for a book lie under it. */
+  function bookNames(box) {
+    let given = null;
+    const names = offer('book', {
+      empty: () => !box.value.trim(),
+      vars: () => ({ book: w.title, author: w.author, bookYear: w.yearLabel || w.year }),
+      give: (text, at) => {
+        box.value = text;
+        given = box.value; // as the field holds it, which has one kind of line end
+        box.focus();
+        const to = text.slice(0, at).replace(/\r\n/g, '\n').length;
+        box.setSelectionRange(to, to);
+        box.dispatchEvent(new Event('input'));
+      },
+      back: () => box.focus(),
+    });
+    takesBack(box, () => given);
+    const held = h('div', { class: 'det-names' }, names);
+    box.addEventListener('input', () => {
+      if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; // what is below stays where it is while you write
+      names.sync();
+    });
+    box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
+    /* The column stands on its foot, so more in it would push your note up from under the pointer: from here on it keeps
+       its top and grows downwards. The names then stay, so nothing moves under a press on something else. */
+    box.addEventListener('focus', () => {
+      if (held.parentElement.classList.contains('in')) return;
+      const top = fields.offsetTop, left = fields.firstElementChild; // the rows beside keep their height too
+      Object.assign(left.style, { height: left.offsetHeight + 'px', alignSelf: 'start' });
+      Object.assign(fields.style, { top: top + 'px', bottom: 'auto', maxHeight: `calc(100% - ${top}px)` });
+      held.parentElement.classList.add('in');
+      addEventListener('resize', () => [fields, left].forEach(e => e.removeAttribute('style')), { once: true });
+    });
+    return held;
   }
   const row = (label, what) => h('div', { class: 'det-row' }, h('span', null, label), what);
   const set = async (patch, mark) => { mark(); try { await write(patch); } catch (e) { toast(e.message, 6000); draw(); } };
@@ -136,7 +172,7 @@ export function mountDetails(page, app, w) {
     if (shelf._update) shelf._update(ctx);
     // The buttons stay the same ones: one you are pressing must still be there when you let go.
     const [book, ways] = inHand({ ...w, note: '' }, ctx.open).filter(Boolean), way = strip.querySelector('.primary'); // your note stands in its field
-    if (!way) { ways.append(removing); strip.append(book, ways); } else { strip.firstChild.replaceWith(book); if (way.textContent !== ways.textContent) way.textContent = ways.textContent; }
+    if (!way) { ways.append(removing); strip.append(book, ways); } else { strip.firstChild.replaceWith(book); way.ariaLabel = ways.querySelector('.primary').ariaLabel; if (way.textContent !== ways.textContent) way.textContent = ways.textContent; }
     fitTitle(strip);
   }
   fit(); draw();

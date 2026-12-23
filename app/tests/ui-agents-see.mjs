@@ -2,7 +2,8 @@
 // Settings, Agents: what they may read and what was sent to them, seen and changed where it stands.
 import fs from 'node:fs';
 import path from 'node:path';
-import { isExcluded, recordOutbound } from '../server/memory/privacy.mjs';
+import { getDiscoverySettings, reserveUsageSlot } from '../server/connections/store.mjs';
+import { isExcluded, recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { isNoteAllowedForAgents, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, startRealServer, waitForCondition } from './ui-harness.mjs';
 
@@ -56,12 +57,38 @@ try {
     await page.fill('.see-find', 'nothing like this'); await page.locator('.see-none', { hasText: 'Nothing found' }).waitFor();
   });
 
+  await check('a copy of a private note stands there as private, and is opened by itself', async () => {
+    const copy = "Bench (Work PC's conflicted copy 2024-05-01)", at = name => path.join(dir, 'memory', 'notes', 'Workshop', name);
+    fs.writeFileSync(at(copy + '.md'), 'Words.\n'); await setExclusion(dir, 'note:Workshop/Bench.md'); fs.unlinkSync(at('Bench.md'));
+    const its = page.locator('.see-row:not(.see-open)').filter({ hasText: 'conflicted copy' }), say = async want => waitForCondition(async () => await its.locator('[aria-checked=true]').textContent() === want, 'it does not say ' + want);
+    await start(); await its.waitFor(); await say('Private'); equal(await isNoteAllowedForAgents(dir, `Workshop/${copy}.md`), false, 'Before');
+    await its.getByRole('radio', { name: 'Agents may read' }).click(); await reads(`Workshop/${copy}.md`, true); await say('Agents may read');
+    await start(); await row('Bench').waitFor(); equal(await its.count(), 0, 'Opened, it is no longer among what is private');
+    await setExclusion(dir, 'note:Workshop/Bench.md', false); await setAllowance(dir, `note:Workshop/${copy}.md`, false); await start();
+  });
+
   await check('what cannot be kept goes back to what it is', async () => {
     await page.route('**/api/privacy/exclusions', r => (r.request().method() === 'POST' ? r.fulfill({ status: 500, json: { error: 'The disk is full.' } }) : r.continue()));
     await page.fill('.see-find', 'soundings'); await turn('The Northern Soundings', 'Private');
     await page.locator('#toast', { hasText: 'The disk is full.' }).waitFor();
     await waitForCondition(async () => (await shown())[0]?.[2] === 'Agents may read', 'it says Private');
     await page.unroute('**/api/privacy/exclusions');
+  });
+
+  await check('while you write: unanswered at first, a yes with its own number a day, and a no', async () => {
+    const kept = async () => (await getDiscoverySettings(dir)).whileWriting, line = page.locator('.set-line').filter({ has: page.locator('.see-writing') });
+    await start(); await line.waitFor(); ok(/may Claude Code read your paragraph and up to 40 short passages .*\? Never private ones\./.test(await line.innerText()), 'it does not say what goes out');
+    equal(await line.locator('[aria-checked=true]').count(), 0, 'Answered for you'); equal(await line.locator('.see-day').count(), 0, 'A number before a yes');
+    await line.getByRole('radio', { name: 'No' }).focus(); await page.keyboard.press('ArrowDown'); await waitForCondition(() => page.evaluate(() => document.activeElement.textContent === 'Yes'), 'the arrow does not move along it');
+    await page.waitForTimeout(200); equal((await kept()).allowed, null, 'An arrow answered'); await page.keyboard.press('Enter');
+    await line.locator('.see-day', { hasText: '0 today' }).waitFor(); equal((await kept()).allowed, true, 'Kept'); ok((await line.innerText()).includes('Claude Code may read the paragraph you write and up to 40 short passages from your books and notes. Never private ones.'), 'what your yes allows');
+    await waitForCondition(() => page.evaluate(() => document.activeElement.textContent === 'Yes'), 'the keyboard is gone from it');
+    await reserveUsageSlot(dir, { agent: 'claude', purpose: 'while-writing' });
+    await start(); await line.locator('.see-day', { hasText: '1 today' }).waitFor();
+    await line.getByRole('button', { name: '60 a day' }).click(); await page.getByRole('menuitem', { name: '100 a day' }).or(page.getByRole('menuitemradio', { name: '100 a day' })).click();
+    await line.getByRole('button', { name: '100 a day' }).waitFor(); equal((await kept()).ceiling, 100, 'The number');
+    await line.getByRole('radio', { name: 'No' }).click(); await waitForCondition(async () => (await kept()).allowed === false, 'the no is not kept'); ok(/may Claude Code read .*\? Never/.test(await line.innerText()) && !/Claude Code may read/.test(await line.innerText()), 'after a no it says that the agent may'); equal((await kept()).ceiling, 100, 'The number, after a no');
+    equal((await getDiscoverySettings(dir)).mode, 'off', 'Discoveries');
   });
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {

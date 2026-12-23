@@ -6,10 +6,11 @@ import { hand } from '../hand.js';
 import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { iso, longDate } from './daybook.js';
-import { toast } from '../pieces.js';
+import { announce, toast } from '../pieces.js';
 import { openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
+import { daysHref } from '../edge.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -126,7 +127,9 @@ export function column(P) {
         P.find,
         b('New', () => newNote(P), '', { title: 'New note (N)' }),
       );
-  P.col.append(top, list, h('div', { class: 'nc-foot' }, h('a', { class: 'mbt', href: HOME + '/movein' }, 'Move in'), h('a', { class: 'mbt', href: HOME + '/trash' }, 'Trash')));
+  const here = (state.route.arg || '').split('/')[0],
+    foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
+  P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('movein', 'Move in'), foot('templates', 'Templates'), foot('trash', 'Trash')));
   const entry = n =>
     h(
       'a',
@@ -144,7 +147,11 @@ export function column(P) {
     let at;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
-      () => mine === turn && !list.querySelector('a') && list.replaceChildren(h('p', { class: 'nc-none', role: 'status' }, 'Reading your notes')),
+      () => {
+        if (mine !== turn || list.querySelector('a')) return;
+        list.replaceChildren(h('p', { class: 'nc-none' }, 'Reading your notes'));
+        announce('Reading your notes');
+      },
       600,
     );
     try {
@@ -163,7 +170,7 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new)/.test(day) ? ' on' : ''),
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new|templates)/.test(day) ? ' on' : ''),
               href: HOME,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
@@ -204,7 +211,15 @@ export function column(P) {
         ...at.notes.map(entry),
         P.folder || moving ? null : h('div', { class: 'nc-recent' }),
         ...at.files.map(f =>
-          h('a', { class: 'nc-note file' + (P.path === f.path ? ' on' : ''), href: toNote(f.path), 'data-id': f.path }, f.name),
+          h(
+            'a',
+            {
+              class: 'nc-note' + (/\.canvas$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : ''),
+              href: toNote(f.path),
+              'data-id': f.path,
+            },
+            f.name.replace(/\.canvas$/i, ''),
+          ),
         ),
       ].filter(Boolean),
     );
@@ -505,9 +520,12 @@ export async function contents(P) {
 
 // ---------- the trash ----------
 export async function trash(P) {
-  const got = await api('GET', '/api/notes/trash').catch(() => ({ items: [] }));
+  const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
   if (!P.page.isConnected) return;
-  const { items } = got;
+  const items = [
+    ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
+    ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
+  ].sort((a, b) => b.at - a.at);
   P.leaf.append(
     h(
       'div',
@@ -517,11 +535,12 @@ export async function trash(P) {
         h(
           'div',
           { class: 'tr-row' },
-          h('span', null, stem(t.originalPath)),
-          h('i', null, parent(t.originalPath)),
+          h('span', null, t.name),
+          h('i', null, t.from),
+          !t.originalPath || t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
           b('Put back', async () => {
             try {
-              await api('POST', '/api/notes/trash/restore', { id: t.id });
+              await api('POST', t.back, { id: t.id });
               forget();
               redraw();
             } catch (e) {

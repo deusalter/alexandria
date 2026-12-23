@@ -1,8 +1,9 @@
 // main.js — Cloisonné: camera, seams, semantic zoom, inscriptions, the glazier's ticket, ambient light.
 import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_NAMES, PROV_NAMES } from './build.js';
 import { createRenderer } from './render.js';
-import { createRest } from '../../rest.js';
+import { createRest, FAST } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { composeFor, facts, strength } from '../../composed.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -351,7 +352,7 @@ function clampPan() {
 }
 function initFigsCanvas() {
   const fc = $('#figs'); if (!fc) return;
-  const fw = Math.round(state.W * state.dpr), fh = Math.round(state.H * state.dpr);
+  const fw = Math.round(state.W * finest()), fh = Math.round(state.H * finest());
   if (fc.width !== fw || fc.height !== fh) {
     fc.width = fw; fc.height = fh;
     fc.style.width = state.W + 'px'; fc.style.height = state.H + 'px';
@@ -359,11 +360,14 @@ function initFigsCanvas() {
     if (fctx) fctx.clearRect(0, 0, fw, fh);
   }
 }
+const finest = () => Math.min(devicePixelRatio || 1, 2);
+let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+function pixels() { state.dpr = finest() * grain; R.resize(Math.round(state.W * state.dpr), Math.round(state.H * state.dpr)); }
 function resize() {
   if (innerWidth <= 0 || innerHeight <= 0) return;
-  state.W = innerWidth; state.H = innerHeight; state.dpr = Math.min(devicePixelRatio || 1, 2);
+  state.W = innerWidth; state.H = innerHeight;
   canvas.style.width = state.W + 'px'; canvas.style.height = state.H + 'px';
-  R.resize(Math.round(state.W * state.dpr), Math.round(state.H * state.dpr));
+  pixels();
   initFigsCanvas();
   if (W) { const zf = state.zoom / fitZoom; computeFit(); state.zoom = clampZ(zf * fitZoom); state.logZ = state.targetLogZ = Math.log(state.zoom); clampPan(); }
   planChrome();
@@ -714,7 +718,7 @@ function seamGeometry(seams, base) {
     laneOff.set(key, offs.map((o, k) => [u[k], o]));
   }
   const segs = [], studs = [];
-  const pd = R.seamData;
+  const pd = R.seamData, most = ((base === SEAM_BASE.bloom ? W.bloomAgg : W.lotAgg)[0] || { n: 1 }).n;
   seams.forEach((s, si) => {
     const id = base + si;
     const pts = Array.from(s.path, (v) => [W.LX[v], W.LY[v]]);
@@ -740,7 +744,7 @@ function seamGeometry(seams, base) {
     }
     const q = id * 8;
     pd[q] = s.style; pd[q + 1] = s.metal; pd[q + 2] = s.width; pd[q + 3] = s.conf;
-    pd[q + 4] = s.reveal === undefined ? 1e9 : s.reveal; pd[q + 5] = s.alpha ?? 1; pd[q + 6] = cum; pd[q + 7] = 0;
+    pd[q + 4] = s.reveal === undefined ? 1e9 : s.reveal; pd[q + 5] = s.alpha ?? 1; pd[q + 6] = cum; pd[q + 7] = s.n ? strength(s.n, most) : 0.3;
     s.total = cum; s.id = id; s.pts = pts;
     const sr = Math.max(2.2, s.width * 0.95 + 0.8);
     if (s.studTo) { const p = pts[pts.length - 1]; studs.push(p[0], p[1], sr, s.metal, 1); s.studToAt = p; }
@@ -834,7 +838,7 @@ function buildFocusSeams(i) {
     const p = routes.get(r.j); if (!p) continue;
     const kind = W.ek[r.e], pv = W.ep[r.e];
     const [style, width] = kindStyle(kind);
-    list.push({ path: p, from: i, to: r.j, style, metal: metalOf(pv), width: width * (W.real[r.j] ? 1.1 : 1), conf: W.econf[r.e], studFrom: false, studTo: true, e: r.e, j: r.j, kind });
+    list.push({ path: p, from: i, to: r.j, style, metal: metalOf(pv), width: width * (W.real[r.j] ? 1.1 : 1), conf: W.econf[r.e], studFrom: true, studTo: true, e: r.e, j: r.j, kind });
   }
   focusSeams = { list, targets: new Set(list.map((s) => s.to)), cell: i, rest, drawn };
   const [segs, studs] = seamGeometry(list, SEAM_BASE.focus);
@@ -1070,7 +1074,7 @@ function placeInscriptions(nameAlpha, panels = []) {
   const cand = [];
   const rlim = minPx / z;
   if (!W.byInR) { W.byInR = Array.from({ length: W.N }, (_, i) => i).sort((a, b) => W.incR[b] - W.incR[a]); }
-  for (const i of W.byInR) {
+  if (state.link < 0) for (const i of W.byInR) {
     if (W.incR[i] < rlim) break;
     const x = W.incX[i], y = W.incY[i], r = W.incR[i];
     if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1) continue;
@@ -1707,6 +1711,7 @@ function initRestoration() {
     recEl.addEventListener('pointerleave', () => { rest.recordHover = false; });
   }
   window.graph = {
+    wear: async (composition) => { const c = composition && composeFor('cloisonne', composition, { pane: { colour: 'lch(0.55, 0.12, one)' } }), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },
     direct: (list, opts) => { sched.wake(); return direct(list, opts); },
     context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
     ask: (id, agent) => { sched.wake(); return ask(id, agentOf(agent) || 1); },
@@ -2823,7 +2828,7 @@ function drawFigures(placedNames = [], occIns = []) {
   const figs = rest.untouched ? [] : rest.cur.figures;
   const rl = rest.releading;
   if (!figs.length && !rl && !rest.figDrawn) return;
-  const dpr = state.dpr, w = state.W, h = state.H;
+  const dpr = finest(), w = state.W, h = state.H;
   if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
   rest.figDrawn = figs.length > 0 || !!rl;
@@ -3056,7 +3061,8 @@ function frame(now, dt, wind) {
       if (Math.abs(arr.spotGoalPos[k] - arr.spotCur[k]) < 1e-3) arr.spotCur[k] = arr.spotGoalPos[k]; else easing = true;
     }
   }
-  state.sun = sunAt(state.hour);
+  const lightHour = R.made ? 12 : state.hour;   // what an agent composed is the same at any hour, as it was seen when it was made
+  state.sun = sunAt(lightHour);
   // semantic zoom: set alphas
   const zf = state.zoom / fitZoom;
   const focusOn = focusSeams.list.length > 0 && (state.selected >= 0 || zf >= 1.65);
@@ -3091,7 +3097,7 @@ function frame(now, dt, wind) {
   const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) : state.year;
   const sw = arr.sweep;
   const sweepU = sw ? [(sw.t * sw.t * (3 - 2 * sw.t)) * sw.maxD, sw.origin[0], sw.origin[1], sw.agent] : [-1, 0, 0, 0];
-  lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(state.hour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
+  lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, reduced, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(lightHour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
   R.draw(lastView);
   updateHud(dt);
 }
@@ -3116,6 +3122,8 @@ const sched = createRest({
   hasDecor: () => state.decor > 0.01,
   keepWind: () => state.ambient,
   onResize: () => { if (ready) resize(); },
+  travels: () => !!state.fly || state.dragging || state.keys.size > 0 || (Math.abs(state.vx) + Math.abs(state.vy)) * state.zoom > FAST || Math.abs(state.targetLogZ - state.logZ) > 0.004,
+  onGrain: (k) => { grain = k; if (ready) pixels(); },
 });
 // ------------------------------------------------------------------------------ inside the app (../../hosted.js)
 let app = null, hostFree = null, linkSeam = null;

@@ -20,8 +20,27 @@ permissions:
   contents: write
 
 jobs:
+  # A release prepared by hand gets its tag when it is published, and the tag starts this workflow.
+  # What is released already is not built again.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ] && gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   windows:
-    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'windows'
+    needs: gate
+    if: needs.gate.outputs.build == 'true' && (github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'windows')
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -38,6 +57,7 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: npm run prepare:vectors
       - run: npm run check
       - name: Build Windows installer and portable build
         shell: pwsh
@@ -63,7 +83,8 @@ jobs:
           if-no-files-found: error
 
   macos:
-    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'macos'
+    needs: gate
+    if: needs.gate.outputs.build == 'true' && (github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'macos')
     runs-on: macos-latest
     timeout-minutes: 40
     defaults:
@@ -80,6 +101,7 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: npm run prepare:vectors
       - run: npm run check
       - name: Build macOS Apple silicon and Intel DMGs
         shell: bash

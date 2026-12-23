@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { buildInvocationMcpConfig, prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
 import { getArchiveSensitivity } from '../memory/privacy.mjs';
+import { hideClosedNames } from '../memory/closed-names.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -516,6 +517,7 @@ export const CODEX_DISABLED_FEATURES = [
   'hooks',
   'computer_use',
   'browser_use',
+  'image_generation',
 ];
 
 export function buildAgentInvocation(
@@ -523,7 +525,7 @@ export function buildAgentInvocation(
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = null, archiveDir = null } = {}
+  { useMcp = true, mcpArgs = null, archiveDir = null, model = null } = {}
 ) {
   let effectiveMcpArgs = [];
   if (Array.isArray(mcpArgs)) {
@@ -548,6 +550,8 @@ export function buildAgentInvocation(
       '--no-session-persistence',
       '--disable-slash-commands',
       '--restricted',
+      // Without a model the CLI uses the one the person chose in it.
+      ...(typeof model === 'string' && /^[a-z0-9][a-z0-9.-]{0,63}$/i.test(model) ? ['--model', model] : []),
       ...(hasMcp ? effectiveMcpArgs : ['--strict-mcp-config']),
     ];
     return { executable: bin.executable, args, stdinText: fullPrompt };
@@ -570,6 +574,8 @@ export function buildAgentInvocation(
       '--no-subagents',
       ...disableArgs,
       '-c', 'approval_policy="never"',
+      // Codex searches the web unless told not to, with words it takes from what it was sent.
+      '-c', 'web_search="disabled"',
       ...effectiveMcpArgs,
       '-C', workDir,
       '-',
@@ -718,9 +724,13 @@ export async function streamAgentReply({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   runner = null,
   bin = null,
+  model = null,
+  typed = '',
 }) {
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
+    // The one way a prompt leaves: what you closed is not named in it.
+    prompt = await hideClosedNames(archiveDir, prompt, { typed });
   }
 
   const activeRunner = typeof runner === 'function' ? runner : customRunner;
@@ -823,6 +833,7 @@ export async function streamAgentReply({
     const invocation = buildAgentInvocation(agent, resolvedBin, emptyWorkDir, prompt, {
       useMcp: Boolean(mcpSession?.inlineSupported),
       mcpArgs: mcpSession?.args || [],
+      model,
     });
 
     // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.

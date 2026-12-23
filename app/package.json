@@ -1,6 +1,6 @@
 {
   "name": "alexandria",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "main": "desktop/main.mjs",
@@ -13,6 +13,8 @@
     "dist:win": "electron-builder --config electron-builder.yml --win nsis portable",
     "dist:mac": "electron-builder --config electron-builder.yml --mac dmg --arm64 --x64",
     "seed": "node scripts/seed.mjs",
+    "licences": "node scripts/licences.mjs",
+    "prepare:vectors": "node scripts/fetch-vector-model.mjs",
     "test": "node tests/run.mjs",
     "check": "node --experimental-vm-modules --no-warnings scripts/check.mjs"
   },
@@ -22,7 +24,9 @@
     "fast-xml-parser": "^5.12.1",
     "htmlparser2": "^12.0.0",
     "hyphen": "^1.14.1",
-    "pdfjs-dist": "^6.5.438"
+    "mermaid": "13.0.0",
+    "pdfjs-dist": "^6.5.438",
+    "temml": "0.14.1"
   },
   "devDependencies": {
     "electron": "^45.8.2",

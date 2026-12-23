@@ -406,6 +406,8 @@
       if (A.meta && A.meta.indexing && A.meta.indexing.active) return false;
       return true;
     }
+    // Every chapter can be known one by one, through a note in each: the list the book is read by is still to come then.
+    if ((w.anchorTexts || []).length < expected) return false;
     var count = 0;
     for (var i = 0; i < A.texts.length; i++) {
       if (A.texts[i].workId === workId) count++;
@@ -430,6 +432,7 @@
     var req = fetch('/api/works/' + encodeURIComponent(workId) + '/texts', { cache: 'no-store' })
       .then(function (res) {
         if (res.status === 404) throw new Error('Book not found.');
+        if (res.status === 403) return refused(res, 'Could not load chapter list.');
         if (!res.ok) throw new Error('Could not load chapter list.');
         return res.json();
       }, function () {
@@ -476,6 +479,13 @@
       });
     WORK_TEXTS_INFLIGHT[workId] = req;
     return req;
+  }
+
+  // After a restart an open page's token no longer counts, and the server says what to do; that is what is shown.
+  function refused(res, otherwise) {
+    return res.json().then(function (data) { return data; }, function () { return null; }).then(function (data) {
+      throw new Error((data && data.code === 'invalid_token' && data.error) || otherwise);
+    });
   }
 
   function pinText(id) {
@@ -552,6 +562,7 @@
     var req = fetch('/api/texts/' + encodeURIComponent(tid), { cache: 'no-store' })
       .then(function (res) {
         if (res.status === 404) throw new Error('Chapter not found.');
+        if (res.status === 403) return refused(res, 'Could not load chapter.');
         if (!res.ok) throw new Error('Could not load chapter.');
         return res.json();
       }, function () {

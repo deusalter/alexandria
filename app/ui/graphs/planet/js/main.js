@@ -9,10 +9,11 @@ import { createCamera, D_ORBIT } from './camera.js';
 import { createLabels } from './labels.js';
 import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from './text.js';
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
-import { createRest } from '../../rest.js';
+import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
+import { composeFor, facts, strength, STILL } from '../../composed.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the land; your notes are the ring (yours.js)
 const Q = new URLSearchParams(location.search);
@@ -55,7 +56,7 @@ const S = {
   tau: { light: 0.4, morph: 0.5, exag: 0.4, fold: 0.3, grat: 0.3, mood: 0.45 },
   vl: 0, vt: 0, vr: 1, vb: 1, vcx: 0, vcy: 0, vw: 1, vh: 1, uiScale: 1, ownerProjection: null,
   strataCols: new Float32Array(STRATA_HEX.flatMap((h, k) => hexRGB(h).map((v) => v * (k % 2 ? 1.035 : 0.975)))),
-  mc: new Float32Array(48 * 4), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit',
+  mc: new Float32Array(48 * 4), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit', free: null,
 };
 let W, R, L, C, AG, lastT = performance.now(), dirty = true;
 let resolveReady;
@@ -100,6 +101,25 @@ window.addEventListener('message', async (ev) => {
   }
 });
 
+/* What an agent composed (../../composed.js), worn instead of the atlas. */
+let wears = 0, tieMade = null;
+async function wear(composition) {
+  const c = composition && composeFor('planet', composition, { land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' } });
+  const truths = c && facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), A.works, { kept: c.groups });
+  W.nwPlain ??= W.nw.slice();
+  const rise = c?.parts.thing; const nw = W.nwPlain.map((v, i) => v * (rise ? Math.min(4, Math.max(0.02, rise.value('rise', truths.of(i)) || 0)) : 1));
+  const code = (v) => v.map((x) => { const y = Math.min(1, x); return y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055; });
+  const under = c && c.parts.sea.value('colour', { x: 0, y: 0, time: STILL, gx: 0.3, gy: 0.3, gz: 0.6, rim: 0.2, sun: 0.6, day: 1, border: 0, depth: 0.7, coast: 0 });
+  if (!await R.wear(c, truths)) return false;
+  if (nw.some((v, i) => Math.abs(v - W.nw[i]) > 1e-4)) { W.nw.set(nw); R.weigh(W.nw); setField(W, R.splat(Y1 + 0.999, true), RES.READ); analyse(W); R.setStrata(W); buildRoutes(W); findSeas(W); prepareYears(); }
+  if (R.made) { R.made.n = ++wears; W.top = Math.max(W.seaLevel + 0.05, ...W.heads.filter((h) => h.top).map((h) => eFast(W, h.top))); }
+  const ties = c?.parts.ties, most = Math.max(1, ...W.routes.map((r) => r.count));
+  const road = (r) => { const at = { strength: strength(r.count, most), agent: +(2 * (r.provs[2] + r.provs[3] + r.provs[4]) > r.count) }; return { colour: code(ties?.value('colour', at) || [0.75, 0.72, 0.66]), seen: ties?.value('seen', at) ?? 0.8 }; };
+  const roads = new Map(), roadOf = (r) => roads.get(r) || roads.set(r, road(r)).get(r);
+  tieMade = c && { road: roadOf, halo: code((under || [0, 0, 0]).map((v) => v * 0.6)) };
+  S.oneInk = !!c; dirty = true; sched.wake(); return true;
+}
+
 // ------------------------------------------------------------------ boot
 async function boot() {
   const letters = Promise.all(['600 20px "Cormorant Garamond"', '700 20px "Cormorant Garamond"', '400 14px "EB Garamond"', 'italic 400 14px "EB Garamond"', '400 11px "IBM Plex Mono"', '500 12px "EB Garamond"'].map((f) => document.fonts.load(f))).catch(() => {});   // local fonts; without them it goes on
@@ -132,6 +152,7 @@ async function boot() {
   $('#btn-agent').addEventListener('click', () => { userInput(); toggleLeaf('commission'); });
   $('#btn-legend').addEventListener('click', () => { userInput(); toggleLeaf('legend'); });
   window.graph = {
+    wear,
     direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); sched.wake(); return AG.direct(list, { instant: performance.now() - lastRevertAt <= 1000 }); },
     compose: (ask, agent, target) => AG.compose(ask, agent, target ? parseTarget(target) : undefined),
     brief: () => AG.brief(), verbs: VERBS, refused: REFUSED,
@@ -181,10 +202,14 @@ const yIdx = () => Math.max(0, Math.min(16, Math.floor(S.year) - Y0 + 1));
 
 // ------------------------------------------------------------------ the sheet and the eye
 const MARGIN = (PARAM.embed || PARAM.hosted) ? { l: 0, t: 0, r: 0, b: 0 } : { l: 24, t: 46, r: 78, b: 24 };
+let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+function pixels() {
+  S.dpr = (R && R.isSoftware ? 1 : Math.min(devicePixelRatio || 1, 2)) * grain; if (R) R.light = grain < 1;
+  canvas.width = Math.round(S.W * S.dpr); canvas.height = Math.round(S.H * S.dpr);
+}
 function resize() {
   if (innerWidth <= 0 || innerHeight <= 0) { S.unsized = true; return; }
-  S.W = innerWidth; S.H = innerHeight; S.dpr = R && R.isSoftware ? 1 : Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(S.W * S.dpr); canvas.height = Math.round(S.H * S.dpr);
+  S.W = innerWidth; S.H = innerHeight; pixels();
   canvas.style.width = S.W + 'px'; canvas.style.height = S.H + 'px';
   S.vl = MARGIN.l; S.vt = MARGIN.t; S.vr = S.W - MARGIN.r; S.vb = S.H - MARGIN.b;
   S.vw = S.vr - S.vl; S.vh = S.vb - S.vt; S.vcx = (S.vl + S.vr) / 2; S.vcy = (S.vt + S.vb) / 2;
@@ -674,7 +699,7 @@ function pushPolyline(P, w, style, param, c, a, halo, keep, haloAlpha, count) {
     const X = LB.arr;
     if (halo) {
       const hw = w + halo, ha = haloAlpha != null ? haloAlpha : a * 0.5;
-      const b0 = BONE[0], b1 = BONE[1], b2 = BONE[2];
+      const [b0, b1, b2] = tieMade ? tieMade.halo : BONE;
       let o = LB.n * 14;
       for (let i = 0; i < segN; i++) {
         const k = spSegIdx[i];
@@ -789,8 +814,8 @@ function buildScene() {
     if (hot) al = 1;
     const cnt = r.byYear[yk];
     const w = (1.35 + 0.55 * Math.log2(1 + cnt)) * (1 - 0.25 * S.wRegion - 0.35 * S.wGround) * (hot ? 1.3 : 1) * (S.mode === 'orbit' ? 0.85 : 1);
-    const P = routeP3(r);
-    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, ROAD, al, 2.4, S.routeScreen, al * 0.85);
+    const P = routeP3(r), own = tieMade?.road(r);
+    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, own ? own.colour : ROAD, al * (own ? own.seen : 1), 2.4, S.routeScreen, al * (own ? own.seen * 0.7 : 0.85));
     S.routeScreen[S.routeScreen.length - 1].k = k;
   }
   // ---- the agent's expeditions: its own line (a crisp survey line threaded with open lozenges), only along real roads
@@ -968,21 +993,47 @@ function pickLink(x, y) {
 }
 const joinApp = () => mine.join({
   graph: W.g, sched, pickLink,
-  choose: (i) => (i >= 0 ? select(i, false) : deselect()),
-  chooseLink: (e) => { S.link = e; computeNeigh(); dirty = true; },
+  choose: (i) => { if (i < 0 && S.link < 0) S.free = null; return i >= 0 ? select(i, false) : deselect(); },
+  chooseLink: (e) => { S.link = e; if (e < 0 && S.selected < 0) S.free = null; computeNeigh(); dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
   light: (set) => { S.lit = set; computeNeigh(); dirty = true; },
   bring(list, free) {
+    S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2);
     const c = norm(list.reduce((sum, i) => add(sum, W.dir(i)), [0, 0, 0])), wide = Math.max(...list.map((i) => angle(c, W.dir(i))));
-    const D = Math.max(Dfor('region') * 1.1, Math.min(C.orbitD(), wide * C.fpx * 2.6 / Math.min(free.w, free.h)));
-    const px = D / C.fpx, N = north(c);
-    flyTo(norm(add(add(c, cross(N, c), (S.W / 2 - free.x - free.w / 2) * px), N, (free.y + free.h / 2 - S.H / 2) * px)), D, N);
+    let N1 = north(c);
+    let D1 = Math.max(Dfor('region') * 1.1, Math.min(C.orbitD(), wide * C.fpx * 2.6 / Math.min(free.w, free.h)));
+    let T1 = norm(add(add(c, cross(N1, c), (S.W / 2 - free.x - free.w / 2) * (D1 / C.fpx)), N1, (free.y + free.h / 2 - S.H / 2) * (D1 / C.fpx)));
+    const saved = { T: C.T.slice(), N: C.N.slice(), D: C.D, rT: C.rT, ok: C.ok };
+    const fx = free.x + free.w * 0.5, fy = free.y + free.h * 0.5;
+    const aw = Math.max(80, free.w * 0.62), ah = Math.max(80, free.h * 0.62);
+    for (let it = 0; it < 5; it++) {
+      C.T = T1; C.N = N1; C.D = D1; C.ok = false; C.update(0);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const i of list) {
+        const p = C.project(C.place(W.dir(i), C.radius(W.er[i])));
+        if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+      }
+      const cxErr = (minX + maxX) * 0.5 - fx, cyErr = (minY + maxY) * 0.5 - fy;
+      const sRad = C.dist / C.fpx;
+      const E1 = cross(N1, T1);
+      T1 = norm(add(add(T1, E1, cxErr * sRad * 0.85), N1, -cyErr * sRad * 0.85));
+      N1 = norm(add(N1, T1, -dot(N1, T1)));
+      if (list.length > 1) {
+        const spanX = Math.max(1, maxX - minX), spanY = Math.max(1, maxY - minY);
+        const scale = Math.max(spanX / aw, spanY / ah);
+        if (scale > 1) D1 = Math.min(C.maxD(), D1 * Math.pow(scale, 0.85));
+      }
+    }
+    C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);
+    flyTo(T1, D1, N1);
   },
+  freed(free) { S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); dirty = true; },
   at(i) { const d = W.dir(i), p = recP(i); return p[2] > C.near && C.visible(lp(d, W.er[i]), d) ? [p[0], p[1]] : null; },
   view: () => ({ T: (S.fly ? S.fly.T1 : C.T).slice(), N: (S.fly ? S.fly.N1 : C.N).slice(), D: S.fly ? S.fly.D1 : C.D }),
-  giveBack: (v) => flyTo(v.T, v.D, v.N),
+  giveBack: (v) => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); flyTo(v.T, v.D, v.N); },
   move(dx, dy) { S.fly = null; C.turn(C.N, dx * C.D); C.turn(cross(C.N, C.T), dy * C.D); dirty = true; },
   zoom: (times) => zoomBy(Math.log(times)),
-  whole: () => home(false),
+  whole: () => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); home(false); },
 });
 function openInArchive(i) {
   const nd = W && W.g && W.g.nodes[i];
@@ -1803,6 +1854,8 @@ sched = createRest({
   onResize: () => { resize(); if (W) { buildColumn(); colGeom.yi = null; } },
   onShow: () => { dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
   onHide: () => queueMicrotask(finishUnseen),
+  travels: () => !!(S.fly || S.drag || (S.spin && Math.abs(S.spin.w) * C.fpx / C.D > FAST) || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.004 || S.introAt != null || S.yearAnim),
+  onGrain: (k) => { grain = k; pixels(); },
 });
 
 function hud() {

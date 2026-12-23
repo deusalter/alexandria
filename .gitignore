@@ -6,7 +6,12 @@ Thumbs.db
 # Local archives hold a person's own books, notes and agent replies.
 app/dev-archive/
 app/dist/
+app/ui/THIRD-PARTY-LICENSES.*
 app/tests/stills/
+app/models/*.alxvec
+app/models/*.safetensors
+app/models/*.bin
+app/models/*.tmp
 .env*
 
 # Captures from the design work: about 13 GB, kept on the machine that made them.
