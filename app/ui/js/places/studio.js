@@ -46,7 +46,7 @@ on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
 // Its words changed elsewhere: what you have not touched follows, and what you are writing meets it when it is saved.
 on('elsewhere', ({ changes, own }) => {
   const id = now?.studio.id;
-  if (id && !own && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) now.studio.draft?.follow();
+  if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) now.studio.draft?.follow(own);
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.

@@ -79,6 +79,48 @@ try {
     await onPage('The harbour at low water');
   });
 
+  await check('a quick note shows at once while the box for today is empty, and the cursor stays in it', async () => {
+    const dir = path.join(srv.archiveDir, 'memory', 'yours'), before = new Set(fs.readdirSync(dir)), made = () => fs.readdirSync(dir).filter(f => !before.has(f));
+    await start('#human-memory');
+    const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const title = `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'long' })} ${d.getFullYear()}`, quick = body => send('POST', '/api/memory', { date, title, body });
+    const today = page.locator('.today .db-write');
+    await today.click(); await quick('Slipped in from the slip.'); await onPage('Slipped in from the slip.');
+    equal(await page.evaluate(() => document.activeElement.matches('.today .db-write') && !document.activeElement.value), true, 'The cursor, in the empty box for today');
+    // Words typed just before the days are drawn again stay in today's place.
+    await page.keyboard.type('Mine, just typed');
+    await quick('Slipped in while you wrote.');
+    await page.evaluate(() => document.activeElement.blur());
+    await onPage('Slipped in while you wrote.');
+    await waitForCondition(() => page.evaluate(() => { const t = document.querySelector('.today'); return (t.querySelector('textarea')?.value || t.innerText).includes('Mine, just typed'); }), 'Your words are in today’s place');
+    await waitForCondition(() => made().some(f => fs.readFileSync(path.join(dir, f), 'utf8').includes('Mine, just typed')), 'Your words are saved');
+    await start('#library'); // today is left as it was found
+    for (const f of made()) fs.rmSync(path.join(dir, f));
+  });
+
+  await check('a box you emptied keeps your undo, and a slow first save is shown once', async () => {
+    const dir = path.join(srv.archiveDir, 'memory', 'yours'), before = new Set(fs.readdirSync(dir)), made = () => fs.readdirSync(dir).filter(f => !before.has(f));
+    const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const title = `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'long' })} ${d.getFullYear()}`, quick = body => send('POST', '/api/memory', { date, title, body });
+    await start('#human-memory');
+    const today = page.locator('.today .db-write');
+    await today.click(); await page.keyboard.type('Second thoughts'); await page.keyboard.press('Control+a'); await page.keyboard.press('Delete');
+    await elsewhere(() => quick('Slipped in over an emptied box.'));
+    await page.keyboard.press('Control+z');
+    equal(await today.inputValue(), 'Second thoughts', 'Your words, undone back');
+    let answer; const held = new Promise(done => { answer = done; });
+    await page.route('**/api/memory', async r => { if (r.request().method() === 'POST') { const got = await r.fetch(); await held; await r.fulfill({ response: got }); } else await r.fallback(); });
+    await page.evaluate(() => document.activeElement.blur());
+    await onPage('Slipped in over an emptied box.');
+    const times = () => page.evaluate(() => { const db = document.querySelector('.db'); return [db.innerText, ...[...db.querySelectorAll('textarea')].map(t => t.value)].join('\n').split('Second thoughts').length - 1; });
+    equal(await times(), 1, 'Times your words are shown while they are on their way');
+    const answered = page.waitForResponse(r => r.url().endsWith('/api/memory') && r.request().method() === 'POST');
+    answer(); await answered; await page.unroute('**/api/memory');
+    await waitForCondition(() => made().some(f => fs.readFileSync(path.join(dir, f), 'utf8').includes('Second thoughts')), 'Your words are saved');
+    await start('#library');
+    for (const f of made()) fs.rmSync(path.join(dir, f));
+  });
+
   await check('what you write today is left alone, and what came meanwhile is there after it, with your words', async () => {
     await start('#human-memory');
     const today = page.locator('.today .db-write');
@@ -406,6 +448,18 @@ try {
     await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('Two') + 3 } }); });
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('One stone.', 'One stone, wet and black.')); await page.waitForFunction(() => window.AX.state.page.view.state.doc.toString().includes('wet and black'));
     await page.keyboard.type(' more'); await waitForCondition(async () => /wet and black\.\n\nTwo more stones\./.test(Object.values(await texts())[0].text), 'Your words where the caret was');
+  });
+
+  await check('what another editor writes right after your save is followed, though the server takes it for yours', async () => {
+    await page.route('**/api/events*', r => r.abort()); try {
+      const open = async hash => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + hash); };   // nothing is heard, so it is not waited for
+      await open('#studio'); const id = await page.evaluate(async () => { const { api } = await import('/ui/js/archive.js'); return (await api('POST', '/api/manuscripts', { title: 'Holm', kind: 'novel' })).manuscript.id; });
+      await open('#studio/' + id); await page.waitForSelector('.writing-page .cm-content'); await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); }); await page.keyboard.type('One stone.');
+      const dir = path.join(srv.archiveDir, 'manuscripts', id), file = () => fs.readdirSync(dir, { recursive: true }).map(f => path.join(dir, f)).find(f => f.endsWith('.md') && fs.readFileSync(f, 'utf8').includes('One stone.')); await waitForCondition(file, 'Saved');
+      const told = () => page.evaluate(async id => (await import('/ui/js/bus.js')).emit('elsewhere', { own: true, changes: [{ kind: 'manuscript', id }] }), id);
+      fs.writeFileSync(file(), 'One stone. Theirs.'); await told(); await page.waitForFunction(() => window.AX.state.page.view.state.doc.toString().includes('One stone. Theirs.'));
+      await page.keyboard.type(' Mine.'); await waitForCondition(() => /Mine/.test(fs.readFileSync(file(), 'utf8')), 'Yours'); equal(fs.readFileSync(file(), 'utf8').includes('Theirs.'), true, 'Theirs too');
+    } finally { await page.unroute('**/api/events*'); }
   });
 
   await check('a note you write in takes in what another editor wrote, wherever your block goes, and never writes over it', async () => {
