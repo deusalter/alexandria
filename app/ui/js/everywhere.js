@@ -48,5 +48,5 @@ export const PLACE_KEYS = {
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
-  graph: [['/', 'Find'], ['F', 'The whole window'], ['Shift D', 'With or without ornament'], ['Esc', 'Let go of what you chose']],
+  graph: [['/', 'Find'], ['F', 'The whole window'], ['Shift D', 'Without ornament']],
 };
