@@ -11,6 +11,7 @@ import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from '
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
 import { composeFor, facts, strength, STILL } from '../../composed.js';
@@ -1109,7 +1110,7 @@ function labelSet() {
       const d = h.peak ? h.top : W.dir(i), e = h.peak ? h.e : W.er[i];
       if (!seen(d, e)) continue;
       const showCnt = showAllCounts || i === focus;
-      out.push({ id: 'h' + i, kind: 'summit', x: d, e, node: i, peak: h.peak, html: [esc(short(W.g.nodes[i].label, 34)), showCnt ? fmt(cnt) : ''], prov: W.prov[i], pri: 5e5 + cnt, alpha: 1 });
+      out.push({ id: 'h' + i, kind: 'summit', x: d, e, node: i, peak: h.peak, html: [esc(fitName(ownName(W.g.nodes[i].label, W.massifs[W.cl[i]].name), 38)), showCnt ? fmt(cnt) : ''], prov: W.prov[i], pri: 5e5 + cnt, alpha: 1 });
     }
     if (S.wRegion > 0.05 && focus < 0) for (const k of (S.routeTop || [])) { const r = W.routes[k]; if (!r.pass || r.byYear[yk] < 2) continue; if (!seen(r.pass.d, r.pass.e)) continue; const showCnt = showAllCounts || S.hoverRoute === k; out.push({ id: 'r' + k, kind: 'pass', x: r.pass.d, e: r.pass.e, html: [showCnt ? fmt(r.byYear[yk]) : ''], pri: 3e5 + r.byYear[yk], alpha: 1 }); }
   }
@@ -1119,7 +1120,7 @@ function labelSet() {
       const p = recP(i); if (!inInner(p[0], p[1], -4) || p[2] < C.near) return;
       const depth = p[2] / C.dist; if (!isFocus && C.lift > 0.3 && depth > 2.2) return;
       if (!seen(W.dir(i), W.er[i])) return;
-      const n = W.g.nodes[i]; const html = [esc(short(n.label, isFocus ? 60 : 46))];
+      const n = W.g.nodes[i]; const html = [esc(fitName(alone() ? n.label : ownName(n.label, W.massifs[W.cl[i]].name), isFocus ? 60 : 46))];
       if (S.wGround > 0.5 && W.real[i] && (isFocus || depth < 1.6)) { const s = sentenceOf(i); if (s && !quotesAlready(n.label, s)) html.push(esc(s)); }
       const h = W.head[i] === i ? W.heads[W.headIndex[i]] : null;
       const countHtml = h && h.byYear[yk] && (isFocus || showAllCounts) ? fmt(h.byYear[yk]) : '';
