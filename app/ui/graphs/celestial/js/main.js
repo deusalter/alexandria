@@ -95,7 +95,7 @@ const plain = await programs.ready();
 let P = plain, made = null;
 const change = wardrobe(gl, programs, { star: [SH.STAR_VS, SH.STAR_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], line: [SH.LINE_VS, SH.LINE_FS], fig: [SH.FIG_VS, SH.FIG_FS], comp: [SH.FS_VS, SH.COMP_FS] });
 async function wear(composition) {
-  const c = composition && composeFor('celestial', composition, { star: { colour: '#e8e2d2' }, sky: { colour: '#161b28' } }), look = c ? letter(c.parts) : null;
+  const c = composition && composeFor('celestial', composition), look = c ? letter(c.parts) : null;
   const next = await change(c, c && facts(g, A.works, { kept: c.groups })); if (next === undefined) return false;
   made = look; P = next ? { ...plain, ...next } : plain; setTheme(condition(), true); return true;
 }

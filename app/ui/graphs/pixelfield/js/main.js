@@ -560,7 +560,7 @@ function pal() { return made || (!state.original && ARR.st.ink) || PALETTES[palI
 /* What an agent composed (../../composed.js), worn instead of the inks: the palette all names are printed in. */
 let made = null, wears = 0;
 async function wear(composition) {
-  const c = composition && composeFor('pixelfield', composition, { plate: { colour: 'printed ? #6d7f99 : #1a2130' }, thing: { colour: '#ece6d6' } });
+  const c = composition && composeFor('pixelfield', composition);
   let look = null, lines = null;
   if (c) {
     const spots = [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.8, -0.4, 0, 0.4, 0.8].map((y) => [x, y]));

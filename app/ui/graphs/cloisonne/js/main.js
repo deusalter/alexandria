@@ -1752,7 +1752,7 @@ function initRestoration() {
   came = createCame(W.g, sched); came.onChange(() => { if (state.selected >= 0) applyFocus(); });
   window.graph = {
     ...came.door,
-    wear: async (composition) => { const c = composition && composeFor('cloisonne', composition, { pane: { colour: 'lch(0.55, 0.12, one)' } }), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },
+    wear: async (composition) => { const c = composition && composeFor('cloisonne', composition), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },
     direct: (list, opts) => { sched.wake(); return direct(list, opts); },
     context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
     ask: (id, agent) => { sched.wake(); return ask(id, agentOf(agent) || 1); },

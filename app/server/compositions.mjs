@@ -2,7 +2,7 @@
    compositions/<id>.json and the picture of it on their own graph, <id>.jpg. Asking for one sends the agent what the
    graph is, its groups in numbers, and the picture; the app draws what comes back and asks again with that picture. */
 import fs from 'node:fs/promises';
-import { compose, numbered, PARTS } from '../ui/graphs/composed.js';
+import { compose, facts, hidden, numbered, PARTS } from '../ui/graphs/composed.js';
 import { again, ask } from '../ui/graphs/telling.js';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './agents/cli.mjs';
 import { loadArchive } from './archive.mjs';
@@ -268,7 +268,10 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   if (!made) return { refused: 'It was not one JSON object.', attempt };
   if (made.done && before) return { done: true };
   try {
-    return { composition: { ...readComposition({ ...made, graph: body.graph, groups }), agent, ...(wish ? { wish } : {}) } };
+    const read = readComposition({ ...made, graph: body.graph, groups }),
+      lost = hidden(read, facts(graph, archive.works, { kept: groups }), graph.nodes);
+    if (lost) return { refused: lost, attempt: made };
+    return { composition: { ...read, agent, ...(wish ? { wish } : {}) } };
   } catch (e) {
     return { refused: e.message, ...(lengthOf(made) <= LONGEST ? { attempt: made } : {}) };
   }

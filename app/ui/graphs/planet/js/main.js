@@ -105,7 +105,7 @@ window.addEventListener('message', async (ev) => {
 /* What an agent composed (../../composed.js), worn instead of the atlas. */
 let wears = 0, tieMade = null;
 async function wear(composition) {
-  const c = composition && composeFor('planet', composition, { land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' } });
+  const c = composition && composeFor('planet', composition);
   const truths = c && facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), A.works, { kept: c.groups });
   W.nwPlain ??= W.nw.slice();
   const rise = c?.parts.thing; const nw = W.nwPlain.map((v, i) => v * (rise ? Math.min(4, Math.max(0.02, rise.value('rise', truths.of(i)) || 0)) : 1));

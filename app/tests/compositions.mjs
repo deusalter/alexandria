@@ -140,6 +140,10 @@ try {
     answer = JSON.stringify({ ...MADE, land: { colour: 'glow(fog)' } });
     const [[, first]] = (await events(await look())).slice(-1);
     assert.match(first.refused, /land\.colour.*glow/);
+    answer = JSON.stringify({ ...MADE, sea: { colour: 'mix(fog, lamp, 0.02)' }, land: { colour: 'fog' } });
+    const [[, sunk]] = (await events(await look())).slice(-1);
+    assert.match(sunk.refused, /land\.colour: .*nobody would find them/, 'what hides your things goes back to be mended');
+    assert.equal(sunk.attempt.title, MADE.title);
     answer = JSON.stringify(MADE);
     const [[, mended]] = (await events(await look({ ...first, round: 1, rounds: 2 }))).slice(-1);
     assert.equal(mended.composition.title, MADE.title);

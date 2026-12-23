@@ -443,7 +443,7 @@ let made = null, worn = null;
 const plain = { pBird, pEdge, pBun, pComp };
 const change = wardrobe(gl, programs, { bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
 async function wear(composition) {
-  const c = composition && composeFor('murmuration', composition, { sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' } }), look = c ? letter(c) : null;
+  const c = composition && composeFor('murmuration', composition), look = c ? letter(c) : null;
   const next = await change(c, c && facts(G, A.works, { kept: c.groups })); if (next === undefined) return false;
   made = look; worn = next; ({ pBird, pEdge, pBun, pComp } = worn ? { pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain);
   let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }

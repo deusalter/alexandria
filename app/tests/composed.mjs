@@ -3,7 +3,7 @@
 // nothing an agent wrote reaches the shader as it was written.
 import assert from 'node:assert/strict';
 import { FormulaError } from '../ui/graphs/formula.js';
-import { compose, composeFor, into, facts, lettering, numbered, spots, tiesOf, PARTS } from '../ui/graphs/composed.js';
+import { compose, composeFor, into, facts, hidden, lettering, numbered, spots, tiesOf, PARTS } from '../ui/graphs/composed.js';
 
 let failed = 0;
 const test = (name, fn) => {
@@ -275,6 +275,44 @@ test('how long since you read it is when its book was last opened', () => {
   near(f.of(1).read, 0, 0.01);
   near(f.of(2).read, 0.52, 0.02);
   assert.deepEqual([f.of(3).read, f.of(4).read], [1, 1]);
+});
+test('a picture may make a thing faint and may not hide it', () => {
+  const nodes = Array.from({ length: 60 }, (_, i) => ({
+      type: i % 6 ? 'passage' : 'work',
+      cluster: i % 5,
+      year: 1800 + i,
+      provenance: i % 5 === 4 ? 'codex' : 'book',
+    })),
+    truths = facts({ nodes, edges: nodes.slice(1).map((_, i) => ({ source: i, target: i + 1 })) }),
+    of = c => hidden({ title: 'x', ...c }, truths, nodes);
+  // the least there is of a thing, whatever was asked for
+  const least = (graph, part, channel) => compose({ graph, [part]: { [channel]: '0' } }).parts[part].value(channel, { strength: 1 });
+  assert.ok(least('celestial', 'star', 'seen') >= 0.2 && least('planet', 'thing', 'rise') >= 0.2);
+  for (const graph of Object.keys(PARTS)) assert.ok(least(graph, 'ties', 'seen') >= 0.1, graph);
+  // the colour of what lies around it
+  assert.match(of({ graph: 'celestial', sky: { colour: '#101828' }, star: { colour: '#121a2a' } }), /^star\.colour: 60 of 60 things/);
+  assert.match(
+    of({ graph: 'murmuration', sky: { colour: '#e8e2d2' }, bird: { colour: 'agent ? #e8e2d2 : #202020' } }),
+    /^bird\.colour: 12 of 60/,
+  );
+  assert.match(of({ graph: 'pixelfield', plate: { colour: '#40566b' }, thing: { colour: '#40566b' } }), /^thing\.colour/);
+  assert.match(of({ graph: 'planet', land: { colour: '#31495a' }, sea: { colour: '#31495a' } }), /^land\.colour: 5 of 5 groups/);
+  assert.match(of({ graph: 'cloisonne', pane: { colour: '#e01404' }, behind: { colour: '#000000' } }), /^pane\.colour/);
+  assert.match(
+    of({ graph: 'celestial', sky: { colour: '#101828' }, ties: { colour: 'agent ? #101828 : #ffffff' } }),
+    /^ties\.colour: those an agent/,
+  );
+  // quiet is allowed, and so is a lamp in its own colour, and a graph that says nothing of its things
+  assert.equal(of({ graph: 'celestial', sky: { colour: '#101828' }, star: { colour: '#3a4860', seen: '0' } }), null);
+  assert.equal(of({ graph: 'murmuration', sky: { colour: '#101828' }, bird: { colour: '#101828', light: '1' } }), null);
+  for (const [graph, part] of [
+    ['celestial', 'sky'],
+    ['murmuration', 'sky'],
+    ['pixelfield', 'plate'],
+    ['planet', 'sea'],
+    ['cloisonne', 'lead'],
+  ])
+    assert.equal(of({ graph, [part]: { colour: '#1a2130' } }), null, graph);
 });
 test('names are light on a dark ground and dark on a light one', () => {
   assert.equal(lettering([[0.01, 0.01, 0.03]]).dark, true);

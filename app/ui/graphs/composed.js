@@ -109,7 +109,7 @@ export const PARTS = {
     ties: {
       about: 'the lines between things, and the broad roads between two clouds',
       knows: { strength: ['1 for the roads between two clouds, 0.3 for all others'], agent: ['1 when an agent supposed it'] },
-      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0.15 faint, 1 whole', '', 0.15, 1] },
     },
   },
   celestial: {
@@ -127,7 +127,7 @@ export const PARTS = {
         size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
         light: ['number', '0 painted, 1 a lamp with a glow around it, 2 a bright lamp', 'madeLight', 0, 2.5],
         rays: ['number', 'the fine cross of light on it: 0 none, 1 long', 'madeRays', 0, 1],
-        seen: ['number', '0 not there, 1 whole', 'madeSeen', 0, 1],
+        seen: ['number', '0.25 faint, 1 whole', 'madeSeen', 0.25, 1],
       },
     },
     sky: {
@@ -171,7 +171,7 @@ export const PARTS = {
         strength: ['1 for the lines that draw a constellation, 0.6 between two constellations, 0.3 for all others'],
         agent: ['1 when an agent supposed it'],
       },
-      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0.15 faint, 1 whole', '', 0.15, 1] },
     },
   },
   murmuration: {
@@ -192,8 +192,8 @@ export const PARTS = {
         colour: ['colour', 'its colour', 'madeColour'],
         size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
         light: ['number', '0 painted, 1 a lamp, 2 a bright lamp', 'madeLight', 0, 2.5],
-        seen: ['number', '0 not there, 1 whole', 'madeSeen', 0, 1],
-        across: ['number', 'moved to the right, in widths of its flock, -1 to 1', 'madeMove.x', -1, 1],
+        seen: ['number', '0 not there, 1 whole; a thing itself is never less than 0.25', 'madeSeen', 0, 1],
+        across: ['number', 'moved to the right within its flock, in widths of it, -1 to 1', 'madeMove.x', -1, 1],
         up: ['number', 'moved up, in widths of its flock, -1 to 1', 'madeMove.y', -1, 1],
       },
     },
@@ -213,7 +213,7 @@ export const PARTS = {
     ties: {
       about: 'the lines between things, seen when a flock has come down',
       knows: TIED,
-      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0.15 faint, 1 whole', '', 0.15, 1] },
     },
   },
   planet: {
@@ -266,12 +266,12 @@ export const PARTS = {
     ties: {
       about: 'the roads between two groups that are tied to each other',
       knows: TIED,
-      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0.15 faint, 1 whole', '', 0.15, 1] },
     },
     thing: {
       about: 'each thing raises the ground where it lies',
       knows: { ...THING },
-      gives: { rise: ['number', 'times its height, 0 to 4', '', 0, 4] },
+      gives: { rise: ['number', 'times its height, 0.3 to 4', '', 0.3, 4] },
     },
   },
   cloisonne: {
@@ -297,12 +297,12 @@ export const PARTS = {
       at: 'MADE_BEHIND',
       about: 'the light behind the window, that all the glass is seen by',
       knows: { ...PLACE },
-      gives: { colour: ['colour', 'its colour', 'madeColour'], light: ['number', 'how strong it is: 0 to 2', 'madeLight', 0, 2] },
+      gives: { colour: ['colour', 'its colour', 'madeColour'], light: ['number', 'how strong it is: 0.2 to 2', 'madeLight', 0.2, 2] },
     },
     ties: {
       about: 'the wires laid over the glass between two groups that are tied to each other',
       knows: TIED,
-      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0.15 faint, 1 whole', '', 0.15, 1] },
     },
     lead: {
       at: 'MADE_LEAD',
@@ -375,8 +375,15 @@ export function compose(made) {
   );
   return { graph: made.graph, title: line(made.title, 80), reason: ended(line(made.reason, 1000), 300), parts: out, groups };
 }
+const OTHERWISE = {
+  celestial: { star: { colour: '#e8e2d2' }, sky: { colour: '#161b28' } },
+  cloisonne: { pane: { colour: 'lch(0.55, 0.12, one)' } },
+  murmuration: { sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' } },
+  pixelfield: { plate: { colour: 'printed ? #6d7f99 : #1a2130' }, thing: { colour: '#ece6d6' } },
+  planet: { land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' } },
+};
 /** The same, for a graph that is to wear it. otherwise: what the parts are that it says nothing about. */
-export function composeFor(graph, made, otherwise = {}) {
+export function composeFor(graph, made, otherwise = OTHERWISE[graph]) {
   if (Object.hasOwn(PARTS, object(made ?? null, 'composition').graph) && made.graph !== graph)
     problem('graph', `this is the ${graph}, and the composition is for the ${made.graph}`);
   const composed = compose(made);
@@ -581,6 +588,66 @@ export function facts(graph, works = [], { now = Date.now(), kept = {} } = {}) {
     return { age, ties, read, crowd, group, yours: +(Math.abs(whose - 1) < 0.5), book: +(whose < 0.5), agent: +(whose > 1.5), one, whole };
   };
   return { data, width: 1024, rows, of: told(data), groups: { data: ofGroups, width: 1024, rows: 1, many, of: told(ofGroups) } };
+}
+/* What a thing is drawn by, what lies around it, and what is true there where things lie, from few of them to many. */
+const AROUND = {
+  celestial: ['star', 'sky', full => ({ starry: full, outside: 0, gz: 0.5 })],
+  cloisonne: ['pane', 'lead', () => ({ strong: 0.5 })],
+  murmuration: ['bird', 'sky', full => ({ near: full, water: 0, hills: 0 })],
+  pixelfield: ['thing', 'plate', full => ({ land: full, shore: 0, printed: 1 })],
+  planet: ['land', 'sea', () => ({ coast: 1, depth: 0 })],
+};
+/** A picture may make things and ties faint or small and may not hide them. What nobody would find in it, in words for
+    the agent that made it, or nothing: a thing or a tie so nearly of the colour of what lies around it. truths: facts() of
+    the graph with these nodes. */
+export function hidden(made, truths, nodes) {
+  const { parts } = composeFor(made.graph, made),
+    [name, around, there] = AROUND[made.graph],
+    groups = made.graph === 'planet', // where the land of a group is what stands for its things
+    of = groups ? truths.groups.of : truths.of,
+    n = groups ? truths.groups.many.length : nodes.length,
+    // what a part knows of a place, where nothing better is known: the middle of it
+    middle = part =>
+      Object.fromEntries(
+        Object.entries(PARTS[made.graph][part].knows).map(([k, [, , hi = 1, lo = 0]]) => [k, lo === 0 && hi === 1 ? 0.5 : 0]),
+      ),
+    here = { ...middle(name), follows: 0, crosses: 0, landed: 0, heart: 1, coast: 0, border: 0 },
+    behind = middle(around),
+    places = spots(7, 1).map(([x, y], k) => {
+      const at = { x, y, time: STILL, wx: x, wy: y, high: (y + 1) / 2, edge: Math.hypot(x, y), dither: (k * 0.618) % 1 },
+        through = parts.behind ? parts.behind.value('colour', at).map(v => v * (parts.behind.value('light', at) ?? 1)) : [1, 1, 1];
+      return { at, through, lies: there(0.4 + 0.1 * k) };
+    }),
+    ground = ({ at, lies }, group) =>
+      fromLight(parts[around]?.value('colour', { ...behind, ...(group ?? {}), ...lies, ...at }) || [0.006, 0.006, 0.007]), // the lead as it is
+    apart = (a, b) => (Math.max(a[0], b[0]) < 0.2 ? 0 : Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])), // black on black is nothing
+    mostly = far => far.sort((a, b) => a - b)[far.length >> 1] < 0.05,
+    step = Math.max(1, Math.floor(n / 400));
+  let lost = 0,
+    asked = 0;
+  for (let i = 0; i < n; i += step, asked++) {
+    const truth = of(i),
+      group = groups ? truth : truths.groups.of(nodes[i].cluster || 0);
+    lost += mostly(
+      places.map(place => {
+        const knows = { ...here, ...truth, ...place.at };
+        if (parts[name].value('light', knows) > 0.3) return 1;
+        const colour = parts[name].value('colour', knows).map((v, k) => v * place.through[k]);
+        return apart(fromLight(colour), ground(place, group));
+      }),
+    );
+  }
+  if (lost > asked / 10)
+    return `${name}.colour: ${lost} of ${asked} ${groups ? 'groups' : 'things'} have so nearly the colour of what lies around them that nobody would find them. They may be faint or small, and may not be hidden.`;
+  // over the glass of the window a wire lies on every colour there is, and is never lost on all of them
+  if (parts.ties && made.graph !== 'cloisonne')
+    for (const agent of [0, 1])
+      for (const strength of [1, 0.6, 0.3]) {
+        const colour = parts.ties.value('colour', { strength, agent });
+        if (colour && mostly(places.map(place => apart(fromLight(colour), ground(place)))))
+          return `ties.colour: ${agent ? 'those an agent supposed' : 'they'} have so nearly the colour of what lies around them that nobody would find them. They may be faint, and may not be hidden.`;
+      }
+  return null;
 }
 function factsTexture(gl, f) {
   const t = gl.createTexture();
