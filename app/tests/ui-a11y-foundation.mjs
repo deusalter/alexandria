@@ -144,6 +144,7 @@ try {
       document.documentElement.style.fontSize = '32px';
       window.dispatchEvent(new Event('resize'));
     });
+    await page.waitForFunction((size) => parseFloat(getComputedStyle(document.querySelector('.page.reader .blk')).fontSize) >= size * 1.8, before.bodyFont, { timeout: 5000 }).catch(() => {}); // what it is then, is said below
     await page.waitForTimeout(200);
     const after = await page.evaluate(() => {
       const head = document.getElementById('head');
