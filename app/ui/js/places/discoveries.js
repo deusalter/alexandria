@@ -361,7 +361,7 @@ function one(page, d) {
 
   let acts;
   if (d.status === 'new') {
-    const why = h('textarea', { class: 'mk-you', rows: 3, 'aria-label': 'Why not?', placeholder: 'Why not?' });
+    const why = h('textarea', { class: 'mk-you', rows: 3, 'aria-label': 'Why not?', placeholder: 'Why not?', 'data-unsent': '' });
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {

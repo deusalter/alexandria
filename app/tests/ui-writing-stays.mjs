@@ -67,7 +67,24 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
   within('in the title of a new manuscript', async ({ open, light, theme, through, ask, work, ms, draft, field }) => {
     const p = await open('#studio/new'); await p.waitForSelector('.begin-title'); await p.focus('.begin-title'); await p.keyboard.type('The '); let going = p.emulateMedia({ colorScheme: 'dark' }); await p.keyboard.type('Lighthouse', { delay: 8 }); await going; await waitForCondition(async () => await light(p) === 'night', 'not dark');
     await p.evaluate(() => { window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: 'legenda' }, reason: 'You asked for it.' }]); }); await p.keyboard.type(' Keeper'); await p.waitForTimeout(900); ok(await field(p) === 'The Lighthouse Keeper', JSON.stringify(await field(p)));
-    await p.keyboard.press('Enter'); await p.waitForFunction(() => window.AX?.state.page?.view); await p.context().close();
+    // What waited is not drawn over it either, once you have left the field.
+    const there = async (kind, when) => { await p.waitForTimeout(900); const got = await p.evaluate(() => [document.querySelector('.begin-title').value, document.querySelector('.begin-kinds [aria-checked=true]').dataset.id].join()); ok(got === 'The Lighthouse Keeper,' + kind, when + ': ' + got); };
+    await p.keyboard.press('Tab'); await there('novel', 'left with Tab'); await p.click('.begin-kinds [data-id=essay]'); await there('essay', 'Essay chosen'); await p.emulateMedia({ colorScheme: 'light' }); await waitForCondition(async () => await light(p) === 'day', 'not light'); await there('essay', 'another light afterwards');
+    await p.click('.begin-go'); await p.waitForFunction(() => window.AX?.state.page?.view); await p.context().close();
+  });
+
+  within('in Find, and in a form that nothing keeps until you send it', async ({ open, light, theme, ask, work, field }) => {
+    const all = await ask('GET', '/api/corpus.json'), text = await ask('GET', '/api/texts/' + all.works.find((w) => w.id === work.id).anchorTexts[0]), b = (text.text || text).blocks.find((x) => x.text?.length > 40), node = { ref: b.id, start: 0, end: 20, quote: b.text.slice(0, 20) };
+    const { item } = await ask('POST', '/api/agent-memory', { agent: 'claude', claim: 'You like ferries.', sure: 0.6, kind: 'understanding', evidence: [{ ref: node.ref, quote: node.quote, for: true }] });
+    const found = { id: 'd-1', date: '2026-12-01', agent: 'claude', title: 'A thought', kind: 'resonance', thesis: 'What joins them.', explanation: 'Because.', strength: 0.5, status: 'new', wrongIf: 'If not.', nodes: [node, node], motifs: [] };
+    const across = async (hash, reach, sel) => {
+      const p = await open(hash); if (hash === '#discovery') { await p.route(/\/api\/discoveries/, (r) => r.fulfill({ json: /settings$/.test(new URL(r.request().url()).pathname) ? { mode: 'ask', perDay: 3, agent: 'claude' } : { items: [found], nextCursor: null, total: 1 } })); await p.reload(); }
+      await reach(p); await p.waitForFunction((s) => document.activeElement.matches(s), sel); await p.keyboard.type('the fer');
+      await p.evaluate(() => { window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: 'fairsheet' }, reason: 'You asked for it.' }]); }); await p.emulateMedia({ colorScheme: 'dark' }); await waitForCondition(async () => await light(p) === 'night' && await theme(p) === 'fairsheet', 'no change'); await p.waitForTimeout(600);
+      await p.keyboard.type('ry'); ok(await field(p) === 'the ferry', `${hash}: ${await field(p)}`); await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(900); const got = await p.evaluate((s) => document.querySelector(s)?.value, sel); ok(got === 'the ferry', `${hash}, once you have left it: ${got}`); await p.context().close();
+    };
+    await across('#human-memory', (p) => p.click('.nc-find'), '.nc-find'); await across('#agent-memory/claude/' + item.id, (p) => p.click('button:text-is("Not so")'), '.cm-slip textarea'); await across('#discovery', (p) => p.click('.th-acts button:text-is("Contest")'), '.th-slip textarea');
+    await across('#human-memory/movein', (p) => p.click('.mv-where'), '.mv-where'); await across('#settings/agents', (p) => p.click('.see-find'), '.see-find');
   });
 
   within('in a question beside a place, by an agent and by a change of light', async ({ open, light, field }) => {

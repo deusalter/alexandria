@@ -392,6 +392,7 @@ function one(page, c, ctx) {
       class: 'mk-you',
       placeholder: 'What is so?',
       'aria-label': 'What is so instead',
+      'data-unsent': '',
       spellcheck: 'true',
     });
     const had = (stanceOf(c) === 'not-so' && c.reply.text) || '';
