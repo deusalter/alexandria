@@ -40,7 +40,7 @@ async function chosen(name, made, whose) {
   await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
   // One thing out of a book becomes a memory of one of the three. Everything else stays as it is.
   await page.route('**/api/corpus.js*', async r => {
-    const from = await r.fetch();
+    const from = await r.fetch({ headers: { ...r.request().headers(), 'X-Alexandria-Token': srv.token } }); // its ticket is for a page alone
     await r.fulfill({
       response: from,
       body: `${await from.text()}
