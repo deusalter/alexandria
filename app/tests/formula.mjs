@@ -14,7 +14,7 @@ const test = (name, fn) => {
     console.log(`FAIL: ${name} — ${String(e?.message || e).replace(/\s+/g, ' ')}`);
   }
 };
-const NAMES = { age: 'number', one: 'number', ember: 'colour', time: { kind: 'number', rate: 1, most: 1000 } };
+const NAMES = { age: 'number', one: 'number', ember: 'colour', time: { kind: 'number', slide: 1, hi: 1000 } };
 const PLACES = { age: 'A', one: 'O', time: 'T', ember: 'E' };
 const is = (text, truths = {}) => (check(read(text), NAMES), value(read(text), truths));
 const near = (a, b, by = 1e-6) => assert.ok(Math.abs(a - b) < by, `${a} is not ${b}`);
@@ -41,7 +41,19 @@ test('comparisons, and, or, not and a ? b : c', () => {
   near(is('age > 0.5 ? 2 : age > 0.2 ? 3 : 4', { age: 0.3 }), 3);
 });
 test('dividing by nothing, and roots and powers of less than nothing, stay numbers', () => {
-  for (const text of ['1 / 0', '1 % 0', 'sqrt(-1)', '(-2) ^ 0.5', 'exp(1000)', 'angle(0, 0)', 'smoothstep(1, 1, 1)', 'hump(0, 0, 0)'])
+  for (const text of [
+    '1 / 0',
+    '1 % 0',
+    '10 ^ 400',
+    'sin(10 ^ 400)',
+    '0.001 ^ -400',
+    'sqrt(-1)',
+    '(-2) ^ 0.5',
+    'exp(1000)',
+    'angle(0, 0)',
+    'smoothstep(1, 1, 1)',
+    'hump(0, 0, 0)',
+  ])
     assert.ok(Number.isFinite(is(text)), text);
 });
 test('every function gives something for ordinary numbers, and is written as GLSL', () => {
@@ -65,6 +77,11 @@ test('what cannot be read is refused in words', () => {
   refused('texture(age, 1)', /There is no function “texture”/);
   refused('constructor', /There is no “constructor”/);
   refused('constructor(1)', /There is no function “constructor”/);
+  // what a tree calls its own leaves is no function either
+  for (const text of ['number()', 'number(1)', 'colour()', 'colour(1)', 'colour(#ff0000)', 'name(age)', 'number(texture)'])
+    refused(text, /There is no function “(number|colour|name)”/);
+  refused('1000000 * 1000000 * 1000000 * 1000000 * 1000000', /grow without end/);
+  refused('(10 ^ 9) * (10 ^ 9) * (10 ^ 9) * (10 ^ 9)', /grow without end/);
   refused('__proto__', /There is no/);
   refused('mix(#112233, 1, 2)', /needs two numbers or two colours/);
   refused('ember * ember', /means nothing/);
@@ -79,8 +96,11 @@ test('how often it can go up and down in a second is found before it is drawn', 
   near(beat('wave(time)'), 1);
   near(beat('sin(time * 6.2831853)'), 1, 1e-3);
   near(beat('wave(age * 40)'), 0);
-  near(beat('time > 5 ? 1 : 0'), 0);
-  near(beat('ember * (0.8 + 0.2 * wave(time * 0.1 + one))'), 0.1);
+  near(beat('step(0.5, wave(time * 3))'), 3);
+  near(beat('fract(time * 3)'), 3);
+  near(beat('time > 5 ? 1 : 0'), 0.5); // once up, and never down
+  assert.ok(beat('ember * (0.8 + 0.2 * wave(time * 0.1 + one))') < 0.5);
+  assert.ok(beat('clouds(age * 3, one * 3, time * 0.05) * wave(time * 0.1 + one) + 0.2 * wave(time * 0.3)') < 3);
   near(beat('step(0.5, wave(time * 2))'), 2);
   near(beat('hump(wave(time * 2), 0.5, 0.1)'), 4);
   near(beat('ramp(wave(time), #000000, #ffffff, #000000, #ffffff)'), 3);
@@ -105,6 +125,21 @@ const FLASHES = [
   'ramp(wave(time * 2), #000000, #ffffff, #000000, #ffffff)',
   'sqrt(age) * wave(exp(time))',
   'floor(time * 8) % 2',
+  'time - floor(time * 4) / 4', // as often as it leaps, up and down
+  // what it is divided by may be next to nothing, for some thing or other
+  'wave(time * 0.1 / age)',
+  'wave(time * 0.1 / (age + 0.01))',
+  'wave(time * 0.1 / (1 - 0.99))',
+  'wave(time * 0.1 / (-0.005))',
+  '(time * 0.1) % (1 - 0.995) > 0.0025 ? 1 : 0',
+  'wave((0.1 ^ -5) * time * 0.0001)',
+  'wave(sqrt(time * 1e-8) * 1e5)',
+  'wave(1000 * angle(1e-7 * (time - 20), 1e-9))',
+  // seldom, but then four times within one second
+  '[0, 0.2, 0.4, 0.6]'
+    .match(/[\d.]+/g)
+    .map(at => `hump(time % 10, 5 + ${at}, 0.05)`)
+    .join(' + '),
   '(time * 8) % 2 < 1 ? #000000 : #ffffff',
 ];
 test('what flashes is found out, and what it finds is never less than what is seen', () => {
@@ -226,5 +261,47 @@ test('whatever is sent, it is read or refused in words', () => {
     }
   }
   assert.ok(good > 500, `only ${good} of them mean something`);
+});
+
+test('formulas nobody thought of do not flash more than is found either', () => {
+  let seed = 20261222; // the same ones every time
+  const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647,
+    one = list => list[Math.floor(next() * list.length)];
+  const plain = () => one(['0.1', '0.5', '0.9', '2', '3', 'age', 'one', 'time', 'time * 0.3', 'time * 0.6', 'time * 1.4']);
+  const forms = [
+    'wave(A)|fract(A)|(A) % 0.3|hump(A, 0.5, 0.2)|smoothstep(0.3, 0.7, A)|step(0.5, A)|abs(A - 0.5)|sqrt(A)|(A) ^ 3|floor(A * 3) / 3',
+    '(A + B)|(A - B)|(A) * (B)|(A) * 4|min(A, B)|max(A, B)|(A > 0.5 ? B : A)|mix(A, B, C)|A / (B + 0.4)|0.2 / (A)',
+    'noise(A, B)|clouds(A, 0.5)|sin(A)|angle(A - 0.5, B - 0.5)|dist(A - 0.5, B - 0.3)|random(floor(A))|line(A, 8)|(A) ^ -2',
+  ].flatMap(row => row.split('|'));
+  const make = deep => (deep ? one(forms).replace(/\b[ABC]\b/g, () => make(deep - 1)) : plain());
+  let allowed = 0;
+  for (let i = 0; i < 900; i++) {
+    const text = make(1 + (i % 3));
+    let tree, found;
+    try {
+      tree = read(text);
+      found = check(tree, NAMES).beat;
+    } catch {
+      continue; // refused for another reason
+    }
+    if (!text.includes('time') || found > 3) continue;
+    allowed++;
+    const at = [],
+      truths = { age: next(), one: next() },
+      from = next() * 200;
+    let low = Infinity,
+      high = -Infinity,
+      up = null;
+    for (let k = 0; k <= 720; k++) {
+      const v = Math.min(1, Math.max(0, value(tree, { ...truths, time: from + k / 180 })));
+      low = Math.min(low, v);
+      high = Math.max(high, v);
+      if (up !== true && v > low + 0.1) (at.push(k), (up = true), (high = v));
+      else if (up !== false && v < high - 0.1) (at.push(k), (up = false), (low = v));
+    }
+    const most = Math.max(0, ...at.map((k, a) => at.filter((l, b) => b >= a && l - k < 178).length));
+    assert.ok(Math.floor(most / 2) <= found + 0.5, `${text}: seen ${Math.floor(most / 2)}, found ${found}`);
+  }
+  assert.ok(allowed > 300, `${allowed} is too few to say anything`);
 });
 process.exit(failed ? 1 : 0);
