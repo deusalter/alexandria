@@ -184,12 +184,16 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
       let release, asked = 0; const held = new Promise((r) => { release = r; }); await p.route('**/api/annotations', async (r) => { if (r.request().method() === 'POST') { asked++; await held; } await r.continue(); });
       await p.click('.note-conflict >> text=Keep both'); await until(() => asked === 1, 'on its way');
       const done = async (want, what) => { await p.waitForFunction(() => !document.querySelector('.note-conflict') && localStorage.getItem('alexandria.unsaved-notes') === null); await until(() => JSON.stringify(kept(n).map((x) => x.note).sort()) === JSON.stringify(want), what + ': ' + JSON.stringify(kept(n).map((x) => x.note))); equal(broke, [], what + ': nothing broke'); await p.close(); };
-      return { p, nt, release, done };
+      // The archive will not take a removal.
+      const refuse = async () => { const seen = { asked: false }; await p.route('**/api/annotations/*', (r) => r.request().method() === 'DELETE' ? (seen.asked = true, r.fulfill({ status: 500, json: { error: 'No.' } })) : r.continue()); return seen; };
+      return { p, nt, release, done, refuse };
     };
     const at = async (p, nt) => { await p.click(nt); await p.keyboard.press('Control+End'); };
     { const { p, nt, release, done } = await conflict(29, true); await at(p, nt); release(); await p.waitForFunction(() => !document.querySelector('.note-conflict')); await p.keyboard.type(' added'); await p.keyboard.press('Escape'); await done(['Mine added', 'Theirs'], 'writing on goes into yours'); }
     { const { p, nt, release, done } = await conflict(30, false); await at(p, nt); await p.keyboard.type(' and more'); release(); await p.waitForFunction(() => !document.querySelector('.note-conflict')); await p.keyboard.press('Escape'); await done(['', 'Mine and more'], 'beside an emptied one, once'); }
     { const { p, nt, release, done } = await conflict(31, false); await at(p, nt); await p.keyboard.type(' and more'); await p.click('.book[data-text="t-moby-dick-31"] mark >> nth=0'); await p.click('.selbar >> text=Remove'); release(); await done(['Mine and more'], 'removed meanwhile, and your words stay'); }
+    { const { p, nt, release, done, refuse } = await conflict(32, true), no = await refuse(); await at(p, nt); await p.keyboard.type(' and more'); await words(p, 32); await p.click('.selbar >> text=Unmark'); release(); await until(() => no.asked, 'asked to remove'); await done(['Mine and more', 'Theirs'], 'unmarked meanwhile and refused'); }
+    { const { p, nt, release, done, refuse } = await conflict(33, false), no = await refuse(); await at(p, nt); await p.keyboard.type(' and more'); await p.click('.book[data-text="t-moby-dick-33"] mark >> nth=0'); await p.click('.selbar >> text=Remove'); release(); await until(() => no.asked, 'asked to remove'); await done(['', 'Mine and more'], 'removed meanwhile and refused'); }
   }),
   () => check('a note left behind is sent from the Studio too, unless a book is open beside the draft', async () => {
     const p = await open(26), write = async (text) => { await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type(text); await p.waitForSelector('.saying .read-status >> text=could not be saved'); await p.keyboard.press('Escape'); }, saysSo = () => p.waitForFunction(() => !document.getElementById('unsent').hidden, null, { timeout: patient(9000) }), online = () => p.evaluate(() => dispatchEvent(new Event('online')));
