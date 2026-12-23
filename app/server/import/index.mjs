@@ -10,6 +10,7 @@ import { importMarkdownBuffer } from './markdown.mjs';
 import { importHtmlBuffer } from './html.mjs';
 import { importTextBuffer } from './text.mjs';
 import { importFolder } from './folder.mjs';
+import { READER_EXTENSIONS } from './readers.mjs';
 import {
   detectHighlightFormat,
   isHighlightFormat,
@@ -44,6 +45,7 @@ export const SUPPORTED_IMPORT_EXTENSIONS = [
   '.txt',
   '.csv',
   '.sqlite',
+  ...READER_EXTENSIONS,
 ];
 
 const EXT_TO_FORMAT = {

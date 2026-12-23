@@ -10,8 +10,17 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { hearServer } from './stream.js';
 
-const KINDS = ['.epub', '.mobi', '.azw3', '.azw', '.prc', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite'];
+const KINDS = ['.epub', '.mobi', '.azw3', '.azw', '.prc', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
 const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
+/** In a folder of yours, much that ends in .json or .lua is another program's own: only what holds highlights is taken (as in server/import/readers.mjs). */
+const HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{[^{}]*"(?:drawer|chapter|page)"/;
+async function belongs({ file }) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.lua')) return /^metadata\.[a-z0-9]+\.lua$/.test(name);
+  return name.endsWith('.json') ? file.slice(0, 65536).text().then(t => HIGHLIGHTS.test(t), () => false) : readable(name);
+}
+/** Marks come after the books they stand in, and Apple Books' names of its books after its marks. */
+const order = ({ file }) => (/^BKLibrary.*\.sqlite$/i.test(file.name) ? 2 : /\.(?:lua|json|mrexpt|calibre_\w+|sqlite|csv)$|clippings\.txt$/i.test(file.name) ? 1 : 0);
 const hidden = name => /^\.|^(node_modules|__MACOSX)$/.test(name); // what a program keeps for itself in a folder of yours
 const HTML_FILE_RE = /^(.+)\.(?:html?|xhtml)$/i;
 const SAVED_ASSETS_DIR_RE = /^(.+?)(?:_files|\.files|-dateien|_fichiers|_archivos|_arquivos|_bestanden|_pliki|_file)$/i;
@@ -49,7 +58,8 @@ const queue = new Map();  // id → { id, filename, state, same, error }, as the
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
-let hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
+const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, named: 0, noted: 0, removed: 0, works: new Set() });
+let hlSummary = noHighlights();
 let hlDirty = false;
 let away = [];            // [{ name, count }], the folders that are not there now, and how many wait for each
 let line = null;          // draws the line above the shelf, while there is one
@@ -74,10 +84,11 @@ function hear(item) {
       if (item.highlights) {
         hlSummary.files += 1;
         hlSummary.placed += Number(item.highlights.placed) || 0;
-        hlSummary.waiting += Number(item.highlights.waiting) || 0;
+        hlSummary.waiting = Math.max(0, hlSummary.waiting + (Number(item.highlights.waiting) || 0) - (Number(item.highlights.fromWaiting) || 0));
         hlSummary.duplicates += Number(item.highlights.duplicates) || 0;
+        for (const k of ['named', 'noted', 'removed']) hlSummary[k] += Number(item.highlights[k]) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
-        if (item.highlights.placed > 0) { hlDirty = true; soon(); }
+        if (item.highlights.placed > 0 || item.highlights.noted > 0) { hlDirty = true; soon(); }
         if (item.highlights.waiting > 0) emit('highlights:wait');
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
@@ -127,7 +138,9 @@ function highlightsLine(h) {
       ? (h.waiting === 1 ? '1 waits for its book.' : `${h.waiting.toLocaleString()} wait for their book.`)
       : (h.waiting === 1 ? '1 highlight waits for its book.' : `${h.waiting.toLocaleString()} highlights wait for their book.`));
   }
-  if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : 'No highlights found in that file.';
+  if (h.noted > 0) parts.push(h.noted === 1 ? '1 highlight has your note now.' : `${h.noted.toLocaleString()} highlights have your notes now.`);
+  if (!parts.length && h.named > 0) return h.named === 1 ? '1 waiting highlight has its book’s name now.' : `${h.named.toLocaleString()} waiting highlights have their book’s name now.`;
+  if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : h.removed > 0 ? 'You removed those highlights.' : 'No highlights found in that file.';
   return parts.join(' ');
 }
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
@@ -140,7 +153,7 @@ function settle() {
     // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
     const there = !!line, drawn = show(), n = added.length, heard = hlSummary;
     added = []; shown = 0;
-    hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
+    hlSummary = noHighlights();
     await drawn;
     const elsewhere = !there && !line, left = asked().length;
     const hlNote = highlightsLine(heard), wait = heard.waiting;
@@ -287,8 +300,10 @@ export function urlLine(onToggle) {
   });
   return { el, open: openLine, close };
 }
-function fromFolder(all) {
-  const good = all.filter(x => readable(x.file.name));
+async function fromFolder(all) {
+  const good = [];
+  for (const x of all) if (await belongs(x)) good.push(x);
+  good.sort((a, b) => order(a) - order(b));
   if (good.length) add(good); else toast('There is nothing to read in that folder.');
 }
 /** Everything in a drop, folders opened. */
