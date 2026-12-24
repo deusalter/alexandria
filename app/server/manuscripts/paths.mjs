@@ -3,7 +3,7 @@ import path from 'node:path';
 import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
-import { listTrashedChapterRevs } from './trash.mjs';
+import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 
@@ -40,14 +40,36 @@ export function assertValidUnicode(str, label = 'Text') {
   }
 }
 
-export function assertManuscriptId(msId) {
-  if (
-    typeof msId !== 'string' ||
-    !/^ms-[a-z0-9-]+$/i.test(msId) ||
-    msId.includes('..')
-  ) {
-    throw httpError(400, 'Invalid manuscript id.');
+/** The highest chapter number that a `manuscript.json` knows to have been given out. */
+export function lastNumberIn(meta) {
+  let last = Number.isInteger(meta?.nextN) && meta.nextN >= 1 ? meta.nextN - 1 : 0;
+  for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
+    if (ch && Number.isInteger(Number(ch.n)) && Number(ch.n) > last) last = Number(ch.n);
   }
+  return last;
+}
+
+/**
+ * The bytes of a file as they go back in the place of `now`. An older `manuscript.json` knows nothing of the chapters that
+ * came after it, so its `nextN` stays where it is now, and no new chapter gets the number of one of them.
+ */
+export function asPutBack(relPath, older, now) {
+  if (!now || !/^manuscripts\/[^/]+\/manuscript\.json$/i.test(relPath)) return older;
+  try {
+    const meta = JSON.parse(older.toString('utf8'));
+    const last = lastNumberIn(JSON.parse(now.toString('utf8')));
+    if (!meta || typeof meta !== 'object' || last <= lastNumberIn(meta)) return older;
+    return Buffer.from(`${JSON.stringify({ ...meta, nextN: last + 1 }, null, 2)}\n`, 'utf8');
+  } catch {
+    return older;
+  }
+}
+
+/** Whether the app itself would give a draft's folder this name. A person may put any other folder beside them. */
+export const isManuscriptId = (msId) => typeof msId === 'string' && /^ms-[a-z0-9-]+$/i.test(msId);
+
+export function assertManuscriptId(msId) {
+  if (!isManuscriptId(msId)) throw httpError(400, 'Invalid manuscript id.');
   return msId;
 }
 
@@ -344,7 +366,7 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
 }
 
 /** What the name of a file added by hand says: its number, if it begins with one, and the title in the rest. */
-function readChapterName(fileName) {
+export function readChapterName(fileName) {
   const whole = fileName.replace(/\.md$/i, '');
   const m = /^(\d{1,3})(?:[\s._-]+(.*))?$/.exec(whole);   // more digits are a date or a year
   const n = m && Number(m[1]) >= 1 ? Number(m[1]) : null;
@@ -407,7 +429,7 @@ export async function discoverUnlistedChapters(
     usedNums.add(c.n);
     nOf.set(c.fileName, c.n);
   }
-  let nextFree = Math.max(nextNHint, 1, ...[...usedNums].map((n) => n + 1));
+  let nextFree = Math.max(nextNHint, 1, ...[...usedNums, ...(await listTrashedChapterNs(archiveDir, msId))].map((n) => n + 1));
   const discovered = [];
 
   for (const { fileName, title: named } of candidates) {
@@ -445,6 +467,21 @@ export async function discoverUnlistedChapters(
   }
 
   return discovered;
+}
+
+/**
+ * The name for the file of a chapter: what its title says (`wanted`), unless a file of yours has that name. Then the chapter
+ * keeps its own until that one is gone. What an interrupted save left under the name has the chapter's words, those it had
+ * or those it gets now (`next`), and is not in the way.
+ */
+export async function chapterNameBeside(msDir, wanted, own, next = null) {
+  if (!own || isSameFileName(own, wanted)) return wanted;
+  const read = (name) => fs.readFile(safeResolve(msDir, name)).catch((err) => {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  });
+  const [there, mine] = [await read(wanted), await read(own)];
+  return !there || !mine || there.equals(mine) || next?.equals(there) ? wanted : own;
 }
 
 /**

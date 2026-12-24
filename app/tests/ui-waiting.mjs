@@ -75,7 +75,7 @@ try {
     await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Outward Bound', author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'Chapter I. Outward', body: ['At dawn the cutter slipped past the breakwater into open water.'] }] }), 'outward.epub', srv.token);
     for (let i = 1; i < 14; i++) await importEpubApi(srv.baseUrl, createSampleEpub({ title: `Pilot Book ${i}`, author: 'Ann Reed', year: String(1900 + i), chapters: [{ title: 'Chapter I', body: [`The ${i}. harbour of this coast has a light of its own.`] }] }), `pilot-${i}.epub`, srv.token);
     await open('#library');
-    const pick = page.locator('[aria-label^="Which books"]').first();
+    const pick = page.getByRole('button', { name: /^Which books/ }).first();
     await comes(async () => (await waits()).total === 3);
     await pick.click(); await page.locator('.menu-list button', { hasText: 'Waiting for their book' }).click({ timeout: ms });
     await until(() => document.querySelector('.wait-one'));
@@ -117,7 +117,7 @@ try {
     const leave = async left => { await page.locator('.wait-one').first().hover(); await page.locator('.wait-out').first().click(); await until(n => document.querySelectorAll('.wait-one').length === n, left); };
     const inLibrary = () => until(() => location.hash === '#library' && document.querySelector('.lib-title')?.textContent === 'The Northern Soundings');
     await leave(1); await leave(0); await inLibrary();
-    await page.locator('[aria-label^="Which books"]').first().click();
+    await page.getByRole('button', { name: /^Which books/ }).first().click();
     must(!/Waiting/.test(await page.locator('.menu-list').innerText()), 'The Library still offers a page with nothing on it');
     await page.keyboard.press('Escape');
     await page.locator('#toast button').click();
