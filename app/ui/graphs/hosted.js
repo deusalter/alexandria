@@ -24,6 +24,7 @@
      light(set)                 a Set of nodes that stand out while the rest recedes; null: as it was
      bring(nodes, free)         eases the camera until these nodes lie inside the rectangle free { x, y, w, h } and can be read
      freed(free)                that rectangle has another size while something is chosen; only a drawing that keeps to it needs this
+     below(px)                  so much at the foot belongs to the app; only a drawing with an edge of its own needs this
      at(i)                      [x, y] of node i in the window, or null when it is out of sight
      view(), giveBack(view)     where the camera is; and easing back to exactly there
      move(dx, dy)               by a part of the window, 1 being all of it
@@ -137,14 +138,21 @@ export function hosted(g) {
   const bring = list => {
     before ??= g.view();
     g.bring(list, free());
+    freed();
   };
+  // The card is open while something is chosen, however it was chosen and wherever the view goes then.
   const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0) && g.freed(free());
+  const whole = () => {
+    g.whole();
+    freed();
+  };
   addEventListener('resize', freed);
 
   function choose(i, seek = false) {
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
     if (seek) bring([i]);
+    else freed();
     const ties = touching[i].toSorted((a, b) => edges[b].weight - edges[a].weight);
     const tie = k => ({ ...aboutLink(k), to: about(edges[k].source === i ? edges[k].target : edges[k].source) });
     say({ type: 'graph.select', node: { ...about(i), tied: ties.length, ties: ties.slice(0, TIES).map(tie) } });
@@ -193,9 +201,10 @@ export function hosted(g) {
     clear: m => void clear({ back: !!m.back, quiet: true }),
     room(m) {
       Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0)));
+      g.below?.(room.bottom);
       freed();
     },
-    whole: () => g.whole(),
+    whole,
     nearer: () => g.zoom(1.5),
     further: () => g.zoom(1 / 1.5),
     index: () => void say({ type: 'graph.index', nodes: indexNodes() }),
@@ -206,7 +215,7 @@ export function hosted(g) {
     if (STEPS[e.key]) g.move(...STEPS[e.key]);
     else if (e.key === '+' || e.key === '=') g.zoom(1.35);
     else if (e.key === '-') g.zoom(1 / 1.35);
-    else if (e.key === '0') g.whole();
+    else if (e.key === '0') whole();
     else if (e.key === 'Enter' && chosen >= 0) open(chosen);
     else if (e.key === 'Escape') return clear({ back: true });
     else return false;

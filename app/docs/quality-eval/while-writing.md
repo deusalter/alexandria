@@ -68,3 +68,32 @@ The prompts, the search and `MIN_FIT` are as they were at the freeze. One thing 
 | dev-notes-40 | 19 of 20 | 19 | 0 | 0 of 20 |
 
 dev-96 was 29 before. The 7 it missed were asked about twice more, and 3 and 4 of them were found: one run differs from the next by a few, and the misses are choices the agent was less than 85 sure of.
+
+## With Antigravity
+
+The opened second set once more, on 22 December 2026, with Antigravity's own chosen model, Gemini Neon (Gemini 4 Neon). Prompts, search and `MIN_FIT` as at the freeze; none of them was changed because of these runs.
+
+| Run | Found | The very passage | Wrong | False alarms | Median | Longest |
+|---|---|---|---|---|---|---|
+| as the app called it, but three minutes a question | 13 of 16 | 10 | 1 | 0 of 24 | 57 s | 151 s |
+| with `--effort low`, by a script with the same questions | 13 of 16 | 10 | 0 | 0 of 24 | 34 s | 52 s |
+
+- It finds about as well as Sonnet, a little less than Opus, and stays silent as they do.
+- It was too slow for this as the app called it. The app gives a question one minute. 10 of 61 took longer, in 7 paragraphs, and 1 of the 13 finds would have been lost. A paragraph with a passage took 79 seconds, at low effort 41, where Opus had half of all its answers within 11.
+- The times are from a computer busy with other work, four paragraphs at once, so they are too long rather than too short.
+- So while you write, and only then, the app now asks Antigravity with `--effort low`.
+- With that it is asked where Claude Code isn't installed. Where both are, Claude Code is: it finds a little more and answers three times as fast.
+- One run each. The longest question had 12,520 characters, far below the 32,767 at which Windows ends a command line.
+
+## With Codex
+
+The opened second set once, on 23 December 2026, with Codex 0.179.0 as the app calls it: the model Codex picks by itself, because the app leaves your Codex settings out. Prompts, search and `MIN_FIT` as at the freeze. The starter books had new chapter numbers by then, and so has the set; its words are the same.
+
+| Run | Found | The very passage | Wrong | False alarms | Median | Longest |
+|---|---|---|---|---|---|---|
+| as the app calls it, but three minutes a question | 9 of 16 | 7 | 2 | 0 of 24 | 15 s | 195 s |
+
+- It stays as silent as the others, and finds clearly less. Of the 7 it did not find, 2 were a wrong passage, 3 were silence and 2 had no answer.
+- Those 2 questions, out of 61, never came to an end and were stopped after three minutes. Had both been right, it would have found 11. Every other answer came within 27 seconds, half of them within 7. Why the two hung is not known.
+- Four paragraphs at once, one run.
+- So Codex is not asked while you write.
