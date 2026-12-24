@@ -53,7 +53,7 @@ export function makeNoted(room) {
   }
   async function act(r, what, body) { try { if (what === 'back' || what === 'take') await room.save(); const { asked } = await room.api('POST', `${url()}/${r.id}/${what}`, body || {}); list = list.map((x) => (x.id === asked.id ? asked : x)); if (what === 'back' || what === 'take') { mine.add(r.id); await room.follow(); } if (asked.stayed?.length) room.say(`${many(asked.stayed.length, 'change')} stayed: you have written there since.`); mark(); draw(); } catch (e) { room.say(e.message || 'That did not work.'); } }
   function away(r) { shut.add(r.id); mine.delete(r.id); opened.delete(r.id); mark(); draw(); room.api('POST', `${url()}/${r.id}/seen`, {}).catch(() => {}); back(); }
-  const back = () => { room.body.back(at); at = null; }, full = (r) => opened.get(r.id) === room.path();
+  const back = () => { if (at == null) room.home().focus({ preventScroll: true }); else room.body.back(at); at = null; }, full = (r) => opened.get(r.id) === room.path();
   const title = (n) => (n ? 'Chapter ' + n : novel.title);
   const body = makeBack({ agentName: room.agentName, gloss: room.gloss, go: room.go, act, answer: (r) => begin(r), get here() { return room.path(); }, to: toChange });
   function make(r) {
