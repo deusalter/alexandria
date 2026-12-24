@@ -254,7 +254,8 @@ try {
       await waitForCondition(() => p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'), { sectionOf } = await import('/ui/studio/text.js'), st = window.AX.state.page.view.state, at = store.get('place.' + id); return sectionOf(st, at.kind, at.n).pos + at.at === st.selection.main.head; }, ms.id), 'the caret was not kept'); };
     await write(' He hung the lamp in the upper'); await p.keyboard.press('Alt+0'); await stands(p); assert.match(await text(p, '.mn-writing .mn-words'), /He hung the lamp in the upper/, 'the words from before');
     await p.goBack(); await write(' window and'); await waitForCondition(async () => /upper window and/.test(await (await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/draft`, { headers: srv.headers })).text()), 'not saved');
-    assert.match(await p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words; }), /upper window and/, 'kept, and not known to the page'); await p.context().close();
+    // The Studio hears of it a moment after the disk has it.
+    await waitForCondition(() => p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words.includes('upper window and'); }), 'kept, and not known to the page'); await p.context().close();
   });
 
   await runner.check('what you wrote last may be a note: it stands without its marks, and once you write in the Studio your draft is back', async () => {
@@ -304,6 +305,25 @@ try {
       store.set('last.note', { day: 'h-2027-06-03', date: '2027-06-03', at: 9999 }); out.push(await on(7)); store.set('last.note', null); out.push(await on(8)); return out; });
     assert.equal(asked[0], 'h-2027-06-03', 'it is the newest you asked'); assert.ok(!asked.slice(1).includes('h-2027-06-03'), 'asked again: ' + asked); await p.context().close();
   });
+  await runner.check('what you wrote while the archive was being read again is on the page, and stays there', async () => {
+    const p = await start('2027-05-05T20:00:00Z', `#studio/${ms.id}`), type = async (words) => { await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.type(words); };
+    const onDisk = (words) => waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/draft`, { headers: srv.headers })).text()).includes(words), `not saved: ${words}`);
+    // The archive is read now, and what was read comes when it is let go; so does what is sent to be saved.
+    const gate = () => { let open; const shut = new Promise((r) => { open = r; }); return { open, shut, met: 0 }; }; let read = null, save = null;
+    await p.route('**/api/corpus.js*', async (r) => { const g = read; if (!g) return r.continue(); const response = await r.fetch(); g.met++; await g.shut; await r.fulfill({ response }); });
+    await p.route('**/api/manuscripts/*/draft', async (r) => { const g = save; if (!g || r.request().method() !== 'PUT') return r.continue(); g.met++; await g.shut; await r.continue(); });
+    await p.evaluate(async () => { const { on } = await import('/ui/js/bus.js'); window.times = 0; on('archive:changed', () => { window.times++; }); });
+    const known = () => p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words; });
+    const older = async () => { const g = read, n = await p.evaluate(() => window.times); read = null; g.open(); await p.waitForFunction((n) => window.times > n, n); };
+    // You leave, come back before all has been read, and write on.
+    await type(' The clock struck'); await onDisk('clock struck'); read = gate(); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => read.met, 'not read again');
+    await p.goBack(); await type(' twice'); await onDisk('struck twice'); await older(); assert.match(await known(), /struck twice/, 'the older words came back while the Studio stood open');
+    // You leave again before that, with words that are still on their way.
+    await type(' and'); await onDisk('twice and'); read = gate(); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => read.met, 'not read again');
+    await p.goBack(); save = gate(); await type(' stopped'); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => save.met, 'not sent'); await older(); assert.match(await known(), /twice and stopped/, 'the older words came back when you had left');
+    const g = save; save = null; g.open(); await onDisk('twice and stopped'); await p.context().close();
+  });
+
   await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);
