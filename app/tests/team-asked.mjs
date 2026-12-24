@@ -7,8 +7,8 @@ import { check, end, LAW, MS, ONE, open, PAGE, THREE, TWO } from './helpers/nove
 import { setConversationRunner } from '../server/agents/cli.mjs';
 import { listOutbound, setExclusion } from '../server/memory/index.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
-import { against, changeIn, layIn, readAnswer, takeOut } from '../server/team/hand.mjs';
-import { together } from '../ui/team/stand.js';
+import { against, changeIn, layIn, putIn, readAnswer, takeOut } from '../server/team/hand.mjs';
+import { stretches, together } from '../ui/team/stand.js';
 
 /** A stand-in that hands these pieces in, in the form it was told. */
 const seen = [], pieces = (...list) => async (call) => { seen.push(call); const sign = /@@[0-9a-f]+/.exec(call.prompt)[0]; for (const p of list) await p.first?.(call); return 'I read it.\n' + [...list.filter((p) => !p.first).flatMap((p) => (p.page ? [`page ${p.page}`, p.text] : p.gone ? [`gone ${p.gone}`] : [`change ${p.ref}`, 'words', p.words, 'instead', p.instead, 'why', p.why || ''])), 'say', 'Now it holds.', 'end'].map((x) => (/^(?:change |page |gone |words$|instead$|why$|say$|end$)/.test(x) ? `${sign} ${x}` : x)).join('\n'); };
@@ -21,6 +21,11 @@ await check('a change is kept as small as it is, found again both ways, and neve
   equal([c('It was', 'x').problem, c('not in it', 'x').problem, c('A cold sea.', 'A wet sea.').problem, c('left[^1]', 'left').problem, c('Done.', 'Done [@plato].').problem, c('Done.', 'Done. <!-- x -->').problem, c('Done.', 'Done.').problem], ['twice', 'lost', 'held', 'held', 'held', 'held', 'same'], 'refused');
   const l = [{ id: 'a', ...c('It was late.', '') }, { id: 'b', ...c('It was cold.', 'It was "very" cold.\n\nSo.') }], x = layIn(t, l); ok(x.text.startsWith(' It was “very” cold.\n\nSo.\n\n>') || x.text.startsWith('It was “very” cold.\n\nSo.\n\n>'), 'laid in: ' + x.text.slice(0, 40)); equal(takeOut(x.text, x.done).text, t, 'and out');
   const p = 'One.\n\nTwo is here.\n\nThree.\n'; const g = { id: 'g', ...changeIn(p, { words: 'Two is here.', instead: '' }) }; equal(layIn(p, [g]).text, 'One.\n\nThree.\n', 'no hole is left'); equal(takeOut('One.\n\nThree.\n', [g]).text, p, 'and it comes back');
+});
+await check('changes that stand close together go in and come out in any order, all of them or one', async () => {
+  const t = 'Keeper of the tally.\n\nI do not know yet.\n\nShe is thirty.\n', l = [['Keeper of', 'She keeps'], ['I do not know yet.', 'She has read the line.'], ['She is thirty.', 'At thirty.']].map(([words, instead], i) => ({ id: 'c' + i, ...changeIn(t, { words, instead }) })), x = layIn(t, l);
+  equal(takeOut(x.text, x.done).text, t, 'all of them'); ok(x.done.every((c) => stretches(x.text, c)?.length), 'each has its ink'); for (const c of x.done) { const one = takeOut(x.text, [c]), rest = x.done.filter((o) => o !== c); equal([one.done, one.text.includes(c.words)], [[c.id], true], 'one alone'); equal(takeOut(one.text, rest).text, t, 'then the others'); equal(putIn(one.text, [c]).text, x.text, 'or in again'); }
+  const page = 'note:The Salt Assize/People/Ines Quarrie.md', a = await open(), before = a.all(); says({ ref: page, words: 'Keeper of the tally.', instead: 'She keeps the tally.' }, { ref: page, words: 'I do not know yet.', instead: 'She has read it.' }, { ref: page, words: '## Why she leaves', instead: '## Why she goes' }); const { id } = await a.ask(); ok(a.all() !== before, 'in the file'); const r = (await a.call('POST', `/asked/${id}/back`, {})).asked; equal([r.stayed, a.all() === before], [undefined, true], 'one step back');
 });
 await check('where you wrote since, the change waits; where you wrote elsewhere, it is made', () => {
   const t = 'One.\n\nShe left early. She could not say why.\n\nThree.\n', w = { words: 'She could not say why.', instead: 'She knew.' };
