@@ -6,7 +6,7 @@ import { toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
 import { iso } from './daybook.js';
-import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
+import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
@@ -163,7 +163,7 @@ export async function note(P, at) {
     spellcheck: 'true',
   });
   title.value = untitled ? P.called || '' : stem(P.path);
-  const heading = h('h1', { class: 'sr-only' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
+  const heading = h('h1', { class: 'sr-only', id: 'note-name' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
@@ -193,6 +193,7 @@ export async function note(P, at) {
         }));
     },
   });
+  body.el.setAttribute('aria-labelledby', 'note-name'); // the box you write in goes by the note's name
 
   const names = offer('note', {
     start: !P.path,
@@ -284,6 +285,7 @@ export async function note(P, at) {
       });
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
+      wroteIn({ path: P.path }, saved, text);
       saved = text;
       learn(s.note);
       aside.say(s.note);
@@ -387,6 +389,7 @@ export async function note(P, at) {
     wasIn(P.path);
     mtime = made.note.mtimeMs;
     rev = made.note.rev || null;
+    wroteIn({ path: P.path }, given || '', text);
     saved = text;
     untitled = !(name && named); // a name you give meanwhile is asked for next
     sayName(asked);
@@ -437,6 +440,7 @@ export async function note(P, at) {
     try {
       const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
       wasIn(to, P.path);
+      lastWroteMoved(P.path, to);
       P.path = to;
       untitled = false;
       sayName(asked);
@@ -543,7 +547,7 @@ export async function note(P, at) {
   /** To a heading or a block of this note. */
   function arrive(at) {
     const t = placeIn(body.el, body.text(), at);
-    for (let c = t; (c = c?.closest('.md-call.is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
+    for (let c = t; (c = c?.closest(':is(.md-call, .md-details).is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
     if (t) t.scrollIntoView({ block: at.startsWith('^') ? 'center' : 'start' });
     if (t && at.startsWith('^')) {
       t.classList.add('arrived'); // in the middle of the page nothing else says which it is
