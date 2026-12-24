@@ -202,7 +202,7 @@ const run = async (o = {}, set = {}, from = 2) => {
   await p.evaluate(async ([cs, set, id]) => {
     const { makeFlow } = await import('/ui/reader/flow.js'); const by = new Map(cs.map((c) => [c.id, c]));
     window.flow = makeFlow(document.querySelector('.page-run'), { chapters: cs.map((c) => ({ id: c.id, title: c.title, chars: JSON.stringify(c.blocks).length })), load: async (id) => by.get(id), type: set, items: (P) => window.items?.(P), onPlace: (x) => { window.told = x; } });
-    await document.fonts.ready; await flow.go(id);
+    await document.fonts.ready; await flow.go(id); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));   // its own letters are here too, and the page is set in them
   }, [o.chapters || whale, set, (o.chapters || whale)[from].id]); return p;
 };
 const rest = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
@@ -240,7 +240,7 @@ await Promise.all([
   }),
   t.runner.check('a chapter written from right to left turns the other way', async () => {
     const far = { id: 'x-9', title: 'שיר', lang: 'he', dir: 'rtl', blocks: Array.from({ length: 30 }, (_, i) => ({ id: 'x-9:' + i, kind: 'p', text: 'שלום עולם '.repeat(60) })) }, p = await run({ chapters: [far] }, { turned: true }, 0);
-    await p.evaluate(async () => { await flow.turn(1); await flow.turn(1); }); await rest(p); const r = await p.evaluate(() => [flow.place().sheet, flow.active.col.scrollLeft < -100, flow.place().block !== null]); equal(r, [3, true, true], 'third page');
+    await p.evaluate(async () => { await document.fonts.ready; await flow.turn(1); await flow.turn(1); }); await rest(p); const r = await p.evaluate(() => [flow.place().sheet, flow.active.col.scrollLeft < -100, flow.place().block !== null]); equal(r, [3, true, true], 'third page');
     equal(await p.evaluate(async () => { await flow.turn(1); document.fonts.dispatchEvent(new Event('loadingdone')); return flow.place().sheet; }), 4, 'a letter that comes as the page rests'); await p.evaluate(() => flow.turn(-1)); await rest(p);
     equal(await p.evaluate(() => { const l = [...flow.active.blocks.values()].at(-1).el; flow.reveal(flow.active, l); const s = flow.place().sheet; document.fonts.dispatchEvent(new Event('loadingdone')); return [s > 3, flow.place().sheet === s]; }), [true, true], 'and as something is shown'); await p.evaluate(() => { flow.turn(-1); }); await rest(p);
     const b = await block(p); await p.evaluate(async (b) => { await flow.go('x-9'); await flow.go('x-9', { block: b, at: flow.place().at }); }, b); ok(await p.evaluate(() => flow.place().sheet >= 2), 'gone back to');
@@ -314,6 +314,38 @@ await Promise.all([
     q = await run({ w: 1280, h: 480, chapters: full }, { turned: true }, 0); await rest(q); await q.evaluate(() => { for (const x of flow.active.items.right) x.open = true; flow.settle(flow.active); });
     const brim = () => q.evaluate(() => { const m = flow.active.right; return [m.classList.contains('brim'), m.scrollTop]; }); await q.evaluate(() => { flow.active.right.scrollTop = 90; }); equal(await brim(), [true, 90], 'more than the page holds'); await q.evaluate(() => { flow.settle(flow.active); }); equal(await brim(), [true, 90], 'read on where you are'); await q.evaluate(() => flow.turn(1)); await rest(q); equal(await brim(), [true, 0], 'the next page begins with its first');
     q = await run({ w: 1920, h: 1080, chapters: page(30, 1, [2, 3]) }, { turned: false }, 0); await rest(q); is = await look(q); ok(is.folded && is.lines >= 5 && is.ends, 'scrolled, as far as the next one: ' + JSON.stringify(is));
+  }),
+  t.runner.check('a paragraph is set as a whole: its lines are fuller and fewer words are divided, and not a letter or a place of it is another', async () => {
+    const q = await run({ w: 1920, h: 1080 }, { turned: true }); await rest(q);
+    const look = () => q.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js'), clean = (s) => s.replaceAll('\u00AD', ''), out = { holes: 0, ties: 0, lines: 0, wrong: [], held: 0, places: 0 };
+      for (const { el } of flow.active.blocks.values()) {
+        if (!el.matches('p.blk')) continue; const T = el._text, n = T.length, em = parseFloat(getComputedStyle(el).fontSize); out.held += el.textContent.split('\u00A0').length - T.split('\u00A0').length; out.places += el.textContent.split('\u00AD').length;
+        for (const at of [0, n >> 1, n - 12]) if (at >= 0 && clean(rangeOf(el, at, at + 10).toString()).replaceAll('\u00A0', ' ') !== T.slice(at, at + 10).replaceAll('\u00A0', ' ')) out.wrong.push(T.slice(at, at + 10));
+        if (el.classList.contains('first')) continue; const lines = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
+        for (let x; (x = walk.nextNode());) if (!x.parentElement.closest('[data-x]')) for (const m of x.data.matchAll(/[^\s\u00AD]+\u00AD?/g)) { r.setStart(x, m.index); r.setEnd(x, m.index + m[0].length); const c = [...r.getClientRects()].at(-1), a = lines.at(-1); if (a && c.left > a.x && Math.abs(c.top - a.y) < em / 2) { const gap = c.left - a.x; if (gap > em * .1) a.gaps.push(gap); a.x = c.right; a.tie = m[0].endsWith('\u00AD'); } else lines.push({ y: c.top, x: c.right, gaps: [], tie: m[0].endsWith('\u00AD') }); }
+        for (const l of lines.slice(0, -1)) { out.lines++; out.ties += l.tie; if (l.gaps.sort((a, b) => a - b)[l.gaps.length >> 1] > em * .5) out.holes++; }
+      }
+      return out; });
+    const whole = await look(); await q.evaluate(() => { for (const { el } of flow.active.blocks.values()) { for (const g of el._held || []) if (g.shy) g.node.insertData(g.at, '\u00AD'); else g.node.replaceData(g.at, 1, ' '); el._held = null; } }); const plain = await look();
+    ok(whole.held > 20 && !plain.held && whole.lines > 150, 'spaces that hold: ' + JSON.stringify([whole, plain])); equal([whole.wrong, plain.wrong], [[], []], 'every place where it was'); ok(whole.holes * 2 <= plain.holes && whole.ties <= plain.ties, 'fuller: ' + JSON.stringify([whole, plain]));
+    await q.evaluate(() => { flow.setType({ size: 21 }); }); await rest(q); ok((await look()).held > 20, 'in another size'); await q.evaluate(() => { flow.setType({ edge: 'ragged' }); }); await q.evaluate(() => flow.setType({ turned: false })); await rest(q); const free = await look(); await q.evaluate(() => flow.setType({ edge: 'even' })); await rest(q); const led = await q.evaluate(() => [...flow.active.col.querySelectorAll('p.blk')].reduce((n, el) => n + (el._held || []).filter((g) => g.shy).length, 0)); equal([free.held, free.places], [0, (await look()).places + led], 'with a ragged edge as the book has it');
+    await q.evaluate((id) => { flow.setType({ edge: 'even', turned: true, size: 20 }); return flow.go(id); }, whale[5].id); await rest(q); const one = await q.evaluate(() => { const el = flow.active.col.querySelector('p.first.drop'); return [el._held.length, el.style.getPropertyValue('--open-by')]; }); ok(one[0] > 0, 'the opening paragraph too: ' + one);
+    await q.evaluate(() => { const el = flow.active.col.querySelector('p.first.drop'); flow.replaceBlock(flow.active, el.dataset.block); }); equal(await q.evaluate(() => { const el = flow.active.col.querySelector('p.first.drop'); return [el._held.length, el.style.getPropertyValue('--open-by')]; }), one, 'also when it is marked');
+  }),
+  t.runner.check('words that are marked while their paragraph is set again, and no longer marked when it is set once more, change nothing in it', async () => {
+    const q = await run({ w: 1280, h: 800 }, { turned: true }); await rest(q);
+    const raw = () => q.evaluate(() => [...flow.active.blocks.values()].filter((b) => b.el.matches('p.blk')).map((b) => b.el.textContent)), size = async (type) => { await q.evaluate((t) => flow.setType(t), type); await rest(q); };
+    const mark = () => q.evaluate(() => { const all = [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk')); let n = 0; for (const el of all) { const g = (el._held || []).filter((g) => g.node === el._held[0].node && g.at > 60).at(-1); if (!g) continue; const r = document.createRange(); r.setStart(g.node, 20); r.setEnd(g.node, 50); r.surroundContents(Object.assign(document.createElement('span'), { className: 'asked' })); n++; } return n; }), unmark = () => q.evaluate(() => { for (const m of document.querySelectorAll('.asked')) { const p = m.parentNode; m.replaceWith(...m.childNodes); p.normalize(); } });
+    const wide = await raw(); await size({ edge: 'ragged' }); const own = await raw(); ok(wide.join() !== own.join() && !/\u00A0/.test(own.join()), 'lines were led'); await size({ edge: 'even' }); equal(await raw(), wide, 'and are again');
+    ok(await mark() > 3, 'some are marked'); await size({ edge: 'ragged' }); equal(await raw(), own, 'given back while marked'); await size({ edge: 'even' }); await unmark(); await size({ edge: 'ragged' }); equal(await raw(), own, 'given back when no longer marked'); await size({ edge: 'even' }); equal(await raw(), wide, 'the same lines as before');
+  }),
+  t.runner.check('a page that begins in the middle of a long word is open again when the text was made larger and smaller', async () => {
+    const words = 'incomprehensibilities notwithstanding counterrevolutionaries misunderstandings characteristically ', q = await run({ w: 1280, h: 700, chapters: [{ id: 'n-1', title: 'Of Words', blocks: Array.from({ length: 14 }, (_, i) => ({ id: 'n-1:' + (i + 1), kind: 'p', text: words.repeat(8 + i % 3) })) }] }, { turned: true }, 0); await rest(q);
+    const r = await q.evaluate(async () => { const out = { moved: [], broken: 0 }, still = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30))); for (const size of [20, 21, 22]) { flow.setType({ size }); await still(); for (let s = 2; s <= Math.min(9, flow.place().sheets); s++) {
+      await flow.go('n-1'); for (let i = 1; i < s; i++) flow.turn(1); for (let i = 0; i < 90 && flow.place().sheet !== s; i++) await still(); const a = flow.place(), text = flow.active.blocks.get(a.block)?.el._text || ''; if (/\p{L}{2}$/u.test(text.slice(0, a.at)) && /^\p{L}/u.test(text.slice(a.at))) out.broken++;
+      for (const x of [size + 1, size]) { flow.setType({ size: x }); await still(); } if (flow.place().sheet !== s) out.moved.push([size, s, flow.place().sheet]); } } return out; });
+    equal(r.moved, [], 'pages that were left'); ok(r.broken > 2, 'some begin in the middle of a word: ' + r.broken);
   }),
   t.runner.check('a chapter that stands ready is set again with the open one', async () => {
     const q = await run({}, {}, 0); await q.evaluate(async ([a, b]) => { window.items = (P) => { const el = document.createElement('div'); el.className = 'note'; el.textContent = 'Mine'; const x = P.blocks.values().next().value; flow.add(P, 'right', { el, anchor: x.el, block: x.b.id, kind: 'yours', id: 'n' + P.id }); }; await flow.go(a); }, [whale[4].id]); await rest(q);
