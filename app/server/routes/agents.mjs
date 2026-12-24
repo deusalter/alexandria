@@ -451,7 +451,7 @@ export const routes = [
       }
       const ref = typeof body.ref === 'string' ? body.ref.trim() : '';
       if (!ref) throw httpError(400, 'ref is required.');
-      await keepNumbersFor(archiveDir, ref);
+      if (body.allow === true || body.excluded !== false) await keepNumbersFor(archiveDir, ref);
       let exclusions;
       if (body.allow === true) {
         exclusions = await setAllowance(archiveDir, ref, true, {
