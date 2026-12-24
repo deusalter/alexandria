@@ -131,7 +131,7 @@ await check('a base, a query, tasks, dataview and a drawing of links name nothin
 });
 
 await check('a name of several words, with signs in it, or longer than another goes whole, and an open one stays', async () => {
-  for (const file of ["Dad's ledger (old).md", 'Mom.md', 'Mom medical notes.md', 'Journal 2025.md', 'Done list.md', "Dad's scan.png"]) await note(`vault/quiet/${file}`, 'x');
+  for (const file of ["Dad's ledger (old).md", 'Mom.md', 'Mom medical notes.md', 'Journal 2025.md', 'Done list.md', "Dad's scan.png", "Dad's secret medical ledger (old).md", "Mom's secret financial ledger.md"]) await note(`vault/quiet/${file}`, 'x');
   await note('vault/open/Journal.md', 'x'); closeAllNoteIndexes();
   const names = await closedNames(dir), block = (kind, words) => '```' + kind + '\n' + words + '\n```', drawn = (words) => block('mermaid', 'graph LR\n  ' + words), top = (words) => '---\n' + words + '\n---\nBody';
   for (const [text, want] of [
@@ -163,10 +163,15 @@ await check('a name of several words, with signs in it, or longer than another g
     assert.equal(withoutNames(names, text), text);
     assert.equal(withoutNames(names, JSON.stringify({ text })), JSON.stringify({ text }));
   }
+  for (const name of ["Dad's secret medical ledger (old)", "Mom's secret financial ledger", "Dad's ledger (old)"]) for (const [kind, ask] of [['base', 'file.hasLink'], ['dataviewjs', 'dv.page']]) for (const fenced of [(x) => block(kind, x), (x) => x.replace('dv.', '')]) for (const slash of ['', '\\']) {
+    const text = fenced(`${ask}('${name.replace("'", slash + "'")}') && more`), want = fenced(`${ask}('…') && more`);
+    assert.equal(withoutNames(names, text), want); assert.equal(JSON.parse(withoutNames(names, JSON.stringify({ text }))).text, want);
+  }
+  for (const link of ['[[vault/quiet/\n  Marigold ledger]]', '[our\n  accounts](../quiet/Marigold%20ledger.md)']) none(withoutNames(names, top(`title: >\n  About ${link} and more`)));
   const own = 'cover: Dad\'s scan.png\nfolder: vault/quiet/\nfiles: ["vault/quiet/Marigold ledger.md", "vault/open/Lighthouse log.md"]\nmore: [vault/quiet/Marigold ledger.md, vault/open/Lighthouse log.md]', gone = 'cover: …\nfolder: …\nfiles: ["…", "vault/open/Lighthouse log.md"]\nmore: […, vault/open/Lighthouse log.md]';
   for (const before of ['\uFEFF', 'Open note:\n', '<archive-material>\n', 'Words.\n\n']) assert.equal(withoutNames(names, `${before}---\n${own}\n---\nBody`), `${before}---\n${gone}\n---\nBody`);
   assert.equal(withoutNames(names, own), gone, 'a part of the properties');
-  for (const [i, line] of own.split('\n').entries()) for (const wrap of [(x) => x, (x) => JSON.stringify({ quote: x, next: 'keep' })]) assert.equal(withoutNames(names, wrap(line)), wrap(gone.split('\n')[i]));
+  for (const [i, line] of own.split('\n').entries()) for (const wrap of [(x) => x, (x) => `Anchored quote: "${x.replaceAll('"', '\\"')}"`, (x) => JSON.stringify({ quote: x, next: 'keep' })]) assert.equal(withoutNames(names, wrap(line)), wrap(gone.split('\n')[i]));
   for (const text of ['Dad: we read "Dad\'s scan" and went home', '---\n\nAfter a line, words of mine.', '- the ledger lies in the drawer']) assert.equal(withoutNames(names, text), text);
   for (const text of ['```base\nfilters:\n  - file.inFolder("vault/qui', '```base\nviews:\n  - name: Marigol']) assert.ok(!/qui|Marig/.test(withoutNames(names, JSON.stringify({ text }))));
   const canvas = { nodes: [{ id: 'c1', type: 'text', text: block('base', '# Author\'s view\nfilters:\n  - file.inFolder("vault/quiet")\n  - file.hasLink("Lighthouse log")') }] };

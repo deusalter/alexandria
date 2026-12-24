@@ -53,7 +53,7 @@ const LINKED = /(?:\b|(?<=\\n))class[ \t]+((?:(?!\\n)[^\n;]){1,300}?)[ \t]+inter
 /** The properties at the head of a note, wherever the note stands: after words of ours, in JSON, behind a mark of its encoding. */
 const FRONT = /(?<=^|["\n>\uFEFF]|\\n)---[ \t]*(?:\r?\n|(?:\\r)?\\n)(?=(?:\s|\\[rn])*(?:#|[^\s:"\\][^\n:"\\]{0,60}:(?:\s|\\|$)))[\s\S]*?(?=(?:\n|\\n)---|$)/g;
 /** Where a value ends in any case: with its line, or with the quotation. In JSON both are written with a \. */
-const VALUE_END = /\n|\\[nrt"]|"/g;
+const VALUE_END = /\n|"|(?<=(?<!\\)(?:\\\\)*)\\[nrt"]/g;
 /** A line that is a property, or one of its list: what stands in it, up to its end. */
 const PROPERTY = /((?:^|["\n\uFEFF]|\\n)[ \t]*(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+))(\[[^\]\n]{1,600}\]?|\\"(?:(?!\\n|\\")[^\n"]){1,600}\\"|"[^"\n]{1,600}"|(?:[^\n"\\]|\\(?![n"])){1,600})(?=[ \t]*(?:\\n|\r?\n|"|$))/g;
 
@@ -325,7 +325,9 @@ function hideIn(text, names, { within = false } = {}) {
 
     function tryAt(i) {
       const web = /^(?!obsidian|file)[a-z][a-z0-9+.-]*:\/\/[^\s"<>]*/i.exec(all.slice(i, i + 600));
-      if (web) return void (starts.lastIndex = i + web[0].length);
+      // Web addresses are no names, and a link has its own rules.
+      const link = web || (all[i] === '[' && /^(?:!?\[\[[^[\]]{1,600}\]\]|\[[^[\]]{0,600}\]\([^()]{1,600}\))/.exec(all.slice(i, i + 1300)));
+      if (link) return void (starts.lastIndex = i + link[0].length);
       if (stop < i) { VALUE_END.lastIndex = i; stop = VALUE_END.exec(all)?.index ?? all.length; }
       const before = all.slice(Math.max(done, i - 80), i), mark = /['`]$/.exec(before)?.[0];
       let end = stop;
@@ -334,36 +336,38 @@ function hideIn(text, names, { within = false } = {}) {
       const known = word && first.has(word), goesOn = cut && end - i <= longest && /^(?:$|"\s*(?:[,}\]]|$))/.test(all.slice(end, end + 20));
       if (!known && !goesOn) return;
       let found = null, lies = false;
-      const start = TWO.exec(asPath(all.slice(i, Math.min(end, i + 160)))), others = !start || two.has(start[0]) || names.inside(start[1] + '/x');
+      const start = TWO.exec(asPath(said(i, Math.min(end, i + 160)))), others = !start || two.has(start[0]) || names.inside(start[1] + '/x');
       for (let j = i + 1; known && j <= Math.min(end, i + longest) && (others || !found && j <= i + start[1].length + 20); j += 1) {
         if ((j < end && letter(all[j - 1]) && letter(all[j])) || /\s/.test(all[j - 1])) continue;
-        const said = all.slice(i, j).replace(/\\+(?=[^\p{L}\p{N}\s\\])/gu, ''), t = asPath(said);
+        const part = said(i, j), t = asPath(part);
         if (!t) continue;
-        if (names.is(t) || names.is(bare(t))) found = { to: j, shut: !(names.open(t) && names.page(said) === 'open') };
+        if (names.is(t) || names.is(bare(t))) found = { to: j, shut: !(names.open(t) && names.page(part) === 'open') };
         else if (names.open(t)) found = { to: j, shut: false };
         else if (names.inside(t)) lies = true;
       }
       // In a closed folder the rest of the path is told by nothing but the end of the value.
       if (lies && !(found && !found.shut)) found = { to: valueEnd(i, end), shut: true };
       if (goesOn && !found?.shut) {
-        const t = asPath(all.slice(i, end));
+        const t = asPath(said(i, end));
         if (t.length >= 3 && names.some((name) => name.startsWith(t))) found = { to: end, shut: true };
       }
-      const said = found && all.slice(i, found.to);
-      const one = said && !/[\s/\\]|\.[a-z0-9]{2,10}$/i.test(said);
+      const name = found && said(i, found.to);
+      const one = name && !/[\s/\\]|\.[a-z0-9]{2,10}$/i.test(name);
       const quoted = /["'`]$/.test(before);
       if (!found && !paths && OF_A_FILE.test(before)) {
         // "Marigold" says which file is meant, unless an open one is called so.
-        const to = quoted ? end : i + /^\S*/.exec(all.slice(i, end))[0].length, t = asPath(all.slice(i, to));
+        const to = quoted ? end : i + /^\S*/.exec(all.slice(i, end))[0].length, t = asPath(said(i, to));
         if (t.length >= 4 && names.some((name) => name.startsWith(t) && /^[^\p{L}\p{N}/]/u.test(name.slice(t.length)))) found = { to, shut: true };
       } else if (found?.shut && !goesOn) {
-        if (paths ? !/[/\\]|\.[a-z0-9]{2,10}$/i.test(said) : one && !(quoted || KEYED.test(before) || (boxes && (/[[({|>]\s*$/.test(before) || boxes.has(said))))) found = null;
+        if (paths ? !/[/\\]|\.[a-z0-9]{2,10}$/i.test(name) : one && !(quoted || KEYED.test(before) || (boxes && (/[[({|>]\s*$/.test(before) || boxes.has(name))))) found = null;
       }
       if (!found) return;
       if (found.shut) (out += all.slice(done, i) + '…'), (done = found.to);
       starts.lastIndex = found.to;
       if (found.to >= all.length) starts.lastIndex = all.length;
     }
+    /** What stands there, without the \ before a sign. */
+    function said(i, j) { return all.slice(i, j).replace(/\\+(?=[^\p{L}\p{N}\s\\])/gu, ''); }
     function valueEnd(i, end) {
       let deep = 0;
       const quoted = /["'`]/.test(all[i - 1] || '');
@@ -387,7 +391,10 @@ function hideIn(text, names, { within = false } = {}) {
     })
     .replace(FRONT, (raw, at, all) => sweep(raw, { paths: true, cut: at + raw.length === all.length }))
     .replace(ASKS, (raw, at, all) => sweep(raw, { cut: at + raw.length === all.length }))
-    .replace(PROPERTY, (raw, key, value) => {
+    .replace(PROPERTY, function property(raw, key, value) {
+      // One that is quoted after words of ours: Quote: "cover: tide.png"
+      const [, mark, quoted] = /^(\\?")([\s\S]*)\1$/.exec(value) || [], inner = quoted?.replace(PROPERTY, property);
+      if (inner !== quoted) return key + mark + inner + mark;
       // A path, or a list of them; one within a sentence is a word of yours.
       const sent = sweep(value, { paths: true });
       return sent !== value && (/^\[[^\]\n]*\]?$/.test(value) || /^[\s…"'\\]*$/.test(sent)) ? key + sent : raw;
