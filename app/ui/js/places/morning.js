@@ -6,6 +6,7 @@ import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
 import { clause, dayOf, head, keepMark, madeFor, near, runs, today } from '../morning.js';
 import { toast } from '../pieces.js';
+import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -162,6 +163,7 @@ function seen(things) {
 }
 
 export function mount(main, route, ctx) {
+  tellAll();
   const now = new Date(), sheet = h('div', { class: 'mn-sheet scroller' });
   const page = h('div', { class: 'page morning even' }, sheet);
   const name = h('h1', { class: 'mn-day' }, new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(now).replace(',', ''));
