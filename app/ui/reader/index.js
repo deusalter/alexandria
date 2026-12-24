@@ -1,8 +1,7 @@
 // The Reader: one book, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
-import { capitals, h } from './set.js';
-import { printed } from './printed.js';
+import { capitals, h, printed } from './set.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { makeNotes } from './notes.js';

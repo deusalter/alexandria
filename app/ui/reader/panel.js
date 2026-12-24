@@ -1,7 +1,6 @@
 // The contents of the book, your bookmarks and notes in it, and finding words in it: one list with one line to type in.
 // It stands over the left margin and covers none of the text. Moving through it moves the page behind.
-import { capitals, h } from './set.js';
-import { printed } from './printed.js';
+import { capitals, h, printed } from './set.js';
 import { runs } from '../js/script.js';
 
 // o: { host, book, here(), width(), go(place), back(), stay(), bookmarks(), notes(), highlight(q), onClose() }
