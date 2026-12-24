@@ -9,7 +9,7 @@ import { setExternalMcpConfig } from '../server/mcp/index.mjs';
 import { addMemoryEntry, setAllowance, setExclusion } from '../server/memory/index.mjs';
 import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { createAnnotation, createManuscript, createMemoryEntry, saveManuscriptChapter } from '../server/writes.mjs';
-import { getMcpServerEntrypoint } from '../server/mcp/setup.mjs';
+import { getMcpServerEntrypoint, prepareIsolatedMcpInvocation } from '../server/mcp/setup.mjs';
 import { clientOf } from './fixtures/agent-programs.mjs';
 
 let failed = 0;
@@ -78,14 +78,16 @@ const ids = await archive();
 await setExternalMcpConfig(dir, { enabled: true, agents: { claude: { connected: true, scope: 'projects', projects: [project], places: [project] } } });
 const env = { ...process.env, ALEXANDRIA_MCP_LAUNCHER_DIR: path.join(root, 'bin') };
 const client = clientOf([process.execPath, getMcpServerEntrypoint(), '--archive', dir, '--agent', 'claude', '--external'], { cwd: project, env });
+/** The same agent as the app starts it: it alone may propose a note. */
+const own = await prepareIsolatedMcpInvocation('claude', dir), inside = clientOf([process.execPath, ...own.serverArgs], { cwd: project, env });
 /** Every private word in an answer, but for those the client said itself. */
 const told = (answer, said) => { const at = String(answer).toLowerCase(), asked = JSON.stringify(said).toLowerCase(); return Object.entries(WORDS).filter(([, w]) => at.includes(w) && !asked.includes(w)).map(([place]) => place); };
 let asked = 0;
-async function ask(tool, args) { if (++asked % 60 === 0) fs.rmSync(path.join(dir, 'privacy', 'outbound.jsonl'), { force: true }); /* it is written whole each time, and not what this is about */ const got = await client.call(tool, args); const leaks = told(got.text, args); if (leaks.length) throw new Error(`${tool} ${JSON.stringify(args)} told of: ${leaks.join(', ')}\n${got.text}`); return got; }
+async function ask(tool, args) { if (++asked % 60 === 0) fs.rmSync(path.join(dir, 'privacy', 'outbound.jsonl'), { force: true }); /* it is written whole each time, and not what this is about */ const got = await (tool === 'propose_note' ? inside : client).call(tool, args); const leaks = told(got.text, args); if (leaks.length) throw new Error(`${tool} ${JSON.stringify(args)} told of: ${leaks.join(', ')}\n${got.text}`); return got; }
 const everyOf = async (list, fn) => { const wrong = []; for (const x of list) await Promise.resolve(fn(x)).catch((err) => wrong.push(err.message.slice(0, 700))); if (wrong.length) throw new Error(`${wrong.length} ways:\n${wrong.slice(0, 6).join('\n---\n')}`); };
 
 try {
-  await client.start();
+  await client.start(); await inside.start(); await own.cleanup();
   await check('what is open is found, so the silence about the rest means something', async () => {
     const { text } = await ask('search_archive', { query: 'lantern', limit: 25 });
     for (const want of ['open window', 'lit again', 'lantern of mine', 'lantern paragraph', 'lantern day', 'you may see', 'lantern of the vault', 'lantern in the vault']) if (!text.includes(want)) throw new Error(`"${want}" is not found:\n${text}`);
@@ -137,7 +139,7 @@ try {
     if (text.includes('<!--') || text.includes('not yet')) throw new Error(text);
     const wrong = await ask('propose_note', { target, note: 'x', quote: 'nothing of the kind' });
     await everyOf([word('note to self'), `not yet: ${word('note to self')}`, word('long note to self'), word('note to self never closed')], async (quote) => { const got = await ask('propose_note', { target, note: 'x', quote }); if (got.text !== wrong.text) throw new Error(`${quote}: ${got.text}`); });
-    const real = await ask('propose_note', { target, note: 'x', quote: 'The lamp burns' }); if (real.refused) throw new Error(real.text);
+    const real = await ask('propose_note', { target, note: 'x', quote: 'The lamp burns' }); if (real.text !== wrong.text) throw new Error(`what stands there is told from what does not: ${real.text}`);
   });
 
   await check('its own memory brings back nothing it could not read, and never what another agent keeps', async () => {
@@ -162,6 +164,6 @@ try {
     if (/open margin note|lantern of mine|lantern paragraph|lantern day|Open Draft|About /.test(shut.join('\n'))) throw new Error(shut.join('\n'));
   });
   console.log(`asked ${asked} times`);
-} finally { await client.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+} finally { await client.close().catch(() => {}); await inside.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);

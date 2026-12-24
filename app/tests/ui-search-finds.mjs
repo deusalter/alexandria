@@ -59,6 +59,14 @@ try {
     await page.waitForSelector('#toast >> text=1 book added.', { timeout: 12000 }).catch(async () => { throw new Error('it is not said: ' + await page.locator('#toast').textContent()); }); ok(await at() === '#settings', 'it leads away: ' + await at());
     ok(/^The Added Book/.test((await type('added book'))[0]), (await rows()).join(' / ')); await page.keyboard.press('Escape');
   });
+  await runner.check('a name you type can be a note of yours, also when books have those words', async () => {
+    const make = page.locator('#finder').getByRole('button', { name: 'New note' }), opened = (name) => page.waitForFunction((name) => decodeURIComponent(location.hash) === '#human-memory/n/' + name + '.md' && document.querySelector('#finder').hidden, name).catch(async () => { throw new Error(name + ' is not opened: ' + await at()); });
+    const writes = async (name, words) => { await page.waitForFunction(() => document.activeElement?.closest?.('.ns-body'), null, { timeout: 5000 }).catch(() => { throw new Error('no caret in ' + name); }); await page.keyboard.type(words); const file = path.join(srv.archiveDir, 'memory', 'notes', name + '.md'); for (let i = 0; i < 100 && !fs.readFileSync(file, 'utf8').includes(words); i++) await page.waitForTimeout(100); ok(fs.readFileSync(file, 'utf8').includes(words), 'not kept: ' + fs.readFileSync(file, 'utf8')); };
+    ok((await type('winter lantern')).length > 0, 'the book does not say it'); await make.waitFor(); await page.locator('#finder input').press('Shift+Enter'); await opened('winter lantern'); ok(fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', 'winter lantern.md')), 'there is no file'); await writes('winter lantern', 'It hangs by the door.');
+    await type('Winter Lantern'); ok(!await make.isVisible(), 'offered though there is one'); await page.keyboard.press('Shift+Enter'); await opened('winter lantern');   // the one there is
+    await type('lantern quay'); await make.click(); await opened('lantern quay'); await type('"lantern on the quay"'); ok(!await make.isVisible(), 'a phrase in quotation marks is no name');
+    await type('bosun lamp hook'); ok(!await make.isVisible() && await page.locator('.fi-none').count() === 1, 'offered twice when nothing was found'); await type(''); ok(!await make.isVisible(), 'offered without a name'); await type('bosun lamp hook'); await page.keyboard.press('Enter'); await opened('bosun lamp hook'); await writes('bosun lamp hook', 'Bent, but it holds.');
+  });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

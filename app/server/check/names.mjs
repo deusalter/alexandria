@@ -55,8 +55,13 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
   };
 
   if (rel === 'state.json') return 'Your places and settings';
+  if (top === 'history' && parts[1] === 'days') return { name: 'Earlier versions', ...(/^\d{4}-\d{2}-\d{2}/.test(stem) ? { day: stem.slice(0, 10) } : {}) };
+  if (rel === 'memory/yours/words.jsonl') return 'Words you looked up';
   if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf(stem)) || plain(stem)}`;
-  if (top === 'books' && parts.length > 1) return (await titleOf(id)) || plain(id);
+  if (top === 'books' && parts.length > 1) {
+    const title = (await titleOf(id)) || plain(id);
+    return parts[2] === 'meta.json' && !item.whole ? `The details of ${title}` : title; // the book itself is still there
+  }
   if (top === 'memory' && parts[1] === 'agents' && parts.length > 3) return `What ${plain(parts[2])} keeps`;
   if (top === 'memory' && parts[1] === 'yours') {
     const day = /^\d{4}-\d{2}-\d{2}/.exec(stem)?.[0];
@@ -73,9 +78,10 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
     const meta = json((await read(path.join(base, 'manuscripts', id, 'manuscript.json'), inCloud)).text);
     const title = (typeof meta?.title === 'string' && meta.title.trim()) || plain(id);
     if (parts[2] === 'manuscript.json') return `The chapters of ${title}`;
-    const n = Number(/^\d+/.exec(stem)?.[0]);
+    const chapters = Array.isArray(meta?.chapters) ? meta.chapters : [];
+    const n = chapters.find((c) => c?.file === parts[2])?.n || Number(/^\d{1,3}(?!\d)/.exec(stem)?.[0]);   // more digits are a year or a date
     if (!n) return null;
-    const chapter = Array.isArray(meta?.chapters) ? meta.chapters.find((c) => c?.n === n)?.title : null;
+    const chapter = chapters.find((c) => c?.n === n)?.title;
     return chapter ? `${chapter}, in ${title}` : `Chapter ${n} of ${title}`;
   }
   return null;

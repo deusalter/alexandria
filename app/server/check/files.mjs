@@ -37,6 +37,9 @@ export function processIsGone(pid) {
   }
 }
 
+/** No room left, on the disk or in your share of it. */
+export const isFull = (err) => ['ENOSPC', 'EDQUOT'].includes(err?.code) || err?.statusCode === 507;
+
 export async function statOrNull(file) {
   try {
     return await fs.lstat(file);
