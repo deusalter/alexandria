@@ -262,7 +262,7 @@ function left(t, past) {
 /** Where you were in what rests, for the server: a page made ahead leaves it out too, unless you have been there since (server/morning.mjs). */
 const placeOf = t => JSON.stringify(t.keys.map(k => store.get(k, null)));
 /** How today's page stands: { page, things }, or null when there is nothing for one. What was chosen in the morning holds for the day.
-    page.same: there is nothing on it that was not on the last one. page.rests: where you stopped, and have let it be. */
+    page.same: there is nothing on it that was not on the last one. page.rests: where you stopped, and what the next page lets be. */
 function plan(now, by = null, back = null) {
   const day = dayOf(now), kept = store.get('morning', null) || {}, past = (kept.past || []).slice(-60);
   let page = kept.page || null;
@@ -287,9 +287,11 @@ function plan(now, by = null, back = null) {
   // Four things have room. What was found, a mark and an old question of yours take turns when there are more.
   const own = by ? things : things.filter(t => t.kind !== outOf(page, things));
   for (const t of own) if (t.id && t.kind !== 'marked') page[t.kind] = t.id;
-  if (resting.length) page.rests = Object.fromEntries(resting.map(t => [t.kind, placeOf(t)])); else delete page.rests;
   const agents = by && laidBy(by, page, [...new Set([...places, ...things])], shown);
   if (agents) page.theirs = agents.page; else delete page.theirs;
+  // Today counts: the next page may be made ahead this evening, before this one is over.
+  const next = places.filter(t => left(t, [...past, page]));
+  if (next.length) page.rests = Object.fromEntries(next.map(t => [t.kind, placeOf(t)])); else delete page.rests;
   store.set('morning', { page, past: past.slice(-60) });
   return agents ? { page: { ...page, ...agents.page }, things: agents.things } : { page, things: [page.lead, ...page.order].flatMap(k => own.filter(t => t.kind === k)) };
 }
