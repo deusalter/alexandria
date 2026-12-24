@@ -441,7 +441,7 @@ try {
     setConversationRunner(async ({ prompt }) => (prompts.push(prompt), prompt.includes('"findings":[{"text"') ? '{"findings":[]}' : '{"claims":[]}'));
     setErrandPartChars(null);
     try {
-      const e = await a.until(await a.send({ agent: 'antigravity', question: '"?" '.repeat(500) }), 'done');
+      const e = await a.until(await a.send({ agent: 'antigravity', question: '"?" '.repeat(500), anchor: { textId: id, block: `${id}:1`, quote: '"?" '.repeat(500) } }), 'done');
       assert.ok(prompts.length > 2);
       const longest = Math.max(...prompts.map((p) => p.length + p.match(/["\\]/g).length));
       assert.ok(longest < 32_000, `${longest} characters on a command line`);
@@ -514,6 +514,39 @@ try {
     }
   });
 
+  await check('the words you chose go along with every call, and never once they are private', async () => {
+    const a = await open('about', { harbour: NIGHTS.slice(0, 3), island: NIGHTS.slice(0, 1) });
+    const seen = [], later = gate();
+    setConversationRunner(goodAgent(seen, async (n) => { if (n === 6) await later.held; }));
+    try {
+      const anchor = { textId: 't-island-1', block: 't-island-1:1', quote: 'nobody was\n told' };
+      const e = await a.until(await a.send({ anchor }), 'done');
+      assert.deepEqual(e.about, { ref: 't-island-1:1', textId: 't-island-1', workId: 'w-island', title: 'Night 1', quote: 'nobody was told' });
+      assert.equal(seen.length, 4);
+      assert.ok(seen.every((s) => /The question: Who put the lamp out\?\nIt is asked about the words that stand first in the material\.\n[^]*\n<passages-(\w+)>\n== The words it is asked about ==\n"nobody was told"\n[^]*\n<\/passages-\1>\n/.test(s.prompt)), 'In every call, with what is only to be read');
+      const sent = (await fs.readFile(path.join(a.dir, 'privacy', 'outbound.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+      assert.ok(sent.length === 4 && sent.every((s) => JSON.stringify(s).includes('t-island-1:1')), 'What was sent says so');
+
+      const id = await a.send({ anchor });
+      while (seen.length < 6) await new Promise((r) => setTimeout(r, 10));
+      await setExclusion(a.dir, 'w-island', true, {});
+      later.letGo();
+      const halted = await a.until(id, 'stopped');
+      assert.match(halted.problem, /never to be sent/);
+      assert.equal(seen.length, 6, 'Another call went out with them');
+      assert.equal(halted.calls.made, 2, 'A call that was not made is counted');
+      const plan = await a.call('POST', '/api/errands/plan', { agent: 'claude', works: ['w-harbour'], anchor });
+      assert.match(plan.blockedReason, /never to be sent/);
+      const among = await a.call('POST', '/api/errands/plan', { agent: 'claude', works: ['w-harbour'], anchor: { refs: ['w-harbour', 'w-island'], quote: anchor.quote } });
+      assert.match(among.blockedReason, /never to be sent/, 'One private place among several');
+      assert.equal((await a.call('POST', '/api/errands', { agent: 'claude', question: 'x', works: ['w-harbour'], anchor })).status, 403);
+      assert.equal((await a.call('POST', '/api/errands/plan', { agent: 'claude', works: ['w-harbour'] })).blockedReason, null, 'Without them it may go');
+    } finally {
+      later.letGo();
+      await a.srv.close();
+    }
+  });
+
   await check('a private book is not read, and an unreadable reply or a CLI that fails loses nothing', async () => {
     const a = await open('trouble', { harbour: NIGHTS.slice(0, 3), island: NIGHTS.slice(0, 1) });
     await setExclusion(a.dir, 'w-island', true, {});
@@ -560,6 +593,11 @@ try {
       await a.call('PUT', url, { state: 'open' });
       assert.equal((await listProposedNotes(a.dir, {})).length, 0);
       assert.equal((await a.call('DELETE', `/api/errands/${e.id}`)).trashed.id, e.id);
+      const its = await a.call('GET', `/api/errands/${e.id}`);
+      assert.deepEqual([its.status, its.removed], [404, true], 'It says that you removed it');
+      await fs.writeFile(path.join(a.dir, 'trash', 'errands', 'e-998.json'), '{not');
+      const damaged = await a.call('GET', '/api/errands/e-998');
+      assert.deepEqual([damaged.status, damaged.removed], [404, undefined], 'A damaged file in the trash is no errand');
       assert.equal((await a.call('GET', `/api/errands/${e.id}`)).status, 404);
       const next = await a.send();
       assert.notEqual(next, e.id, 'A number in the trash is not given again');

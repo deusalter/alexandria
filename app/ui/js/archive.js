@@ -16,7 +16,7 @@ export const provLabel = p => ({ book: 'book', human: 'yours', correspondent: 'r
 export const date = iso => (iso ? A.formatDate(iso) : '');
 
 /** This window's name, sent with what it writes, so that it can tell its own changes from others'. */
-export const WINDOW = 'w-' + crypto.randomUUID();
+export const WINDOW = 'w-' + [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join('');
 /** Where the picture on a book's cover is. Another picture has another address, so that it is seen at once. */
 const covered = new Map(); // when you last chose one, for the books where you did
 export const newCover = w => covered.set(w.id, Date.now());

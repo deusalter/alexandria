@@ -8,6 +8,7 @@ import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { getExclusions, matchExclusion } from '../server/memory/privacy.mjs';
 import { makeKeep } from '../ui/reader/keep.js';
+import { allEntries, keepEntry } from '../ui/reader/unsaved.js';
 
 let failed = 0;
 async function check(name, fn) {
@@ -45,22 +46,26 @@ const notesAt = async (at) => (await api('GET', '/api/corpus.json')).annotations
 const texts = async (at) => (await notesAt(at)).map((a) => a.note || '').sort();
 const isPrivate = async (id) => Boolean(matchExclusion(await getExclusions(dir), id, { kind: 'note' }));
 
+/** A browser's storage. */
+function storage() {
+  const store = new Map();
+  return { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k), key: (i) => [...store.keys()][i] ?? null, get length() { return store.size; } };
+}
 /** What a window keeps of its notes. */
 function page(send = api) {
-  const store = new Map(), local = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
-  const all = () => JSON.parse(store.get('alexandria.unsaved-notes'));
+  const local = storage();
   return {
     ...makeKeep({ local, A: { annotations: [] }, api: send }),
-    kept: () => Object.values(all())[0],
-    change: (how) => store.set('alexandria.unsaved-notes', JSON.stringify(Object.fromEntries(Object.entries(all()).map(([k, w]) => [k, how(w)])))),
+    kept: () => allEntries(local)[0].w,
+    change: (how) => { for (const { key, w } of allEntries(local)) keepEntry(local, key, how(w)); },
   };
 }
 /** This computer opens a book, with `left` still kept from a window that is closed. */
 async function openedAgain(left, send = api) {
-  const store = new Map([['alexandria.unsaved-notes', JSON.stringify(left)]]);
-  const local = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  const local = storage();
+  for (const [key, w] of Object.entries(left)) keepEntry(local, key, w);
   const answer = await makeKeep({ local, A: { annotations: [] }, api: send }).recover();
-  return { ...answer, left: store.get('alexandria.unsaved-notes') ?? null };
+  return { ...answer, left: allEntries(local).map(({ w }) => w) };
 }
 /** A note that window `from` has sent as `first`, without hearing back, and in which it went on writing. */
 async function leftBehind(from, first, later, { sent = true, restarted = false, before = null, made: reached = true, id = 'draft-1' } = {}) {
@@ -80,7 +85,7 @@ try {
     const how = { restarted };
     await check(`what a closed window went on to write is put into the note it had sent${when}`, async () => {
       const { at, made, left } = await leftBehind(`same-${restarted}`, FIRST, LATER, how);
-      assert.equal((await openedAgain(left)).left, null);
+      assert.deepEqual((await openedAgain(left)).left, []);
       assert.deepEqual((await notesAt(at)).map((a) => [a.id, a.note]), [[made.id, LATER]]);
     });
 
@@ -88,7 +93,7 @@ try {
       for (const other of ['I think', '', 'Something else']) {
         const { at, made, left } = await leftBehind(`${other || 'emptied'}-${restarted}`, FIRST, LATER, how);
         await patch(made, { note: other, kind: other ? 'note' : 'mark' });
-        assert.equal((await openedAgain(left)).left, null);
+        assert.deepEqual((await openedAgain(left)).left, []);
         assert.deepEqual(await texts(at), [LATER, other].sort(), other || 'emptied');
         assert.equal((await notesAt(at)).find((a) => a.id === made.id).note || '', other);
         await openedAgain(left);
@@ -154,7 +159,7 @@ try {
     const [made] = await notesAt(at);
     await api('POST', '/api/privacy/exclusions', { ref: made.id, kind: 'note', label: FIRST });
     await patch(made, { note: 'Rewritten' });
-    await openedAgain(JSON.parse(lost.left), (method, url, body) => api(method, url, body && 'key' in body ? { ...body, key: 'after the server was started again ' + body.key } : body));
+    await openedAgain({ 'closed draft-9': lost.left[0] }, (method, url, body) => api(method, url, body && 'key' in body ? { ...body, key: 'after the server was started again ' + body.key } : body));
     const notes = await notesAt(at);
     assert.deepEqual(notes.map((a) => a.note).sort(), [FIRST, 'Rewritten'].sort());
     for (const a of notes) assert.ok(await isPrivate(a.id), a.note);
@@ -177,8 +182,8 @@ try {
 
   await check('and when two windows bring the same words at the same moment', async () => {
     const { at, left } = await leftBehind('both', FIRST, FIRST, { sent: false, made: false, id: 'draft-10' });
-    const store = new Map([['alexandria.unsaved-notes', JSON.stringify(left)]]);
-    const local = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+    const local = storage();
+    for (const [key, w] of Object.entries(left)) keepEntry(local, key, w);
     let bothLooked, go;
     const looked = new Promise((done) => { bothLooked = done; }), first = new Promise((done) => { go = done; });
     const one = makeKeep({ local, A: { annotations: [] }, api: async (method, url, body) => { if (method === 'GET') await looked; return lostAnswer(at)(method, url, body); } }).recover();
@@ -241,7 +246,7 @@ try {
       return api(method, url, body);
     });
     assert.deepEqual(await texts(at), ['Written this moment']);
-    assert.deepEqual([done[0].conflict, done[0].note, JSON.parse(still)['moment draft-1'].note], [true, LATER, LATER]);
+    assert.deepEqual([done[0].conflict, done[0].note, still[0].note], [true, LATER, LATER]);
   });
 
   await check('a mark that was sent, and then written on, becomes that note', async () => {
