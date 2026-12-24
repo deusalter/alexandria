@@ -7,6 +7,7 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
+import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
@@ -61,6 +62,7 @@ async function send(k) {
   const text = (k.sent = k.text);
   try {
     await api('PUT', place(k.id), { body: text, was: k.was });
+    wroteIn({ day: k.id, date: (A.get(k.id) || {}).date || iso() }, k.was, text);
     k.was = text;
     k.late = false;
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
@@ -107,6 +109,7 @@ async function begin() {
   const text = (f.sent = f.text);
   try {
     const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
+    wroteIn({ day: entry.id, date: f.date }, f.given || '', text);
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
     f.has?.(entry.id);
