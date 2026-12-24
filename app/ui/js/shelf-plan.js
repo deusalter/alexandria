@@ -140,9 +140,9 @@ export function standAgain(p, was, s) {
     snapping pulls a single notch of the wheel back, and its own gliding swallows the next one.) plan(): how the books lie now.
     The page hears of a notch before the shelf has moved by it. Where the page is busy the glide went on in between, and wrote
     over that notch. So where the wheel asks it to go is reckoned here, and that is where it comes to rest. Returns what holds
-    it still, for whoever moves the shelf otherwise. */
+    it still, for whoever has just moved the shelf otherwise. */
 export function restOnRows(el, plan) {
-  let was = el.scrollTop, down = true, wait = 0, frame = 0, goal = null, lay = null, glides = false; el._rest?.abort(); el._rest = new AbortController(); // goal: where the wheel asks it to go, until it rests; lay: how the books lay then
+  let was = el.scrollTop, down = true, wait = 0, frame = 0, goal = null, lay = null, glides = false, ended = -1e4; el._rest?.abort(); el._rest = new AbortController(); // goal: where the wheel asks it to go, until it rests; lay: how the books lay then
   const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); glides = false; };
   const later = (ms, fn = rest) => { clearTimeout(wait); wait = setTimeout(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => fn()); }, ms); }; // by the next frame the shelf has moved by what the page has heard of
   const short = () => goal !== null && (down ? goal - el.scrollTop : el.scrollTop - goal) > 2; // short: it is not yet where the wheel asked it to go
@@ -153,8 +153,12 @@ export function restOnRows(el, plan) {
     goal = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, goal + e.deltaY)); down = e.deltaY > 0; later(160); // if it does not move at all
   });
   on('pointerdown', hold); on('pointerup', () => later(80)); // held still under the hand, and on its way again when you let go
-  on('scroll', () => { if (goal !== null) return later(160, () => { if (short()) rest(); }); clearTimeout(wait); const s = el.scrollTop; if (s !== was) down = s > was; was = s; });
-  on('scrollend', () => { if (!glides) later(80); }); // a trackpad stops many times on its way
+  on('scroll', () => {
+    if (glides) return;
+    if (goal === null) { const s = el.scrollTop; if (s !== was) down = s > was; was = s; }
+    if (performance.now() - ended < 60) later(80); else if (goal !== null) later(160, () => { if (short()) rest(); }); else clearTimeout(wait); // after a key the browser says once more that it moves, when it has said that it stands
+  });
+  on('scrollend', () => { if (glides) return; ended = performance.now(); later(80); }); // a trackpad stops many times on its way
   function rest() {
     const p = plan(), s = el.scrollTop, end = el.scrollHeight - el.clientHeight, from = lay === p && short() ? goal : s; goal = null; was = s;
     if (!p?.scrolls || !el.isConnected) return;
