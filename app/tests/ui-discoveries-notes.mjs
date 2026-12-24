@@ -437,23 +437,36 @@ try {
     const p = await ctx.newPage();
     await p.goto(`${alone.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#discovery`);
     await p.waitForSelector('text=Add two books');
+    const lying = () => p.evaluate(() => [...document.querySelectorAll('.lying .leaf')].map(l => l.words?.textContent || ''));
+    must((await lying()).join('|') === '|' && (await p.locator('.threads path').count()) === 2, 'two empty pages do not lie there, joined');
     const made = await (await send('/api/manuscripts', { 'Content-Type': 'application/json' }, JSON.stringify({ title: 'On counting', kind: 'essay' }))).json();
     await p.reload();
     await p.waitForSelector('text=Add two books'); // nothing is written in it yet
-    const id = made.manuscript.id,
-      sheet = await (await fetch(`${alone.baseUrl}/api/manuscripts/${id}/draft`, { headers: alone.headers })).json();
-    const [n] = Object.keys(sheet.texts).concat('01');
-    const kept = await fetch(`${alone.baseUrl}/api/manuscripts/${id}/draft`, {
-      method: 'PUT',
-      headers: { ...alone.headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ base: { [n]: sheet.texts[n]?.rev ?? null }, order: [{ n: Number(n), title: 'One' }], texts: { [n]: 'Counting is not a guard against anything.' } }),
-    });
-    must(kept.ok, 'the draft is not kept: ' + (await kept.text()));
+    const write = async text => {
+      const at = `${alone.baseUrl}/api/manuscripts/${made.manuscript.id}/draft`,
+        sheet = await (await fetch(at, { headers: alone.headers })).json(),
+        [n] = Object.keys(sheet.texts).concat('01');
+      const kept = await fetch(at, {
+        method: 'PUT',
+        headers: { ...alone.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base: { [n]: sheet.texts[n]?.rev ?? null }, order: [{ n: Number(n), title: 'One' }], texts: { [n]: text } }),
+      });
+      must(kept.ok, 'the draft is not kept: ' + (await kept.text()));
+    };
+    await write('Counting is not a guard against anything.');
     await p.reload();
     await p.waitForSelector('text=Add a book');
     must((await send('/api/import', { 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' }, createSampleEpub())).ok, 'import failed');
     await p.reload();
     await p.waitForSelector('text=Look between them');
+    // With nothing in the draft, your only book lies open where it begins, and the page beside it is empty.
+    await write('');
+    await p.reload();
+    await p.waitForSelector('text=Add another book');
+    await p.waitForFunction(() => document.querySelector('.lying .leaf.l .lf-words')?.textContent.length > 20);
+    const [words, none] = await lying(),
+      works = await p.evaluate(() => fetch('/api/texts/' + window.ALEXANDRIA.works.find(w => !w.guide && w.anchorTexts?.length).anchorTexts[0]).then(r => r.text()));
+    must(works.includes(words) && none === '', `it shows “${words}” and “${none}”`);
     await ctx.close();
   });
 
