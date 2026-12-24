@@ -7,6 +7,7 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
 import { copyOfChapter } from '../sync/pages.mjs';
@@ -229,35 +230,7 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
   return { workId: anchor.workId || null, title: null, blocks: [] };
 }
 
-export async function nextThreadId(archiveDir) {
-  const summonsDir = safeResolve(archiveDir, 'summons');
-  await ensureDir(summonsDir);
-  const counterPath = safeResolve(summonsDir, '.counters.json');
-  const counters = (await readJsonIfExists(counterPath, {})) || {};
-  let maxNum = Number.isInteger(counters.summons) ? counters.summons : 0;
-
-  const files = await fs.readdir(summonsDir).catch(() => []);
-  for (const f of files) {
-    const m = /^s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const trashDir = safeResolve(archiveDir, 'trash', 'summons');
-  const trashFiles = await fs.readdir(trashDir).catch(() => []);
-  for (const f of trashFiles) {
-    const m = /-s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const next = maxNum + 1;
-  counters.summons = next;
-  await atomicWriteJson(counterPath, counters);
-  return `s-${String(next).padStart(2, '0')}`;
-}
+export const nextThreadId = (archiveDir) => newId(archiveDir, 's', 'summons');
 
 export async function saveThreadRecord(archiveDir, thread) {
   const dest = safeResolve(archiveDir, 'summons', `${thread.id}.json`);
