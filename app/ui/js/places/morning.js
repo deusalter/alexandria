@@ -1,6 +1,7 @@
 /* The morning page: #morning. What leads has the page and gives it its form; the rest stands under a rule.
    What stands on it is in ../morning.js, how it looks in css/morning.css, and why in docs/design/morning.md. */
 import { A, agentName, api, refresh } from '../archive.js';
+import { afterYou, onFiles } from '../bus.js';
 import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
@@ -177,6 +178,9 @@ export function mount(main, route, ctx) {
     if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
   };
   const laid = () => { const by = hand.layout.laid.morning; return by?.day === dayOf(now) ? by : null; }; // yesterday’s is over, also in a window that was not closed
+  // One that comes while this page is open, from another window or your other computer, is laid too, but not while you answer here.
+  const come = () => { if (gone) return; if (page.querySelector('.mn-line:focus')) afterYou(700, come); else lay().catch(e => console.error(e)); };
+  const heard = onFiles('morning', come, dayOf(now));
   lay().then(() => (gone ? null : today(now, laid()))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
@@ -234,5 +238,5 @@ export function mount(main, route, ctx) {
   ctx.onKey(['ArrowRight', 'ArrowDown', 'j'], () => step(1));
   ctx.onKey(['ArrowLeft', 'ArrowUp', 'k'], () => step(-1));
   ctx.onKey(['Enter'], onward);
-  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; } };
+  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
 }

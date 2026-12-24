@@ -45,6 +45,7 @@ export function makeSources(given) {
   const once = (fn) => { let busy = false; return async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } }; }; // a second press while the first is at work does nothing
   // The list is asked for in line with what is written: what you add or take away while it is on its way comes after it,
   // and a late answer never puts it back as it was before. (Not through keep(): nothing is being written.)
+  let quoted = null; // draws the quotations of the source that is open
   const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; if (draft) list.push(draft); };
   const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
   const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
@@ -85,7 +86,7 @@ export function makeSources(given) {
   // Something else changed your sources. The rows say so at once; the list is drawn anew as soon as it is not in your hands.
   let waiting = false; const held = () => { const at = document.activeElement; return down || rows.contains(at) || styled.contains(at); };
   async function follow() {
-    if (!open || dead) return; const said = new Map(list.map((s) => [s.id, JSON.stringify(s)])); try { await load(); } catch { return; /* with the next news */ }
+    if (!open || dead) return; const said = new Map(list.map((s) => [s.id, JSON.stringify(s)])); try { await load(); } catch { return; /* with the next news */ } if (chosen && !rows.querySelector('.src-quotes')?.contains(document.activeElement)) quoted?.();
     if (open && !dead && (list.length !== said.size || list.some((s) => s !== draft && said.get(s.id) !== JSON.stringify(s)))) catchUp();
   }
   function catchUp() {
@@ -109,13 +110,15 @@ export function makeSources(given) {
     acts.querySelector('.src-kind').addEventListener('focusin', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
     const box = h('div', { class: 'src-open' }, entry.el, acts);
     it.el.classList.add('open'); it.el.append(box); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
+    quoted = null;
     if (s !== draft) {
-      const mine = turn;
-      loadSourceQuotations(o.api, s).then((qs) => {
-        if (dead || mine !== turn || chosen !== it.id || !box.isConnected) return;
-        const listEl = renderSourceQuotations(qs, { source: s, api: o.api, store: o.store, A: o.A, style: o.style, say: o.say });
-        if (listEl) { box.append(listEl); near(it.el); }
+      const mine = turn; let listEl = null, was = '[]';
+      quoted = () => loadSourceQuotations(o.api, it.r.s).then((qs) => {
+        if (dead || mine !== turn || chosen !== it.id || !box.isConnected || JSON.stringify(qs) === was) return; const first = was === '[]'; was = JSON.stringify(qs);
+        const now = renderSourceQuotations(qs, { source: it.r.s, api: o.api, store: o.store, A: o.A, style: o.style, say: o.say });
+        listEl?.remove(); listEl = now; if (now) { box.append(now); if (first) near(it.el); }
       });
+      quoted();
     }
   }
   // A part that is kept changes its own row and nothing else: the list is not drawn anew under your hands.

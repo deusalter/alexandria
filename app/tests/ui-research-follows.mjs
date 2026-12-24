@@ -101,6 +101,28 @@ try {
     await elsewhere(p, () => say((x) => ({ ...x, not: [] }))); equal([await inHand(p), await p.locator('.pl-name', { hasText: 'Will' }).count()], ['The capt', 0], 'while you write'); await p.locator('.pl-add').fill(''); await seen(p, '.pl-name', 'Will'); await p.close();
   });
 
+  await check('the quotations of a source that is open: one that comes, and one that goes', async () => {
+    const p = await open('sources/' + source.id), file = 'scholar/quotations/quo-1.json'; await p.waitForSelector('.src-entry'); put(file, JSON.stringify({ id: 'quo-1', sourceId: source.id, quote: 'Order is what keeps it.', page: '12' }));
+    await seen(p, '.src-quote', 'Order is what keeps it.'); fs.rmSync(path.join(root, file)); await seen(p, '.src-quote', 'Order is what keeps it.', false); await p.close();
+  });
+
+  await check('the looks of the graph: one that comes stands among them, and one that goes is not worn any more', async () => {
+    const p = await open('graph/pictures'); await p.waitForSelector('.pictures[data-ready]'); const kept = { graph: 'planet', title: 'Low Tide', colours: { fog: '#8d99a3', lamp: '#ffb54a' }, names: { near: '1 - age' }, land: { colour: 'mix(fog, lamp, near)' }, agent: 'claude', made: '2026-05-01T10:00:00.000Z' }; put('compositions/low-tide.json', JSON.stringify(kept)); await seen(p, '.sh-title', 'Low Tide');
+    await p.evaluate(async (c) => { const m = await import('/ui/js/mind/compositions.js'); m.wear(c); }, { id: 'low-tide', ...kept }); fs.rmSync(path.join(root, 'compositions/low-tide.json')); await seen(p, '.sh-title', 'Low Tide', false);
+    equal(await p.evaluate(async () => (await import('/ui/js/mind/compositions.js')).worn()), null, 'worn'); ok(await p.locator('.sh[data-here]').count(), 'you are at another one'); await p.close();
+  });
+
+  await check('Errands: one that another program brings, and other words in it', async () => {
+    const p = await open('errands'), id = 'e-001', kept = (question) => put(`errands/${id}.json`, JSON.stringify({ id, agent: 'claude', question, scope: { works: [] }, asked: '2026-05-01T10:00:00.000Z', endedAt: '2026-05-01T10:05:00.000Z', at: '2026-05-01T10:05:00.000Z', state: 'done', books: [], calls: { planned: 1, made: 1, ceiling: 2 }, parts: [], skipped: [], findings: [], answer: { answered: 'yes', claims: [] } }, null, 2));
+    kept('Who lit the lamp?'); await seen(p, '.ea-q', 'Who lit the lamp?'); kept('Who put the lamp out?'); await seen(p, '.ea-q', 'Who put the lamp out?'); await p.close();
+  });
+
+  await check('the morning page: the one made for today is laid when it comes, and one step takes it back', async () => {
+    const p = await open('morning'); await p.waitForSelector('.morning.is-set'); const day = await p.evaluate(async () => (await import('/ui/js/morning.js')).dayOf(new Date()));
+    put(`mornings/${day}.json`, JSON.stringify({ day, agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day, lead: 'question', order: ['writing'], question: { text: 'Why does Ines laugh?', about: 'ms-a/01' } }, why: '' }] }));
+    await seen(p, '.morning.is-set .mn-lead', 'Why does Ines laugh?'); await p.locator('#stamp').getByText('Step back').click(); await seen(p, '.morning.is-set .mn-lead', 'Why does Ines laugh?', false); await p.close();
+  });
+
   await check('no script failed', () => equal(errors, [], 'errors'));
 } catch (e) { console.error(e); process.exitCode = 1; } finally { await browser.close(); await server.stop(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
 if (finish()) process.exitCode = 1;

@@ -371,6 +371,10 @@ export function picturesPlace(main, flown) {
     if (what === 'making') blank.draw();
     else if (what === 'worn') for (const s of sheets.values()) s.c && fill(s);
     else if (what === 'gone') draw();
+    else if (what === 'elsewhere') {
+      const i = order().indexOf(at);
+      draw().then(() => gone || sheets.has(at) || bring(order()[i] || order().at(-1)), () => {});
+    }
   });
   draw().then(
     () => {
