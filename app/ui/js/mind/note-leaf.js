@@ -3,7 +3,7 @@
 import { api } from '../archive.js';
 import { on } from '../bus.js';
 import { h, lead } from '../dom.js';
-import { blocksOf, inline } from './markdown.js';
+import { blocksOf, headOf, inline } from './markdown.js';
 
 const read = new Map(), // what has been read: its ref → { title, folder, content }
   old = new Set(); // of these, what may have been changed since: it stands until it has been read again
@@ -45,13 +45,13 @@ const still = {
   address: (_, shown) => h('span', null, shown),
   tag: name => '#' + name,
 };
-const BESIDE = ['front', 'comment', 'rule', 'math', 'table'];
+const BESIDE = ['front', 'comment', 'rule', 'math', 'table', 'details'];
 /** Marks at the start of a line are drawn as a page has them: a quotation without its arrows, a list with its points. */
 const lines = text =>
   text
-    .replace(/^ {0,3}(> ?)+(\[![\w-]+\][+-]? ?)?/gm, '')
+    .replace(/^ {0,3}(> ?)+(\[![^\]\n]+\][+-]? ?)?/gm, '')
     .replace(/^(\s*)[-*+] +(\[[ xX/-]\] +)?/gm, '$1• ')
-    .replace(/ +\^[\w-]+(?=\r?$)/gm, '');
+    .replace(/(^| +)\^[\w-]+(?=\r?$)/gm, '');
 /** Words of a note, as they are read. */
 export const noteWords = text => inline(lines(text), still);
 /** The same on one line. */
@@ -70,13 +70,7 @@ export function opening(ref) {
     title = noteTitle({ ref });
   const told = b =>
     src.slice(b.start, b.end).trim() &&
-    !(
-      b.kind === 'head' &&
-      src
-        .slice(b.start, b.end)
-        .replace(/^\s*#+\s*/, '')
-        .trim() === title
-    );
+    !(b.kind === 'head' && headOf(b, src).words === title);
   const all = blocksOf(src).filter(b => !BESIDE.includes(b.kind) && told(b)),
     b = all.find(b => b.kind !== 'head') || all[0];
   if (!b) return { start: 0, end: 0, quote: '' };
@@ -96,9 +90,9 @@ export function noteAsPage(n) {
   const title = noteTitle(n);
   const blocks = all.map(b => {
     const text = src.slice(b.start, b.end);
-    return b.kind === 'head' ? { kind: 'h', text: text.replace(/^\s*#+\s*|\s+#+\s*$/g, '') } : { kind: 'p', text };
+    return b.kind === 'head' ? { kind: 'h', text: headOf(b, src).words } : { kind: 'p', text };
   });
-  const sign = at >= 0 && all[at].kind === 'head' ? /^\s*#+\s*/.exec(src.slice(all[at].start))[0].length : 0;
+  const sign = at >= 0 && all[at].kind === 'head' ? headOf(all[at], src).at : 0;
   const start = at < 0 ? 0 : Math.max(0, from - all[at].start - sign);
   // Its own name at the top of the file is already at the head of the page.
   const named = at > 0 && blocks[0].kind === 'h' && blocks[0].text === title;

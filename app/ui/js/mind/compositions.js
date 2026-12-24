@@ -5,7 +5,8 @@ import { api, agentName } from '../archive.js';
 import { on } from '../bus.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
-import { pictures } from './easel.js';
+
+const pictures = (...asked) => import('./easel.js').then(m => m.pictures(...asked)); // fetched with the first one that is painted
 
 /** The graphs an agent can make look another way so far. */
 export const PAINTED = { planet: 'Planet', cloisonne: 'Cloisonné', murmuration: 'Murmuration' };
@@ -17,11 +18,15 @@ export const onChange = fn => (heard.add(fn), () => heard.delete(fn));
 const changed = what => heard.forEach(fn => fn(what));
 
 // ---------- the ones that are kept ----------
-let kept = null,
-  reading = null; // the answer that is waited for, or the one that holds
+let kept = null, // those known so far
+  reading = null, // the answer that is waited for, or the one that holds
+  holds = false; // whether those known are what the archive has
 function read() {
+  holds = false;
   const now = (reading = api('GET', '/api/compositions').then(
-    r => now === reading && (kept = r.compositions),
+    r => {
+      if (now === reading) [kept, holds] = [r.compositions, true];
+    },
     e => {
       if (now === reading) reading = null;
       throw e;
@@ -33,11 +38,19 @@ export async function all() {
   for (let now; now !== reading;) await (now = reading || read()); // again, if the archive has changed meanwhile
   return kept;
 }
-// Those known stay known until they are read again: an agent can put one on at any moment.
-on('archive:changed', () => {
+/** The archive has changed. Those known stay known until they are read again: an agent can put one on at any moment. */
+const again = () => {
   reading = null;
   if (kept) all().catch(() => {});
-});
+};
+on('archive:changed', again);
+on('elsewhere', ({ changes }) => { if (!changes || changes.some(c => c.kind === 'composition')) again(); });
+/** One came or went here. A list that was asked for before that does not count any more. */
+const now = list => {
+  kept = list;
+  if (list && holds) reading = Promise.resolve();
+  else again();
+};
 // An agent can be asked to put one on wherever you are.
 setTimeout(() => all().catch(() => {}), 1000);
 /** Those that have been read so far, at once. */
@@ -47,7 +60,7 @@ export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/pic
 
 async function keep(composition, agent, wish, picture) {
   const { composition: c } = await api('POST', '/api/compositions', { composition, agent, wish, picture: await inBase64(picture) });
-  kept = [c, ...(kept || []).filter(x => x.id !== c.id)];
+  now(kept && [c, ...kept.filter(x => x.id !== c.id)]);
   changed('kept');
   return c;
 }
@@ -56,7 +69,7 @@ export async function throwAway(c) {
   const picture = await (await fetch(pictureOf(c))).blob();
   await api('DELETE', `/api/compositions/${encodeURIComponent(c.id)}`);
   if (worn()?.id === c.id) wear(null);
-  kept = (kept || []).filter(x => x.id !== c.id);
+  now(kept && kept.filter(x => x.id !== c.id));
   changed('gone');
   return () => keep(c, c.agent, c.wish, picture);
 }

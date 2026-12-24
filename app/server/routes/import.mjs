@@ -22,6 +22,7 @@ import {
   dryRunCalibreLibrary,
   runCalibreImport,
   readCalibreBookCover,
+  readCalibreColours,
   findCalibreLibraryPath,
 } from '../import/calibre.mjs';
 
@@ -172,7 +173,8 @@ export const routes = [
       const onChange = (evt) => {
         if (evt.type === 'item') writeEvent('item', { item: evt.item });
         else if (evt.type === 'removed') writeEvent('removed', { id: evt.id });
-        else if (evt.type === 'snapshot') writeEvent('snapshot', { items: evt.items });
+        else if (evt.type === 'snapshot') writeEvent('snapshot', { items: evt.items, away: evt.away });
+        else if (evt.type === 'away') writeEvent('away', { away: evt.away });
       };
       queue.on('change', onChange);
 
@@ -277,6 +279,14 @@ export const routes = [
       const folder = typeof body.folder === 'string' ? body.folder : body.path;
       const result = await dryRunCalibreLibrary(archiveDir, { folder });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/calibre/colours',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const { folder, ids } = await readJsonBody(req);
+      sendJson(res, 200, await readCalibreColours(archiveDir, { folder, ids }));
     },
   },
   {
