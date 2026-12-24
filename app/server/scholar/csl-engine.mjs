@@ -1095,7 +1095,7 @@ function resolveVariable(item, name, ctx) {
   if (name === 'year-suffix') return ctx.yearSuffix || '';
   if (ctx.textForm === 'short') {
     if (item[`${name}-short`]) return String(item[`${name}-short`]);
-    if (name === 'title') return shortTitleFallback(item.title);
+    if (name === 'title') return ctx.shortTitles?.get(item.id) || shortTitleFallback(item.title);
   }
   const val = item[name];
   if (val == null) return '';
@@ -1167,8 +1167,51 @@ function shortTitleFallback(title) {
   return cleanShortTitleTail((contentCount >= 1 ? trimmed : words.slice(0, 4)).join(' '));
 }
 
+/**
+ * Two works of one author whose titles shorten to the same words, and what each is called instead: a few words more, or
+ * its whole title. A short title somebody wrote is never touched. Map of id -> title.
+ */
+function partShortTitles(items) {
+  const said = (t) => `${(String(t || '').toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) || []).join(' ')} `; // its words, whatever stands between them
+  const groups = new Map();
+  for (const item of items) {
+    const short = String(item['title-short'] || shortTitleFallback(item.title));
+    if (!short) continue;
+    const key = `${authorGroupKey(item)}\0${short.toLowerCase()}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ item, short });
+  }
+  const out = new Map();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const { item, short } of group) {
+      if (item['title-short']) continue;
+      const title = String(item.title).trim();
+      const others = group.filter((g) => g.item !== item).map((g) => said(g.item.title));
+      if (others.every((o) => o === said(title))) continue; // one title: more of it would not tell them apart
+      const alone = (t) => !others.some((o) => o.startsWith(said(t)));
+      const main = title.split(/[:;]/)[0].trim();
+      const words = main.split(/\s+/);
+      let longer = null;
+      for (let n = short.split(/\s+/).length + 1; n <= words.length && !longer; n++) {
+        const t = cleanShortTitleTail(words.slice(0, n).join(' '));
+        if (!isShortTitleStopWord(words[n - 1]) && alone(t)) longer = t;
+      }
+      out.set(item.id, longer || title);
+    }
+  }
+  return out;
+}
+
+/** Whatever stands in for an author who is not named is printed there, and nowhere else in the citation. */
+function printedInPlace(name, ctx, { atOnce = false } = {}) {
+  if (!ctx.substituteCapture) return;
+  ctx.substituteCapture.add(name);
+  if (atOnce) ctx.suppressedVars.add(name); // a name or a title not twice there either; of a date the year and then the day
+}
+
+// What a style asks about a source is about the source: a name printed in the author's place is still its newspaper's.
 function hasVariable(item, name, ctx) {
-  if (ctx.suppressedVars.has(name)) return false;
   const val = resolveVariable(item, name, ctx);
   if (Array.isArray(val)) return val.length > 0;
   if (val && typeof val === 'object') {
@@ -1288,7 +1331,7 @@ function renderNode(el, item, ctx) {
         const attempted = attrs.variable === 'year-suffix' ? 0 : 1;
         return { runs: [], varsAttempted: attempted, varsRendered: 0 };
       }
-      if (ctx.substituteCapture) ctx.substituteCapture.add(attrs.variable);
+      printedInPlace(attrs.variable, ctx, { atOnce: true });
       return {
         runs: wrapAffixes(makeRun(str), attrs, ctx.locale, item),
         varsAttempted: 1,
@@ -1467,12 +1510,15 @@ function renderNode(el, item, ctx) {
       if (dateVal['date-parts'].length >= 2) {
         const startRuns = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale, '');
         const endRuns = formatDateTuple(dateVal['date-parts'][1], parts, attrs, ctx.locale, implicitSuffix);
-        runs = joinRunGroups([startRuns, endRuns], '–', ctx.locale.punctuationInQuote);
+        // From July to August of one year is one year where only the year is asked for.
+        const alike = runsToText(startRuns) === runsToText(formatDateTuple(dateVal['date-parts'][1], parts, attrs, ctx.locale, ''));
+        runs = alike ? endRuns : joinRunGroups([startRuns, endRuns], '–', ctx.locale.punctuationInQuote);
       } else {
         runs = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale, implicitSuffix);
       }
       if (implicitSuffix) ctx.yearSuffixApplied = true;
-    } else if (typeof dateVal.literal === 'string' && dateVal.literal.trim()) {
+    } else if (typeof dateVal.literal === 'string' && dateVal.literal.trim() && (attrs.form || !parts.length || parts.some((p) => p.attrs?.name === 'year'))) {
+      // A date in words is told once, with the year, and not again where its month and day are asked for.
       runs = makeRun(dateVal.literal.trim() + implicitSuffix);
       if (implicitSuffix) ctx.yearSuffixApplied = true;
     }
@@ -1480,6 +1526,7 @@ function renderNode(el, item, ctx) {
     if (!runs.length) {
       return { runs: [], varsAttempted: 1, varsRendered: 0 };
     }
+    printedInPlace(varName, ctx);
     return {
       runs: wrapAffixes(runs, attrs, ctx.locale, item),
       varsAttempted: 1,
@@ -1489,7 +1536,7 @@ function renderNode(el, item, ctx) {
 
   if (tag === 'number') {
     const varName = attrs.variable;
-    const raw = varName ? resolveVariable(item, varName, ctx) : '';
+    const raw = varName && !ctx.suppressedVars.has(varName) ? resolveVariable(item, varName, ctx) : '';
     if (!raw) return { runs: [], varsAttempted: 1, varsRendered: 0 };
     let formatted = String(raw).trim();
     const numMatch = /^\d+/.exec(formatted);
@@ -1501,6 +1548,7 @@ function renderNode(el, item, ctx) {
         formatted = toRoman(n);
       }
     }
+    printedInPlace(varName, ctx);
     return {
       runs: wrapAffixes(makeRun(formatted), attrs, ctx.locale),
       varsAttempted: 1,
@@ -1511,7 +1559,9 @@ function renderNode(el, item, ctx) {
   if (tag === 'label') {
     const varName = attrs.variable;
     if (!varName) return { runs: [], varsAttempted: 0, varsRendered: 0 };
-    const val = resolveVariable(item, varName, ctx);
+    // The word goes where its number goes: "11th ed." in the author's place leaves no "ed." behind.
+    const elsewhere = ctx.suppressedVars.has(varName) && !ctx.substituteCapture?.has(varName);
+    const val = elsewhere ? '' : resolveVariable(item, varName, ctx);
     if (!val) return { runs: [], varsAttempted: 1, varsRendered: 0 };
     const termName = varName === 'locator' ? (ctx.citeItem?.label || 'page') : varName;
     const pluralAttr = attrs.plural || 'contextual';
@@ -1616,7 +1666,7 @@ function extractSortKey(sortEl, item, ctx) {
       const mNodes = ctx.style.macros.get(keyEl.attrs.macro) || [];
       val = runsToText(renderSequence(mNodes, item, ctx, '').runs);
     } else if (keyEl.attrs.variable) {
-      const raw = item[keyEl.attrs.variable];
+      const raw = keyEl.attrs.variable === 'citation-number' ? ctx.citationNumber : item[keyEl.attrs.variable];
       if (raw && typeof raw === 'object' && Array.isArray(raw['date-parts'])) {
         const y = raw['date-parts'][0]?.[0];
         val = y != null ? String(y).padStart(6, '0') : '';
@@ -1626,7 +1676,8 @@ function extractSortKey(sortEl, item, ctx) {
     }
     ctx.suppressedVars = savedSuppressed;
     parts.push({
-      val: val.toLowerCase().trim(),
+      // A title stands under its first letter, whether the style sets it in quotation marks or not.
+      val: val.toLowerCase().replace(/["“”„‟«»‹›]|^\s*[‘‚']/g, '').trim(),
       desc: keyEl.attrs.sort === 'descending',
     });
   }
@@ -1697,6 +1748,7 @@ export function createCslProcessor({
   const citeLayoutEl = style.citation?.children.find((c) => c.tag === 'layout') || null;
   const citeSectionAttrs = style.citation?.attrs || {};
 
+  const shortTitles = partShortTitles(disambigScopeIds.map((id) => canonicalById.get(id)).filter(Boolean));
   const yearSuffixMap = new Map();
   const disambiguateIds = new Set();
   const extraEtAlMap = new Map();
@@ -1708,6 +1760,7 @@ export function createCslProcessor({
     const ctx = {
       style,
       locale,
+      shortTitles,
       sectionAttrs: citeSectionAttrs,
       citeItem: { key: id, sourceId: id, locator: '', label: 'page' },
       position: 'first',
@@ -1855,14 +1908,29 @@ export function createCslProcessor({
   const firstNoteNumberMap = new Map();
   let lastSingleCite = null; // { id, locator, label, suffix }
 
+  function count(id) {
+    if (citationNumberMap.has(id)) return;
+    citedOrder.push(id);
+    citationNumberMap.set(id, citedOrder.length);
+  }
+
+  // Notes are numbered from 1 in every chapter. A style that sends the reader back to a note by its number ("n 3") can
+  // mean only a note of the same chapter, so there a work is cited in full the first time in each chapter.
+  const pointsToNotes = style.isNoteStyle && String(styleXml || '').includes('first-reference-note-number');
+  function startChapter() {
+    if (!pointsToNotes) return;
+    seenIds.clear();
+    firstNoteNumberMap.clear();
+    lastSingleCite = null;
+  }
+
   function recordClusterHistory(clusterItems, { noteNumber = null } = {}) {
     for (const citeItem of clusterItems) {
       const item = resolveSource(citeItem.key);
       if (!item) continue;
       if (!seenIds.has(item.id)) {
         seenIds.add(item.id);
-        citedOrder.push(item.id);
-        citationNumberMap.set(item.id, citedOrder.length);
+        count(item.id);
         if (noteNumber != null && !firstNoteNumberMap.has(item.id)) {
           firstNoteNumberMap.set(item.id, noteNumber);
         }
@@ -1883,7 +1951,21 @@ export function createCslProcessor({
     lastSingleCite = null;
   }
 
-  function formatCitationCluster(clusterItems, { inText = false, noteNumber = null } = {}) {
+  /** unread: nobody comes past this citation, so the ones after it are written as if it were not there. */
+  function formatCitationCluster(clusterItems, { unread = false, ...options } = {}) {
+    if (!unread) return formatCluster(clusterItems, options);
+    const seen = [...seenIds], notes = [...firstNoteNumberMap], last = lastSingleCite, counted = citedOrder.length;
+    const out = formatCluster(clusterItems, options);
+    seenIds.clear();
+    for (const id of seen) seenIds.add(id);
+    firstNoteNumberMap.clear();
+    for (const [id, n] of notes) firstNoteNumberMap.set(id, n);
+    lastSingleCite = last;
+    for (const id of citedOrder.splice(counted)) citationNumberMap.delete(id);
+    return out;
+  }
+
+  function formatCluster(clusterItems, { inText = false, noteNumber = null } = {}) {
     const layoutEl = style.citation?.children.find((c) => c.tag === 'layout') || null;
     const sectionAttrs = style.citation?.attrs || {};
     const renderedItems = [];
@@ -1898,8 +1980,7 @@ export function createCslProcessor({
       const alreadySeen = seenIds.has(item.id);
       if (!alreadySeen) {
         seenIds.add(item.id);
-        citedOrder.push(item.id);
-        citationNumberMap.set(item.id, citedOrder.length);
+        count(item.id);
         if (noteNumber != null && !firstNoteNumberMap.has(item.id)) {
           firstNoteNumberMap.set(item.id, noteNumber);
         }
@@ -1932,6 +2013,7 @@ export function createCslProcessor({
       const ctx = {
         style,
         locale,
+        shortTitles,
         sectionAttrs,
         citeItem,
         position,
@@ -2036,6 +2118,7 @@ export function createCslProcessor({
         const ctx = {
           style,
           locale,
+          shortTitles,
           sectionAttrs,
           citeItem: clusterItems[0],
           position: 'first',
@@ -2087,6 +2170,7 @@ export function createCslProcessor({
     const baseCtx = {
       style,
       locale,
+      shortTitles,
       sectionAttrs,
       citeItem: null,
       position: null,
@@ -2105,8 +2189,13 @@ export function createCslProcessor({
     };
 
     const secondFieldAlign = Boolean(sectionAttrs['second-field-align']);
+    // In the order they are cited, unless the style sorts them. A work cited only where nobody comes is numbered after
+    // the ones that are read.
+    let next = citedOrder.length;
+    const numbers = new Map(uniqueItems.map((item) => [item.id, citationNumberMap.get(item.id) || (citedOrder.length ? ++next : null)]));
+    uniqueItems.sort((a, b) => numbers.get(a.id) - numbers.get(b.id));
     const prepared = uniqueItems.map((item) => {
-      const citNum = citationNumberMap.get(item.id) || null;
+      const citNum = numbers.get(item.id);
       const ySuf = yearSuffixMap.get(item.id) || '';
       const cacheKey = entryCacheScope
         ? `${entryCacheScope}\0${item.id}\0${ySuf}\0${styleUsesCitationNumber ? (citNum || 0) : 0}`
@@ -2155,7 +2244,8 @@ export function createCslProcessor({
       prepared.sort((a, b) => compareSortKeys(a.sortKey, b.sortKey));
     }
 
-    return prepared.map((x) => x.entry);
+    // A style may say that a work is not listed (Chicago cites a dictionary in the notes alone). Then there is no line for it.
+    return prepared.map((x) => x.entry).filter((entry) => entry.text.trim());
   }
 
   return {
@@ -2165,6 +2255,7 @@ export function createCslProcessor({
       class: style.styleClass,
       isNoteStyle: style.isNoteStyle,
     },
+    startChapter,
     recordClusterHistory,
     formatCitationCluster,
     formatBibliography,

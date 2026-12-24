@@ -22,10 +22,14 @@ import {
   collectTrackedArchiveFiles,
   eachAtOnce,
   getMachineHistoryTag,
+  readDay,
   readHistoryObject,
+  sha256FileStreaming,
   withHistoryLock,
 } from './engine.mjs';
 import { forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { bringingBack } from '../sync/removed.mjs';
+import { asPutBack } from '../manuscripts/paths.mjs';
 
 const JOURNAL_RE = /^\.history-restore-in-progress-[0-9a-f]{12}\.json$/;
 export const HISTORY_RESTORE_REPORT_REL = '.alexandria/last-history-restore.json';
@@ -93,10 +97,7 @@ async function draftsToLeaveWhole(base, record, leftFiles) {
 }
 
 function formatStamp(nowMs = Date.now()) {
-  return new Date(nowMs)
-    .toISOString()
-    .replace(/\.\d{3}Z$/, 'Z')
-    .replace(/:/g, '-');
+  return new Date(nowMs).toISOString().replace(/[:.]/g, '-'); // to the thousandth: what is written back comes after it
 }
 
 async function safeStat(filePath) {
@@ -256,7 +257,7 @@ export async function restoreArchiveToDay(
   assertValidSnapshotId(snapshotId);
   if (undo) keepNewerFiles = true;
 
-  return withExclusiveArchiveAccess(base, () =>
+  const done = await withExclusiveArchiveAccess(base, () =>
     withHistoryLock(base, async () => {
       // Refuse a new restore if an interrupted one still needs recovery first.
       const jPath = await historyRestoreJournalPath(base);
@@ -273,8 +274,8 @@ export async function restoreArchiveToDay(
       }
 
       const daysDir = safeResolve(base, HISTORY_DIR_NAME, 'days');
-      const record = await readJsonIfExists(safeResolve(daysDir, `${snapshotId}.json`), null);
-      if (!record || !Array.isArray(record.files)) {
+      const record = await readDay(base, snapshotId);
+      if (!record) {
         throw httpError(404, 'That day snapshot was not found.');
       }
       if (undo && !Array.isArray(record.changedByRestore)) {
@@ -286,6 +287,7 @@ export async function restoreArchiveToDay(
       // 1. Verify every required object blob BEFORE touching any live file.
       //    Only the bytes that differ from the live file are kept in memory.
       const warnings = [];
+      const notKept = [];
       const toRestore = [];
       let unchangedFiles = 0;
       const snapshotPathSet = new Set();
@@ -310,12 +312,17 @@ export async function restoreArchiveToDay(
         if (staysAsItIs(rel)) return;
         if (rel.startsWith('books/') && deletedBooks.has(rel.split('/')[1])) return;
         if (f.referenceOnly || !f.obj) {
-          // Book source binaries (EPUB/PDF) are never copied into history/objects/.
+          // The file of a book is never copied into history/objects/, and a large file may have made way for days of words.
           const liveAbs = safeResolve(base, ...rel.split('/'));
           const liveSt = await safeStat(liveAbs);
           if (!liveSt || !liveSt.isFile()) {
-            warnings.push(`Book source "${rel}" is recorded by hash only and is not currently on disk.`);
+            warnings.push(`Only the name of "${rel}" was kept on that day, and it is not in the archive now.`);
           }
+          if (undo || rel.startsWith('books/')) return;
+          const asThen =
+            liveSt?.size === f.size &&
+            (Math.round(liveSt.mtimeMs) === f.mtimeMs || (await sha256FileStreaming(liveAbs).catch(() => null)) === f.sha256);
+          if (!asThen) notKept.push(rel);
           return;
         }
         const did = byThatRestore.get(rel);
@@ -328,14 +335,15 @@ export async function restoreArchiveToDay(
           }
           return;
         }
-        const buf = await readHistoryObject(base, f.obj, f.sha256);
-        if (!buf) {
+        const then = await readHistoryObject(base, f.obj, f.sha256);
+        if (!then) {
           throw httpError(
             409,
             `Cannot restore day "${snapshotId}": historical content for "${rel}" is missing or damaged.`
           );
         }
         const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
+        const buf = asPutBack(rel, then, curBuf);
         if (curBuf && curBuf.equals(buf)) {
           unchangedFiles += 1;
           return;
@@ -354,6 +362,7 @@ export async function restoreArchiveToDay(
       });
 
       toRestore.sort((a, b) => (a.path < b.path ? -1 : 1));
+      notKept.sort();
 
       // 2. Files that came after that day.
       //    On Windows and macOS a file renamed only in upper or lower case is still the same file.
@@ -426,6 +435,7 @@ export async function restoreArchiveToDay(
           madePrivate: [],
           changedMeanwhile: [],
           leftFiles,
+          notKept,
           booksNotBroughtBack,
           preservedAt: null,
           warnings,
@@ -530,6 +540,7 @@ export async function restoreArchiveToDay(
 
         // No note is written before the rule that keeps it private.
         await keepNotesPrivate(base, madePrivate);
+        await bringingBack(base);
 
         journal.phase = 'swapping';
         await atomicWriteJson(jPath, journal);
@@ -623,6 +634,7 @@ export async function restoreArchiveToDay(
         madePrivate: madePrivate.filter((rel) => !changedMeanwhile.includes(rel)),
         changedMeanwhile,
         leftFiles,
+        notKept,
         booksNotBroughtBack,
         preservedAt: preservedRel,
         warnings,
@@ -656,6 +668,8 @@ export async function restoreArchiveToDay(
       return report;
     })
   );
+  await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+  return done;
 }
 
 export async function restoreArchiveToDaySafe(

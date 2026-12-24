@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { UNFINISHED_AGE_MS, UNFINISHED_RE, isSyncedFolder, processIsGone, weighUnfinished } from './check/files.mjs';
+import { wrote, wroteAs, wroteNot } from './writers.mjs';
 
 const DEFAULT_MAX_RENAME_ATTEMPTS = 8;
 const DEFAULT_RETRY_BASE_MS = 15;
@@ -255,6 +257,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     fh = null;
     await ops.close(handleToClose);
 
+    wroteAs(filePath, await fs.stat(tmpPath).catch(() => null));
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
@@ -283,7 +286,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     }
     if (lastErr) throw lastErr;
 
-    await rememberBare(filePath, buf);
+    await rememberWritten(filePath, buf);
     await ops.syncDir(dir);
   } catch (err) {
     if (fh) {
@@ -292,23 +295,73 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
       try { await ops.close(handleToClose); } catch {}
     }
     if (tmpCreated && tmpPath) {
+      wroteNot(filePath);
       try { await ops.unlink(tmpPath); } catch {}
     }
     throw translateWriteError(err);
   }
 }
 
-// Pages this app itself left with nothing in them, or without a line break at the end, and how they were on disk then.
-// To the archive's check, any other such page may be the work of a program that stopped while writing.
-const PAGE_RE = /\.(?:md|markdown|txt)$/i;
-const barePages = new Map();
-export const pagesLeftBare = () => barePages;
-async function rememberBare(filePath, buf) {
-  if (!PAGE_RE.test(filePath)) return;
+/** At one go, so that nothing comes between this last look and the rename. */
+const readNow = (filePath) => { try { return readFileSync(filePath, 'utf8'); } catch (err) { if (err.code === 'ENOENT') return null; throw err; } };
+const ANEW = Symbol('written by another program meanwhile');
+
+/** Whether the file holds `raw` still, or is still not there when that is null. Else `untilKept` begins anew. */
+export async function stillHolds(filePath, raw) {
+  if (readNow(filePath) === raw) return;
+  throw Object.assign(new Error('Another program is writing this file. Your changes were not saved; try again.'), { statusCode: 503, [ANEW]: true });
+}
+
+/**
+ * For a file that is read, changed and written back whole: `work` does all of that, and writes with `stillHolds` as its
+ * beforeRename. When another program wrote the file meanwhile, it is done anew with what is there now, so that no line is lost.
+ */
+export async function untilKept(work) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await work();
+    } catch (err) {
+      if (!err?.[ANEW] || tries === 6) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 20 * tries));
+    }
+  }
+}
+
+// What this app itself wrote last of each page and each list of records: how it was on disk then, when that was, and of
+// marks the bytes, and when it last wrote those that are no longer among them. The archive's check tells by it what
+// something else did to a file, a program that stopped while writing perhaps, from what you did here.
+const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/](?:notes|agents)|manuscripts|scholar|summons|discoveries|privacy|proposals)[\\/]|[\\/](?:books[\\/][^\\/]+[\\/]meta|state)\.json$/i;
+const COPY_RE = /[\\/]\.?trash[\\/]/;
+const MARKS_RE = /[\\/]notes[\\/][^\\/]+\.jsonl$/i;
+const written = new Map();
+export const lastWritten = () => written;
+async function rememberWritten(filePath, buf) {
   const key = path.resolve(filePath);
-  if (buf.length && buf.at(-1) === 10 && buf.some((b) => b > 32)) { barePages.delete(key); return; }
+  if (!KEPT_RE.test(key) || COPY_RE.test(key)) return;
   const stat = await fs.lstat(key).catch(() => null);
-  if (stat) barePages.set(key, [stat.size, stat.mtimeMs]);
+  if (stat) written.set(key, { stamp: [stat.size, stat.mtimeMs], when: Date.now(), ...(MARKS_RE.test(key) ? { buf, were: leftOut(written.get(key), buf) } : {}) });
+}
+function leftOut(was, buf) {
+  const were = new Map(was?.were);
+  const lines = new Set(buf.toString('utf8').split('\n'));
+  for (const line of was?.buf.toString('utf8').split('\n') || []) {
+    if (!line || lines.has(line)) continue;
+    try { were.set(JSON.parse(line).id, was.when); } catch { /* no mark */ }
+  }
+  return were;
+}
+/** The app moved files into their places, a backup's perhaps: as good as written, and later than any copy of what stood there. */
+export async function rememberMoved(filePaths) {
+  for (const file of filePaths) {
+    const buf = MARKS_RE.test(path.resolve(file)) ? await fs.readFile(file).catch(() => null) : Buffer.alloc(0);
+    if (buf) await rememberWritten(file, buf);
+  }
+}
+/** The app gave a file it has just written another time. */
+export async function rememberTime(filePath) {
+  const was = written.get(path.resolve(filePath));
+  const stat = was && await fs.lstat(filePath).catch(() => null);
+  if (stat) was.stamp = [stat.size, stat.mtimeMs];
 }
 
 export async function atomicWriteJson(filePath, obj, opts = {}) {
@@ -356,6 +409,8 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
       : DEFAULT_RETRY_BASE_MS;
   const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
 
+  wrote(srcPath, dstPath);
+  let moved = false;
   try {
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -364,6 +419,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
           await beforeRename({ attempt, srcPath, dstPath });
         }
         await ops.rename(srcPath, dstPath);
+        moved = true;
         lastErr = null;
         break;
       } catch (err) {
@@ -391,6 +447,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
       await ops.syncDir(srcDir);
     }
   } catch (err) {
+    if (!moved) wroteNot(srcPath, dstPath);
     throw translateWriteError(err);
   }
 }
@@ -410,12 +467,25 @@ function truncateUtf8(str, maxBytes) {
   return out;
 }
 
-function buildTrashFileName(rel) {
-  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
-  const unique = crypto.randomBytes(4).toString('hex');
+/** Whether the name of a copy in the trash, which writes `/` as `__`, could mean another page as well as this one. */
+export function trashNameReadsTwoWays(rel) {
+  const parts = rel.split(/[\\/]+/);
+  // The trash of a draft is read by its names.
+  return parts[0] !== 'manuscripts' && parts.some((p) => /__|^_|_$/.test(p));
+}
+
+/**
+ * How a name in `.trash/` begins: the time and a few letters of its own. Those say `copy` when the file itself stayed
+ * where it was, so that the check can tell it from one that was put here.
+ */
+export const trashNameStart = (copy = false) => `${new Date().toISOString().replace(/[-:.]/g, '')}-${copy ? 'copy' : ''}${crypto.randomBytes(4).toString('hex')}-`;
+
+function buildTrashFileName(rel, copy) {
+  const start = trashNameStart(copy);
   const flatRel = rel.replace(/[\\/]+/g, '__');
-  if (Buffer.byteLength(flatRel, 'utf8') <= MAX_TRASH_REL_BYTES) {
-    return `${timestamp}-${unique}-${flatRel}`;
+  // `F__a.md` would read as `F/a.md`, and pass for a copy of that page.
+  if (!trashNameReadsTwoWays(rel) && Buffer.byteLength(flatRel, 'utf8') <= MAX_TRASH_REL_BYTES) {
+    return `${start}${flatRel}`;
   }
   const pathHash = crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
   const rawExt = path.extname(rel);
@@ -423,11 +493,11 @@ function buildTrashFileName(rel) {
   const rawBase = path.basename(rel, ext).replace(/[\\/]+/g, '_');
   const maxBaseBytes = Math.max(12, MAX_TRASH_REL_BYTES - 12 - Buffer.byteLength(ext, 'utf8'));
   const shortBase = truncateUtf8(rawBase, maxBaseBytes);
-  return `${timestamp}-${unique}-${pathHash}-${shortBase}${ext}`;
+  return `${start}${pathHash}-${shortBase}${ext}`;
 }
 
 /**
- * Atomically copy an existing file into <archive>/.trash/<timestamp>-<unique>-<relative-path>
+ * Atomically copy an existing file into <archive>/.trash/<timestamp>-copy<unique>-<relative-path>
  * without modifying or removing the source file.
  * Returns the trash path if copied, or null if the source file did not exist.
  */
@@ -450,7 +520,7 @@ export async function copyToTrash(archiveDir, targetPath, opts = {}) {
   }
 
   const trashDir = safeResolve(base, '.trash');
-  const trashPath = safeResolve(trashDir, buildTrashFileName(rel));
+  const trashPath = safeResolve(trashDir, buildTrashFileName(rel, true));
 
   const writeOpts = opts && typeof opts === 'object' ? { ...opts } : {};
   delete writeOpts.beforeRename;
@@ -531,6 +601,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
 
   try {
     await ops.mkdir(trashDir, { recursive: true });
+    wrote(resolvedTarget);
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
@@ -538,6 +609,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
         lastErr = null;
         break;
       } catch (err) {
+        wroteNot(resolvedTarget);
         if (err && err.code === 'ENOENT') {
           return null;
         }

@@ -113,6 +113,24 @@ await check('a day that cannot be read is named, and comes from a backup', async
   await close(dir);
 });
 
+await check('a history that was deleted whole is mentioned, until it is back or you leave it', async () => {
+  const dir = await archive('whole');
+  const history = path.join(dir, 'history');
+  await fs.rename(history, path.join(root, 'aside'));
+  await keepDay(dir, 0); // the app has begun a new one
+  const [item, ...rest] = await run(dir);
+  assert.deepEqual([rest.length, item.code, item.name, item.problem], [0, 'past', 'Earlier versions', 'They are gone.']);
+  assert.match(item.lost, /^They went back to \d+ [A-Z][a-z]+(?: \d{4})?\.$/);
+  assert.equal((await run(dir)).length, 1, 'still said');
+  await fs.cp(path.join(root, 'aside'), history, { recursive: true });
+  assert.deepEqual(await run(dir), [], 'it is back');
+  await fs.rm(history, { recursive: true });
+  const [again] = await run(dir);
+  await resolveCheck(dir, { id: again.id, leave: true });
+  assert.deepEqual(await run(dir), []);
+  await close(dir);
+});
+
 await check('a full disk leaves the copies as they are, and another computer’s day may arrive before its copies', async () => {
   const dir = await archive('quiet');
   await spoil(copyOf(dir, NOW));

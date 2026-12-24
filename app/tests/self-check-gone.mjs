@@ -8,13 +8,15 @@ import { closeArchiveIndex } from '../server/archive.mjs';
 import { deleteConversation } from '../server/agents/threads.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
-import { atomicWriteFile, copyToTrash, moveToTrash, todayIso } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths } from '../server/history/engine.mjs';
+import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
+import { atomicWriteFile, copyToTrash, lastWritten, moveToTrash, todayIso } from '../server/fs-atomic.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, restorePageVersion } from '../server/history/engine.mjs';
+import { restoreArchiveToDay } from '../server/history/restore.mjs';
 import { trashWork } from '../server/import/works.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { evaluateAgentAccess, readPrivacyDoc, setEntityAgentAccess } from '../server/notes/privacy.mjs';
-import { moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
-import { deleteAnnotation } from '../server/writes.mjs';
+import { moveNoteOrFolder, saveNote, trashPath } from '../server/notes/store.mjs';
+import { deleteAnnotation, saveManuscriptChapter, updateAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -94,6 +96,8 @@ await check('whatever is gone is named as you know it, and comes back as it was'
   assert.equal(undone.items.length, 9);
   assert.ok(!(await there(path.join(dir, 'state.json'))));
   assert.equal((await fs.readdir(path.join(dir, '.trash'))).length, 9, 'taken back into the trash, not deleted');
+  assert.equal((await look(dir)).items.length, 9, 'Undo made the next reading forget them');
+  assert.equal((await look(dir, { full: true })).items.length, 9);
   await close(dir);
 });
 
@@ -121,6 +125,202 @@ await check('what you moved, renamed or removed in the app is not gone', async (
   await atomicWriteFile(path.join(dir, 'manuscripts/ms-door/01-the-first.md'), 'All new.');
   assert.deepEqual(listed((await look(dir)).items), []);
   await close(dir);
+});
+
+const DAILY = '---\ntags: daily\nmood: calm\n---\n## Today\n\n- Grateful for:\n';
+await check('a new page from the same template, or with one line of it, does not hide that a page is gone', async () => {
+  const dir = await archive('template', {
+    'memory/notes/daily/2026-12-20.md': DAILY + 'Nothing much.\n- Plan:\n- Read:\n- Seen:\n',
+    'memory/notes/daily/2026-12-21.md': DAILY + 'The long letter I wrote to the sea.\n- Plan:\n- Read:\n- Seen:\n',
+    'memory/notes/long.md': 'See [[Home]]\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n',
+  });
+  await lose(dir, 'memory/notes/daily/2026-12-21.md');
+  await lose(dir, 'memory/notes/long.md');
+  await put(dir, 'memory/notes/daily/2026-12-22.md', DAILY + '- Plan:\n- Read:\n- Seen:\n');
+  await put(dir, 'memory/notes/short.md', 'See [[Home]]\n');
+  assert.deepEqual(listed((await look(dir)).items).sort(), ['gone memory/notes/daily/2026-12-21.md', 'gone memory/notes/long.md']);
+  await put(dir, 'memory/notes/daily/another.md', DAILY + 'The long letter I wrote to the sea.\nAnd a line more.\n- Plan:\n- Read:\n');
+  await lose(dir, 'memory/notes/long.md').catch(() => {});
+  assert.deepEqual(listed((await look(dir)).items), ['gone memory/notes/long.md'], 'the renamed one is still called gone');
+});
+
+await check('a chapter named by its day is gone, though another of that year came since, and is called by its name', async () => {
+  const dir = await archive('years', { 'manuscripts/ms-door/2025-03-02-first.md': 'What I saw on the second of March.\n' });
+  await lose(dir, 'manuscripts/ms-door/2025-03-02-first.md');
+  await put(dir, 'manuscripts/ms-door/2025-03-05-second.md', 'Something else, three days on.\n');
+  await look(dir);
+  const { items } = await getCheck(dir);
+  assert.deepEqual(items.filter((i) => i.file?.includes('2025-')).map((i) => i.file), ['manuscripts/ms-door/2025-03-02-first.md']);
+  assert.doesNotMatch(JSON.stringify(items), /Chapter 2025/);
+});
+
+await check('something else in the trash, or something from before, does not hide that a file is gone', async () => {
+  const dir = await archive('trash', {
+    'scholar/projects/rp-one/project.json': '{"id":"rp-one"}', 'scholar/projects/rp-two/project.json': '{"id":"rp-two"}',
+    'scholar/projects/rp-three/project.json': '{"id":"rp-three"}', 'memory/notes/templates.md': 'On templates.\n', 'memory/notes/idea.md': 'Another idea.\n',
+    'scholar/quotations/q-1.json': '{"id":"q-1"}', 'templates/letter.md': 'Dear reader,\n', 'discoveries/d-7.json': '{"id":"d-7"}',
+  });
+  const stamp = (at = Date.now() + 1000) => new Date(at).toISOString().replace(/[:.]/g, '-');
+  await put(dir, `trash/scholar/projects/${stamp()}-0a1b2c-rp-two/project.json`, '{"id":"rp-two"}');
+  await put(dir, `trash/templates/${Date.now() + 1000}-0a1b2c3d-letter.md`, 'x');
+  await put(dir, `trash/arrangements/${stamp()}-idea-of-order.json`, '{}');
+  await put(dir, `trash/scholar/quotations/${stamp()}-0a1b2c-q-11.json`, '{}');
+  await put(dir, `trash/summons/${stamp(YESTERDAY - HOUR)}-s-1.json`, '{}');
+  await put(dir, 'trash/discoveries/d-7-2.json', '{}');
+  await put(dir, `trash/books/w-sea-too-${Date.now() + 1000}-0a1b/meta.json`, '{}');
+  await put(dir, 'trash/notes/manifest.jsonl', JSON.stringify({ id: 'tr-1', originalPath: 'deep/idea.md', trashedAt: new Date(YESTERDAY - HOUR).toISOString() }) + '\n');
+  await copyToTrash(dir, path.join(dir, 'manuscripts/ms-door/02-two.md')); // before it is written over, and read once more since
+  await new Promise((r) => setTimeout(r, 20)); // the trash knows its moment to the thousandth of a second
+  await look(dir);
+  const lost = ['scholar/projects/rp-one/project.json', 'memory/notes/templates.md', 'memory/notes/idea.md', 'scholar/quotations/q-1.json', 'summons/s-1.json', 'state.json', 'books/w-sea/meta.json', 'memory/notes/deep/idea.md', 'manuscripts/ms-door/02-two.md'];
+  for (const rel of [...lost, 'scholar/projects/rp-two/project.json', 'templates/letter.md', 'discoveries/d-7.json']) await lose(dir, rel);
+  assert.deepEqual((await look(dir)).items.map((i) => i.file).sort(), lost.sort());
+  assert.equal((await look(dir)).items.length, lost.length, 'one is forgotten at the next reading');
+  await put(dir, `trash/scholar/quotations/${stamp()}-0a1b2c-q-1.json`, '{}');
+  assert.ok(!(await look(dir)).items.some((i) => i.file.startsWith('scholar/quotations/')), 'thrown away in the app');
+});
+
+await check('a copy made before a file was written over does not hide that the file went missing', async () => {
+  const two = 'manuscripts/ms-door/02-two.md', idea = 'memory/notes/deep/idea.md', book = 'books/w-sea/meta.json', marks = 'notes/w-sea.jsonl', state = 'state.json';
+  const all = [two, idea, book, marks, state].sort();
+  const written = async (name) => {
+    const dir = await archive(name);
+    await saveManuscriptChapter(dir, 'ms-door', 2, { title: 'Two', text: 'The sea came in twice.\n' });
+    await saveNote(dir, 'deep/idea.md', '# Idea\n\nAnother line of it.\n');
+    await updateAnnotation(dir, 'a-001', { note: 'more salt' });
+    for (const rel of [book, state]) { // as a sync does that joins two versions
+      await copyToTrash(dir, path.join(dir, rel));
+      await atomicWriteFile(path.join(dir, rel), FILES[rel].replace('}', ',"more":1}'));
+    }
+    const kept = await fs.readdir(path.join(dir, '.trash'));
+    assert.deepEqual([kept.length, kept.filter((n) => !/^\d{8}T\d{9}Z-copy[0-9a-f]{8}-/.test(n))], [5, []]);
+    return dir;
+  };
+  // Nothing is known here of what the app wrote, as when it was stopped at once.
+  const dir = await written('copies');
+  for (const rel of all) await lose(dir, rel);
+  assert.deepEqual((await look(dir)).items.map((i) => i.file).sort(), all);
+  // Thrown away after that, they are not gone.
+  const thrown = await written('thrown');
+  await moveToTrash(thrown, path.join(thrown, two));
+  await trashPath(thrown, 'deep/idea.md');
+  await trashWork(thrown, 'w-sea');
+  await deleteAnnotation(thrown, 'a-001');
+  await moveToTrash(thrown, path.join(thrown, state));
+  assert.deepEqual(listed((await look(thrown)).items), []);
+  assert.deepEqual(listed((await runCheck(thrown, { retryMs: 0, synced: false })).items), []);
+  await Promise.all([close(dir), close(thrown)]);
+});
+
+await check('what was put back, and then went missing, is gone though it lies in the trash', async () => {
+  const two = 'manuscripts/ms-door/02-two.md', idea = 'memory/notes/deep/idea.md', book = 'books/w-sea/meta.json', marks = 'notes/w-sea.jsonl';
+  const lost = [two, idea, marks, 'state.json', 'summons/s-1.json'].sort();
+  const gone = async (dir, files) => {
+    for (const rel of files) await lose(dir, rel);
+    assert.deepEqual((await runCheck(dir, { retryMs: 0, synced: false })).items.map((i) => i.file).sort(), files);
+    await close(dir);
+  };
+  const [backed, turned, one] = await Promise.all(['put-back', 'put-to-a-day', 'put-one-back'].map((name) => archive(name)));
+  await restoreArchiveBackup(backed, (await createArchiveBackup(backed)).buffer);
+  await gone(backed, [book, ...lost].sort());
+  const [day] = await fs.readdir(path.join(turned, 'history/days'));
+  for (const rel of lost) await fs.appendFile(path.join(turned, rel), rel.endsWith('.json') ? ' ' : rel === marks ? '{"id":"a-002"}\n' : 'More of it.\n');
+  await put(turned, 'memory/notes/newer.md', 'Newer than that day.\n');
+  await restoreArchiveToDay(turned, day.replace(/\.json$/, ''), { keepNewerFiles: false });
+  await gone(turned, lost);
+  await atomicWriteFile(path.join(one, two), 'All new.\n');
+  await moveToTrash(one, path.join(one, two));
+  await restorePageVersion(one, { relPath: two, versionId: `snap:${(await fs.readdir(path.join(one, 'history/days')))[0].replace(/\.json$/, '')}` });
+  await gone(one, [two]);
+});
+
+await check('what was put back is known the next time, though the app was stopped at once', async () => {
+  const two = 'manuscripts/ms-door/02-two.md', idea = 'memory/notes/deep/idea.md', found = 'discoveries/d-1.json', rules = 'privacy/exclusions.json';
+  const more = { [found]: '{"id":"d-1"}', [rules]: '{"notes":[]}' };
+  const [turned, one, backed] = await Promise.all(['at-once-day', 'at-once-page', 'at-once-backup'].map((name) => archive(name, more)));
+  const gone = async (dir, files) => {
+    lastWritten().clear();
+    for (const rel of files) await lose(dir, rel);
+    assert.deepEqual((await runCheck(dir, { retryMs: 0, synced: false })).items.map((i) => i.file).sort(), files.sort());
+    await close(dir);
+  };
+  const dayOf = async (dir) => (await fs.readdir(path.join(dir, 'history/days')))[0].replace(/\.json$/, '');
+  for (const rel of [two, idea, found, rules]) await fs.appendFile(path.join(turned, rel), rel.endsWith('.json') ? ' ' : 'More of it.\n');
+  await restoreArchiveToDay(turned, await dayOf(turned));
+  await gone(turned, [two, idea, found, rules]);
+  await moveToTrash(one, path.join(one, two));
+  await restorePageVersion(one, { relPath: two, versionId: `snap:${await dayOf(one)}` });
+  await gone(one, [two]);
+  await restoreArchiveBackup(backed, (await createArchiveBackup(backed)).buffer);
+  await gone(backed, [two, idea, found, rules]);
+});
+
+await check('a file is the same one when its name has other capitals in the record', async () => {
+  const dir = await archive('capitals', { 'templates/daily.md': 'Dear day,\n' });
+  const at = Date.now() + 2000; // written once more after it was thrown away, both after the last reading
+  await put(dir, `trash/templates/${at - 1000}-0a1b2c3d-daily.md`, 'Dear day,\n');
+  await lose(dir, 'templates/daily.md');
+  assert.deepEqual(listed((await look(dir, { own: { 'templates/Daily.md': [10, at, at] } })).items), ['gone templates/daily.md']);
+});
+
+await check('what a restore put away long ago does not hide a later loss', async () => {
+  const lost = ['state.json', 'memory/notes/deep/idea.md', 'manuscripts/ms-door/02-two.md'];
+  const after = async (dir) => {
+    await new Promise((done) => setTimeout(done, 1100)); // those folders are named by the second
+    await keepDay(dir, Date.now() + 1000);
+    await look(dir, { full: true });
+    for (const rel of lost) await lose(dir, rel);
+    assert.deepEqual((await look(dir)).items.map((i) => i.file).sort(), [...lost].sort());
+    await close(dir);
+  };
+  const [backed, turned] = await Promise.all([archive('backed'), archive('turned')]);
+  await Promise.all([(async () => {
+    await restoreArchiveBackup(backed, (await createArchiveBackup(backed)).buffer);
+    await after(backed);
+  })(), (async () => {
+    const [day] = await fs.readdir(path.join(turned, 'history/days'));
+    for (const rel of lost) await fs.appendFile(path.join(turned, rel), rel.endsWith('.json') ? ' ' : 'More of it.\n');
+    await restoreArchiveToDay(turned, day.replace(/\.json$/, ''));
+    await after(turned);
+  })()]);
+});
+
+await check('a page made anew from a template does not hide the pages that were made from it', async () => {
+  const lines = ['- Grateful for:', '- Plan for today:', '- What I read:', '- What I saw:'];
+  const days = Object.fromEntries(['19', '20', '21'].map((d) => [`memory/notes/daily/2026-12-${d}.md`, `---\ntags: daily\n---\n${lines.join('\n')}\nWritten on the ${d}th.\n`]));
+  const dir = await archive('templates', { ...days, 'templates/daily.md': `---\ntags: daily\n---\n${lines.join('\n')}\n` });
+  await lose(dir, 'memory/notes/daily');
+  await put(dir, 'memory/notes/daily/2026-12-22.md', `---\ntags: daily\n---\n${lines.join('\n')}\n`);
+  assert.equal((await look(dir)).items.length, 3, 'an untouched one');
+  await put(dir, 'memory/notes/daily/2026-12-22.md', `${lines.join('\n')}\nWritten today.\n`);
+  assert.equal((await look(dir)).items.length, 3, 'one with words of its own');
+  const alone = await archive('diary', { 'memory/notes/daily/2026-12-21.md': days['memory/notes/daily/2026-12-21.md'] });
+  await lose(alone, 'memory/notes/daily/2026-12-21.md');
+  await put(alone, 'memory/notes/daily/2026-12-22.md', lines.join('\n'));
+  assert.equal((await look(alone)).items.length, 1, 'the only page, and no template to compare with');
+});
+
+await check('a page renamed and added to is not gone, though a copy of the old one stands beside it', async () => {
+  const words = 'Buy seeds.\n\nDig the bed.\n';
+  const dir = await archive('copied', { 'memory/notes/plan.md': words, 'memory/notes/plan for May.md': words });
+  await fs.rename(path.join(dir, 'memory/notes/plan.md'), path.join(dir, 'memory/notes/trip.md'));
+  await fs.appendFile(path.join(dir, 'memory/notes/trip.md'), '\nWater it.\n');
+  assert.deepEqual(listed((await look(dir)).items), []);
+});
+
+await check('on a synced folder, what was thrown away on another computer is not gone, though it is heard of late', async () => {
+  const long = Array.from({ length: 300 }, (_, i) => `Line ${i} of it.`).join('\n'); // a short one has no blocks on Windows, as if it were in the cloud
+  const dir = await archive('late', { 'memory/notes/deep/idea.md': long, 'memory/notes/deep/other.md': long + '\nAnd more.' });
+  const file = path.join(dir, 'memory/notes/deep/idea.md');
+  const thrown = Date.now() - 60 * 1000;
+  await look(dir, { synced: true }); // still here, though it was thrown away there a minute ago
+  await fs.mkdir(path.join(dir, `trash/notes/tr-${thrown}-0a1b2c3d`), { recursive: true });
+  await fs.copyFile(file, path.join(dir, `trash/notes/tr-${thrown}-0a1b2c3d/idea.md`));
+  await fs.rm(file);
+  await put(dir, 'trash/notes/manifest.jsonl', JSON.stringify({ id: `tr-${thrown}-0a1b2c3d`, originalPath: 'deep/idea.md', trashedAt: new Date(thrown).toISOString() }) + '\n');
+  await lose(dir, 'memory/notes/deep/other.md');
+  assert.deepEqual((await look(dir, { synced: true, now: Date.now() + 1 })).items, []);
+  assert.deepEqual(listed((await look(dir, { synced: true, now: Date.now() + 11 * 60 * 1000 })).items), ['gone memory/notes/deep/other.md']);
 });
 
 await check('what another program moved or renamed is not gone', async () => {

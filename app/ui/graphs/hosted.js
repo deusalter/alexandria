@@ -24,12 +24,15 @@
      light(set)                 a Set of nodes that stand out while the rest recedes; null: as it was
      bring(nodes, free)         eases the camera until these nodes lie inside the rectangle free { x, y, w, h } and can be read
      freed(free)                that rectangle has another size while something is chosen; only a drawing that keeps to it needs this
+     below(px)                  so much at the foot belongs to the app; only a drawing with an edge of its own needs this
      at(i)                      [x, y] of node i in the window, or null when it is out of sight
      view(), giveBack(view)     where the camera is; and easing back to exactly there
      move(dx, dy)               by a part of the window, 1 being all of it
      zoom(times)                about the middle of the window
      whole()                    all of it
      pickLink(x, y)             the link under the pointer, or -1 */
+import { pictureOf } from './picture.js';
+
 export const HOSTED = new URLSearchParams(location.search).get('hosted') === '1';
 const FOUND = 40;
 const TIES = 200; // more than anyone reads; the card says how many there are
@@ -191,6 +194,7 @@ export function hosted(g) {
     clear: m => void clear({ back: !!m.back, quiet: true }),
     room(m) {
       Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0)));
+      g.below?.(room.bottom);
       freed();
     },
     whole: () => g.whole(),
@@ -216,6 +220,7 @@ export function hosted(g) {
     view: g.view,
     at: g.at,
     resting: g.sched.isResting,
+    picture: how => pictureOf(g.sched, how),
     lit: () => (chosenLink >= 0 ? [about(edges[chosenLink].source), about(edges[chosenLink].target)] : chosen >= 0 ? [about(chosen)] : []),
   });
   say({ type: 'graph.ready', index: indexNodes() });

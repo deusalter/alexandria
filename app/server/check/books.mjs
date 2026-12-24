@@ -11,6 +11,7 @@ const PICTURE = /^assets\/([^/\\]+)$/;
 const MOST_NAMES = 12;
 const SOURCE = /^books\/[^/]+\/source\.[a-z0-9]+$/i;
 const SOURCE_NAMES = { epub: 'epub', pdf: 'pdf', docx: 'docx', md: 'md', txt: 'txt', html: 'html', web: 'html' };
+const PAGE_ENDING = /\.(html?|xhtml)$/i;
 // The files books came from are large. Each full reading goes on with those that were read longest ago.
 const MOST_PROVED = 4 * 1024 * 1024 * 1024;
 
@@ -18,6 +19,15 @@ export const isChapter = (rel) => CHAPTER.test(rel);
 const parse = (buf) => { try { return JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, '')); } catch { return null; } };
 const plainName = (v) => (typeof v === 'string' && v && !/[\\/]/.test(v) && !v.startsWith('.') ? v : null);
 export const coverFile = (meta) => plainName(typeof meta?.cover === 'string' ? meta.cover : meta?.cover?.file);
+export const isSource = (rel) => SOURCE.test(rel);
+/** What the file a book came from must be, or null when its details do not say. */
+export const hashOf = (meta) => (typeof meta?.sourceHash === 'string' && meta.sourceHash.trim().toLowerCase()) || null;
+/** The name that file has beside the book, or null when none is expected there. */
+export function sourceFile(meta) {
+  const format = String(meta?.sourceFormat || '').toLowerCase();
+  const name = hashOf(meta) && SOURCE_NAMES[format];
+  return name ? `source.${(format === 'html' && PAGE_ENDING.exec(meta.sourceFilename)?.[1].toLowerCase()) || name}` : null;
+}
 export const chapterIds = (meta) => (Array.isArray(meta?.textIds) ? meta.textIds.filter((id) => typeof id === 'string' && id) : []);
 
 /** The id of a chapter and the pictures it shows, or null when these bytes are not a chapter with its words. */
@@ -70,7 +80,7 @@ const many = (n, one, more) => (n === 1 ? one : `${n.toLocaleString('en')} ${mor
 
 /** What is wrong with one book, said plainly: the chapters first. */
 export function saidOf(parts, { total, called }) {
-  const of = (is, why) => parts.filter((p) => p.is === is && p.why === why);
+  const of = (is, why) => parts.filter((p) => p.is === is && (p.lost ? 'gone' : p.why) === why);
   const said = [];
   const chapters = (list, how) => {
     if (!list.length) return;
@@ -96,9 +106,9 @@ export function saidOf(parts, { total, called }) {
 
 /** What stays so in a book that is left as it is, for the line will not be there to say it. */
 export function staysOf(parts, { total, called }) {
-  const chapters = parts.filter((p) => p.is === 'chapter' && (p.why === 'gone' || p.why === 'broken'));
+  const chapters = parts.filter((p) => p.is === 'chapter' && (p.why === 'gone' || p.why === 'broken' || p.lost));
   if (chapters.length) {
-    const how = chapters.every((p) => p.why === 'gone') ? 'gone' : chapters.every((p) => p.why === 'broken') ? 'unreadable' : 'missing';
+    const how = chapters.every((p) => p.why === 'gone' || p.lost) ? 'gone' : chapters.every((p) => p.why === 'broken') ? 'unreadable' : 'missing';
     const name = chapters.length === 1 && called(chapters[0].textId);
     if (chapters.length === total) return `${total === 1 ? 'Its words stay' : 'All its chapters stay'} ${how} in the Reader.`;
     return `${name ? `The chapter “${name}” stays` : chapters.length === 1 ? 'A chapter stays' : `${chapters.length.toLocaleString('en')} chapters stay`} ${how} in the Reader.`;
@@ -106,8 +116,9 @@ export function staysOf(parts, { total, called }) {
   if (parts.some((p) => p.is === 'chapter')) return 'Its chapters stay as they are in the Reader.';
   const pictures = parts.filter((p) => p.is === 'picture').length;
   const source = parts.find((p) => p.is === 'source');
-  if (source && parts.length === 1) return `The file it came from stays ${source.why === 'gone' ? 'gone' : 'damaged'}.`;
-  return `${[parts.some((p) => p.is === 'cover') && 'its cover', pictures && (pictures === 1 ? 'a picture in it' : `${pictures.toLocaleString('en')} pictures in it`)].filter(Boolean).join(' and ').replace(/^./, (c) => c.toUpperCase())} ${parts.length === 1 ? 'stays' : 'stay'} missing.`;
+  const shown = [parts.some((p) => p.is === 'cover') && 'its cover', pictures && (pictures === 1 ? 'a picture in it' : `${pictures.toLocaleString('en')} pictures in it`)].filter(Boolean);
+  const said = [shown.length && `${shown.join(' and ')} ${shown.length === 1 && pictures < 2 ? 'stays' : 'stay'} missing`, source && `the file it came from stays ${source.why === 'gone' ? 'gone' : 'damaged'}`].filter(Boolean).join(', and ');
+  return `${said.replace(/^./, (c) => c.toUpperCase())}.`;
 }
 
 /** A picture that holds nothing: no bytes, or only zeros where every picture says what it is. */
@@ -130,6 +141,8 @@ async function partsOf(base, dir, meta, own, { states, read, inCloud, proof }) {
   for (const rel of own) if (isChapter(rel)) here.set(path.posix.basename(rel), states[rel] ? states[rel][3] ?? null : undefined);
   const placed = new Map([...here].filter(([, id]) => ids.includes(id)).map(([name, id]) => [id, name]));
   const place = chapterPlaces(ids, here);
+  const atHome = (id) => here.get(place.get(id)) === id;
+  for (const id of placed.keys()) if (atHome(id)) placed.set(id, place.get(id)); // whatever other copy there is of it
   const wanting = new Set(ids.filter((id) => !placed.has(id)));
   // The book is read in the order of the names. When some changed places, all of those are put right.
   const order = [...placed].sort((a, b) => a[1].localeCompare(b[1], 'en', { numeric: true })).map(([id]) => ids.indexOf(id));
@@ -137,7 +150,10 @@ async function partsOf(base, dir, meta, own, { states, read, inCloud, proof }) {
   const names = new Set(place.values());
   if (astray.every(([, name]) => names.has(name))) for (const [id] of astray) wanting.add(id);
   // What stands where another belongs has to go back to its own place as well.
-  for (const id of wanting) if (ids.includes(here.get(place.get(id)))) wanting.add(here.get(place.get(id)));
+  for (const id of wanting) {
+    const there = here.get(place.get(id));
+    if (ids.includes(there) && !atHome(there)) wanting.add(there);
+  }
   for (const id of wanting) {
     const name = place.get(id);
     const rel = `${dir}/text/${name}`;
@@ -153,7 +169,8 @@ async function partsOf(base, dir, meta, own, { states, read, inCloud, proof }) {
         why = 'foreign';
       }
     }
-    parts.push({ rel, is: 'chapter', why, textId: id });
+    // Another chapter of the book stands in its place, and it is nowhere itself.
+    parts.push({ rel, is: 'chapter', why, textId: id, ...(why === 'moved' && !placed.has(id) ? { lost: true } : {}) });
   }
   const mine = new Set(own);
   const cover = coverFile(meta);
@@ -171,10 +188,10 @@ async function partsOf(base, dir, meta, own, { states, read, inCloud, proof }) {
     if (stat?.isFile() && !isOnlineOnly(stat, inCloud) && await holdsNothing(file, stat).catch(() => false)) parts.push({ rel, is, why: 'broken' });
   }
   // The file it came from: there, and once in a while read to see that it is still the same.
-  const name = SOURCE_NAMES[String(meta.sourceFormat || '').toLowerCase()];
-  if (name && typeof meta.sourceHash === 'string') {
+  const name = sourceFile(meta);
+  if (name) {
     const kept = own.find((rel) => SOURCE.test(rel));
-    if (!kept) parts.push({ rel: `${dir}/source.${name}`, is: 'source', why: 'gone' });
+    if (!kept) parts.push({ rel: `${dir}/${name}`, is: 'source', why: 'gone' });
     else if (proof && !proof.ok) parts.push({ rel: kept, is: 'source', why: 'broken' });
   }
   for (const part of parts) {
@@ -203,12 +220,12 @@ async function proveSources(base, own, { before, states, full, inCloud, now }) {
     if (left <= 0) break;
     left -= size;
     try {
-      const { sourceHash } = parse(await fs.readFile(path.join(base, dir, 'meta.json'))) || {};
-      if (typeof sourceHash !== 'string') continue;
+      const known = hashOf(parse(await fs.readFile(path.join(base, dir, 'meta.json'))));
+      if (!known) continue;
       const hash = crypto.createHash('sha256');
       const fh = await fs.open(path.join(base, ...rel.split('/')), 'r');
       for await (const chunk of fh.createReadStream()) hash.update(chunk);
-      proofs.set(dir, { ...proofs.get(dir), ok: hash.digest('hex') === sourceHash.trim().toLowerCase(), at: now });
+      proofs.set(dir, { ...proofs.get(dir), ok: hash.digest('hex') === known, at: now });
     } catch { /* busy: another time */ }
   }
   return proofs;
@@ -249,7 +266,7 @@ export async function lookAtBooks(base, { files: all, states, pictures, unread, 
       const called = (id) => toc.get(id)?.label;
       const names = parts.filter((p) => p.is === 'chapter').map((p) => called(p.textId)).filter(Boolean);
       books[dir] = {
-        key, ...kept, parts, hash: typeof meta.sourceHash === 'string' ? meta.sourceHash.trim().toLowerCase() : null, seen: was?.parts ? was.seen : now, meta: states[metaRel].slice(0, 2), problem: saidOf(parts, { total, called }), stays: staysOf(parts, { total, called }),
+        key, ...kept, parts, hash: hashOf(meta), seen: was?.parts ? was.seen : now, meta: states[metaRel].slice(0, 2), problem: saidOf(parts, { total, called }), stays: staysOf(parts, { total, called }),
         opens: parts.filter((p) => p.is === 'chapter').length < total,
         ...(names.length > 1 ? { detail: names.slice(0, MOST_NAMES).join(', ') + (names.length > MOST_NAMES ? '…' : '') } : {}),
       };

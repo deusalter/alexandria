@@ -141,12 +141,13 @@ kit.registerTheme({
   graph: 'pixelfield',
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The colour bar at the right edge prints itself as you read.',
   slots: {
+    strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // A press sheet: every cover pulled in two inks, its title beside it.
     shelf(el, ctx) {
       const { h } = kit, beside = 104;
       kit.grid(el, ctx, {
         spine: { font: '400 "Newsreader"' },
-        least: 162, most: 560, across: 22, down: 18, tall: w => (w - beside) * 1.5,
+        least: 162, most: 560, across: 22, down: 14, head: 7, tall: w => (w - beside) * 1.5,
         title: (w, h) => ({ wide: beside - 18, high: h * .72, leading: 1.1, lines: 5 }),
         draw(w, b, { u, night, size, name: nameOf }) {
           const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1;

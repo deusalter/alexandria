@@ -216,12 +216,13 @@ async function run() {
       // Unambiguous patterns match everywhere (including free notes folders)
       assert.equal(parseConflictFilename('01-opening.sync-conflict-20261222-143012-MAC01.md', sibs)?.provider, 'syncthing');
       assert.equal(parseConflictFilename("01-opening (Work Mac's conflicted copy 2026-12-22).md", sibs)?.provider, 'dropbox');
-      assert.equal(parseConflictFilename('01-opening-DESKTOP-9K2A.md', sibs)?.provider, 'onedrive');
+      assert.equal(parseConflictFilename('01-opening-DESKTOP-9K2AB1C.md', sibs)?.provider, 'onedrive');
       assert.equal(parseConflictFilename('01-opening.md.orig', sibs)?.provider, 'git');
       assert.equal(parseConflictFilename('01-opening.conflict-20261222-143012-win32.md', sibs)?.provider, 'alexandria');
 
       // Ambiguous numbered/copy names match ONLY in structured archive directories (`allowAmbiguous: true`)
       assert.equal(parseConflictFilename('01-opening - Copy.md', sibs, { allowAmbiguous: true })?.provider, 'onedrive');
+      assert.equal(parseConflictFilename('01-opening-DESKTOP-HOME.md', sibs, { allowAmbiguous: true })?.provider, 'onedrive');
       assert.equal(parseConflictFilename('01-opening-MacBook-Pro.md', sibs, { allowAmbiguous: true })?.provider, 'onedrive');
       assert.equal(parseConflictFilename('01-opening (1).md', sibs, { allowAmbiguous: true })?.provider, 'onedrive');
       assert.equal(parseConflictFilename('01-opening 2.md', sibs, { allowAmbiguous: true })?.provider, 'icloud');
@@ -238,6 +239,7 @@ async function run() {
         'Trip (2).md',
         'Plan - Copy.md',
         'Essay-iMac.md',
+        'Essay-LAPTOP-GAMING.md',
         'Lecture 12.md',
       ]) {
         assert.equal(parseConflictFilename(ordinary, sibs), null, `Ordinary filename "${ordinary}" must not be treated as a conflict`);
@@ -305,6 +307,14 @@ async function run() {
       assert.equal(sm.merged._rev['hand.state'].seq, 5);
       assert.equal(sm.merged.reading['w-1'].textId, 't-1-3');
       assert.equal(sm.merged.reading['w-2'].textId, 't-2-1');
+
+      // A list that remembers when each thing was put in or taken out: what was done on both computers stays, the later counts.
+      const [p, q, r] = ['{"at":"p"}', '{"at":"q"}', '{"at":"r"}'], copy = (at, list, last) => ({ 'bookmarks.w-1': list.map((x) => JSON.parse(x)), _rev: { 'bookmarks.w-1': { seq: at, at, last } } });
+      const old = '{"at":"old"}', here = copy(3000, [p, r], { [p]: 10, [r]: 40, broken: 5 }), there = copy(2000, [old, q], { [p]: 30, [q]: 20 });
+      for (const both of [mergeStateJson(here, there), mergeStateJson(there, here)]) {
+        assert.deepEqual(both.merged['bookmarks.w-1'].map((x) => x.at).sort(), ['old', 'q', 'r'], 'p was taken out there after it was put in here; one without a time stays');
+        const { [p]: outP, [q]: inQ, [r]: inR } = both.merged._rev['bookmarks.w-1'].last; assert.deepEqual([outP, inQ, inR], [30, 20, 40]);
+      }
 
       // Legacy state.json without `_rev`: arrangement absent in newer copy must still not be resurrected
       const leg = mergeStateJson(
@@ -445,7 +455,7 @@ async function run() {
       // Run deliberately bad syncs from B -> A across all 5 sync program styles!
       await badSyncOneWay(dirB, dirA, { provider: 'syncthing', device: 'MAC01', syncRelPaths: ['manuscripts/ms-voyage/01-opening.md'] });
       await badSyncOneWay(dirB, dirA, { provider: 'dropbox', device: 'MacBook', syncRelPaths: ['memory/yours/2026-12-22-morning.md'] });
-      await badSyncOneWay(dirB, dirA, { provider: 'onedrive', device: 'MAC99', syncRelPaths: ['memory/notes/Research/Harbour.md'] });
+      await badSyncOneWay(dirB, dirA, { provider: 'onedrive', device: 'MAC99X1', syncRelPaths: ['memory/notes/Research/Harbour.md'] });
       await badSyncOneWay(dirB, dirA, { provider: 'icloud', syncRelPaths: ['books/w-moby/meta.json'] });
       await badSyncOneWay(dirB, dirA, { provider: 'git', device: 'mac', syncRelPaths: ['memory/notes/Research/GitNote.md'] });
 
@@ -484,14 +494,14 @@ async function run() {
 
       // Waiting conflict copies must NOT appear in Notes list, Find, Graph, or Daybook
       assert.ok(
-        !notesListAfter.notes.some((n) => /DESKTOP-MAC99/i.test(n.path)),
+        !notesListAfter.notes.some((n) => /DESKTOP-MAC99X1/i.test(n.path)),
         `Conflict copies leaked into /api/notes/list: ${JSON.stringify(notesListAfter.notes.map((n) => n.path))}`
       );
       const searchFind = await (await apiA.fetch('/api/search?q=' + encodeURIComponent('Tide table from Computer B'))).json();
       assert.equal(searchFind.total, 0, 'Unresolved OneDrive conflict copy must not appear in Find');
       const graphData = await (await apiA.fetch('/api/graph')).json();
       assert.ok(
-        !graphData.nodes.some((n) => /DESKTOP-MAC99|sync-conflict|conflicted copy/i.test(String(n.id || ''))),
+        !graphData.nodes.some((n) => /DESKTOP-MAC99X1|sync-conflict|conflicted copy/i.test(String(n.id || ''))),
         'Conflict copies must not appear as nodes in /api/graph'
       );
       const corpusData = await (await apiA.fetch('/api/corpus.json?mode=lean')).json();
@@ -599,7 +609,7 @@ async function run() {
 
     await check('append-only notes/*.jsonl auto-merges distinct annotations and surfaces same-record edit conflicts', async () => {
       // Both Server A and Server B create a brand-new annotation independently on the same book!
-      // Both will allocate `a-002` on their own copy.
+      // Both count on to 2 on their own copy, each with a tail of its own.
       const rA = await apiA.fetch('/api/annotations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

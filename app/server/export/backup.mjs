@@ -10,6 +10,7 @@ import {
   atomicWriteJson,
   ensureDir,
   readJsonIfExists,
+  rememberMoved,
   safeResolve,
 } from '../fs-atomic.mjs';
 import { ensureArchiveLayout } from '../archive.mjs';
@@ -17,6 +18,8 @@ import { getActiveArchiveIndex, closeArchiveIndex, retainArchiveIndex } from '..
 import { flushAndCloseNoteIndex } from '../notes/index-db.mjs';
 import { attachArchiveEvents } from '../events.mjs';
 import { withExclusiveArchiveAccess } from '../archive-gate.mjs';
+import { bringingBack } from '../sync/removed.mjs';
+import { recoverInterruptedReplaces } from '../import/common.mjs';
 
 export const BACKUP_FORMAT = 'alexandria-archive-backup';
 export const BACKUP_VERSION = 1;
@@ -205,7 +208,7 @@ function formatTrashStamp(date) {
   const hh = String(date.getUTCHours()).padStart(2, '0');
   const mm = String(date.getUTCMinutes()).padStart(2, '0');
   const ss = String(date.getUTCSeconds()).padStart(2, '0');
-  return `${y}-${m}-${d}T${hh}-${mm}-${ss}`;
+  return `${y}-${m}-${d}T${hh}-${mm}-${ss}-${String(date.getUTCMilliseconds()).padStart(3, '0')}`;
 }
 
 function isValidCalendarDate(dateStr) {
@@ -345,6 +348,16 @@ async function pathExists(p) {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** The folder backups go to, made if it can be. One on a disk that is not plugged in cannot. */
+async function ensureBackupFolder(folder) {
+  try {
+    await ensureDir(folder);
+  } catch (err) {
+    if (await pathExists(folder)) throw err;
+    throw httpError(409, 'The folder is not there.');
   }
 }
 
@@ -1408,9 +1421,17 @@ async function collectArchiveFileEntries(
   const rootReal = await fs.realpath(base);
   const activeRealpaths = new Set([process.platform === 'win32' ? rootReal.toLowerCase() : rootReal]);
   const collected = [];
+  const listed = new Map(); // by its name in small letters
   let runningBytes = 0;
 
   async function addRegularFile(fullPath, relPosix) {
+    const named = listed.get(relPosix.toLowerCase());
+    if (named) {
+      if (named.path === relPosix) return;
+      // Renamed only in its capitals since it was listed: one file, not two.
+      const [was, is] = await Promise.all([fs.stat(named.fullPath, { bigint: true }), fs.stat(fullPath, { bigint: true })]);
+      if (was.ino === is.ino && was.dev === is.dev) return;
+    }
     // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits match.
     if (collected.length + 1 >= maxEntries) {
       throw httpError(
@@ -1424,6 +1445,7 @@ async function collectArchiveFileEntries(
       throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
     }
     collected.push({ path: relPosix, fullPath, size, sha256 });
+    listed.set(relPosix.toLowerCase(), { path: relPosix, fullPath });
   }
 
   async function walk(currentDir, relPrefix) {
@@ -1504,6 +1526,9 @@ async function collectArchiveFileEntries(
     }
   }
 
+  await walk(base, '');
+  // And once more for what arrived meanwhile: a file moved into a folder already listed, out of one not yet
+  // listed, is seen nowhere the first time. Where it was, if that was listed, reading it fails and all starts again.
   await walk(base, '');
   collected.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   assertNoPathCollisions(
@@ -1703,7 +1728,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             writtenPath = path.resolve(options.destPath);
           } else {
             const resolvedDir = path.resolve(options.destDir);
-            await ensureDir(resolvedDir);
+            await ensureBackupFolder(resolvedDir);
             archiveId = await resolveBackupTag(base, options.archiveId);
             const dateStr = formatUtcDate(now);
             const timeStr = formatUtcTimeCompact(now);
@@ -2269,7 +2294,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
   try {
     const inspected = await inspectBackupSource(source, { maxEntries, maxBytes });
 
-    return await withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
+    const done = await withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
       await ensureDir(base);
 
       const trashRoot = safeResolve(base, '.trash');
@@ -2291,6 +2316,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       const preservedName = `pre-restore-${stamp}-${rand}`;
       const stagingDir = safeResolve(trashRoot, stagingName);
       const preservedAt = safeResolve(trashRoot, preservedName);
+      // The restore clears .alexandria/, so what a cut-short replace left there is put back first.
+      await recoverInterruptedReplaces(base);
       const interruptedDir = safeResolve(trashRoot, `interrupted-restore-${stamp}-${rand}`);
       const stagedShaMap = new Map();
 
@@ -2410,6 +2437,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       });
 
       // 4. Move staged contents into archiveDir without clobbering concurrent writes, then ensure layout.
+      await bringingBack(base).catch(() => {});
       const movedIntoArchive = new Set();
       let preservedConcurrent = false;
       try {
@@ -2536,6 +2564,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
         throw wrapped;
       }
 
+      await rememberMoved([...stagedShaMap.keys()].map((rel) => safeResolve(base, ...rel.split('/')))).catch(() => {});
+
       // 5. Remove temporary staging directory and crash marker; preservedAt stays intact under .trash/.
       try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
       await fs.unlink(markerPath).catch(() => {});
@@ -2551,6 +2581,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       }
       return result;
     }));
+    await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base, { anew: true })).catch(() => {});
+    return done;
   } finally {
     await source.close();
   }
@@ -2743,7 +2775,7 @@ export async function listBackups(folder, options = {}) {
   try {
     dirEntries = await fs.readdir(absFolder, { withFileTypes: true });
   } catch (err) {
-    if (err && err.code === 'ENOENT') return [];
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
     throw err;
   }
 
@@ -2952,7 +2984,7 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
   }
 
   const archiveId = await resolveBackupTag(base);
-  await ensureDir(settings.folder);
+  await ensureBackupFolder(settings.folder);
   const today = formatUtcDate(nowDate);
   const existing = await listBackups(settings.folder, { archiveId });
   const todaysBackup = existing.find((b) => b.date === today);
@@ -3021,16 +3053,19 @@ export function startBackupScheduler(
   const ms = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : 60 * 60 * 1000;
   let stopped = false;
   let running = false;
+  let failed = null;
 
   const tick = async () => {
     if (stopped || running) return;
     running = true;
     try {
       const result = await runScheduledBackupIfDue(archiveDir);
+      failed = null;
       if (result.ran && typeof onBackup === 'function') {
         onBackup(result);
       }
     } catch (err) {
+      failed = { at: new Date().toISOString(), error: err.message };
       if (typeof onError === 'function') {
         onError(err);
       }
@@ -3048,6 +3083,10 @@ export function startBackupScheduler(
   }
 
   return {
+    /** The last daily backup that was due and could not be made, or null. */
+    get failed() {
+      return failed;
+    },
     stop() {
       stopped = true;
       clearInterval(timer);

@@ -10,6 +10,9 @@ const LETTER = new RegExp(`[${WORD}]`, 'u'), BETWEEN = new RegExp(`[^${WORD}]+`,
 // Signs over and under letters, and the stroke that lengthens a word: they stay in the text, and a term is found through them.
 const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5\\u05c7\\u0610-\\u061a\\u0640\\u064b-\\u065f\\u0670\\u06d6-\\u06ed]', SIGNS = new RegExp(SIGN, 'g'), SIGNED = new RegExp(SIGN);
 
+/** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
+export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
+
 /** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. */
 export function termsOf(typed) {
   const out = [], q = fold(typed).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
@@ -37,8 +40,9 @@ function span(text, { s, whole }, from = 0) {
 export const seek = (text, term, from) => { const at = span(text, term, from); return at ? at[0] : -1; };
 export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(text, t) >= 0);
 
-/** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the first match. */
-export function marked(text, terms, most = Infinity) {
+/** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the first match,
+    or from at most `ahead` characters before it, however short the text is. */
+export function marked(text, terms, most = Infinity, ahead = 0) {
   text = String(text || ''); const folded = fold(text);
   const found = [], at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u;
   for (const t of terms) for (let x = span(folded, t); x; x = span(folded, t, x[1])) found.push(x);
@@ -48,8 +52,9 @@ export function marked(text, terms, most = Infinity) {
     const last = at.at(-1); if (last && gap.test(text.slice(last[1], a))) last[1] = Math.max(last[1], b); else at.push([a, b]);
   }
   let from = 0, to = text.length;
-  if (to > most) {
-    if (at.length && at[0][0] > most / 4) { const cut = text.indexOf(' ', at[0][0] - Math.round(most / 4)); from = cut >= 0 ? cut + 1 : Math.max(0, at[0][0] - Math.round(most / 4)); }
+  if (to > most || ahead) {
+    const near = ahead || Math.round(most / 4);
+    if (at.length && at[0][0] > near) { const cut = text.indexOf(' ', at[0][0] - near); from = cut >= 0 ? cut + 1 : at[0][0] - near; }
     if (from > (at[0] || [0])[0]) from = at[0][0];
     if (from + most < to) { const cut = text.lastIndexOf(' ', from + most); to = cut > from ? cut : from + most; }
   }

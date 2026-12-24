@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { closeArchiveIndex } from '../server/archive.mjs';
+import { findFilesInBackups } from '../server/check/backups.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { rebuildBooks } from '../server/check/rebuild.mjs';
 import { readState } from '../server/check/scan.mjs';
@@ -89,6 +90,25 @@ await check('what the days no longer hold whole comes from the newest backup tha
   await resolveCheck(dir, { undo: done.undo });
   assert.equal(await read(dir, 'memory/notes/harbour.md'), null);
   assert.equal(await read(dir, 'state.json'), '');
+  await close(dir);
+});
+
+await check('a backup that goes bad after it was looked at is passed over, and one that takes long still ends', async () => {
+  const dir = await archive('bad', { backup: true });
+  const folder = path.join(root, 'bad-backups');
+  const [old] = await fs.readdir(folder);
+  const newer = path.join(folder, old.replace(/\d{4}-\d\d-\d\d/, todayIso()));
+  await fs.copyFile(path.join(folder, old), newer);
+  await spoilDays(dir);
+  await lose(dir, 'memory/notes/harbour.md');
+  const listed = async () => (await run(dir), (await readState(dir)).items[0].fix);
+  assert.equal((await listed()).backup, newer);
+  await fs.writeFile(newer, 'nothing');
+  await assert.rejects(resolveCheck(dir, { id: (await run(dir))[0].id }), { statusCode: 409 });
+  assert.equal((await listed()).backup, path.join(folder, old));
+  const rels = Array.from({ length: 250 }, (_, i) => `memory/notes/${i}.md`);
+  const { found, left } = await findFilesInBackups(['memory/notes/harbour.md', ...rels], { backups: [{ file: path.join(folder, old), at: 1 }], sound: () => true, until: 0 });
+  assert.deepEqual([[...found.keys()], left.size], [['memory/notes/harbour.md'], 151]);
   await close(dir);
 });
 
