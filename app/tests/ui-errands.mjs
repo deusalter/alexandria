@@ -12,6 +12,7 @@ import { resetConversationRunner, setConversationRunner } from '../server/agents
 import { setErrandPartChars } from '../server/agents/errands.mjs';
 import { listProposedNotes, proposeNote, updateProposedNoteStatus } from '../server/memory/index.mjs';
 import { inkOn } from '../ui/js/mind/pile.js';
+import { marksOnWords } from './helpers/marks.mjs';
 import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
@@ -63,7 +64,7 @@ try {
   page.setDefaultNavigationTimeout(20_000);
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }, { id: 'codex', installed: true, version: '1' }, { id: 'antigravity', installed: false }] }));
-  const open = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForSelector('#main .page', { timeout: 20_000 }); };   // the whole app again, on a busy machine
+  const open = async (hash, theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`); await page.waitForSelector('#main .page', { timeout: 20_000 }); };   // the whole app again, on a busy machine
   const said = () => page.locator('.ec').evaluateAll(all => all.map(x => x.querySelector('.ec-say').textContent));
   const chosen = () => page.locator('.ec.on .ec-say').textContent();
   const text = async sel => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
@@ -178,6 +179,7 @@ try {
     await page.getByRole('button', { name: 'Go on' }).click();
     await page.locator('.ec-acts').getByRole('button', { name: 'Take' }).waitFor();
     equal(await said(), ['The keeper put the lamp out on night 1.', 'The keeper put the lamp out on night 2.', 'The keeper put the lamp out on night 3.', 'It was the smugglers.'], 'The claims');
+    equal(await page.locator('.eo-spoken').textContent(), 'Claude Code answered.', 'What is said when it is there');
     equal((await errandsNow())[0].calls.made, 6, 'Calls: three, and three more');
   });
 
@@ -211,6 +213,13 @@ try {
     const [claim, room] = await page.evaluate(() => ['.ec.on .ec-say', '.eo-said'].map(x => document.querySelector(x).getBoundingClientRect()).map(x => [x.top, x.bottom]));
     ok(claim[0] >= room[0] && claim[1] <= room[1], `It lies at ${claim}, the page shows ${room}`);
     await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await check('in every theme the marks before the chosen claim keep clear of its words', async () => {
+    const marks = await marksOnWords(theme => open(`#errands/${id}?claim=c4`, theme), page, '.ec.on .ec-say.mk-agent');
+    await open(`#errands/${id}?claim=c4`);
+    await page.locator('.ec.on', { hasText: 'smugglers' }).waitFor();
+    equal(marks, [], 'Marks that reach the words');
   });
 
   await check('a claim you take stands signed in the margin of the book, and one step takes it back', async () => {
