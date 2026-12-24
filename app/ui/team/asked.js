@@ -11,6 +11,7 @@ import { indexAt, section, sectionOf, structural } from '../studio/text.js';
 import { makeAsking } from './asking.js';
 import { called as calledBy, counted, entries, makeBack, many, unseen } from './back.js';
 import { stretches, together } from './stand.js';
+import { placeOf as near } from './near.js';
 import { makeThread } from './thread.js';
 
 const LOOKED = 1600;
@@ -60,7 +61,7 @@ export function makeAsked(room) {
   function away(r) { shut.add(r.id); mine.delete(r.id); mark(); draw(); room.api('POST', `${url}/${r.id}/seen`, {}).catch(() => {}); room.view().focus(); }
   const body = makeBack({ agentName: room.agentName, gloss: room.gloss, go: room.go, act, answer: (r) => begin(r) });
   function make(r) {
-    const it = { id: r.id, r }; it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const at = marks().find((x) => x.id === r.id + '/' + id), c = it.r.changes.find((x) => x.id === id), s = c && sectionOf(room.view().state, 'chapter', c.n); if (at) room.to(at.from); else if (s) { const i = locate(room.view().state.doc.sliceString(s.body, s.end), c.state === 'made' ? { ...c, words: c.instead } : c); room.to(i < 0 ? s.name : s.body + i); } } });
+    const it = { id: r.id, r }; it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const at = marks().find((x) => x.id === r.id + '/' + id), c = it.r.changes.find((x) => x.id === id), s = c && sectionOf(room.view().state, 'chapter', c.n); if (at) room.to(at.from); else if (s) { const i = near(room.view().state.doc.sliceString(s.body, s.end), c, c.state === 'made' ? c.instead : c.words); room.to(i < 0 ? s.name : s.body + i); } } });
     it.name = h('span', { class: 'thr-name' }); it.body = h('div', { class: 'thr-body' }); it.el = h('section', { class: 'thr even', role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }, '×'), h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body);
     it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise: room.sides().P.rise(it.el) }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } }); return it;
   }
