@@ -33,6 +33,10 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
 let openPage = null;
 export const nowOpen = () => openPage;
 export const setOpen = P => (openPage = P);
+/** A note just made by its name: it opens with the caret in it, once. */
+let made = null;
+export const nowMade = path => (made = path),
+  justMade = path => path != null && path === made && ((made = null), true);
 
 const levels = new Map(); // folder → what is in it, as last read
 /** One folder has changed, or any of them may have. */
