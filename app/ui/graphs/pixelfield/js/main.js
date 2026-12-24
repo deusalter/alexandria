@@ -1076,8 +1076,9 @@ function drawOverlay(v, sem, now) {
       const bw = Math.ceil((rawB.w * sc) / K), bh = Math.ceil((rawB.h * sc) / K);
       if (bw > x1 - x0) continue;
       const px = clamp(ex - bw / 2, x0, x1 - bw), py = clamp(ey - bh / 2, y0, y1 - bh), page = own?.map((n) => n * dpr / v.pd);
-      // beside the page of your notes, where it would lie on that
-      const places = [[px, py], ...(page ? [[page[0] - bw - 2, py], [page[2] + 2, py], [px, page[1] - bh - 2], [px, page[3] + 2]] : [])];
+      // beside the page of your notes, where it would lie on that; and a little along the margin, where another name stands
+      const along = [1, -1, 2, -2, 3, -3, 4, -4, 5, -5].map((k) => (tX < tY ? [px, py + k * (bh + 3)] : [px + k * (bh + 3) * 2, py]));
+      const places = [[px, py], ...(page ? [[page[0] - bw - 2, py], [page[2] + 2, py], [px, page[1] - bh - 2], [px, page[3] + 2]] : []), ...along];
       const q = places.filter(([a, b]) => a >= x0 && b >= y0 && a + bw <= x1 && b + bh <= y1).map(([a, b]) => [Math.round(a), Math.round(b)])
         .map(([a, b]) => [a - 1, b - 1, a + bw + 1, b + bh + 1]).find((r) => !hit(r));
       if (!q) continue;
