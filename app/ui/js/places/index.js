@@ -10,8 +10,6 @@ import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
 import * as gathered from './gathered.js';
 import * as settings from './settings.js';
-import * as sources from './sources.js';
-import * as questions from './questions.js';
 
 /** A place you only go to now and then is fetched when you do, so opening the app stays light. Its looks go between the mind's
     and those of what lies over a page. */
@@ -40,8 +38,8 @@ export const places = {
   settings,
   export: whenOpened(() => import('./export.js')),
   'bring-in': whenOpened(() => import('./bring-in.js')),
-  sources,
-  questions,
+  sources: whenOpened(() => import('./sources.js')),
+  questions: whenOpened(() => import('./questions.js')),
   errands: whenOpened(() => import('./errands.js'), 'errands', 'two'), // what agents were sent to read: marked in the bar as Discoveries
   two: whenOpened(() => import('./two.js'), 'errands', 'two'), // two agents on one question
   versions: whenOpened(() => import('./versions.js')), // two versions of one page: no place of its own in the bar

@@ -8,7 +8,7 @@ import { atomicWriteJson, readJsonIfExists, safeResolve, todayIso } from '../fs-
 import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
-import { agentAccess, copiesLeft, movedRules, readPrivacyDoc } from './privacy.mjs';
+import { agentAccess, closedWhereItIs, copiesLeft, movedRules, readPrivacyDoc, withoutHidden } from './privacy.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
 const CACHE = ['.alexandria', 'note-prints.json'];
@@ -139,7 +139,9 @@ function followed(rules, come, { names, folders }, prints) {
         found.add(from);
         if (moves.has(`${folder}\n${to}`)) continue;
         moves.add(`${folder}\n${to}`);
-        next = { ...next, ...movedRules(next, folder, to, true) };
+        // One that went along with the folder around it has its new name already.
+        const moved = movedRules(next, folder, to, true);
+        if (moved.items !== next.items) next = { ...next, ...closedWhereItIs(moved, folder, to) };
       }
     }
   }
@@ -242,7 +244,8 @@ export async function learnNoteRules(archiveDir) {
     return true;
   }
   return withArchiveLock(archiveDir, 'privacy', async () => {
-    const rules = await readPrivacyDoc(archiveDir);
+    const asWritten = await readPrivacyDoc(archiveDir);
+    const rules = withoutHidden(asWritten);
     const all = await filesOf(archiveDir);
     const here = new Set(all.names);
     const prints = await readPrints(archiveDir);
@@ -267,10 +270,11 @@ export async function learnNoteRules(archiveDir) {
         return print && { rel, print, isNew };
       });
       ({ next, found, opened } = followed(rules, come.filter(Boolean), all, prints));
-      if (next !== rules) {
-        for (const list of [next.items, next.allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
-        await atomicWriteJson(safeResolve(archiveDir, ...RULES), next);
-      }
+    }
+    next = withoutHidden(next);
+    if (next !== asWritten) {
+      for (const list of [next.items, next.allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
+      await atomicWriteJson(safeResolve(archiveDir, ...RULES), next);
     }
     const access = agentAccess(next);
     const byName = (rel) => {

@@ -34,7 +34,7 @@ import {
 } from './memory/index.mjs';
 import { stateForAgents } from './graph-private.mjs';
 import { untilGone } from './http.mjs';
-import { morningBrief } from './morning.mjs';
+import { morningBrief, unreadIn } from './morning.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -1171,6 +1171,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           agent,
           state: cleanState, // what it refuses names the groups there are, and goes back to the agent
           archiveIndex,
+          unread: await unreadIn(resolvedArchiveDir, allowedList),
         })
       : { valid: [], refused: [] };
     return {
