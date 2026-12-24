@@ -2622,7 +2622,13 @@ function frame(now, dt, wind) {
     }
   } else {
     const simScale = (settleBusy || focusDirty || pinSettleT > 0 || choreo.busy() || ui.ambient) ? 1 : wind;
-    if (simScale >= 0.999) {
+    if (grain < 1 && simScale > 0) {
+      // Where the computer is too slow for all of it while the camera travels, the birds take one long step for a picture (two
+      // below 28 pictures a second) and not several short ones: every step costs nearly as much as drawing them.
+      const t = dt * simScale, n = t * 28 > 1 ? 2 : 1;
+      for (let s = 0; s < n; s++) simStep(s === 0 ? 1 : 0, t / n);
+      simAcc = 0;
+    } else if (simScale >= 0.999) {
       simAcc += dt;
       let steps = 0;
       while (simAcc >= SIM_DT && steps < 8) { simStep(steps === 0 ? 1 : 0, SIM_DT); simAcc -= SIM_DT; steps++; }

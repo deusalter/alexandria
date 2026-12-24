@@ -28,16 +28,19 @@ async function paces(name, strong) {
       const raf = requestAnimationFrame.bind(window),
         share = () => (window.whole ? window.picture.width / window.whole : 1);
       let seen = 0,
+        sheets = 0,
         clock = performance.now();
       window.requestAnimationFrame = f =>
         raf(t => {
           if (t !== seen)
-            [seen, clock, window.points, window.kinds, window.drawing] = [
+            [seen, clock, window.points, window.kinds, window.drawing, window.steps, sheets] = [
               t,
-              clock + Math.max(8, full * share() ** 2),
+              clock + (window.every || Math.max(8, full * share() ** 2)),
               Math.max(...window.drawing),
               window.drawing,
               [0],
+              sheets,
+              0,
             ];
           f(clock);
         });
@@ -48,6 +51,12 @@ async function paces(name, strong) {
       WebGL2RenderingContext.prototype.drawArraysInstanced = function (kind, first, points, many) {
         window.drawing.push(points);
         return curves.call(this, kind, first, points, many);
+      };
+      // And how many things that fill the whole picture: in Murmuration the sky, the light, and each step of the birds' flight.
+      const sheet = WebGL2RenderingContext.prototype.drawArrays;
+      WebGL2RenderingContext.prototype.drawArrays = function (...a) {
+        sheets++;
+        return sheet.apply(this, a);
       };
       const get = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (kind, options) {
@@ -83,6 +92,17 @@ async function paces(name, strong) {
         points = Math.max(...kinds);
       must(strong ? points === every : points > 4 && points <= few, `while it travels it has ${points} points`);
       must(name !== 'celestial' || kinds.includes(strong ? 18 : 10), `while it travels its arcs have not the points they should: ${kinds}`);
+    }
+    if (name === 'murmuration' && !strong) {
+      // A picture every 30 ms: one step of the birds' flight is enough for it, not four of 8 ms.
+      let most = 0;
+      await page.evaluate(() => (window.every = 30));
+      for (let i = 0; i < 8; i++) {
+        await page.mouse.move(210 + i * 5, 140 + i * 3);
+        most = Math.max(most, await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.steps))))));
+      }
+      await page.evaluate(() => (window.every = 0));
+      must(most > 1 && most <= 3, `while it travels ${most} things fill a picture: more than the sky, one step and the light`);
     }
     const names = await page.evaluate(() =>
       [...document.querySelectorAll('canvas')].filter(c => c !== window.picture && c.width >= 420).map(c => c.width),
