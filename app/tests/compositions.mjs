@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { buildAgentInvocation, setConversationRunner } from '../server/agents/cli.mjs';
+import { keepComposition } from '../server/compositions.mjs';
 import { startServer } from '../server/index.mjs';
 import { prepareIsolatedMcpInvocation } from '../server/mcp/setup.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
@@ -283,6 +284,16 @@ try {
     assert.match((await pane.json()).error, /^pane\.colour: 6 of 6 things the person wrote/);
     const star = await keep({ graph: 'celestial', sky: { colour: '#101828' }, star: { colour: 'yours ? #101828 : #e8e2d2' } });
     assert.ok(star.ok, await star.text());
+    // and where there is nothing but them, books may come
+    const alone = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-compositions-'));
+    await fs.cp(path.join(dir, 'memory/notes/Walks'), path.join(alone, 'memory/notes/Walks'), { recursive: true });
+    const kept = keepComposition(alone, {
+      composition: { graph: 'celestial', title: 'Lost', sky: { colour: '#101828' }, star: { colour: '#101828' } },
+      agent: 'claude',
+      picture: JPEG.toString('base64'),
+    });
+    await assert.rejects(kept, /^\w*:? ?star\.colour: /);
+    await fs.rm(alone, { recursive: true, force: true });
     assert.equal((await call('DELETE', '/api/compositions/age')).status, 200);
   });
 

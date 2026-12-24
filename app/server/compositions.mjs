@@ -93,7 +93,6 @@ function hides(made, graph, works) {
     edges = graph.edges
       .filter(e => now.has(e.source) && now.has(e.target))
       .map(e => ({ source: now.get(e.source), target: now.get(e.target) }));
-  if (!nodes.length) return null;
   const drawn = { nodes, edges, clusters: graph.clusters.filter((_, i) => !own[i]) };
   return hidden(made, facts(drawn, works, { kept: made.groups }), nodes);
 }
