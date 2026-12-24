@@ -7,7 +7,7 @@ import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
 import { extractBlockSlice, extractHeadingSlice, onlyShown } from './embed.js';
-import { ask, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { ask, asRead, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, opensPage } from './markdown.js';
 import { margin } from './margin.js';
@@ -428,6 +428,26 @@ export async function canvasView(P, n, tools, before = null) {
       labelBg: null,
     }));
 
+  /** What a card is called: a note by its name, words by how they begin. */
+  const nameOf = nd => {
+    const { label, file, url, text } = nd.raw,
+      words = asRead(String(text || '')).replace(/\s+/g, ' ').trim(),
+      has = { group: label, file: file && stem(String(file)), link: url, text: words.length > 60 ? words.slice(0, 60).replace(/\s+\S*$/, '') + ' …' : words }[nd.type];
+    return `${{ group: 'Group', file: 'File', link: 'Link' }[nd.type] || 'Card'} ${has || nd.id}`;
+  };
+  /** The lines between the cards, as they are heard on one of them. */
+  const tiesOf = nd =>
+    edges
+      .filter(e => e.fromNode === nd.id || e.toNode === nd.id)
+      .map(e => {
+        const out = e.fromNode === nd.id,
+          there = (out ? e.toEnd : e.fromEnd) === 'arrow',
+          here = (out ? e.fromEnd : e.toEnd) === 'arrow',
+          way = there === here ? 'Tied to' : there ? 'Leads to' : 'Comes from';
+        return `${way} ${nameOf(byId.get(out ? e.toNode : e.fromNode))}${e.label ? `, “${e.label}”` : ''}.`;
+      })
+      .join(' ');
+
   // Undo / redo stacks of Map<nodeId, {x, y}> snapshots
   const undoStack = [];
   const redoStack = [];
@@ -550,7 +570,8 @@ export async function canvasView(P, n, tools, before = null) {
 
   const applyTransform = () => {
     stage.style.transform = `translate(${Math.round(tx)}px, ${Math.round(ty)}px) scale(${zoom})`;
-    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    const now = `${Math.round(zoom * 100)}%`;
+    if (zoomLabel.textContent !== now) zoomLabel.textContent = now; // the same is not said again
   };
 
   const fitView = () => {
@@ -737,13 +758,8 @@ export async function canvasView(P, n, tools, before = null) {
       'data-color': nd.color.attr,
       tabindex: '0',
       role: 'group',
-      'aria-label': isGroup
-        ? `Group ${nd.raw.label || nd.id}`
-        : nd.type === 'file'
-          ? `File ${nd.raw.file || nd.id}`
-          : nd.type === 'link'
-            ? `Link ${nd.raw.url || nd.id}`
-            : `Card ${nd.id}`,
+      'aria-label': nameOf(nd),
+      'aria-description': tiesOf(nd) || null,
     };
     const el = h('div', attrs);
     applyCustomColor(el, nd.color);

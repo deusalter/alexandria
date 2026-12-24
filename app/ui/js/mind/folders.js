@@ -133,7 +133,9 @@ export async function lastNotes() {
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
   let turn = 0,
-    timer = null;
+    timer = null,
+    telling = null,
+    told = ''; // what was looked for when it was last said how much there is
   P.find = h('input', {
     class: 'nc-find',
     type: 'search',
@@ -146,7 +148,7 @@ export function column(P) {
       timer = setTimeout(draw, 70);
     },
   });
-  P.stop.push(() => clearTimeout(timer));
+  P.stop.push(() => (clearTimeout(timer), clearTimeout(telling)));
   P.seek = words => {
     P.find.value = sought = words;
     draw();
@@ -334,6 +336,9 @@ export function column(P) {
         }),
       );
     list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
+    // How much there is, for who does not see it, once you have stopped typing.
+    clearTimeout(telling);
+    if (q !== told) telling = setTimeout(() => ((told = q), announce(rows.length ? rows.length + ' found' : 'Nothing found')), 450);
     const same = held && rows.find(r => r.getAttribute('href') === held); // you had moved to it, and something came from elsewhere
     if (same) same.focus();
     else list.scrollTop = 0;

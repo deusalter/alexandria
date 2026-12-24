@@ -324,8 +324,11 @@ function list(src, ctx, base) {
     return h(
       ordered ? 'ol' : 'ul',
       { start: ordered && kids[0].n !== 1 ? kids[0].n : null },
-      kids.map(k =>
-        h(
+      kids.map(k => {
+        const said = h('span', runs(k.body.join('')), inline(k.body.join(''), ctx)),
+          is = k.box && (TASK_LABELS[k.box.mark] || 'Task'), // done or not is heard from the box itself
+          task = said.textContent.trim();
+        return h(
           'li',
           {
             class: k.box ? 'md-task' + (k.box.on ? ' done' : '') + (k.box.mark === '-' ? ' cancelled' : '') : null,
@@ -337,7 +340,7 @@ function list(src, ctx, base) {
                 class: 'md-box',
                 role: 'checkbox',
                 'aria-checked': String(k.box.on),
-                'aria-label': TASK_LABELS[k.box.mark] || 'Task',
+                'aria-label': !task ? is : /[ xX]/.test(k.box.mark) ? task : `${task}, ${is}`,
                 'data-task': k.box.mark,
                 onclick: e => {
                   e.stopPropagation();
@@ -345,10 +348,10 @@ function list(src, ctx, base) {
                 },
               })
             : null,
-          h('span', runs(k.body.join('')), inline(k.body.join(''), ctx)),
+          said,
           k.kids.length ? draw(k.kids) : null,
-        ),
-      ),
+        );
+      }),
     );
   };
   return root.kids.length ? draw(root.kids) : h('p', null, src);
