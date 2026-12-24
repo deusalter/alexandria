@@ -261,14 +261,15 @@ await t.together(half([
       };
       addEventListener('wheel', () => { window.__release70?.(); }, { once: true, passive: true });
     });
+    const waited = (what, w) => w.catch(async (e) => { throw new Error(`${what}, at ${await p.evaluate(() => `${location.hash} showing ${window.AX.state.page?.id}`)}: ${e.message.split('\n')[0]}`); });   // which of the waits ran out
     await p.evaluate((to) => { location.hash = to; }, asked);
-    await p.waitForFunction(() => typeof window.__release70 === 'function');
+    await waited('the chapter was not asked for', p.waitForFunction(() => typeof window.__release70 === 'function'));
     await p.mouse.move(600, 400); await p.mouse.wheel(0, 600);
-    await active(p, 't-moby-dick-70');
-    await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash');
+    await waited('the chapter did not come', active(p, 't-moby-dick-70'));
+    await waited('the passage was not marked', p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash'));
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p); equal(await hash(), asked, 'after narrower window');
     await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
-    await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
+    await p.mouse.wheel(0, 400); await waited('the wheel did not move on', p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70'));
   }),
   () => check('a passage you jumped to with the wheel still turning is not moved by a scroll that arrives late', async () => {
    for (const how of ['', 'another scroll has just ended', 'the computer is busy']) {
