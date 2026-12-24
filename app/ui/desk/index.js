@@ -5,6 +5,7 @@ import { makeNear } from './near.js';
 import * as yes from '../js/while-writing.js';
 import { makePictures } from './pictures.js';
 import { makeQuoting } from './quoting.js';
+import { onFiles } from '../js/bus.js';
 import { makeSources } from './sources.js';
 import { makeSuggesting } from './suggesting.js';
 
@@ -23,12 +24,14 @@ export function makeDesk(room) {
     style: now, styles: () => citing.styles.map((s) => ({ id: s.id, name: nameOfStyle(s) })), restyle, restyled: async (id) => { await citing.learnStyles(); restyle(id); },
     works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), changed: citing.again,
   });
+  // A source changed elsewhere prints as it is now, also while the list of them is shut.
+  const heard = onFiles('research', () => { citing.learnStyles(); citing.again().catch(() => {}); sources.follow(); });
   const suggesting = makeSuggesting(room);
   const popped = () => citing.open || quoting.open || suggesting.strip.open, near = makeNear({ ...room, yes, quote: quoting.take, busy: popped });
   // What a citation prints as: printed(pos), and all those that print as notes.
   const printed = Object.assign((pos) => citing.at(pos), { notes: citing.notes, all: citing.all });
   return {
     extensions: [citing.extensions, pictures.extensions, quoting.extensions, suggesting.extensions, near.extensions], start() { citing.start(); quoting.start(); suggesting.start(); }, quote: quoting.take, sources, style: now, suggest: suggesting.strip, pictures, near: { open: near.open, holds: near.holds, retune: near.retune, hush: (target) => !popped() && near.hush(target) }, printed, press: (pos) => { const c = citing.at(pos); if (c) citing.enter(c); }, seat: citing.seat,
-    get open() { return popped() || near.whole; }, destroy() { near.destroy(); pictures.destroy(); sources.destroy(); citing.destroy(); quoting.destroy(); suggesting.destroy(); },
+    get open() { return popped() || near.whole; }, destroy() { heard(); near.destroy(); pictures.destroy(); sources.destroy(); citing.destroy(); quoting.destroy(); suggesting.destroy(); },
   };
 }

@@ -36,7 +36,9 @@ function halfShared(a, b) {
  *   stand in no other note show that it is still the same one: not headings, nor the lines of a template;
  * - a note that would open words again that now stand in a private note, and not in the open one;
  * - a note that has half of its words in common with a private one.
- * A note you allowed by its own name stays allowed. `comingBack` is `[{ path, existedBefore, buf }]`.
+ * - a note whose words, or whose day, could not be read (it has no `buf`).
+ * A note you allowed by its own name stays allowed. `comingBack` is `[{ path, existedBefore, buf }]`. `record` is the day
+ * they come from; of a backup it has the rules themselves, in `buf`.
  */
 export async function notesToKeepPrivate(base, record, comingBack) {
   let now;
@@ -49,7 +51,8 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   const open = comingBack.filter(
     (x) => isNote(x.path) && !isPrivate(now, x.path) && !allowedByName.has(refOf(x.path).toLowerCase())
   );
-  if (open.length === 0) return [];
+  const keep = new Set(open.filter((x) => !x.buf).map((x) => x.path));
+  if (open.length === keep.size) return [...keep].sort();
 
   // What an earlier restore did by itself is not a choice of yours.
   const byRestore = new Set((record.madePrivateByRestore || []).map((p) => refOf(p).toLowerCase()));
@@ -63,7 +66,7 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   const rulesFile = record.files.find((f) => f?.path === 'privacy/exclusions.json');
   if (rulesFile) {
     try {
-      const doc = JSON.parse((await readHistoryObject(base, rulesFile.obj, rulesFile.sha256)).toString('utf8'));
+      const doc = JSON.parse((rulesFile.buf || await readHistoryObject(base, rulesFile.obj, rulesFile.sha256)).toString('utf8'));
       const rules = (list) => (Array.isArray(list) ? list : []).filter((x) => x && typeof x.ref === 'string');
       then = { items: rules(doc.items), allow: rules(doc.allow) };
     } catch {
@@ -89,11 +92,10 @@ export async function notesToKeepPrivate(base, record, comingBack) {
     return [...since].some((p) => !inRecord.has(p) && !broughtByRestore.has(p) && isPrivate(now, p));
   };
 
-  const keep = new Set();
   let answer = null;
   const anyMadePrivate = () => (answer ??= madePrivateSince());
   for (const x of open) {
-    if (!x.existedBefore && (isPrivate(then, x.path) || (await anyMadePrivate()))) keep.add(x.path);
+    if (!keep.has(x.path) && !x.existedBefore && (isPrivate(then, x.path) || (await anyMadePrivate()))) keep.add(x.path);
   }
   const read = async (rel) => linesOf(await fs.readFile(safeResolve(base, ...rel.split('/'))).catch(() => Buffer.alloc(0)));
   const opened = []; // notes that would show agents lines that they do not show them now

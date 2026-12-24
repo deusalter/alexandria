@@ -115,9 +115,9 @@ try {
     while ((node = walk.nextNode()) && node.data.trim().length < 40);
     const r = document.createRange();
     r.setStart(node, 0);
-    r.setEnd(node, 24);
+    r.setEnd(node, Math.min(node.length, 120)); // long enough to run over a line, which is held together by spaces of its own
     getSelection().addRange(r);
-    return r.toString().trim();
+    return r.toString().replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim();
   });
 
   await runner.check('a question about words is answered beside them, and says which words', async () => {
@@ -131,11 +131,36 @@ try {
     const q = asked.at(-1);
     must(q.agent === 'claude' && q.prompt === 'What is this about?' && !q.threadId, `sent ${JSON.stringify(q)}`);
     must(q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
-    must((await page.locator('.asked').textContent()).trim() === quote, 'the words are not marked');
+    must((await page.locator('.asked').textContent()).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim() === quote, 'the words are not marked');
     const near = await page.evaluate(() =>
       Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.asked').getBoundingClientRect().top),
     );
     must(near < 40, `the slip stands ${near} px from the words`);
+  });
+
+  await runner.check('in every theme the words you ask about are marked, with an agent or without one, and what is said ends where a note does', async () => {
+    const themes = fs.readdirSync(new URL('../ui/themes/', import.meta.url), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
+    const wrong = await page.evaluate(themes => {
+      const root = document.documentElement, was = root.dataset.theme, mark = document.querySelector('.asked'), agent = mark.dataset.agent;
+      const slip = document.querySelector('.margin.left .dlg'), note = Object.assign(document.createElement('div'), { className: 'gloss mk-agent', textContent: 'A note' }), out = [];
+      note.dataset.agent = agent;
+      slip.before(note);
+      for (const theme of themes) {
+        root.dataset.theme = theme;
+        for (const by of ['', 'claude', 'codex', 'antigravity']) {
+          if (by) mark.dataset.agent = by; else delete mark.dataset.agent;
+          const s = getComputedStyle(mark);
+          if (s.textDecorationLine === 'none' && s.backgroundImage === 'none') out.push(`${theme}: no mark, ${by || 'no agent'}`);
+        }
+        const over = Math.round(slip.getBoundingClientRect().right - note.getBoundingClientRect().right);
+        if (over > 0) out.push(`${theme}: ${over} px beyond a note`);
+      }
+      note.remove();
+      mark.dataset.agent = agent;
+      root.dataset.theme = was;
+      return out;
+    }, themes);
+    must(!wrong.length, wrong.join('; '));
   });
 
   /** Closed to its few words in the margin and opened again, with what the server has kept of it read. */

@@ -71,6 +71,33 @@ And a smaller one
 
 Last line.
 `,
+  'Marks/HTML.md': `# HTML
+
+<details>
+<summary>More about the <u>harbour</u></summary>
+
+It folds, and holds what a page holds:
+
+- [ ] a task in it
+- [[Harbour]]
+
+</details>
+
+<details open><summary>This one is open</summary>Its words.</details>
+
+<!--
+Not for reading,
+over two lines.
+-->
+
+A <mark style="background: #FFF3A3A6;">mark</mark>, <span style="color:red">a span</span> and <span>one</span>.
+
+As it was written: <font color="red">red</font>, <img src="harbour.png" width="80">, <a href="https://example.org">a site</a>.
+
+<div align="center">In the middle</div>
+
+Not HTML: a < b and c > d, Map<K, V>, 3 <b> 2, AT&T, &nothing; and <script>alert(1)</script>.
+`,
   'Marks/Callouts.md': `# Callouts
 
 ${KINDS.map((k) => `> [!${k}]\n> What stands in ${/^[aeiou]/.test(k) ? 'an' : 'a'} ${k}.\n`).join('\n')}
@@ -140,6 +167,8 @@ ${KINDS.map((k) => `> [!${k}]\n> What stands in ${/^[aeiou]/.test(k) ? 'an' : 'a
    1. under it
    2. and next
 3. third
+
+Between them.
 
 7. begins at seven
 8. eight
@@ -382,6 +411,22 @@ One with a number[^1], one with a name[^tide], one twice[^1], and one in the lin
 
     It has a second paragraph.
 `,
+  'Marks/Bases.md': `# Bases
+
+All of its views:
+
+![[Shelf.base]]
+
+Cards:
+
+![[Shelf.base#Cards]]
+
+A list with groups:
+
+![[Shelf.base#By place]]
+
+![[Shelf.base#Long ones]]
+`,
   'Marks/Asked.md': `# Asked
 
 ${F}base
@@ -448,6 +493,7 @@ Nobody goes there now. It is part of the [[Harbour]]. #harbour/old
     - file.hasTag("harbour")
 formulas:
   twice: height * 2
+  far: 'if(height > 10, "over the bridge", "under it")'
 properties:
   height:
     displayName: Height
@@ -458,9 +504,41 @@ views:
       - file.name
       - height
       - formula.twice
+      - seen
+      - master
   - type: cards
     name: Cards
+    image: note.cover
+    order:
+      - file.name
+      - seen
+      - open
+      - file.tags
+  - type: list
+    name: By place
+    groupBy:
+      property: place
+      direction: ASC
+    order:
+      - file.name
+      - seen
+  - type: table
+    name: Long ones
+    filters:
+      or:
+        - height > 4
+        - formula.twice >= 6
+    sort:
+      - property: height
+        direction: DESC
+    order:
+      - file.name
+      - height
+      - formula.far
 `,
+  'Boats/Marten.md': '---\ntags: [harbour/boats]\nheight: 4.25\nseen: 2026-03-14\nopen: true\nplace: North quay\ncover: "[[harbour.png]]"\nmaster: "[[Harbour]]"\n---\n# Marten\n\nA small boat.\n',
+  'Boats/Petrel.md': '---\ntags: [harbour/boats]\nheight: 12\nseen: 2025-11-02\nopen: false\nplace: South quay\n---\n# Petrel\n\nThe tallest of them.\n',
+  'Boats/Wren.md': '---\ntags: [harbour/boats]\nseen: 2026-08-30\nplace: North quay\n---\n# Wren\n\nNobody has measured it.\n',
 };
 export const FILES = { 'files/harbour.png': () => png(480, 270), 'files/waves.wav': wav, 'files/Tides.pdf': pdf, 'files/film.mp4': () => Buffer.from('00000018667479706d70343200000000697336366d703432', 'hex') };
 
