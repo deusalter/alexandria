@@ -363,7 +363,8 @@ try {
 
   await runner.check('a link to a heading of the note you are in goes there each time, and the note stays as it is', async () => {
     fs.writeFileSync(path.join(root, 'Within.md'), '[[#Bottom]], [below]( #Bottom) and [[Within#Bottom|by its name]].\n\n' + 'A line.\n\n'.repeat(60) + '## Bottom\n\nThe end.\n', 'utf8');
-    await waitForCondition(async () => (await (await fetch(srv.baseUrl + '/api/notes/file?path=Within.md', { headers: srv.headers })).json()).note?.outgoingLinks?.length === 3, 'the new file is not known yet');
+    await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
+    await waitForCondition(async () => (await (await fetch(srv.baseUrl + '/api/notes/file?path=Within.md', { headers: srv.headers })).json()).note?.outgoingLinks?.some(l => l.resolvedPath === 'Within.md'), 'the new file is not known yet');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Within.md`);
     const links = page.locator('.sheet p a.wl');
     await links.first().waitFor();
