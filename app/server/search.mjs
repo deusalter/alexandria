@@ -239,7 +239,7 @@ export function parseSearchQuery(rawQuery) {
   }
 
   // Last unquoted word (or last piece of a trailing hyphenated compound like `well-kno`) matches as a prefix when length >= 2.
-  // After an apostrophe (`O'Bri`) from the third letter on: what stands there in `we're` and `she'll` is shorter, and is a whole word.
+  // After an apostrophe (`O'Bri`) from the third letter on: what stands there in `we're` and `you'll` is shorter, and is a whole word.
   if (lastUnquotedKind === 'term' && terms.length > 0) {
     const last = terms[terms.length - 1];
     if (last.word.length >= 2) {
