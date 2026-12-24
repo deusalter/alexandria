@@ -41,8 +41,12 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
       }
       return Math.max(...tall);
     };
-    let lo = 0.2 / z, hi = 11 / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
-    unit = lo; heads = []; sheet.h = Math.min(sheet.h, set(unit, true)); 
+    let lo = 0.2 / z, hi = (all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
+    unit = lo; heads = []; sheet.h = Math.min(sheet.h, set(unit, true));
+    if (all.length) return;
+    // Alone, what is written stands in the middle, however short its lines are.
+    const v = eye(), left = sheet.x - sheet.w / 2, top = sheet.y - sheet.h / 2; let right = left; for (let k = 0; k < count; k++) right = Math.max(right, X[k] + L[k] / 2);
+    const dx = v.x - (left + right) / 2, dy = v.y - (top + sheet.h / 2); sheet.x += dx; sheet.y += dy; for (let k = 0; k < count; k++) { X[k] += dx; Y[k] += dy; } for (const h of heads) { h.x += dx; h.y += dy; }
   }
   const at = (wx, wy) => [view.w / 2 + (wx - view.x) * view.z, view.h / 2 + (wy - view.y) * view.z];
   // the names of folders in your hand, on the same coarse grain as everything here
