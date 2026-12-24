@@ -23,7 +23,7 @@ export function named(f) {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
     return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
   }
-  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
+  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [/^\d+$/.test(stem) ? 'Chapter ' + Number(stem) : stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
   if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
   if (f.domain === 'agent-memory') return [agentName(parts[2]) || parts[2], stem];
   if (f.domain === 'words') return ['Words you looked up', ''];
@@ -51,8 +51,8 @@ async function standing(e, id, undo, began) {
   if (e.status === 409 && /privacy choices/.test(said)) return { says: 'What you keep from agents cannot be read, and they could see a private page of that day.' + same };
   return { says: 'It could not be brought back.' + same };
 }
-/** Pages of words can be read as they were; lists and settings of the app cannot. */
-const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
+/** Pages of words can be read as they were, and your marks in a book; lists and settings of the app cannot. */
+const read = f => (/\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain)) || f.domain === 'annotations';
 
 export function mount(main, route, ctx) {
   const head = h('header', { class: 'tw-head' }), text = h('div', { class: 'ad-text' });

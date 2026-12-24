@@ -2349,9 +2349,10 @@ async function assignFreshMemoryFrontmatterId(archiveDir, buf, dayTag) {
  * Bring back a single page from an earlier day/version.
  * NEVER overwrites what is there now without keeping it (in `.trash/`, manuscript versions, and a checkpoint).
  */
-export async function restorePageVersion(archiveDir, opts = {}) {
+export async function restorePageVersion(archiveDir, { noted = true, ...opts } = {}) {
   const done = await withHistoryLock(archiveDir, () => restorePageVersionUnlocked(archiveDir, opts));
-  await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(archiveDir)).catch(() => {});
+  // Whoever holds the turn of the marks notes it afterwards (`noted`): what the check puts back waits for that turn.
+  if (noted) await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(archiveDir)).catch(() => {});
   return done;
 }
 
