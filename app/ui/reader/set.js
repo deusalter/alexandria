@@ -1,7 +1,7 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
 import { SHY } from './hyphenate.js';
-import { canRun, capitals as legible, differing, directionOf } from '../js/script.js';
+import { canRun, capitals as legible, differing, directionOf, fitOf } from '../js/script.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
@@ -194,13 +194,6 @@ export function setOpening({ label, title, lang, way }) {
     label && !same ? h('div', { class: 'chap label' }, label) : null,
     h('h1', { class: 'text-title' + (caps ? ' capitals' : ''), 'aria-level': 2, ...legible(name) }, name));
 }
-// How large a title may stand: so many ems to the width of the page that its lines fill it, and no word goes over. One of a word or two
-// has one line, a long one four or five. The theme says how wide its letters are, and what is too large and too small (page.css).
-export function fitOf(name) {
-  const n = [...name].length || 1, word = Math.max(1, ...name.split(/[\s—–-]+/).map((w) => [...w].length)), lines = n <= 13 ? 1 : n <= 32 ? 2 : n <= 60 ? 3 : n <= 110 ? 4 : 5;
-  return Math.min(1 / word, lines === 1 ? 1 / n : lines / (n * 1.24)).toFixed(4);
-}
-
 // In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first words,
 // and in the date and the signature of a letter. Soft hyphens of the book's own are letters of its text: they stay, unseen.
 const lettersOf = (el) => document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('[data-x]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));

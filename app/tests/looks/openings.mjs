@@ -14,5 +14,5 @@ fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: 'ms-the-
 }
 export default async ({ page }) => {
   await page.waitForSelector('.opens > *, .cm-content', { state: 'attached', timeout: 12000 }).catch(() => {});
-  await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(2500);
+  await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(1500); await page.waitForFunction(() => ![...document.querySelectorAll('.m-colour')].some((c) => !c.classList.contains('is-wet')), null, { timeout: 25000 }).catch(() => {}); await page.waitForTimeout(900);
 };

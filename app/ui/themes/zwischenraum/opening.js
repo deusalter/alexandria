@@ -5,7 +5,7 @@ import { h, scale } from '../../js/theme-kit.js';
 const rng = (seed) => { let a = 7; for (const c of seed) a = Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; };
 
 export function opening(el, ctx) {
-  const { lines } = ctx.title; if (!lines.length) return;
+  const { lines } = ctx.title; if (!lines.length || ctx.surface === 'studio') return;   // there theme.css does it, as you write
   const u = scale, r = rng(ctx.seed), I = ctx.initial, dpr = Math.min(2, devicePixelRatio || 1);
   const sheet = (name, x, y, w, hi) => { const c = h('canvas', { class: name, style: { left: x + 'px', top: y + 'px', width: w + 'px', height: hi + 'px' } }); c.width = Math.max(1, Math.round(w * dpr)); c.height = Math.max(1, Math.round(hi * dpr)); const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, -x * dpr, -y * dpr); el.append(c); return g; };
   const face = getComputedStyle(el.closest('.text-head').querySelector('.text-title')), font = (px) => `${face.fontStyle} ${face.fontWeight} ${px}px ${face.fontFamily}`;
@@ -22,7 +22,8 @@ export function opening(el, ctx) {
       const t = i / times, k = 1 + t * .34, soft = .6 + t * 15; g.filter = `blur(${(soft * u * dpr).toFixed(1)}px)`; g.fillStyle = `rgba(222,213,192,${(.17 * (1 - t) ** 1.2 + .022).toFixed(3)})`;
       for (const l of lines) { const px = l.used, x = cx + (l.x - cx) * k, y = cy + (l.base - cy) * k + lean * t * 46 * u; g.save(); g.translate(x, y); g.scale(k, k); g.font = font(px); g.letterSpacing = face.letterSpacing; g.fillText(l.text, 0, 0); g.restore(); }
     }
-    g.filter = 'none';
+    // Towards the sheet the light goes out.
+    g.filter = 'none'; g.globalCompositeOperation = 'destination-out'; const out = g.createLinearGradient(0, H - 150 * u, 0, H); out.addColorStop(0, 'rgba(0,0,0,0)'); out.addColorStop(.75, 'rgba(0,0,0,.8)'); out.addColorStop(1, '#000'); g.fillStyle = out; g.fillRect(L, H - 150 * u, R - L, 150 * u + 1);
   }
 
   // ---------- the photogram ----------
@@ -34,5 +35,5 @@ export function opening(el, ctx) {
   g.textBaseline = 'alphabetic'; g.font = font(100); const m = g.measureText(I.letter), gw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight, gh = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, px = 100 * Math.min(iw * .74 / gw, ih * .74 / gh);
   const put = (dx, dy, k) => { g.font = font(px * k); const q = g.measureText(I.letter); g.fillText(I.letter, x + w / 2 - (q.actualBoundingBoxRight - q.actualBoundingBoxLeft) / 2 + dx, y + hi / 2 + (q.actualBoundingBoxAscent - q.actualBoundingBoxDescent) / 2 + dy); };
   const a = r() * 6.283; for (let i = 9; i > 0; i--) { const t = i / 9; g.filter = `blur(${((.8 + t * 5) * u * dpr).toFixed(1)}px)`; g.fillStyle = `rgba(214,206,186,${(.26 * (1 - t) + .05).toFixed(3)})`; put(Math.cos(a) * t * 26 * u, Math.sin(a) * t * 22 * u, 1 + t * .35); }
-  g.filter = 'none'; g.fillStyle = '#f1ebdc'; put(0, 0, 1); g.restore();
+  g.filter = 'none'; g.fillStyle = '#f1ebdc'; put(0, 0, 1); g.restore(); el.closest('.text-head').classList.add('mounted');
 }

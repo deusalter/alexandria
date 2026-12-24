@@ -2,7 +2,7 @@
 // line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is.
 import { Facet, RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
-import { directionOf, EAST, languageOf } from '../js/script.js';
+import { capitals, directionOf, EAST, fitOf, languageOf } from '../js/script.js';
 import { places, indexAt } from './text.js';
 import { pictureIn } from './picture.js';
 
@@ -122,6 +122,7 @@ class Whole extends RangeValue {} const WHOLE = new Whole();
 // o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state),
 // picture(name, view) the picture itself, still: it is only read, so no sign ever shows }
 export function setting(o = {}) {
+  let naming = null;                                 // the name you are in: it keeps its size until you leave it
   const draw = (view) => {
     const st = view.state, sel = st.selection, deco = [], held = [], atoms = new RangeSetBuilder(), touch = o.still ? () => false : (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
     const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), others = st.facet(signs).flatMap((f) => f(st));
@@ -134,6 +135,8 @@ export function setting(o = {}) {
       const own = (k) => k === 'q' || k === 'li'; if (own(kind) ? x.prev !== kind && ['p', 'line', 'h', 'q', 'li'].includes(x.prev) : kind === 'p' && own(x.prev)) cls.push('apart');   // a list and a quotation stand clear of what is round them
       if (kind === 'opening' || kind === 'part') {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; attributes.role = 'heading'; attributes['aria-level'] = '2'; if (label) attributes['data-label'] = label;
+        const words = line.text.slice(x.e.len) || o.unnamed?.(i, st) || '', here = !o.still && sel.main.head >= line.from && sel.main.head <= line.to; if (here ? naming?.i !== i : naming?.i === i) naming = here ? { i, words } : null; Object.assign(attributes, capitals(here ? line.text.slice(x.e.len) : words)); if (attributes['data-capitals'] == null) delete attributes['data-capitals'];
+        attributes.style = `--fit: ${fitOf(here ? naming.words : words)}`;
         if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);

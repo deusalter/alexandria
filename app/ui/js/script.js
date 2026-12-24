@@ -83,3 +83,12 @@ export function differing(texts, page) {
 const SAMPLE = { ar: 'ع', fa: 'ع', ur: 'ع', ps: 'ع', ckb: 'ع', ug: 'ع', sd: 'ع', he: 'א', yi: 'א', el: 'λ', grc: 'λ', ru: 'ж', uk: 'ж', be: 'ж', bg: 'ж', mk: 'ж', ky: 'ж', mn: 'ж', tg: 'ж', hi: 'क', mr: 'क', ne: 'क', th: 'ก', ko: '한', ja: 'の', zh: '字' };
 /** What to write on an element that shows these words. */
 export const runs = (text, known) => ({ dir: directionOf(text), lang: languageOf(text, known) });
+
+/** How large a title may stand: so many ems to the width of the page that its lines fill it, and no word goes over. One of a word or two
+    has one line, a long one four or five. The theme says how wide its letters are, and what is too large and too small (page.css). */
+export function fitOf(name) {
+  // A sign as wide as it is high counts for two letters, and a line may end after any of them.
+  const wide = (w) => [...w].reduce((n, c) => n + (/[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\u3000-\u303F\uFF00-\uFF60]/u.test(c) ? 2.2 : 1), 0);
+  const n = wide(name) || 1, word = Math.max(1, ...name.split(/[\s—–-]+|(?=[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}])/u).map(wide)), lines = n <= 13 ? 1 : n <= 32 ? 2 : n <= 60 ? 3 : n <= 110 ? 4 : 5;
+  return Math.min(1 / word, lines === 1 ? 1 / n : lines / (n * 1.24)).toFixed(4);
+}
