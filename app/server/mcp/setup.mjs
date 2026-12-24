@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bridgeMcp } from './bridge.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VALID_AGENTS = ['claude', 'codex', 'antigravity'];
@@ -21,6 +22,8 @@ export const ALEXANDRIA_MCP_TOOL_NAMES = [
 export const ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS = ALEXANDRIA_MCP_TOOL_NAMES.map(
   (name) => `mcp__alexandria__${name}`
 );
+
+const MCP_KEY = 'ALEXANDRIA_MCP_KEY';
 
 export function getMcpServerEntrypoint() {
   return path.resolve(HERE, 'server.mjs');
@@ -71,7 +74,7 @@ function normalizeAgent(raw) {
 export async function prepareIsolatedMcpInvocation(
   rawAgent,
   archiveDir,
-  { nodeBin = process.execPath, workDir = null, useMcp = true, mayRead = null } = {}
+  { nodeBin = process.execPath, workDir = null, useMcp = true, mayRead = null, env = process.env } = {}
 ) {
   const agent = normalizeAgent(rawAgent);
   const resolvedArchive = typeof archiveDir === 'string' && archiveDir.trim()
@@ -318,19 +321,28 @@ export async function prepareIsolatedMcpInvocation(
   }
 
   if (agent === 'codex') {
-    const tomlStr = (s) => JSON.stringify(String(s));
-    const tomlArgs = `[${serverArgs.map(tomlStr).join(',')}]`;
+    let bridge;
+    try {
+      bridge = await bridgeMcp(nodeBin, serverArgs, { ...env, ELECTRON_RUN_AS_NODE: '1' });
+    } catch (err) {
+      await cleanup();
+      throw err;
+    }
     return {
       args: [
-        '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
-        '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
-        '-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"',
+        '-c', `mcp_servers.alexandria.url="${bridge.url}"`,
+        '-c', `mcp_servers.alexandria.bearer_token_env_var="${MCP_KEY}"`,
         '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
       ],
+      // The key is no argument: those can be read by every program of this computer.
+      env: { [MCP_KEY]: bridge.key, NO_PROXY: [env.NO_PROXY || env.no_proxy, '127.0.0.1'].filter(Boolean).join(',') },
       serverArgs,
       inlineSupported: true,
       tokenPath,
-      cleanup,
+      cleanup: async () => {
+        await bridge.close();
+        await cleanup();
+      },
     };
   }
 

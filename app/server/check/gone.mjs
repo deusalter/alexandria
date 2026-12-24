@@ -55,7 +55,10 @@ function putThere(rel) {
   return m[8] ? Number(m[8]) : Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7] || 999}Z`);
 }
 
-/** Whether this is a copy of that file, made before it was written over, or the file itself. */
+// Of these the file itself stayed in its place, or a new one came there: it was not thrown away.
+const COPY_RE = /^(?:\.trash\/[^/-]+-copy|trash\/replaced\/)/;
+
+/** Whether the name says that this is that file, put there or copied before it was written over. */
 const isCopyOf = (stampFor, t, rel) => t.startsWith('.trash/') && Boolean(t.startsWith('.trash/pre-') ? keyOf(t).endsWith('/' + keyOf(rel)) : stampFor(t.slice(7), rel));
 
 /**
@@ -67,9 +70,9 @@ async function marksTrashed(base, trash, rel, inCloud) {
   const { start, end } = removedMarkName(path.posix.basename(rel, '.jsonl'));
   const copies = [];
   for (const [t, when] of trash) {
-    const one = t.startsWith('.trash/') && t.slice(7).replace(/^[^Z]*Z-[0-9a-f]+-/i, '').startsWith(start);
-    if (!one && !isCopyOf(trashStampFor, t, rel)) continue;
-    const alone = one && t.endsWith(end); // without that ending it may be the wording before a change
+    // Without that ending it is the wording before a change, and says nothing of a removal.
+    const alone = t.startsWith('.trash/') && t.endsWith(end) && t.slice(7).replace(/^[^Z]*Z-[0-9a-f]+-/i, '').startsWith(start);
+    if (!alone && !isCopyOf(trashStampFor, t, rel)) continue;
     if (isOnlineOnly(await statOrNull(at(base, t)), inCloud)) { copies.push([when, () => true, alone]); continue; } // it is not fetched to be asked
     const ids = new Set(marksIn(await fs.readFile(at(base, t)).catch(() => Buffer.alloc(0))).map((m) => m.id));
     copies.push([when, (id) => ids.has(id), alone]);
@@ -79,7 +82,8 @@ async function marksTrashed(base, trash, rel, inCloud) {
 
 /**
  * Whether the trash says that this file was put there: under its own name, after `after`, when it was last seen in its
- * place. A copy is also made there before a file is written over, and an earlier one of the same name may lie there.
+ * place. A copy is also made there before a file is written over, which counts only when `copies` are asked for, and an
+ * earlier one of the same name may lie there.
  */
 async function trashKnows(base, trash, inCloud) {
   const { trashStampFor } = await import('../history/engine.mjs');
@@ -87,14 +91,14 @@ async function trashKnows(base, trash, inCloud) {
     .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((e) => typeof e?.originalPath === 'string')
     .map((e) => ({ path: keyOf(e.originalPath), at: Math.max(Date.parse(e.trashedAt), ...(inCloud ? trash.filter(([t]) => t.startsWith(`trash/notes/${e.id}/`)).map(([, when]) => when) : [])) }));
   const kept = trash.filter(([t]) => t.startsWith('trash/') && !t.startsWith('trash/notes/')).map(([t, when]) => [t.split('/').slice(1), when]);
-  return (rel, after) => {
+  return (rel, after, { copies = false } = {}) => {
     const parts = rel.split('/');
     if (rel.startsWith('memory/notes/')) {
       const own = keyOf(parts.slice(2).join('/'));
       if (notes.some((e) => (own === e.path || own.startsWith(e.path + '/')) && !(e.at < after))) return true;
     }
     for (const [t, when] of trash) {
-      if (!(when < after) && isCopyOf(trashStampFor, t, rel)) return true;
+      if (!(when < after) && (copies || !COPY_RE.test(t)) && isCopyOf(trashStampFor, t, rel)) return true;
     }
     // A file by itself, or one in a folder that was put there: then the folder is one of its own.
     return kept.some(([[area, ...names], when]) => {
@@ -159,10 +163,11 @@ export async function readPast(base, { known = {}, settled = () => false, since 
 
 /**
  * `files` is every file seen in this reading, `unread` the folders that could not be looked into, `known` what was gone
- * before, `settled` which of that you left as it is, `wasRead` what the last reading opened. Answers with what is gone
- * now, by path: { sha, size, obj, at, seen, after }, the last for when it was still in its place.
+ * before, `settled` which of that you left as it is, `wasRead` what the last reading opened, `own` what the app itself
+ * wrote last (see joinWritten). Answers with what is gone now, by path: { sha, size, obj, at, seen, after }, the last for
+ * when it was still in its place.
  */
-export async function findGone(base, { files, unread, past, known = {}, settled = () => false, wasRead = () => false, inCloud, now }) {
+export async function findGone(base, { files, unread, past, known = {}, settled = () => false, wasRead = () => false, own: written = {}, inCloud, now }) {
   const { days, since } = past;
   const last = new Map(past.last);
   for (const [rel, g] of Object.entries(known)) {
@@ -201,7 +206,7 @@ export async function findGone(base, { files, unread, past, known = {}, settled 
   const moved = async (was) => {
     for (const day of days) if (day.at > was.at && day.files.some((f) => f?.sha256 === was.sha && isNew(String(f.path), was))) return true;
     for (const [rel, stat] of sizes.get(was.size) || []) {
-      if (!isNew(rel, was) || trashed.get(rel) < was.after) continue;
+      if (!isNew(rel, was) || trashed.get(rel) < was.after || COPY_RE.test(rel)) continue;
       if (isOnlineOnly(stat, inCloud) || (await shaOf(rel)) === was.sha) return true;
     }
     return false;
@@ -257,10 +262,12 @@ export async function findGone(base, { files, unread, past, known = {}, settled 
     return like.some((lines) => half(own, lines));
   };
 
+  const writtenAt = new Map(); // under the name the disk knows it by, whatever its letters were when it was written
+  for (const [rel, [, , when]] of Object.entries(written)) writtenAt.set(keyOf(rel), Math.max(when, writtenAt.get(keyOf(rel)) || 0));
   const gone = {};
   for (const [rel, was] of missing) {
     const { tag, ...rest } = was;
-    was.after = rest.after = Math.max(Date.parse(was.at) || 0, was.after || 0, wasRead(rel) ? since : 0);
+    was.after = rest.after = Math.max(Date.parse(was.at) || 0, was.after || 0, wasRead(rel) ? since : 0, writtenAt.get(keyOf(rel)) || 0);
     if (settled(rel)) { gone[rel] = rest; continue; }
     if (own && tag && tag !== own && !was.seen) continue;
     if (inTrash(rel, was.after) || (await moved(was)) || (await renamed(rel, was))) continue;
