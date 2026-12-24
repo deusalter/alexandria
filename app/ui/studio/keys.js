@@ -53,7 +53,7 @@ function nextItem(st, r) {
   const insert = (apart ? '\n\n' : '\n') + nextSign(it); return { changes: [{ from, to, insert }, ...countOn(st, it, last)], selection: { anchor: from + insert.length } };
 }
 
-function enter({ state: st, dispatch }) {
+export function enter({ state: st, dispatch }) {
   const r = st.selection.main, { here, lead } = around(st, r.from), item = here.li && nextItem(st, r); if (item) { dispatch(st.update({ ...item, userEvent: 'input', scrollIntoView: true })); return true; }
   if (here.e) {
     const s = section(st, indexAt(st, r.from)), l = st.field(places)[s.i + 1], { at, gap } = s.kind === 'chapter' ? opened(st, s) : { at: l ? l.pos + l.len : s.head };
