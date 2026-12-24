@@ -121,10 +121,31 @@ function passage() {
   return about(el, phrase, rangeOf(el, phrase));
 }
 
+/** The small capitals a chapter begins with may end within the words, or the words within them: they are parted there. */
+function partLed(range) {
+  const led = n => n.nodeType === 3 && n.parentNode.matches('.led') && n.parentNode, from = led(range.startContainer), to = led(range.endContainer);
+  if (from === to) return;
+  const after = (el, n, at) => {
+    const rest = el.cloneNode(false);
+    rest.append(n.splitText(at));
+    el.after(rest);
+  };
+  if (to) {
+    const n = range.endContainer, at = range.endOffset;
+    if (at < n.length) after(to, n, at);
+    range.setEndAfter(to);
+  }
+  if (from) {
+    const n = range.startContainer, at = range.startOffset;
+    if (at) after(from, n, at);
+    range.setStartBefore(at ? from.nextSibling : from);
+  }
+}
 /** Marks the words a card is about, so the eye finds them. Null if they run over more than one element. */
 function markWords(range, agent) {
   if (!range) return null;
   const mark = h('span', { class: 'asked', 'data-agent': agent });
+  partLed(range);
   try { range.surroundContents(mark); return mark; } catch (e) { return null; }
 }
 function unmark(mark) {
@@ -132,6 +153,13 @@ function unmark(mark) {
   const parent = mark.parentNode;
   mark.replaceWith(...mark.childNodes);
   parent.normalize();
+  for (const led of parent.querySelectorAll('.led + .led')) {
+    const one = led.previousSibling;
+    if (!one.matches?.('.led')) continue;
+    one.append(...led.childNodes);
+    one.normalize();
+    led.remove();
+  }
   return null;
 }
 
