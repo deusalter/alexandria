@@ -20,7 +20,7 @@ export function makeOpenings(o) {
     }
     const seen = view.scrollDOM.getBoundingClientRect(), over = (from, to) => [...view.contentDOM.querySelectorAll('.cm-line:is(.ed-opening, .ed-part)')].some((l) => { const b = l.getBoundingClientRect(); return b.top - (l.previousElementSibling ? 0 : row * 3) < to && b.bottom > from; });
     o.page.classList.toggle('name-at-head', over(seen.top, seen.top + 38)); o.page.classList.toggle('name-at-foot', over(seen.bottom - 38, seen.bottom));
-    for (const [i, el] of drawn) if (!here.has(i)) { el.remove(); if (!st.field(places).some((e) => e.n === i)) drawn.delete(i); }
+    for (const [i, el] of drawn) if (!here.has(i)) { el.remove(); if (!st.field(places).some((e) => e.n === i)) { el._off?.(); drawn.delete(i); } }
   }
-  return { layer, place, clear() { clearTimeout(timer); for (const el of drawn.values()) el.remove(); drawn.clear(); } };
+  return { layer, place, clear() { clearTimeout(timer); for (const el of drawn.values()) { el._off?.(); el.remove(); } drawn.clear(); } };
 }
