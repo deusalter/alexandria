@@ -10,7 +10,6 @@ import '../themes/fairsheet/theme.js';
 import '../themes/selvedge/theme.js';
 import '../themes/tacet/theme.js';
 import '../themes/lucubration/theme.js';
-import './caret.js';
 import { announce } from './check.js';
 import { run } from './commands.js';
 import { listen } from './live.js';
@@ -23,6 +22,10 @@ import { setLight, toggleLight, userSetTheme } from './themes.js';
 
 // A file let go where nothing takes it: the browser would leave the app to show it.
 for (const kind of ['dragover', 'drop']) addEventListener(kind, (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
+
+// The cursor rests when you do (caret.js). Fetched when you are first in a field.
+const writing = () => { if (document.activeElement?.matches('input, textarea, [contenteditable]')) { removeEventListener('focusin', writing); import('./caret.js'); } };
+addEventListener('focusin', writing); writing();
 
 // The desktop window (desktop/main.mjs) works the page through these. Nothing in the page itself uses them.
 window.AX = { state, store, go, commands: { run }, render: redraw, setLight, toggleLight, userSetTheme, live: { refreshCorpus: (changes = []) => refresh(changes) } };

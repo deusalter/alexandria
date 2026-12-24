@@ -103,16 +103,19 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   }
   /** Whether so many ms pass in which no picture of the window is drawn. A blinking cursor is one of the things only this
       sees: it draws two in a second. The first pictures come because they are asked for, on a busy machine late. */
-  async function undrawn(ms, within = patient(12000)) {
+  const undrawn = (ms, within = patient(12000)) => recorded((r) => performance.now() - r.last >= ms, within);
+  /** Whether so many pictures are drawn in this time. The first is the recording's own and can come late on a busy machine. */
+  const drawn = (pictures, within) => recorded((r) => r.pictures >= pictures, within);
+  async function recorded(enough, within) {
     cdp ||= await context.newCDPSession(page);
-    let last = performance.now(); const until = last + within;
-    const shown = ({ sessionId }) => { last = performance.now(); cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {}); };
+    const r = { pictures: 0, last: performance.now() }, until = r.last + within;
+    const shown = ({ sessionId }) => { r.pictures++; r.last = performance.now(); cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {}); };
     cdp.on('Page.screencastFrame', shown);
     await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 10, maxWidth: 200, maxHeight: 200 });
-    while (performance.now() - last < ms && performance.now() < until) await wait(50);
-    const rested = performance.now() - last >= ms;
+    while (!enough(r) && performance.now() < until) await wait(50);
+    const yes = enough(r);
     await cdp.send('Page.stopScreencast'); cdp.off('Page.screencastFrame', shown);
-    return rested;
+    return yes;
   }
   /** What the window holds when what nobody needs any more is gone. */
   async function held() {
@@ -123,7 +126,7 @@ export async function openWatched(browser, srv, { address = '#library', viewport
     return { nodes, listeners, documents, kB: Math.round(usedSize / 1024) };
   }
   return {
-    page, context, sent, errors, quiet, undrawn, held,
+    page, context, sent, errors, quiet, undrawn, drawn, held,
     look: () => page.evaluate(look),
     go: (hash) => { asked = performance.now(); return page.evaluate((h) => { location.hash = h; }, hash); },
   };
