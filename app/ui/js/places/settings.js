@@ -36,7 +36,7 @@ function skin(id, light) {
 }
 const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--f-text': 'serif', '--title-style': 'normal', '--title-weight': '400' };
 // Before you have a book open: the first lines of the Divine Comedy that comes with Alexandria.
-const FIRST = 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.';
+const FIRST = { verse: true, words: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.' };
 /** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
     are, or from the start, that has a few lines of verse or a long enough paragraph. */
 async function sample() {
@@ -47,10 +47,10 @@ async function sample() {
     if (!hasWords(id)) await openChapter(id);
     const t = A.get(id);
     const verse = t.blocks.filter(b => b.kind === 'verse');
-    if (verse.length > t.blocks.length / 2) return verse.slice(0, 3).map(b => b.text).join('\n').split('\n').slice(0, 6).join('\n');
+    if (verse.length > t.blocks.length / 2) return { verse: true, words: verse.slice(0, 3).map(b => b.text).join('\n').trim().split('\n').slice(0, 6).join('\n').trimEnd() };
     const long = t.blocks.find(b => (b.text || '').length > 200); if (!long) continue;
     let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
-    return out.trim();
+    return { words: out.trim() };
   }
   return FIRST;
 }
@@ -58,7 +58,8 @@ function look(host) {
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
-  sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words.split('\n').map(l => h('span', null, l))))); }).catch(e => console.error(e));
+  sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
+    .then(({ words, verse }) => row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))))));
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const draw = () => {
@@ -88,7 +89,7 @@ function agents(host) {
   list.append(line('Changes', word('Open the list', () => run('hand'))));
   api('GET', '/api/agents').then(found => {
     const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
-    rows.forEach(({ id, said }) => { said.textContent = here.includes(id) ? (String(found.find(x => x.id === id).version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed'; });
+    rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; });
     if (here.length) ownWindows(own, rows.filter(r => here.includes(r.id))); else own.hidden = true;
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
 }
@@ -146,18 +147,26 @@ function keys(host) {
   if (desktop && typeof desktop.getQuickNoteShortcut === 'function') {
     let listening = false;
     let current = { enabled: false, label: 'Off', taken: false, error: null };
+    const setSuspended = (on) => {
+      if (typeof desktop.suspendQuickNoteShortcut === 'function') {
+        desktop.suspendQuickNoteShortcut(on).catch(() => {});
+      }
+    };
     const valueBtn = word('…', () => {
       if (listening) return;
       listening = true;
+      setSuspended(true);
       valueBtn.textContent = 'Press keys…';
       valueBtn.setAttribute('aria-pressed', 'true');
       note.textContent = '';
     });
     const note = h('span', { class: 'set-soft', role: 'status', 'aria-live': 'polite' });
 
-    const renderState = (st) => {
+    const renderState = (st, { resume = false } = {}) => {
+      const wasListening = listening;
       current = st || current;
       listening = false;
+      if (resume && wasListening) setSuspended(false);
       valueBtn.setAttribute('aria-pressed', 'false');
       valueBtn.textContent = current.enabled && current.label ? current.label : 'Off';
       note.textContent = current.taken ? (current.error || 'Taken by another program.') : '';
@@ -168,7 +177,7 @@ function keys(host) {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        renderState(current);
+        renderState(current, { resume: true });
         return;
       }
       if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -183,12 +192,13 @@ function keys(host) {
     };
 
     const onBlur = () => {
-      if (listening) renderState(current);
+      if (listening) renderState(current, { resume: true });
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     valueBtn.addEventListener('blur', onBlur);
     stopCapture = () => {
+      if (listening) setSuspended(false);
       window.removeEventListener('keydown', onKeyDown, true);
       valueBtn.removeEventListener('blur', onBlur);
     };
@@ -204,9 +214,10 @@ function keys(host) {
   }
 
   const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', null, keyLabel(key))))));
+  const typing = whileTyping();
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
-    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], whileTyping()]),
+    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], [typing[0], h('span', null, typing[1], h('span', { class: 'sr-only' }, ', or read with a screen reader'))]]),
     [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'two', name: 'Two agents' }].filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
   return stopCapture;
 }
