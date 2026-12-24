@@ -15,7 +15,7 @@ export function opening(el, ctx) {
   const plate = (i, a, b, step, cut) => {
     const p = spare(L, 0, R - L, H); p.fillStyle = inks[i]; p.beginPath(); const c = Math.cos(ANGLE[i]), s = Math.sin(ANGLE[i]), n = Math.ceil(Math.hypot(R - L, b - a) / step), mx = (L + R) / 2, my = (a + b) / 2;
     for (let q = -n; q <= n; q++) for (let w = -n; w <= n; w++) { const x = mx + (q * c - w * s) * step, y = my + (q * s + w * c) * step; if (x < L || x > R || y < a || y > b) continue; const t = Math.min(1, Math.max(0, (y - a) / (b - a))), size = step * (.34 + .38 * (i === 1 ? 1 - t : t)); p.moveTo(x + size, y); p.arc(x, y, size, 0, 6.283); }
-    p.fill(); p.globalCompositeOperation = 'destination-in'; cut(p, ...off[i]); lay(g, p, how);
+    p.fill(); const m = spare(L, 0, R - L, H); cut(m, ...off[i]); lay(p, m, 'destination-in'); lay(g, p, how);
   };
   for (const i of [0, 1, 2]) plate(i, top, foot, 4.6 * u, (p, dx, dy) => write(p, ctx, 'fillText', dx, dy));
 
@@ -27,7 +27,7 @@ export function opening(el, ctx) {
 
   // The first letter is left white in a block that the screen darkens.
   if (!I) return; const w = I.w - 11 * u, hi = I.h - 6 * u, x0 = I.x, yi = I.y + 5 * u, box = (p, dx, dy) => p.fillRect(x0 + dx * .55, yi + dy * .55, w, hi);
-  for (const i of [0, 1, 2]) plate(i, yi - 9 * u, yi + hi + 9 * u, 4.6 * u, (p, dx, dy) => { p.fillStyle = '#000'; box(p, dx, dy); });
+  for (const i of [0, 1, 2]) plate(i, yi - 9 * u, yi + hi + 9 * u, 4.6 * u, (p, dx, dy) => { box(p, dx, dy); });
   g.clearRect(x0, yi, w, hi); const d = Math.max(1, Math.round(1.6 * u)), nx = Math.floor(w / d), ny = Math.floor(hi / d); g.fillStyle = night ? '#D4D1C6' : '#22232A';
   for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) { const tone = .5 + .62 * ((x / nx) * .35 + (y / ny) * .65); if (tone > (BAYER[(y % 8) * 8 + x % 8] + .5) / 64) g.fillRect(x0 + x * d, yi + y * d, d, d); }
   g.font = face(ctx, 100); const m = g.measureText(I.letter), gw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight, gh = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, px = 100 * Math.min(w * .78 / gw, hi * .78 / gh); g.font = face(ctx, px); const n = g.measureText(I.letter);

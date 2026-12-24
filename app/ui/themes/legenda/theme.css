@@ -1079,7 +1079,7 @@ html[data-theme=legenda] .even { font-variation-settings: "opsz" 13; }
 html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
 
 /* Where a chapter begins (opening.js). */
-html[data-theme=legenda] { --title-face: .46; --title-most: calc(150 * var(--u, 1px)); --title-air: 4.6; }
+html[data-theme=legenda] { --title-face: .54; --title-most: calc(150 * var(--u, 1px)); --title-air: 4.6; }
 html[data-theme=legenda] .book .text-title, html[data-theme=legenda] .writing-page .cm-content .ed-opening { font-family: var(--f-text); font-stretch: 100%; line-height: 1; }
 html[data-theme=legenda] .book p.drop { --initial: 5; }
 html[data-theme=legenda] .book .coloured ~ p.drop::first-letter { color: transparent; }

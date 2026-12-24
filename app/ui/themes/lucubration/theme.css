@@ -1162,6 +1162,6 @@ html[data-theme=lucubration] .book .margin.right:not(.brim) > .fnote { left: 14p
 html[data-theme=lucubration] .writing-page.names .luc-well { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(34 * var(--u)) !important; right: calc(34 * var(--u)); width: auto !important; } html[data-theme=lucubration] .writing-page.names .luc-wick { display: none; }
 
 /* Where a chapter begins (opening.js). */
-html[data-theme=lucubration] { --title-face: .43; --title-most: calc(168 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=lucubration] { --title-face: .57; --title-most: calc(168 * var(--u, 1px)); --title-air: 5; }
 html[data-theme=lucubration] .book p.drop { --initial: 5; }
 html[data-theme=lucubration] .book p.drop::first-letter { color: var(--accent); }

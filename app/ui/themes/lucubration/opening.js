@@ -11,7 +11,7 @@ export function opening(el, ctx) {
   // The rays, cut one by one: longer and shorter in waves, each swelling and running out to nothing.
   const n = 420, waves = Array.from({ length: 5 }, (_, i) => [3 + i * 4 + Math.floor(r() * 3), r() * 6.283, 1 / (1 + i * .7)]), near = 34 * u;
   for (let i = 0; i < n; i++) {
-    const a = (i + (r() - .5) * .5) * 6.283 / n; let long = 0; for (const [k, p, w] of waves) long += w * Math.sin(a * k + p); const len = far * (.42 + .16 * long) * (.72 + r() * .4), from = near * (1 + r() * .9) + (i % 3) * 16 * u, c = Math.cos(a), s = Math.sin(a), t = (i % 3 ? .62 : 1.05) * u; if (len < from + 12 * u) continue;
+    const a = (i + (r() - .5) * .5) * 6.283 / n; let long = 0; for (const [k, p, w] of waves) long += w * Math.sin(a * k + p); const len = far * (.5 + .075 * long) * (.72 + r() * .4), from = near * (1 + r() * .9) + (i % 3) * 16 * u, c = Math.cos(a), s = Math.sin(a), t = (i % 3 ? .62 : 1.05) * u; if (len < from + 12 * u) continue;
     const m = from + (len - from) * .24, ray = g.createLinearGradient(cx + c * from, cy + s * from, cx + c * len, cy + s * len); ray.addColorStop(0, `rgba(${pale},${night ? .5 : .5})`); ray.addColorStop(.35, `rgba(${ember},${night ? .34 : .36})`); ray.addColorStop(1, `rgba(${ember},0)`); g.fillStyle = ray; g.beginPath(); g.moveTo(cx + c * from, cy + s * from); g.lineTo(cx + c * m - s * t, cy + s * m + c * t); g.lineTo(cx + c * len, cy + s * len); g.lineTo(cx + c * m + s * t, cy + s * m - c * t); g.fill();
   }
   // What flies around a lamp.

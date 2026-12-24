@@ -1,7 +1,7 @@
 // Where a chapter begins, Fair Sheet surveys the title: its letters are the land, with a coast around them, and the lines of equal depth
 // run out from there into open water.
 import { scale } from '../../js/theme-kit.js';
-import { rng, sheet, write } from '../../js/opening.js';
+import { lay, rng, sheet, spare, write } from '../../js/opening.js';
 
 /** How far every cell is from the nearest one that is on (Felzenszwalb and Huttenlocher), as a distance in cells. */
 function distances(on, w, h) {
@@ -28,11 +28,14 @@ export function opening(el, ctx) {
   const waves = Array.from({ length: 7 }, (_, i) => { const a = r() * 6.283, l = (150 - i * 14) * u / 6.283; return [Math.cos(a) / l, Math.sin(a) / l, r() * 6.283, (1 - i * .09)]; });
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x, d = f[i] * c; let n = 0; for (const [a, b, p, k] of waves) n += k * Math.sin(x * c * a + y * c * b + p); f[i] = d + n * Math.min(1, d / (90 * u)) * 9 * u; }
   for (let t = 0; t < 2; t++) for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (f[i] > 7 * u) f[i] = (f[i] * 2 + f[i - 1] + f[i + 1] + f[i - w] + f[i + w]) / 6; }
-  const g = sheet(el, 'fs-depths', L, 0, R - L, H), tone = night ? [[62, 74, 58, .95], [20, 62, 82, .8], [18, 48, 64, .75], [16, 38, 52, .6]] : [[232, 219, 172, 1], [170, 207, 219, .85], [200, 222, 226, .8], [222, 232, 230, .8]], line = night ? '94,166,191' : '37,98,120';
+  const g = sheet(el, 'fs-depths', L, 0, R - L, H), p = spare(L, 0, R - L, H), tone = night ? [[62, 74, 58, .95], [20, 62, 82, .8], [18, 48, 64, .75], [16, 38, 52, .6]] : [[232, 219, 172, 1], [170, 207, 219, .85], [200, 222, 226, .8], [222, 232, 230, .8]], line = night ? '94,166,191' : '37,98,120';
   // Land, and the shallows: only near the shore is the water coloured.
   const wash = document.createElement('canvas'); wash.width = w; wash.height = h; const s = wash.getContext('2d'), out = s.createImageData(w, h); for (let i = 0; i < f.length; i++) { const d = f[i] / u, k = d < 5.5 ? 0 : d < 15 ? 1 : d < 30 ? 2 : d < 52 ? 3 : -1; if (k < 0) continue; const [a, b, e, o] = tone[k]; out.data.set([a, b, e, o * 255], i * 4); } s.putImageData(out, 0, 0); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(wash, L - c / 2, -c / 2, w * c, h * c);
-  g.strokeStyle = night ? 'rgba(212,206,188,.8)' : 'rgba(23,33,43,.85)'; g.lineWidth = 1.1 * u; contour(g, f, w, h, 5.5 * u, L, 0, c);
-  [15, 30, 52, 82, 120, 166, 222, 290].forEach((d, i) => { g.strokeStyle = `rgba(${line},${[.7, .62, .56, .46, .38, .32, .26, .2][i]})`; g.lineWidth = (i % 3 === 2 ? 1.25 : .8) * u; if (i > 4) g.setLineDash([7 * u, 3 * u]); contour(g, f, w, h, d * u, L, 0, c); }); g.setLineDash([]);
+  p.strokeStyle = night ? 'rgba(212,206,188,.8)' : 'rgba(23,33,43,.85)'; p.lineWidth = 1.1 * u; contour(p, f, w, h, 5.5 * u, L, 0, c);
+  [15, 30, 52, 82, 120, 166, 222, 290].forEach((d, i) => { p.strokeStyle = `rgba(${line},${[.7, .62, .56, .46, .38, .32, .26, .2][i]})`; p.lineWidth = (i % 3 === 2 ? 1.25 : .8) * u; if (i > 4) p.setLineDash([7 * u, 3 * u]); contour(p, f, w, h, d * u, L, 0, c); });
+  // Where a name is written no line runs.
+  if (ctx.label) { const { x, y, w: wide, h: high } = ctx.label; p.globalCompositeOperation = 'destination-out'; p.fillStyle = '#000'; p.shadowColor = '#000'; p.shadowBlur = 8 * u; p.fillRect(x - 5 * u, y + 1 * u, wide + 10 * u, high - 2 * u); }
+  lay(g, p);
   // Towards the text and the edges the survey ends.
   g.globalCompositeOperation = 'destination-out'; const end = g.createLinearGradient(0, H - 46 * u, 0, H); end.addColorStop(0, 'rgba(0,0,0,0)'); end.addColorStop(1, '#000'); g.fillStyle = end; g.fillRect(L, H - 46 * u, R - L, 47 * u); const head = g.createLinearGradient(0, 0, 0, 34 * u); head.addColorStop(0, '#000'); head.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = head; g.fillRect(L, 0, R - L, 34 * u);
 }

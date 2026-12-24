@@ -1202,7 +1202,7 @@ html[data-theme=glossa] { --f-sc: "Source Serif 4", serif; }
 html[data-theme=glossa] .writing-page.names .gl-furn-svg { display: none; }
 
 /* Where a chapter begins (opening.js). */
-html[data-theme=glossa] { --title-face: .47; --title-most: calc(140 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=glossa] { --title-face: .52; --title-most: calc(140 * var(--u, 1px)); --title-air: 5; }
 html[data-theme=glossa] .book .text-title, html[data-theme=glossa] .writing-page .cm-content .ed-opening { line-height: 1; text-align: center; }
 html[data-theme=glossa] .book .text-head { border-bottom: 0; padding-bottom: 0; margin-bottom: calc(var(--line) * 2.4); }
 html[data-theme=glossa] .writing-page .cm-content .ed-opening[data-label]::before { text-align: center; }

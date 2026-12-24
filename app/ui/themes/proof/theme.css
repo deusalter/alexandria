@@ -227,7 +227,7 @@ html[data-theme=proof] .nc-foot { margin-inline: calc(-1 * var(--s-2)) calc(-1 *
 html[data-theme=proof] .nc-foot .mbt { padding-inline: var(--s-2); }
 
 /* Where a chapter begins (opening.js). */
-html[data-theme=proof] { --title-face: .47; --title-most: calc(150 * var(--u, 1px)); --title-air: 4.6; }
+html[data-theme=proof] { --title-face: .54; --title-most: calc(150 * var(--u, 1px)); --title-air: 4.6; }
 html[data-theme=proof] .book .text-title, html[data-theme=proof] .writing-page .cm-content .ed-opening { letter-spacing: -.012em; }
 html[data-theme=proof] .book p.drop { --initial: 5; }
 html[data-theme=proof] .book .printed ~ p.drop::first-letter { color: transparent; }
