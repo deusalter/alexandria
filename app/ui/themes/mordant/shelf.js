@@ -3,7 +3,7 @@
 import { coverOf, h, onBoard, picture } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { beside, plan, spineTitle } from '../../js/shelf-plan.js';
+import { beside, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } };
 const PIGMENT = { a: [.93, .66, .12], b: [.86, .24, .12], c: [.62, .28, .1], d: [.95, .5, .08], e: [.5, .42, .12] };
@@ -95,6 +95,12 @@ function plant(w, b, room, u, small) {
   return { strokes, blobs };
 }
 
+/** How far above the shelf a plant reaches. */
+function highest({ strokes, blobs }) {
+  let y = 0; for (const { p } of strokes) for (let i = 1; i < p.length; i += 3) y = Math.min(y, p[i]);
+  for (const b of blobs) y = Math.min(y, b[1] - b[3] - b[4]); return -y;
+}
+
 /** A manuscript is not bound yet: loose leaves, tied with a red cord. */
 function bundle(w, b, u) {
   const r = G.rng(w.id), out = [];
@@ -105,7 +111,7 @@ function bundle(w, b, u) {
 
 /** Everything painted for one book, with its lower left corner at 0, 0. */
 function drawing(w, b, p, { u, night, small }) {
-  const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
+  let over = 0; const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
   const mine = w.id.startsWith('ms-'), offered = !!w.offered, full = offered ? 0 : w.filled ?? 1, cloth = mine ? { c: night ? [.36, .32, .26] : [.93, .88, .76], dark: !night } : clothOf(w.spineColor, night);
   const line = offered && night ? 'earth' : 'type', edge = (...a) => strokes.push({ ...G.line(...a, night ? 'earth' : 'type'), a: offered ? .5 : night ? .62 : 1 });
   if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? v * .3 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
@@ -115,8 +121,8 @@ function drawing(w, b, p, { u, night, small }) {
   if (mine && !b.face) strokes.push(...bundle(w, b, u));
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
   if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
-  if (!bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); }
-  return { strokes, blobs, bare, dark, cover, cloth };
+  if (!bare && !mine && (!small || w.annotationCount)) { const g = plant(w, b, p.growth, u, small); strokes.push(...g.strokes); blobs.push(...g.blobs); over = highest(g) - H; }
+  return { strokes, blobs, bare, dark, cover, cloth, over };
 }
 const titleOf = (w) => w.short || w.title || 'Untitled';
 const hasPicture = (w) => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered && (w.filled ?? 1) === 1;
@@ -162,11 +168,14 @@ export function shelf(el, ctx) {
   const unit = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
 
   const sizeNow = () => { const css = getComputedStyle(el), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight }; return [el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room.row, room.case, unit(), night()].join(); };
+  const name = h('span', { class: 'm-name', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } }), known = new Map(); // how wide a group's name is as it is drawn, asked once for each layout
+  const nameWide = (t) => { if (!known.has(t)) { el.append(name); name.textContent = t; known.set(t, name.offsetWidth); name.remove(); } return known.get(t); };
   function layout() {
+    known.clear();
     const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
-    const books = now.all.map((w) => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
+    const books = now.all.map((w) => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: hasPicture(w) ? 0 : 62 * u + Math.max(longest(titleOf(w), (word) => widthOf(word, 16 * u, 'cover')), longest(w.author || '', (word) => widthOf(word, 15 * u, 'cover'))) }));
     look = { u, night: night(), index: 0 };
-    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf });
+    const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
     p = at(W);
     if (now.index) { look.index = now.index(!!p.scrolls); if (look.index) p = at(W - look.index); }
     look.small = p.mode === 'case';
@@ -206,6 +215,7 @@ export function shelf(el, ctx) {
       if (!s || s.key !== key) {
         const d = drawing(w, b, p, look), it = buttonOf(w, b, d), cv = h('canvas', { 'aria-hidden': 'true' }), side = SIDE * u, head = Math.min(floor, b.h + p.growth + HEAD * u);
         paint(cv, { x: -side, y: -head, w: b.w + 2 * side, h: head + 4 * u, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(b.id) % 97 });
+        if (now.plate) it.dataset.over = Math.ceil(d.over); // alone on a page, the book is measured with its plant
         cv.className = 'm-paint'; // beside its book, not inside it: what is moved by itself cannot be laid on the paper
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
         s = { key, it, cv, side, head };
@@ -239,28 +249,28 @@ export function shelf(el, ctx) {
     paint(cv, { x: 0, y: -HEAD * u, w: W, h: p.rowH + HEAD * u, strokes, blobs, look, seed: row.i * 3 });
     row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
   }
-  function drawCase() {
+  function drawCase(was, s) {
     if (watch) watch.disconnect();
     stage.style.height = ''; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'm-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
+    el.scrollTop = standAgain(p, was, s); holdStill();
     watch = new IntersectionObserver((seen) => { for (const s of seen) { const r = rows.find((x) => x.el === s.target); if (s.isIntersecting && r && !r.done) paintCase(r); } }, { root: el, rootMargin: '600px 0px' });
     rows.forEach((r) => watch.observe(r.el));
     const from = el.scrollTop, seen = rows.filter((r) => r.i * p.rowH < from + el.clientHeight + 100 && (r.i + 1) * p.rowH > from - 100); seen.forEach(paintCase);
   }
   const rowOf = (id) => rows.find((r) => r.plan.books.some((b) => b.id === id));
+  const holdStill = restOnRows(el, () => p);
   function bringIn(id, smooth, first) {
     const r = rowOf(id); if (!r) return;
-    const top = r.i * p.rowH, foot = top + p.rowH + (p.over || 0), s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!first && top >= s && foot <= s + H) return;
-    const to = first || top < s ? top : foot - H; // a long way is a jump: nobody can read what flies past, and it would all be painted
-    el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
+    const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
+    if (to != null && Math.abs(to - s) > 1) el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' }), holdStill(); // a long way is a jump: nobody can read what flies past, and it would all be painted
   }
 
-  function draw(first) {
-    const mode = p && p.mode;
+  function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
+    const was = p, mode = p && p.mode, s = el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
     layout();
-    if (p.mode === 'case') { drawCase(); bringIn(now.selected); } else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); }
+    if (p.mode === 'case') { drawCase(was, s); if (bring) bringIn(now.selected); } else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); }
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.
@@ -269,7 +279,7 @@ export function shelf(el, ctx) {
     const was = now, same = c.all === was.all && c.groups === was.groups; const before = el._chosen;
     now = c; el._chosen = c.selected;
     if (!p) return;
-    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && r.done) paintCase(r); } bringIn(c.selected, true, c.first); } else draw();
+    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); } /* the chosen book is there at once, to be said, whether or not its row has been come to */ bringIn(c.selected, true, c.first); } else draw();
   };
   el._chosen = ctx.selected;
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
@@ -280,7 +290,7 @@ export function shelf(el, ctx) {
     if (!el.isConnected) return;
     widths.clear(); draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
     let wait = 0;
-    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(); }, 90); });
+    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(false, true); }, 90); });
     measure.observe(el);
   });
 }

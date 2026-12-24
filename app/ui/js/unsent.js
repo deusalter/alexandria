@@ -1,21 +1,24 @@
 /* Words the archive does not have yet: a manuscript's, and notes in the margins of books. This browser keeps them
-   (ui/studio/draft.js, ui/reader/keep.js). From here they are sent as soon as the archive answers, wherever you are, and
+   (ui/studio/draft.js, ui/reader/unsaved.js). From here they are sent as soon as the archive answers, wherever you are, and
    until then the bar says that there are some. */
 import { A, api, putNote, refresh } from './archive.js';
+import { announce } from './pieces.js';
 import { state } from './state.js';
+import { allEntries } from '../reader/unsaved.js';
 
 const MANUSCRIPT = 'alexandria.unsaved.', NOTES = 'alexandria.unsaved-notes', AGAIN = [2000, 5000, 15000, 30000];
 const local = window.localStorage, told = () => dispatchEvent(new Event('ax:unsaved'));
 let timer = 0, tries = 0, sending = false, both = null; // both: the manuscript in which a chapter was changed elsewhere too
 const tried = new Map(); // what could not be sent, as it was: { how, raw }
 
+const rawOf = notes => notes.map(x => x.raw).join('\n');
 function left() {
-  const out = [];
+  const out = [], notes = allEntries(local), last = (notes.find(x => x.w.conflict) || notes.at(-1))?.w;
+  if (last) out.push({ key: NOTES, raw: rawOf(notes), notes: true, to: '#reader/' + last.textId, name: A.get(last.textId)?.title });
   for (let i = 0; i < local.length; i++) {
-    const key = local.key(i); if (!key?.startsWith(MANUSCRIPT) && key !== NOTES) continue;
+    const key = local.key(i); if (!key?.startsWith(MANUSCRIPT)) continue;
     const raw = local.getItem(key); let it = null; try { it = JSON.parse(raw); } catch { /* cut short */ }
-    if (key === NOTES) { const all = Object.values(it || {}), last = all.find(w => w.conflict) || all.at(-1); if (last) out.push({ key, raw, notes: true, to: '#reader/' + last.textId, name: A.get(last.textId)?.title }); }
-    else if (it?.order && !it.clean) { const id = key.slice(MANUSCRIPT.length); out.push({ key, raw, id, to: '#studio/' + id, name: A.manuscripts.find(m => m.id === id)?.title }); }
+    if (it?.order && !it.clean) { const id = key.slice(MANUSCRIPT.length).split(' ')[0]; out.push({ key, raw, id, to: '#studio/' + id, name: A.manuscripts.find(m => m.id === id)?.title }); }
   }
   return out;
 }
@@ -23,25 +26,36 @@ function left() {
 const reading = () => state.route?.surface === 'reader' || (state.route?.surface === 'studio' && !!document.querySelector('.desk-beside:not([hidden]) .book'));
 const isOpen = x => { const { surface, arg } = state.route || {}; return x.notes ? reading() : surface === 'studio' && String(arg || '').split('/')[0] === x.id; };
 
+let said = '', saying = 0;
+/** The same aloud: once, not at every attempt, after the name of the place you came to; and once more when all of it has arrived. */
+function tell(words) {
+  if (words === said) return;
+  const arrived = !words && said.startsWith('Not saved') && !left().some(x => tried.has(x.key)); // what you are writing just now is on its way as always
+  said = words; clearTimeout(saying);
+  if (words || arrived) saying = setTimeout(announce, 900, words || 'Saved.');
+}
+
 /** The word in the bar: only where the place itself does not say it, and only once sending has failed. */
 function draw() {
   const el = document.getElementById('unsent'), x = left().find(y => ['no', 'refused'].includes(tried.get(y.key)?.how) && !isOpen(y));
   if (both && isOpen({ id: both })) both = null;
-  el.hidden = !x && !both; if (el.hidden) return;
+  el.hidden = !x && !both; if (el.hidden) { tell(''); return; }
   el.textContent = x ? 'Not saved' : 'Both texts kept'; el.href = x ? x.to : '#studio/' + both;
-  el.title = x ? (x.name ? x.name + ': ' : '') + 'words that are kept in this window' : 'A chapter was changed somewhere else. Both texts are kept.';
+  const draft = !x && A.manuscripts.find(m => m.id === both)?.title;
+  el.title = x ? (x.name ? x.name + ': ' : '') + 'words that are kept in this window' : (draft ? draft + ': a' : 'A') + ' chapter was changed somewhere else, and both texts are there';
+  tell(el.textContent + '. ' + el.title);
 }
 
 /** You have come to a place: what the one you left could not send is sent from here. */
 export function drawUnsent() { draw(); if (!timer && left().some(x => !isOpen(x) && !tried.has(x.key))) timer = setTimeout(send, 1500); }
 
 async function one(x) {
-  if (!x.notes) return (await import('../studio/unsent.js')).sendLeft(x.id, { api, local, onKept: told });
+  if (!x.notes) return (await import('../studio/unsent.js')).sendLeft(x.key, { api, local, onKept: told });
   if (reading()) return { how: 'open' };
   const { makeKeep } = await import('../reader/keep.js');
   await makeKeep({ A, api, local, remember: (action, a) => putNote(a.id, action === 'remove' ? null : a), unsaved: told }).recover();
   // A note that was changed somewhere else too waits for you, in the book: both texts are shown there.
-  const raw = local.getItem(NOTES), rest = Object.values(JSON.parse(raw) || {}); return { raw, how: !rest.length ? 'sent' : rest.every(w => w.conflict) ? 'refused' : 'no' };
+  const rest = allEntries(local); return { raw: rawOf(rest), how: !rest.length ? 'sent' : rest.every(x => x.w.conflict) ? 'refused' : 'no' };
 }
 async function send() {
   clearTimeout(timer); timer = 0; if (sending) { timer = setTimeout(send, 1500); return; } sending = true; let again = false, sent = false;

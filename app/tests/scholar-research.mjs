@@ -102,7 +102,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
       page: '275a',
     });
 
-    assert.equal(copied.quotation.id, 'q-001');
+    assert.match(copied.quotation.id, /^q-\d{16}$/); const firstId = copied.quotation.id;
     assert.equal(copied.quotation.workId, 'w-phaedrus');
     assert.equal(copied.quotation.blockId, 't-phaedrus-1:1');
     assert.equal(copied.quotation.page, '275a');
@@ -126,7 +126,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
     assert.equal(prePrefixed.citation, '[@plato-phaedrus, p. 12]');
 
     // Clicking the quotation resolves directly to #reader/<textId>?at=<blockId>
-    const resolvedById = await resolveQuotationTarget(archiveDir, 'q-001');
+    const resolvedById = await resolveQuotationTarget(archiveDir, firstId);
     assert.equal(resolvedById.exists, true);
     assert.equal(resolvedById.route, '#reader/t-phaedrus-1?at=t-phaedrus-1:1');
     assert.equal(resolvedById.page, '275a');
@@ -139,7 +139,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
     const mdExact = `<!-- note to self: expand intro -->\nPlato warns ${copied.markdown}\n`;
     const markers = parseQuotationMarkers(mdExact);
     assert.equal(markers.length, 1);
-    assert.equal(markers[0].id, 'q-001');
+    assert.equal(markers[0].id, firstId);
 
     const checkExact = await verifyQuotations(archiveDir, { markdown: mdExact });
     assert.equal(checkExact.ok, true);
@@ -174,7 +174,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
 
     // Delete moves quotation to trash AND never reuses the deleted ID
     assert.equal((await listQuotations(archiveDir)).length, 2);
-    const del = await deleteQuotation(archiveDir, 'q-002');
+    const del = await deleteQuotation(archiveDir, blockCopy.quotation.id);
     assert.equal(del.ok, true);
     assert.ok(del.trashedTo.startsWith('trash/scholar/quotations/'));
 
@@ -184,7 +184,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
       blockId: 't-phaedrus-1:2',
       page: '275b',
     });
-    assert.equal(afterDelete.quotation.id, 'q-003', 'Deleted quotation ID must never be reused');
+    assert.ok(![firstId, blockCopy.quotation.id].includes(afterDelete.quotation.id), 'Deleted quotation ID must never be reused');
   });
 });
 
@@ -203,6 +203,37 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
     const okInner = await verifyQuotations(archiveDir, { markdown: innerCopy.markdown });
     assert.equal(okInner.ok, true);
     assert.equal(okInner.exact, 1);
+
+    // Inside a blockquote of one line or several, as a quotation of its own or as the whole of it
+    const bare = innerCopy.markdown.replace(innerCopy.marker, '').trim(), words = innerCopy.quotation.quote;
+    const inBlock = [
+      `> Before it.\n> ${bare} ${innerCopy.marker}`,
+      `> ${bare} ${innerCopy.marker}`,
+      `> ${words} ${innerCopy.marker}`,
+      `> Before it.\n>\n> And then: ${bare} ${innerCopy.marker}\n> After it.`,
+    ];
+    for (const md of inBlock) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [true, 0], `As it was copied: ${md}`);
+      const changed = await verifyQuotations(archiveDir, { markdown: md.replace('will not forget', 'will forget') });
+      assert.deepEqual([changed.ok, changed.changed], [false, 1], `Changed: ${md}`);
+    }
+    // Words that are not in the book, above the copied ones or after their closing mark, stand in the quotation too
+    for (const md of [
+      `> It is not true that\n> ${words} ${innerCopy.marker}`,
+      `> It is not true that\n>\n> ${words} ${innerCopy.marker}`,
+      `> It is not true that\n> ${words} [@k, 3] ${innerCopy.marker}`,
+      `> Before it.\n> ${bare} nor ever will ${innerCopy.marker}`,
+    ]) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [false, 1], `Words added: ${md}`);
+    }
+    // A sentence that ends in a quoted word, on one line: the whole of it is read, and a changed one is not excused by its last word
+    const ends = await copyQuotationFromReader(archiveDir, { workId: 'w-phaedrus', textId: 't-phaedrus-1', blockId: 't-phaedrus-1:3', start: 0, end: words.indexOf('”') + 1 });
+    if (words.indexOf('”') < 0) throw new Error('the block has no inner quotation');
+    const line = `> ${ends.quotation.quote} ${ends.marker}`;
+    assert.equal((await verifyQuotations(archiveDir, { markdown: line })).ok, true);
+    assert.equal((await verifyQuotations(archiveDir, { markdown: line.replace('He said', 'She said') })).changed, 1);
 
     const tamperCases = [
       // Tampered whole block with inner quotes
@@ -236,6 +267,27 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
     });
     const okVerse = await verifyQuotations(archiveDir, { markdown: verseCopy.markdown });
     assert.equal(okVerse.ok, true);
+
+    // Where it is from, in your own words below it or after it, changes nothing in the quotation
+    const verse = verseCopy.markdown.replace(verseCopy.marker, '').trimEnd(), m = verseCopy.marker, plain = verse.replace(/\s*\[@[^\]]*\]$/, '');
+    for (const md of [
+      `${verse}\n> — Plato, Phaedrus\n${m}`,
+      `${verse}\n>\n> -- Plato [@k, 3]\n${m}`,
+      `${plain}\n> – Plato ${m}`,
+      `${plain} (Phaedrus, 3)\n${m}`,
+      `${plain} (Phaedrus, 3). ${m}`,
+      `${plain}\n> (Phaedrus, 3)\n> — Plato\n${m}`,
+      `${plain}\n> — Plato\n>\n> (Phaedrus, 3)\n${m}`,
+    ]) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [true, 0], `With its source: ${md}`);
+      const other = md.replace(/^> (\S+)/, '> Never');
+      assert.equal((await verifyQuotations(archiveDir, { markdown: other })).changed, 1, `Changed, with its source: ${other}`);
+    }
+    // Words of yours that are no such line are told
+    for (const md of [`${plain}\n> and so it was\n${m}`, `${plain}\n> — Plato\n> and so it was\n${m}`]) {
+      assert.equal((await verifyQuotations(archiveDir, { markdown: md })).changed, 1, `Words added: ${md}`);
+    }
 
     // Blank line between blockquote and marker must fail
     const withGap = `> FAKE line of verse\n> second line of verse\n\n${verseCopy.marker}`;
@@ -522,7 +574,7 @@ await check('Research projects and notes persist in plain files, preserve hand-w
       kind: 'question',
       title: 'Fresh note after deletion',
     });
-    assert.equal(nextNote.id, 'rn-052', 'Deleted research note ID must never be reused');
+    assert.match(nextNote.id, /^rn-\d{16}$/, 'Deleted research note ID must never be reused');
 
     // Update project & trash project (never permanent delete)
     const pUpd = await updateProject(archiveDir, proj.id, { title: 'Memory & Writing' });
@@ -543,6 +595,21 @@ await check('Research projects and notes persist in plain files, preserve hand-w
       () => createProject(archiveDir, { id: proj.id, title: 'Active Duplicate' }),
       (e) => e && e.statusCode === 409
     );
+  });
+});
+
+await check('A quotation, a title and a tag that hold a line separator (U+2028, U+2029) are kept whole, also when the note is saved again', async () => {
+  await withTempDir(async (dir) => {
+    const project = await createProject(dir, { title: 'Lines' }), quote = 'The lorries came down\u2028before light.\u2029Nobody spoke.', title = 'Two lines\u2028of a title', tags = ['a\u2028b'];
+    const note = await createResearchNote(dir, project.id, { kind: 'evidence', title, tags, links: [{ quote, workId: 'w-x', textId: 't-x-1' }, { workId: 'w-y', quote }] });
+    const same = (n) => assert.deepEqual([n.title, n.tags, n.links.map((l) => [l.workId, l.quote])], [title, tags, [['w-x', quote], ['w-y', quote]]]);
+    same(note);
+    same((await listResearchNotes(dir, project.id))[0]);
+    same(await updateResearchNote(dir, project.id, note.id, { body: 'Written later.' }));
+    const [file] = await fs.readdir(path.join(dir, 'scholar', 'projects', project.id, 'notes'));
+    const text = await fs.readFile(path.join(dir, 'scholar', 'projects', project.id, 'notes', file), 'utf8');
+    assert.equal(text.match(/^title:/gm).length, 1);
+    same((await listResearchNotes(dir, project.id))[0]);
   });
 });
 

@@ -11,7 +11,19 @@ const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
 const PERSONA = /\b(ines|varley|leith|ms-(unlit|datum|doubtful)|unlit coast|h-2019-03-17|I\. ?V\.)/i;
 const PRONOUN = /\b(she|her|hers|herself)\b/i;
 // Lists of common English words, and the folder name old archives used, are the only places these may stand.
-const ALLOWED = [/^\s*'happened hard having/, /'which', 'your', 'my', 'her', 'his'/, /'memory', 'her'\)|memory\/her/, /^\s*'(she|shall|should)\b|\bsay said same|\bsee seem/, /^const PERSONS = 'i\|you\|he\|she\|it\|/];
+const ALLOWED = [
+  /^\s*'happened hard having/,
+  /'which', 'your', 'my', 'her', 'his'/,
+  /'memory', 'her'\)|memory\/her/,
+  /^\s*'(she|shall|should)\b|\bsay said same|\bsee seem/,
+  /^const PERSONS = 'i\|you\|he\|she\|it\|/,
+  /= list\([`'](i i'm|a an the) /,
+  /^\s*'he her him his she ' \+$/,
+  /^const SMALL = new Set\(`i me my mine he him his she her hers it /,
+  /^\s*en: 'the and of to a in that is it was i he for /,
+  /^const BOOK = \/\\b\(\?:he\|she\|/,
+  /^const BEGINS = new Set\('what which who /,
+];
 
 let failed = 0;
 // The graph pages and their looks have their own suite.

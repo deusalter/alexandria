@@ -6,24 +6,28 @@
      const mine = yours(window.ALEXANDRIA);
      const A = mine.archive;              the archive without your notes: lay this out
      mine.place(painter, { after, sched })  once the books have their places; after: the canvas yours lies on
+     Object.assign(window.graph, mine.through(came.door))   looking back (came.js), with your notes
      app = mine.join({ ... })             instead of hosted({ ... }), with the books' own numbers
      mine.pressed(x, y), mine.opened(x, y)  first thing in a click: true when it was on a note of yours
      mine.held                            something is chosen, a book or a note: pressing beside it lets it go
      mine.frame(dt, wind), mine.busy()    last thing in a frame; and whether something of yours still moves
 
-   A painter is what makes the place this drawing's own. It is given { count, folders, weight, x, y, r, seen } and has:
+   A painter is what makes the place this drawing's own. It is given { count, folders, weight, x, y, r, seen, begun } (begun: how
+   much of each folder's place there is by now, 0–1, when somebody looks back) and has:
      step(dt, wind, size)   writes where each note is in the window (x, y), its size (r) and how much of it is seen (0–1);
                             true while something moves
      under(pen, dim)        the ground your notes stand on
      dots(pen, shade)       the notes; shade(k) is 1, or less when others stand out
      names(pen, shade)      the folders' names; shade(f) as above
      bring(list, free, books)   turns or moves so that these notes, and these books of theirs, can be seen in the rectangle
-                            free; world: the notes lie in the books' own world (otherwise all of that is brought into view)
+                            free; world: the notes lie in the books' own world (otherwise all of that is brought into view,
+                            and the page has face(books, free): the same, turned or moved until these are in the rectangle)
      view(), giveBack(v)    where that is, and back to it
      near(k, x, y)          how far a point is from note k, where a note is not round
      written(k)             note k is its own name, large enough to be read: it is not written again
      font(px), ink, halo, thread   how you write here */
 import { hosted } from './hosted.js';
+import { createCame } from './came.js';
 
 const THREADS = 48; // the strongest; the card says how many there are
 const TITLES = 7;
@@ -82,6 +86,9 @@ export function yours(archive) {
     pen = null,
     base = null, // what the drawing can do with the books
     app = null,
+    came = null, // when each of your notes came
+    known = null, // the days, when they were there before the painter
+    seen = null, // how much of each is seen, as the painter has it, before what is not there yet
     size = { w: 0, h: 0, dpr: 0 };
   let chosen = -1, // a node of the whole graph
     chosenLink = -1,
@@ -127,7 +134,12 @@ export function yours(archive) {
         y: new Float32Array(count),
         r: new Float32Array(count),
         seen: new Float32Array(count),
+        begun: new Float32Array(folders.length).fill(1),
       };
+      seen = new Float32Array(count);
+      came = createCame({ nodes: wholeOfNote.map(i => whole.nodes[i]), edges: [] }, sched);
+      came.onChange(() => (dirty = true));
+      if (known) came.door.came(known);
       painter = make(notes);
       canvas = document.createElement('canvas');
       canvas.id = 'yours';
@@ -154,6 +166,7 @@ export function yours(archive) {
     },
     busy: () => !!painter && (dirty || dim !== goal() || !!painter.moving?.()),
     frame(dt, wind = 0) {
+      app?.ring();
       if (!painter) return;
       const w = innerWidth,
         h = innerHeight,
@@ -165,6 +178,11 @@ export function yours(archive) {
         dirty = true;
       }
       const moved = painter.step(dt, wind, size);
+      if (moved) seen.set(notes.seen);
+      if (moved || dirty) {
+        for (let k = 0; k < notes.count; k++) notes.seen[k] = seen[k] * came.there(k);
+        notes.folders.forEach((f, q) => (notes.begun[q] = came.on ? Math.max(0, ...f.notes.map(came.there)) : 1));
+      }
       if (dim !== goal()) {
         dim = ease(dim, goal(), dt, 0.14);
         dirty = true;
@@ -186,6 +204,23 @@ export function yours(archive) {
       app.opened(part.wholeOfNote[k]);
       return true;
     },
+    /** The door of a drawing to days and moments, with your notes: it is given the whole graph, and the books get theirs. */
+    through: door =>
+      part
+        ? {
+            came(days) {
+              known = days;
+              door.came(
+                days && { ...days, edges: days.edges?.length === part.whole.edges.length ? part.wholeOfEdge.map(e => days.edges[e]) : [] },
+              );
+              came?.door.came(days);
+            },
+            moment(at) {
+              door.moment(at);
+              came?.door.moment(at);
+            },
+          }
+        : door,
     join,
     /** For the checks: where the notes are and what stands out. */
     state: () => ({ notes, stand, threads: threads.length, dim, hover }),
@@ -250,8 +285,9 @@ export function yours(archive) {
     sched.nudge();
   }
 
-  /** A thread in the window: from, by way of, to. */
+  /** A thread in the window: from, by way of, to. Whoever looks back sees none before its day. */
   function course(t) {
+    if (came.on && known?.edges?.[t.e] + 0.5 > came.at) return [];
     const a = at(t.a),
       b = at(t.b),
       bend = 0.12;
@@ -263,9 +299,16 @@ export function yours(archive) {
       near = 7;
     for (const t of threads) {
       const [a, by, b] = course(t);
-      for (let s = 0.06; a && s < 0.95; s += 0.02) {
-        const q = 1 - s,
-          d = Math.hypot(q * q * a[0] + 2 * q * s * by[0] + s * s * b[0] - x, q * q * a[1] + 2 * q * s * by[1] + s * s * b[1] - y);
+      const on = (s, k) => (1 - s) ** 2 * a[k] + 2 * (1 - s) * s * by[k] + s * s * b[k];
+      // From one place on it to the next, however far apart they are, and up to what it ties.
+      const end = a ? Math.min(0.06, 16 / Math.hypot(b[0] - a[0], b[1] - a[1])) : 0,
+        step = (1 - 2 * end) / 44;
+      for (let k = 0; a && k < 44; k++) {
+        const s = end + k * step;
+        const [px, py] = [on(s, 0), on(s, 1)],
+          [dx, dy] = [on(s + step, 0) - px, on(s + step, 1) - py],
+          part = Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / (dx * dx + dy * dy || 1))),
+          d = Math.hypot(px + part * dx - x, py + part * dy - y);
         if (d < near) {
           near = d;
           best = t.e;
@@ -277,7 +320,7 @@ export function yours(archive) {
 
   function draw() {
     const { w, h, dpr } = size,
-      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1);
+      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1) * came.there(k);
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
     painter.under(pen, dim);
@@ -301,7 +344,7 @@ export function yours(archive) {
       pen.globalAlpha = 1;
     }
     painter.dots(pen, shade);
-    painter.names(pen, f => (stand && !part.folders[f].notes.some(k => stand.has(k)) ? 1 - 0.7 * dim : 1));
+    painter.names(pen, f => (stand && !part.folders[f].notes.some(k => stand.has(k)) ? 1 - 0.7 * dim : 1) * notes.begun[f]);
     titles();
   }
 
@@ -352,7 +395,7 @@ export function yours(archive) {
 
   function join(ops) {
     base = ops;
-    if (!part) return hosted(ops);
+    if (!part) return (app = hosted(ops));
     const { whole, bookOf, noteOf, edgeOf, wholeOfBook, wholeOfEdge } = part;
     const only = (list, map) => [...list].filter(i => map[i] >= 0).map(i => map[i]);
     // The books tied to a chosen note are lit with it. When it is let go, what the app had lit is lit again.
@@ -389,7 +432,7 @@ export function yours(archive) {
         const some = only(list, noteOf),
           books = only(list, bookOf);
         if (!some.length) return ops.bring(books, free);
-        if (!painter.world) ops.whole();
+        if (!painter.world) books.length ? ops.face(books, free) : ops.whole();
         painter.bring(some, free, books);
       },
       at,

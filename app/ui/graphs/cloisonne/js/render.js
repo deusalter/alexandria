@@ -1,7 +1,9 @@
 // render.js — WebGL2 for the window: glass (one pass, exact cell SDF from the polygon), gold seams, brass studs,
 // HDR target with a small bloom, tonemapped composite.
 
-import { beginPrograms } from '../../programs.js';
+import { beginPrograms, withConstants } from '../../programs.js';
+import { LAST_YEAR } from '../../years.js';
+import { wardrobe, dress, tiesOf, TIES } from '../../composed.js';
 const TEXW = 2048;
 
 const GLASS_VS = `#version 300 es
@@ -21,6 +23,7 @@ uniform int uOne;   // always 1 (../../programs.js)
 in vec2 vW; flat in int vCell;
 uniform sampler2D uEdges, uCells, uState, uArr;
 uniform float uZoom, uTime, uDecor, uYear, uMeanR, uFocusOn, uLeadScale;
+uniform float uBack;   // 1: somebody looks back (../../came.js): h2.w is when each came, and uYear is the moment
 // the hour behind the window: day light, its tint, the sun's tint and strength, night (0 day .. 1 night), a lantern
 uniform float uDay, uSunK, uNight, uSpotOn; uniform vec3 uSkyTint, uSunTint;
 // weather/atmosphere behind the glass: x=cathedral shafts, y=rain streaks, z=overcast/mist softness, w=interior room lamp
@@ -30,6 +33,9 @@ uniform vec4 uCraft;
 // lantern world center + radius (z > 0 when active); glazier's sweep frontier (x=dist, yz=origin, w=agentId)
 uniform vec3 uSpot; uniform vec4 uSweep;
 uniform vec2 uSun; uniform vec4 uBounds; uniform vec2 uRes; uniform vec2 uCenter;
+#ifdef MADE
+MADE_TOOLS
+#endif
 out vec4 o;
 
 vec4 cellT(int c, int k){ int i = c * 4 + k; return texelFetch(uCells, ivec2(i & ${TEXW - 1}, i >> 11), 0); }
@@ -53,6 +59,11 @@ vec3 hueRot(vec3 c, float a){ const vec3 k = vec3(0.57735); float ca = cos(a), s
   return c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca); }
 // the light behind the window (decoration): a slow sun, pale sky, cathedral shafts, rain, overcast and lantern glow
 vec3 sky(vec2 w){
+#ifdef HAS_BEHIND
+  { vec2 here = (w - 0.5 * (uBounds.xy + uBounds.zw)) / (0.5 * max(uBounds.w - uBounds.y, 1e-3)); vec3 madeColour = vec3(0.9, 0.0, 0.0); float madeLight = 1.0;
+    MADE_BEHIND
+    return f_light(madeColour) * madeLight; }
+#endif
   float span = max(uBounds.z - uBounds.x, 1e-3);
   vec2 q = (w - uSun) / span;
   float sun = exp(-dot(q, q) * 5.0) * 1.1 + exp(-dot(q, q) * 40.0) * 1.15;
@@ -145,14 +156,21 @@ void main(){
   float decor = uDecor;
 
   // ---- lit by year (data): unlit glass is dull, as if not yet glazed
-  float lit = smoothstep(h2.w, h2.w + 0.35, uYear);
+  float lit = smoothstep(h2.w, h2.w + 0.35, uYear), fresh = 0.0;
   if (plain) lit = 1.0;
+  else if (uBack > 0.5){ fresh = lit * (1.0 - smoothstep(1.0, 1.8, uYear - h2.w)); plain = lit <= 0.0; }   // the leads are set, and the glass is not in yet
 
   // ---- glass
   vec2 uv = (vW - inc) / inR;
   float bevelPx = clamp(inPx * 0.42, 1.2, 46.0);
   float t = clamp(gD / bevelPx, 0.0, 1.0);
   float hgt = 1.0 - (1.0 - t) * (1.0 - t);
+#ifdef MADE
+  // an agent's composition (../../composed.js): its colour is the colour of the glass, and the rest is what glass does
+  vec2 here = (vW - 0.5 * (uBounds.xy + uBounds.zw)) / (0.5 * max(uBounds.w - uBounds.y, 1e-3)); vec3 madeColour = vec3(0.3, 0.0, 0.0); float madeLight = 0.0; int who = c;
+  if (plain) MADE_GROUND else MADE_PANE
+  base = f_light(madeColour); h3.z = 0.0;
+#endif
   float slope = 2.0 * (1.0 - t) / bevelPx * clamp(bevelPx, 0.0, 14.0) * 0.55;
   vec3 N = normalize(vec3(-grad * slope, 1.0));
   // maker's glass (data): 0 book clear, 1 yours rippled/crown, 2 Claude seeded, 3 Codex reeded, 4 Antigravity crackled
@@ -256,7 +274,9 @@ void main(){
     sr = clamp(mix(vec3(lum), sr, 0.8) * 1.0 + 0.015, 0.0, 1.0);   // opaque enamel is a muted medium: no louder than the glass
     vec3 e = pow(sr, vec3(2.2));
     if (h3.z > 1.5) e = mix(e, vec3(0.62, 0.66, 0.72), 0.25);
+#ifndef HAS_GROUND
     if (plain) e = vec3(0.012, 0.022, 0.026);
+#endif
     e = mix(e, e * 0.35, patLine * 0.7);
     if (bubble > 0.0) e = mix(e, e * 1.35 + 0.02, bubble * 0.25);
     colFlat = e;
@@ -389,6 +409,7 @@ void main(){
         g += (1.0 - nightKeep) * uWeather.w * (1.0 - uCraft.x * 0.85) * warmSpec * lampSpec * 0.32 * smoothstep(3.0, 12.0, inPx);
       }
     }
+#ifndef HAS_GROUND
     if (plain){
       float s = fbm(vW / uMeanR * 0.6 + seed);
       g = vec3(0.024, 0.052, 0.058) * (L + vec3(0.06) * uNight) * (0.55 + 0.9 * s) * (0.7 + 0.6 * hammer) * mix(0.38, 1.0, smoothstep(0.0, 6.0, gD));
@@ -412,6 +433,7 @@ void main(){
         g = mix(g, quarry, uCraft.y);
       }
     }
+#endif
     // subtle glass grain
     g *= 0.96 + 0.08 * h21(floor(gl_FragCoord.xy));
     // keep strong colour off the flat primaries: a soft knee on the brightest channel, hue held
@@ -419,19 +441,27 @@ void main(){
       float mn = min(g.r, min(g.g, g.b)); float sat = mx > 1e-4 ? clamp((mx - mn) / mx * 1.4 - 0.2, 0.0, 1.0) : 0.0;
       if (mx > k0){ float nm = k0 + (k1 - k0) * (1.0 - exp(-(mx - k0) / (k1 - k0))); g *= mix(1.0, nm / mx, sat); } }
     colLit = g * 1.45;
+#ifdef MADE
+    colLit += base * madeLight * (0.45 + 0.75 * hgt) * (0.8 + 0.4 * hammer);
+    colLit = f_knee(colLit, 0.45, 0.18, 1.4);
+#endif
   }
   vec3 col = mix(colFlat, colLit, decor);
   // unglazed (not yet in the archive at this date): luminous frosted glass preserving dome shading and motif hue
   // so every frame of the year relight (T) reads clearly as a still, while glazed panes glow with full jewel light
-  if (!plain && lit < 0.999){
+  if (uBack > 0.5 && !plain){
+    // it goes in, flares, and what came last still glows
+    float flare = lit * (1.0 - smoothstep(0.3, 1.0, uYear - h2.w)) * decor;
+    col = col * lit * (1.0 + 0.35 * fresh) + (base * 0.6 + vec3(0.3, 0.24, 0.14)) * flare * (0.35 + 0.65 * hgt);
+  } else if (!plain && lit < 0.999){
     float uLum = dot(col, vec3(0.3, 0.55, 0.15));
     vec3 frosted = mix(vec3(uLum) * vec3(0.86, 0.92, 1.02), col, 0.46) * 0.46 + vec3(0.058, 0.062, 0.072) + base * 0.18;
     float ignite = smoothstep(0.0, 0.48, lit) * (1.0 - smoothstep(0.52, 1.0, lit)) * decor;
     vec3 litGlow = col * 1.12 + (base + vec3(0.32, 0.28, 0.18)) * ignite * 0.45;
     col = mix(frosted, litGlow, lit);
-  } else if (!plain && uYear < 2026.8){
+  } else if (!plain && uYear < ${LAST_YEAR}.8){
     // already-lit panes during a relight sweep shine slightly crisper against frosted future panes
-    col *= 1.0 + 0.12 * (1.0 - smoothstep(2026.2, 2026.8, uYear));
+    col *= 1.0 + 0.12 * (1.0 - smoothstep(${LAST_YEAR}.2, ${LAST_YEAR}.8, uYear));
   }
   // ---- the agent's arrangement (presentation only): plating, lantern, and whole-window cathedral/rain light
   vec4 ar = arrT(c);
@@ -579,6 +609,11 @@ void main(){
     float beadGroove = 1.0 - 0.25 * smoothstep(0.78, 0.98, u) * smoothstep(1.8, 4.0, hwNear);
     vec3 leadLit = (vec3(0.018, 0.017, 0.018) + vec3(0.15, 0.145, 0.14) * sh * mix(1.0, tool, smoothstep(1.8, 4.5, hwNear)) * smoothstep(0.85, 2.4, hwNear)) * beadGroove;
     vec3 lc = mix(leadFlat, leadLit, decor);
+#ifdef HAS_LEAD
+    { float strong = clsNear < 0.5 || (clsNear > 2.5 && clsNear < 3.5) ? 1.0 : clsNear > 1.5 && clsNear < 2.5 ? 0.5 : 0.0; vec3 madeColour = vec3(0.2, 0.0, 0.0);
+      MADE_LEAD
+      lc = f_light(madeColour) * (0.30 + 0.75 * z + 1.1 * sh * smoothstep(0.85, 2.4, hwNear)); }
+#endif
     // hovered or held cell: its own came turns to pale pewter
     lc = mix(lc, vec3(0.55, 0.56, 0.58), st.a * smoothstep(0.0, 0.6, z) * 0.85);
     lc += max(uNight, uWeather.w * 0.65) * vec3(0.20, 0.14, 0.08) * sh * smoothstep(0.85, 2.4, hwNear) * decor;
@@ -659,6 +694,8 @@ precision highp float; precision highp int;
 in vec2 vLocal; in float vLen; in float vS0; in float vS1; flat in int vSeam; in float vHW;
 uniform sampler2D uSeams; uniform float uZoom, uDecor, uTime, uDpr, uSetAlpha, uNight, uGlint;
 uniform vec4 uCraft;
+uniform int uComposed;   // 1: an agent composed them (tieOf); 0: gold, and broken silver
+${TIES}
 out vec4 o;
 
 uniform vec4 uNameR[32]; uniform float uNameA[32]; uniform int uNameN;
@@ -683,7 +720,7 @@ void main(){
   float t = clamp(vLocal.x, 0.0, vLen);
   float f = vLen > 1e-4 ? t / vLen : 0.0;
   float sW = mix(vS0, vS1, f);                 // world arc length
-  if (sW > reveal) discard;
+  if (sW >= reveal) discard;
   float sPx = sW * uZoom;                       // px arc length
   float across = vLocal.y;
   float r = w * 0.5;
@@ -724,6 +761,7 @@ void main(){
     vec3 clGold = metal < 0.5 ? vec3(0.96, 0.64, 0.12) : metal < 1.5 ? vec3(0.92, 0.36, 0.10) : vec3(0.92, 0.96, 1.0);
     gold = mix(gold, clGold, uCraft.y * uDecor);
   }
+  if (uComposed == 1) { vec4 tie = tieOf(p1.w, agent); gold = tie.rgb; alpha *= tie.a; }
   float n = clamp(across / max(r, 0.5), -1.0, 1.0);
   float z = sqrt(max(0.0, 1.0 - n * n));
   vec3 lit = gold * (0.22 + 1.05 * z) * shadeMod + gold * vec3(1.0, 0.9, 0.7) * pow(z, 10.0) * 0.6 * smoothstep(0.0, 1.0, n + 0.6);
@@ -979,6 +1017,12 @@ export async function createRenderer() {
     const rows = R.recRows || R.cRows;
     gl.bindTexture(gl.TEXTURE_2D, R.cellTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, rows, gl.RGBA, gl.FLOAT, d);
   };
+  /** When each came: years, or days for somebody who looks back. */
+  R.uploadCame = (when) => {
+    const d = R.cData, n = when.length;
+    for (let i = 0; i < n; i++) d[i * 16 + 11] = when[i];
+    gl.bindTexture(gl.TEXTURE_2D, R.cellTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, R.recRows || R.cRows, gl.RGBA, gl.FLOAT, d);
+  };
   R.uploadSeams = () => {
     gl.bindTexture(gl.TEXTURE_2D, R.seamTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 8, gl.RGBA, gl.FLOAT, R.seamData);
@@ -1033,6 +1077,14 @@ export async function createRenderer() {
     gl.uniform4fv(prog.u.uNameR, nameR); gl.uniform1fv(prog.u.uNameA, nameA); gl.uniform1i(prog.u.uNameN, n);
   };
   // ---------------------------------------------------------------- draw
+  /* What an agent composed (../../composed.js), worn instead of the pot colours; null: as it was. */
+  R.made = null;
+  const change = wardrobe(gl, programs, { glass: [GLASS_VS, withConstants(GLASS_FS, { ...NO_CRAFT, uNight: '0.0' })] });
+  R.wear = async (composed, truths) => {
+    const ties = composed?.parts.ties && tiesOf(composed, [1, 0.6, 0.16], 1);
+    const next = await change(composed, truths); if (next === undefined) return false;
+    R.made = next && { ...next, ties }; return true;
+  };
   R.draw = (v) => {
     const { cx, cy, zoom, dpr, W: cw, H: ch } = v;
     const w = canvas.width, h = canvas.height;
@@ -1043,9 +1095,10 @@ export async function createRenderer() {
     gl.disable(gl.BLEND);
     const zp = zoom * dpr;
     // glass
-    const G = programs.pick('glass', none(v.craft) && none(v.weather) && !v.spotOn); gl.useProgram(G.p);
+    const G = R.made ? R.made.glass : programs.pick('glass', none(v.craft) && none(v.weather) && !v.spotOn); gl.useProgram(G.p);
+    if (R.made) dress(gl, R.made, G, v.time, v.reduced);
     gl.uniform2f(G.u.uCenter, cx, cy); gl.uniform1f(G.u.uZoom, zp); gl.uniform2f(G.u.uRes, w, h);
-    gl.uniform1f(G.u.uTime, v.time); gl.uniform1f(G.u.uDecor, v.decor); gl.uniform1f(G.u.uYear, v.year);
+    gl.uniform1f(G.u.uTime, v.time); gl.uniform1f(G.u.uDecor, v.decor); gl.uniform1f(G.u.uYear, v.year); gl.uniform1f(G.u.uBack, v.back ? 1 : 0);
     gl.uniform1f(G.u.uMeanR, v.meanR); gl.uniform2f(G.u.uSun, v.sun[0], v.sun[1]); gl.uniform4f(G.u.uBounds, ...v.bounds);
     gl.uniform1f(G.u.uLeadScale, v.leadScale || 1); setNames(G, v);
     const Lh = v.light || { day: 1, sunK: 1, night: 0, sky: [1, 0.95, 0.88], sunTint: [1, 0.82, 0.55] };
@@ -1069,7 +1122,7 @@ export async function createRenderer() {
     const S = P.seam; gl.useProgram(S.p);
     gl.uniform2f(S.u.uCenter, cx, cy); gl.uniform1f(S.u.uZoom, zp); gl.uniform2f(S.u.uRes, w, h); gl.uniform1f(S.u.uDpr, dpr);
     gl.uniform1f(S.u.uDecor, v.decor); gl.uniform1f(S.u.uTime, v.time); setNames(S, v);
-    gl.uniform4f(S.u.uCraft, Cr[0], Cr[1], Cr[2], Cr[3]);
+    gl.uniform4f(S.u.uCraft, Cr[0], Cr[1], Cr[2], Cr[3]); gl.uniform1i(S.u.uComposed, R.made?.ties ? 1 : 0); if (R.made?.ties) gl.uniform4fv(S.u.uTies, R.made.ties);
     gl.uniform1f(S.u.uNight, (v.light && v.light.night) || 0); gl.uniform1f(S.u.uGlint, v.glint || 0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, R.seamTex); gl.uniform1i(S.u.uSeams, 0);
     for (const name of v.order) { const s = R.sets[name]; if (!s || !s.n || s.alpha <= 0.003) continue; gl.uniform1f(S.u.uSetAlpha, s.alpha); gl.bindVertexArray(s.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.n); }

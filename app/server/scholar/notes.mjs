@@ -1,3 +1,4 @@
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,6 +10,7 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
+import { momentNumber } from '../given-ids.mjs';
 
 export const NOTE_KINDS = new Set(['question', 'claim', 'evidence']);
 export const LINK_RELATIONS = new Set(['supports', 'contradicts', 'answers', 'context', 'cites']);
@@ -26,6 +28,7 @@ const MANAGED_FM_KEYS = new Set([
   'title',
   'status',
   'proposedBy',
+  'proposedTitle',
   'parentId',
   'relatedIds',
   'tags',
@@ -36,7 +39,7 @@ const MANAGED_FM_KEYS = new Set([
 
 const ARCHIVE_LOCKS = new Map();
 
-async function withLock(archiveDir, fn) {
+export async function withLock(archiveDir, fn) {
   const key = path.resolve(archiveDir).toLowerCase();
   const prev = ARCHIVE_LOCKS.get(key) || Promise.resolve();
   let release;
@@ -112,6 +115,7 @@ async function moveToTrash(archiveDir, targetPath, category) {
   const dest = safeResolve(trashDir, `${stamp}-${suffix}-${path.basename(targetPath)}`);
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(targetPath);
       await fs.rename(targetPath, dest);
       return path.relative(path.resolve(archiveDir), dest).replaceAll('\\', '/');
     } catch (err) {
@@ -193,6 +197,14 @@ function parseYamlScalar(raw) {
   return s;
 }
 
+/** What an agent wrote beside the passage it found; '' when it wrote nothing of its own. */
+const agentTitle = (note) => ((note.links || []).some((l) => String(l.quote || '').trim() === note.title.trim()) ? '' : note.title);
+
+/** Whether the note beside an agent's find is no longer the agent's: you have written it anew, here or in the file. */
+export function isReworded(note) {
+  return Boolean(note?.proposedBy) && typeof note.proposedTitle === 'string' && note.title.trim() !== note.proposedTitle.trim() && agentTitle(note) !== '';
+}
+
 function serializeNoteMarkdown(note, extraFrontMatterLines = []) {
   const lines = ['---'];
   lines.push(`id: ${yamlScalar(note.id)}`);
@@ -201,6 +213,7 @@ function serializeNoteMarkdown(note, extraFrontMatterLines = []) {
   lines.push(`title: ${yamlScalar(note.title)}`);
   lines.push(`status: ${yamlScalar(note.status)}`);
   if (note.proposedBy) lines.push(`proposedBy: ${yamlScalar(note.proposedBy)}`);
+  if (typeof note.proposedTitle === 'string') lines.push(`proposedTitle: ${yamlScalar(note.proposedTitle)}`);
   if (note.parentId) lines.push(`parentId: ${yamlScalar(note.parentId)}`);
   if (note.relatedIds?.length) {
     lines.push('relatedIds:');
@@ -245,6 +258,7 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
         title: fallbackId,
         status: 'verified',
         proposedBy: null,
+        proposedTitle: null,
         parentId: null,
         relatedIds: [],
         tags: [],
@@ -264,6 +278,7 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
   let currentManaged = false;
   let currentObj = null;
 
+  // s: a value can hold U+2028 or U+2029, which "." does not take. A book's or a web page's words do now and then.
   for (const line of fmLines) {
     // Indented continuation of current block
     if (/^[ \t]+/.test(line) || line === '') {
@@ -275,16 +290,16 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
       }
       if (!line.trim() || line.trim().startsWith('#')) continue;
 
-      const subKv = /^ {4}([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+      const subKv = /^ {4}([A-Za-z0-9_-]+):\s*(.*)$/s.exec(line);
       if (subKv && currentKey && currentObj) {
         currentObj[subKv[1]] = parseYamlScalar(subKv[2]);
         continue;
       }
 
-      const listItem = /^ {2}-\s+(.*)$/.exec(line);
+      const listItem = /^ {2}-\s+(.*)$/s.exec(line);
       if (listItem && currentKey) {
         if (!Array.isArray(fm[currentKey])) fm[currentKey] = [];
-        const itemKv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(listItem[1]);
+        const itemKv = /^([A-Za-z0-9_-]+):\s*(.*)$/s.exec(listItem[1]);
         if (itemKv && currentKey === 'links') {
           currentObj = { [itemKv[1]]: parseYamlScalar(itemKv[2]) };
           fm[currentKey].push(currentObj);
@@ -307,7 +322,7 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
     }
 
     // Top-level key (supports keys with spaces like `see also:`)
-    const topKv = /^([^:#\r\n]+?):\s*(.*)$/.exec(line);
+    const topKv = /^([^:#\r\n]+?):\s*(.*)$/s.exec(line);
     if (topKv) {
       const k = topKv[1].trim();
       const rest = topKv[2].trim();
@@ -359,6 +374,7 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
       title: titleStr,
       status: statusStr,
       proposedBy: fm.proposedBy != null && String(fm.proposedBy).trim() !== '' ? String(fm.proposedBy).trim() : null,
+      proposedTitle: fm.proposedTitle === undefined ? null : String(fm.proposedTitle ?? ''),
       parentId: fm.parentId != null && String(fm.parentId).trim() !== '' ? String(fm.parentId) : null,
       relatedIds: Array.isArray(fm.relatedIds) ? fm.relatedIds.map(String) : [],
       tags: Array.isArray(fm.tags) ? fm.tags.map(String) : [],
@@ -393,6 +409,7 @@ function normalizePassageLinks(links) {
     if (raw.workId) item.workId = assertSafeId(String(raw.workId).trim(), 'link workId');
     if (raw.textId) item.textId = assertSafeId(String(raw.textId).trim(), 'link textId');
     if (raw.blockId) item.blockId = String(raw.blockId).trim();
+    if (raw.blockId && raw.endBlockId) item.endBlockId = String(raw.endBlockId).trim(); // the paragraph `end` is counted in, when it is another
     if (raw.sourceId) item.sourceId = assertSafeId(String(raw.sourceId).trim(), 'link sourceId');
     if (raw.page != null && String(raw.page).trim() !== '') item.page = String(raw.page).trim();
     if (typeof raw.start === 'number' && Number.isInteger(raw.start) && raw.start >= 0) item.start = raw.start;
@@ -633,7 +650,8 @@ async function nextNoteId(archiveDir, notesDir) {
     }
   }
 
-  let next = maxNum + 1;
+  // After every other one, for they stand in the order of their numbers; and not the next one, which another computer would give too.
+  let next = Math.max(maxNum + 1, Number(momentNumber()));
   let candidate = `rn-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate.toLowerCase())) {
     next += 1;
@@ -748,6 +766,7 @@ export async function createResearchNote(archiveDir, projectId, input) {
       title,
       status,
       proposedBy,
+      proposedTitle: !proposedBy ? null : typeof input.proposedTitle === 'string' ? input.proposedTitle.trim() : agentTitle({ title, links }),
       parentId,
       relatedIds,
       tags,
@@ -768,6 +787,9 @@ function serializeFieldLines(key, note) {
   }
   if (key === 'proposedBy') {
     return note.proposedBy ? [`proposedBy: ${yamlScalar(note.proposedBy)}`] : [];
+  }
+  if (key === 'proposedTitle') {
+    return typeof note.proposedTitle === 'string' ? [`proposedTitle: ${yamlScalar(note.proposedTitle)}`] : [];
   }
   if (key === 'parentId') {
     return note.parentId ? [`parentId: ${yamlScalar(note.parentId)}`] : [];
@@ -852,7 +874,7 @@ function patchNoteMarkdown(rawText, patch, updatedNote) {
     }
 
     // Any column-0 YAML mapping line (including ASCII, Unicode, or quoted keys) starts a new entry.
-    const managedMatch = /^([A-Za-z][A-Za-z0-9_-]*):(?:\s*(.*))?$/.exec(line);
+    const managedMatch = /^([A-Za-z][A-Za-z0-9_-]*):(?:\s*(.*))?$/s.exec(line);
     if (managedMatch) {
       const key = managedMatch[1];
       const rest = (managedMatch[2] || '').trim();
@@ -871,7 +893,7 @@ function patchNoteMarkdown(rawText, patch, updatedNote) {
   }
 
   const keysToRewrite = new Set(['updated']);
-  for (const k of ['kind', 'title', 'status', 'proposedBy', 'parentId', 'relatedIds', 'tags', 'links']) {
+  for (const k of ['kind', 'title', 'status', 'proposedBy', 'proposedTitle', 'parentId', 'relatedIds', 'tags', 'links']) {
     if (patch[k] !== undefined) keysToRewrite.add(k);
   }
 
@@ -945,12 +967,16 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
     const links = patch.links !== undefined ? normalizePassageLinks(patch.links) : existing.links;
     const body = patch.body !== undefined ? String(patch.body ?? '') : existing.body;
 
+    // A find kept before this was written down: what stood there until now was the agent's.
+    const proposedTitle = existing.proposedTitle ?? (proposedBy && title !== existing.title ? agentTitle(existing) : null);
+
     const updated = {
       ...existing,
       kind,
       title,
       status,
       proposedBy,
+      proposedTitle,
       parentId,
       relatedIds,
       tags,
@@ -959,7 +985,7 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
       updated: new Date().toISOString(),
     };
 
-    await atomicWriteFile(filePath, patchNoteMarkdown(raw, patch, updated), 'utf8');
+    await atomicWriteFile(filePath, patchNoteMarkdown(raw, { ...patch, proposedTitle: proposedTitle === existing.proposedTitle ? undefined : proposedTitle }, updated), 'utf8');
     return updated;
   });
 }

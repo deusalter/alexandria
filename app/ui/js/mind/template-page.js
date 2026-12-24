@@ -1,0 +1,242 @@
+/* Your templates (#human-memory/templates), and one of them as the page it is, written like any other. */
+import { api } from '../archive.js';
+import { afterYou, onFiles } from '../bus.js';
+import { h } from '../dom.js';
+import { arrow, openMenu } from '../menu.js';
+import { toast } from '../pieces.js';
+import { go, redraw, replace } from '../router.js';
+import { plain } from './daybook.js';
+import { comeBack, keeps, leaves, renamed } from './keeping.js';
+import { nowOpen } from './folders.js';
+import { sheet } from './sheet.js';
+import { KINDS, TEMPLATES, toTemplate } from './templates.js';
+import { failed, sayUndo } from './undo.js';
+
+const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
+
+export async function templates(P, path, naming) {
+  if (path) return one(P, path, naming);
+  let all;
+  try {
+    all = (await api('GET', '/api/templates')).templates;
+  } catch (e) {
+    return failed(e);
+  }
+  if (!P.page.isConnected) return;
+  const row = (t, every) =>
+    h(
+      'a',
+      { class: 'fp-row tp-row', href: toTemplate(t.id) },
+      h('span', { class: 'fp-when' }),
+      h('span', null, h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null)),
+    );
+  const drawn = () => [
+    h('h1', { class: 'ns-title' }, all.length ? 'Templates' : 'No templates yet'),
+    ...KINDS.flatMap(([kind, name, every]) => {
+      const some = all.filter(t => t.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
+      return some.length ? [h('h2', { class: 'tp-kind' }, name), ...some.map(t => row(t, every))] : [];
+    }),
+  ];
+  const list = h('div', { class: 'fp scroller' }, drawn());
+  P.leaf.append(list);
+  // One came, went or has another name since.
+  const again = async () => {
+    const now = await api('GET', '/api/templates').catch(() => null);
+    if (!now || !list.isConnected || JSON.stringify(now.templates) === JSON.stringify(all)) return;
+    all = now.templates;
+    const at = list.contains(document.activeElement) && document.activeElement.getAttribute('href');
+    list.replaceChildren(...drawn());
+    if (at) ([...list.querySelectorAll('a')].find(a => a.getAttribute('href') === at) || list.querySelector('a'))?.focus({ preventScroll: true });
+  };
+  P.stop.push(onFiles('template', again));
+}
+
+async function one(P, path, naming) {
+  let t, mine; // mine: what you wrote here a moment ago, when it could not be saved
+  try {
+    [{ template: t }, mine] = await comeBack(file(path), () => api('GET', file(path)), () => P.page.isConnected);
+  } catch (e) {
+    if (!P.page.isConnected) return;
+    P.leaf.append(
+      h('div', { class: 'mind-empty' }, h('p', null, e.status === 404 ? 'This template is not here any more.' : 'This template could not be read.'), h('a', { class: 'mbt main big', href: TEMPLATES }, 'Templates')),
+    );
+    return;
+  }
+  if (!P.page.isConnected) return;
+  const every = KINDS.find(k => k[0] === t.kind)[2];
+  if (mine) t.rev = mine.rev;
+  let saved = mine ? mine.saved : t.page,
+    timer = null,
+    left = false, // you went to another page
+    back = null,
+    sent = null, // the words that are on their way to the file
+    under = 0,
+    turn = Promise.resolve();
+  const title = h('textarea', { class: 'ns-title', rows: 1, 'aria-label': 'Name of the template', placeholder: t.name, 'data-kept': 'yes' });
+  title.value = t.name;
+  const fit = () => {
+    title.style.height = '0';
+    title.style.height = title.scrollHeight + 'px';
+  };
+  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, 700))) });
+  const inTurn = act => (under++, (turn = turn.then(act).catch(failed).finally(() => under--)));
+  const save = () => (clearTimeout(timer), inTurn(write));
+  const put = more => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }).then(r => (t = r.template));
+  async function write() {
+    const page = body.text();
+    if (page === saved) return;
+    try {
+      sent = page;
+      await put({ page }).finally(() => (sent = null));
+      saved = page;
+      if (left && safe()) finish();
+    } catch (e) {
+      if (e.status !== 409 && e.status !== 404 && e.status !== 422) {
+        toast('Not saved yet. Trying again.');
+        timer = setTimeout(save, 4000);
+        return;
+      }
+      // Changed or gone somewhere else, or not a file that can be written over: what you wrote becomes a template beside it.
+      for (let k = 1; ; k++)
+        try {
+          await api('POST', '/api/templates', { name: `${t.name} (yours${k > 1 ? ' ' + k : ''})`, kind: t.kind, content: page });
+          break;
+        } catch (x) {
+          if (x.status !== 409 || k > 20) throw x;
+        }
+      saved = page;
+      toast(`${e.status === 422 ? e.message : 'This template changed somewhere else.'} What you wrote is beside it.`, 8000);
+      if (nowOpen() === P) go(TEMPLATES, { replace: true });
+      if (left && safe()) finish();
+    }
+  }
+  // It was written elsewhere. While all you wrote is saved, the page follows; what is not saved yet meets it in write().
+  let waits = false;
+  const wait = () => {
+    if (waits) return;
+    waits = true;
+    afterYou(700, () => ((waits = false), inTurn(catchUp)));
+  };
+  async function catchUp() {
+    if (left || !P.page.isConnected || body.text() !== saved) return;
+    const now = (await api('GET', file(t.id)).catch(() => null))?.template; // gone: yours stays on the page, and is kept when you write in it
+    if (!now || left || body.text() !== saved || now.rev === t.rev) return;
+    const sel = getSelection(),
+      chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
+    if (now.page !== saved && (chosen || !body.follow(now.page))) return wait();
+    t = now;
+    saved = body.text();
+  }
+  P.stop.push(onFiles('template', () => inTurn(catchUp)));
+  const rename = () =>
+    inTurn(async () => {
+      const name = title.value.trim();
+      if (!name || name === t.name) return void ((title.value = t.name), fit());
+      const was = t.id;
+      try {
+        await put({ name });
+      } catch (e) {
+        if (e.data?.conflict) {
+          toast('This template changed somewhere else. Name it again.', 8000);
+          if (nowOpen() === P) redraw(); // to what it says now
+          return;
+        }
+        toast(e.status === 409 ? `There is already a template called ${name}.` : e.message);
+      }
+      renamed(place => (place === file(was) ? file(t.id) : null));
+      title.value = t.name;
+      fit();
+      if (t.id !== was && nowOpen() === P) replace(toTemplate(t.id));
+    });
+  title.addEventListener('input', fit);
+  title.addEventListener('blur', rename);
+  title.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
+      e.preventDefault();
+      body.start();
+    } else if (e.key === 'Escape') {
+      title.value = t.name;
+      title.blur();
+    }
+  });
+  const trash = async () => {
+    await save();
+    try {
+      const gone = await api('DELETE', file(t.id));
+      if (nowOpen() === P) go(TEMPLATES, { replace: true });
+      sayUndo('In the trash.', async () => {
+        const back = await api('POST', '/api/templates/restore', { id: gone.trashedTo });
+        go(toTemplate(back.template.id));
+      });
+    } catch (e) {
+      failed(e);
+    }
+  };
+  const always = () =>
+    inTurn(async () => {
+      await write();
+      await put({ isDefault: !t.isDefault });
+    });
+  const more = h(
+    'button',
+    {
+      type: 'button',
+      class: 'nc-more',
+      'aria-label': 'This template',
+      onclick: e =>
+        openMenu(
+          e.currentTarget,
+          [
+            ...(every ? [{ label: `Start ${every.toLowerCase()} with this`, on: t.isDefault, act: always }] : []),
+            { label: 'Move to the trash', act: trash },
+          ],
+          { label: 'This template' },
+        ),
+    },
+    arrow(),
+  );
+  const scroll = h('div', { class: 'ns scroller' }, h('header', { class: 'ns-head' }, title, more), h('div', { class: 'ns-body' }, body.el));
+  P.leaf.append(scroll);
+  fit();
+  document.fonts.ready.then(fit);
+  if (naming) {
+    title.focus({ preventScroll: true });
+    title.select();
+  }
+  function safe() {
+    return body.text() === saved;
+  }
+  const done = keeps(() => save().then(safe));
+  const leaving = e => {
+    if (safe() && (sent === null || sent === body.text())) return; // words you took back while they were on their way would be there again
+    save();
+    e.preventDefault();
+  };
+  addEventListener('beforeunload', leaving);
+  function finish() {
+    done();
+    back?.();
+    removeEventListener('beforeunload', leaving);
+  }
+  P.stop.push(() => {
+    body.close();
+    body.destroy();
+    const kept = save().then(() => {
+      left = true;
+      if (safe()) finish(); // or it goes on trying, and the window waits for it
+    });
+    back = leaves(file(t.id), {
+      still: () => kept.then(() => turn),
+      busy: () => under > 0,
+      give() {
+        clearTimeout(timer);
+        const over = safe() ? null : { text: body.text(), saved, rev: t.rev };
+        saved = body.text();
+        finish();
+        return over;
+      },
+    });
+    return kept;
+  });
+  if (mine) save();
+}

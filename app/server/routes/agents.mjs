@@ -27,6 +27,7 @@ import {
   restoreMemoryEntry,
   deleteMemoryEntry,
   getExclusions,
+  listAlike,
   setExclusion,
   setAllowance,
   setUnisolatedAgentAllowance,
@@ -35,7 +36,17 @@ import {
   updateProposedNoteStatus,
   deleteProposedNote,
 } from '../memory/index.mjs';
-import { buildMcpCommands } from '../mcp/index.mjs';
+import { getTextById, loadArchive } from '../archive.mjs';
+import { broadcastArchiveChange } from '../events.mjs';
+import { ofErrand } from '../../ui/desk/passage.js';
+import { chapterOfNote, placeOf } from '../../ui/desk/proposed-place.js';
+import {
+  getExternalMcpStatus,
+  changeExternalLimits,
+  connectExternalAgent,
+  disconnectExternalAgent,
+  disableExternalMcp,
+} from '../mcp/index.mjs';
 import { handleAgentMemoryRead, enrichMemoryEvidenceTitles } from '../agents/read-me.mjs';
 
 function parseBoolParam(val) {
@@ -70,9 +81,71 @@ export const routes = [
   },
   {
     method: 'GET',
-    path: '/api/mcp/commands',
+    path: '/api/mcp/external',
     async handler(_req, res, { archiveDir, sendJson }) {
-      sendJson(res, 200, buildMcpCommands(archiveDir));
+      sendJson(res, 200, await getExternalMcpStatus(archiveDir));
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/mcp/external',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw httpError(400, 'Request body must be a JSON object.');
+      }
+      let disconnected = [];
+      let warnings = [];
+      if (body.enabled === false) {
+        const offRes = await disableExternalMcp(archiveDir);
+        disconnected = offRes.disconnected;
+        warnings = offRes.warnings;
+        if (body.scope !== undefined || body.projects !== undefined) {
+          // Off comes first and never fails for a folder. The limits hold also for one whose CLI did not let go.
+          const { warnings: more } = await changeExternalLimits(archiveDir, {
+            ...(body.scope !== undefined ? { scope: body.scope } : {}),
+            ...(body.projects !== undefined ? { projects: body.projects } : {}),
+          }, { validateProjects: false });
+          warnings = [...warnings, ...more];
+        }
+      } else {
+        ({ warnings } = await changeExternalLimits(archiveDir, {
+          ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+          ...(body.scope !== undefined ? { scope: body.scope } : {}),
+          ...(body.projects !== undefined ? { projects: body.projects } : {}),
+        }));
+      }
+      const status = await getExternalMcpStatus(archiveDir);
+      sendJson(res, 200, { ...status, disconnected, warnings });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/mcp/external/connect',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw httpError(400, 'Request body must be a JSON object.');
+      }
+      const { warnings } = await connectExternalAgent(archiveDir, body.agent, {
+        ...(body.scope !== undefined ? { scope: body.scope } : {}),
+        ...(body.projects !== undefined ? { projects: body.projects } : {}),
+        ...(body.byHand !== undefined ? { byHand: Boolean(body.byHand) } : {}),
+      });
+      sendJson(res, 200, { ...(await getExternalMcpStatus(archiveDir)), warnings });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/mcp/external/disconnect',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw httpError(400, 'Request body must be a JSON object.');
+      }
+      const { warnings } = await disconnectExternalAgent(archiveDir, body.agent, { byHand: body.byHand === true });
+      const status = await getExternalMcpStatus(archiveDir);
+      sendJson(res, 200, { ...status, warnings });
     },
   },
 
@@ -169,8 +242,8 @@ export const routes = [
   {
     method: 'POST',
     path: '/api/conversations/:id/stop',
-    async handler(_req, res, { params, sendJson }) {
-      const result = stopConversation(params.id);
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = stopConversation(archiveDir, params.id);
       sendJson(res, 200, result);
     },
   },
@@ -367,7 +440,8 @@ export const routes = [
     path: '/api/privacy/exclusions',
     async handler(_req, res, { archiveDir, sendJson }) {
       const exclusions = await getExclusions(archiveDir);
-      sendJson(res, 200, exclusions);
+      const entries = exclusions.items.some((x) => x.ref.startsWith('h-')) ? (await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false })).memories : [];
+      sendJson(res, 200, { ...exclusions, alike: await listAlike(archiveDir, exclusions, entries.map((m) => m.id)) });
     },
   },
   {
@@ -441,8 +515,9 @@ export const routes = [
     path: '/api/privacy/outbound',
     async handler(_req, res, { archiveDir, query, sendJson }) {
       const agent = query.get('agent') || undefined;
+      const source = query.get('source') || undefined;
       const limit = Number(query.get('limit')) || 100;
-      const records = await listOutbound(archiveDir, { agent, limit });
+      const records = await listOutbound(archiveDir, { agent, source, limit });
       sendJson(res, 200, { records });
     },
   },
@@ -464,8 +539,24 @@ export const routes = [
       const body = await readJsonBody(req);
       const status = typeof body?.status === 'string' ? body.status.trim() : '';
       if (!status) throw httpError(400, 'status is required.');
-      const proposal = await updateProposedNoteStatus(archiveDir, params.id, status);
-      sendJson(res, 200, { proposal });
+      const was = body.was && typeof body.was === 'object' ? body.was : null;
+      let at = null;
+      if (status === 'accepted') {
+        const its = (await listProposedNotes(archiveDir)).filter((p) => p.id === params.id);
+        const p = its.find((x) => was && x.note === was.note) || its[0];
+        if (p && p.status !== status && !ofErrand(p)) {
+          at = placeOf(p, await getTextById(archiveDir, chapterOfNote(p)));
+          if (!at) return sendJson(res, 409, { error: 'The passage of this note is gone.', gone: true, proposal: p });
+        }
+      }
+      try {
+        const proposal = await updateProposedNoteStatus(archiveDir, params.id, status, { was, place: at?.place });
+        broadcastArchiveChange(archiveDir, [{ kind: 'proposal', action: 'change', id: params.id }]);
+        sendJson(res, 200, { proposal });
+      } catch (err) {
+        if (!err?.proposal) throw err;
+        sendJson(res, 409, { error: err.message, proposal: err.proposal });
+      }
     },
   },
   {
@@ -473,6 +564,7 @@ export const routes = [
     path: '/api/proposals/:id',
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const trashed = await deleteProposedNote(archiveDir, params.id);
+      broadcastArchiveChange(archiveDir, [{ kind: 'proposal', action: 'removed', id: params.id }]);
       sendJson(res, 200, { trashed });
     },
   },

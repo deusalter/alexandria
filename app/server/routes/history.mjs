@@ -1,6 +1,11 @@
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { syncNoteIndex } from '../notes/index-db.mjs';
 import {
+  getHistoryRestoreStatus,
+  recoverInterruptedHistoryRestore,
+  restoreArchiveToDaySafe,
+} from '../history/restore.mjs';
+import {
   captureArchiveSnapshot,
   forgetHistoryPaths,
   getHistoryDay,
@@ -8,8 +13,12 @@ import {
   getPageVersionDetail,
   listHistoryDays,
   listPageHistory,
+  resolveRefToArchivePath,
   restorePageVersion,
 } from '../history/engine.mjs';
+import { keepWritten } from '../check/index.mjs';
+import { keepPrivateBack } from '../memory/privacy.mjs';
+import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 
 export const routes = [
   {
@@ -83,16 +92,26 @@ export const routes = [
     path: '/api/history/page/restore',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      let result;
-      try {
-        result = await restorePageVersion(archiveDir, {
-          relPath: body?.path,
-          ref: body?.ref,
-          versionId: body?.versionId,
+      const page = { relPath: body?.path, ref: body?.ref, versionId: body?.versionId };
+      const restore = (more = {}) =>
+        restorePageVersion(archiveDir, {
+          ...more,
+          ...page,
           mode: body?.mode || 'replace',
           expectedCurrentRev: body?.expectedCurrentRev,
           keepBothName: body?.keepBothName,
         });
+      // Marks and notes in a book: in turn with whatever else writes them, so that a note you are just writing is either
+      // there before, and nothing is brought back over it, or comes after.
+      const marks = async () => {
+        const was = await getPageVersionDetail(archiveDir, page);
+        const goes = body?.expectedCurrentRev === undefined || body.expectedCurrentRev === was.currentRev;
+        if (goes && was.domain === 'annotations') await keepPrivateBack(archiveDir, was.currentText, was.text);
+        return restore({ noted: false });
+      };
+      let result;
+      try {
+        result = await ((await resolveRefToArchivePath(archiveDir, page)).toLowerCase().startsWith('notes/') ? enqueueWrite(archiveQueueKey(archiveDir, 'notes'), marks).finally(() => keepWritten(archiveDir).catch(() => {})) /* the marks that are gone with it did not go by themselves, also when the app stops here */ : restore());
       } catch (err) {
         if (err && err.statusCode === 409 && 'currentRev' in err) {
           sendJson(res, 409, { error: err.message, currentRev: err.currentRev });
@@ -138,6 +157,43 @@ export const routes = [
           },
         ],
       });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/history/days/:id/restore',
+    paramLabels: { id: 'day snapshot id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const keepNewerFiles = body && Object.prototype.hasOwnProperty.call(body, 'keepNewerFiles')
+        ? body.keepNewerFiles !== false
+        : true;
+      const createCheckpoint = body && Object.prototype.hasOwnProperty.call(body, 'createCheckpoint')
+        ? body.createCheckpoint !== false
+        : true;
+      const result = await restoreArchiveToDaySafe(archiveDir, params.id, {
+        keepNewerFiles,
+        createCheckpoint,
+        undo: body?.undo === true,
+      });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/history/restore-status',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const status = await getHistoryRestoreStatus(archiveDir);
+      sendJson(res, 200, status);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/history/recover',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await recoverInterruptedHistoryRestore(archiveDir, { here: body?.here === true });
       sendJson(res, 200, result);
     },
   },

@@ -4,8 +4,9 @@
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
-import { keyLabel } from '../js/commands.js';
-import { h } from '../js/dom.js';
+import { altKey, keyLabel, keyed } from '../js/commands.js';
+import { h, quoted } from '../js/dom.js';
+import { announce } from '../js/pieces.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
 import { anchor, locate, runs } from './passage.js';
 
@@ -59,10 +60,10 @@ export function makeSuggesting(room) {
 
   // ---- in the margin: the reason, and what you can do where the caret is ----
   const glosses = new Map(); let due = false, count = -1;
-  const word = (name, key, fn) => h('button', { type: 'button', class: 'word', title: key, onmousedown: (e) => e.preventDefault(), onclick: fn }, name);
+  const word = (name, key, fn) => h('button', { type: 'button', class: 'word', ...key, onmousedown: (e) => e.preventDefault(), onclick: fn }, name);
   function gloss(x, here, same) {
     const el = room.gloss(x.agent, { kind: x.kind || '', inferred: false, text: x.ok ? x.why : 'You have changed these words since.' }); el.classList.add('sug'); el.dataset.id = x.id; el.classList.toggle('here', here); if (!x.ok) el.querySelector('.gx').append(h('p', { class: 'sug-was' }, h('s', null, x.words), ' ', h('b', null, set(x.instead))));
-    if (here) el.append(h('div', { class: 'sug-acts' }, x.ok ? word('Take', keyLabel('Alt T'), () => take([x.id])) : '', word('Leave', keyLabel('Alt L'), () => leave([x.id])), same > 1 && x.ok ? word(`Take all ${same}`, `${x.kind || room.agentName(x.agent)} (${keyLabel('Alt Shift T')})`, () => takeAlike()) : ''));
+    if (here) el.append(h('div', { class: 'sug-acts' }, x.ok ? word('Take', keyed('Alt T'), () => take([x.id])) : '', word('Leave', keyed('Alt L'), () => leave([x.id])), same > 1 && x.ok ? word(`Take all ${same}`, keyed('Alt Shift T', x.kind || room.agentName(x.agent)), () => takeAlike()) : ''));
     else el.addEventListener('mousedown', (e) => { if (e.button) return; e.preventDefault(); const y = open(room.view().state).find((z) => z.id === x.id); if (y) see(y); }); return el;
   }
   function draw() {
@@ -76,7 +77,7 @@ export function makeSuggesting(room) {
     if (changed) sides.soon();
   }
   const soon = () => { if (!due) { due = true; queueMicrotask(draw); } };
-  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) tell(e.value); soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
+  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) { tell(e.value); if (t.isUserEvent('undo')) queueMicrotask(() => after('Undone.')); else if (t.isUserEvent('redo')) queueMicrotask(() => announce('Done again.')); } soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
 
   // ---- what was decided goes to the archive ----
   const owed = new Map(); let telling = null, retry = 0;
@@ -87,33 +88,40 @@ export function makeSuggesting(room) {
   }
 
   // ---- taking and leaving ----
+  // Said when a key brings you to one, because what is drawn over the line is not heard: whose, what would change, why.
+  function told() {
+    const { state } = room.view(), list = open(state), x = current(state); if (!x) return '';
+    const what = !x.ok ? 'You have changed these words since.' : x.instead ? `${quoted(x.words)} would become ${quoted(x.instead)}.` : `${quoted(x.words)} would be taken out.`;
+    return `${room.agentName(x.agent)}, ${list.indexOf(x) + 1} of ${list.length}: ${what}${x.why ? ' ' + x.why : ''}`;
+  }
+  const after = (word) => announce([word, told() || 'No more suggestions.'].join(' '));
   const see = (x) => { room.to(x.from); };
-  function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); return true; }
+  function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); const x = current(room.view().state); announce([told(), x?.ok ? `${keyLabel('Alt T')} takes it, ${keyLabel('Alt L')} leaves it.` : x ? `${keyLabel('Alt L')} leaves it.` : ''].filter(Boolean).join(' ')); return true; }
   // On to the one that follows, if there is one further on.
   function on(from) { const view = room.view(), list = open(view.state), x = list.find((y) => y.from >= from) || list[0]; if (x) see(x); else view.focus(); }
   function take(ids) {
     const view = room.view(), want = new Set(ids); let floor = -1; const list = open(view.state).filter((x) => want.has(x.id) && x.ok && x.from >= floor && ((floor = x.to), true)); if (!list.length) return false; const at = list[0].from;
     view.dispatch({ changes: list.flatMap((x) => x.runs.map((r) => ({ from: x.from + r.from, to: x.from + r.to, insert: r.insert }))), effects: settle.of(new Map(list.map((x) => [x.id, 'taken']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.take' });
-    if (list.length > 1) room.say(`${many(list.length, 'change')} taken.`); on(at); return true;
+    on(at); if (list.length > 1) room.say(`${many(list.length, 'change')} taken.`); else after('Taken.'); return true;
   }
-  function leave(ids) { const view = room.view(), want = new Set(ids), list = open(view.state).filter((x) => want.has(x.id)); if (!list.length) return false; view.dispatch({ effects: settle.of(new Map(list.map((x) => [x.id, 'left']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.leave' }); on(list[0].from); return true; }
+  function leave(ids) { const view = room.view(), want = new Set(ids), list = open(view.state).filter((x) => want.has(x.id)); if (!list.length) return false; view.dispatch({ effects: settle.of(new Map(list.map((x) => [x.id, 'left']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.leave' }); on(list[0].from); after('Left as it was.'); return true; }
   const takeAlike = () => { const { state } = room.view(), x = current(state); return !!x && take(alike(state, x).map((y) => y.id)); };
   const doing = { n: () => next(1), N: () => next(-1), t: () => { const x = current(room.view().state); return !!x && take([x.id]); }, T: takeAlike, l: () => { const x = current(room.view().state); return !!x && leave([x.id]); } };
   const onKey = (e) => {
     if (e.key === 'Escape' && strip.open && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); strip.close(); return; }
-    if (!e.altKey || e.ctrlKey || e.metaKey || e.getModifierState?.('AltGraph') || !room.view() || !open(room.view().state).length) return; const k = e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase(); if (doing[k]) { e.preventDefault(); e.stopPropagation(); doing[k](); }
+    const letter = altKey(e); if (!letter || !room.view() || !open(room.view().state).length) return; const k = e.shiftKey ? letter.toUpperCase() : letter; if (doing[k]) { e.preventDefault(); e.stopPropagation(); doing[k](); }
   }; room.root.addEventListener('keydown', onKey);
 
   // ---- asking ----
   let run = null, agents = null, agent = null, scope = 'chapter', trouble = '';
   const strip = (() => {
-    let isOpen = false, by = null, drew = ''; const field = h('input', { class: 'pp-find', type: 'text', 'aria-label': 'What to look for', placeholder: 'Tighten this', spellcheck: 'true', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); ask(); } } }), go = h('button', { type: 'button', class: 'sug-go', onclick: () => (run ? run.stop() : ask()) }), rest = h('div', { class: 'sug-rest' }), said = h('p', { class: 'sug-said', role: 'status' }), el = h('div', { class: 'type-line sug-line even', role: 'group', 'aria-label': 'Edits', hidden: true }, h('div', { class: 'sug-ask' }, field, go), rest, said); room.root.append(el);
+    let isOpen = false, by = null, drew = ''; const field = h('input', { class: 'pp-find', type: 'text', 'aria-label': 'What to look for', placeholder: 'Tighten this', spellcheck: 'true', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); ask(); } } }), go = h('button', { type: 'button', class: 'sug-go', onclick: () => (run ? run.stop() : ask()) }), rest = h('div', { class: 'sug-rest' }), said = h('p', { class: 'sug-said', role: 'status' }), el = h('div', { class: 'type-line sug-line even', role: 'group', 'aria-label': 'Edits', tabindex: '-1', hidden: true }, h('div', { class: 'sug-ask' }, field, go), rest, said); room.root.append(el);
     const picks = (name, now, list, choose) => h('div', { class: 'picks', role: 'radiogroup', 'aria-label': name }, list.map(([id, label]) => h('button', { type: 'button', role: 'radio', 'data-k': name + id, 'aria-checked': String(id === now), tabindex: id === now ? '0' : '-1', onclick: () => { choose(id); draw(); }, onkeydown: (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const to = list[(list.findIndex((x) => x[0] === id) + d + list.length) % list.length][0]; choose(to); draw(); el.querySelector(`[data-k="${name + to}"]`)?.focus(); } }, label)));
     function draw() {
       if (!isOpen) return; const { state } = room.view(), chosen = !state.selection.main.empty, n = open(state).length, ready = open(state).filter((x) => x.ok).length, many_ = sections(state).filter((s) => s.kind === 'chapter').length > 1, scopes = [...(chosen ? [['words', 'These words']] : []), ['chapter', many_ ? 'This chapter' : 'All of it'], ...(many_ ? [['draft', 'The whole draft']] : [])]; if (!scopes.some((x) => x[0] === scope)) scope = 'chapter';
       const key = JSON.stringify([scopes, scope, agents, agent, n, ready, !!run, trouble, run?.text]); if (key === drew) return; drew = key; const k = rest.contains(document.activeElement) && document.activeElement.dataset.k;
       go.textContent = run ? 'Stop' : 'Ask'; go.disabled = !run && !agent; said.textContent = run ? run.text : trouble;
-      rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', title: keyLabel('Alt N'), onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
+      rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', ...keyed('Alt N'), onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
       if (k) (rest.querySelector(`[data-k="${k}"]`) || field).focus({ preventScroll: true });
     }
     async function who() { try { const r = await room.api('GET', '/api/agents'), all = Array.isArray(r) ? r : r.agents; agents = room.agents.filter((id) => all.find((a) => a.id === id)?.installed); } catch { agents = []; } const last = room.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) trouble = 'No agent is installed on this computer.'; draw(); }
@@ -128,7 +136,7 @@ export function makeSuggesting(room) {
     trouble = ''; if (where && !where.length) { trouble = 'There are no words here.'; return strip.draw(); }
     const ctrl = new AbortController(), name = room.agentName(who), it = run = { text: name + ' is reading.', added: 0, pieces: 1, stop() { ctrl.abort(); over(it.added ? `Stopped. ${many(it.added, 'suggestion')}.` : 'Stopped.'); } };
     const over = (text, bad) => { if (run !== it) return; run = null; if (dead) return; if (bad) trouble = text; strip.draw(); room.say(text, it.added ? { word: 'Next', fn: () => next(1) } : null); }, reading = () => { if (run === it && !dead) { strip.draw(); room.say(it.text, { word: 'Stop', fn: () => it.stop() }, true); } };
-    strip.draw(); if (!await room.save()) return over('These words are not in the archive yet.', true); if (run !== it || dead) return; strip.close(); room.view().focus(); reading();
+    if (!await room.save()) return over('These words are not in the archive yet.', true); if (run !== it || dead) return; strip.close(); room.view().focus(); reading();
     room.hear(url + '/ask', { agent: who, ask: what, where }, {
       ctrl, otherwise: 'message', onFail: (m) => over(m, true), unfinished: () => over('The answer was broken off.', true),
       onEvent(kind, data) {

@@ -1,0 +1,71 @@
+// A chapter as long as a whole book, with hundreds of notes beside it. The browser styles its words once, when it opens,
+// and not again while you read: counted in elements, so that a slow machine and a fast one say the same.
+import fs from 'node:fs';
+import path from 'node:path';
+import { openReader, equal, ok } from './helpers/reader.mjs';
+
+const t = await openReader(['w-moby-dick']), check = t.runner.check, ID = 't-moby-dick-37', BEFORE = 't-moby-dick-42';
+// The words of sixty chapters as one, and a printed note in every sixth paragraph.
+const dir = path.join(t.dir, 'books', 'w-moby-dick', 'text'), files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort(), read = (f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+const at = files.find((f) => read(f).id === ID), long = read(at), words = files.map(read).flatMap((x) => x.blocks).filter((b) => (b.text || '').length > 80 && (b.kind || 'p') === 'p');
+long.blocks = Array.from({ length: 2300 }, (_, i) => ({ id: `${ID}:${i + 1}`, n: i + 1, kind: 'p', text: words[i % words.length].text, ...(i % 6 === 3 ? { refs: [{ at: 60, id: `${ID}:fn${i}`, mark: '1' }] } : {}) }));
+long.footnotes = long.blocks.filter((b) => b.refs).map((b) => ({ id: b.refs[0].id, mark: '1', block: b.id, paragraphs: ['See what is said of this in the chapter before, and compare the edition of that year.'] }));
+fs.writeFileSync(path.join(dir, at), JSON.stringify(long));
+const EMPTY = 't-moby-dick-100', none = files.find((f) => read(f).id === EMPTY); fs.writeFileSync(path.join(dir, none), JSON.stringify({ ...read(none), blocks: [], footnotes: [] }));
+
+// How many elements the browser styled while something was done, and who made it.
+let n = 0; async function styled(p, doing) {
+  const file = path.join(t.dir, `trace-${++n}.json`);
+  await t.browser.startTracing(p, { path: file, categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.stack'] }); await doing(); await t.browser.stopTracing();
+  const all = JSON.parse(fs.readFileSync(file, 'utf8')).traceEvents.filter((e) => e.name === 'UpdateLayoutTree' && e.ph === 'X').map((e) => ({ n: e.args.elementCount || 0, by: (e.args.beginData?.stackTrace || []).slice(0, 2).map((f) => `${f.functionName}:${f.url.split('/').pop()}:${f.lineNumber}`).join(' < ') })), sum = all.reduce((a, x) => a + x.n, 0);
+  return { sum, why: `${sum} styled; most by ` + all.sort((a, b) => b.n - a.n).slice(0, 4).map((x) => `${x.n} ${x.by}`).join(' | ') };
+}
+const still = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))));
+const go = async (p, id) => { await p.evaluate((id) => { location.hash = '#reader/' + id; }, id); await p.waitForFunction((id) => AX.state.page?.id === id && document.querySelector(`.book[data-text="${id}"] .blk`), id); await still(p); };
+const beside = async (p) => { for (const k of ['36', '38']) await p.waitForSelector(`.book[data-text="t-moby-dick-${k}"] .blk`); await still(p); };
+const size = (p) => p.evaluate((id) => document.querySelectorAll(`.book[data-text="${id}"] *`).length, ID);
+
+await check('its words are styled once when it opens, and not again while you scroll', async () => {
+  // The faces are in before the count: the browser styles every word again when a face it has not met comes in, once for each.
+  const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p);
+  const opened = await styled(p, () => go(p, ID)); await beside(p); const all = await size(p); ok(all > 6000, all + ' elements'); ok(opened.sum < all * 2, 'opening: ' + opened.why);
+  const read = await styled(p, () => p.evaluate(async () => { const s = document.querySelector('.page-run'); for (let i = 0; i < 60; i++) { s.scrollTop += 90; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); } })); ok(read.sum < all / 4, 'scrolling: ' + read.why); await p.close();
+});
+await check('a highlight is asked of the page it lies on, not of every word', async () => {
+  const css = new URL('../ui/css/', import.meta.url), bare = fs.readdirSync(css).filter((f) => f.endsWith('.css')).flatMap((f) => (fs.readFileSync(new URL(f, css), 'utf8').match(/(?<![\w\])])::highlight\([\w-]+\)/g) || []).map((x) => f + ' ' + x)); equal(bare.join(', '), '', 'without a page before them');
+});
+// The browser has one list for all the rules with :has(…): what one of them ends in is styled again when any of them may have changed.
+await check('no rule goes on from :has(…) to what the words of a book are made of', async () => {
+  const ui = new URL('../ui/', import.meta.url), files = [...fs.readdirSync(new URL('css/', ui)).map((f) => 'css/' + f), ...fs.readdirSync(new URL('themes/', ui)).map((f) => `themes/${f}/theme.css`)].filter((f) => f.endsWith('.css') && fs.existsSync(new URL(f, ui))), found = [];
+  for (const f of files) for (const [, rule] of fs.readFileSync(new URL(f, ui), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]*:has\([^{};]*)\{/g)) {
+    let bare = rule; for (let was; was !== bare;) { was = bare; bare = bare.replace(/:has\([^()]*\)/g, '~HAS').replace(/:not\([^()]*\)/g, '').replace(/:(?:is|where)\(([^()]*)\)/g, (_, any) => any.split(',').every((x) => /[.#[][^\s>+~]*$/.test(x.trim())) ? '.any' : '').replace(/:(?!has|not|is\b|where)[\w-]+\([^()]*\)/g, ''); }   // what stands in brackets is not where it ends
+    for (const one of bare.split(',')) { const [, after] = /~HAS\S*([\s>+~][\s\S]*)$/.exec(one.trim()) || []; if (/(?:^|[\s>+~])(?:\*|span|p|a|i|em|b|strong|small|mark|sup|sub|div|li|td)?(?::[\w-]+)*$/.test((after || '.none').trim())) found.push(f + ' ' + rule.trim().replace(/\s+/g, ' ')); }
+  }
+  equal(found.join('\n'), '', 'give it a class');
+});
+await check('nor while you turn its pages', async () => {
+  const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); }); await still(p); await go(p, ID); const all = await size(p);
+  const r = await styled(p, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } }); ok(r.sum < all, 'five pages: ' + r.why); equal(await p.evaluate(() => AX.state.page.flow.place().sheet), 6, 'the sixth sheet'); await p.close();
+});
+await check('the place is the first words in sight, wherever you jump', async () => {
+  const p = await t.page('#reader/' + ID); await beside(p);
+  const wrong = await p.evaluate(async (id) => {
+    const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), blocks = [...P.querySelectorAll('[data-block]')], out = [];
+    for (const f of [.5, .52, .02, .99, .98, .3, .301, .299, .7]) {
+      s.scrollTop = P.offsetTop + P.offsetHeight * f; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
+      // Of a paragraph with less than about half a line left at the top, the next one is told.
+      const y = s.getBoundingClientRect().top + 8 + AX.state.page.flow.geo.line * .6, first = blocks.find((b) => b.getBoundingClientRect().bottom > y).dataset.block, said = AX.state.page.flow.place().block; if (first !== said) out.push([f, first, said]);
+    } return out;
+  }, ID); equal(JSON.stringify(wrong), '[]', 'every place'); 
+  await p.evaluate(async (id) => { await AX.state.page.flow.go(id, { block: id + ':2000', at: 12 }); }, ID); const there = await p.evaluate(() => AX.state.page.flow.place()); equal(there.block + ' ' + there.at, ID + ':2000 12', 'the words you asked for'); await p.close();
+});
+await check('a chapter without a word in it can be scrolled past its title', async () => {
+  const p = await t.page('#reader/' + EMPTY, { ready: `.book[data-text="${EMPTY}"] .text-title` }); await still(p);
+  const said = await p.evaluate(async (id) => { const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), title = P.querySelector('.text-title'); s.scrollTop += title.getBoundingClientRect().bottom - s.getBoundingClientRect().top + 40; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); if (title.getBoundingClientRect().bottom > s.getBoundingClientRect().top) return 'the title is still in sight'; const { textId, block } = AX.state.page.flow.place(); return [textId, block]; }, EMPTY);
+  equal(JSON.stringify(said), JSON.stringify([EMPTY, null]), 'where you are'); await p.close();
+});
+await check('the way back keeps the keyboard while the page moves under it', async () => {
+  const p = await t.page('#reader/' + BEFORE); await p.keyboard.press('c'); await p.click('.pp-row.chapter >> text=The Dart'); await p.waitForFunction(() => AX.state.page?.id === 't-moby-dick-62'); await p.keyboard.press('Escape'); await p.waitForSelector('.way-back'); await still(p);
+  await p.focus('.way-back'); await p.evaluate(() => { document.querySelector('.page-run').scrollTop += 300; }); await still(p); await still(p); equal(await p.evaluate(() => document.activeElement.className), 'way-back', 'still on it'); await p.keyboard.press('Enter'); await p.waitForFunction((id) => AX.state.page?.id === id, BEFORE); await p.close();
+});
+await t.finish();

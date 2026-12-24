@@ -13,6 +13,9 @@ import {
   LANG_MAP,
   normalizeLanguage,
   computeFingerprint,
+  withWorkLock,
+  deterministicShelfStyle,
+  extractDominantSpineColor,
 } from './common.mjs';
 import {
   computeWorkFingerprint,
@@ -20,6 +23,7 @@ import {
   computeAuthorSort,
   setWorkCover,
 } from './works.mjs';
+import { countNewHighlights } from './highlights.mjs';
 import { getImportQueue } from './queue.mjs';
 
 // Format priority (best readable format first)
@@ -97,6 +101,31 @@ function parseCalibreYear(pubdate) {
   return y;
 }
 
+const NAMED_HTML_ENTITIES = {
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+  mdash: '\u2014', ndash: '\u2013', hellip: '\u2026',
+  lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201C', rdquo: '\u201D',
+  laquo: '\u00AB', raquo: '\u00BB', sbquo: '\u201A', bdquo: '\u201E',
+  bull: '\u2022', middot: '\u00B7', times: '\u00D7', divide: '\u00F7',
+  copy: '\u00A9', reg: '\u00AE', trade: '\u2122', deg: '\u00B0',
+  plusmn: '\u00B1', sect: '\u00A7', para: '\u00B6', dagger: '\u2020', Dagger: '\u2021',
+  euro: '\u20AC', pound: '\u00A3', yen: '\u00A5', cent: '\u00A2',
+  frac12: '\u00BD', frac14: '\u00BC', frac34: '\u00BE',
+  aacute: '\u00E1', agrave: '\u00E0', acirc: '\u00E2', auml: '\u00E4', atilde: '\u00E3', aring: '\u00E5', aelig: '\u00E6',
+  eacute: '\u00E9', egrave: '\u00E8', ecirc: '\u00EA', euml: '\u00EB',
+  iacute: '\u00ED', igrave: '\u00EC', icirc: '\u00EE', iuml: '\u00EF',
+  oacute: '\u00F3', ograve: '\u00F2', ocirc: '\u00F4', ouml: '\u00F6', otilde: '\u00F5', oslash: '\u00F8', oelig: '\u0153',
+  uacute: '\u00FA', ugrave: '\u00F9', ucirc: '\u00FB', uuml: '\u00FC',
+  ntilde: '\u00F1', ccedil: '\u00E7', szlig: '\u00DF', yacute: '\u00FD', yuml: '\u00FF', eth: '\u00F0', thorn: '\u00FE',
+  Aacute: '\u00C1', Agrave: '\u00C0', Acirc: '\u00C2', Auml: '\u00C4', Atilde: '\u00C3', Aring: '\u00C5', AElig: '\u00C6',
+  Eacute: '\u00C9', Egrave: '\u00C8', Ecirc: '\u00CA', Euml: '\u00CB',
+  Iacute: '\u00CD', Igrave: '\u00CC', Icirc: '\u00CE', Iuml: '\u00CF',
+  Oacute: '\u00D3', Ograve: '\u00D2', Ocirc: '\u00D4', Ouml: '\u00D6', Otilde: '\u00D5', Oslash: '\u00D8', OElig: '\u0152',
+  Uacute: '\u00DA', Ugrave: '\u00D9', Ucirc: '\u00DB', Uuml: '\u00DC',
+  Ntilde: '\u00D1', Ccedil: '\u00C7', Yacute: '\u00DD', Yuml: '\u0178', ETH: '\u00D0', THORN: '\u00DE',
+};
+const CASE_INSENSITIVE_ENTITIES = new Set(['nbsp', 'amp', 'lt', 'gt', 'quot', 'apos']);
+
 function stripHtmlToPlain(html) {
   const s = String(html || '');
   if (!s.trim()) return '';
@@ -112,12 +141,16 @@ function stripHtmlToPlain(html) {
       const code = parseInt(hex, 16);
       return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
     })
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&([a-zA-Z][a-zA-Z0-9]+);/g, (m, name) => {
+      if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, name)) {
+        return NAMED_HTML_ENTITIES[name];
+      }
+      const low = name.toLowerCase();
+      if (CASE_INSENSITIVE_ENTITIES.has(low)) {
+        return NAMED_HTML_ENTITIES[low];
+      }
+      return m;
+    })
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -187,6 +220,74 @@ export async function validateCalibreLibraryPath(archiveDir, rawFolder) {
   }
 
   return { folder: realFolder, dbPath };
+}
+
+const MAX_CALIBRE_CONFIG_BYTES = 512 * 1024;
+
+function defaultCalibreConfigPath() {
+  const override = process.env.CALIBRE_CONFIG_DIRECTORY;
+  if (typeof override === 'string' && override.trim()) {
+    return path.join(override.trim(), 'global.py.json');
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'calibre', 'global.py.json');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Preferences', 'calibre', 'global.py.json');
+  }
+  const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(xdg, 'calibre', 'global.py.json');
+}
+
+/**
+ * Locate Calibre's default library folder by reading ONLY `library_path` from
+ * Calibre's `global.py.json`. Never reads or modifies any other setting or file.
+ * Returns `{ folder }` if the path exists and contains `metadata.db`, else `{ folder: null }`.
+ */
+export async function findCalibreLibraryPath(archiveDir, { configPath } = {}) {
+  const cfgFile =
+    typeof configPath === 'string' && configPath.trim()
+      ? path.resolve(configPath.trim())
+      : defaultCalibreConfigPath();
+
+  let st;
+  try {
+    st = await fs.stat(cfgFile);
+  } catch {
+    return { folder: null };
+  }
+  if (!st.isFile() || st.size <= 0 || st.size > MAX_CALIBRE_CONFIG_BYTES) {
+    return { folder: null };
+  }
+
+  let rawLibraryPath = null;
+  try {
+    const raw = (await fs.readFile(cfgFile, 'utf8')).replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && typeof parsed.library_path === 'string') {
+      rawLibraryPath = parsed.library_path.trim();
+    }
+  } catch {
+    return { folder: null };
+  }
+
+  if (!rawLibraryPath || rawLibraryPath.includes('\0')) {
+    return { folder: null };
+  }
+  if (rawLibraryPath.startsWith('~/') || rawLibraryPath.startsWith('~\\')) {
+    rawLibraryPath = path.join(os.homedir(), rawLibraryPath.slice(2));
+  }
+  if (!path.isAbsolute(rawLibraryPath)) {
+    return { folder: null };
+  }
+
+  try {
+    const { folder } = await validateCalibreLibraryPath(archiveDir, rawLibraryPath);
+    return { folder };
+  } catch {
+    return { folder: null };
+  }
 }
 
 async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
@@ -400,6 +501,20 @@ async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
       }
     }
 
+    // What was marked in Calibre's own viewer. Of the marks made in a browser, only those of nobody in particular: the
+    // others belong to people with a name of their own on that server.
+    const marksByBook = new Map();
+    if (tables.has('annotations')) {
+      const has = colsOf('annotations');
+      const rows = db.prepare(`SELECT book, annot_data FROM annotations WHERE annot_type = 'highlight'${has.has('user_type') && has.has('user') ? " AND (user_type = 'local' OR user = '*')" : ''} ORDER BY id ASC`).all();
+      for (const r of rows) {
+        try {
+          const mark = JSON.parse(String(r.annot_data));
+          if (typeof mark?.highlighted_text === 'string' && mark.highlighted_text.trim() && !mark.removed) marksByBook.set(Number(r.book), [...(marksByBook.get(Number(r.book)) || []), mark]);
+        } catch { /* one that cannot be read */ }
+      }
+    }
+
     return bookRows.map((row) => {
       const id = Number(row.id);
       const authorList = authorsByBook.get(id) || [];
@@ -434,6 +549,7 @@ async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
         relPath: String(row.path || '').trim(),
         hasCoverFlag: Boolean(row.has_cover),
         formats: formatsByBook.get(id) || [],
+        marks: marksByBook.get(id) || [],
       };
     });
   } catch (err) {
@@ -495,6 +611,9 @@ async function locateFormatFile(calibreRealRoot, bookRelPath, fmtEntry) {
   return null;
 }
 
+/** A format of a book, looked for when a better one could not be read. */
+export const locateFormat = async (root, relPath, entry) => locateFormatFile(await fs.realpath(root), relPath, entry);
+
 async function locateCoverFile(calibreRealRoot, bookRelPath) {
   for (const name of COVER_CANDIDATES) {
     const coverReal = await resolveInsideCalibre(calibreRealRoot, bookRelPath, name);
@@ -508,15 +627,161 @@ async function locateCoverFile(calibreRealRoot, bookRelPath) {
   return null;
 }
 
+const UNKNOWN_AUTHOR_RE = /^(?:unknown|anonymous|anon|various|various authors|n\/a|none)$/i;
+const NAME_SUFFIX_RE = /^(?:jr|sr|ii|iii|iv|v|phd|md|esq)$/i;
+// Any volume, part, series, or number/ordinal indicator anywhere in a subtitle tail
+// prevents stripping so distinct volumes or sequels never collapse into a short title.
+const VOLUME_OR_SERIES_ANYWHERE_RE =
+  /\b(?:vol(?:ume)?s?|part|pt|book|bk|tome|series|trilogy|quartet|cycle|saga|sequel|prequel|episode|issue|no|number|num|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|\d+(?:st|nd|rd|th))\b|\d/i;
+// Any collection/anthology/adaptation indicator in a tail prevents collapsing a single work with a collection or adaptation.
+const COLLECTION_OR_ADAPTATION_RE =
+  /\b(?:other|stories|tales|writings|works|poems|poetry|plays|essays|letters|fables|novellas|sketches|fragments|selected|collected|complete|anthology|omnibus|companion|guide|graphic|manga|adaptation)\b/i;
+// Only strip trailing parentheses/brackets when they clearly name an edition or print imprint
+// (never a series title like "Mistborn (The Well of Ascension)" or "Dune [Messiah]").
+const EDITION_PAREN_RE =
+  /\b(?:edition|classics?|annotated|illustrated|unabridged|abridged|revised|expanded|reprint|translation|translated|penguin|oxford|modern\s+library|signet|dover|vintage|everyman|bantam|wordsworth|barnes\s*&\s*noble)\b/i;
+// Only strip a colon/semicolon tail when it clearly introduces an alternative title ("or, ...", "being ...").
+const ALT_TITLE_START_RE = /^(?:or\b|being\b)/i;
+
+function normMatchTitle(s) {
+  return String(s || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function stripSubtitleForMatch(rawTitle, { allowCommaAnd = true } = {}) {
+  let s = String(rawTitle || '').trim();
+  if (!s) return '';
+
+  // Strip trailing parenthetical/bracketed edition labels ONLY when explicitly recognized as an edition/imprint
+  const parenMatch = /^(.+?)\s*[(\[]([^)\]]+)[)\]]\s*$/.exec(s);
+  if (
+    parenMatch &&
+    EDITION_PAREN_RE.test(parenMatch[2]) &&
+    !VOLUME_OR_SERIES_ANYWHERE_RE.test(parenMatch[2]) &&
+    !COLLECTION_OR_ADAPTATION_RE.test(parenMatch[2])
+  ) {
+    const head = parenMatch[1].trim();
+    if (normMatchTitle(head).length >= 3) s = head;
+  }
+
+  // 1a. Comma-alternative titles like "Frankenstein, or The Modern Prometheus" and "Twelfth Night, or What You Will"
+  const commaOr = /,\s+or\s+/i.exec(s);
+  if (commaOr) {
+    const head = s.slice(0, commaOr.index).trim();
+    const tail = s.slice(commaOr.index + commaOr[0].length).trim();
+    if (
+      normMatchTitle(head).length >= 3 &&
+      !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
+      !COLLECTION_OR_ADAPTATION_RE.test(tail)
+    ) {
+      return head;
+    }
+  }
+
+  // 1b. Comma-conjunction paired titles like "Walden, and On The Duty Of Civil Disobedience"
+  //     (only stripped on the archive side so a two-work Calibre edition is not skipped when you only have one)
+  if (allowCommaAnd) {
+    const commaAnd = /,\s+and\s+/i.exec(s);
+    if (commaAnd) {
+      const head = s.slice(0, commaAnd.index).trim();
+      const tail = s.slice(commaAnd.index + commaAnd[0].length).trim();
+      if (
+        normMatchTitle(head).length >= 3 &&
+        !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
+        !COLLECTION_OR_ADAPTATION_RE.test(tail)
+      ) {
+        return head;
+      }
+    }
+  }
+
+  // 2. Colon or semicolon tails ONLY when the tail introduces an alternative title ("or ...", "being ...")
+  const sepRe = /\s*[:;]\s*/;
+  const m = sepRe.exec(s);
+  if (m) {
+    const head = s.slice(0, m.index).trim();
+    const tail = s.slice(m.index + m[0].length).trim();
+    if (
+      normMatchTitle(head).length >= 3 &&
+      ALT_TITLE_START_RE.test(tail) &&
+      !VOLUME_OR_SERIES_ANYWHERE_RE.test(tail) &&
+      !COLLECTION_OR_ADAPTATION_RE.test(tail)
+    ) {
+      return head;
+    }
+  }
+  return s;
+}
+
+function parseAuthorTokens(rawAuthor) {
+  const clean = String(rawAuthor || '').trim();
+  if (!clean || UNKNOWN_AUTHOR_RE.test(clean)) return null;
+
+  let reordered = clean;
+  const commaParts = clean.split(',');
+  if (commaParts.length === 2) {
+    const left = commaParts[0].trim();
+    const right = commaParts[1].trim();
+    const rightNorm = right.replace(/\./g, '').trim();
+    if (left && right && !NAME_SUFFIX_RE.test(rightNorm) && left.split(/\s+/).length <= 2) {
+      reordered = `${right} ${left}`;
+    }
+  }
+
+  const tokens = reordered
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((t) => t && !NAME_SUFFIX_RE.test(t));
+
+  if (tokens.length === 0) return null;
+  if (tokens.length === 1 && UNKNOWN_AUTHOR_RE.test(tokens[0])) return null;
+  return tokens;
+}
+
+function middleTokenMatches(a, b) {
+  if (a === b) return true;
+  if (a.length === 1 && b.startsWith(a)) return true;
+  if (b.length === 1 && a.startsWith(b)) return true;
+  return false;
+}
+
+function authorsMatchForCalibre(aTokens, bTokens) {
+  if (!aTokens || !bTokens) return false;
+  if (aTokens.length === bTokens.length) {
+    if (aTokens.every((t, i) => t === bTokens[i])) return true;
+    const aSorted = [...aTokens].sort();
+    const bSorted = [...bTokens].sort();
+    if (aSorted.every((t, i) => t === bSorted[i])) return true;
+  }
+  if (aTokens.length < 2 || bTokens.length < 2) return false;
+  // Same first name and same surname, with any extra middle names compatible
+  if (aTokens[0] !== bTokens[0]) return false;
+  if (aTokens[aTokens.length - 1] !== bTokens[bTokens.length - 1]) return false;
+
+  const shortMid = (aTokens.length <= bTokens.length ? aTokens : bTokens).slice(1, -1);
+  const longMid = (aTokens.length <= bTokens.length ? bTokens : aTokens).slice(1, -1);
+  return shortMid.every((m) => longMid.some((lm) => middleTokenMatches(m, lm)));
+}
+
 async function indexExistingWorks(archiveDir) {
   const byCalibreKey = new Map();
   const byFingerprint = new Map();
+  const byFullTitle = new Map();
+  const byBaseTitle = new Map();
   const booksDir = safeResolve(archiveDir, 'books');
   let entries = [];
   try {
     entries = await fs.readdir(booksDir, { withFileTypes: true });
   } catch (err) {
-    if (err && err.code === 'ENOENT') return { byCalibreKey, byFingerprint };
+    if (err && err.code === 'ENOENT') {
+      return { byCalibreKey, byFingerprint, byFullTitle, byBaseTitle };
+    }
     throw err;
   }
 
@@ -528,17 +793,98 @@ async function indexExistingWorks(archiveDir) {
     if (typeof meta.calibreKey === 'string' && meta.calibreKey.trim()) {
       byCalibreKey.set(meta.calibreKey.trim(), wid);
     }
+    const authorRaw = String(meta.author || '').trim();
+    const isTrulyUnknown = !authorRaw || /^(?:unknown|various|various authors|n\/a|none)$/i.test(authorRaw);
+    const authorTokens = parseAuthorTokens(meta.author);
     const fp = meta.fingerprint || computeWorkFingerprint(meta.title, meta.author);
-    if (fp && fp !== '::' && !byFingerprint.has(fp)) {
+    // Avoid matching two unrelated books with missing/"Unknown" author on fingerprint alone, while keeping exact Anonymous matches
+    if (!isTrulyUnknown && fp && fp !== '::' && !byFingerprint.has(fp)) {
       byFingerprint.set(fp, wid);
     }
+    const fullTitle = normMatchTitle(meta.title);
+    const baseTitle = normMatchTitle(stripSubtitleForMatch(meta.title));
+    if (authorTokens && fullTitle) {
+      const rec = { wid, fullTitle, baseTitle, authorTokens };
+      if (!byFullTitle.has(fullTitle)) byFullTitle.set(fullTitle, []);
+      byFullTitle.get(fullTitle).push(rec);
+      if (baseTitle && baseTitle.length >= 3) {
+        if (!byBaseTitle.has(baseTitle)) byBaseTitle.set(baseTitle, []);
+        byBaseTitle.get(baseTitle).push(rec);
+      }
+    }
   }
-  return { byCalibreKey, byFingerprint };
+  return { byCalibreKey, byFingerprint, byFullTitle, byBaseTitle };
 }
+
+function findExistingWorkForCalibreBook(existing, book) {
+  const byKey = existing.byCalibreKey.get(book.calibreKey);
+  if (byKey) return byKey;
+
+  const bookAuthorRaw = String(book.author || '').trim();
+  const bookTrulyUnknown = !bookAuthorRaw || /^(?:unknown|various|various authors|n\/a|none)$/i.test(bookAuthorRaw);
+  const fp = computeWorkFingerprint(book.title, book.author);
+  if (!bookTrulyUnknown && fp && fp !== '::') {
+    const exactFp = existing.byFingerprint.get(fp);
+    if (exactFp) return exactFp;
+  }
+
+  const authorTokens = parseAuthorTokens(book.author);
+  if (!authorTokens) return null;
+
+  const fullTitle = normMatchTitle(book.title);
+  if (!fullTitle) return null;
+
+  // 1. Exact normalized title + compatible author (e.g. "Mary Shelley" vs "Mary Wollstonecraft Shelley")
+  for (const rec of existing.byFullTitle.get(fullTitle) || []) {
+    if (authorsMatchForCalibre(authorTokens, rec.authorTokens)) return rec.wid;
+  }
+
+  // 2. Subtitle-stripped match only when the short title is the ENTIRE title of one side
+  //    (strip ", and …" only from the archive side so a two-work Calibre book isn't skipped for a single-work archive book)
+  if (fullTitle.length >= 3) {
+    for (const rec of existing.byBaseTitle.get(fullTitle) || []) {
+      if (authorsMatchForCalibre(authorTokens, rec.authorTokens)) return rec.wid;
+    }
+  }
+  const baseTitle = normMatchTitle(stripSubtitleForMatch(book.title, { allowCommaAnd: false }));
+  if (baseTitle && baseTitle.length >= 3 && baseTitle !== fullTitle) {
+    for (const rec of existing.byFullTitle.get(baseTitle) || []) {
+      if (authorsMatchForCalibre(authorTokens, rec.authorTokens)) return rec.wid;
+    }
+  }
+
+  return null;
+}
+
+/** The cloth and the height a book of this name is given when it comes. How thick it will be is not known yet. */
+function clothOf(title) {
+  const { spineColor, heightMm } = deterministicShelfStyle('', title, 0);
+  return { spineColor, heightMm };
+}
+
+/** The cover of a book in Calibre, and its best format that can be read and is there. */
+async function locateBookFiles(folder, b) {
+  const readable = b.formats
+    .filter((f) => FORMAT_RANK.has(f.format))
+    .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
+  const coverPath = await locateCoverFile(folder, b.relPath);
+  for (const candidate of readable) {
+    const chosenFile = await locateFormatFile(folder, b.relPath, candidate);
+    if (chosenFile) return { readable, coverPath, chosenFormat: candidate.format, chosenFile };
+  }
+  return { readable, coverPath, chosenFormat: null, chosenFile: null };
+}
+
+/** What was marked in Calibre's viewer in these books, as one file of highlights. */
+const marksOf = (books) => ({
+  filename: 'Highlights from Calibre.json',
+  buffer: Buffer.from(JSON.stringify({ version: 1, type: 'calibre_annotation_collection', annotations: books.flatMap((b) => b._marks.map((annotation) => ({ title: b.title, authors: b.authors, annotation }))) })),
+});
 
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
   const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
   const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
+  const coming = await getImportQueue(archiveDir).comingFromCalibre(); // asked before what is here, so that a book that arrives meanwhile is one or the other
   const existing = await indexExistingWorks(archiveDir);
 
   const seriesCounts = new Map();
@@ -548,10 +894,15 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 
   let readyCount = 0;
   let alreadyInArchiveCount = 0;
+  let comingCount = 0;
   let unsupportedCount = 0;
   let missingFileCount = 0;
 
-  for (const b of rawBooks) {
+  // Where each book's files are: many are looked for at a time, for a library can hold thousands.
+  const located = [];
+  for (let i = 0; i < rawBooks.length; i += 32) located.push(...await Promise.all(rawBooks.slice(i, i + 32).map((b) => locateBookFiles(folder, b))));
+
+  for (const [i, b] of rawBooks.entries()) {
     if (b.series) seriesCounts.set(b.series, (seriesCounts.get(b.series) || 0) + 1);
     for (const t of b.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
 
@@ -560,20 +911,9 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       formatCounts[fmt] = (formatCounts[fmt] || 0) + 1;
     }
 
-    // Choose best readable format by priority rank
-    const readable = b.formats
-      .filter((f) => FORMAT_RANK.has(f.format))
-      .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
+    const existingWorkId = findExistingWorkForCalibreBook(existing, b);
 
-    const fp = computeWorkFingerprint(b.title, b.author);
-    const existingWorkId =
-      existing.byCalibreKey.get(b.calibreKey) ||
-      (fp && fp !== '::' ? existing.byFingerprint.get(fp) : null) ||
-      null;
-
-    const coverPath = await locateCoverFile(folder, b.relPath);
-    let chosenFormat = null;
-    let chosenFile = null;
+    const { readable, coverPath, chosenFormat, chosenFile } = located[i];
     let state = 'unsupported';
     let reason = null;
 
@@ -584,14 +924,6 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
         : 'No book file listed in Calibre.';
       unsupportedCount++;
     } else {
-      for (const candidate of readable) {
-        const located = await locateFormatFile(folder, b.relPath, candidate);
-        if (located) {
-          chosenFormat = candidate.format;
-          chosenFile = located;
-          break;
-        }
-      }
       if (!chosenFile) {
         state = 'missing';
         reason = 'The book file listed in Calibre is missing from its folder.';
@@ -599,6 +931,9 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       } else if (existingWorkId) {
         state = 'here';
         alreadyInArchiveCount++;
+      } else if (coming.has(b.calibreKey)) {
+        state = 'coming';
+        comingCount++;
       } else {
         state = 'ready';
         readyCount++;
@@ -622,8 +957,11 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       doi: b.doi,
       tags: b.tags,
       description: b.description,
+      highlights: b.marks.length,
+      _marks: b.marks,
       cover: Boolean(coverPath),
       hasCover: Boolean(coverPath),
+      ...clothOf(b.title),
       format: chosenFormat,
       chosenFormat,
       availableFormats,
@@ -633,8 +971,14 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       _filePath: chosenFile ? chosenFile.filePath : null,
       _importFilename: chosenFile ? chosenFile.importFilename : null,
       _coverPath: coverPath,
+      _relPath: b.relPath,
+      _others: readable.slice(readable.findIndex((f) => f.format === chosenFormat) + 1).map(({ format, name }) => ({ format, name })),
     });
   }
+
+  const read = books.filter((b) => b.state === 'here' && b._marks.length);
+  const fresh = read.length ? await countNewHighlights(archiveDir, read.map((b) => marksOf([b]))) : [];
+  for (const [i, b] of read.entries()) b.newHighlights = fresh[i];
 
   // Populate bounded cover cache so GET /api/import/calibre/cover is instant during dry-run preview
   try {
@@ -660,6 +1004,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
     totalBooks: books.length,
     readyCount,
     alreadyInArchiveCount,
+    comingCount,
     unsupportedCount,
     missingFileCount,
     series,
@@ -670,7 +1015,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 }
 
 function toPublicDryRunBook(b) {
-  const { _filePath, _importFilename, _coverPath, ...pub } = b;
+  const { _filePath, _importFilename, _coverPath, _relPath, _others, _marks, ...pub } = b;
   return pub;
 }
 
@@ -702,11 +1047,14 @@ export async function runCalibreImport(
 
   const queue = getImportQueue(archiveDir);
   const entries = [];
+  const marked = [];
   let skipped = 0;
 
   for (const b of plan.books) {
     if (selectedIds && !selectedIds.has(b.id)) continue;
-    if (!b._filePath || b.state === 'unsupported' || b.state === 'missing') {
+    // Also those of a book that is here already: you may have read on in Calibre since.
+    if (b._filePath && b._marks.length) marked.push(b);
+    if (!b._filePath || b.state === 'unsupported' || b.state === 'missing' || b.state === 'coming') {
       skipped++;
       continue;
     }
@@ -718,6 +1066,9 @@ export async function runCalibreImport(
     entries.push({
       filePath: b._filePath,
       filename: b._importFilename,
+      root: plan.folder,
+      relPath: b._relPath,
+      otherFormats: b._others,
       collections: [...collections],
       calibreMeta: {
         calibreId: b.calibreId,
@@ -740,10 +1091,16 @@ export async function runCalibreImport(
   }
 
   const items = await queue.enqueueCalibreEntries(entries);
+  // After the books, so that they find them there. One whose book still waits for its disk waits for the book.
+  if (marked.length) {
+    const { buffer, filename } = marksOf(marked);
+    items.push(await queue.enqueueBuffer(buffer, filename));
+  }
   return {
     folder: plan.folder,
     libraryName: plan.libraryName,
-    enqueued: items.length,
+    enqueued: entries.length,
+    highlights: marked.reduce((n, b) => n + b._marks.length, 0),
     skipped,
     items,
   };
@@ -792,77 +1149,104 @@ export async function readCalibreBookCover(archiveDir, { folder: rawFolder, id: 
   return { data, mime };
 }
 
+const COLOURS_AT_ONCE = 60;
+/** The spine colours that so many books will take from their covers: { colours: { <id>: '#rrggbb' } }. A cover without one is left out. */
+export async function readCalibreColours(archiveDir, { folder, ids } = {}) {
+  if (!Array.isArray(ids) || ids.length > COLOURS_AT_ONCE) throw httpError(400, `Ask for ${COLOURS_AT_ONCE} books at most.`);
+  const colours = {};
+  for (const id of ids) {
+    try {
+      const { data, mime } = await readCalibreBookCover(archiveDir, { folder, id });
+      const colour = extractDominantSpineColor(data, Object.keys(COVER_MIME).find((ext) => COVER_MIME[ext] === mime));
+      if (colour) colours[id] = colour;
+    } catch (err) {
+      if (err?.status !== 404 && err?.statusCode !== 404) throw err;
+    }
+    await new Promise((next) => setImmediate(next)); // others are answered in between
+  }
+  return { colours };
+}
+
 /**
  * Apply Calibre library details (series, tags, publisher, isbn, cover) onto an imported work's meta.json
  * without ever altering user notes or chapter texts. When `preserveExisting` is true (e.g. Replace),
  * any details already set on the work (such as edited title, author, or series) are preserved.
  */
-export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { preserveExisting = false } = {}) {
+export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { preserveExisting = false, coverLost = async () => false } = {}) {
   if (!calibreMeta || typeof calibreMeta !== 'object') return null;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const metaPath = safeResolve(bookDir, 'meta.json');
-  const meta = await readJsonIfExists(metaPath, null);
-  if (!meta || typeof meta !== 'object') return null;
+  // You may change the details of the book in this very moment.
+  const next = await withWorkLock(path.resolve(bookDir), async () => {
+    const meta = await readJsonIfExists(metaPath, null);
+    if (!meta || typeof meta !== 'object') return null;
 
-  const next = { ...meta };
-  const isUnknownAuthor = !next.author || /^(?:unknown|anonymous|anon)$/i.test(String(next.author).trim());
-  const isBlankTitle = !next.title || /^(?:untitled|unknown)$/i.test(String(next.title).trim());
+    const next = { ...meta };
+    const isUnknownAuthor = !next.author || /^unknown$/i.test(String(next.author).trim());
+    const isBlankTitle = !next.title || /^(?:untitled|unknown)$/i.test(String(next.title).trim());
 
-  if (calibreMeta.title && (!preserveExisting || isBlankTitle)) {
-    next.title = calibreMeta.title;
-    next.short = computeShortTitle(calibreMeta.title);
-  }
-  if (calibreMeta.author && (!preserveExisting || isUnknownAuthor)) {
-    next.author = calibreMeta.author;
-    next.authorSort = calibreMeta.authorSort || computeAuthorSort(calibreMeta.author);
-  }
-  if (Number.isInteger(calibreMeta.year) && (!preserveExisting || !Number.isInteger(next.year))) {
-    next.year = calibreMeta.year;
-    next.yearLabel = String(calibreMeta.year);
-  }
-  if (calibreMeta.language && (!preserveExisting || !next.language)) next.language = calibreMeta.language;
-  if (calibreMeta.publisher && (!preserveExisting || !next.publisher)) next.publisher = calibreMeta.publisher;
-  if (calibreMeta.isbn && (!preserveExisting || !next.isbn)) next.isbn = calibreMeta.isbn;
-  if (calibreMeta.doi && (!preserveExisting || !next.doi)) next.doi = calibreMeta.doi;
-  if (calibreMeta.series && (!preserveExisting || !next.series)) {
-    next.series = calibreMeta.series;
-    if (typeof calibreMeta.seriesIndex === 'number' && Number.isFinite(calibreMeta.seriesIndex)) {
-      next.seriesIndex = calibreMeta.seriesIndex;
+    if (calibreMeta.title && (!preserveExisting || isBlankTitle)) {
+      next.title = calibreMeta.title;
+      next.short = computeShortTitle(calibreMeta.title);
     }
-  }
-  if (Array.isArray(calibreMeta.tags) && calibreMeta.tags.length > 0) {
-    const existingTags = Array.isArray(next.tags) ? next.tags : [];
-    next.tags = [...new Set([...existingTags, ...calibreMeta.tags])];
-  }
-  if (calibreMeta.description && !next.description) {
-    next.description = calibreMeta.description;
-  }
-  if (Number.isInteger(calibreMeta.calibreId)) {
-    next.calibreId = calibreMeta.calibreId;
-  }
-  if (typeof calibreMeta.calibreKey === 'string' && calibreMeta.calibreKey.trim()) {
-    next.calibreKey = calibreMeta.calibreKey.trim();
-  }
-  next.fingerprint = computeFingerprint(next.title, next.author);
+    if (calibreMeta.author && (!preserveExisting || isUnknownAuthor)) {
+      next.author = calibreMeta.author;
+      next.authorSort = calibreMeta.authorSort || computeAuthorSort(calibreMeta.author);
+    }
+    if (Number.isInteger(calibreMeta.year) && (!preserveExisting || !Number.isInteger(next.year))) {
+      next.year = calibreMeta.year;
+      next.yearLabel = String(calibreMeta.year);
+    }
+    if (calibreMeta.language && (!preserveExisting || !next.language)) next.language = calibreMeta.language;
+    if (calibreMeta.publisher && (!preserveExisting || !next.publisher)) next.publisher = calibreMeta.publisher;
+    if (calibreMeta.isbn && (!preserveExisting || !next.isbn)) next.isbn = calibreMeta.isbn;
+    if (calibreMeta.doi && (!preserveExisting || !next.doi)) next.doi = calibreMeta.doi;
+    if (calibreMeta.series && (!preserveExisting || !next.series)) {
+      next.series = calibreMeta.series;
+      if (typeof calibreMeta.seriesIndex === 'number' && Number.isFinite(calibreMeta.seriesIndex)) {
+        next.seriesIndex = calibreMeta.seriesIndex;
+      }
+    }
+    // A tag that came from Calibre before and is no longer here was taken away by you, and stays away.
+    if (Array.isArray(calibreMeta.tags)) {
+      const cameBefore = Array.isArray(next.calibreTags) ? next.calibreTags : next.calibreKey ? calibreMeta.tags : [];
+      const fresh = preserveExisting ? calibreMeta.tags.filter((t) => !cameBefore.includes(t)) : calibreMeta.tags;
+      if (fresh.length) next.tags = [...new Set([...(Array.isArray(next.tags) ? next.tags : []), ...fresh])];
+      next.calibreTags = [...new Set([...cameBefore, ...calibreMeta.tags])];
+    }
+    if (calibreMeta.description && !next.description) {
+      next.description = calibreMeta.description;
+    }
+    if (Number.isInteger(calibreMeta.calibreId)) {
+      next.calibreId = calibreMeta.calibreId;
+    }
+    if (typeof calibreMeta.calibreKey === 'string' && calibreMeta.calibreKey.trim()) {
+      next.calibreKey = calibreMeta.calibreKey.trim();
+    }
+    next.fingerprint = computeFingerprint(next.title, next.author);
 
-  await atomicWriteJson(metaPath, next);
+    await atomicWriteJson(metaPath, next);
+    return next;
+  });
+  if (!next) return null;
 
   // Copy Calibre's cover.jpg if present and the book has no custom cover yet (and not replacing an existing cover)
   if (calibreMeta.coverPath && !next.coverCustom && (!preserveExisting || !next.cover)) {
+    let coverBuf = null;
     try {
-      const coverBuf = await fs.readFile(calibreMeta.coverPath);
-      if (coverBuf.length > 0) {
-        const res = await setWorkCover(archiveDir, workId, coverBuf);
-        if (res && res.work) {
-          // Clear coverCustom since this is the imported book's publisher/Calibre cover, not a manual override
-          const updated = await readJsonIfExists(metaPath, null);
-          if (updated && updated.coverCustom) {
-            delete updated.coverCustom;
-            await atomicWriteJson(metaPath, updated);
-            return updated;
-          }
-          return res.work;
-        }
+      coverBuf = await fs.readFile(calibreMeta.coverPath);
+    } catch (err) {
+      if (await coverLost()) throw err;
+    }
+    try {
+      if (coverBuf?.length > 0) {
+        await setWorkCover(archiveDir, workId, coverBuf);
+        // Clear coverCustom since this is the imported book's publisher/Calibre cover, not a manual override
+        return await withWorkLock(path.resolve(bookDir), async () => {
+          const { coverCustom, ...updated } = await readJsonIfExists(metaPath, null);
+          if (coverCustom) await atomicWriteJson(metaPath, updated);
+          return updated;
+        });
       }
     } catch {
       // Non-fatal: keep book's own cover or title-hashed spine

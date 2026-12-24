@@ -2,13 +2,14 @@
      #agent-memory                  the three voices, side by side
      #agent-memory/codex            the same, with one of them forward
      #agent-memory/codex/cx-u-01    one claim, between what speaks for it and what speaks against it */
-import { A, AGENTS, agentName, api } from '../archive.js';
+import { A, AGENTS, agentName, api, chapterOf, isChapter, openChapter } from '../archive.js';
 import { on } from '../bus.js';
-import { h } from '../dom.js';
+import { h, twin } from '../dom.js';
 import { hand } from '../hand.js';
+import { arrow } from '../menu.js';
 import { sureWord, thread, threads } from '../mind/join.js';
 import { failed, sayUndo } from '../mind/undo.js';
-import { linkTo, toast } from '../pieces.js';
+import { announce, linkTo, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { askServer } from '../stream.js';
@@ -83,7 +84,7 @@ function again() {
 }
 function drawRead() {
   justRead = true;
-  redraw();
+  redraw({ waits: true }); // the keyboard stays where it is
   justRead = false;
 }
 on('archive:changed', () => {
@@ -118,6 +119,7 @@ const put = c => {
 
 /** What you said to it, whichever word it was sent with. */
 const stanceOf = c => c.reply && ({ confirmed: 'right', contested: 'not-so', rejected: 'not-so' }[c.reply.stance] || c.reply.stance);
+const unsaid = new Map(); // claim → the words to it that could not be kept: they stand in the field again
 /** What you say to a claim: 'right', 'not-so', or null to take it back. */
 async function reply({ id }, stance, text = '') {
   const c = known.items.find(x => x.id === id);
@@ -132,19 +134,31 @@ async function reply({ id }, stance, text = '') {
     status: stance === 'not-so' ? 'contested' : 'held',
     reply: stance ? { stance, text } : null,
   });
-  redraw();
+  answered();
+  const drawn = shown(c);
   const last = () => latest.get(id) === mine,
     there = () => known.items.some(x => x.id === id); // you may have forgotten it since
   try {
     const { item } = await sent;
+    delete item.replyTrashPath; // where your old words went: the list does not say it, and nothing else has changed
     if (!last()) Object.assign(latest.get(id) || {}, { was: item });
     else if (there()) put(item);
   } catch (e) {
     if (last() && there()) put(mine.was);
+    if (last() && text) unsaid.set(id, text);
     failed(e);
   }
   if (last()) latest.delete(id);
-  if (here() && !typing()) redraw();
+  // Drawn again only when the archive has it otherwise, or your answer would be said twice.
+  if (here() && !typing() && shown(known.items.find(x => x.id === id)) !== drawn) answered();
+}
+/** What a page shows of a claim that an answer may change. */
+const shown = c => c && JSON.stringify([c.claim, c.status, c.reply?.stance, c.reply?.text, c.sure, c.history?.filter(x => x.by !== 'you').length, c.evidence?.length]);
+/** Drawn again after an answer, and the keyboard is where it was. */
+function answered() {
+  const was = document.activeElement;
+  redraw();
+  if (!was.isConnected) twin(was)?.focus({ preventScroll: true });
 }
 async function forget(c) {
   const all = claimsOf(c.agent),
@@ -168,7 +182,7 @@ function read(agent) {
   const end = line => {
     reading.delete(agent);
     if (line) toast(line, 6000);
-    if (here()) redraw();
+    if (here()) redraw({ waits: true });
   };
   reading.set(agent, it);
   redraw();
@@ -202,8 +216,12 @@ export function mount(main, r, ctx) {
   main.append(page);
   if (!known.installed) findAgents();
   if (!known.items) {
+    if (known.loading) moved++; // you came before, and left while the first list was on its way
     const slow = setTimeout(
-      () => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))),
+      () => {
+        page.append(h('div', { class: 'mind-empty' }, h('p', null, 'Reading the agents’ memory')));
+        announce('Reading the agents’ memory');
+      },
       600,
     );
     load().then(() => {
@@ -214,7 +232,7 @@ export function mount(main, r, ctx) {
         h(
           'div',
           { class: 'mind-empty', 'data-empty': '' },
-          h('p', null, 'The agents’ memory could not be read.'),
+          h('p', { role: 'heading', 'aria-level': '1' }, 'The agents’ memory could not be read.'),
           b('Try again', () => redraw(), 'main big'),
         ),
       );
@@ -245,9 +263,32 @@ function bring(agent) {
   else go(to, { replace: true });
 }
 
+/** Where it has it from: a link if that is in your archive, otherwise only its name. */
+function from(s) {
+  const p = h('p', { class: 'cm-from' }),
+    words = [s.title, s.author, s.year].filter(Boolean).join(', ') || s.ref || '',
+    chapter = s.ref && (isChapter(s.ref) ? s.ref : chapterOf(s.ref)),
+    note = s.ref && s.ref.startsWith('note:') && s.ref.slice(5),
+    href = s.ref && !note && !/^t-/.test(s.ref) && hrefFor(s.ref);
+  if (s.ref && (A.get(s.ref) || (chapter && A.get(chapter)))) p.append(linkTo(s.ref));
+  else p.append(href ? h('a', { href }, words) : words);
+  if (chapter && !A.get(chapter))
+    openChapter(chapter).then(
+      () => p.replaceChildren(linkTo(s.ref)), // it is there, and nothing was known of it yet
+      () => {},
+    );
+  if (note)
+    api('GET', '/api/notes/file?path=' + encodeURIComponent(note)).then(
+      () => p.replaceChildren(h('a', { href: hrefFor(s.ref) }, words)), // you may have moved it, or thrown it away
+      () => {},
+    );
+  return p;
+}
+
 /** The three agents, each saying what it takes you to be. */
 function voices(page, front) {
   const none = !known.items.length;
+  page.append(h('h1', { class: 'sr-only' }, 'Agents’ memory'));
   page.classList.add('scroller', 'voices');
   if (none) page.classList.add('none');
   if (front && !none) page.dataset.front = AGENTS.indexOf(front) + 1;
@@ -257,7 +298,7 @@ function voices(page, front) {
     page.append(
       h(
         'section',
-        { class: 'vc', 'data-agent': agent },
+        { class: 'vc', 'data-agent': agent, 'aria-label': agentName(agent) },
         h(
           'h2',
           { class: 'voice', 'data-agent': agent },
@@ -318,7 +359,7 @@ function foot(agent, count, none) {
       }),
     );
   return b(
-    count ? 'Have it read you again' : 'Read me',
+    count ? 'Let it look again' : 'Let it get to know you',
     () => {
       about = agent;
       redraw();
@@ -359,10 +400,11 @@ function one(page, c, ctx) {
     return h('div', { class: 'cm-side ' + (isFor ? 'l' : 'r') }, all.length ? h('h3', null, isFor ? 'For' : 'Against') : null, list);
   };
 
+  const app = ['First recorded.', 'Revised entry.', 'Observed during Read me.', 'Withdrawn by agent.']; // written by the app, so not said in the agent's voice
   const steps = []; // how sure it has been: a word each time the word changed, and what it said had changed its mind
   for (const x of [...(c.history || []), { sure: c.sure }]) {
     if (steps.at(-1)?.word !== sureWord(x.sure)) steps.push({ word: sureWord(x.sure), notes: [] });
-    if (x.note) steps.at(-1).notes.push(x.note);
+    if (x.note && x.by !== 'you' && !app.includes(x.note)) steps.at(-1).notes.push(x.note);
   }
   const why = h('p', { class: 'cm-why voice', 'data-agent': c.agent, hidden: true }),
     whyOf = (s, e) => {
@@ -374,7 +416,16 @@ function one(page, c, ctx) {
       settle();
     };
   const said = c.reply && c.reply.text ? h('p', { class: 'cl-reply mk-you' }, c.reply.text) : null;
-  const slip = h('div', { class: 'cm-slip', hidden: true });
+  let close = null;
+  const slip = h('div', {
+    class: 'cm-slip',
+    hidden: true,
+    onkeydown: e => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      close();
+    },
+  });
   const stance = (label, value, act, cls = '') =>
     b(label, act, cls + (stanceOf(c) === value ? ' on' : ''), {
       'aria-pressed': String(stanceOf(c) === value),
@@ -382,30 +433,34 @@ function one(page, c, ctx) {
   const right = () => (stanceOf(c) === 'right' && !c.reply.text ? reply(c, null) : reply(c, 'right'));
   const notSo = () => {
     if (!slip.hidden) return;
-    if (stanceOf(c) === 'not-so' && !c.reply.text) return reply(c, null);
+    if (stanceOf(c) === 'not-so' && !c.reply.text && !unsaid.has(c.id)) return reply(c, null);
     const box = h('textarea', {
       rows: 2,
       class: 'mk-you',
       placeholder: 'What is so?',
       'aria-label': 'What is so instead',
+      'data-unsent': '',
       spellcheck: 'true',
     });
     const had = (stanceOf(c) === 'not-so' && c.reply.text) || '';
-    box.value = had;
-    const close = () => {
+    box.value = unsaid.get(c.id) ?? had;
+    close = (saved = false) => {
+      unsaid.delete(c.id);
       slip.hidden = true;
       acts.hidden = false;
       slip.replaceChildren();
       if (said) said.hidden = false;
       settle();
-      acts.querySelector('button').focus();
+      if (!saved) acts.children[1].focus(); // on Not so, where you began
     };
     const save = () => {
       const text = box.value.trim() ? box.value : '';
-      close();
+      close(true);
       reply(c, had && !text ? null : 'not-so', text); // your words taken out take back what you said
+      document.querySelectorAll('.claim .th-acts button')[1]?.focus({ preventScroll: true });
     };
     box.addEventListener('input', () => {
+      if (unsaid.has(c.id)) unsaid.set(c.id, box.value);
       box.style.height = 'auto';
       box.style.height = box.scrollHeight + 'px';
       settle();
@@ -415,12 +470,9 @@ function one(page, c, ctx) {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         save();
-      } else if (e.key === 'Escape') {
-        e.stopPropagation();
-        close();
       }
     });
-    slip.replaceChildren(box, h('div', { class: 'th-acts' }, b('Save', save, 'main'), b('Cancel', close)));
+    slip.replaceChildren(box, h('div', { class: 'th-acts' }, b('Save', save, 'main'), b('Cancel', () => close())));
     slip.hidden = false;
     acts.hidden = true;
     if (said) said.hidden = true;
@@ -429,12 +481,12 @@ function one(page, c, ctx) {
   };
   const acts = h(
     'div',
-    { class: 'th-acts' },
+    { class: 'th-acts', role: 'group', 'aria-label': c.claim }, // so that you hear what you answer when you come to them
     stance('That is right', 'right', right, c.reply ? '' : 'main'),
     stance('Not so', 'not-so', notSo),
     b('Forget it', () => forget(c)),
   );
-  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': c.agent }, h('p', null, c.claim));
+  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': c.agent }, h('p', { role: 'heading', 'aria-level': '1' }, c.claim));
   const longer = [c.text, c.summary].find(t => typeof t === 'string' && t.trim() && t.trim() !== c.claim.trim());
   const middle = h(
     'div',
@@ -458,20 +510,8 @@ function one(page, c, ctx) {
           'div',
           { class: 'cm-more scroller-y voice', 'data-agent': c.agent, tabindex: '0' },
           longer ? longer.split(/\n\s*\n/).map(p => h('p', null, p)) : null,
-          (c.findings || []).map(f => h('p', { class: 'cm-found' }, f)),
-          (c.sources || []).map(s =>
-            h(
-              'p',
-              { class: 'cm-from' },
-              s.ref && A.typeOf(s.ref)
-                ? linkTo(s.ref)
-                : h(
-                    s.ref && hrefFor(s.ref) ? 'a' : 'span',
-                    { href: s.ref && hrefFor(s.ref) },
-                    [s.title, s.author, s.year].filter(Boolean).join(', '),
-                  ),
-            ),
-          ),
+          (c.findings || []).map(f => h('p', { class: 'cm-found' }, typeof f === 'object' ? [f.title, f.text, f.summary, f.note, f.quote].filter(Boolean).join(' — ') : f)),
+          (c.sources || []).map(from),
         )
       : null,
     said,
@@ -504,8 +544,8 @@ function one(page, c, ctx) {
         ? h(
             'div',
             { class: 'fd-step' },
-            b('←', () => to(i - 1), '', { disabled: i < 1, 'aria-label': 'The one before' }),
-            b('→', () => to(i + 1), '', { disabled: i === all.length - 1, 'aria-label': 'The next one' }),
+            b(arrow('back'), () => to(i - 1), '', { disabled: i < 1, 'aria-label': 'The one before' }),
+            b(arrow('on'), () => to(i + 1), '', { disabled: i === all.length - 1, 'aria-label': 'The next one' }),
           )
         : h('span'),
       h('span'),
@@ -533,7 +573,7 @@ function one(page, c, ctx) {
         if (y < view.top || y > view.bottom) continue;
         const within = Math.max(m.top + 16, Math.min(y, m.bottom - 16)),
           half = (m.top + m.bottom) / 2;
-        if (view.top >= m.bottom) {
+        if (isLeft ? view.right > m.left : view.left < m.right) {
           // A narrow window: the evidence lies under the claim.
           if (isLeft) thread(canvas, words.left - 9, y, m.left - 4, half, 'l', (o.left + m.left) / 2);
           else thread(canvas, words.right + 9, y, m.right + 4, half, 'r', (o.right + m.right) / 2);
@@ -544,6 +584,7 @@ function one(page, c, ctx) {
       }
     }
   }
+  if (unsaid.has(c.id)) notSo();
   settle();
   document.fonts.ready.then(settle);
   const watch = new ResizeObserver(settle);
@@ -553,5 +594,5 @@ function one(page, c, ctx) {
   onKey(['x', 'X'], () => forget(c));
   onKey(['ArrowRight', ']'], () => to(i + 1));
   onKey(['ArrowLeft', '['], () => to(i - 1));
-  return { destroy: () => watch.disconnect(), focus: () => acts.querySelector('button') };
+  return { destroy: () => watch.disconnect(), focus: () => (slip.hidden ? acts : slip).querySelector('textarea, button') };
 }

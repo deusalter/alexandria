@@ -6,6 +6,7 @@
 //   - The agent path (a stand-in runner): search terms, local shortlist, one passage or none
 //   - Nothing invented is shown; a doubtful choice is silence
 //   - Yes, No and not answered yet; its own daily ceiling; one question at a time, never twice the same
+//   - A yes is given to one agent: nothing leaves for another before a yes of its own
 //   - Exclusions on the draft and every passage, outbound log, No while a question is under way
 //   - POST /api/connections/while-writing, and speed with 500 books
 
@@ -35,14 +36,18 @@ import {
   forgetWhileWritingAnswers,
   forgetWhileWritingTrouble,
   parseDraftParagraph,
+  setAgentsThere,
   whileWritingTrouble,
+  whoIsAsked,
 } from '../server/connections/while-writing.mjs';
 import { MIN_FIT } from '../server/connections/bearing.mjs';
+import { runIsolatedAgentPrompt, WHILE_WRITING_AGENT_IDS } from '../server/connections/judge.mjs';
 import {
   resetConnectionsTestHooks,
   setConnectionsTestHooks,
 } from '../server/routes/connections.mjs';
 import { printOf, recallAsked, rememberAsked } from '../server/connections/while-writing-asked.mjs';
+import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 
 let failed = 0;
@@ -508,6 +513,10 @@ async function run() {
     };
     const usedToday = async () => (await getDiscoverySettings(tmpArch)).whileWriting.usedToday;
 
+    await check('a note to yourself does not count as your paragraph, also when its end is not in it', () => {
+      for (const note of ['<!-- SELF-NOTE of mine -->', '<!-- SELF-NOTE of mine,\nnever closed']) assert.equal(parseDraftParagraph(`${IDEA} ${note}`).clean, parseDraftParagraph(IDEA).clean);
+    });
+
     await check('nothing goes out before a yes: it says when it would have asked, and only then', async () => {
       const a = agentThat();
       const res = await ask(a);
@@ -535,7 +544,7 @@ async function run() {
       await updateDiscoverySettings(tmpArch, { whileWriting: { allowed: true } });
       const date = '2026-01-01';
       const day = () => getDiscoverySettings(tmpArch, { date });
-      assert.deepEqual((await day()).whileWriting, { allowed: true, ceiling: 60, usedToday: 0, remainingToday: 60 });
+      assert.deepEqual((await day()).whileWriting, { allowed: true, agent: 'claude', ceiling: 60, usedToday: 0, remainingToday: 60 });
       for (let i = 0; i < 10; i++) assert.equal((await reserveUsageSlot(tmpArch, { agent: 'claude', date })).allowed, true);
       assert.equal((await reserveUsageSlot(tmpArch, { agent: 'claude', date })).allowed, false, 'The ten are used up');
       assert.equal((await ask(a, { date })).judged, true, 'and that changes nothing here');
@@ -549,6 +558,82 @@ async function run() {
         await assert.rejects(updateDiscoverySettings(tmpArch, { whileWriting: bad }), { statusCode: 400 });
       }
       await updateDiscoverySettings(tmpArch, { whileWriting: { ceiling: 200 } });
+    });
+
+    await check('Claude Code is asked, and Antigravity where there is no Claude Code; Codex never', async () => {
+      assert.deepEqual(WHILE_WRITING_AGENT_IDS, ['claude', 'antigravity']);
+      const may = (allowed, agent) => ({ allowed, agent });
+      try {
+        for (const [there, given, who] of [
+          [['claude', 'codex', 'antigravity'], may(null), 'claude'],
+          [['codex', 'antigravity'], may(null), 'antigravity'],
+          [['codex'], may(null), null],
+          [['claude', 'antigravity'], may(true, 'antigravity'), 'antigravity'], // it has your yes, and stays
+          [['claude'], may(true, 'antigravity'), 'claude'],
+          [['antigravity'], may(true, 'claude'), 'antigravity'],
+        ]) {
+          setAgentsThere(there);
+          assert.equal(await whoIsAsked(given), who, JSON.stringify([there, given]));
+        }
+        setAgentsThere(['codex']);
+        assert.equal((await ask(agentThat())).agentSkippedReason, 'not-installed');
+      } finally { setAgentsThere(null); }
+      await assert.rejects(runIsolatedAgentPrompt({ agent: 'codex', prompt: 'x', whileWriting: true }), /not asked while you write/);
+      await assert.rejects(runIsolatedAgentPrompt({ agent: 'antigravity', prompt: 'x' }), /cannot be restricted/, 'Nowhere else');
+    });
+
+    await check('a yes is given to one agent: when another would be asked nothing leaves until it has its own', async () => {
+      const file = path.join(tmpArch, 'discoveries', 'settings.json');
+      const before = await fs.readFile(file, 'utf8');
+      const state = async () => { const { allowed, agent } = (await getDiscoverySettings(tmpArch)).whileWriting; return [allowed, agent]; };
+      const set = (patch) => updateDiscoverySettings(tmpArch, patch);
+      const sent = async () => (await listOutbound(tmpArch, { limit: 500 })).filter((r) => r.agent === 'antigravity').length;
+      const asked = [];
+      const date = '2026-01-02'; // a day of its own
+      const a = agentThat();
+      const told = { runner: async (call) => { asked.push(call.agent); return a.runner(call); } };
+      try {
+        assert.deepEqual(await state(), [true, 'claude']);
+        setAgentsThere(['antigravity']); // Claude Code is gone from this computer
+        const res = await ask(told, { date });
+        assert.deepEqual([res.asks, res.agentSkippedReason, res.judged], [true, 'not-answered', false]);
+        assert.deepEqual([asked, await sent(), (await getDiscoverySettings(tmpArch, { date })).whileWriting.usedToday], [[], 0, 0], 'Nothing left');
+        await set({ whileWriting: { ceiling: 100 } });
+        assert.equal((await ask(told, { date })).asks, true, 'A number is no answer');
+
+        await assert.rejects(updateDiscoverySettings(tmpArch, { whileWriting: { allowed: true, agent: 'claude' } }, { writingAgent: 'antigravity' }), { statusCode: 409 }, 'The question named another agent');
+        await assert.rejects(set({ whileWriting: { allowed: true, agent: 'codex' } }), { statusCode: 409 }, 'One that is never asked');
+        assert.equal((await ask(told, { date })).asks, true);
+        await set({ whileWriting: { allowed: true, agent: 'antigravity' } });
+        assert.equal((await ask(told, { date })).judged, true);
+        assert.deepEqual([asked, await sent()], [['antigravity', 'antigravity'], 2]);
+        assert.equal((await getDiscoverySettings(tmpArch)).agent, 'claude', 'Discoveries stay with Claude Code');
+        setAgentsThere(['claude', 'antigravity']);
+        assert.equal((await ask(told, { date })).judged, true, 'Claude Code is here again: the one with your yes goes on');
+        assert.deepEqual([asked.splice(2), await sent()], [['antigravity', 'antigravity'], 4]);
+
+        // The yes goes to another between the two calls for one paragraph
+        asked.length = 0;
+        const changing = { runner: async (call) => { asked.push(call.agent); await set({ whileWriting: { allowed: true, agent: 'claude' } }); return a.runner(call); } };
+        assert.equal((await ask(changing, { date })).agentSkippedReason, 'off');
+        assert.deepEqual(asked, ['antigravity'], 'The second call goes to neither');
+
+        await set({ whileWriting: { allowed: false } });
+        for (const there of [['claude'], ['antigravity']]) {
+          setAgentsThere(there);
+          assert.deepEqual(await state(), [false, undefined], 'A no is a no to all of them');
+          assert.equal((await ask(told, { date })).asks, undefined);
+        }
+        for (const ww of [{ allowed: true }, { allowed: true, agent: 'codex' }]) {
+          await atomicWriteJson(file, { ...JSON.parse(before), whileWriting: ww });
+          assert.deepEqual(await state(), [null, undefined], 'A yes without its agent, or with one that is never asked');
+        }
+        assert.equal(asked.length, 1);
+      } finally {
+        setAgentsThere(null);
+        await atomicWriteFile(file, before, 'utf8');
+      }
+      assert.deepEqual(await state(), [true, 'claude']);
     });
 
     await check('shows the one passage the agent picks, in the source\'s own words, and logs both calls', async () => {
@@ -622,6 +707,7 @@ async function run() {
       const touched = `So: ${IDEA.replace('for years', 'for many years')}`;
       const same = (await again(a, { paragraph: touched })).items[0];
       assert.equal(same.ref, first.ref);
+      assert.deepEqual([same.relation, same.judged, same.agent], [null, false, null], 'The agent has not read this sentence');
       assert.equal(touched.slice(same.sentence.start, same.sentence.end).trim(), 'What I have put on paper stays with me for many years afterwards.');
       assert.equal(a.prompts.length, 2);
 
@@ -644,6 +730,32 @@ async function run() {
       assert.equal(a.prompts.length, 6, 'Other words in their place can turn it round');
       await again(a, { paragraph: `${IDEA} My father kept none, and by sixty he had lost whole summers, the names of two dogs and the house where he was born.` });
       assert.equal(a.prompts.length, 8, 'More was said');
+
+      // A few words can turn a sentence round in ways no list of negations knows.
+      const { length } = a.prompts;
+      const elsewhere = (await again(a, { paragraph: IDEA.replace('has made', 'has perhaps made') })).items[0];
+      assert.deepEqual([elsewhere.relation, elsewhere.judged], ['contradicts', true], 'The sentence it bears on is as it was');
+      for (const [from, to] of [['stays with me', 'hardly ever stays with me'], ['stays with me', 'stays less with me'], ['What I have put', 'Little of what I have put']]) {
+        const turned = (await again(a, { paragraph: IDEA.replace(from, to) })).items[0];
+        assert.deepEqual([turned.ref, turned.relation, turned.judged, turned.agent], [first.ref, null, false, null], to);
+      }
+      assert.deepEqual((await again(a)).items[0], first, 'As it was, it is signed again');
+      assert.equal(a.prompts.length, length, 'And nothing was asked');
+      // Sentences of little words, or alike at the beginning of each, are known again too.
+      for (const [paragraph, sentence] of [
+        ['I am the sum of all I do, and so are you. My notebook keeps the thoughts for many years.', 'I am the sum of all I do, and so are you.'],
+        ['Writing helps my memory stay sharp. Writing helped my memory stay sharp. It is what keeps the years in order.', 'Writing helped my memory stay sharp.'],
+      ]) {
+        const b = agentThat({ sentence });
+        const one = (await ask(b, { paragraph })).items[0];
+        assert.equal(paragraph.slice(one.sentence.start, one.sentence.end), sentence);
+        assert.deepEqual((await again(b, { paragraph })).items[0], one);
+      }
+      const whole = agentThat({ sentence: 'words that stand nowhere' });
+      const all = (await ask(whole)).items[0];
+      assert.deepEqual([all.sentence, all.relation], [null, 'contradicts']);
+      assert.deepEqual((await again(whole)).items[0], all);
+      assert.equal((await again(whole, { paragraph: IDEA.replace('has made', 'has hardly made') })).items[0].relation, null);
       const none = agentThat({ search: '{"idea": false}' });
       await ask(none);
       assert.equal((await again(none)).silent, true);
@@ -704,6 +816,13 @@ async function run() {
       forgetWhileWritingTrouble(tmpArch);
       assert.equal((await again(agentThat())).items.length, 1, 'A failure is not an answer: the paragraph is asked about again');
       assert.equal(whileWritingTrouble(tmpArch), null);
+    });
+
+    await check('while you write an answer is wanted quickly, for both questions', async () => {
+      const a = agentThat(), quick = [];
+      setConversationRunner(async (call) => { quick.push(call.quick); return a.runner(call); });
+      try { assert.equal((await ask({})).items.length, 1); } finally { resetConversationRunner(); }
+      assert.deepEqual(quick, [true, true]);
     });
 
     await check('a dismissed passage is not even offered', async () => {
@@ -849,6 +968,17 @@ async function run() {
       assert.equal(yes.whileWriting.allowed, true);
       assert.equal(yes.whileWriting.trouble, null);
       assert.equal(yes.mode, 'off', 'Discoveries stay as they were');
+      try {
+        setAgentsThere(['antigravity']);
+        const now = async () => { const { agent, whileWriting: w } = await (await authedFetch(srv, `${base}/api/discoveries/settings`)).json(); return [agent, w.allowed, w.agent]; };
+        assert.deepEqual(await now(), ['claude', null, 'antigravity'], 'Settings name who would be asked, and that you have not answered for it');
+        assert.match((await put({ allowed: true, agent: 'claude' })).error, /Another agent/);
+        await put({ allowed: true, agent: 'antigravity' });
+        assert.deepEqual(await now(), ['claude', true, 'antigravity']);
+        setAgentsThere(['claude']);
+        await put({ allowed: true, agent: 'claude' });
+        assert.deepEqual(await now(), ['claude', true, 'claude']);
+      } finally { setAgentsThere(null); }
       await forgetWhileWritingAnswers(tmpArch);
       const online = agentThat();
       setConnectionsTestHooks({

@@ -1,8 +1,11 @@
 // gl.js — WebGL2 renderer for the planet: splat the records onto the six faces of a cube (no seam, no pole) →
 // the globe (a cube-sphere stood up by its elevation, with a fine patch under the eye when it leans) laid in strata of
 // years, lit by Imhof's sun with a real terminator → the air and the dark beyond it → tracks → survey marks.
-import { beginPrograms } from '../../programs.js';
+import { beginPrograms, withConstants } from '../../programs.js';
 import { MARGIN, FACES } from './sphere.js';
+import { LAST_YEAR } from '../../years.js';
+import { wardrobe, dress } from '../../composed.js';
+import { ALWAYS, CAME, EVER } from '../../came.js';
 
 const VS_FULL = `#version 300 es
 void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
@@ -23,12 +26,14 @@ layout(location=0) in vec2 aCorner;
 layout(location=1) in vec3 aDir;
 layout(location=2) in float aW;
 layout(location=3) in float aYear;
-uniform vec3 uN, uS, uT; uniform float uSigma, uYear, uRecent;
+layout(location=4) in float aCame;
+uniform vec3 uN, uS, uT; uniform float uSigma, uYear, uRecent, uAt;
 out vec2 vUV; flat out vec3 vDir; flat out float vW, vRec;
+${CAME}
 void main(){
   float f = clamp(uYear - aYear + 1.0, 0.0, 1.0);
-  vW = aW * f * f * (3.0 - 2.0 * f);
-  vRec = aYear >= uRecent ? 1.0 : 0.0;
+  vW = aW * f * f * (3.0 - 2.0 * f) * hasCome(aCame, uAt);
+  vRec = uAt < 1e8 ? 2.0 * isNew(aCame, uAt) : aYear >= uRecent ? 1.0 : 0.0;
   float dn = dot(aDir, uN);
   vec2 uv = vec2(dot(aDir, uS), dot(aDir, uT)) / max(dn, 1e-3);
   float h = uSigma * 3.0 * (1.0 + dot(uv, uv)) * 1.15 / max(dn, 0.3);
@@ -126,6 +131,10 @@ uniform vec3 uE2;
 uniform vec2 uRes; uniform float uDpr, uSea, uHref, uZS, uShadeZ, uTime, uDecor, uI0, uDim, uHach, uLift, uSigF, uDist, uGrat, uNight, uPaper;
 uniform vec3 uSun, uSunCol, uSkyCol, uEye;
 uniform vec4 uLevelW, uMood, uMood2, uVp;
+#ifdef MADE
+MADE_TOOLS
+uniform float uTop;
+#endif
 ${FACE_GLSL}
 ${BSPLINE}
 ${PLACE}
@@ -191,6 +200,33 @@ void main(){
   float below = k > 0 ? T[k - 1] : uSea, above = max(T[k], below + 1e-4);
   float fr = clamp((e - below) / (above - below), 0.0, 1.0);
 
+#ifdef MADE
+  // an agent's composition (../../composed.js): its colours on this ground, modelled by the same sun
+  {
+    vec2 here = (gl_FragCoord.xy * 2.0 - uRes) / uRes.y; vec3 vdir = normalize(uEye - d);
+    float madeHeight = clamp((e - uSea) / max(uTop - uSea, 1e-3), 0.0, 1.0), madeDepth = clamp((uSea - e) / uSea, 0.0, 1.0), madeSteep = clamp(length(ge) * uSigF * 1.6, 0.0, 1.0);
+    float madeCoast = 1.0 - smoothstep(0.4, 2.2, abs(e - uSea) / fwE), madeRim = 1.0 - max(dot(d, vdir), 0.0), madeBorder = 0.0, dens = 0.0;
+    int who = 0;
+#if defined(USES_GROUP) || defined(USES_BORDER) || defined(USES_AGE) || defined(USES_TIES) || defined(USES_READ) || defined(USES_CROWD) || defined(USES_YOURS) || defined(USES_BOOK) || defined(USES_AGENT) || defined(USES_ONE)
+    { float a1 = 1e9, a2 = 1e9; int next = 0;
+      for (int c = 0; c < 48; c++) { if (c >= uNC) break; float th = acos(clamp(dot(d, uMC[c].xyz), -1.0, 1.0)) / uMC[c].w; if (th < a1) { a2 = a1; next = who; a1 = th; who = c; } else if (th < a2) { a2 = th; next = c; } }
+      // two groups grow into each other: no ruled line between them, and no stairs along it
+      float wander = 0.5 * (f_noise(d * 6.0) - 0.5) + 0.3 * (f_noise(d * 15.0 + 5.0) - 0.5) + 0.16 * (f_noise(d * 41.0 + 9.0) - 0.5), pix = max(length(vec2(dFdx(vD.x), dFdy(vD.y))) * 6.0 * uDpr, 1e-5);
+      int lo = min(who, next), hi = max(who, next); float gap = (who == lo ? a1 - a2 : a2 - a1) + wander;
+      who = gap + (hash(gl_FragCoord.xy + 1.7) - 0.5) * pix < 0.0 ? lo : hi; madeBorder = 1.0 - smoothstep(0.4, 2.0, abs(gap) / pix); }
+#endif
+#ifdef USES_LATELY
+    dens = 1.0 - exp(-texture(uF, vec3(tc, float(f))).g * 0.35);
+#endif
+    vec3 madeColour = vec3(0.4, 0.0, 0.0); float madeShade = 0.8, madeLight = 0.0;
+    if (wet) MADE_SEA else MADE_LAND
+    vec3 own = f_light(madeColour), sc = own * mix(1.0, (wet ? 0.55 + 0.5 * smoothstep(-0.3, 0.9, dot(d, uSun)) : 0.2 + 0.95 * lit) * mix(0.14, 1.0, day), madeShade) + own * madeLight;
+    sc = mix(sc, vec3(dot(sc, vec3(0.3, 0.55, 0.15))) * 0.8, fold * 0.7);
+    if (wet) { vec3 hs = normalize(uSun + vdir); sc += (own * 0.6 + 0.04) * pow(max(dot(d, hs), 0.0), 26.0) * 0.55 * madeShade * day * uDecor; }
+    sc = mix(sc, sc * 0.4, uDim);
+    o = vec4(f_screen(f_knee(sc, 0.3, 0.35, 1.0)) + (hash(gl_FragCoord.xy) - 0.5) / 160.0, 1.0); return;
+  }
+#endif
   // form lines: equal steps of e, finer as you come closer
   float I[4] = float[4](uI0, uI0 * 0.5, uI0 * 0.25, uI0 * 0.125);
   float lines = 0.0;
@@ -394,7 +430,7 @@ void main(){
   nightTint = mix(nightTint, vec3(0.022, 0.024, 0.052), noc);
   vec3 night = col * mix(0.17, 0.24, noc) + nightTint;
   float rec = texture(uF, vec3(tc, float(f))).g;
-  // each light is a point, as many as the writing of 2025–26 there: a stipple, not a wash
+  // each light is a point, as many as the writing of this year and the last there: a stipple, not a wash
   float dens = 1.0 - exp(-rec * (0.35 + 0.08 * noc + 0.14 * ecl));
   vec2 cell = floor(gl_FragCoord.xy / (1.6 * uDpr));
   float lightDist = smoothstep(mix(0.65, 0.25, max(noc, ecl)), mix(1.35, 0.72, max(noc, ecl)), uDist);
@@ -461,6 +497,9 @@ uniform vec2 uRes; uniform float uDpr, uFpx, uDecor, uZS, uSea, uMorph; uniform 
 uniform vec3 uF, uU, uR, uEyeW, uSun, uT;
 uniform vec4 uMood, uMood2;
 float hash(vec2 p){ p = fract(p * vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19); return fract((p.x + p.y) * p.x); }
+#ifdef MADE
+MADE_TOOLS
+#endif
 void main(){
   float alp = uMood.x, noc = uMood.y, vel = uMood.z, frs = uMood.w;
   float ecl = uMood2.x, prt = uMood2.y, cop = uMood2.z;
@@ -499,6 +538,14 @@ void main(){
   float glow = exp(-max(h, 0.0) / (thick * 0.35));
   vec3 n = normalize(cp);
   float dayK = smoothstep(-0.25, 0.35, dot(n, uSun));
+#ifdef MADE
+  { vec2 here = (gl_FragCoord.xy * 2.0 - uRes) / uRes.y; float madeAir = exp(-max(h, 0.0) / 0.09), madeStar = 0.0;
+    vec2 cell = gl_FragCoord.xy / uDpr / 5.0, at = floor(cell), in5 = fract(cell) - 0.5; float sv = hash(at + 3.7);
+    madeStar = step(0.994, sv) * exp(-dot(in5, in5) * mix(60.0, 18.0, fract(sv * 977.0))) * (0.35 + 0.65 * fract(sv * 3571.0));
+    vec3 madeColour = vec3(0.15, 0.0, 0.0);
+    MADE_SKY
+    o = vec4(f_screen(min(f_light(madeColour), 1.0)) + (hash(gl_FragCoord.xy) - 0.5) / 160.0, 1.0); return; }
+#endif
   vec3 airC = mix(vec3(0.60, 0.66, 0.84), vec3(0.98, 0.84, 0.64), pow(max(dot(rd, uSun), 0.0), 6.0));
   airC = mix(airC, mix(vec3(0.94, 0.44, 0.42), vec3(1.0, 0.74, 0.38), smoothstep(-0.2, 0.7, dot(n, uSun))), alp);
   airC = mix(airC, mix(vec3(0.46, 0.40, 0.76), vec3(0.98, 0.74, 0.42), dayK), noc);
@@ -842,6 +889,7 @@ export async function createRenderer() {
     const inst = new Float32Array(Math.max(1, N) * 5);
     for (let i = 0; i < N; i++) { inst[5 * i] = dirs[3 * i]; inst[5 * i + 1] = dirs[3 * i + 1]; inst[5 * i + 2] = dirs[3 * i + 2]; inst[5 * i + 3] = nw[i]; inst[5 * i + 4] = year[i]; }
     R.splatQ = quadVAO(SQ, () => { gl.bufferData(gl.ARRAY_BUFFER, inst, gl.STATIC_DRAW); attr(1, 3, 20, 0); attr(2, 1, 20, 12); attr(3, 1, 20, 16); });
+    R.came = gl.createBuffer(); gl.bindVertexArray(R.splatQ.vao); R.comes(new Float32Array(Math.max(1, N)).fill(ALWAYS)); attr(4, 1, 0, 0); gl.bindVertexArray(null);
     R.L = arr(RES.L, fmt2); R.F = arr(budget.resF, fmt2); R.C = arr(budget.resC, fmt1);
     R.readT = tex2(RES.READ, RES.READ, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST); R.readF = fbo(R.readT);
     // the strata table: sixteen year heights per massif, four texels to a massif
@@ -880,11 +928,13 @@ export async function createRenderer() {
   };
 
   // splat the three scales onto the six faces, read back if asked, then add league and furlong into the chain layer
+  R.comes = (came) => { gl.bindBuffer(gl.ARRAY_BUFFER, R.came); gl.bufferData(gl.ARRAY_BUFFER, came, gl.STATIC_DRAW); };   // the day of each record (../../came.js)
+  R.at = EVER;
   R.splat = function (year, readBack) {
     const w = R.world;
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.blendEquation(gl.FUNC_ADD);
     gl.useProgram(P.splat.p); gl.bindVertexArray(R.splatQ.vao);
-    gl.uniform1f(P.splat.u.uYear, year); gl.uniform1f(P.splat.u.uRecent, 2025);
+    gl.uniform1f(P.splat.u.uYear, year); gl.uniform1f(P.splat.u.uRecent, LAST_YEAR - 1); gl.uniform1f(P.splat.u.uAt, R.at);
     [R.L, R.F, R.C].forEach((K, k) => {
       gl.uniform1f(P.splat.u.uSigma, w.sig[k]);
       for (let f = 0; f < 6; f++) {
@@ -919,13 +969,23 @@ export async function createRenderer() {
   R.setLines = function (arr2, n) { R.lines.n = n; if (!n) return; ensure(R.lines, n, 56); gl.bindBuffer(gl.ARRAY_BUFFER, R.lines.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, arr2, 0, n * 14); };
   R.setMarks = function (arr2, n) { R.marks.n = n; if (!n) return; ensure(R.marks, n, 44); gl.bindBuffer(gl.ARRAY_BUFFER, R.marks.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, arr2, 0, n * 11); };
 
+  /* What an agent composed (../../composed.js), worn instead of the atlas; null: as it was. */
+  R.made = null;
+  const change = wardrobe(gl, programs, { land: [VS_LAND, withConstants(FS_LAND, NO_MOOD)], space: [VS_FULL, FS_SPACE] });
+  R.wear = async (composed, truths) => { const next = await change(composed, truths?.groups); if (next === undefined) return false; R.made = next; return true; };
+  R.weigh = (nw) => {   // how much ground each record raises
+    const { N, dirs, year } = R.world, inst = new Float32Array(Math.max(1, N) * 5);
+    for (let i = 0; i < N; i++) inst.set([dirs[3 * i], dirs[3 * i + 1], dirs[3 * i + 2], nw[i], year[i]], 5 * i);
+    gl.bindBuffer(gl.ARRAY_BUFFER, R.splatQ.ib); gl.bufferData(gl.ARRAY_BUFFER, inst, gl.STATIC_DRAW);
+  };
+  const madeUniforms = (Q, S) => { dress(gl, R.made, Q, S.decoTime, S.reduced); gl.uniform1f(Q.u.uTop ?? null, R.world.top || 1); };
   // the space, the air and the land, into whatever target is bound (the screen, or the small probe for label ink)
   function drawWorld(S, C, w, h, dpr) {
     const W0 = R.world;
     gl.viewport(0, 0, w, h);
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(true);
     gl.clearColor(0.065, 0.07, 0.1, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const K = P.space; gl.useProgram(K.p); gl.bindVertexArray(emptyVAO);
+    const K = R.made ? R.made.space : P.space; gl.useProgram(K.p); gl.bindVertexArray(emptyVAO); if (R.made) madeUniforms(K, S);
     gl.uniform2f(K.u.uRes, w, h); gl.uniform1f(K.u.uDpr, dpr); gl.uniform1f(K.u.uFpx, C.fpx); gl.uniform2f(K.u.uVc, S.vcx, S.vcy);
     gl.uniform3fv(K.u.uF, C.F); gl.uniform3fv(K.u.uU, C.U); gl.uniform3fv(K.u.uR, C.R); gl.uniform3fv(K.u.uEyeW, C.Ew); gl.uniform3fv(K.u.uSun, S.sun); gl.uniform3fv(K.u.uT, C.T);
     gl.uniform1f(K.u.uDecor, S.decor ? 1 : 0); gl.uniform1f(K.u.uZS, C.ZS); gl.uniform1f(K.u.uSea, W0.seaLevel);
@@ -933,7 +993,7 @@ export async function createRenderer() {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
-    const T = programs.pick('land', !S.mood.some(Boolean) && !S.mood2.some(Boolean) && !S.hach); gl.useProgram(T.p);
+    const T = R.made ? R.made.land : programs.pick('land', !S.mood.some(Boolean) && !S.mood2.some(Boolean) && !S.hach); gl.useProgram(T.p); if (R.made) madeUniforms(T, S);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.C.t); gl.uniform1i(T.u.uH, 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.F.t); gl.uniform1i(T.u.uF, 1);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, R.syT); gl.uniform1i(T.u.uSyT, 2);
@@ -1010,7 +1070,7 @@ export async function createRenderer() {
       return pr;
     }
     let foldSum = 0; for (let i = 0; i < 48; i++) foldSum += S.mf[i];
-    const key = `${C.T[0].toFixed(3)},${C.T[1].toFixed(3)},${C.T[2].toFixed(3)}|${C.N[0].toFixed(2)},${C.N[1].toFixed(2)}|${C.D.toFixed(4)}|${S.morph.toFixed(2)}|${S.exag.toFixed(2)}|${S.yearShown.toFixed(2)}|${S.sun[0].toFixed(2)},${S.sun[1].toFixed(2)},${S.sun[2].toFixed(2)}|${S.decor ? 1 : 0}|${S.dim.toFixed(2)}|${foldSum.toFixed(1)}|${S.mood[0].toFixed(2)},${S.mood[1].toFixed(2)},${S.mood[2].toFixed(2)},${S.mood[3].toFixed(2)}|${S.mood2[0].toFixed(2)},${S.mood2[1].toFixed(2)},${S.mood2[2].toFixed(2)}`;
+    const key = `${R.made ? R.made.n + ':' + Math.floor((S.decoTime || 0) / 2) : 0}|${C.T[0].toFixed(3)},${C.T[1].toFixed(3)},${C.T[2].toFixed(3)}|${C.N[0].toFixed(2)},${C.N[1].toFixed(2)}|${C.D.toFixed(4)}|${S.morph.toFixed(2)}|${S.exag.toFixed(2)}|${S.yearShown.toFixed(2)},${R.at.toFixed(3)}|${S.sun[0].toFixed(2)},${S.sun[1].toFixed(2)},${S.sun[2].toFixed(2)}|${S.decor ? 1 : 0}|${S.dim.toFixed(2)}|${foldSum.toFixed(1)}|${S.mood[0].toFixed(2)},${S.mood[1].toFixed(2)},${S.mood[2].toFixed(2)},${S.mood[3].toFixed(2)}|${S.mood2[0].toFixed(2)},${S.mood2[1].toFixed(2)},${S.mood2[2].toFixed(2)}`;
     if (pr.ready && pr.key === key) return pr;
     pr.pendKey = key;
     gl.bindFramebuffer(gl.FRAMEBUFFER, pr.f);

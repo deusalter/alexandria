@@ -6,6 +6,8 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendo
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
+import { lay, mark } from '../studio/rows.js';
+import { signs } from '../studio/setting.js';
 import { footnotes } from '../studio/sides.js';
 import { pictureIn } from '../studio/picture.js';
 import { citation, headingFor, match, rowsFrom, typed } from './find-source.js';
@@ -14,7 +16,7 @@ import { along } from './quoting.js';
 const nn = (n) => String(n).padStart(2, '0'), url = (id) => '/api/manuscripts/' + encodeURIComponent(id) + '/citations';
 const HAS = /@[\p{L}\p{N}_{]/u, MOST = 60;
 
-// room: { id, A, api, root, view(), style(), setStyle(id), say(text), openBook(workId), onPrinted() }
+// room: { id, A, api, root, view(), style(), setStyle(id), say(text), announce(words), openBook(workId), onPrinted() }
 export function makeCiting(room) {
   const api = {}; let rows = [], known = null, styles = [], printed = { works: [], missing: [] }, dead = false, last = new Set();
   const sources = () => known ||= room.api('GET', '/api/sources').then((list) => { rows = rowsFrom(list, room.A.works || []); return rows; }).catch((e) => { known = null; throw e; });
@@ -34,23 +36,30 @@ export function makeCiting(room) {
     eq(o) { return o.print === this.print; }
     toDOM() {
       const { c, no, and } = this, s = h('span', { 'data-at': c.from, class: 'ed-cite' + (c.note ? ' as-note' : '') + (c.missing ? ' missing' : '') + and, role: 'button', 'aria-label': 'Citation: ' + c.plain });
-      if (c.note) s.append(h('span', { class: 'cite-no' }, String(no))); else s.innerHTML = c.html; return s;
+      if (c.note) s.append(h('span', { class: 'cite-no' }, String(no))); else { s.innerHTML = c.html; lastOf(s); } return s;
     }
     ignoreEvent() { return false; }
   }
   const open = (state, c) => state.selection.ranges.some((r) => r.from < c.to && r.to > c.from) && state.selection.main.empty;
+  // The words of a citation before its last one may part; the last is held to the number or the stop after it.
+  function lastOf(el) {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let node, last = null; while ((node = walk.nextNode())) if (node.data.trim()) last = node; if (!last) return el;
+    const r = document.createRange(), early = h('span', { class: 'cite-early' }); r.setStart(el, 0); r.setEnd(last, last.data.search(/\S+\s*$/)); early.append(r.extractContents()); if (early.textContent) el.prepend(early); return el;
+  }
+  // The space before a number is not shown.
+  const gapOf = (state, c) => (c.note && !c.name && state.sliceDoc(c.from - 1, c.from) === ' ' ? 1 : 0);
   // A citation in the line stands where it was written. A note's number stands after the point or comma that follows, with
   // no space before it, as a printer sets it; the text keeps both. Two numbers in a row have a comma between them.
   function drawn(state) {
     const deco = [], whole = []; let number = -1;
     for (const c of state.field(all)) {
       if (open(state, c)) continue; if (!c.note) { const d = Decoration.replace({ widget: new Printed(c) }).range(c.from, c.to); deco.push(d); whole.push(d); continue; }
-      const no = footnotes(state, section(state, indexAt(state, c.from)), api.printed).cites.get(c.from) || c.no, gap = !c.name && state.sliceDoc(c.from - 1, c.from) === ' ' ? 1 : 0, mark = /^<!-- ax-quote [^\n]*?-->/.exec(state.sliceDoc(c.to, c.to + 600))?.[0].length || 0, after = mark + (/^[.,;:!?”’)]+/.exec(state.sliceDoc(c.to + mark, c.to + mark + 4))?.[0].length || 0);
-      const d = Decoration.replace(c.name ? { widget: new Named(c.name) } : {}).range(c.from - gap, c.to); deco.push(d, Decoration.widget({ widget: new Printed(c, no, (!c.name && (c.from - gap === number || /\[\^[^\]\s]+\]$/.test(state.sliceDoc(Math.max(0, c.from - gap - 40), c.from - gap))) ? ' and' : '') + (/^\[\^[^\]\s]+\](?!:)/.test(state.sliceDoc(c.to + after, c.to + after + 40)) ? ' then' : '')), side: 1 }).range(c.to + after)); whole.push(d); number = c.to + after;
+      const no = footnotes(state, section(state, indexAt(state, c.from)), api.printed).cites.get(c.from) || c.no, gap = gapOf(state, c), mark = /^<!-- ax-quote [^\n]*?-->/.exec(state.sliceDoc(c.to, c.to + 600))?.[0].length || 0, after = mark + (/^[.,;:!?”’)]+/.exec(state.sliceDoc(c.to + mark, c.to + mark + 4))?.[0].length || 0);
+      const d = Decoration.replace(c.name ? { widget: new Named(c.name) } : {}).range(c.from - gap, c.to); deco.push(d, Decoration.widget({ widget: new Printed(c, no, (!c.name && (c.from - gap === number || /\[\^[^\]\s]+\]$/.test(state.sliceDoc(Math.max(0, c.from - gap - 40), c.from - gap))) ? ' and' : '') + (/^\[\^[^\]\s]+\](?!:)/.test(state.sliceDoc(c.to + after, c.to + after + 40)) ? ' then' : '')) }).range(c.to + after)); whole.push(d); number = c.to + after;
     }
     return { deco: Decoration.set(deco, true), whole: Decoration.set(whole, true) };
   }
-  class Named extends WidgetType { constructor(n) { super(); this.n = n; } eq(o) { return o.n === this.n; } toDOM() { return h('span', null, this.n); } }
+  class Named extends WidgetType { constructor(n) { super(); this.n = n; } eq(o) { return o.n === this.n; } toDOM() { return lastOf(h('span', null, this.n)); } }
   const inText = StateField.define({
     create: drawn, update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(set)) ? drawn(tr.state) : value),
     provide: (f) => [EditorView.decorations.from(f, (v) => v.deco), EditorView.atomicRanges.of((v) => v.state.field(f).whole)],
@@ -86,7 +95,7 @@ export function makeCiting(room) {
     if (dead || turn !== asked) return; if (view.state.doc !== state.doc) return ask(60);
     const out = []; for (const [key, list] of Object.entries(r.chapters || {})) for (const c of list) {
       const from = begins[key] + c.from, to = begins[key] + c.to, note = c.note != null, alone = note && c.noteNumber == null;
-      out.push({ from, to, raw: state.sliceDoc(from, to), html: note ? c.noteHtml : c.html || esc(c.text), plain: c.note || c.text, note: note && !alone, no: note && !alone ? c.noteNumber : 0, name: note && /^\D/.test(c.text) ? c.text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '') : '', missing: !!c.missing });
+      out.push({ from, to, raw: state.sliceDoc(from, to), html: note ? c.noteHtml : c.html || esc(c.text), plain: c.note || c.text, note: note && !alone, alone, no: note && !alone ? c.noteNumber : 0, name: note && /^\D/.test(c.text) ? c.text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '') : '', missing: !!c.missing });
     }
     last = now; finish(view, out.sort((a, b) => a.from - b.from), r);
   }
@@ -104,7 +113,7 @@ export function makeCiting(room) {
     const r = state.selection.main; if (!r.empty || !inBody(state, r.head)) return null; const line = state.doc.lineAt(r.head), pic = pictureIn(line.text), text = pic ? pic.caption : line.text, start = line.from + (pic ? pic.a : 0), t = r.head >= start && typed(text.slice(0, r.head - start)); if (!t) return null;   // in a caption, only its own words
     const from = start + t.at, rest = text.slice(r.head - start), within = /^[^[\]\n]*\]/.exec(rest), before = text.slice(0, t.at), opened = before.lastIndexOf('[') > before.lastIndexOf(']') && within;
     const tail = opened ? /^[^\];]*/.exec(rest)[0] : ''; let { query, place } = t; if (tail && place == null) { const c = (query + tail).indexOf(','); if (c < 0) query += tail; else { place = (query + tail).slice(c + 1).trim(); query = (query + tail).slice(0, c).trim(); } } else if (tail) place = (place + tail).trim();
-    return { from, to: r.head + tail.length, query, place, inside: !!opened, end: opened ? r.head + within[0].length : null };
+    return { from, to: r.head + tail.length, query, place, inside: !!opened, begun: !within && /\[-?$/.test(before), end: opened ? r.head + within[0].length : null };
   }
   function offer(view) {
     if (dead) return; const now = view.hasFocus || box.contains(document.activeElement) ? look(view.state) : null; if (!now) { shut = null; return hide(); } if (shut === now.from) return hide();
@@ -113,14 +122,18 @@ export function makeCiting(room) {
     if (!list.length) return hide(true); if (!same) on = 0; if (box.hidden) side(view); draw(view);
   }
   function draw(view) {
-    options.replaceChildren(...list.map((r, i) => h('div', { class: 'cite-row' + (r.key ? '' : ' shelf'), role: 'option', id: 'cite-' + i, 'aria-selected': String(i === on), onclick: () => { on = i; take(room.view()); } }, h('span', { class: 'cite-who' }, surname(r.author)), h('span', { class: 'cite-what' }, r.title), h('span', { class: 'cite-when' }, r.year))));
+    lay(options, list.map((r) => h('div', { class: 'cite-row' + (r.key ? '' : ' shelf'), role: 'option', id: 'cite-' + (r.key || r.workId), 'aria-label': [surname(r.author), r.title, r.year].filter(Boolean).join(', '), 'aria-selected': 'false', onclick: (e) => { on = [...options.children].indexOf(e.currentTarget); take(room.view()); } }, h('span', { class: 'cite-who' }, surname(r.author)), h('span', { class: 'cite-what' }, r.title), h('span', { class: 'cite-when' }, r.year))));
     // Inside a citation there is nothing to choose: only how it prints.
     options.hidden = at.inside && list.length === 1 && list[0].key === at.query; if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; choose(on); place(view);   // seen once it is in its place
   }
-  const surname = (a) => { const l = a.split(', ').filter(Boolean).map((x) => x.trim().split(/\s+/).at(-1)); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+  const surname = (a) => { const l = a.split(', ').filter(Boolean).map((x) => x.trim().split(/\s+/).at(-1)); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
   function choose(i) {
-    options.children[on]?.setAttribute('aria-selected', 'false'); on = (i + list.length) % list.length; const el = options.children[on]; el.setAttribute('aria-selected', 'true'); el.scrollIntoView({ block: 'nearest' });
-    room.view().contentDOM.setAttribute('aria-activedescendant', el.id); room.view().contentDOM.setAttribute('aria-controls', 'cite-rows'); preview();
+    on = (i + list.length) % list.length; mark([...options.children].map((el) => ({ el })), on); options.children[on].scrollIntoView({ block: 'nearest' }); point(); preview();
+  }
+  // The writing keeps the focus and points at the row: only at one that is on the screen, or it would have no name yet.
+  function point() {
+    const d = room.view()?.contentDOM, el = !box.hidden && box.style.visibility !== 'hidden' && !options.hidden && options.children[on]; if (!d) return;
+    if (!el) { d.removeAttribute('aria-activedescendant'); d.removeAttribute('aria-controls'); } else if (d.getAttribute('aria-activedescendant') !== el.id) { d.setAttribute('aria-controls', 'cite-rows'); d.setAttribute('aria-activedescendant', el.id); }
   }
   // How the one chosen will be printed, with its place.
   function preview() {
@@ -133,18 +146,18 @@ export function makeCiting(room) {
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.
   function side(view) { const c = view.coordsAtPos(at.from), r = room.root.getBoundingClientRect(), row = 44 * (room.scale?.() || 1); if (!c) return; const below = r.bottom - c.bottom - 60, over = c.top - r.top; above = below < 240 && over > below; options.style.maxHeight = `calc(var(--row-h) * ${Math.max(2, Math.min(6, Math.floor(((above ? over : below) - 76) / row)))})`; }
   function place(view) {
-    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(at?.end ?? at?.to ?? 0), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), w: box.offsetWidth }), write: ({ c, e, r, s, w }) => {
-      if (box.hidden) return; box.style.visibility = c && c.top > r.top - 4 && c.bottom < r.bottom - 40 ? '' : 'hidden'; if (!c) return; box.style.left = Math.max(12, Math.min(Math.max(s.right, s.left + w) - w, c.left - 13) - r.left) + 'px';
-      box.style.top = above ? 'auto' : Math.max(c.bottom, e?.bottom || 0) - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto';
+    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(at?.end ?? at?.to ?? 0), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect() }), write: ({ c, e, r, s }) => {
+      if (box.hidden) return; box.style.visibility = c && c.top > r.top - 4 && c.bottom < r.bottom - 40 ? '' : 'hidden'; if (!c) return; const left = Math.max(12, s.left - r.left - 7); box.style.left = left + 'px'; box.style.width = Math.min(s.width + 14, r.width - left - 12) + 'px';
+      box.style.top = above ? 'auto' : Math.max(c.bottom, e?.bottom || 0) - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto'; point();
     } });
   }
-  function hide(keep) { if (!keep) at = null; if (box.hidden) return; box.hidden = true; const d = room.view()?.contentDOM; d?.removeAttribute('aria-activedescendant'); d?.removeAttribute('aria-controls'); }
+  function hide(keep) { if (!keep) at = null; if (box.hidden) return; box.hidden = true; point(); }
   // Puts the one chosen in. A book from the Library becomes a source by being cited.
   async function take(view) {
     const r = list[on], now = at; if (!r || !now) return; hide(); if (!inBody(view.state, now.from)) return; let key = r.key;
     if (!key) { try { const { source } = await room.api('POST', '/api/works/' + encodeURIComponent(r.workId) + '/source'); key = source.id; known = null; sources().catch(() => {}); } catch (e) { return room.say('It could not be cited. ' + e.message); } if (dead || !inBody(room.view().state, now.from) || room.view().state.sliceDoc(now.from, now.from + 1) !== '@') return; }
-    const insert = now.inside ? `@${key}${now.place ? ', ' + now.place : ''}` : citation(key, now.place), end = now.inside ? now.end - now.to : 0;
-    view.dispatch({ changes: { from: now.from, to: now.to, insert }, selection: { anchor: now.from + insert.length + end }, userEvent: 'input.cite', scrollIntoView: true }); view.focus(); ask(0);
+    const insert = now.inside || now.begun ? `@${key}${now.place ? ', ' + now.place : ''}${now.inside ? '' : ']'}` : citation(key, now.place), end = now.inside ? now.end - now.to : 0;
+    view.dispatch({ changes: { from: now.from, to: now.to, insert }, selection: { anchor: now.from + insert.length + end }, userEvent: 'input.cite', scrollIntoView: true }); view.focus(); room.announce?.('Cited.'); ask(0);
   }
   const offering = () => !box.hidden && list.length;
   const inside = (state) => { const r = state.selection.main; return r.empty ? state.field(all).find((c) => c.from < r.head && r.head < c.to) : null; };
@@ -163,8 +176,8 @@ export function makeCiting(room) {
   const offers = ViewPlugin.fromClass(class { update(u) { if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(() => { const v = room.view(); if (v) offer(v); }); else if (u.geometryChanged && !box.hidden) place(u.view); } });
 
   Object.assign(api, {
-    extensions: [all, inText, works, keys, press, offers, watch], again, ask, enter,
-    learnStyles: () => room.api('GET', '/api/styles').then((l) => { styles = l; const v = room.view(); if (v && !dead) v.dispatch({ effects: shown.of(null) }); room.onPrinted?.(); }).catch(() => {}), start() { api.learnStyles(); ask(0); },
+    extensions: [all, inText, signs.of((state) => state.field(all).filter((c) => !open(state, c)).map((c) => ({ from: c.from - gapOf(state, c), to: c.to, own: !c.note || !!c.name }))), works, keys, press, offers, watch], again, ask, enter,
+    learnStyles: () => room.api('GET', '/api/styles').then((l) => { if (JSON.stringify(l) === JSON.stringify(styles)) return; styles = l; const v = room.view(); if (v && !dead) v.dispatch({ effects: shown.of(null) }); room.onPrinted?.(); }).catch(() => {}), start() { api.learnStyles(); ask(0); },
     // Where a source is cited; and citing one where the caret is.
     uses: (key) => { const re = new RegExp('@\\{?' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_:-])', 'u'); return (room.view()?.state.field(all) || []).filter((c) => re.test(c.raw)); },
     put(key) { const v = room.view(), at = v.state.selection.main.to, s = section(v.state, indexAt(v.state, at)); if (!s || s.kind !== 'chapter' || s.body <= s.head) return; const pos = Math.max(at, s.body), gap = pos > s.body && /[^\s[(]/.test(v.state.sliceDoc(pos - 1, pos)) ? ' ' : '', insert = gap + citation(key); v.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, userEvent: 'input.cite', scrollIntoView: true }); v.focus(); ask(0); },
