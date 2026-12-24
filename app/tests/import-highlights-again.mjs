@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { detectHighlightFormat, importHighlightsBuffer, listWaitingHighlights, parseKindleHtml, restoreWaitingHighlight, trashWaitingHighlight } from '../server/import/highlights.mjs';
 import { importBuffer } from '../server/import/index.mjs';
 import { reconcileWaitingHighlights } from '../server/import/highlights.mjs';
@@ -73,6 +74,21 @@ await check('a note you wrote since goes to the highlight that is here, and to o
   assert.deepEqual((await listWaitingHighlights(dir)).items.map((i) => i.note), ['I can smell it.']);
   for (const file of [[clip(1), clip(2)], [clip(1, { note: 'Too quiet.' })]]) assert.equal((await bring(dir, ...file)).duplicates, file.length, 'the file from before, or the same again');
   assert.equal((await marks()).length, 2);
+});
+
+await check('a mark another program writes down in that very moment is kept, and so is a note it changed', async () => {
+  const { dir, marks } = await shelf();
+  const file = path.join(dir, 'notes', `${(await fs.readdir(path.join(dir, 'books')))[0]}.jsonl`);
+  await bring(dir, clip(1), clip(2));
+  const steps = [(all) => [...all, { ...all[0], id: 'a-beside', importKey: undefined, note: 'Written in another program.' }], (all) => all.map((m) => (m.quote === LINES[1] ? { ...m, note: 'Changed in another program.' } : m))];
+  setAtomicFsHooks({ sync: async (fh) => {
+    const step = steps.shift();
+    if (step) await fs.writeFile(file, step(await marks()).map((m) => `${JSON.stringify(m)}\n`).join(''));
+    return fh.sync();
+  } });
+  try { await bring(dir, clip(1, { note: 'Too quiet.' }), clip(2, { note: 'Nobody ever does.' })); } finally { resetAtomicFsHooks(); }
+  assert.equal(steps.length, 0);
+  assert.deepEqual((await marks()).map((m) => m.note), ['Too quiet.', 'Changed in another program.', 'Written in another program.']);
 });
 
 const late = (at, text, { book = 'Harbour Light (Ada Tester)', where = 'Location' } = {}) => `${book}\r\n- Your Note on ${where} ${at} | Added on Friday, April 5, 2024 8:00:00 PM\r\n\r\n${text}\r\n==========\r\n`;
