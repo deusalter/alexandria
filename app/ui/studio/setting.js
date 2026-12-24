@@ -7,23 +7,29 @@ import { places, indexAt } from './text.js';
 import { pictureIn } from './picture.js';
 
 // ---- what each line is ----
-const DEF = /^\[\^([^\]\s]+)\]:(\s|$)/, LI = /^\s*(?:([-*+])|(\d{1,9})[.)])\s+/;
+export const DEF = /^\[\^([^\]\s]+)\]:(\s|$)/, LI = /^\s*(?:([-*+])|(\d{1,9})[.)])\s+/;
 // As print reads them: a number inside a paragraph begins no list unless it is 1, a row of dashes is a break, and only under another item may one stand further in.
 const item = (t, goesOn, within) => { const m = LI.exec(t); return !!m && (!!m[1] || !goesOn || m[2] === '1') && (within || !/^\s{4}/.test(t)) && !/^\s*(?:[-*]\s*){3,}$/.test(t); };
 const UNDER = /^(?: {2,4}|\t)\S/;                  // a line that goes on with the item above it
 // Lines from one position to another, each with its kind. Hidden lines are the empty ones between paragraphs and the
-// words of footnotes, which stand in the margin.
+// words of footnotes, which stand in the margin. An empty one shows while the caret stands in it (own): you have just
+// broken it off, and your next letter makes it a line like any other.
 //   picture (its caption stands in the line)
 //   part  opening  p (a paragraph)  line (goes on after a single break)  h  q  li  break  blank (an empty paragraph)  gap  def
-export function lines(state, from, to) {
+export function lines(state, from, to, own = state.selection.main.empty ? state.selection.main.head : -1) {
   const doc = state.doc, at = state.field(places), out = [], isOpening = (l) => { const e = at[indexAt(state, l.from)]; return e && e.pos === l.from ? e : null; };
   let line = doc.lineAt(from), full = false, most = 60;   // back to where a paragraph begins, for what a line is hangs on those above it
   while (line.number > 1 && !isOpening(line)) { const above = doc.line(line.number - 1); if (full && (--most < 0 || !(above.text.trim() || /^\s/.test(line.text)))) break; line = above; full = !!line.text.trim() && !DEF.test(line.text); }
   let run = 0, prev = null;                          // empty lines since the last full one; the last line that shows
+  const more = (n) => { for (let l; n <= doc.lines && !isOpening(l = doc.line(n)); n++) if (l.text.trim() && !DEF.test(l.text)) return true; return false; };   // words after this, in the same chapter
   for (;; line = doc.line(line.number + 1)) {
     const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
     if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; }
-    else if (!t.trim()) { run++; hidden = run % 2 === 1 && !(prev && (prev.kind === 'opening' || prev.kind === 'part') && run === 1); kind = hidden ? 'gap' : 'blank'; if (prev?.kind === 'opening' && run === 1) run = 0; }
+    else if (!t.trim()) {
+      const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || (!DEF.test(doc.line(line.number - 1).text) && !more(line.number + 1))); run++;
+      hidden = run % 2 === 1 && !begins; kind = hidden ? 'gap' : 'blank'; if (begins) run = 0;
+      if (hidden && own >= line.from && own <= line.to) { hidden = false; kind = near && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind) ? 'line' : 'p'; run = 0; }
+    }
     else if (DEF.test(t)) { kind = 'def'; hidden = true; run = 0; }
     else {
       const close = prev && line.number - prev.line.number === 1 && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind), p = pictureIn(t); run = 0;
@@ -114,10 +120,10 @@ export const signs = Facet.define();
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
 // o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state),
-// picture(name, view) the picture itself }
+// picture(name, view) the picture itself, still: it is only read, so no sign ever shows }
 export function setting(o = {}) {
   const draw = (view) => {
-    const st = view.state, sel = st.selection, deco = [], held = [], atoms = new RangeSetBuilder(), touch = (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
+    const st = view.state, sel = st.selection, deco = [], held = [], atoms = new RangeSetBuilder(), touch = o.still ? () => false : (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
     const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), others = st.facet(signs).flatMap((f) => f(st));
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
@@ -127,7 +133,7 @@ export function setting(o = {}) {
       const li = kind === 'li' && LI.exec(line.text)[0], deep = li ? Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1) : 0; if (li) { const n = /\d+/.exec(li)?.[0].length || 0; hang = [deep && 'deep' + deep, n > 2 ? `--sign: calc(${n}ch + .62em)` : n && '--sign: 1.8em']; } const goesOn = kind === 'line' && x.li; if (goesOn) cls.push('in-li'); if (li || goesOn) { if (hang[0]) cls.push(hang[0]); if (hang[1]) attributes.style = hang[1]; }
       const own = (k) => k === 'q' || k === 'li'; if (own(kind) ? x.prev !== kind && ['p', 'line', 'h', 'q', 'li'].includes(x.prev) : kind === 'p' && own(x.prev)) cls.push('apart');   // a list and a quotation stand clear of what is round them
       if (kind === 'opening' || kind === 'part') {
-        const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; if (label) attributes['data-label'] = label;
+        const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; attributes.role = 'heading'; attributes['aria-level'] = '2'; if (label) attributes['data-label'] = label;
         if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);

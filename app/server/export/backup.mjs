@@ -350,6 +350,16 @@ async function pathExists(p) {
   }
 }
 
+/** The folder backups go to, made if it can be. One on a disk that is not plugged in cannot. */
+async function ensureBackupFolder(folder) {
+  try {
+    await ensureDir(folder);
+  } catch (err) {
+    if (await pathExists(folder)) throw err;
+    throw httpError(409, 'The folder is not there.');
+  }
+}
+
 async function renameWithRetry(src, dest) {
   let lastErr = null;
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -1045,7 +1055,7 @@ async function openZipSource(backupInput, maxBytes) {
  * Parse the ZIP central directory and verify local headers via random-access reads
  * without loading entry payloads into memory.
  */
-async function parseZipIndex(source, { maxEntries = MAX_BACKUP_ENTRIES, maxBytes = MAX_BACKUP_UNCOMPRESSED_BYTES } = {}) {
+async function parseZipIndex(source, { maxEntries = MAX_BACKUP_ENTRIES, maxBytes = MAX_BACKUP_UNCOMPRESSED_BYTES, only = null } = {}) {
   if (source.size < 22) {
     throw httpError(400, 'Backup file is not a valid ZIP archive.');
   }
@@ -1198,6 +1208,8 @@ async function parseZipIndex(source, { maxEntries = MAX_BACKUP_ENTRIES, maxBytes
       throw httpError(400, `Backup contains duplicate ZIP entry: ${name}`);
     }
     seenNames.add(name);
+
+    if (only && !only(name)) { pos = headerEnd; continue; }
 
     // Verify local file header consistency and bounds via random-access read.
     if (localHeaderOffset + 30 > cdOffset) {
@@ -1714,7 +1726,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             writtenPath = path.resolve(options.destPath);
           } else {
             const resolvedDir = path.resolve(options.destDir);
-            await ensureDir(resolvedDir);
+            await ensureBackupFolder(resolvedDir);
             archiveId = await resolveBackupTag(base, options.archiveId);
             const dateStr = formatUtcDate(now);
             const timeStr = formatUtcTimeCompact(now);
@@ -1924,6 +1936,31 @@ async function inspectBackupSource(source, { maxEntries, maxBytes }) {
     totalBytes: totalFileBytes,
     descriptors: verifiedDescriptors,
   };
+}
+
+/**
+ * Look into one backup for some of its files, without reading the rest. `wanted(path)` says which paths of the archive.
+ * `read` gives the bytes of one, checked as they were packed; `copy` writes them to a file and gives their SHA-256.
+ */
+export async function openBackup(file, wanted) {
+  const maxBytes = Number.MAX_SAFE_INTEGER;
+  const source = await openZipSource(file, maxBytes);
+  try {
+    const prefix = 'archive/';
+    const entries = await parseZipIndex(source, { maxEntries: 5_000_000, maxBytes, only: (name) => name.startsWith(prefix) && !name.endsWith('/') && wanted(name.slice(prefix.length)) });
+    const files = new Map(entries.map((e) => [e.name.slice(prefix.length), e]));
+    const take = (rel, opts) => streamZipEntry(source, files.get(rel), { remainingBudget: files.get(rel).uncompressedSize, maxBytes, ...opts });
+    return {
+      files: new Map([...files].map(([rel, e]) => [rel, e.uncompressedSize])),
+      read: async (rel) => (await take(rel, { collectBuffer: true })).buffer,
+      copy: async (rel, to) => (await take(rel, { writeToPath: to })).sha256,
+      hash: async (rel) => (await take(rel, {})).sha256,
+      close: () => source.close(),
+    };
+  } catch (err) {
+    await source.close();
+    throw err;
+  }
 }
 
 /**
@@ -2732,7 +2769,7 @@ export async function listBackups(folder, options = {}) {
   try {
     dirEntries = await fs.readdir(absFolder, { withFileTypes: true });
   } catch (err) {
-    if (err && err.code === 'ENOENT') return [];
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
     throw err;
   }
 
@@ -2941,7 +2978,7 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
   }
 
   const archiveId = await resolveBackupTag(base);
-  await ensureDir(settings.folder);
+  await ensureBackupFolder(settings.folder);
   const today = formatUtcDate(nowDate);
   const existing = await listBackups(settings.folder, { archiveId });
   const todaysBackup = existing.find((b) => b.date === today);
@@ -3010,16 +3047,19 @@ export function startBackupScheduler(
   const ms = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : 60 * 60 * 1000;
   let stopped = false;
   let running = false;
+  let failed = null;
 
   const tick = async () => {
     if (stopped || running) return;
     running = true;
     try {
       const result = await runScheduledBackupIfDue(archiveDir);
+      failed = null;
       if (result.ran && typeof onBackup === 'function') {
         onBackup(result);
       }
     } catch (err) {
+      failed = { at: new Date().toISOString(), error: err.message };
       if (typeof onError === 'function') {
         onError(err);
       }
@@ -3037,6 +3077,10 @@ export function startBackupScheduler(
   }
 
   return {
+    /** The last daily backup that was due and could not be made, or null. */
+    get failed() {
+      return failed;
+    },
     stop() {
       stopped = true;
       clearInterval(timer);
