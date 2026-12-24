@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 
 import { MAX_DRAFT_BYTES, MAX_UPLOAD_BYTES } from '../http.mjs';
+import { broadcastArchiveChange } from '../events.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { safeResolve } from '../fs-atomic.mjs';
 import { getExportOptionsForArchive } from '../export/options.mjs';
@@ -42,11 +43,25 @@ export function ensureBackupScheduler(archiveDir) {
   const key = path.resolve(archiveDir);
   let entry = activeSchedulers.get(key);
   if (!entry) {
-    entry = { refs: 0, handle: startBackupScheduler(key) };
+    // The pages that are open are told, so that none of them has to ask.
+    const tell = () => noBackup(key).then((none) => none && broadcastArchiveChange(key, [{ kind: 'backup', action: 'failed', ...none }]), () => {});
+    entry = { refs: 0, handle: startBackupScheduler(key, { onError: tell }) };
     activeSchedulers.set(key, entry);
   }
   entry.refs += 1;
   return entry.handle;
+}
+
+/** A daily backup that was due and could not be made, and none was made since: { at, error }. */
+function failedBackup(archiveDir, settings) {
+  const failed = activeSchedulers.get(path.resolve(archiveDir))?.handle.failed;
+  return failed && settings.enabled && !(settings.lastBackupAt > failed.at) ? failed : null;
+}
+
+/** When the daily backup could not be made: { last }, the time of the last one or null. */
+export async function noBackup(archiveDir) {
+  const settings = await getBackupSettings(archiveDir);
+  return failedBackup(archiveDir, settings) ? { last: settings.lastBackupAt || null } : null;
 }
 
 export function stopBackupScheduler(archiveDir) {
@@ -490,6 +505,9 @@ export const routes = [
           returnBuffer: false,
           timestamped: Boolean(body.timestamped),
         });
+        if (settings.folder && path.resolve(targetDir) === path.resolve(settings.folder)) {
+          await updateBackupSettings(archiveDir, { lastBackupAt: new Date().toISOString(), lastBackupFile: created.filename });
+        }
         let thinned = null;
         if (body.thin === true) {
           thinned = await thinBackups(targetDir, {
@@ -561,7 +579,8 @@ export const routes = [
       } catch {
         interruptedRestore = false;
       }
-      sendJson(res, 200, { settings, interruptedRestore });
+      const failed = failedBackup(archiveDir, settings);
+      sendJson(res, 200, { settings, interruptedRestore, ...(failed ? { failed } : {}) });
     },
   },
   {
@@ -599,7 +618,8 @@ export const routes = [
       assertLocalFolderParam(folder, 'Backup folder', httpError);
       const listAll = query.get('all') === 'true' || query.get('all') === '1';
       const backups = await listBackups(folder, listAll ? {} : { archiveDir });
-      sendJson(res, 200, { folder, backups });
+      const missing = !backups.length && !(await fs.stat(folder).catch((err) => !/^ENO(ENT|TDIR)$/.test(err.code)));
+      sendJson(res, 200, { folder, backups, ...(missing ? { missing } : {}) });
     },
   },
   {

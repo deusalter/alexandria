@@ -1670,17 +1670,20 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
 
 // ---------- Persistence Helpers (Atomic Plain JSONL) ----------
 
+/** Writes the marks of a book anew: `change` makes the new lines of those that are there. */
+async function changeMarks(archiveDir, name, change) {
+  const file = safeResolve(archiveDir, 'notes', name);
+  await untilKept(async () => {
+    const raw = await fs.readFile(file, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+    const lines = (raw || '').split(/\r?\n/).filter((line) => line.trim());
+    await atomicWriteFile(file, change(lines).join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(file, raw) });
+  });
+}
+
 /** Adds these marks to the files of their books, after every line that is there. */
 async function addMarks(archiveDir, byWork) {
   await ensureDir(safeResolve(archiveDir, 'notes'));
-  for (const [workId, marks] of byWork) {
-    const file = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-    await untilKept(async () => {
-      const raw = await fs.readFile(file, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
-      const lines = (raw || '').split(/\r?\n/).filter((line) => line.trim());
-      await atomicWriteFile(file, [...lines, ...marks.map((mark) => JSON.stringify(mark))].join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(file, raw) });
-    });
-  }
+  for (const [workId, marks] of byWork) await changeMarks(archiveDir, `${workId}.jsonl`, (lines) => [...lines, ...marks.map((mark) => JSON.stringify(mark))]);
 }
 
 async function readJsonlFile(filePath) {
@@ -2083,15 +2086,16 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
       options.onCommit();
     }
 
-    // What you wrote since, each on the highlight that is here already
-    const withNote = ({ raw, obj }) => {
-      const it = obj && noted.get(obj.id);
-      if (!it) return raw;
+    // What you wrote since, each on the highlight that is here already, unless another program changed that one meanwhile
+    const withNote = (raw) => {
+      let obj = null;
+      try { obj = JSON.parse(raw); } catch { /* a torn line stays as it is */ }
+      const it = noted.get(obj?.id);
+      if (!it || obj.importKey !== it.was || (obj.note || '') !== it.has) return raw;
       return JSON.stringify({ ...obj, kind: 'note', note: it.note, importKey: it.importKey, importKeys: [...(Array.isArray(obj.importKeys) ? obj.importKeys : []), it.was] });
     };
     for (const fn of new Set([...noted.values()].map((n) => n.file).filter(Boolean))) {
-      const notesPath = safeResolve(archiveDir, 'notes', fn);
-      await atomicWriteFile(notesPath, (await readJsonlFile(notesPath)).map(withNote).join('\n') + '\n', 'utf8');
+      await changeMarks(archiveDir, fn, (lines) => lines.map(withNote));
     }
 
     // Write newly placed highlights atomically per workId
@@ -2102,7 +2106,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     // Write newly waiting highlights atomically
     if (newWaiting.length > 0 || [...noted.values()].some((n) => !n.file)) {
       await ensureDir(path.dirname(state.waitingPath));
-      const lines = state.waitingRows.map(withNote);
+      const lines = state.waitingRows.map(({ raw }) => withNote(raw));
       for (const w of newWaiting) lines.push(JSON.stringify(w));
       await atomicWriteFile(state.waitingPath, lines.join('\n') + '\n', 'utf8');
     }
