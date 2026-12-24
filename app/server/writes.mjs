@@ -27,7 +27,7 @@ import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
-import { getExclusions, takenEntryIds } from './memory/privacy.mjs';
+import { getExclusions, matchExclusion, takenEntryIds } from './memory/privacy.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -359,6 +359,26 @@ const madeNotes = new Map();
 const MADE_NOTES_KEPT = 1000;
 const madeKeyOf = (archiveDir, { key }) => (typeof key === 'string' && key && key.length <= 128 ? `${path.resolve(archiveDir)}\n${key}` : null);
 
+/**
+ * The note that some words were in when they were sent the first time, when nobody remembers under which name: one on the
+ * very same words of the book. Of several, a private one, for it may have been that: first one that has a rule of its own,
+ * since this stays when the book is opened to agents again.
+ */
+async function sentAs(archiveDir, { workId, textId, target, start, end }, lines) {
+  const there = [];
+  for (const line of lines) {
+    try {
+      const a = JSON.parse(line);
+      if (/^a-[a-z0-9-]{1,120}$/i.test(a?.id) && (a.textId || null) === textId && (a.target ?? a.block) === target && a.start === start && a.end === end) there.push(a.id);
+    } catch {}
+  }
+  if (there.length < 2) return there[0] || null;
+  const exclusions = await getExclusions(archiveDir);
+  const own = { ...exclusions, items: exclusions.items.filter((x) => /^a-/i.test(x.ref)) };
+  const shut = (rules) => there.find((id) => matchExclusion(rules, id, { workId, textId, kind: 'note' }));
+  return shut(own) || shut(exclusions) || there[0];
+}
+
 export async function createAnnotation(archiveDir, body) {
   assertObject(body);
   const madeKey = madeKeyOf(archiveDir, body);
@@ -405,13 +425,8 @@ export async function createAnnotation(archiveDir, body) {
     const quote = String(body.quote);
     const start = typeof body.start === 'number' && Number.isFinite(body.start) ? body.start : 0;
     const end = typeof body.end === 'number' && Number.isFinite(body.end) ? body.end : quote.length;
-    // Beside a note that these words were in, it is named after that one, so that it is private when that is.
-    let id = await nextAnnotationId(archiveDir);
-    const beside = made?.id || (/^a-[a-z0-9-]{1,120}$/i.test(body.beside) ? body.beside : null);
-    if (beside) do id = idBeside(beside, crypto.randomUUID()); while (await findAnnotationFile(archiveDir, id));
-
     const annotation = {
-      id,
+      id: await nextAnnotationId(archiveDir),
       date: todayIso(),
       kind: rawKind,
       workId,
@@ -435,10 +450,13 @@ export async function createAnnotation(archiveDir, body) {
       .split('\n')
       .filter((line) => line.trim().length > 0);
 
+    // Beside a note that these words were in, it is named after that one, so that it is private when that is.
+    const beside = made?.id || (body.again === true ? await sentAs(archiveDir, annotation, existingLines) : null);
+    if (beside) do annotation.id = idBeside(beside, crypto.randomUUID()); while (await findAnnotationFile(archiveDir, annotation.id));
     existingLines.push(JSON.stringify(annotation));
     await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(notesPath, raw) });
     if (madeKey) {
-      madeNotes.set(madeKey, { id, note: annotation.note });
+      madeNotes.set(madeKey, { id: annotation.id, note: annotation.note });
       if (madeNotes.size > MADE_NOTES_KEPT) madeNotes.delete(madeNotes.keys().next().value);
     }
 
