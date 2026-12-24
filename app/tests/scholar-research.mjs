@@ -268,6 +268,27 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
     const okVerse = await verifyQuotations(archiveDir, { markdown: verseCopy.markdown });
     assert.equal(okVerse.ok, true);
 
+    // Where it is from, in your own words below it or after it, changes nothing in the quotation
+    const verse = verseCopy.markdown.replace(verseCopy.marker, '').trimEnd(), m = verseCopy.marker, plain = verse.replace(/\s*\[@[^\]]*\]$/, '');
+    for (const md of [
+      `${verse}\n> — Plato, Phaedrus\n${m}`,
+      `${verse}\n>\n> -- Plato [@k, 3]\n${m}`,
+      `${plain}\n> – Plato ${m}`,
+      `${plain} (Phaedrus, 3)\n${m}`,
+      `${plain} (Phaedrus, 3). ${m}`,
+      `${plain}\n> (Phaedrus, 3)\n> — Plato\n${m}`,
+      `${plain}\n> — Plato\n>\n> (Phaedrus, 3)\n${m}`,
+    ]) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [true, 0], `With its source: ${md}`);
+      const other = md.replace(/^> (\S+)/, '> Never');
+      assert.equal((await verifyQuotations(archiveDir, { markdown: other })).changed, 1, `Changed, with its source: ${other}`);
+    }
+    // Words of yours that are no such line are told
+    for (const md of [`${plain}\n> and so it was\n${m}`, `${plain}\n> — Plato\n> and so it was\n${m}`]) {
+      assert.equal((await verifyQuotations(archiveDir, { markdown: md })).changed, 1, `Words added: ${md}`);
+    }
+
     // Blank line between blockquote and marker must fail
     const withGap = `> FAKE line of verse\n> second line of verse\n\n${verseCopy.marker}`;
     const resGap = await verifyQuotations(archiveDir, { markdown: withGap });
@@ -574,6 +595,21 @@ await check('Research projects and notes persist in plain files, preserve hand-w
       () => createProject(archiveDir, { id: proj.id, title: 'Active Duplicate' }),
       (e) => e && e.statusCode === 409
     );
+  });
+});
+
+await check('A quotation, a title and a tag that hold a line separator (U+2028, U+2029) are kept whole, also when the note is saved again', async () => {
+  await withTempDir(async (dir) => {
+    const project = await createProject(dir, { title: 'Lines' }), quote = 'The lorries came down\u2028before light.\u2029Nobody spoke.', title = 'Two lines\u2028of a title', tags = ['a\u2028b'];
+    const note = await createResearchNote(dir, project.id, { kind: 'evidence', title, tags, links: [{ quote, workId: 'w-x', textId: 't-x-1' }, { workId: 'w-y', quote }] });
+    const same = (n) => assert.deepEqual([n.title, n.tags, n.links.map((l) => [l.workId, l.quote])], [title, tags, [['w-x', quote], ['w-y', quote]]]);
+    same(note);
+    same((await listResearchNotes(dir, project.id))[0]);
+    same(await updateResearchNote(dir, project.id, note.id, { body: 'Written later.' }));
+    const [file] = await fs.readdir(path.join(dir, 'scholar', 'projects', project.id, 'notes'));
+    const text = await fs.readFile(path.join(dir, 'scholar', 'projects', project.id, 'notes', file), 'utf8');
+    assert.equal(text.match(/^title:/gm).length, 1);
+    same((await listResearchNotes(dir, project.id))[0]);
   });
 });
 

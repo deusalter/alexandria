@@ -11,6 +11,7 @@ import '../themes/selvedge/theme.js';
 import '../themes/tacet/theme.js';
 import '../themes/lucubration/theme.js';
 import { announce } from './check.js';
+import { run } from './commands.js';
 import { listen } from './live.js';
 import { start } from './shell.js';
 import { state } from './state.js';
@@ -19,8 +20,11 @@ import { go, redraw } from './router.js';
 import { refresh } from './archive.js';
 import { setLight, toggleLight, userSetTheme } from './themes.js';
 
+// A file let go where nothing takes it: the browser would leave the app to show it.
+for (const kind of ['dragover', 'drop']) addEventListener(kind, (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
+
 // The desktop window (desktop/main.mjs) works the page through these. Nothing in the page itself uses them.
-window.AX = { state, store, go, render: redraw, setLight, toggleLight, userSetTheme, live: { refreshCorpus: (changes = []) => refresh(changes) } };
+window.AX = { state, store, go, commands: { run }, render: redraw, setLight, toggleLight, userSetTheme, live: { refreshCorpus: (changes = []) => refresh(changes) } };
 
 window.alexandriaDesktop?.onMemoryAdded?.(({ id }) => {
   refresh(id ? [{ kind: 'memory', action: 'added', id }] : []).catch(() => {});
