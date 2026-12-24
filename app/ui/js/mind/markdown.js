@@ -14,7 +14,7 @@ export const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
 /** How a callout begins: its kind, whether it folds, and its name. What stands after a line in the brackets is for its look. */
 export const CALL = /^\[!([^\]|\n]+)(?:\|[^\]\n]*)?\]([+-])?[ \t]*(.*)(?:\n|$)/;
 const UNDER = /^ {0,3}(?:={3,}|-{3,})\s*$/, // a line under words makes them a heading, unless they are a sign of something else
-  SIGN = /^\s*(?:[#>*+|-]|\d+\.)/,
+  SIGN = /^\s*(?:[#>|]|[*+-](?:\s|$)|\d+\.)/,
   LINK_DEF = /^ {0,3}\[([^\]^\n][^\]\n]*)\]:[ \t]+(<[^>\n]*>|\S+).*$/;
 
 /** A heading, with signs before it or a line under it: { level, words, at: where its words begin in the block }. */
@@ -31,8 +31,13 @@ let read = ['', new Map()];
 export function linksByName(src) {
   if (read[0] !== src) {
     const all = new Map();
+    let code = null; // one written in code is an example
     if (src.includes(']:')) for (const l of src.split(/\r?\n/)) {
-      const m = LINK_DEF.exec(l);
+      if (code ? shuts(l, code) : FENCE.test(l)) {
+        code = code ? null : FENCE.exec(l)[1];
+        continue;
+      }
+      const m = !code && LINK_DEF.exec(l);
       if (m && !all.has(m[1].toLowerCase())) all.set(m[1].toLowerCase(), m[2].replace(/^<(.*)>$/, '$1'));
     }
     read = [src, all];
@@ -156,7 +161,7 @@ export function blocksOf(src, part) {
         while (z < lines.length - 1 && !lines[z].text.includes('$$')) z++;
       }
       push('math', i, z);
-    } else if (/^ {0,3}<!--/.test(l.text) && (z = lines.findIndex((x, k) => k >= i && x.text.includes('-->'))) >= 0 && /-->\s*$/.test(lines[z].text)) push('comment', i, z);
+    } else if (/^ {0,3}<!--/.test(l.text) && (z = lines.findIndex((x, k) => k >= i && x.text.includes('-->'))) >= 0 && /^(?:(?!-->).)*-->\s*$/.test(lines[z].text)) push('comment', i, z);
     else if ((z = detailsEnd(lines, i)) >= 0) push('details', i, z);
     else if ((z = i) >= 0 && /^\s*%%/.test(l.text)) {
       if (!/%%.*%%/.test(l.text)) {
@@ -283,7 +288,7 @@ export function inline(text, ctx) {
       const to = ctx.links?.get((g.name || g.named).toLowerCase());
       if (to && opensPage(to)) out.push(ctx.address(to, inline(g.named, ctx)));
       else out.push('[', ...inline(m[0].slice(1), ctx));
-    } else if (g.html) out.push(h(g.html, null, inline(g.within, ctx)));
+    } else if (g.html) out.push(h(g.html.toLowerCase(), null, inline(g.within, ctx)));
     else if (g.angle) out.push(ctx.address(webAddress(g.angle), [g.angle.replace(/^(https?:\/\/(www\.)?|mailto:)/, '')]));
     else if (g.entity) out.push(entity(g.entity) ?? m[0]);
     else if (g.foot) {

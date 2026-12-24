@@ -65,6 +65,11 @@ try {
     is(await p.locator('.sheet > p mark, .sheet > p span').evaluateAll((l) => l.map((x) => [x.textContent, x.attributes.length])), [['mark', 0], ['a span', 0], ['one', 0]], 'without their looks'); await p.close();
   });
 
+  await check('tags of details that are not whole, or stand in code, are words, and the page is there', async () => {
+    const all = ['<details class="x"\n  open>\n<summary>First</summary>\nBody\n</details>\n\n<details>\n<summary>Second</summary>\nBody 2\n</details>', '<details foo\n<details>hi</details>', '<details>\n<summary>Hi</summary>\nBody\n</details foo>', '</details>\n<details>\nBody', '<details>\n\n```\n</details>\n```\n\nBody\n\n</details>', '<!-- a --> Body <!-- b -->', '**Body**\n===', '<U>Body</U>'], p = await open('Marks/Words.md');
+    is(await p.evaluate(async (all) => { const { sheet } = await import('/ui/js/mind/sheet.js'); return all.map((text) => { const s = sheet({ text: text + '\n\nThe end.', ctx: { link: (t, x) => x, tag: (t) => t, address: (u, k) => k, embed: () => '' }, onChange() {} }), out = [s.el.textContent.includes('Body') || s.el.textContent.includes('hi'), s.el.textContent.includes('The end.'), s.el.querySelectorAll('.md-details').length, s.el.querySelectorAll('h2, u').length, s.text() === text + '\n\nThe end.']; s.destroy(); return out; }); }, all), [1, 1, 0, 0, 1, 0, 0, 0].map((n, i) => [true, true, n, i > 5 ? 1 : 0, true]), 'details'); await p.close();
+  });
+
   await check('nothing in a note runs, loads, or covers the page', async () => {
     const out = 'https://example.org/trick', cover = 'position:fixed;inset:0;z-index:99;background:url(' + out + ')', js = 'javascript:window.tricked=1', tags = ['u', 'sub', 'sup', 'kbd', 'mark', 'small', 'span', 'br'];
     const lines = [...tags.map((t) => `<${t} onclick="window.tricked=1" onmouseover='window.tricked=1' style="${cover}" class="ns-title" id="main">words</${t}>`), ...['svg/onload=window.tricked=1', 'svg><script>window.tricked=1</script></svg', 'img src=x onerror=window.tricked=1', `iframe src="${out}"`, `iframe srcdoc="<script>parent.tricked=1</script>"`, `object data="${out}"`, `embed src="${out}"`, `link rel=stylesheet href="${out}"`, `style>*{display:none}</style`, `a href="${js}">press</a`, `form action="${out}"><button>send</button></form`, `video src="${out}" autoplay`, `base href="${out}"`, `meta http-equiv=refresh content="0;url=${out}"`, 'math><mi xlink:href="' + js + '">x</mi></math', 'x onfocus=window.tricked=1 autofocus tabindex=0', '!--><img src=x onerror=window.tricked=1>--'].map((t) => `<${t}>`),
@@ -118,7 +123,7 @@ try {
   });
 
   await check('a canvas stands in a note as a whole, and cannot be moved there', async () => {
-    const p = await open('Marks/Files.md'), still = p.locator('.cv-still'); await p.waitForSelector('.cv-still .cv-node:has-text("They come twice a day")', { state: 'attached' }); is(await still.locator('.cv-node').count(), 5, 'cards'); is(await still.locator('.cv-edge').count(), 2, 'lines');
+    const p = await open('Marks/Files.md'), still = p.locator('.cv-still'); await p.waitForSelector('.cv-still .cv-node:has-text("They come twice a day")', { state: 'attached' }); await p.waitForSelector('.cv-stage[style*="scale("]', { state: 'attached' }); is(await still.locator('.cv-node').count(), 5, 'cards'); is(await still.locator('.cv-edge').count(), 2, 'lines');
     const out = await still.evaluate((s) => { const a = s.getBoundingClientRect(); return [...s.querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom; }).length; }); is(out, 0, 'cards outside'); is(await still.evaluate((s) => s.inert), true, 'only shown');
     await p.close();
   });

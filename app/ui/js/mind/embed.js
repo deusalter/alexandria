@@ -263,7 +263,7 @@ export function parseEmbedTarget(rawTarget, explicitAlt) {
   if (subpath) {
     if (subpath.startsWith('^')) blockId = subpath.slice(1).trim();
     else {
-      const place = PDF_PLACE_RE.test(subpath) ? new URLSearchParams(subpath) : null;
+      const place = PDF_PLACE_RE.test(subpath) ? new URLSearchParams(subpath.toLowerCase()) : null;
       if (place) (pdfPage = parseInt(place.get('page'), 10) || null), (pdfHeight = parseInt(place.get('height'), 10) || null);
       else heading = subpath;
     }

@@ -1,5 +1,6 @@
 /* Choosing on the page of a note as in one text: from the paragraph you write in on into the next, by keyboard or with
    the mouse, or all of it. The page stays drawn; what you take out, cut, copy or write over is its Markdown, to the letter. */
+import { linksByName } from './markdown.js';
 import { lettersIn, lettersOf } from './places.js';
 
 const LEAD = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?|#{1,6}\s+|(?:>\s?)+)?/,
@@ -19,7 +20,7 @@ export function chooser(page) {
     if (!known.get(d)?.D.runs.every(r => d.contains(r.node))) {
       // or a diagram, an embedded note has been drawn in it since
       const src = page.src.slice(page.moved(b.start), page.moved(b.start) + b.end - b.start),
-        L = lettersOf({ ...b, start: 0, end: src.length }, src),
+        L = lettersOf({ ...b, start: 0, end: src.length }, src, linksByName(page.src)),
         D = lettersIn(d);
       known.set(d, { L: L && L.text === D.text ? L : null, D });
     }
@@ -136,6 +137,9 @@ export function chooser(page) {
     }
     let from = whole(a) ? start(a) : a.from,
       to = whole(z) || z.last ? end(z) : z.to;
+    // What is left of a heading keeps the line under it.
+    const under = z.last && z.L?.under;
+    if (under && z.L.to.at(-1) <= under.to && from > start(z) + z.L.from.find(x => x >= under.from)) to = start(z) + under.to;
     if (!across && a.L.shut) {
       // Words of a program: all of it goes with its fence, a part of it stays between.
       if (a.first && z.last) from = start(a);
