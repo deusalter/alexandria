@@ -12,13 +12,13 @@ let left = null; // the word you went to its book from: Back brings its leaf
 
 /** The sentence as it stands in the book, with the word in it set apart. */
 function said(w) {
-  const lines = String(w.quote || '').split('\n'), met = w.met && new RegExp(`(?<![\\p{L}\\p{N}])(${escaped(w.met).replace(/\s+/g, '\\s+')})(?![\\p{L}\\p{N}])`, 'gu');
+  const lines = String(w.quote || '').replace(/ …$/, '\u00a0…').split('\n'), met = w.met && new RegExp(`(?<![\\p{L}\\p{N}])(${escaped(w.met).replace(/\s+/g, '\\s+')})(?![\\p{L}\\p{N}])`, 'gu');
   return lines.flatMap((l, i) => [i ? h('span', { class: 'wd-line' }, ' / ') : null, ...(met ? l.split(met).map((part, k) => (k % 2 ? h('b', null, part) : part)) : [l])]);
 }
 
 export async function words(P, ctx) {
   const guide = [h('span'), h('span')], turn = [['Newer', -1], ['Older', 1]].map(([name, by]) => h('button', { type: 'button', class: 'mbt', onclick: () => to(at + by) }, name));
-  const run = h('div', { class: 'wd-run' }), page = h('div', { class: 'wd-page' }, h('header', { class: 'wd-guide', 'aria-hidden': 'true' }, guide), run, h('div', { class: 'wd-foot' }, turn));
+  const run = h('div', { class: 'wd-run' }), blank = h('div', { class: 'wd-blank' }), page = h('div', { class: 'wd-page' }, h('header', { class: 'wd-guide', 'aria-hidden': 'true' }, guide), run, h('div', { class: 'wd-foot' }, turn));
   let all, at = 0, gone = false;
   P.page.classList.add('is-words');
   try { all = (await api('GET', '/api/words')).words; } catch (e) { P.leaf.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Your words could not be read'), h('p', null, e.message))); return; }
@@ -26,7 +26,12 @@ export async function words(P, ctx) {
 
   const wide = () => run.clientWidth + parseFloat(getComputedStyle(run).columnGap || 0);
   const leafOf = el => Math.max(0, Math.floor((el.getBoundingClientRect().left - run.getBoundingClientRect().left + run.scrollLeft + 1) / wide()));
-  const last = () => Math.max(0, Math.round((run.scrollWidth + wide() - run.clientWidth) / wide()) - 1);
+  /** The last leaf. It is whole: where its words fill only one column, an empty one stands beside them, or it could not be turned to. */
+  function last() {
+    const n = +getComputedStyle(run).columnCount || 1, gap = wide() - run.clientWidth; blank.remove();
+    const all = Math.round((run.scrollWidth + gap) / (wide() / n)), leaves = Math.ceil(all / n); if (all % n) run.append(blank);
+    return Math.max(0, leaves - 1);
+  }
   /** Brings a leaf, and says above it which words it goes from and to. */
   function to(n) {
     const end = last(); at = Math.min(end, Math.max(0, n)); run.scrollLeft = at * wide();
@@ -37,13 +42,13 @@ export async function words(P, ctx) {
   const again = () => { if (!gone && page.isConnected) to(at); };
 
   async function open(w, el, b) {
-    const was = el.querySelector('.wd-means'); if (was) { was.remove(); el.classList.remove('open'); b.setAttribute('aria-expanded', 'false'); return again(); }
+    const was = el.querySelector('.wd-means'); if (was) { was.remove(); el.querySelector('.wd-ipa')?.remove(); el.classList.remove('open'); b.setAttribute('aria-expanded', 'false'); return again(); }
     if (b.ariaBusy) return; b.ariaBusy = 'true';
     try {
       const { entries } = await api('GET', '/api/dictionary/lookup?' + new URLSearchParams({ word: w.met || w.word, places: '0', ...(A.get(w.workId) ? { workId: w.workId, textId: w.textId, blockId: w.target } : {}) }));
       if (!el.isConnected) return;
-      const ipa = entries.flatMap(e => e.groups || []).flatMap(g => g.ipa || [])[0]?.value, means = h('div', { class: 'wd-means' }, ipa ? h('p', { class: 'lw-ipa' }, `/${ipa}/`) : null, entries.length ? entries.map(e => meaning(e, true)) : h('p', { class: 'lw-none' }, 'Not in the dictionary.'));
-      el.querySelector('h3').after(means); el.classList.add('open'); b.setAttribute('aria-expanded', 'true');
+      const ipa = entries.flatMap(e => e.groups || []).flatMap(g => g.ipa || [])[0]?.value, means = h('div', { class: 'wd-means' }, entries.length ? entries.map(e => meaning(e, true)) : h('p', { class: 'lw-none' }, 'Not in the dictionary.'));
+      el.querySelector('h3').after(ipa ? h('span', { class: 'lw-ipa wd-ipa' }, `/${ipa}/`) : '', means); el.classList.add('open'); b.setAttribute('aria-expanded', 'true');
       for (const one of means.querySelectorAll('.lw-entry')) fold(one);
       to(leafOf(b));
     } catch (e) { toast(e.message, 6000); } finally { b.ariaBusy = null; }
@@ -58,8 +63,9 @@ export async function words(P, ctx) {
   }
 
   function entry(w) {
-    const book = A.get(w.workId), chapter = book && A.get(w.textId), name = book ? book.short || book.title : w.title, part = chapter && chapter.title !== name && (chapter.label || chapter.title);
-    const from = [book?.author ? h('span', { class: 'wd-by' }, book.author) : null, book?.author ? ', ' : null, h('cite', null, name), part ? ', ' + part : null];
+    const book = A.get(w.workId), by = book?.author || '', called = book ? book.short || book.title : w.title, last = by.split(' ').at(-1), name = last && called.startsWith(last + ', ') ? called.slice(last.length + 2) : called;
+    // "Emerson, Essays" is Essays, after the author's name.
+    const from = [by ? h('span', { class: 'wd-by' }, by) : null, by ? ', ' : null, h('cite', null, name)];
     const el = h('article', { class: 'wd', 'data-id': w.id }, h('h3', null, h('button', { type: 'button', class: 'wd-word', 'aria-expanded': 'false', ...runs(w.word), onclick: e => open(w, el, e.currentTarget) }, w.word)),
       h('p', { class: 'wd-said', ...runs(w.quote || '') }, said(w)),
       h('p', { class: 'wd-from' }, book ? h('a', { href: `#reader/${w.textId}?at=${w.target}&start=${w.start}&end=${w.end}`, onclick: () => { left = w.id; } }, from) : from, h('button', { type: 'button', class: 'wd-out', 'aria-label': `Take out ${w.word}`, onclick: () => out(w, el) }, 'Take out')));
