@@ -38,7 +38,6 @@ import {
 } from '../memory/index.mjs';
 import { loadArchive } from '../archive.mjs';
 import {
-  buildMcpCommands,
   getExternalMcpStatus,
   changeExternalLimits,
   connectExternalAgent,
@@ -75,13 +74,6 @@ export const routes = [
     async handler(_req, res, { archiveDir, sendJson }) {
       const agents = await listAgents(archiveDir);
       sendJson(res, 200, agents);
-    },
-  },
-  {
-    method: 'GET',
-    path: '/api/mcp/commands',
-    async handler(_req, res, { archiveDir, sendJson }) {
-      sendJson(res, 200, buildMcpCommands(archiveDir));
     },
   },
   {
