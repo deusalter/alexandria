@@ -210,7 +210,12 @@ try {
       await direct('thread.follow', { title: 'What is written down', stops });
       await is('#reader/' + book('The Salt Road').texts[0].id);
       await page.waitForSelector('.reader-place [data-block]');
-      await quiet(); // the Reader has written where you are into the address
+      await quiet();
+      const here = await hash();
+      await page.mouse.move(640, 400);
+      await page.mouse.wheel(0, 500);
+      await page.waitForFunction(h => location.hash !== h, here); // the Reader has written where you are into the address
+      must(await page.evaluate(() => document.body.classList.contains('holding')), 'U is not held any more');
       await page.keyboard.up('u');
       page.off('console', hear);
       must(!said.length, said.join(' | '));
