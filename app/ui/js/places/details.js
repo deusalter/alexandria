@@ -5,6 +5,7 @@ import { keyed } from '../commands.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
+import { tell, youSay } from '../read.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
@@ -80,7 +81,8 @@ export function mountDetails(page, app, w) {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); }
+      if (patch.status) youSay(w, patch.status);
+      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
     }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
     writing = done.catch(() => {}); return done;
