@@ -616,25 +616,16 @@ export function facts(graph, works = [], { now = Date.now(), kept = {} } = {}) {
   };
   return { data, width: 1024, rows, of: told(data), groups: { data: ofGroups, width: 1024, rows: 1, many, of: told(ofGroups) } };
 }
-/* What a thing is drawn by, what lies around it, and what is true at x, y where things lie, from few of them to many. */
-const onSphere = (x, y, far) => {
-  const r = Math.hypot(x, y) || 1e-6;
-  return { gx: (x / r) * Math.sin(r * far), gy: (y / r) * Math.sin(r * far), gz: Math.cos(r * far) };
+/* What a thing is drawn by, what lies around it, and what is true at a place where things lie, from few of them to many.
+   x and y go from -1 to 1 and are spread evenly over the picture, or over the round part of it: so wide, from the pole or
+   the middle of the globe so many radians down to its edge. */
+const round = (x, y, wide, down) => {
+  const r = Math.sqrt((x + 1) / 2),
+    [c, s] = [Math.cos(Math.PI * y), Math.sin(Math.PI * y)];
+  return { x: wide * r * c, y: wide * r * s, edge: r, gx: Math.sin(r * down) * c, gy: Math.sin(r * down) * s, gz: Math.cos(r * down) };
 };
 const AROUND = {
-  // the chart is a disc of 0.88 that goes 118 degrees down from the pole
-  celestial: [
-    'star',
-    'sky',
-    (x, y, full) => ({
-      x: x * 0.75,
-      y: y * 0.75,
-      starry: full,
-      outside: 0,
-      edge: Math.hypot(x, y) * 0.85,
-      ...onSphere(x * 0.75, y * 0.75, 2.34),
-    }),
-  ],
+  celestial: ['star', 'sky', (x, y, full) => ({ ...round(x, y, 0.88, 2.06), starry: full, outside: 0 })],
   cloisonne: ['pane', 'lead', (x, y) => ({ x: x * 1.4, y: y * 0.9, strong: 0.5 })],
   // above the water, which begins at -0.72
   murmuration: [
@@ -643,7 +634,7 @@ const AROUND = {
     (x, y, full) => ({ x: x * 1.4, y: 0.15 + y * 0.7, high: (0.87 + y * 0.7) / 1.72, near: full, water: 0, hills: 0 }),
   ],
   pixelfield: ['thing', 'plate', (x, y, full) => ({ x: x * 1.4, y: y * 0.9, wx: x, wy: y, land: full, shore: 0, printed: 1 })],
-  planet: ['land', 'sea', (x, y) => ({ x: x * 0.6, y: y * 0.6, coast: 1, depth: 0, ...onSphere(x * 0.6, y * 0.6, 2) })],
+  planet: ['land', 'sea', (x, y) => ({ ...round(x, y, 0.8, 1.5), coast: 1, depth: 0 })],
 };
 /** What a light looks like on a screen, as f_knee has it. */
 const onScreen = c => {
@@ -653,7 +644,7 @@ const onScreen = c => {
     white = 0.35 * Math.min(1, Math.max(0, (m - 1) / 2));
   return c.map(v => ((v * to) / m) * (1 - white) + to * white);
 };
-const PLACES = 12;
+const PLACES = 24;
 const WHOSE = [
   ['book', 'from a book'],
   ['yours', 'the person wrote'],
@@ -661,7 +652,7 @@ const WHOSE = [
 ];
 /** A picture may make things and ties faint or small and may not hide them. What nobody would find in it, in words for
     the agent that made it, or nothing: a thing or a tie so nearly of the colour of what lies around it, most of the time
-    or while it stands still, in more than a quarter of the picture. Asked of what is from a book, the person's and an
+    or while it stands still, in more than an eighth of the picture. Asked of what is from a book, the person's and an
     agent's by themselves, however few they are. truths: facts() of the graph with these nodes. */
 export function hidden(made, truths, nodes) {
   let { parts } = composeFor(made.graph, made);
@@ -702,12 +693,12 @@ export function hidden(made, truths, nodes) {
     apart = (a, b) => (Math.max(a[0], b[0]) < 0.2 ? 0 : Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])), // black on black is nothing
     mostly = far => far.sort((a, b) => a - b)[far.length >> 1] < 0.05,
     // in more than so many of the places: while it stands still, or most of the time
-    never = (far, share = 1 / 4) => {
+    never = (far, share = 1 / 8) => {
       const all = places.map(at => at.map(pixels => pixels.map(far))),
         many = lost => all.filter(lost).length > PLACES * share;
       return many(at => mostly([...at[0]])) || (when.length > 1 && many(at => mostly(at.flat())));
     },
-    enough = when.length > 1 ? 40 : 160,
+    enough = when.length > 1 ? 20 : 80,
     found = [];
   // Where it gives them no colour theirs goes by the ground, as it will when it is worn.
   if (ON_LIGHT[made.graph] && !lettering(places.flat(2).map(place => look(place))).dark)
