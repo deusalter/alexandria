@@ -1,12 +1,14 @@
 // The archive checks itself: what it lists, what it leaves alone, and that it never deletes anybody's words.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
 import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
 import { archiveQueueKey, enqueueWrite } from '../server/writes.mjs';
-import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
+import { getCheck, keepWritten, resolveCheck, runCheck } from '../server/check/index.mjs';
+import { atomicWriteFile } from '../server/fs-atomic.mjs';
 import { isOnlineOnly, isSyncedFolder } from '../server/check/files.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
@@ -249,7 +251,7 @@ await check('a broken file is called what you call it, and brought back from the
   await runCheck(dir, { retryMs: 0, synced: false });
   const { items } = await getCheck(dir);
   assert.deepEqual(items.map((i) => [i.name, i.day].filter(Boolean).join(' · ')).sort(), ['A conversation · 2026-01-12', 'Tides, in The Harbour', 'Your notes · 2026-03-04', '“Why does the whale matter so…”'].sort());
-  assert.deepEqual([...new Set(items.map((i) => `${i.fix.kind} ${i.fix.label}`))], ['restore Bring back yesterday’s']);
+  assert.ok(items.every((i) => i.fix.kind === 'restore' && /^Bring back, yesterday \d\d:\d\d$/.test(i.fix.label)), items.map((i) => i.fix.label).join());
   const back = await resolveCheck(dir, { ids: items.map((i) => i.id) });
   assert.equal(back.done, '4 files are back. The broken ones are in the trash.');
   assert.deepEqual(back.items, []);
@@ -290,7 +292,9 @@ await check('bringing back never takes away what can still be read', async () =>
   await runCheck(dir, { retryMs: 0, synced: false });
   const at = async () => Object.fromEntries((await getCheck(dir)).items.map((i) => [i.file, i]));
   let items = await at();
-  assert.deepEqual(items['notes/w.jsonl'].fix, { kind: 'restore', mend: true, label: 'Mend from yesterday’s' });
+  const { label, ...fix } = items['notes/w.jsonl'].fix;
+  assert.deepEqual(fix, { kind: 'restore', mend: true });
+  assert.match(label, /^Mend from yesterday \d\d:\d\d$/);
   assert.equal(items['manuscripts/m/01-a.md'].fix.kind, 'open', 'a page with words in it is not traded for an older one');
   const done = await resolveCheck(dir, { id: items['notes/w.jsonl'].id });
   assert.equal(done.done, 'Part of it is mended; the rest is still listed. The old file is in the trash.');
@@ -377,6 +381,46 @@ await check('the running app answers for the list, and resolves it', async () =>
   } finally {
     await srv.close();
   }
+});
+
+await check('nothing is written any more once the app has closed', async () => {
+  const dir = await archive('closed');
+  const srv = await startServer({ archiveDir: dir, port: 0 });
+  await atomicWriteFile(path.join(dir, 'memory/notes/idea.md'), 'an idea');
+  await srv.close();
+  const state = path.join(dir, '.alexandria/check.json');
+  assert.ok((await readState(dir)).written['memory/notes/idea.md'], 'what the app wrote is known the next time');
+  await fs.rm(state);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.ok(!(await there(state)));
+});
+
+await check('a start that finds its port taken writes nothing over what the other one knows', async () => {
+  const dir = await archive('taken'), state = path.join(dir, '.alexandria/check.json');
+  const other = http.createServer();
+  await new Promise((r) => other.listen(0, '127.0.0.1', r));
+  try {
+    await runCheck(dir, { retryMs: 0, synced: false });
+    const known = await fs.readFile(state, 'utf8');
+    await atomicWriteFile(path.join(dir, 'memory/notes/idea.md'), 'an idea'); // as a start does that puts marks of two computers together
+    await assert.rejects(startServer({ archiveDir: dir, port: other.address().port }), { code: 'EADDRINUSE' });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(await fs.readFile(state, 'utf8'), known);
+  } finally {
+    await new Promise((r) => other.close(r));
+  }
+});
+
+await check('what you write while the archive is read is known the next time, though the app is stopped at once', async () => {
+  const dir = await archive('meanwhile');
+  const reading = runCheck(dir, { retryMs: 0, synced: false });
+  await new Promise((r) => setImmediate(r));
+  await atomicWriteFile(path.join(dir, 'memory/notes/idea.md'), 'an idea');
+  await keepWritten(dir); // as when a day is put back
+  await reading;
+  const { written, checkedAt } = await readState(dir);
+  assert.ok(written['memory/notes/idea.md']);
+  assert.ok(checkedAt, 'the reading itself is lost');
 });
 
 await fs.rm(root, { recursive: true, force: true }).catch(() => {});

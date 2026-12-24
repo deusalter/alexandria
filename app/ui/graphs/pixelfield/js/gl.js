@@ -709,7 +709,8 @@ export class Renderer {
   }
   computeField(bounds, s1, s2, moved = true) {
     const gl = this.gl, P = this.P.splat;
-    this.bounds = bounds; if (this.made && moved) this.setGroups();
+    this.bounds = bounds;
+    if (moved) { this.fields = (this.fields || 0) + 1; if (this.made) this.setGroups(); }   // else only what of it has come
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fieldFbo);
     gl.viewport(0, 0, this.FS, this.FS);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);

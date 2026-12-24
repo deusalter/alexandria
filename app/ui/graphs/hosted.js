@@ -8,14 +8,16 @@
      { type: 'graph.control', op: 'go', id }         chooses it and brings it into view
      { type: 'graph.control', op: 'link', id }       chooses a link and brings both of its ends into view
      { type: 'graph.control', op: 'clear', back }    nothing is chosen; back: and the view is the one you had before
-     { type: 'graph.control', op: 'room', left, top, right, bottom }   how much of each side the app is covering
+     { type: 'graph.control', op: 'room', left, top, right, bottom, night }   how much of each side the app is covering, and whether it is dark
      { type: 'graph.control', op: 'whole' | 'nearer' | 'further' }
+     { type: 'graph.control', op: 'legend', on }     the page opens or closes it; here the keyboard goes to it
    To the app:
      { type: 'graph.ready' }                         from here on it answers
      { type: 'graph.select', node }                  what you pressed, with what it is tied to; null: nothing
      { type: 'graph.found', text, total, nodes }     what is called so, the best of it first
      { type: 'graph.link', link }                    a link you pressed, with both ends and why it is there
      { type: 'graph.open', id }                      Enter, or a double press
+     { type: 'graph.legend', on }                    the legend was opened or closed, however that was done
 
    A page gives hosted() what it can do. Nodes and links are places in graph.nodes and graph.edges:
      graph, sched               what makeGraph returned, and the scheduler from rest.js
@@ -24,6 +26,7 @@
      light(set)                 a Set of nodes that stand out while the rest recedes; null: as it was
      bring(nodes, free)         eases the camera until these nodes lie inside the rectangle free { x, y, w, h } and can be read
      freed(free)                that rectangle has another size while something is chosen; only a drawing that keeps to it needs this
+     below(px)                  so much at the foot belongs to the app; only a drawing with an edge of its own needs this
      at(i)                      [x, y] of node i in the window, or null when it is out of sight
      view(), giveBack(view)     where the camera is; and easing back to exactly there
      move(dx, dy)               by a part of the window, 1 being all of it
@@ -44,18 +47,26 @@ const clean = kind => String(kind || '').replaceAll('_', ' ');
 let answer = null,
   does = null,
   wake = () => {};
+/** The legend, while it stands open. A page hides it when it is closed, or lets the pointer through. */
+const legend = () => {
+  const l = document.getElementById('legend');
+  return l && !l.hidden && getComputedStyle(l).pointerEvents !== 'none' ? l : null;
+};
 const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan'];
 if (HOSTED) {
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
     e.stopImmediatePropagation();
+    if (e.target.closest?.('#legend')) return; // you read it, and the keys that scroll it do so
     if (answer && !e.ctrlKey && !e.metaKey && !e.altKey && answer(e)) e.preventDefault();
   });
   addEventListener('keyup', e => e.isTrusted && e.stopImmediatePropagation());
   // This file is read before the page's own, so it hears each message first; the page answers for the other operations.
   addEventListener('message', e => {
     const m = e.data;
-    if (e.source !== window.parent || m?.type !== 'graph.control' || !OURS.includes(m.op)) return;
+    if (e.source !== window.parent || m?.type !== 'graph.control') return;
+    if (m.op === 'legend') setTimeout(toLegend);
+    if (!OURS.includes(m.op)) return;
     e.stopImmediatePropagation();
     let ok = false;
     try {
@@ -68,11 +79,37 @@ if (HOSTED) {
   });
 }
 
+function toLegend() {
+  const l = legend();
+  if (!l) return;
+  l.tabIndex = -1;
+  l.focus({ preventScroll: true });
+}
+/** Closed, however that was done, it lets go of the keyboard, and Tab does not come to it. Open, it is all of this page
+    that a screen reader hears: the app says the rest. */
+function watchLegend() {
+  const l = document.getElementById('legend');
+  let open = false;
+  const see = () => {
+    const now = !!legend();
+    l.inert = !now;
+    if (!now && l.contains(document.activeElement)) document.activeElement.blur();
+    if (now !== open) say({ type: 'graph.legend', on: (open = now) });
+  };
+  if (!l) return;
+  l.setAttribute('role', 'dialog');
+  l.setAttribute('aria-label', 'What the marks mean');
+  for (const el of document.body.children) if (el !== l) el.setAttribute('aria-hidden', 'true');
+  new MutationObserver(see).observe(l, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+  see();
+}
+
 const say = message => window.parent.postMessage(message, location.origin);
 
 export function hosted(g) {
   const { nodes, edges } = g.graph;
   wake = () => g.sched.wake();
+  watchLegend();
   const where = new Map();
   nodes.forEach((n, i) => {
     if (n.ref) where.set(n.ref, i);
@@ -139,14 +176,24 @@ export function hosted(g) {
   const bring = list => {
     before ??= g.view();
     g.bring(list, free());
+    freed();
   };
+  // The card is open while something is chosen, however it was chosen and wherever the view goes then.
   const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0) && g.freed(free());
+  const whole = () => {
+    g.whole();
+    freed();
+  };
   addEventListener('resize', freed);
+  // The app's card is there while something is chosen: the legend stands beside it.
+  const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
 
   function choose(i, seek = false) {
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
+    beside();
     if (seek) bring([i]);
+    else freed();
     const ties = touching[i].toSorted((a, b) => edges[b].weight - edges[a].weight);
     const tie = k => ({ ...aboutLink(k), to: about(edges[k].source === i ? edges[k].target : edges[k].source) });
     say({ type: 'graph.select', node: { ...about(i), tied: ties.length, ties: ties.slice(0, TIES).map(tie) } });
@@ -154,6 +201,7 @@ export function hosted(g) {
   function chooseLink(k) {
     if (chosen >= 0) g.choose((chosen = -1));
     g.chooseLink((chosenLink = k));
+    beside();
     bring([edges[k].source, edges[k].target]);
     say({ type: 'graph.link', link: { ...aboutLink(k), source: about(edges[k].source), target: about(edges[k].target) } });
   }
@@ -162,6 +210,7 @@ export function hosted(g) {
     const had = chosen >= 0 || chosenLink >= 0;
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
+    beside();
     if (back && before) g.giveBack(before);
     before = null;
     if (had && !quiet) say({ type: 'graph.select', node: null });
@@ -220,9 +269,14 @@ export function hosted(g) {
     clear: m => void clear({ back: !!m.back, quiet: true }),
     room(m) {
       Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0)));
+      // The page's own leaves, such as the legend, end above what the app shows at the foot.
+      document.documentElement.style.setProperty('--foot', `${room.bottom}px`);
+      document.documentElement.dataset.light = m.night ? 'night' : 'day';
+      g.below?.(room.bottom);
+      beside();
       freed();
     },
-    whole: () => g.whole(),
+    whole,
     nearer: () => g.zoom(1.5),
     further: () => g.zoom(1 / 1.5),
     index: () => void say({ type: 'graph.index', nodes: indexNodes() }),
@@ -233,7 +287,7 @@ export function hosted(g) {
     if (STEPS[e.key]) g.move(...STEPS[e.key]);
     else if (e.key === '+' || e.key === '=') g.zoom(1.35);
     else if (e.key === '-') g.zoom(1 / 1.35);
-    else if (e.key === '0') g.whole();
+    else if (e.key === '0') whole();
     else if (e.key === 'Enter' && chosen >= 0) open(chosen);
     else if (e.key === 'Escape') return clear({ back: true });
     else return false;
@@ -245,6 +299,7 @@ export function hosted(g) {
     view: g.view,
     at: g.at,
     resting: g.sched.isResting,
+    legend: () => !!legend(),
     picture: how => pictureOf(g.sched, how),
     lit: () => (chosenLink >= 0 ? [about(edges[chosenLink].source), about(edges[chosenLink].target)] : chosen >= 0 ? [about(chosen)] : []),
   });
