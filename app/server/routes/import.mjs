@@ -63,6 +63,9 @@ async function sendImageFile(res, filePath, httpError) {
   res.end(data);
 }
 
+/** What an import touched. The highlights that waited for a book say so themselves. */
+const changedBy = (result) => (result?.kind === 'highlights' ? ['notes'] : [result?.work?.id ? `books/${result.work.id}` : 'books']);
+
 function parseCollectionsHeader(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return [];
   return raw
@@ -411,7 +414,7 @@ export const routes = [
             ...(collections ? { collections } : {}),
             allowOutsideArchive: false,
           });
-          await notifyArchiveChanged(archiveDir, result && result.kind === 'highlights' ? ['notes'] : ['books']).catch(() => {});
+          await notifyArchiveChanged(archiveDir, changedBy(result)).catch(() => {});
           sendJson(res, 200, result);
           return;
         } catch (err) {
@@ -434,7 +437,7 @@ export const routes = [
         const result = await importBuffer(archiveDir, buf, filename, {
           ...(collections.length ? { collections } : {}),
         });
-        await notifyArchiveChanged(archiveDir, result && result.kind === 'highlights' ? ['notes'] : ['books']).catch(() => {});
+        await notifyArchiveChanged(archiveDir, changedBy(result)).catch(() => {});
         sendJson(res, 200, result);
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;

@@ -1,11 +1,13 @@
 // A shelf with many books: one more is added without looking through all of them again.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
 import { closeArchiveIndex, retainArchiveIndex } from '../server/archive.mjs';
 import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
+import { startServer } from '../server/index.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -78,7 +80,55 @@ await check('the same file is still known, whether it was there before or comes 
   assert.equal((await books()).length, before + 1);
 });
 
-closeImportQueue(archive);
+await check('a file or a web page that you add, what you write and a book you remove ask for nothing but themselves', async () => {
+  const srv = await startServer({ archiveDir: archive, port: 0, watch: false });
+  const page = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><title>The harbour light</title><article><h1>The harbour light</h1>${'<p>The keeper went up at dusk, trimmed the wick, and wrote the weather in the book as it was, and nothing more than it was.</p>'.repeat(8)}</article>`);
+  });
+  await new Promise((r) => page.listen(0, '127.0.0.1', r));
+  try {
+    const call = async (method, url, body, headers = {}) => {
+      const res = await fetch(`http://127.0.0.1:${srv.port}${url}`, { method, headers: { 'X-Alexandria-Token': srv.token, ...headers }, body });
+      assert.ok(res.ok, `${method} ${url}: ${res.status}`);
+      return res.json();
+    };
+    const send = (method, url, body) => call(method, url, JSON.stringify(body), { 'Content-Type': 'application/json' });
+    const index = retainArchiveIndex(archive, { watch: false });
+    await index.sync();
+    const comes = async (what, table, column, value, n) => {
+      const end = Date.now() + 5000, count = () => index.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`).get(value).n;
+      while (count() !== n) { if (Date.now() > end) throw new Error(`the index does not have ${what}`); await new Promise((r) => setTimeout(r, 10)); }
+    };
+    const old = await books();
+    const all = index._stmts.allFiles.all.bind(index._stmts.allFiles);
+    let read = 0;
+    index._stmts.allFiles = { all: () => { read += 1; return all(); } };
+    await getImportQueue(archive).enqueueUrl(`http://127.0.0.1:${page.address().port}/light`, { _testNetwork: { allowHosts: ['127.0.0.1'] } });
+    await comes('the web page', 'works', 'title', 'The harbour light', 1);
+    // Whether the page was there before is asked of each book once, so what follows is counted by itself.
+    asked.clear();
+    const { work } = await call('POST', '/api/import', '# By hand\n\nA lantern of its own.\n', { 'X-Filename': 'By hand.md' });
+    const { id: textId } = index.db.prepare('SELECT id FROM texts WHERE work_id = ?').get(work.id);
+    const { annotation } = await send('POST', '/api/annotations', { workId: work.id, textId, target: `${textId}:b1`, quote: 'lantern', start: 2, end: 9, note: 'Mine.' });
+    await comes('the mark', 'annotations', 'id', annotation.id, 1);
+    const made = await send('POST', '/api/manuscripts', { title: 'The Lamp' });
+    const ms = made.manuscript?.id || made.id;
+    await send('PUT', `/api/manuscripts/${ms}/chapters/1`, { title: 'One', text: 'It was lit.\n' });
+    await comes('the chapter', 'manuscript_chapters', 'dir_name', ms, 1);
+    await call('DELETE', `/api/works/${work.id}`);
+    await comes('the book, away', 'works', 'id', work.id, 0);
+    const most = Math.max(...old.map((id) => asked.get(id) || 0));
+    assert.ok(most <= 2, `a book that was there is asked for ${most} times`);
+    assert.equal(read, 0, 'all the files are gone through for one of them');
+  } finally {
+    page.closeAllConnections();
+    await new Promise((r) => page.close(r));
+    await srv.close();
+  }
+});
+
+await closeImportQueue(archive);
 await closeArchiveIndex(archive);
 await fs.rm(root, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 console.log(`failed: ${failed}`);

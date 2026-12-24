@@ -1156,7 +1156,7 @@ export class ImportQueue extends EventEmitter {
         if (webRes && webRes.work && webRes.work.id) {
           this._recordWorkInDupIndex(webRes.work, { isNewDir: rec.mode !== 'replace' });
         }
-        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        await notifyArchiveChanged(this.archiveDir, [webRes?.work?.id ? `books/${webRes.work.id}` : 'books']).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
         rec.work = compactWorkSummary(webRes.work);
