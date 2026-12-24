@@ -124,6 +124,7 @@ function one(page, id, chosenId) {
     passage = 0,
     more = /^f/.test(chosenId || ''),
     follows = !chosenId, // while it reads, the page shows what came last until you choose
+    waited = false, // it was on its way when this was last drawn
     book = null; // the leaf on the right
   const ask = newest('errand');
   const canvas = threads(),
@@ -168,6 +169,8 @@ function one(page, id, chosenId) {
       draw();
       if (chosenId) left.querySelector('.ec.on')?.scrollIntoView({ block: 'center' });
     } else draw();
+    if (waited && !busy(e)) spoken.textContent = e.state === 'done' ? agentName(e.agent) + ' answered.' : whereItIs(e);
+    waited = busy(e);
     if (e.isNew) api('POST', `/api/errands/${e.id}/seen`).then(loadErrands, () => {});
   }
 
