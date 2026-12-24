@@ -2847,6 +2847,17 @@ export async function importObsidianVault(
       const mayRead = agentAccess(rules);
       const leftOut = new Set(syncCopies.map((c) => c.path));
       let map = null;
+      const chapters = new Map(); // by manuscript: the chapters it has now
+      const inManuscript = async (id, chapter) => {
+        if (!chapters.has(id)) {
+          const doc = await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', id, 'manuscript.json'), null).catch(() => null);
+          chapters.set(id, new Set((doc?.chapters || []).map((c) => c?.id)));
+        }
+        return chapters.get(id).has(chapter);
+      };
+      // What you have thrown away since is nowhere to be opened, so it is not named.
+      const isHere = (rec) =>
+        rec.memoryId ? map.entries?.given.has(rec.memoryId) : rec.chapterId ? inManuscript(rec.manuscriptId, rec.chapterId) : map.knownWorks.has(rec.workId);
       for (const file of discoveredFiles) {
         const rec = vaultEntry.files[file.relPath];
         if (!rec || leftOut.has(file.relPath)) continue;
@@ -2861,7 +2872,7 @@ export async function importObsidianVault(
         const ref = rec.memoryId || rec.chapterId || rec.workId;
         if (!ref) continue;
         map ||= await loadArchiveExclusionMap(archiveDir);
-        if (matchExclusion(rules, ref, { manuscriptId: rec.manuscriptId }, map)) staysPrivate.push({ path: file.relPath, ref });
+        if (matchExclusion(rules, ref, { manuscriptId: rec.manuscriptId }, map) && (await isHere(rec))) staysPrivate.push({ path: file.relPath, ref });
       }
       staysPrivate.sort((a, b) => naturalCompare(a.path, b.path));
     }
