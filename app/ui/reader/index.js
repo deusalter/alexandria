@@ -11,6 +11,7 @@ import { makeWord } from './word.js';
 import { makeTypeLine, fit, fits } from './type.js';
 import { makeOriginal } from './original.js';
 import { makeVisit } from './visit.js';
+import { makePlate, plateAt } from './plate.js';
 import { bookPage, bookText } from '../aloud/book.js';
 import { makeReading } from '../aloud/reading.js';
 import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
@@ -177,7 +178,7 @@ export function mount(host, route, ctx) {
   const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at, was: true, ...visiting() }; };
   function leave(to) { const p = spot(); if (p) trail.push({ ...p, to }); if (trail.length > 20) trail.shift(); }
   // False when the chapter could not be brought: you stay where you are, and can try again.
-  async function go(p, again = () => go(p)) { try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } }
+  async function go(p, again = () => go(p)) { plate.close(true); try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
   const landed = () => { visit.ends(); at = flow.place() || at; tellPlace(); };   // where you went yourself, or came back to your own place, is where you are
   async function jump(p) { aloud?.away(); leave(p.textId); if (await go(p, () => jump(p))) landed(); else trail.pop(); }
@@ -278,6 +279,10 @@ export function mount(host, route, ctx) {
     look.show(word, { workId: book.work.id, textId: flow.active.id, blockId: block }, flow.active.col);
   }
 
+  // ---- a picture, larger ----
+  const plate = makePlate({ host: root, scale: ctx.scale, onClose: (from) => refocus(from) });
+  scroller.addEventListener('click', (e) => { const img = plateAt(e.target); if (img && !e.defaultPrevented) { hideCrop(); notes.hide(); plate.show(img); } });
+
   // ---- the number of a printed page brings that page ----
   root.addEventListener('click', (e) => { const b = e.target.closest?.('[data-leaf]'); if (!b || !original) return; if (scan) original.go(+b.dataset.leaf); else original.show(+b.dataset.leaf, flow.active?.col); });
 
@@ -308,14 +313,14 @@ export function mount(host, route, ctx) {
     const end = Math.min(el._text.length, Math.max(1, el._text.indexOf('. ', start) + 1 || el._text.length)), quote = el._text.slice(start, end); return { parts: [{ block: el.dataset.block, el, start, end, quote }], range: rangeOf(el, start, end), quote };
   }
   // True when the key was the Reader's.
-  function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
+  function key(e) { if (plate.open && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.over?.(e)) { if (!plate.key(e)) return false; e.preventDefault(); return true; } let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
   function keys(e, done) {
     if (dead || e.defaultPrevented || macsPress(e)) return;
     const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING); if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow();
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !alt) {
       if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }
       if (ctx.over?.(e)) return;
-      if (low === 'f' && !scan) { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); }
+      if (low === 'f' && !scan) { done(); plate.close(true); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); }
       return;
     }
     if (ctx.over?.(e)) return;
@@ -326,6 +331,7 @@ export function mount(host, route, ctx) {
     if (k === 'Escape') { if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
+    const img = !e.altKey && ((k === ' ' || k === 'Enter') ? plateAt(e.target) : /^z$/i.test(k) && !scan && plate.inSight(scroller)); if (img) { done(); plate.show(img); return; }
     if (original?.key(e)) { done(); return; }
     if (scan) return;                                // there are no words to mark, find or set
     const wide = (t) => t && t.scrollWidth > t.clientWidth + 1, mv = flow.type.turned ? { ' ': e.shiftKey ? -1 : 1, PageDown: 1, PageUp: -1, ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[k] : { ' ': e.shiftKey ? -1 : 1, PageDown: 1, PageUp: -1, ...(!wide(e.target.closest?.('.table')) && { ArrowRight: 1, ArrowLeft: -1 }) }[k];   // a wide table goes sideways itself
@@ -600,11 +606,11 @@ export function mount(host, route, ctx) {
     ready, flow, notes, key, work: book.work.id, get visiting() { return visit.on; },
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); flow.rejoin(); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
-    again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
+    again() { plate.close(true); const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.
     follow() { flow.stay(() => { for (const c of book.chapters) { const P = flow.pageOf(c.id); if (P) { notes.follow(P, book.marks(P.id, P.chapter.blocks)); if (voices(P)) flow.settle(P); } } }); aloud?.draw(); },
     retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
-    destroy() { dead = true; for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
+    destroy() { dead = true; for (const b of bars) b.removeEventListener('wheel', overBar); clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); clearTimeout(ocrPollTimer); hideCrop(); if (at) keep(); document.removeEventListener('pointermove', onMove); ro.disconnect(); clearTimeout(dimmed); if (words) CSS.highlights.delete('page-find'); if (came) CSS.highlights.delete('page-came'); passage.destroy(); notes.destroy(); returns.then((r) => r?.destroy()); aloud?.destroy(); panel.destroy(); look?.destroy(); line.destroy(); plate.destroy(); original?.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };
 }
