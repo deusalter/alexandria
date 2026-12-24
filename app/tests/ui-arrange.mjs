@@ -262,7 +262,7 @@ try {
         document.documentElement.style.getPropertyValue('--text-size')
       );
 
-      await openAskAndSubmit(page, '@claude make the text size bigger and edit this paragraph');
+      await openAskAndSubmit(page, '@claude make the text size bigger');
 
       await page.waitForSelector('.live-arrange-card .live-arrange-counts', { timeout: 6000 });
       const countsLoc = page.locator('.live-arrange-card .live-arrange-counts');
