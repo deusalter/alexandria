@@ -4,9 +4,10 @@ import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atom
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
-import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { detectCloudPlaceholder, isSyncTempFile, numberInName } from '../sync/names.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 
+export { numberInName };
 export const MAX_UNDO_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_CHAPTER_N = 999999;
 
@@ -358,12 +359,6 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
     if (n !== null) ns.add(n);
   }
   return ns;
-}
-
-/** The number at the front of a chapter's file, as the app writes it there, or null. More than three digits are a year or a date. */
-export function numberInName(fileName) {
-  const m = /^(\d{1,3})(?:-.*)?\.md$/i.exec(fileName);
-  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
 }
 
 /** What the name of a file added by hand says: its number, if it begins with one, and the title in the rest. */

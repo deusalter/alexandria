@@ -154,6 +154,18 @@ await check('a chapter named by its day is gone, though another of that year cam
   assert.doesNotMatch(JSON.stringify(items), /Chapter 2025/);
 });
 
+await check('nor is one whose name begins with a word or with noughts taken for a chapter by its number', async () => {
+  const files = { 'manuscripts/ms-door/1st-march.md': 'What I saw on the first of March.\n', 'manuscripts/ms-door/00-intro.md': 'Before you begin.\n', 'manuscripts/ms-door/02-another.md': 'It has a number that is taken.\n' };
+  const dir = await archive('fronts', files);
+  for (const rel of Object.keys(files)) await lose(dir, rel);
+  await put(dir, 'manuscripts/ms-door/1-start.md', 'Something else.\n');
+  await put(dir, 'manuscripts/ms-door/00-outro.md', 'Something else again.\n');
+  const { items } = await look(dir);
+  const called = Object.fromEntries(items.map((i) => [path.posix.basename(i.file), i.name]));
+  assert.deepEqual(Object.keys(called).sort(), ['00-intro.md', '02-another.md', '1st-march.md']);
+  assert.doesNotMatch(JSON.stringify(Object.values(called)), /One|Two|Chapter/);
+});
+
 await check('something else in the trash, or something from before, does not hide that a file is gone', async () => {
   const dir = await archive('trash', {
     'scholar/projects/rp-one/project.json': '{"id":"rp-one"}', 'scholar/projects/rp-two/project.json': '{"id":"rp-two"}',
