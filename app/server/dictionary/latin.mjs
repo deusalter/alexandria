@@ -72,12 +72,13 @@ function packedHeadwords(key) {
 const FIXED = new Set(`ab ac ad adhuc aliter an ante apud at atque aut autem bene circa contra cum cur de deinde denique diu donec dum enim ergo et etiam ex
   fere fortasse haud hic hodie iam ibi igitur inde inter interea ita itaque licet magis mox nam ne nec neque nihil nisi non nondum numquam nunc nunquam ob olim paene
   per post postea postquam prae praeter primum pro prope propter quamquam quamuis quando quare quasi quia quidem quippe quoniam quoque quot saepe satis scilicet
-  sed semper si sic sicut simul sine siue statim sub super tam tamen tamquam tandem tot tum tunc ubi uel uelut uero ultra umquam unde usque ut uterque utinam utrum`.split(/\s+/));
+  sed semper si sic sicut simul sine siue statim sub super tam tamen tamquam tandem tot tum tunc ubi uel uelut uero ultra umquam unde usque ut uterque utinam utrum
+  ecce etsi forsitan id ideo immo iterum iuxta me nempe nimis omnino potius procul rursus se semel te undique uix`.split(/\s+/));
 /** Whether this word (as yours.mjs spells it) is Latin: a headword, a form of one, or either with "and" at its end. */
 export function isLatin(key) {
   if (FIXED.has(key) || headwords(key).length) return true;
   names ||= new Set(table().all('lemmas'));
-  return names.has(key) || /...que$/.test(key) && isLatin(key.slice(0, -3));
+  return names.has(key) || /..que$/.test(key) && isLatin(key.slice(0, -3));
 }
 
 /** The headwords `key` (a Latin word as yours.mjs spells it) may be a form of, the likeliest first. */
