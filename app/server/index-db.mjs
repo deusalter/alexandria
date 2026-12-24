@@ -836,7 +836,7 @@ const TOLD_OF = [
   ['composition', /^compositions\/([^/]+)\.json$/],
   ['morning', /^mornings\/([^/]+)\.json$/],
   ['template', /^templates\/.+\.md$/],
-  ['research', /^scholar\/.+\.(?:json|md)$/],
+  ['research', /^scholar\/(?:.+\.(?:json|md|csl)|projects\/[^/.]+)$/],
   ['people', /^manuscripts\/([^/]+)\/people\.json$/],
 ];
 /** `{ kind, id }` of such a file, or null. */
@@ -2459,7 +2459,7 @@ export class ArchiveIndex extends EventEmitter {
       this._watchNeedsFullScan = false;
       try {
         others = clearedPaths.filter(toldOf);
-        result = await this.sync({ force: true, clientId: clientId || null });
+        result = await this.sync({ force: true, clientId: clientId || null, missed: hadFullScan });
       } catch (err) {
         for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
         if (hadFullScan) this._watchNeedsFullScan = true;
@@ -2512,6 +2512,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const clientId = opts.clientId || null;
 
+    let missed = Boolean(opts.missed);
     let dirtySet = null;
     if (opts.dirtyPaths && opts.dirtyPaths.size > 0 && !opts.force && this._hasSyncedOnce) {
       dirtySet = new Set(opts.dirtyPaths);
@@ -2525,6 +2526,7 @@ export class ArchiveIndex extends EventEmitter {
       dirtySet = new Set([...this._watchDirtyPaths, ...this._pendingMutationScopes.keys()]);
       this._watchDirtyPaths.clear();
     } else {
+      missed ||= this._watchNeedsFullScan;
       this._watchDirtyPaths.clear();
       this._watchNeedsFullScan = false;
     }
@@ -2556,7 +2558,8 @@ export class ArchiveIndex extends EventEmitter {
         clientId
       );
     }
-    return this._doFullStatSync(t0);
+    // Nobody can say which files the watcher missed: a window reads again what it shows of these.
+    return this._doFullStatSync(t0, missed ? TOLD_OF.map(([kind]) => ({ kind, action: 'updated', id: '' })) : []);
   }
 
   async _doTargetedSync(dirtySet, t0, clientId = null) {
@@ -2723,7 +2726,8 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (needsFallbackFull) {
-      return this._doFullStatSync(t0);
+      const others = [...dirtyPaths].map((x) => [toPosixRel(x), toldOf(toPosixRel(x))]).filter(([, other]) => other);
+      return this._doFullStatSync(t0, [...syncChanges, ...(await this._newsOf(others))]);
     }
 
     const changes = [...syncChanges];
@@ -2737,16 +2741,7 @@ export class ArchiveIndex extends EventEmitter {
       this._told.set(rel, now);
       changes.push({ kind: 'note-file', action: st ? 'updated' : 'removed', id: '', relPath: rel.slice('memory/notes/'.length) });
     }
-    for (const [rel, { kind, id }] of touchedOthers) {
-      const file = path.join(this.archiveDir, ...rel.split('/'));
-      const st = await safeStat(file);
-      const now = st ? stateOf(st.mtimeMs, st.size) : null;
-      if (this._told.has(rel) && this._told.get(rel) === now) continue;
-      this._told.set(rel, now);
-      this._foundBy.add(takeWriter(file, now ?? undefined));
-      if (rel.startsWith(SOURCES)) await sourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});
-      changes.push({ kind, action: st ? 'updated' : 'removed', id, relPath: rel });
-    }
+    changes.push(...(await this._newsOf(touchedOthers)));
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;
@@ -3042,13 +3037,31 @@ export class ArchiveIndex extends EventEmitter {
     return { scanned, updated, removed, changes };
   }
 
-  async _doFullStatSync(t0) {
+  /** What is new of the files no table holds: `touched` is path -> { kind, id }. */
+  async _newsOf(touched) {
+    const news = [];
+    for (const [rel, { kind, id }] of touched) {
+      const file = path.join(this.archiveDir, ...rel.split('/'));
+      const st = await safeStat(file);
+      // Of a folder only that it went, or is back: what changes in it is told of by itself.
+      const now = st?.isDirectory() ? 'folder' : st ? stateOf(st.mtimeMs, st.size) : null;
+      const before = this._told.get(rel);
+      if (now === 'folder' ? before !== null : before === now) continue;
+      this._told.set(rel, now);
+      this._foundBy.add(takeWriter(file, now ?? undefined));
+      if (rel.startsWith(SOURCES)) await sourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});
+      news.push({ kind, action: st ? 'updated' : 'removed', id, relPath: rel });
+    }
+    return news;
+  }
+
+  async _doFullStatSync(t0, news = []) {
     const existingFiles = new Map();
     for (const row of this._stmts.allFiles.all()) {
       existingFiles.set(row.rel_path, row);
     }
 
-    const changes = [];
+    const changes = [...news];
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;

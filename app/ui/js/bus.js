@@ -32,7 +32,7 @@ export function emit(name, detail = {}) {
 export function onFiles(kind, fn, id = null) {
   let timer = null; // one saving often touches several files
   const off = on('elsewhere', ({ changes, own }) => {
-    if (own || (changes && !changes.some(c => c.kind === kind && (id === null || c.id === id)))) return;
+    if (own || (changes && !changes.some(c => c.kind === kind && (id === null || !c.id || c.id === id)))) return;
     clearTimeout(timer);
     timer = setTimeout(fn, 200);
   });

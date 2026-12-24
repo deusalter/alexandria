@@ -403,6 +403,35 @@ async function run() {
       await fetch(`${base}/api/privacy/exclusions?ref=w-sea`, { method: 'DELETE' });
     });
 
+    await check('a source or a whole project taken away in a window is told of by its name, and a project that comes back is told of', async () => {
+      const call = async (method, url, body) => { const res = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', 'X-Alexandria-Client': 'win-away' }, body: body && JSON.stringify(body) }); assert.ok(res.ok, `${method} ${url} answered ${res.status}`); return res.json(); };
+      const news = (rel, action, start) => sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'research' && c.relPath === rel && c.action === action), 10_000, start);
+      await call('POST', '/api/scholar/sources', { id: 'away', type: 'book', title: 'Away' });
+      const { project: { id } } = await call('POST', '/api/scholar/projects', { title: 'Away' });
+      let start = sse1.events.length;
+      await call('DELETE', '/api/scholar/sources/away');
+      assert.equal((await news('scholar/sources/away.json', 'removed', start)).data.clientId, 'win-away');
+      const { trashedTo } = await call('DELETE', `/api/scholar/projects/${id}`);
+      assert.equal((await news(`scholar/projects/${id}`, 'removed', start)).data.clientId, 'win-away');
+      start = sse1.events.length;
+      await fs.rename(path.join(tmpArchive, trashedTo), path.join(tmpArchive, 'scholar', 'projects', id));
+      await news(`scholar/projects/${id}`, 'updated', start);
+    });
+
+    await check('when the watcher missed something, or the whole archive is read, these are told of as well', async () => {
+      const index = getActiveArchiveIndex(tmpArchive);
+      const kinds = ['rules', 'discovery', 'errand', 'composition', 'morning', 'template', 'research', 'people'];
+      let start = sse1.events.length;
+      index._watchNeedsFullScan = true;
+      await index.sync();
+      const { data } = await sse1.waitFor((e) => e.event === 'change' && kinds.every((kind) => e.data.changes.some((c) => c.kind === kind)), 5_000, start);
+      assert.equal(data.clientId, undefined);
+      await fs.writeFile(path.join(tmpArchive, 'errands', 'e-701.json'), '{}');
+      start = sse1.events.length;
+      const { changes } = await index.sync({ dirtyPaths: new Set(['books', 'errands/e-701.json']), clientId: null });
+      if (!changes.some((c) => c.id === 'e-701')) await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.id === 'e-701'), 5_000, 0);
+    });
+
     await check('what somebody else writes at the same moment does not bear the name of a window, in whatever folder', async () => {
       const toldOf = async (id, start) => (await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.id === id), 5_000, start)).data.clientId;
       let start = sse1.events.length;
