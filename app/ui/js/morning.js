@@ -191,7 +191,7 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
   if (from > start) { // inside a sentence
     const rest = here.slice(from, stop), room = LONG - count(count(rest) > LONG ? rest.slice(0, pause(rest, most) || rest.length) : rest);
     before = since(here.slice(start, from), room);
-    if (before) had = count(before); else from = stop;
+    if (before) had = count(before); else if (!/(?:\n|[;；؛]\s*)$/.test(here.slice(start, from))) from = stop; // a line of verse, or what comes after a semicolon, may begin it
   }
   for (; i < blocks.length && !whole; i++, from = 0) {
     const text = say(blocks[i]);
@@ -254,7 +254,8 @@ function reading() {
   const { last, begun, w } = inHand();
   if (!w) return null;
   const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') && workOf(last) === w ? last : opening(w)), leaf = pictures(w) && begun && store.get('leaf.' + w.id, 1);
-  return Object.assign(open('reading', w, id, { ...kept, leaf }), { href: '#reader/' + (begun && id ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at, leaf || ''].join(' ').trim() });
+  // By its chapter the Reader opens where you stopped only in the book you read last (ui/reader/index.js): one you come back to is opened by its own name.
+  return Object.assign(open('reading', w, id, { ...kept, leaf }), { href: '#reader/' + (begun && id && (id === last || !kept.textId) ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at, leaf || ''].join(' ').trim() });
 }
 /** For a day with nothing new, and no mark that comes back: the opening of another book of yours. Each comes once in sixty days. */
 function shelf(id, day, shown) {
