@@ -358,8 +358,8 @@ try {
     await call('GET', '/api/notes/tree?sync=1');
 
     await to('discovery/look');
-    await page.waitForSelector('.pick');
-    must((await offered()).includes('Reading') && (await offered()).includes('Letters'), 'the folders are not offered: ' + (await offered()));
+    await page.waitForFunction(() => document.querySelector('.pick')?.innerText.includes('Letters')); // it is there a moment after the page
+    must((await offered()).includes('Reading'), 'the folder is not offered');
     await away();
     await call('PUT', '/api/notes/privacy', { folder: 'Reading', allowAgents: false });
     await call('PUT', '/api/notes/privacy', { folder: 'Letters/Sent', allowAgents: false }); // all there is in Letters

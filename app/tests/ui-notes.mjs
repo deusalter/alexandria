@@ -250,7 +250,7 @@ try {
     await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
     await pressShortcut(page, 'Escape');
     await pressShortcut(page, 'f');
-    await page.keyboard.type('wheelbarrow');
+    await page.locator('.nc-find').fill('wheelbarrow');
     await row('.nc-hit', 'Tagged').waitFor();
     must(/bed-2, wheelbarrow, bed-4/.test(await row('.nc-hit', 'Tagged').innerText()), 'the tag is not shown: ' + (await row('.nc-hit', 'Tagged').innerText()));
     await page.keyboard.press('ArrowDown');
