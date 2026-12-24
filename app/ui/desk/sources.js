@@ -174,7 +174,9 @@ export function makeSources(given) {
   const commit = (urgent = false) => entry?.commit(urgent);
   const going = () => commit(true); addEventListener('pagehide', going, true);
   function resize() { if (open && !o.page) el.style.width = o.width() + 'px'; }
-  async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); draw(id); if (id) entry?.open(); }
+  async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; select(-1); field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return;
+    if (!id && chosen) { tally(); return; }   // you have opened one of them meanwhile
+    id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); const was = shown[on]?.id; draw(id); if (id) entry?.open(); else { const i = was ? shown.findIndex((x) => x.id === was) : -1; if (i >= 0) select(i); } }
   function close() { if (!open || o.page) return; commit(); if (el.contains(document.activeElement)) document.activeElement.blur(); leave(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
   return { el, show, close, commit, resize, focus: () => field, draw: renew, get open() { return open; }, destroy() { dead = true; removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
 }
