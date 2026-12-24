@@ -1,5 +1,5 @@
 /* The little HTML a note may have. These few tags are drawn, without anything that stands in them; every other one is words. */
-const TAGS = 'u|sub|sup|kbd|mark|small|span';
+const TAGS = ['u', 'sub', 'sup', 'kbd', 'mark', 'small', 'span'].map(t => t.replace(/./g, c => `[${c}${c.toUpperCase()}]`)).join('|');
 /** For the pattern of what stands in a line. */
 export const HTML = [
   /<!--(?<unseen>[\s\S]*?)-->/,
@@ -27,13 +27,21 @@ export function entity(name) {
 }
 export const address = s => (/^(https?|mailto):/.test(s) ? s : 'mailto:' + s);
 
-/** The last line of the <details> that begin on line i and stand by themselves, or -1. */
+/** The last line of the <details> that begin on line i and stand by themselves, or -1. Their tags are whole, each on its
+    line; one in code among their words is only a word. */
 export function detailsEnd(lines, i) {
-  if (!/^ {0,3}<details(?=[\s>])/i.test(lines[i].text)) return -1;
-  for (let z = i, deep = 0; z < lines.length; z++)
-    for (const m of lines[z].text.matchAll(/<(\/?)details(?:\s[^<>]*)?>/gi)) {
+  if (!/^ {0,3}<details(?:\s[^<>]*)?>/i.test(lines[i].text)) return -1;
+  for (let z = i, deep = 0, code = null; z < lines.length; z++) {
+    const fence = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(lines[z].text)?.[1];
+    if (code) {
+      if (fence?.startsWith(code) && lines[z].text.trim() === fence) code = null;
+      continue;
+    }
+    if (fence) code = fence;
+    for (const m of lines[z].text.matchAll(/<(?:details(?:\s[^<>]*)?|(\/)details\s*)>/gi)) {
       deep += m[1] ? -1 : 1;
       if (!deep) return m.index + m[0].length === lines[z].text.trimEnd().length ? z : -1;
     }
+  }
   return -1;
 }

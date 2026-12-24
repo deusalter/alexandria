@@ -222,7 +222,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     } else el.focus({ preventScroll: true });
     back();
   }
-  const CODE = new Set(['code', 'math', 'front']);
+  const CODE = new Set(['code', 'math', 'front', 'indented']);
   /** The way what stands above it runs. */
   const over = box => {
     let x = box.previousElementSibling;

@@ -1,7 +1,7 @@
 /* Where every drawn letter of a note stands in its Markdown. The page draws `**bold**` as bold: this knows which signs
    were left out, so that what you choose on the page can be taken out of the source to the letter. */
 import { entity } from './html.js';
-import { blocksOf, CALL, headOf, INLINE, ITEM, linksByName, TASK_MARK } from './markdown.js';
+import { blocksOf, CALL, headOf, INLINE, ITEM, linksByName, opensPage, TASK_MARK } from './markdown.js';
 
 const WHOLE = '\uFFFC', // something drawn that has no letters of its own
   WHOLES = '.md-math, .md-embed, .md-fn-ref, .md-fn-inline-wrap',
@@ -44,7 +44,8 @@ function letters({ s, at }, out) {
       piece(shown.join('|') || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, ''), a, z);
     } else if (g.embed || g.img != null || g.foot || g.ifoot || g.dmath || g.math) piece(WHOLE, a, z);
     else if (g.named) {
-      if (out.links.has((g.name || g.named).toLowerCase())) around(a, z, 1, z - a - 1 - g.named.length, true);
+      const to = out.links.get((g.name || g.named).toLowerCase());
+      if (to && opensPage(to)) around(a, z, 1, z - a - 1 - g.named.length, true);
       else plain(a, a + 1), letters(cut(s, a + 1, z, at), out);
     } else if (g.html) around(a, z, 2 + g.html.length + g.attrs.length, z - a - 2 - g.html.length - g.attrs.length - g.within.length, true);
     else if (g.angle) piece(g.angle.replace(/^(https?:\/\/(www\.)?|mailto:)/, ''), a, z);
@@ -65,6 +66,7 @@ function block(b, text, out) {
   else if (b.kind === 'head') {
     const m = headOf({ start: 0, end: s.length }, s);
     letters(cut(s, m.at, m.at + m.words.length, at), out);
+    if (m.words && !s.startsWith('#')) out.under = { from: at[m.at], to: at[m.at + m.words.length - 1] + 1 };
   } else if (b.kind === 'code') {
     const lines = s.split('\n'),
       closed = lines.length > 1 && /^ {0,3}(`{3,}|~{3,})/.test(lines.at(-1)),
@@ -119,9 +121,10 @@ function block(b, text, out) {
   return true;
 }
 
-/** The letters of a block as it is drawn, or null when it can only be taken as a whole. */
-export function lettersOf(b, src) {
-  const out = { text: '', from: [], to: [], marks: [], shut: false, links: linksByName(src) };
+/** The letters of a block as it is drawn, or null when it can only be taken as a whole. links: those by a name, which
+    the note has elsewhere. under: the words of a heading that has a line under them. */
+export function lettersOf(b, src, links = linksByName(src)) {
+  const out = { text: '', from: [], to: [], marks: [], shut: false, links };
   if (src.slice(b.start, b.end).includes('\r')) return null;
   return block(b, { s: src, at: null }, out) && out.text ? out : null;
 }
