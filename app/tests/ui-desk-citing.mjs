@@ -29,7 +29,7 @@ const checks = [
     const { p, file } = await open('Write to me.', []); await put(p, 'to me'); await p.keyboard.type(' @home, now'); await within(() => file() === 'Write to me @home, now.', 'typed: ' + file()); equal(await p.locator('.cite-offer:not([hidden])').count(), 0, 'nothing is offered');
   }),
   () => check('three letters and Enter put a citation in the line, and it is kept', async () => {
-    const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea'); await p.keyboard.type(' @mel, 42', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter');
+    const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea'); await p.keyboard.type(' @mel, 42', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await within(() => p.evaluate(() => { const b = document.querySelector('.cite-offer').getBoundingClientRect(), t = document.querySelector('.cm-content').getBoundingClientRect(); return b.left < t.left && b.right > t.right; }), 'no letter stands out beside the offer'); await p.keyboard.press('Enter');
     await within(() => file() === 'Ishmael went to sea [@melville-moby-dick, 42].', 'the words in the file'); await p.keyboard.press('End'); await within(async () => /Melville, Moby-Dick.*42/.test((await beside(p)).join()), 'the note beside it'); equal(await p.evaluate(() => document.querySelector('.cite-offer')?.hidden), true, 'the offer has gone');
   }),
   () => check('an @ that is not a citation is left alone, and Esc closes the offer without losing a letter', async () => {
