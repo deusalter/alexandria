@@ -104,7 +104,7 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 | `strand(g, ctx)` — a name through a manuscript, on the Studio’s People page | `g`: an SVG group whose zero is the middle of the line. `ctx.from`, `ctx.to`: where the name is first and last. `ctx.hits`: every place it stands. `ctx.half(x)`: how thick the line is there to either side, about 0 to 6 × `ctx.unit`. `ctx.seed`: a number of its own, for `kit.wander(seed)(x)`, which is the same every time. `ctx.unit`: one pixel, scaled. `ctx.kind`: `people`, `places` or `threads` | Draw it in your own material, in `currentColor`; thin where the name is not, thick where it is much on the page, never ending before `to`. Stay within 8 × `unit` of the middle. While the page is open `.writing-page` has the class `names`: a sheet that `furniture` draws for the column must then be as wide as the page |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
-A slot that throws, or is missing, falls back to the skeleton's plain version.
+A slot that throws, or is missing, falls back to the skeleton's plain version. One that is drawn only in a part you open now and then stands in a file of its own, so that the app starts without it: `strand: kit.later(() => import('./strand.js').then((m) => m.strand))`.
 
 ### A shelf of your own
 
@@ -153,6 +153,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 | `thread.follow` | `params: { title, stops: [{ ref, why }] }`: three to twenty-four pages in order, along the foot of the page you are on, with why you are on each | Every `ref` as for `passages.gather`. `]` and `[` go along it, and the arrows do where they do not turn pages. The page is the book's; the reasons are the agent's, in its hand. |
 | `page.fold` | `params: { text, keep: [block ids] }`: a chapter with all but the paragraphs that carry it folded to thin lines | The words are all there, and pressing a line opens it. The paragraphs kept are in that chapter. |
 | `library.group` | `params: { title, groups: [{ name, ids }] }`: two to eight named shelves; what is on none of them stands under *The rest* | Real books only, each on one shelf. Choosing another order ends it. |
+| `morning.compose` | `params: { lead, side?, order?, found?, passage?: { ref, quote }, question?: { text, about }, day? }`: what leads the morning page (`writing`, `reading`, `found`, `passage` or `question`) and up to three things under it (`#morning`) | It stands for its day only, and is signed and stepped back on that page. The passage is word for word in a book; the question is the agent's own, in its voice and with its name, and opens what it is about. |
 | `view.keep` | `params: { name }` | Keeps the arrangement in force as a named view. |
 | `view.revert` | `params: { to: 'last' \| 'all' }` | |
 

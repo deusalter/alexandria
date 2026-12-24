@@ -30,7 +30,14 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
-  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`).then(() => page.reload());
+  // The app may change the address while we are on the way, and Playwright can take that for the arrival: the reload
+  // then comes back to where we were. So the address is the one asked for before the page is reloaded.
+  const at = async place => {
+    const to = `${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`;
+    await page.goto(to);
+    await page.waitForURL(to);
+    await page.reload();
+  };
   const open = name => page.waitForFunction(n => decodeURIComponent(location.hash) === '#human-memory/n/' + n, name);
   const row = (kind, words) => page.locator(kind, { hasText: words }).first();
 
@@ -283,6 +290,39 @@ try {
     must(has('Kitchen/Jam.md') && !has('Garden/Jam.md'), 'it was made in the wrong folder');
   });
 
+  await runner.check('words written elsewhere while a note gets a new name, or in another encoding, are never written over', async () => {
+    const kept = said => fs.readdirSync(path.join(root, 'Garden')).some(n => /\(yours/.test(n) && read('Garden/' + n).includes(said));
+    put('Garden/Pond.md', 'Mine.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Pond.md');
+    let typed;
+    const written = new Promise(done => (typed = done));
+    await page.route('**/api/notes/move', async r => {
+      put('Garden/Pond.md', 'Theirs.\n');
+      await written;
+      await r.continue();
+    });
+    await page.click('.ns-title');
+    await page.keyboard.type('side');
+    await page.click('.sheet-end');
+    await page.keyboard.type('Said meanwhile.');
+    typed();
+    await waitForCondition(() => kept('Said meanwhile.'), 'what you wrote is not beside it');
+    must(!has('Garden/Pond.md') && read('Garden/Pondside.md') === 'Theirs.\n', 'the other words are gone');
+    await page.unroute('**/api/notes/move');
+    const latin = Buffer.from('Caf\xe9.\n', 'latin1');
+    put('Garden/Shelf.md', 'Mine.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Shelf.md');
+    await page.click('.sheet-end');
+    put('Garden/Shelf.md', latin);
+    await page.keyboard.type('Said on the shelf.');
+    await waitForCondition(() => kept('Said on the shelf.'), 'what you wrote is not kept');
+    await page.waitForFunction(() => /yours, /.test(decodeURIComponent(location.hash))); // the page goes there a moment after the file is made
+    must(fs.readFileSync(path.join(root, 'Garden/Shelf.md')).equals(latin), 'the other bytes are gone');
+    await page.waitForFunction(() => decodeURIComponent(location.hash).includes('(yours')); // it goes to what it kept
+  });
+
   await runner.check('while your words are on their way slowly, the menu opens where you pressed and a name you write stays', async () => {
     put('Garden/Slow.md', 'Once.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
@@ -304,6 +344,129 @@ try {
     must(await page.evaluate(() => document.activeElement.matches('.nc-name')), 'it lost the cursor');
     await page.keyboard.press('Escape');
     await page.unroute('**/api/notes/**');
+  });
+
+  await runner.check('a note you open while its folder is being renamed is saved under the new name, and Undo leaves you where you are', async () => {
+    fs.mkdirSync(path.join(root, 'Loft'));
+    put('Loft/One.md', 'One.\n');
+    put('Loft/Two.md', 'Two.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Loft/One.md');
+    await page.waitForSelector('.sheet .md-block');
+    // the move is held before it reaches the server, and its answer after
+    let asked, send, moved, answer;
+    const there = new Promise(r => (asked = r)),
+      sent = new Promise(r => (send = r)),
+      done = new Promise(r => (moved = r)),
+      answered = new Promise(r => (answer = r));
+    await page.route('**/api/notes/move', async r => {
+      asked();
+      await sent;
+      const res = await r.fetch();
+      moved();
+      await answered;
+      await r.fulfill({ response: res });
+    }, { times: 1 });
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Rename');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Attic');
+    await page.keyboard.press('Enter');
+    await there;
+    await row('.nc-list .nc-note', 'Two').click();
+    await open('Loft/Two.md');
+    await page.click('.sheet .md-block');
+    await page.waitForSelector('.md-edit:focus');
+    send();
+    await done;
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' Three.');
+    await page.waitForTimeout(1200); // longer than a save waits: nothing may go to the old name
+    answer();
+    await waitForCondition(() => has('Attic/Two.md') && read('Attic/Two.md').includes('Two. Three.'), 'the words are not in the renamed folder');
+    await open('Attic/Two.md');
+    must(!has('Loft'), 'the old folder came back');
+    must(fs.readdirSync(path.join(root, 'Attic')).length === 2, 'a copy was made: ' + fs.readdirSync(path.join(root, 'Attic')));
+    // Undo of the trash, pressed from elsewhere
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    await page.evaluate(() => (location.hash = '#library'));
+    await page.waitForFunction(() => !document.querySelector('.nc-here'));
+    await page.click('#toast >> text=Undo');
+    await waitForCondition(() => has('Attic/Two.md'), 'it did not come back');
+    await page.waitForTimeout(500);
+    must((await page.evaluate(() => location.hash)) === '#library', 'you were taken back to your notes');
+  });
+
+  // The server has moved it; the answer is held until you say.
+  const slowMove = async () => {
+    let moved, answer;
+    const done = new Promise(r => (moved = r)),
+      answered = new Promise(r => (answer = r));
+    await page.route('**/api/notes/move', async r => {
+      const res = await r.fetch();
+      moved();
+      await answered;
+      await r.fulfill({ response: res });
+    }, { times: 1 });
+    return { done, answer };
+  };
+  const write = async words => {
+    await page.click('.sheet .md-block');
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(words);
+  };
+
+  await runner.check('words typed in the open note just before its folder has its new name go into the renamed folder', async () => {
+    fs.mkdirSync(path.join(root, 'Cellar'));
+    put('Cellar/One.md', 'One.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Cellar/One.md');
+    await page.waitForSelector('.sheet .md-block');
+    const move = await slowMove();
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Rename');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Vault');
+    await page.keyboard.press('Enter');
+    await move.done;
+    await write(' Extra.');
+    move.answer(); // before a save by itself is due
+    await waitForCondition(() => has('Vault/One.md') && read('Vault/One.md').includes('One. Extra.'), 'the words are not in the renamed folder');
+    await page.waitForTimeout(1200);
+    must(!has('Cellar'), 'the old folder came back');
+    must(fs.readdirSync(path.join(root, 'Vault')).length === 1, 'a copy was made: ' + fs.readdirSync(path.join(root, 'Vault')));
+  });
+
+  await runner.check('a note opened while it is moved to another folder stays there, also when you rename it', async () => {
+    fs.mkdirSync(path.join(root, 'Porch'));
+    fs.mkdirSync(path.join(root, 'Yard'));
+    put('Porch/Step.md', 'Step.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Porch/Step.md');
+    await page.waitForSelector('.sheet .md-block');
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=/^Move$/');
+    await page.waitForSelector('.nc-moving');
+    await row('.nc-up a', 'Notes').click();
+    await row('.nc-dir', 'Yard').click();
+    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Yard'));
+    let asked, send;
+    const there = new Promise(r => (asked = r)),
+      sent = new Promise(r => (send = r));
+    await page.route('**/api/notes/move', async r => (asked(), await sent, r.continue()), { times: 1 });
+    await page.click('text=Put it here');
+    await there;
+    await page.evaluate(() => (location.hash = '#human-memory/n/Porch/Step.md')); // the note is read where it still is
+    await page.waitForSelector('.ns-head .nc-more');
+    send();
+    await open('Yard/Step.md');
+    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Yard'));
+    await page.fill('textarea.ns-title', 'Stair');
+    await page.keyboard.press('Enter');
+    await waitForCondition(() => has('Yard/Stair.md'), 'it did not stay in Yard: ' + fs.readdirSync(path.join(root, 'Porch')));
   });
 
   await runner.check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {

@@ -9,7 +9,9 @@ import { gl, programs } from './early.js';
 import { texture, target, bindTex } from './gl.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest, FAST } from '../../rest.js';
+import { LAST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
 import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
@@ -73,14 +75,14 @@ const nodeYearOf = (i) => (Number.isFinite(G.nodes[i].year) ? G.nodes[i].year : 
 //   agents      the agents' share of the made records                                       -> altitude
 //   tightness   relations inside the flock per bird                                         -> how close it flies
 //   outward     the share of its relations that leave it                                    -> stretch toward its partner
-//   new         the share of its made records from 2025–26                                  -> how often it turns
+//   new         the share made this year and the last                                       -> how often it turns
 const tLay0 = performance.now();
 const cst = Array.from({ length: C }, () => ({ size: 0, real: 0, ysum: 0, yn: 0, allYsum: 0, allYn: 0, agent: 0, human: 0, recent: 0, intra: 0, inter: 0 }));
 for (let i = 0; i < N; i++) {
   const s = cst[T.nodeCluster[i]], p = provOf(i), yr = nodeYearOf(i);
   s.size++; if (isReal(i)) s.real++;
   s.allYsum += yr; s.allYn++;
-  if (p !== 'book') { s.ysum += yr; s.yn++; if (yr >= 2025) s.recent++; if (p === 'human') s.human++; else s.agent++; }
+  if (p !== 'book') { s.ysum += yr; s.yn++; if (yr >= LAST_YEAR - 1) s.recent++; if (p === 'human') s.human++; else s.agent++; }
 }
 const W2 = new Float32Array(C * C);
 for (let e = 0; e < E; e++) {
@@ -584,7 +586,7 @@ const FOCUS_MAX = 40;
 const fTargetR = new Uint8Array(N).fill(128), fTargetG = new Uint8Array(N);
 const fShownR = new Float32Array(N).fill(128), fShownG = new Float32Array(N);
 let focusNode = -1, focusDirty = true, focusOn = 0, focusInfo = null, linkEdge = -1, litSet = null, pinSettleT = 0, lastFree = null;
-const hasAlone = () => linkEdge >= 0 || !!(litSet && litSet.size);
+const hasAlone = () => linkEdge >= 0 || !!litSet;   // an empty set too: then none of the books stands out
 const focusActive = () => focusNode >= 0 || hasAlone();
 function relationsOf(i) {
   const groups = new Map();
@@ -618,7 +620,7 @@ function syncFocus() {
     for (const g of focusInfo.groups) for (const it of g.items) fTargetR[it.j] = 90;
     for (const e of focusInfo.drawn) { eselD[e] = 1; const jn = T.edges[e * 2] === i ? T.edges[e * 2 + 1] : T.edges[e * 2]; fTargetR[jn] = 220; fTargetG[jn] = 255; }
     fTargetR[i] = fTargetG[i] = 255; pinSettleT = REDUCED ? 0 : 1.4;
-  } else if (litSet && litSet.size) {
+  } else if (litSet) {
     focusNode = -1; focusInfo = null; fTargetR.fill(20); fTargetG.fill(0);
     for (const j of litSet) { fTargetR[j] = 235; fTargetG[j] = 255; } pinSettleT = REDUCED ? 0 : 1.4;
   } else { focusNode = -1; focusInfo = null; fTargetR.fill(128); fTargetG.fill(0); }
@@ -1184,7 +1186,9 @@ const byWeight = Array.from({ length: N }, (_, i) => i).sort((a, b) => (roostHub
 const shown = new Map(), pool = [];
 const meas = document.createElement('canvas').getContext('2d');
 const lw = new Float32Array(N);
-const labelText = (i) => { const l = G.nodes[i].label; return l.length > 46 ? l.slice(0, 44).replace(/\s+\S*$/, '') + '…' : l; };
+const labelText = (i) => fitName(G.nodes[i].label, 60);
+let inFull = false;   // while only some things are lit, nothing names the flocks: each has the name of its book with it
+const besideIt = (i) => (inFull ? fitName(G.nodes[i].label, linkEdge >= 0 ? 60 : 48) : fitName(ownName(G.nodes[i].label, cl[T.nodeCluster[i]].name), 46));
 function labelClass(i) {
   const t = TYPES[T.nodeType[i]], p = provOf(i);
   return 'lab t-' + t + ' p-' + p + (isReal(i) ? '' : ' gen') + (roostHubs.has(i) ? ' hub' : '');
@@ -1203,7 +1207,7 @@ function labelWidth(i) {
   if (!lw[i]) {
     meas.font = labelFont(i);
     const motifExtra = TYPES[T.nodeType[i]] === 'motif' && provOf(i) !== 'human' ? 1.24 : 1.04;
-    lw[i] = Math.ceil(meas.measureText(labelText(i)).width * motifExtra) + 6;
+    lw[i] = Math.ceil(meas.measureText(besideIt(i)).width * motifExtra) + 6;
   }
   return lw[i];
 }
@@ -1291,6 +1295,11 @@ function labelPass() {
       if (reserve(x - tw / 2, y - 10, x + tw / 2, y + 10, -1)) bl.push([b, x, y]);
     }
   }
+  const full = hasAlone() ? (linkEdge >= 0 ? 2 : 1) : 0;
+  if (full !== +inFull) {
+    inFull = full; lw.fill(0); lwDom.fill(0);
+    for (const [i, el] of shown) el.textContent = besideIt(i);
+  }
   if (linkEdge >= 0) {
     tryPlace(T.edges[linkEdge * 2], true); tryPlace(T.edges[linkEdge * 2 + 1], true);
   } else if (focusNode >= 0 && focusInfo) {
@@ -1319,7 +1328,7 @@ function labelPass() {
     if (!el) {
       el = pool.pop() || labelHost.appendChild(document.createElement('span'));
       el.style.display = '';
-      el.textContent = labelText(i);
+      el.textContent = besideIt(i);
       el.className = labelClass(i);
       const [x, y] = toScreen(homeX[i], homeY[i]);
       const gap = ringPad(i), r = Math.max(nodeR(i, rz) * Math.pow(vpScale, 0.55), gap > 5 ? 4.2 : 0), side = labelFlip.get(i) || 0, w = labelWidth(i), h = labelHeight(i);
@@ -1904,6 +1913,10 @@ canvas.addEventListener('pointerup', (e) => {
   }
   down = null;
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { cam.dragging = false; cam.vx = cam.vy = 0; cam.keys.clear(); down = null; };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', letGo);
 canvas.addEventListener('dblclick', (e) => { if (app && !mine.opened(e.clientX, e.clientY)) { const i = pickNode(e.clientX, e.clientY); if (i >= 0) app.opened(i); } });
 let lastClick = 0;
 function flyToFlock(c, done) { if (c < 0 || !cl[c]) return; const k = cl[c]; flyTo(k.hx, k.hy, clamp(Math.min(W, H - 120) * 0.52 / k.R, VIEW.mid() * 0.75, VIEW.mid() * 2.2), 1.1, done); }
@@ -1918,6 +1931,14 @@ canvas.addEventListener('wheel', (e) => {
   zoomAt(Math.exp(step), e.clientX, e.clientY, true);
 }, { passive: false });
 
+// What lay under the pointer when a flock last came down for it.
+let landed = null;
+/** Its birds come down somewhere else than they flew, so it stays while the pointer rests: or it would lift, come under the pointer and land again, for ever. */
+function staysDown(other) {
+  if (!landed || ui.hoverC < 0 || Math.abs(cam.logZ - landed.logZ) > 0.02) return false;
+  const [x, y] = toScreen(landed.x, landed.y);
+  return Math.hypot(pointer.x - x, pointer.y - y) <= (other ? 3 : 40);
+}
 function updateHover(dt) {
   if (ui.ambient || !pointer.in || cam.dragging || ui.page >= 0) {
     if (!pointer.in && ui.hoverC >= 0) { ui.hoverCleave += dt; if (ui.hoverCleave > 1.2) ui.hoverC = -1; }
@@ -1927,10 +1948,14 @@ function updateHover(dt) {
   const n = pickNode(pointer.x, pointer.y);
   if (n !== ui.hoverN) { ui.hoverN = n; if (ui.sel < 0 && !hasAlone()) syncFocus(); }
   canvas.style.cursor = (n >= 0 || (app && pickLink(pointer.x, pointer.y) >= 0)) ? 'pointer' : '';
-  const c = n >= 0 ? T.nodeCluster[n] : pickFlock(pointer.x, pointer.y);
+  const under = n >= 0 ? T.nodeCluster[n] : pickFlock(pointer.x, pointer.y);
+  const c = under !== ui.hoverC && staysDown(under >= 0) ? ui.hoverC : under;
   if (c !== ui.hoverCcand) { ui.hoverCcand = c; ui.hoverCt = 0; }
   ui.hoverCt += dt;
-  if (c >= 0 && ui.hoverCt > 0.22) { ui.hoverC = c; ui.hoverCleave = 0; }
+  if (c >= 0 && ui.hoverCt > 0.22) {
+    ui.hoverC = c; ui.hoverCleave = 0;
+    if (c === under) { const [x, y] = toWorld(pointer.x, pointer.y); landed = { x, y, logZ: cam.logZ }; }
+  }
   if (c !== ui.hoverC && ui.hoverC >= 0) { ui.hoverCleave += dt; if (ui.hoverCleave > 1.0) ui.hoverC = -1; }
 }
 
@@ -2526,7 +2551,9 @@ if (HOSTEDQ) document.body.classList.add('hosted');
 }
 $('#count').textContent = N === 0 ? 'empty archive' : `${plural(N, 'bird')} in ${plural(C, 'flock')}, ${plural(R_N, 'roost')} · ${plural(E, 'relation')}`;
 drawLegend();
-document.fonts.ready.then(() => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) f.cw = 0; drawLegend(); chromeDirty = true; if (sched) sched.nudge(); });
+// Until its face has come a name is as wide as another one: it is measured again, and put in its place again.
+const faceCame = () => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) { f.cw = 0; f.gen = -1; } drawLegend(); chromeDirty = true; if (sched) sched.nudge(); };
+document.fonts.ready.then(faceCame); document.fonts.addEventListener('loadingdone', faceCame);
 {
   const sr = streamRate < 1 ? `one bird for about every ${Math.round(1 / streamRate)} relations` : SKEIN > 1 ? `${SKEIN} birds for each relation` : 'one bird for each relation';
   const el = $('#streamrate'); if (el) el.textContent = sr;
@@ -2565,7 +2592,7 @@ function frame(now, dt, wind) {
   const q = gpuBegin();
   if (REDUCED) {
     // a still: the simulation runs only when something changed, all at once, with the clock stopped
-    let sig = (ui.deco ? 1 : 0) + (focusDirty ? 0.5 : 0) + focusNode * 1e-3 + linkEdge * 1e-4 + (litSet ? litSet.size * 0.017 : 0) + WX.wind * 13;
+    let sig = (ui.deco ? 1 : 0) + (focusDirty ? 0.5 : 0) + focusNode * 1e-3 + linkEdge * 1e-4 + (litSet ? 0.009 + litSet.size * 0.017 : 0) + WX.wind * 13;
     for (const k of cl) sig += k.S * 1.3 + k.cx * 1e-3 + k.cy * 7e-3 + k.scale * 3 + k.mass * 5 + k.dim * 7 + k.gild * 11 + k.c * k.S;
     for (const p of pairs) sig += p.onT * 0.37;
     if (sig !== rmSig || focusDirty) {
@@ -2648,7 +2675,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour
@@ -2671,7 +2698,7 @@ window.graph = {
   dismiss: () => { sched.wake(); return choreo.dismissProposal(); },
   get log() { return choreo.log; },
 };
-let app = null;
+let app = null, farX = FIT_X, farY = FIT_Y;   // where the camera goes to show all of it, or nearly, when your notes are to be seen too
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 1e-6 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); };
 function pickLink(x, y) {
   let best = -1, near = 7;
@@ -2705,12 +2732,20 @@ if (HOSTED) app = mine.join({
     }
     flyTo(cx - (fx - W / 2) / z, cy + (fy - H / 2) / z, z, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.85);
   },
+  // From as far as all of it is seen, moved no further than these need to come into the free part.
+  face(list, free) {
+    lastFree = free; chromeDirty = true; cam.brought = true;
+    const edge = Math.min(60, 0.12 * Math.min(free.w, free.h)), xs = list.map((i) => W / 2 + (homeX[i] - FIT_X) * fitZoom), ys = list.map((i) => H / 2 - (homeY[i] - FIT_Y) * fitZoom);
+    const over = (all, from, size) => { const mid = (Math.min(...all) + Math.max(...all)) / 2; return mid - clamp(mid, from + edge, from + size - edge); };
+    farX = FIT_X + over(xs, free.x, free.w) / fitZoom; farY = FIT_Y - over(ys, free.y, free.h) / fitZoom;
+    flyTo(farX, farY, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7);
+  },
   at(i) { if (i < 0 || i >= N) return null; syncFly(); const L = nodeLanded(i) || fTargetG[i] > 0 || !rbReady, [sx, sy] = toScreen(L ? homeX[i] : rbData[i * 4], L ? homeY[i] : rbData[i * 4 + 1]); return sx >= 0 && sx <= W && sy >= 0 && sy <= H ? [sx, sy] : null; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, zoom: cam.zoom }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; chromeDirty = true; flyTo(v.x, v.y, v.zoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * W / cam.zoom; cam.y -= dy * H / cam.zoom; },
   zoom: (times) => { cam.brought = false; zoomBy(times); },
-  whole: () => { cam.brought = false; lastFree = null; chromeDirty = true; flyTo(FIT_X, FIT_Y, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
+  whole: () => { cam.brought = false; lastFree = null; chromeDirty = true; farX = FIT_X; farY = FIT_Y; flyTo(FIT_X, FIT_Y, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
 });
 // embed bridge: accept { type: 'graph.direct', list: [...] } strictly from window.parent (when embedded, or self when top-level),
 // replying with exact shape { type: 'graph.directed', ok, applied, refused: [{ index, verb, reason }] }.
@@ -2731,7 +2766,7 @@ window.addEventListener('message', (ev) => {
     try { ev.source.postMessage({ type: 'graph.directed', ok, applied, refused }, origin); } catch (_) {}
   });
 });
-window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
+window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, light: (id) => fTargetR[G.nodes.findIndex((n) => (n.ref || n.id) === id)], N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
   find: (ref) => G.nodes.findIndex((n) => n.ref === ref), findNode, screenOf: (i) => toScreen(homeX[i], homeY[i]), relZ, simTime: () => simTime,
   focusInfo: () => focusInfo && { drawn: focusInfo.drawn.size, total: focusInfo.total }, sun: () => sunEl, isReal, capAudit, capFading: () => caps.filter((el) => { const o = parseFloat(el.firstChild.style.opacity || 0); return o > 0.06 && o < 0.8; }).length, fit: () => [FIT_X, FIT_Y, fitZoom], label: (i) => (G.nodes[i] ? G.nodes[i].label : '') };
 

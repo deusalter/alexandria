@@ -178,9 +178,13 @@ html[data-theme=legenda] ::selection {
   background: color-mix(in srgb, var(--lg-yolk) 48%, transparent);
   color: inherit;
 }
+html[data-theme=legenda][data-light=night] ::selection { background: color-mix(in srgb, var(--lg-yolk) 14%, transparent); }
 html[data-theme=legenda] .k {
   font-size: max(10px, .92em);
 }
+
+/* Bodoni draws a cross in hairlines, which vanish at the size of a button: what closes is drawn in the face you write in. */
+html[data-theme=legenda] :is(.ask-close, .dl-close, .ev-shut, .beside-shut, .hand-head .x) { font-family: var(--f-you); }
 
 /* ------------------------------------------------------------------ running head (#head) */
 
@@ -335,6 +339,13 @@ html[data-theme=legenda] mark.hl.k-note,
 html[data-theme=legenda] mark.hl.k-crossref {
   background-image: none;
   border-bottom: 1.4px solid color-mix(in srgb, var(--p-you) 72%, transparent);
+}
+/* On the morning page the lines stand closer: the mark stays with its own words. */
+html[data-theme=legenda] .mn-leaf mark.hl:is(.k-note, .k-crossref) {
+  border-bottom: 0;
+  text-decoration: underline max(1px, .04em) color-mix(in srgb, var(--p-you) 72%, transparent);
+  text-underline-offset: .17em;
+  text-decoration-skip-ink: none;
 }
 html[data-theme=legenda] mark.hl.k-objection {
   background-image: none;
@@ -498,6 +509,7 @@ html[data-theme=legenda] .mk-agent .mk-name {
   color: var(--ink);
   font-weight: 500;
 }
+html[data-theme=legenda] .sh-say.mk-agent[data-agent] .mk-name { font-size: var(--t-1); }
 html[data-theme=legenda] .mk-agent[data-agent=claude] .mk-name,
 html[data-theme=legenda] .mk-agent:not([data-agent]) .mk-name {
   font-family: var(--lg-claude-head);
