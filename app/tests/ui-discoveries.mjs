@@ -198,6 +198,33 @@ try {
     );
   });
 
+  await runner.check('a long passage can be read to its last word: in smaller letters, and scrolling where it is a page and more', async () => {
+    const before = await page.evaluate(() => [...document.querySelectorAll('.leaf')].map(l => l.words.textContent));
+    const say = many =>
+      page.evaluate(many => {
+        document.querySelectorAll('.leaf').forEach((l, k) => (l.words.textContent = 'A conscientious hydrographer leaves doubt. '.repeat(many[k])));
+      }, many);
+    await say([16, 60]);
+    await page.setViewportSize({ width: 1280, height: 790 });
+    await page.waitForFunction(() => {
+      const [some, more] = [...document.querySelectorAll('.lf-view')];
+      return !some.matches('.long') && some.querySelector('.lf-words').offsetHeight <= some.clientHeight && more.matches('.long[tabindex="0"]');
+    });
+    const seen = how =>
+      page.evaluate(how => {
+        const v = document.querySelector('.lf-view.long'),
+          edge = v.getBoundingClientRect(),
+          words = v.querySelector('.lf-words').getBoundingClientRect();
+        return how === 'first' ? words.top >= edge.top && words.top < edge.top + 60 : words.bottom <= edge.bottom;
+      }, how);
+    must(await seen('first'), 'it does not begin with its first word');
+    await page.focus('.lf-view.long');
+    for (let i = 0; i < 12 && !(await seen('last')); i++) await page.keyboard.press('PageDown').then(() => page.waitForTimeout(150));
+    must(await seen('last'), 'its last words cannot be reached by keyboard');
+    await page.evaluate(was => document.querySelectorAll('.leaf').forEach((l, k) => (l.words.textContent = was[k])), before);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForFunction(() => !document.querySelector('.lf-view:is(.long, [tabindex])'));
+  });
   await runner.check('keep, undo, contest with a reason, dismiss', async () => {
     await page.keyboard.press('Shift+K');
     await page.waitForSelector('.th-verdict');
