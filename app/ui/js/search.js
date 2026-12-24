@@ -45,7 +45,7 @@ function gather() {
   for (const ag of A.agents) for (const list of Object.values(ag.memory || {})) for (const x of list || []) add({ group: 'agents', name: x.title || x.claim || x.question, under: joined([ag.name, 'memory']), hash: `#agent-memory/${ag.id}/${x.id}`, agent: ag.id, text: [...[...new Set([x.claim, x.text || x.summary])].filter(t => t !== (x.title || x.claim || x.question)).flatMap(paras), ...(x.findings || []).map(String)] });
   for (const d of A.discoveries) add({ group: 'agents', name: d.title, under: joined([agentName(d.agent), 'discovery']), hash: '#discovery/' + d.id, agent: d.agent, text: [...paras(d.thesis), ...paras(d.explanation)] });
   for (const s of A.summons) add({ group: 'agents', is: s.id, name: s.prompt, under: joined([(s.two || [s.agent]).map(agentName).join(', '), date(s.date)]), hash: s.two ? '#two/' + s.id : s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, run: () => showQuestion(s.id), asked: true, agent: s.two ? null : s.agent, text: paras(s.response) });
-  for (const x of out) { x.folded = fold([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.under].filter(Boolean).join(' ')); x.inside = x.text.map(fold); }
+  for (const x of out) { x.folded = fold([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.under].filter(Boolean).join(' ').normalize('NFC')); x.inside = x.text.map(fold); }
   return out.filter(x => x.hash || x.run);
 }
 /** What you can do: the places, and the commands. */

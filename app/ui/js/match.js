@@ -13,9 +13,11 @@ const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5
 /** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
 export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
 
-/** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. */
+const PIECES = /[\u0400-\u052f][\u0300-\u036f]|[\u1100-\u11ff\u3099\u309a]/;
+/** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. A letter can come in pieces from
+    another computer (й as и and its bow, 한 as three signs): it is one again before it is looked for. */
 export function termsOf(typed) {
-  const out = [], q = fold(typed).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
+  const out = [], q = fold(String(typed || '').normalize('NFC')).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
   while ((m = rx.exec(q))) {
     const quoted = m[3] == null, s = (quoted ? m[1].replace(/\s+/g, ' ') : m[3]).replace(ENDS, '');
     if (s) out.push({ s, whole: quoted ? !!m[2] : rx.lastIndex < q.length });
@@ -43,7 +45,7 @@ export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(
 /** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the first match,
     or from at most `ahead` characters before it, however short the text is. */
 export function marked(text, terms, most = Infinity, ahead = 0) {
-  text = String(text || ''); const folded = fold(text);
+  text = String(text || ''); if (PIECES.test(text)) text = text.normalize('NFC'); const folded = fold(text);
   const found = [], at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u;
   for (const t of terms) for (let x = span(folded, t); x; x = span(folded, t, x[1])) found.push(x);
   // The whole word is marked, and words that stand side by side as one.
