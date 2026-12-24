@@ -107,7 +107,13 @@ const VERBS = new Set('be am is are was were have has had do does did can could 
 /** An entry nobody means: long dead, a note of music, a spelling. */
 const SIDE = /^.{0,60}(?:\[Obs|\bobs\. form|\(Mus\.\)|\bWot not|old method of printing|first letter of|pseudonym)/s;
 /** In what order Webster's entries of one spelling are read: "thee" is a pronoun before it is a verb of four hundred years ago. */
-const rank = (key, [, text, pos]) => (SIDE.test(text) ? 3 : VERBS.has(key) ? (/^.{0,80}(?:auxiliary|\[imp\. Could)/s.test(text) ? 0 : /^(?:v\.|imp\.)/.test(text) ? 1 : 2) : pos.includes('f') ? (/^n\./.test(text) ? 1 : 0) : !SMALL.has(key) ? (CRY.test(text) ? 2.5 : 2) : HOLDS.test(text) || /^(?:o|[ahlo]{2})$/.test(key) ? 0 : CRY.test(text) ? 2 : /^adv\./.test(text) ? .5 : 1);
+const rank = (key, [, text, pos]) => (SIDE.test(text) ? 3 : VERBS.has(key) ? (/^.{0,80}(?:auxiliary|\[imp\. Could)/s.test(text) ? 0 : /^(?:v\.|imp\.)/.test(text) ? 1 : 2) : pos.includes('f') ? (/^n\./.test(text) ? 1 : 0) : !SMALL.has(key) ? (CRY.test(text) ? 2.5 : 2) : HOLDS.test(text) || CRY.test(text) && /^(?:o|[ahlo]{2})$/.test(key) ? 0 : CRY.test(text) ? 2 : /^adv\./.test(text) ? .5 : 1);
+
+/**
+ * What a word is first of all. "Out" is an adverb before it is a term of baseball; any other word is what it has by far the
+ * most meanings as, or a noun: "go" and "see" are verbs, "long" and "old" are adjectives. Verbs are always cut finer.
+ */
+const much = ([kind, { length }]) => (kind === 'n' ? length : kind === 'v' ? (length < 8 ? 0 : length / 2.4) : length / 1.5);
 
 /** Everything kept under one key, each entry signed with where it comes from. */
 function entriesAt(dict, key, spelled) {
@@ -117,7 +123,7 @@ function entriesAt(dict, key, spelled) {
   const first = (dict.find('words', key) || []).slice().sort(nearest).map(([word, groups]) => ({
     word,
     source: wordnet.name,
-    groups: (marked || SMALL.has(key) ? groups.slice().sort(([a], [b]) => Number(b === 'r') - Number(a === 'r')) : groups).map(([pos, senses, ipa]) => ({ // "out" is an adverb before it is a term of baseball
+    groups: groups.slice().sort((a, b) => (marked || SMALL.has(key) ? Number(b[0] === 'r') - Number(a[0] === 'r') : much(b) - much(a))).map(([pos, senses, ipa]) => ({
       pos: POS[pos],
       ipa: ipa.map(([value, variety]) => (variety ? { value, variety } : { value })),
       senses: senses.map((number) => {
