@@ -695,6 +695,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
 
   if (verb === 'morning.compose') {
     const { day, lead, passage, question } = cleanParams;
+    let full = false;
     const refuse = (param, value, reason) => { refused.push({ index, verb, param, value, reason }); return false; };
     if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return refuse('day', day, 'A day is written YYYY-MM-DD.');
     if (lead === 'passage' && !passage) return refuse('passage', null, 'A passage leads the page, but none was given.');
@@ -712,10 +713,13 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
     } else if (question) {
       const got = beside(question);
       if (got.wrong) return refuse('question', question.text, `The question cannot be used: ${got.wrong}`);
+      full = got.full;
       if (archiveIdx && !archiveIdx.has(got.question.about)) return refuse('question', question.about, 'Those words open nothing in this archive. Ask about others.');
       cleanParams.question = got.question;
     }
     if (cleanParams.order) cleanParams.order = [...new Set(cleanParams.order)].filter((k) => k !== lead && (k !== 'passage' || passage));
+    // Many words beside the question take the room of the last thing under the rule.
+    if (full && cleanParams.order?.length > 2) cleanParams.order.splice(cleanParams.order.findLastIndex((k) => k !== 'question'), 1);
     return true;
   }
 

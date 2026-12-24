@@ -2,7 +2,7 @@
 // takes them from the archive, sets them beside the question, and holds the question against them. Why: docs/design/morning.md.
 import { sentences } from '../ui/desk/sentences.js';
 
-const MOST = 45; // words that stand beside a question
+const MOST = 45, FEW = 24; // words that stand beside a question; with more than a few of them there is room for one thing less
 const long = (s) => (s.match(/\S+/g) || []).length;
 
 /** A text in pieces that can stand beside a question, as [from, to]: its sentences, a very long one cut after a clause. A piece something was cut out of is not one. */
@@ -70,5 +70,5 @@ export function besideWords({ text, about } = {}, all) {
   if (words.includes('[…]') || (a !== b && long(words) > MOST)) return { wrong: `the sentences it is about are more than ${MOST} words. Name fewer.` };
   if (sentences(said).length > 1) return { wrong: 'the question has to be one sentence.' };
   const more = notIn(said, words);
-  return more ? { wrong: `${more} is in the question and not in the sentence it is about. The question has to stand on that sentence alone.` } : { question: { text: said, about: a.run.ref, words } };
+  return more ? { wrong: `${more} is in the question and not in the sentence it is about. The question has to stand on that sentence alone.` } : { question: { text: said, about: a.run.ref, words }, full: long(words) > FEW };
 }
