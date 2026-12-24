@@ -111,6 +111,43 @@ try {
     });
   }
 
+  // Saved once more, it has a name of its own, and no longer says what it was made from.
+  for (const [name, copy, beside] of [
+    ['epilogue.md', 'epilogue-DESKTOP-ABC1234.md'],
+    ['epilogue.md', 'epilogue-LAPTOP-GAMING.md'],
+    ['epilogue.md', 'epilogue (from Obsidian 2025-03-01).md'],
+    ['epilogue.md', "epilogue (Desk's conflicted copy 2025-03-01)-DESKTOP-ABC1234.md"],
+    ['02-old.md', '02-old (from Obsidian 2025-03-01).md', '02-earlier.md'],
+  ]) {
+    await check(`and as ${copy}, when that has become a chapter and is saved as one`, async () => {
+      const { dir, id, chapter } = await draftWith(name);
+      const at = path.join(dir, 'manuscripts', id);
+      await fs.writeFile(path.join(at, name), 'Short.\n');
+      await setExclusion(dir, chapter.id, true);
+      await savedAnew(dir, id);
+      await fs.writeFile(path.join(at, copy), `${SHUT}\n`);
+      if (beside) await fs.writeFile(path.join(at, beside), 'What a rename left.\n');
+      await savedAnew(dir, id);
+      const { file } = (await getDraft(dir, id)).manuscript.chapters[2];
+      assert.notEqual(file, copy);
+      assert.equal(await fs.readFile(path.join(at, file), 'utf8'), `${SHUT}\n`);
+      assert.deepEqual(await sentAgain(dir), ['two'], file);
+      await fs.rename(path.join(at, file), path.join(at, file.replace('.md', " (Desk's conflicted copy 2025-03-05).md")));
+      await fs.writeFile(path.join(at, file), 'Other words.\n');
+      assert.deepEqual(await sentAgain(dir), ['two'], 'and a copy of that');
+    });
+  }
+  await check('a chapter whose number is not one counts by the name of its file', async () => {
+    for (const n of [null, '', 0]) {
+      const { dir, id } = await draftWith('epilogue.md'), file = path.join(dir, 'manuscripts', id, 'manuscript.json');
+      const meta = JSON.parse(await fs.readFile(file, 'utf8'));
+      meta.chapters.push({ n, title: 'Blank', file: 'epilogue.md' });
+      await fs.writeFile(file, JSON.stringify(meta));
+      await setExclusion(dir, `${id}/epilogue`, true);
+      assert.deepEqual(await sentAgain(dir), ['two'], JSON.stringify(n));
+    }
+  });
+
   await check('and when it arrives only after the first was saved under another name', async () => {
     for (const copy of ['epilogue-MacBook-Pro.md', 'epilogue-DESKTOP-ABC1234.md', "epilogue (Desk's conflicted copy 2025-03-01).md"]) {
       const { dir, id, chapter } = await draftWith('epilogue.md');

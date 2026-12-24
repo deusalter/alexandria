@@ -650,19 +650,22 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     const numberOf = new Map(); // file name -> number
     const called = new Map(); // a name that a chapter's file has or had -> { name, numbers } of all that had it
+    const namesOf = new Map(); // number -> the names that its file has or had
     const calls = (name, chNum) => {
       const key = name.normalize('NFC').toLowerCase();
       if (!called.has(key)) called.set(key, { name, numbers: new Set() });
       called.get(key).numbers.add(chNum);
+      namesOf.set(chNum, [...(namesOf.get(chNum) || []), name]);
     };
+    const nnOf = (ch) => (ch.n && Number.isInteger(Number(ch.n)) && Number(ch.n) >= 1 ? String(ch.n).padStart(2, '0') : null);
     const declared = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((ch) => ch && typeof ch === 'object');
     for (const ch of declared) {
       for (const name of [ch.file, ...(Array.isArray(ch.formerFiles) ? ch.formerFiles : [])]) {
-        if (typeof name === 'string' && name && Number.isFinite(Number(ch.n))) calls(name, String(ch.n).padStart(2, '0'));
+        if (typeof name === 'string' && name && nnOf(ch)) calls(name, nnOf(ch));
       }
       const found = await findChapterFileOnDisk(msDir, ch, top).catch(() => null);
       if (!found) continue;
-      numberOf.set(found.file, Number.isFinite(Number(ch.n)) ? String(ch.n).padStart(2, '0') : found.file.replace(/\.md$/i, ''));
+      numberOf.set(found.file, nnOf(ch) || found.file.replace(/\.md$/i, ''));
       calls(found.file, numberOf.get(found.file));
       addTarget(found.fullPath, numberOf.get(found.file));
     }
@@ -673,7 +676,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     }
 
     // A copy belongs to every chapter that has or had the name it was made from, whether that file is still there or not,
-    // and the one of a copy to those of that copy. What was kept from Obsidian goes by its number too.
+    // and the one of a copy to those of that copy. What was kept from Obsidian goes by its number too. When a copy has become
+    // a chapter, only the names that its file had before say so.
     const names = [...new Set([...mdFiles, ...[...called.values()].map((c) => c.name)])];
     const numbersOfCopy = (name, seen = new Set()) => {
       if (seen.has(name)) return [];
@@ -681,7 +685,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       const kept = isKeptFromObsidian(name);
       const from = [originalNameOf(name), kept && besideWhichKept(name), copyOfChapter(name, names)?.originalName].filter((f) => f && f !== name);
       const n = kept && numberInName(besideWhichKept(name));
-      return [...(n ? [String(n).padStart(2, '0')] : []), ...from.flatMap((f) => [...numbersOfName(f), ...numbersOfCopy(f, seen)])];
+      const before = numbersOfName(name).flatMap((nn) => namesOf.get(nn) || []);
+      return [...(n ? [String(n).padStart(2, '0')] : []), ...from.flatMap((f) => [...numbersOfName(f), ...numbersOfCopy(f, seen)]), ...before.flatMap((f) => numbersOfCopy(f, seen))];
     };
     const numbersOfName = (name) => [...(called.get(name.normalize('NFC').toLowerCase())?.numbers || [])];
 
