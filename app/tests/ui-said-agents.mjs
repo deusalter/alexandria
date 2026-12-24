@@ -11,7 +11,7 @@ let srv = await startRealServer();
 const errors = [], at = (name) => path.join(srv.archiveDir, name), put = (name, text) => { fs.mkdirSync(path.dirname(at(name)), { recursive: true }); fs.writeFileSync(at(name), text); };
 const { texts: [c1, c2] } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick' }), 'soundings.epub');
 const CLAIMS = ['Fixed marks on rock always precede soundings at sea.', 'You read a chapter twice before marking it.', ...Array.from({ length: 12 }, (_, i) => `You came back to the harbour ${i + 2} times.`)];
-put('memory/agents/claude/claims.jsonl', CLAIMS.map((claim, i) => JSON.stringify({ id: 'am-' + (i + 1), kind: 'understanding', agent: 'claude', title: claim, claim, text: claim, confidence: .9 - i / 100, status: 'active', updated: '2026-12-20', evidence: [] })).join('\n') + '\n');
+put('memory/agents/claude/claims.jsonl', CLAIMS.map((claim, i) => JSON.stringify({ id: 'am-' + (i + 1), kind: 'understanding', agent: 'claude', title: claim, claim, text: claim, confidence: .9 - i / 100, status: 'active', updated: '2026-12-20', evidence: [[c1 + ':1', 'mark cut into stone', true], [c2 + ':1', 'an empty bay where soundings stop', false]].slice(0, 2 - i).map(([ref, quote, yes]) => ({ ref, quote, for: yes })) })).join('\n') + '\n');
 put('discoveries/d-001.json', JSON.stringify({ id: 'd-001', agent: 'claude', status: 'new', date: '2026-12-22', title: 'Pencil marks in fog', thesis: 'Pencil soundings record honest uncertainty.', explanation: 'White paper with a pencil date.', wrongIf: 'Pencil was merely cheaper.', strength: .85, nodes: [{ ref: c1 + ':1', quote: 'mark cut into stone' }, { ref: c2 + ':1', quote: 'an empty bay where soundings stop' }] }));
 srv = await srv.restart();
 
@@ -38,6 +38,7 @@ try {
   await runner.check('What you answer to a claim is said, and the keyboard stays with it', async () => {
     await go('#agent-memory/claude/am-1', '.claim'); const on = () => page.evaluate(() => document.activeElement.textContent), press = async (name) => { await page.getByRole('button', { name, exact: true }).focus(); await ear.said(); await page.keyboard.press('Enter'); return ear.said({ quiet: 700, some: true }); };
     const heard = await press('That is right'); equal(await on(), 'That is right', 'after That is right'); ok(await page.$eval('.th-acts .on', (e) => e.ariaPressed === 'true'), 'pressed'); ok(!twice(heard).length, 'twice: ' + JSON.stringify(heard));
+    await press('That is right'); await page.waitForTimeout(900); equal([await on(), await page.$eval('.th-acts button', (e) => e.ariaPressed)], ['That is right', 'false'], 'taken back');
     await press('Not so'); await page.keyboard.type('Only at night.'); await page.keyboard.press('Tab'); equal(await on(), 'Save', 'the next'); await page.keyboard.press('Escape'); await page.waitForSelector('.cm-slip', { state: 'hidden' }); equal(await on(), 'Not so', 'after Escape');
   });
 
@@ -63,7 +64,11 @@ try {
         return { below: last > innerHeight, wide: [...v.querySelectorAll('.cl-say > span, .vc-read')].filter((x) => x.getBoundingClientRect().right > x.closest('.vc').getBoundingClientRect().right + 1).length }; });
       await page.waitForFunction(() => { const v = document.querySelector('.voices'); return v.scrollHeight - v.clientHeight - v.scrollTop < 2; }); equal(await cut(), { below: false, wide: 0 }, hash + ' ' + size);
     }
-    await go('#agent-memory/claude/am-1', '.claim'); const sides = await page.$$eval('.cm-side', (l) => l.map((x) => x.clientWidth)); ok(sides.length === 2 && sides.every((w) => w > 180), 'room for what speaks for a claim: ' + sides);
+    for (const [id, sides] of [['am-1', 2], ['am-2', 1]]) for (const [width, height] of [[900, 800], [1280, 800], [1520, 800], [1920, 1080]]) {
+      await page.setViewportSize({ width, height }); await go('#agent-memory/claude/' + id, '.claim .ev-of'); const is = await page.$$eval('.cm-side', (l) => l.filter((x) => x.querySelector('.ev-of')).map((x) => [x.clientWidth, x.querySelector('.ev').scrollWidth - x.querySelector('.ev').clientWidth]));
+      ok(is.length === sides && is.every(([w, over]) => w > 230 && over < 2), `room for what speaks for ${id} at ${width}: ${JSON.stringify(is)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
   });
 

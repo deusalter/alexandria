@@ -4,7 +4,7 @@
      #agent-memory/codex/cx-u-01    one claim, between what speaks for it and what speaks against it */
 import { A, AGENTS, agentName, api, chapterOf, isChapter, openChapter } from '../archive.js';
 import { on } from '../bus.js';
-import { h } from '../dom.js';
+import { h, twin } from '../dom.js';
 import { hand } from '../hand.js';
 import { arrow } from '../menu.js';
 import { sureWord, thread, threads } from '../mind/join.js';
@@ -84,7 +84,7 @@ function again() {
 }
 function drawRead() {
   justRead = true;
-  redraw();
+  redraw({ waits: true }); // the keyboard stays where it is
   justRead = false;
 }
 on('archive:changed', () => {
@@ -151,12 +151,11 @@ async function reply({ id }, stance, text = '') {
 }
 /** What a page shows of a claim that an answer may change. */
 const shown = c => c && JSON.stringify([c.claim, c.status, c.reply?.stance, c.reply?.text, c.sure, c.history?.filter(x => x.by !== 'you').length, c.evidence?.length]);
-/** Drawn again after an answer, and the keyboard is on the same answer as before. */
+/** Drawn again after an answer, and the keyboard is where it was. */
 function answered() {
-  const answers = () => [...document.querySelectorAll('.claim .th-acts button')],
-    held = answers().find(x => x === document.activeElement)?.textContent;
+  const was = document.activeElement;
   redraw();
-  if (held) answers().find(x => x.textContent === held)?.focus({ preventScroll: true });
+  if (!was.isConnected) twin(was)?.focus({ preventScroll: true });
 }
 async function forget(c) {
   const all = claimsOf(c.agent),
@@ -442,18 +441,19 @@ function one(page, c, ctx) {
     });
     const had = (stanceOf(c) === 'not-so' && c.reply.text) || '';
     box.value = had;
-    close = () => {
+    close = (saved = false) => {
       slip.hidden = true;
       acts.hidden = false;
       slip.replaceChildren();
       if (said) said.hidden = false;
       settle();
-      acts.children[1].focus(); // on Not so, where you began
+      if (!saved) acts.children[1].focus(); // on Not so, where you began
     };
     const save = () => {
       const text = box.value.trim() ? box.value : '';
-      close();
+      close(true);
       reply(c, had && !text ? null : 'not-so', text); // your words taken out take back what you said
+      document.querySelectorAll('.claim .th-acts button')[1]?.focus({ preventScroll: true });
     };
     box.addEventListener('input', () => {
       box.style.height = 'auto';
@@ -467,7 +467,7 @@ function one(page, c, ctx) {
         save();
       }
     });
-    slip.replaceChildren(box, h('div', { class: 'th-acts' }, b('Save', save, 'main'), b('Cancel', close)));
+    slip.replaceChildren(box, h('div', { class: 'th-acts' }, b('Save', save, 'main'), b('Cancel', () => close())));
     slip.hidden = false;
     acts.hidden = true;
     if (said) said.hidden = true;
