@@ -1,4 +1,4 @@
-// A note that is being written when the desktop window closes is in the archive afterwards.
+// A note that is being written when the desktop window closes is in the archive afterwards, and so is where you were.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,6 +45,15 @@ else {
       const copied = () => /"unsaved:-notes[^"]*"[^}]*Refused at first/.test(copies());
       await waitForCondition(copied, 'not copied while the window is open, so a crash would lose it', 8000); await close(t); t = null; equal(saved().length, 1, 'not in the archive');
       t = await start(); await t.page.waitForSelector('.book .nt >> text=Refused at first', { timeout: 15000 }); await close(t); t = null; equal(saved().filter((n) => n === 'Refused at first').length, 1, 'kept, once');
+    });
+    await runner.check('where you were as the window closed, and night, are there when the app opens again, however slow the last save was', async () => {
+      const block = () => window.AX.state.page?.flow?.place()?.block || null, state = () => JSON.parse(fs.readFileSync(path.join(archive, 'state.json'), 'utf8'));
+      t = await start(); await t.page.waitForFunction(() => document.querySelector('.page-run')?.scrollHeight > 3000);
+      await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.session.webRequest.onBeforeRequest({ urls: ['*://*/api/state*'] }, (d, go) => setTimeout(go, d.method === 'PUT' ? 400 : 0, {})));
+      const left = await t.page.evaluate(async () => { const s = document.querySelector('.page-run'), f = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); s.scrollTop += 1500; await f(); await f(); window.AX.toggleLight(); return { block: window.AX.state.page.flow.place().block, light: window.AX.store.get('light') }; });
+      ok(left.block, 'the page did not move'); await close(t); t = null;
+      equal([state()['place.' + dir]?.block, state().light], [left.block, left.light], 'the archive knows');
+      t = await start(); await t.page.waitForFunction(block); equal(await t.page.evaluate(() => [window.AX.state.page.flow.place().block, window.AX.store.get('light')]), [left.block, left.light], 'it opens there'); await close(t); t = null;
     });
   } finally { if (t) await t.app.close().catch(() => {}); try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may hold a file of the closed browser for a while */ } }
 }

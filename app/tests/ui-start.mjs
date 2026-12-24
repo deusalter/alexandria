@@ -152,19 +152,57 @@ try {
 
   await runner.check('a book that is gone, or a state that cannot be read, opens the Library', async () => {
     await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#reader/t-gone-1' }) });
-    let page = await visit('/', p => p.route('**/api/state', async r => {
-      if (r.request().method() === 'PUT') await new Promise(done => setTimeout(done, 400));
-      await r.continue().catch(() => {});
-    }));
+    let page = await visit();
     await page.waitForSelector('.page.library');
-    const ctx = page.context();
-    await page.close();
-    await until('the last thing that page had to say', async () => (await stateOf(srv)).lastPlace === '#library');
-    await ctx.close();
+    await page.evaluate(() => AX.store.settled()); // it has nothing more to say, which would mend the file
+    expect((await stateOf(srv)).lastPlace, '#library', 'the place');
+    await page.context().close();
     fs.writeFileSync(path.join(srv.archiveDir, 'state.json'), '{"theme": "tac');
     page = await visit();
     await page.waitForSelector('.page.library');
     expect((await worn(page)).theme, 'mordant', 'the theme');
+    await page.context().close();
+  });
+
+  // A browser ends a page that is busy for half a second while it closes, and the page never comes to send anything.
+  await runner.check('what a page could not say because it was busy when it closed, the next one in that browser knows and says', async () => {
+    const page = await visit();
+    await page.waitForSelector('.page.library');
+    await page.evaluate(() => AX.store.settled());
+    await page.evaluate(() => { AX.store.set('lastPlace', '#studio'); setTimeout(() => { const end = performance.now() + 2500; while (performance.now() < end); }); });
+    await page.close();
+    expect((await stateOf(srv)).lastPlace, '#library', 'the place the archive knows');
+    const next = await page.context().newPage();
+    next.on('pageerror', e => errors.push(e.message));
+    await next.goto(srv.baseUrl + '/', { waitUntil: 'commit' });
+    await next.waitForFunction(() => window.AX?.state.route?.surface === 'studio');
+    await until('the archive is told by the next page', async () => (await stateOf(srv)).lastPlace?.startsWith('#studio'));
+    await next.context().close();
+  });
+
+  await runner.check('before the desktop window closes, the archive has been told everything; one that does not answer holds nobody up', async () => {
+    let held = 400;
+    const page = await visit('/', p => p.route('**/api/state', async r => {
+      if (r.request().method() === 'PUT') await new Promise(done => setTimeout(done, held));
+      await r.continue().catch(() => {});
+    }));
+    await page.waitForSelector('.page.library');
+    const keep = () => page.evaluate(async () => {
+      const t = performance.now(), root = document.documentElement;
+      AX.toggleLight(); AX.store.set('place.w-kept', { at: t });
+      dispatchEvent(new CustomEvent('alexandria:keep'));
+      while (root.dataset.keeping === 'yes') await new Promise(r => setTimeout(r, 20));
+      return { said: root.dataset.keeping || 'kept', took: performance.now() - t, at: t, light: AX.store.get('light') };
+    });
+    const did = await keep(), has = await stateOf(srv);
+    expect(did.said, 'kept', 'the answer');
+    expect(has.light, did.light, 'day or night');
+    expect(has['place.w-kept']?.at, did.at, 'the place');
+    held = 6000;
+    const again = await keep();
+    expect(again.said, 'kept', 'the answer when the archive says nothing: no question is asked');
+    if (again.took > 5000) throw new Error('it held the window for ' + Math.round(again.took) + ' ms');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.context().close();
   });
 

@@ -168,6 +168,14 @@ export const store = {
       mine.splice(0, count); // only now: a save that failed is laid on again with your next change
     }).catch(() => {}));
   },
+  /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
+  settled() {
+    for (const key of unsent) {
+      clearTimeout(timers[key]);
+      sending = sending.then(() => send(key)).catch(() => {});
+    }
+    return sending;
+  },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     memory = {};
