@@ -303,7 +303,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     };
     const names = await closedNames(resolvedArchiveDir);
     const say = (text, beside = '', whole = true) => withoutNames(names, String(text ?? ''), { beside, whole });
-    say.quote = async (text, textId) => say(text, names && textId && /\[/.test(text || '') ? await definedAt(textId) : '', false);
+    // A quotation, and the note on it: a [label] in them may be the chapter's.
+    say.on = async (textId, text, whole = true) => say(text, names && textId && /\[/.test(text || '') ? await definedAt(textId) : '', whole);
     say.wrapped = (ref, provenance, title, text, beside = '') => wrapMaterial(ref, provenance, say(title, `${text}\n${beside}`), say(text, beside));
     return say;
   }
@@ -806,7 +807,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         matchExclusion(exclusions, ann.id, { workId: ann.workId, textId: ann.textId, kind: 'note' }, archiveMap) ||
         (ann.target ? matchExclusion(exclusions, ann.target, { workId: ann.workId, textId: ann.textId }, archiveMap) : null);
       if (ex) return await blockAndLog(ann.id, ex, 'This note is marked private and will not be sent to agents.');
-      const body = [ann.quote ? `Quote: "${await say.quote(ann.quote, ann.textId)}"` : null, ann.note ? `Note: ${say(ann.note)}` : null].filter(Boolean).join('\n');
+      const body = [ann.quote ? `Quote: "${await say.on(ann.textId, ann.quote, false)}"` : null, ann.note ? `Note: ${await say.on(ann.textId, ann.note)}` : null].filter(Boolean).join('\n');
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:read_passage',
@@ -867,7 +868,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
           excluded.push({ ref: a.id, matchedExclusion: ex.ref, reason: ex.reason || 'Marked never to be sent.' });
           continue;
         }
-        const body = [a.quote ? `Quote: "${await say.quote(a.quote, a.textId)}"` : null, a.note ? `Note: ${say(a.note)}` : null].filter(Boolean).join('\n');
+        const body = [a.quote ? `Quote: "${await say.on(a.textId, a.quote, false)}"` : null, a.note ? `Note: ${await say.on(a.textId, a.note)}` : null].filter(Boolean).join('\n');
         entries.push({
           ref: a.id,
           workId: a.workId,

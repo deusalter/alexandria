@@ -42,7 +42,7 @@ book('big', { title: 'Big' }, Array.from({ length: 30 }, (_, i) => ({ blocks: i 
 book('named', { title: 'Book [[Shut/Quincewood]]' }, [{ title: 'About [[Shut/Quincewood]]', blocks: ['A quiet morning.'] }, ...Array.from({ length: 12 }, () => ({ blocks: [LOUD] })), { title: 'Then [[Shut/Quincewood]]', blocks: [`${far} One lantern.`] }]);
 book('open', { title: 'Open [Quincewood]', note: DEFINED }, [{ title: 'Notes on [Quincewood] today', blocks: ['An editorial date [March 1851]', DEFINED, 'Kept. Again [Quincewood].'], footnotes: ['Kept. As [Quincewood] says.', DEFINED] }]);
 const { annotation } = await createAnnotation(dir, { textId: 't-open-1', block: 't-open-1:1', quote: 'An editorial date', note: DEFINED });
-const quoted = (await createAnnotation(dir, { textId: 't-open-1', block: 't-open-1:3', quote: 'Kept. Again [Quincewood].', note: 'Mine.' })).annotation;
+const quoted = (await createAnnotation(dir, { textId: 't-open-1', block: 't-open-1:3', quote: 'Kept. Again [Quincewood].', note: 'Compare [Quincewood] here.' })).annotation;
 const TITLES = ['Kept [then](<../Open/Solo Quince.md> "Solo Quince")', 'Kept [Solo Quince](<../Open/Solo Quince.md>)', 'Kept <a href="../Shut/Quincewood.md">Quincewood</a>', 'Kept [Quincewood](../Shut/Quincewood.md "Quincewood")'];
 const { manuscript } = await createManuscript(dir, { title: 'Draft', kind: 'essay' });
 const about = path.join(dir, 'manuscripts', manuscript.id, fs.readdirSync(path.join(dir, 'manuscripts', manuscript.id)).find((f) => f.endsWith('.json')));
