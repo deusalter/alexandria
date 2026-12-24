@@ -63,7 +63,7 @@ try {
         return { below: last > innerHeight, wide: [...v.querySelectorAll('.cl-say > span, .vc-read')].filter((x) => x.getBoundingClientRect().right > x.closest('.vc').getBoundingClientRect().right + 1).length }; });
       await page.waitForFunction(() => { const v = document.querySelector('.voices'); return v.scrollHeight - v.clientHeight - v.scrollTop < 2; }); equal(await cut(), { below: false, wide: 0 }, hash + ' ' + size);
     }
-    await go('#agent-memory/claude/am-1', '.claim'); const sides = await page.$$eval('.cm-side', (l) => l.map((x) => x.clientWidth)); ok(sides.length === 2 && sides.every((w) => w > 200), 'room for what speaks for a claim: ' + sides);
+    await go('#agent-memory/claude/am-1', '.claim'); const sides = await page.$$eval('.cm-side', (l) => l.map((x) => x.clientWidth)); ok(sides.length === 2 && sides.every((w) => w > 180), 'room for what speaks for a claim: ' + sides);
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
   });
 

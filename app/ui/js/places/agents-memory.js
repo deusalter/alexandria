@@ -134,6 +134,7 @@ async function reply({ id }, stance, text = '') {
     reply: stance ? { stance, text } : null,
   });
   answered();
+  const drawn = shown(c);
   const last = () => latest.get(id) === mine,
     there = () => known.items.some(x => x.id === id); // you may have forgotten it since
   try {
@@ -145,8 +146,11 @@ async function reply({ id }, stance, text = '') {
     failed(e);
   }
   if (last()) latest.delete(id);
-  if (here() && !typing()) answered();
+  // Drawn again only when the archive has it otherwise, or your answer would be said twice.
+  if (here() && !typing() && shown(known.items.find(x => x.id === id)) !== drawn) answered();
 }
+/** What a page shows of a claim that an answer may change. */
+const shown = c => c && JSON.stringify([c.claim, c.status, c.reply?.stance, c.reply?.text, c.sure, c.history?.filter(x => x.by !== 'you').length, c.evidence?.length]);
 /** Drawn again after an answer, and the keyboard is on the same answer as before. */
 function answered() {
   const answers = () => [...document.querySelectorAll('.claim .th-acts button')],
