@@ -8,7 +8,7 @@ import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { iso, longDate } from './daybook.js';
-import { announce, toast } from '../pieces.js';
+import { announce, nowhere, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
@@ -145,10 +145,12 @@ export async function lastNotes() {
   return (await api('GET', '/api/notes/list?' + paths.map(p => 'path=' + encodeURIComponent(p)).join('&'))).notes.filter(n => isNote(n.path));
 }
 
+let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
   let turn = 0,
-    timer = null;
+    timer = null,
+    telling = null;
   P.find = h('input', {
     class: 'nc-find',
     type: 'search',
@@ -158,23 +160,25 @@ export function column(P) {
     oninput: () => {
       sought = P.find.value;
       clearTimeout(timer);
+      clearTimeout(telling); // you have not stopped typing
       timer = setTimeout(draw, 70);
     },
   });
-  P.stop.push(() => clearTimeout(timer));
+  P.stop.push(() => (clearTimeout(timer), clearTimeout(telling)));
   P.seek = words => {
+    told = '';
     P.find.value = sought = words;
     draw();
   };
   const top = moving
     ? h(
         'div',
-        { class: 'nc-top' },
+        { class: 'nc-top', role: 'group', 'aria-label': 'Move ' + stem(moving) + (P.folder ? ' to ' + stem(P.folder) : '') },
         h('span', { class: 'nc-moving' }, stem(moving)),
         b('Put it here', () => putHere(P), 'main'),
         b('Cancel', () => {
           moving = null;
-          redraw();
+          drawnAgain();
         }),
       )
     : h(
@@ -186,6 +190,7 @@ export function column(P) {
   const here = (state.route.arg || '').split('/')[0],
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
   P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('movein', 'Move in'), foot('templates', 'Templates'), foot('trash', 'Trash')));
+  if (moving) top.querySelector('button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
   const entry = n =>
     h(
       'a',
@@ -200,6 +205,8 @@ export function column(P) {
   async function draw() {
     const mine = ++turn;
     if (P.find.value.trim() && !moving) return results(P.find.value.trim(), mine);
+    clearTimeout(telling);
+    told = '';
     let at;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
@@ -349,6 +356,9 @@ export function column(P) {
         }),
       );
     list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
+    // How much there is, for who does not see it, once you have stopped typing.
+    clearTimeout(telling);
+    if (q !== told) telling = setTimeout(() => ((told = q), announce(rows.length ? rows.length + ' found' : 'Nothing found')), 450);
     const same = held && rows.find(r => r.getAttribute('href') === held); // you had moved to it, and something came from elsewhere
     if (same) same.focus();
     else list.scrollTop = 0;
@@ -493,8 +503,13 @@ async function putHere(P) {
     await move(from, (P.folder ? P.folder + '/' : '') + name, movingFolder);
   } catch (e) {
     failed(e);
-    redraw();
+    drawnAgain();
   }
+}
+/** The buttons for moving are gone: the keyboard goes to what stands in their place. */
+function drawnAgain() {
+  redraw();
+  if (nowhere()) document.querySelector('.nc-find')?.focus({ preventScroll: true });
 }
 export async function throwAway(path, then) {
   const from = openPage;
