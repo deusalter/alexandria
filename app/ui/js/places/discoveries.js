@@ -682,9 +682,9 @@ function index(page, kind) {
     for (const r of longest) Object.assign(r.style, { height: 'auto', visibility: 'hidden' });
     view.append(p, ...longest);
     // A few stand there whole, as long as all of them have room.
-    for (const few of all.length <= FEW && !find.value ? [true, false] : [false]) {
-      ix.classList.toggle('few', few);
-      height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + (few ? 40 : 8)));
+    for (const size of all.length <= FEW && !find.value ? ['few', 'few snug', ''] : ['']) {
+      ix.className = `ix ${size}`;
+      height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + (size === 'few' ? 40 : size ? 24 : 8)));
       if (all.length * height <= view.clientHeight) break;
     }
     for (const x of [p, ...longest]) x.remove();
