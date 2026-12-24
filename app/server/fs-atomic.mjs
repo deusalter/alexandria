@@ -286,6 +286,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     }
     if (lastErr) throw lastErr;
 
+    await rememberWritten(filePath, buf);
     await ops.syncDir(dir);
   } catch (err) {
     if (fh) {
@@ -324,6 +325,43 @@ export async function untilKept(work) {
       await new Promise((resolve) => setTimeout(resolve, 20 * tries));
     }
   }
+}
+
+// What this app itself wrote last of each page and each list of records: how it was on disk then, when that was, and of
+// marks the bytes, and when it last wrote those that are no longer among them. The archive's check tells by it what
+// something else did to a file, a program that stopped while writing perhaps, from what you did here.
+const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/]notes|manuscripts)[\\/]/i;
+const COPY_RE = /[\\/]\.?trash[\\/]/;
+const MARKS_RE = /[\\/]notes[\\/][^\\/]+\.jsonl$/i;
+const written = new Map();
+export const lastWritten = () => written;
+async function rememberWritten(filePath, buf) {
+  const key = path.resolve(filePath);
+  if (!KEPT_RE.test(key) || COPY_RE.test(key)) return;
+  const stat = await fs.lstat(key).catch(() => null);
+  if (stat) written.set(key, { stamp: [stat.size, stat.mtimeMs], when: Date.now(), ...(MARKS_RE.test(key) ? { buf, were: leftOut(written.get(key), buf) } : {}) });
+}
+function leftOut(was, buf) {
+  const were = new Map(was?.were);
+  const lines = new Set(buf.toString('utf8').split('\n'));
+  for (const line of was?.buf.toString('utf8').split('\n') || []) {
+    if (!line || lines.has(line)) continue;
+    try { were.set(JSON.parse(line).id, was.when); } catch { /* no mark */ }
+  }
+  return were;
+}
+/** The app moved files into their places, a backup's perhaps: as good as written, and later than any copy of what stood there. */
+export async function rememberMoved(filePaths) {
+  for (const file of filePaths) {
+    const buf = MARKS_RE.test(path.resolve(file)) ? await fs.readFile(file).catch(() => null) : Buffer.alloc(0);
+    if (buf) await rememberWritten(file, buf);
+  }
+}
+/** The app gave a file it has just written another time. */
+export async function rememberTime(filePath) {
+  const was = written.get(path.resolve(filePath));
+  const stat = was && await fs.lstat(filePath).catch(() => null);
+  if (stat) was.stamp = [stat.size, stat.mtimeMs];
 }
 
 export async function atomicWriteJson(filePath, obj, opts = {}) {

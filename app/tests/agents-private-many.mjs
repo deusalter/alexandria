@@ -9,7 +9,7 @@ import { setExternalMcpConfig } from '../server/mcp/index.mjs';
 import { setAllowance, setExclusion } from '../server/memory/index.mjs';
 import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { createManuscript, createMemoryEntry, saveManuscriptChapter } from '../server/writes.mjs';
-import { getMcpServerEntrypoint } from '../server/mcp/setup.mjs';
+import { getMcpServerEntrypoint, prepareIsolatedMcpInvocation } from '../server/mcp/setup.mjs';
 import { clientOf } from './fixtures/agent-programs.mjs';
 
 let failed = 0;
@@ -72,9 +72,11 @@ await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); awai
 await setExternalMcpConfig(dir, { enabled: true, agents: { claude: { connected: true, scope: 'all', projects: [], places: [''] } } });
 
 const client = clientOf([process.execPath, getMcpServerEntrypoint(), '--archive', dir, '--agent', 'claude', '--external'], { cwd: root, env: { ...process.env, ALEXANDRIA_MCP_LAUNCHER_DIR: path.join(root, 'bin') } });
+/** The same agent as the app starts it: it alone may propose a note. */
+const own = await prepareIsolatedMcpInvocation('claude', dir), inside = clientOf([process.execPath, ...own.serverArgs], { cwd: root});
 const search = async (query, more = {}) => (await client.call('search_archive', { query, ...more })).text.replaceAll(query, '…');
 try {
-  await client.start();
+  await client.start(); await inside.start(); await own.cleanup();
   await check('a hidden name lifts no page and no day over the others, at any length of the answer', async () => {
     for (const more of [{}, { limit: 25 }, { limit: 1 }, { kind: 'memory' }, { kind: 'linked-note', limit: 25 }]) {
       const none = await search('lantern zqnowhere', more); ok(/ref="/.test(none), 'nothing is found at all');
@@ -108,12 +110,12 @@ try {
     ok(!wrong.length, wrong.join('\n---\n'));
   });
   await check('a quotation cannot be used to try a hidden name, and one with the name left out is found', async () => {
-    const propose = (quote) => client.call('propose_note', { target: `${manuscript.id}/01`, note: 'x', quote }), right = await propose('after [[Shut/Fjord'), wrong = await propose('after [[Shut/Other');
+    const propose = (quote) => inside.call('propose_note', { target: `${manuscript.id}/01`, note: 'x', quote }), right = await propose('after [[Shut/Fjord'), wrong = await propose('after [[Shut/Other');
     ok(right.refused && right.text === wrong.text, `a right guess says "${right.text}", a wrong one "${wrong.text}"`); ok(!(await propose('left the table')).refused, 'an open quotation is refused');
   });
   await check('a card to an open page stays on its canvas, also when a private page has the same name', async () => {
     const { text } = await client.call('read_passage', { ref: 'note:Board.canvas' }); ok(/"Index\.md"/.test(text) && /an edge/.test(text), `the card is gone: ${text}`); ok(!/Fjord/.test(text), `the private one is named: ${text}`);
   });
-} finally { await client.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+} finally { await client.close().catch(() => {}); await inside.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
