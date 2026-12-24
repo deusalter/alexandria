@@ -5,14 +5,17 @@ import { runs } from '../desk/passage.js';
 import { crossing, plies } from './plies.js';
 
 export const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, entries = (r) => [...r.changes, ...r.pages, ...r.gone];
-const MOST = 7, LIVE = ['made', 'waiting'], live = (l) => l.filter((e) => LIVE.includes(e.state)), base = (p) => p.split('/').at(-1).replace(/\.md$/i, '');
-export const counted = (r) => [[live(r.changes).length, 'change'], [live(r.pages).length, 'page']].filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ');
+const MOST = 7, FEW = 4, LIVE = ['made', 'waiting'], live = (l) => l.filter((e) => LIVE.includes(e.state)), base = (p) => p.split('/').at(-1).replace(/\.md$/i, '');
+const still = (r) => (r.found || []).filter((f) => f.state === 'open');
+export const counted = (r) => [[live(r.changes).length, 'change'], [live(r.pages).length, 'page'], [still(r).length, 'place']].filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ');
 /** Who did it, and whose a change or a page is when several did. */
 export const handOf = (r, e) => e?.by || r.agent, whoDid = (r, agentName) => (r.agents || [r.agent]).map(agentName).join(', ');
 /** What it was about, by its name. */
 export const called = (r, title) => (r.about.part && !r.about.name ? 'These words' : r.name || (r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title()));
 /** Something of it still waits for your eye. */
-export const unseen = (r) => r.state === 'done' && entries(r).some((e) => !e.seen && LIVE.includes(e.state));
+export const unseen = (r) => r.state === 'done' && (entries(r).some((e) => !e.seen && LIVE.includes(e.state)) || still(r).some((f) => !f.seen));
+/** For the thread: which places of what was found hang together, and how much is read. */
+export const drawnOf = (r) => ({ found: still(r).filter((f) => f.first.f != null || f.second?.f != null).map((f) => { const l = [f.first.f, f.second?.f].filter((x) => x != null); return { id: f.id, by: f.by, disputed: f.disputed, first: l[0], second: f.second && l.length > 1 ? l[1] : null }; }), ink: r.agent, done: r.state === 'running' && r.reading && !r.found ? r.reading.done / Math.max(1, r.reading.of) : null });
 
 const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
 /** A change as one reads it: the words that went struck through, the new ones beside them, of the rest only what is near. */
@@ -20,7 +23,7 @@ function changed(c) {
   const list = runs(c.words, c.instead), out = []; let at = 0; for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) out.push(h('s', null, read(c.words.slice(x.from, x.to)))); if (x.insert) out.push(h('b', null, read(x.insert))); at = x.to; } out.push(few(read(c.words.slice(at)), false, true)); return out;
 }
 
-// room: { agentName, wide(), gloss, go(hash), act(r, what, body), answer(r), here: the note it stands beside, if it does, to(change) in it }
+// room: { no(n): the number a chapter has on the page, there(r, side) goes to it, mend(r, found), point(r, id): shows its arc, agentName, wide(), gloss, go(hash), act(r, what, body), answer(r), here: the note it stands beside, if it does, to(change) in it }
 export function makeBack(room) {
   const word = (text, fn, more = {}) => h('button', { type: 'button', class: 'thr-act', onclick: fn, ...more }, text), ids = (l) => ({ only: l.map((e) => e.id) });
   function sheet(agent, title, path, open, inside) { return h(open ? 'button' : 'div', { ...(open && { type: 'button', onclick: () => room.go('#human-memory/n/' + path.split('/').map(encodeURIComponent).join('/')) }), class: 'thr-sheet', 'data-agent': agent }, h('span', { class: 'thr-text' }, h('span', { class: 'thr-title' }, title), inside)); }
@@ -31,13 +34,22 @@ export function makeBack(room) {
   const doubts = (r, e) => e.doubts.map((d) => h('p', { class: 'thr-doubt' }, named(d.by), ' ', d.why, ' ', quoted(d))).concat(e.answer ? h('p', { class: 'thr-doubt' }, named(handOf(r, e)), ' ', e.answer) : []);
   /** What they do not agree on: your words stand until you say. */
   const dispute = (r, e) => { const gone = r.gone.includes(e); return h('div', { class: 'thr-dispute', 'data-agent': handOf(r, e) }, crossing(handOf(r, e), e.doubts[0].by), h('p', { class: 'thr-p is-waiting' }, h('i', null, e.where || e.title), ' ', e.words !== undefined ? changed(e) : gone ? 'Goes to the trash.' : ''), doubts(r, e), h('div', { class: 'thr-acts' }, word(gone ? 'Let it go' : e.words === undefined ? 'Keep the page' : 'Put it in', () => room.act(r, 'take', ids([e]))), word('Leave it', () => room.act(r, 'leave', ids([e]))))); };
+  /** What does not hold: why, and the words on both sides, each a way there. The first few; the others when you want them. */
+  function finding(r, f) {
+    const place = (s) => h('button', { type: 'button', class: 'thr-there', onclick: () => room.there(r, s) }, h('i', null, s.n ? String(room.no?.(s.n) ?? s.n) : base(s.path)), ' ', h('q', null, s.words.length > 110 ? s.words.slice(0, 100).replace(/\s+\S*$/, '') + '…' : s.words));
+    const el = h('div', { class: 'thr-found', 'data-agent': f.by, 'data-id': f.id, role: 'group', 'aria-label': f.why }, h('p', { class: 'thr-why' }, f.why), place(f.first), f.second ? place(f.second) : '', f.doubts ? doubts(r, f) : '', h('div', { class: 'thr-acts' }, word('Mend it', () => room.mend(r, f)), word('It is meant', () => room.act(r, 'leave', ids([f])))));
+    for (const on of ['pointerenter', 'focusin']) el.addEventListener(on, () => room.point?.(r, f.id)); for (const off of ['pointerleave', 'focusout']) el.addEventListener(off, () => room.point?.(r, null)); return el;
+  }
+  function findings(r) { const l = still(r), rest = l.length > FEW + 1 ? l.slice(FEW) : [], more = rest.length && word(`${rest.length} more`, () => { all.add(r.id); more.replaceWith(...rest.map((f) => finding(r, f))); }), some = all.has(r.id) ? l : rest.length ? l.slice(0, FEW) : l; return [h('div', { class: 'thr-finds' }, some.map((f) => finding(r, f)), all.has(r.id) || !rest.length ? '' : more)]; } const all = new Set();
   /** cur: the id of the change you are at. */
   return function body(r, cur) {
     const c = cur && r.changes.find((x) => x.id === cur), several = !!r.agents, asked = h('p', { class: 'thr-asked' }, r.ask), out = [];
     if (r.state === 'running' && r.parts?.length) return [plies(r, asked, room.agentName, room.wide()), h('div', { class: 'thr-acts' }, word('Stop', () => room.act(r, 'stop')))];
+    if (r.state === 'running' && r.reading) return [asked, h('div', { class: 'thr-acts' }, r.agents.map(named), h('span', null, r.found ? '' : `${r.reading.done} of ${r.reading.of}`), word('Stop', () => room.act(r, 'stop')))];
     if (r.state === 'running') return [asked, h('div', { class: 'thr-acts' }, named(r.agent), word('Stop', () => room.act(r, 'stop')))];
     if (r.state === 'stopped') return [asked, h('p', { class: 'thr-notice' }, r.problem || 'Stopped.'), h('div', { class: 'thr-acts' }, word('Go on', () => room.act(r, 'go-on')))];
     if (r.state === 'back') return [asked, h('div', { class: 'thr-acts' }, h('span', null, 'Taken back.'), word('Put it in again', () => room.act(r, 'take')))];
+    if (r.against) { const l = still(r); return [asked, l.length ? findings(r) : h('p', { class: 'thr-notice' }, r.found?.length ? 'Nothing is left.' : 'Nothing was found.'), r.problem || r.unasked ? h('p', { class: 'thr-notice' }, r.problem || r.unasked) : ''].flat(); }
     const open = !c && entries(r).filter((e) => e.disputed && e.state === 'waiting'), pages = live(r.pages).filter((p) => p.path !== room.here && !open?.includes?.(p)), notes = live(r.changes).filter((x) => !open?.includes?.(x) && x.path && (x.path !== room.here || x.state === 'waiting')), lost = r.changes.filter((x) => x.state === 'lost' || (x.n && x.state === 'waiting' && !x.suggestion && !x.disputed)).concat(r.dropped || []), waits = [...pages, ...notes].filter((x) => x.state === 'waiting');
     if (!c && pages.length + notes.length) {
       const all = [...pages.map((p) => page(r, p)), ...[...Map.groupBy(notes, (x) => x.path)].map(([path, l]) => note(r, path, l))], rest = all.length > MOST + 1 ? all.slice(MOST) : [], more = rest.length && word(`${rest.length} more`, () => more.replaceWith(...rest)); out.push(h('div', { class: 'thr-sheets', 'data-many': Math.min(4, all.length) }, rest.length ? [...all.slice(0, MOST), more] : all));
