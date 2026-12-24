@@ -11,6 +11,8 @@ async function open(chapters, n = '01', { theme = 'mordant', ...how } = {}, fill
 }
 const settle = (p) => p.evaluate(() => new Promise((r) => { let n = 6; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); }));
 const within = async (what, name) => { for (let i = 0; i < 160; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+const until = async (look, fits, name) => { let x; try { await within(async () => fits(x = await look()), name); } catch (e) { throw new Error(`${e.message}, but ${JSON.stringify(x)}`); } };
+const foot = (p, want) => until(() => p.textContent('.read-n'), (x) => want.test(x), `the foot says ${want}`), closed = (p) => until(() => p.evaluate((s) => [document.querySelector(s)?.ariaLabel || '', AX.state.page.view.hasFocus, document.activeElement?.className], PANEL), ([a, b]) => !a && b, 'closed, and the keys are in the text');
 const put = (p, text, whole = true) => p.evaluate(([text, whole]) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + (whole ? text.length : 0); v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, [text, whole]);
 const before = (p) => p.evaluate(() => { const v = AX.state.page.view, h = v.state.selection.main.head; return v.state.sliceDoc(Math.max(0, h - 6), h); }), doc = (p) => p.evaluate(() => AX.state.page.view.state.doc.toString());
 const names = (p) => p.$$eval(ROW + ' .pp-t', (l) => l.map((x) => x.firstChild.textContent)), chosen = (p) => p.textContent(ROW + '[aria-selected=true] .pp-t'), keys = async (p, ...l) => { for (const k of l) await p.keyboard.press(k); await settle(p); };
@@ -24,7 +26,7 @@ const checks = [
   }),
   () => check('Contents: a double press goes there and closes, also when what stood above has folded in between', async () => {
     const many = Array.from({ length: 8 }, (_, i) => `Scene ${i + 1} is here.`).join('\n\n***\n\n'), { p } = await open([['One', many], ['Two', 'Two here.'], ['Three', 'Three here.'], ['Four', 'Four here.']]);
-    await contents(p); const b = await box(p, 'Four'); await p.mouse.dblclick(b.x + 60, b.mid); await p.waitForFunction((s) => !document.querySelector(s), PANEL); await p.waitForFunction(() => AX.state.page.view.hasFocus); await p.keyboard.type('Yes. '); ok((await doc(p)).includes('Yes. Four here.'), 'and you write there');
+    await contents(p); const b = await box(p, 'Four'); await p.mouse.dblclick(b.x + 60, b.mid); await closed(p); await p.keyboard.type('Yes. '); ok((await doc(p)).includes('Yes. Four here.'), 'and you write there');
   }),
   () => check('Contents: undo leaves you on what you had moved, a scene or a heading, and doing it again too', async () => {
     const { p } = await open([['One', SCENES], ['Two', 'Begin.\n\n## Bow\n\nA.\n\n## Stern\n\nB.\n']]);
@@ -59,8 +61,8 @@ const checks = [
   }),
   () => check('chosen down into the next name, the last paragraph is what is chosen: counted without the footnotes out of sight, and moved', async () => {
     const { a, p } = await open([['One', 'A gull[^1].\n\nThree more words.\n\n[^1]: Seen from the bar at noon.\n'], ['Two', 'Two here.']]); await put(p, 'Three', false); await keys(p, 'Shift+ArrowDown'); equal(await p.evaluate(() => { const { from, to } = AX.state.page.view.state.selection.main; return AX.state.page.view.state.sliceDoc(from, to).includes('Seen from'); }), true, 'the footnote lies in between');
-    await p.waitForFunction(() => /^3 chosen/.test(document.querySelector('.read-n').textContent)); await keys(p, 'Alt+ArrowUp'); await within(() => a.files()['01'] === 'Three more words.\n\nA gull[^1].\n\n[^1]: Seen from the bar at noon.\n', 'moved'); equal(a.files()['02'], 'Two here.', 'and nothing else');
-    await p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc.toString(); v.dispatch({ selection: { anchor: d.indexOf('A gull'), head: d.indexOf('noon.') + 5 } }); }); await p.waitForFunction(() => /^8 chosen/.test(document.querySelector('.read-n').textContent));   // a footnote is chosen with its number
+    await foot(p, /^3 chosen/); await keys(p, 'Alt+ArrowUp'); await within(() => a.files()['01'] === 'Three more words.\n\nA gull[^1].\n\n[^1]: Seen from the bar at noon.\n', 'moved'); equal(a.files()['02'], 'Two here.', 'and nothing else');
+    await p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc.toString(); v.dispatch({ selection: { anchor: d.indexOf('A gull'), head: d.indexOf('noon.') + 5 } }); }); await foot(p, /^8 chosen/);   // a footnote is chosen with its number
   }),
   () => check('beside the page a picture and a canvas stand under their names, and another chapter has no edge of its own in any theme that draws one', async () => {
     const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'), { p } = await open([['One', 'Nobody spoke.'], ['Two', 'Two here.']], '01', { theme: 'zwischenraum', viewport: { width: 1500, height: 800 } }, async (a) => { await a.api('POST', '/api/notes/file', { folder: 'Coast', title: 'Log', content: 'See [[kelp.png]] and [[Chart.canvas]].\n' }); const at = path.join(a.dir, 'memory', 'notes', 'Coast'); fs.writeFileSync(path.join(at, 'kelp.png'), PNG); fs.writeFileSync(path.join(at, 'Chart.canvas'), JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Bar', x: 0, y: 0, width: 200, height: 80 }], edges: [] })); });
