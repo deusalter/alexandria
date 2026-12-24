@@ -2,6 +2,8 @@
 // and justified lines gape without it. The page is set with soft hyphens (U+00AD) at these places;
 // they are never part of the book's text: offsets.js skips them and copying removes them.
 export const SHY = '\u00AD';
+/** Words as the browser gives them, with the letters and spaces they are written with (lines.js holds some lines together). */
+export const asWritten = (s) => s.replaceAll(SHY, '').replaceAll('\u00A0', ' ');
 const OF = '../vendor/hyph-utf8/', LOAD = { en: () => import('../vendor/hyphen/en-us.js') }; for (const id of ['da', 'de', 'el', 'es', 'fr', 'it', 'la', 'nl', 'pl', 'pt']) LOAD[id] = () => import(`${OF}${id}.js`);
 const ready = new Map(), here = new Map();
 
@@ -44,11 +46,11 @@ export function makeHyphenator(patterns, lang = 'en') {
     return b;
   };
   // A capitalised word is most often a name: it is left whole unless it is long, and then broken well inside it.
-  // In German every noun has a capital, and is broken like any other word.
+  // In German every noun has a capital, and is broken like any other word, but not UNESCO.
   // A text that carries its own soft hyphens is left alone, or they could not be told apart from ours.
-  // The last word is left whole too: half a word is a poor last line.
-  const soften = (text) => text.includes(SHY) ? text : text.replace(WORD, (w, at) => {
-    const name = lang !== 'de' && w[0] !== w[0].toLowerCase(), all = letters(w); if (all < (name ? LONG : MIN_WORD) || text.length - at - w.length < 3) return w;
+  // The last word is left whole too: half a word is a poor last line. goesOn: these are not the last words of the paragraph.
+  const soften = (text, goesOn = false) => text.includes(SHY) ? text : text.replace(WORD, (w, at) => {
+    const name = w[0] !== w[0].toLowerCase() && (lang !== 'de' || w === w.toUpperCase()), all = letters(w); if (all < (name ? LONG : MIN_WORD) || (!goesOn && text.length - at - w.length < 3)) return w;
     let b = breaks(w); if (name) b = b.filter((i) => { const n = letters(w.slice(0, i)); return n >= INSIDE && all - n >= INSIDE; }); if (!b.length) return w;
     let out = '', last = 0;
     for (const i of b) { out += w.slice(last, i) + SHY; last = i; }
