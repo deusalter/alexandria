@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { isExcluded, setExclusion } from '../server/memory/privacy.mjs';
 import { marksApart, marksIn } from '../ui/js/marks.js';
 
 const runner = createRunner(), errors = [];
@@ -82,6 +83,27 @@ try {
     await button('Bring back').press('Enter');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
     must(fs.readFileSync(at(file), 'utf8') === then, 'not brought back');
+  });
+  const api = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, ...(await r.json()) }));
+  const revNow = async v => (await fetch(`${srv.baseUrl}/api/history/page/version?path=${file}&versionId=${v}`, { headers: srv.headers }).then(r => r.json())).currentRev;
+  const fourth = 'snap:' + (four.id || four.snapshot.id), back = async rev => api('POST', '/api/history/page/restore', { path: file, versionId: fourth, mode: 'replace', expectedCurrentRev: rev });
+  await runner.check('a note you write at that very moment is not written over, whichever comes first', async () => {
+    for (const wait of [0, 5, 15, 40]) {
+      put(file, now); const rev = await revNow(fourth), words = 'Just now, ' + wait;
+      const write = () => api('POST', '/api/annotations', { textId: 't-pilots-2', block: '4', quote: q(4), start: 0, end: q(4).length, note: words, kind: 'note' });
+      const [done, made] = await Promise.all(wait ? [back(rev), new Promise(r => setTimeout(r, wait)).then(write)] : [write().then(x => x), back(rev)].reverse());
+      must(made.status === 201 && [200, 409].includes(done.status), `${made.status} and ${done.status}`);
+      must(fs.readFileSync(at(file), 'utf8').includes(words), `written ${wait} ms after, and gone (brought back: ${done.status})`);
+    }
+  });
+  await runner.check('a private mark that had another id on that day is private under that one too; the others are not', async () => {
+    put(file, [mark('a-01-abcdef', '1:1', q(1), 'The keeper went first.', { uids: ['u-a-01'] }), ...kept].join('\n') + '\n'); await setExclusion(srv.archiveDir, 'a-01-abcdef');
+    must((await back(await revNow(fourth))).status === 200, 'not brought back');
+    must(await isExcluded(srv.archiveDir, 'a-01'), 'it is open'); must(!(await isExcluded(srv.archiveDir, 'a-02')) && !(await isExcluded(srv.archiveDir, 'a-13')), 'too much is private');
+  });
+  await runner.check('the marks of a book that you removed come back without opening another book', async () => {
+    must((await api('DELETE', '/api/works/w-pilots')).status === 200, 'not removed'); put(file, now); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${file}?v=${encodeURIComponent(fourth)}`); await shows('The winter again.');
+    await button('Bring back').press('Enter'); await page.waitForFunction(() => /^#days$/.test(location.hash)); must(fs.readFileSync(at(file), 'utf8') === then, 'not brought back');
   });
   await runner.check('nothing failed on the page', () => must(!errors.length, errors.join('; ')));
 } catch (e) {

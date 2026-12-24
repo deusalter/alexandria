@@ -31,7 +31,9 @@ export function mount(main, route, ctx) {
 
   const press = (label, act, cls = '') => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act }, label);
   const ofBook = () => all?.domain === 'annotations';
-  const home = () => ((all?.currentExists || ofBook()) && all.openRoute) || '#human-memory';
+  const away = () => ofBook() && !A.get(all.path.split('/').pop().replace(/\.jsonl$/, '')); // the book itself is not in the Library any more
+  const home = () => (away() ? '#days' : ((all?.currentExists || ofBook()) && all.openRoute) || '#human-memory');
+  const there = () => (away() ? '#days' : open.openRoute || home());
   function name() {
     if (all.domain === 'manuscript' || ofBook()) return named({ domain: all.domain, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
@@ -54,9 +56,9 @@ export function mount(main, route, ctx) {
   const bringBack = () => act(async () => {
     const done = await restore(open.version.id, open.currentRev);
     await fresh();
-    if (!gone) go(open.openRoute || home(), { replace: true });
+    if (!gone) go(there(), { replace: true });
     toast('Brought back.', 8000, done.checkpointId ? { label: 'Undo', run: async () => {
-      try { await restore('snap:' + done.checkpointId, done.newRev); await fresh(); go(open.openRoute || home()); toast('As it was.'); }
+      try { await restore('snap:' + done.checkpointId, done.newRev); await fresh(); go(there()); toast('As it was.'); }
       catch (e) { toast(e.status === 409 ? 'You have written on it since. It stays.' : 'Not saved. Try again.'); }
     } } : null);
   });
