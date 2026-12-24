@@ -9,14 +9,14 @@ import { FOLDER, NAME, pictureIn, wayOf } from '../../ui/studio/picture.js';
 /**
  * Takes pictures out of a file, each under a name of its own; the same one twice is kept once.
  * `read(where)` answers with the bytes, or null. `cut` is how much of each side ([left, top, right, bottom], from 0 to 1)
- * Word does not show.
+ * Word does not show, and `turn` how many quarters it was turned there to the right.
  */
 export function picturesFrom(read) {
   const all = new Map(), known = new Map();
   return {
-    all, // name -> { data, mime, width, height, cut? }
-    take(where, cut = null) {
-      const key = `${where} ${cut || ''}`;
+    all, // name -> { data, mime, width, height, cut?, turn? }, all but the bytes as it is looked at
+    take(where, { cut = null, turn = 0 } = {}) {
+      const key = `${where} ${cut || ''} ${turn}`;
       if (known.has(key)) return known.get(key);
       let data = null;
       try { data = read(where); } catch { /* a damaged one is left out, and the words come */ }
@@ -25,7 +25,9 @@ export function picturesFrom(read) {
       const stem = slugify(path.posix.basename(where).replace(/\.[^.]*$/, ''), 'picture');
       let name = stem + is.ext;
       for (let n = 2; all.has(name); n++) name = `${stem}-${n}${is.ext}`;
-      all.set(name, { data, mime: is.mime, width: is.width, height: is.height, ...(cut ? { cut: asSeen(cut, wayOf(data)) } : {}) });
+      // A photograph that says itself how it was held is turned by that, and Word's turning is the same one said twice.
+      const way = wayOf(data), lies = way > 4;
+      all.set(name, { data, mime: is.mime, width: lies ? is.height : is.width, height: lies ? is.width : is.height, ...(cut ? { cut: asSeen(cut, way) } : {}), ...(turn && way === 1 ? { turn } : {}) });
       known.set(key, name);
       return name;
     },
@@ -36,7 +38,7 @@ export function picturesFrom(read) {
 const asSeen = ([l, t, r, b], way) => ({ 3: [r, b, l, t], 6: [b, l, t, r], 8: [t, r, b, l] })[way] || [l, t, r, b];
 
 /** What the page is told of them beside the words: where a chapter names each, and how large it is. */
-export const toldOf = (pictures) => [...pictures || []].map(([name, { width, height, cut }]) => ({ src: FOLDER + name, width, height, ...(cut ? { cut } : {}) }));
+export const toldOf = (pictures) => [...pictures || []].map(([name, { width, height, cut, turn }]) => ({ src: FOLDER + name, width, height, ...(cut ? { cut } : {}), ...(turn ? { turn } : {}) }));
 
 /** The names a draft's chapters call pictures by. */
 export const namedIn = (chapters) => new Set(chapters.flatMap((c) => String(c.text ?? '').split(/\r?\n/).map((line) => pictureIn(line)?.name).filter(Boolean)));

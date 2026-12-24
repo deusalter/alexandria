@@ -1,7 +1,7 @@
 // Bringing a draft in: the whole of it, with a line across wherever it will be cut into chapters. A cut is made between two
 // paragraphs, taken away, or left; nothing is kept until it is right. The words are the person's, and are only divided.
 import { h } from '../js/dom.js';
-import { captioned, FOLDER, pictureIn } from '../studio/picture.js';
+import { captioned, FOLDER, pictureIn, turned } from '../studio/picture.js';
 import { chosen, inFolder, isProjectFile, projectIn } from './scrivener.js';
 
 const count = (t) => captioned(t).match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu)?.length || 0, many = (n) => n.toLocaleString('en');
@@ -22,14 +22,15 @@ export function join(pieces, i) {
 export const FILES = '.docx,.md,.markdown,.txt,.zip';
 
 // ---- its pictures: src -> { url, blob, width, height }. They come with the draft, and go with the chapters that name them. ----
-/** What Word shows of a picture whose sides were cut off there: { blob, width, height }. */
-async function cutTo(blob, [l, t, r, b]) {
-  const all = await createImageBitmap(blob), wide = 1 - l - r, high = 1 - t - b, c = h('canvas', { width: Math.max(1, Math.round(all.width * wide)), height: Math.max(1, Math.round(all.height * high)) }); c.getContext('2d').drawImage(all, -all.width * l, -all.height * t); all.close();
+/** A picture as Word shows it, where its sides were cut off or it was turned there; a photograph held sideways is set upright, as in pictures.js. */
+async function asShown(blob, [l, t, r, b] = [0, 0, 0, 0], turn = 0) {
+  const all = await createImageBitmap(blob), w = Math.max(1, Math.round(all.width * (1 - l - r))), k = Math.max(1, Math.round(all.height * (1 - t - b))), c = h('canvas', { width: turn % 2 ? k : w, height: turn % 2 ? w : k }), g = c.getContext('2d');
+  g.translate(c.width / 2, c.height / 2); g.rotate(turn * Math.PI / 2); g.drawImage(all, -all.width * l - w / 2, -all.height * t - k / 2); all.close();
   const out = await new Promise((done) => c.toBlob(done, blob.type, .92)); return out && { blob: out, width: c.width, height: c.height };
 }
 async function picturesIn(told, files) {
   const by = new Map(files.map((f) => [FOLDER + f.name, f])), out = new Map();
-  for (const { src, width, height, cut } of told || []) { const file = by.get(src); if (file) out.set(src, (cut && await cutTo(file, cut).catch(() => null)) || { blob: file, width, height }); }
+  for (const { src, width, height, cut, turn } of told || []) { const file = by.get(src); if (file) out.set(src, ((cut || turn || turned(new Uint8Array(await file.arrayBuffer()))) && await asShown(file, cut, turn).catch(() => null)) || { blob: file, width, height }); }
   for (const p of out.values()) p.url = URL.createObjectURL(p.blob); return out;
 }
 const forget = (draft) => { for (const p of draft?.pictures.values() || []) URL.revokeObjectURL(p.url); };

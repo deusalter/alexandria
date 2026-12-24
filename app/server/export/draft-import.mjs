@@ -787,19 +787,21 @@ function finalizeChapters(rawChapters, fallbackTitle) {
 // Word (.docx) parser
 // ---------------------------------------------------------------------------
 
-/** The pictures in a drawing, one after the other: which file of the document each is, and how much of its sides is cut off. */
-function drawnPictures(nodes, out = []) {
+/** The pictures in a drawing, one after the other: which file of the document each is, what is cut off its sides, and how it was turned. */
+function drawnPictures(nodes, out = [], turned = 0) {
   const rect = findChild(nodes, 'srcRect');
+  const rot = Number(getAttr(findChild(nodeChildren(findChild(nodes, 'spPr')), 'xfrm'), 'rot')) || 0;
+  const turn = (((Math.round(rot / 5400000) % 4) + 4) % 4) || turned;
   for (const node of nodes) {
     const lname = localName(nodeTag(node) || '');
     const kids = nodeChildren(node);
     if (lname === 'blip') {
       const cut = ['l', 't', 'r', 'b'].map((side) => Math.max(0, Number(getAttr(rect, side)) || 0) / 100000);
-      out.push({ type: 'picture', id: getAttr(node, 'embed'), cut: cut.some((x) => x > 0.002) && cut[0] + cut[2] < 1 && cut[1] + cut[3] < 1 ? cut : null });
+      out.push({ type: 'picture', id: getAttr(node, 'embed'), cut: cut.some((x) => x > 0.002) && cut[0] + cut[2] < 1 && cut[1] + cut[3] < 1 ? cut : null, turn });
     } else if (lname === 'imagedata') {
-      out.push({ type: 'picture', id: getAttr(node, 'id') || getAttr(node, 'relid'), cut: null });
+      out.push({ type: 'picture', id: getAttr(node, 'id') || getAttr(node, 'relid'), cut: null, turn });
     } else if (lname !== 'txbxContent' && lname !== 'Fallback') {
-      drawnPictures(kids, out);
+      drawnPictures(kids, out, turn);
     }
   }
   return out;
@@ -1257,7 +1259,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
 
   for (const tok of rawTokens) {
     if (tok.type === 'picture') {
-      pictures.push({ id: tok.id, cut: tok.cut, after: sawContent, turned: leadingPageBreak });
+      pictures.push({ id: tok.id, cut: tok.cut, turn: tok.turn, after: sawContent, newPage: leadingPageBreak });
       continue;
     }
     if (tok.type === 'pageBreak') {
@@ -1743,15 +1745,15 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   // Where a picture stands in the document is read here, and which file of the zip it is.
   const found = picturesFrom(zip.readEntryBytes);
   let leftOut = 0;
-  const stand = ({ id, cut, caption, turned }) => {
+  const stand = ({ id, cut, turn, caption, newPage }) => {
     const rel = docRels.get(id);
-    const name = rel && !/^external$/i.test(rel.targetMode) ? found.take(path.posix.resolve('/word', rel.target).slice(1), cut) : null;
+    const name = rel && !/^external$/i.test(rel.targetMode) ? found.take(path.posix.resolve('/word', rel.target).slice(1), { cut, turn }) : null;
     if (!name) leftOut += 1;
     const said = caption ? renderInlineTokens(caption, null, { escapeInline: true }).replace(/\s+/g, ' ').trim() : '';
     const line = (words) => `![${words}](${FOLDER}${name})`;
     // Its caption stands under it as words where the picture cannot come, or could not be read again as a caption.
     const picture = !name ? escapeMarkdownBlockStart(said) : pictureIn(line(said))?.caption === said ? line(said) : `${line('')}\n\n${escapeMarkdownBlockStart(said)}`;
-    return picture ? [{ picture, turned, listInfo: null }] : [];
+    return picture ? [{ picture, newPage, listInfo: null }] : [];
   };
 
   readNoteCrossReferences(nodeChildren(bodyEl));
@@ -1767,8 +1769,8 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     if (pendingSection) p.newSection = true;
     pendingSection = Boolean(p.endsSection);
     const hasContent = Boolean(p.plainText || p.tokens.some((t) => t.type === 'footnote'));
-    const own = p.pictures.filter((x) => hasContent && !x.after).flatMap((x) => stand({ ...x, turned: true }));
-    const loose = p.pictures.filter((x) => !hasContent || x.after).flatMap((x) => stand({ ...x, turned: !hasContent && (x.turned || pendingBreak) }));
+    const own = p.pictures.filter((x) => hasContent && !x.after).flatMap((x) => stand({ ...x, newPage: true }));
+    const loose = p.pictures.filter((x) => !hasContent || x.after).flatMap((x) => stand({ ...x, newPage: !hasContent && (x.newPage || pendingBreak) }));
     if (!hasContent) {
       waiting.push(...loose);
       if (p.leadingPageBreak || p.trailingPageBreak) pendingBreak = true;
@@ -1964,10 +1966,10 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   let hasSplit = false;
   let ahead = []; // pictures that stand before the first words of the chapter to come
 
-  /** A picture above a heading ends the chapter before it, unless the page was turned between the two. */
+  /** A picture above a heading ends the chapter before it, unless a new page began between the two. */
   function putAbove(p) {
-    const turned = p.above.findIndex((x) => x.turned);
-    const before = currentTitle === null && currentParas.length === 0 ? 0 : turned < 0 ? p.above.length : turned;
+    const opens = p.above.findIndex((x) => x.newPage);
+    const before = currentTitle === null && currentParas.length === 0 ? 0 : opens < 0 ? p.above.length : opens;
     currentParas.push(...p.above.slice(0, before));
     ahead.push(...p.above.slice(before));
   }
