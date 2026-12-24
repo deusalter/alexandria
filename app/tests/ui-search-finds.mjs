@@ -41,6 +41,15 @@ try {
     await opened('hawser', 'Is the hawser too much'); ok(await at() === '#studio/' + text, 'not at its chapter: ' + await at());
     await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
   });
+  await runner.check('of two questions with the same words the one you moved to stays the one, when the notes come after it', async () => {
+    for (const id of ['s-4', 's-5']) asked(id, 'Where does the grapnel lie?', { ref: 'library', quote: '' }, 'library');
+    await page.waitForFunction(() => ALEXANDRIA.summons.length === 5);
+    let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/notes/list?*', async (r) => { await held; await r.continue(); });
+    if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k');
+    await page.locator('#finder input').fill('grapnel'); await page.waitForFunction(() => document.querySelectorAll('.fi-hit').length === 2);
+    await page.keyboard.press('ArrowDown'); const on = () => page.locator('.fi-hit[aria-selected=true]').getAttribute('data-i'); ok(await on() === '1', 'not on the second');
+    go(); await page.waitForSelector('.fi-list[aria-busy=false]'); ok(await on() === '1', 'you are on the first again'); await page.unroute('**/api/notes/list?*');
+  });
   await runner.check('what an agent claims is found under its title', async () => {
     const r = await type('binnacle'); ok(/binnacle.*How you read the sea/.test(r[0] || ''), r.join(' / ') || 'nothing');
   });
@@ -51,6 +60,9 @@ try {
     await type('lantern'); await page.waitForFunction(() => { const e = document.querySelector('.fi-see'); return e.scrollHeight > e.clientHeight + 40; });
     const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - innerWidth }; });
     ok(far.bar >= 20 && Math.abs(far.end) <= 1 && Math.abs(far.out) <= 1, JSON.stringify(far));
+    // Nor can it be moved sideways. These browsers draw no bar: an edge as wide takes the same room.
+    const aside = await page.evaluate(() => { const see = document.querySelector('.fi-see'); see.style.borderRight = '15px solid transparent'; see.scrollLeft = 50; const by = see.scrollLeft; see.style.borderRight = ''; see.scrollLeft = 0; return by; });
+    ok(aside === 0, 'it goes ' + aside + ' px sideways');
   });
   await runner.check('books are added from Search, wherever you are, and you stay there', async () => {
     ok(/^Add books/.test((await type('add bo'))[0]), (await rows()).join(' / '));

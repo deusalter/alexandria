@@ -31,7 +31,7 @@
 /* Its bar stands in the margin of the window, and what is in it ends where the bar above ends, with a bar or without. */
 .fi-see { overflow: hidden auto; min-height: 0; margin: var(--s-3) calc(var(--edge) * -1) 0 0; padding: var(--s-4) var(--edge) var(--s-6) var(--s-6); border-left: 1px solid var(--rule); outline: 0 !important; scrollbar-width: thin; }
 .fi-see:empty { border-color: transparent; }
-.fi-see header { width: calc(50vw - var(--edge) - var(--s-5) / 2 - var(--s-6) - 1px); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--s-3) var(--s-5); padding-bottom: var(--s-4); }
+.fi-see header { width: calc(50vw - var(--edge) - var(--s-5) / 2 - var(--s-6) - 1px); margin-right: -24px; /* it reaches past the words by the width of the bar, and nothing is to be scrolled to there */ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--s-3) var(--s-5); padding-bottom: var(--s-4); }
 .fi-see header > :first-child { flex: 1 0 min-content; max-width: 100%; overflow-wrap: break-word; } /* where a word of its name has no room beside the buttons, they stand below it */
 /* In a narrow window the chosen one stands below the hits, as wide as the page; in one that is low as well, beside them and closer. */
 @media (max-width: 859px) { .fi-body { gap: var(--s-4); } .fi-see { padding-left: var(--s-4); } .fi-see header { width: calc(50vw - var(--edge) - var(--s-4) * 1.5 - 1px); gap: var(--s-3); } }
