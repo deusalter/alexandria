@@ -2,11 +2,10 @@
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
-import { ended } from '../emphasis.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
-import { blocksOf, draw, sourceOffset } from './markdown.js';
+import { blocksOf, draw, ended, sourceOffset } from './markdown.js';
 import { samePlace } from './same-place.js';
 
 const calls = d => [d, ...d.querySelectorAll('.md-call')].filter(c => c.dataset.fold);

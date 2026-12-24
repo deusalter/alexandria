@@ -1,5 +1,5 @@
 // What the keys do while you write. Enter makes a paragraph; the edges of paragraphs and chapters behave as they look.
-import { ended } from '../js/emphasis.js';
+import { ended } from '../js/mind/markdown.js';
 import { EditorSelection, Facet, Prec } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
