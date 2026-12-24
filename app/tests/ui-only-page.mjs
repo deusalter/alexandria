@@ -72,7 +72,7 @@ const checks = [
   }),
   () => check('only the paragraph: while you write the others step back, and they are there again when you move the mouse or the wheel', async () => {
     const a = await t.archive(LONG), p = await open(a);
-    const seen = () => p.evaluate(() => { const all = [...document.querySelectorAll('.cm-line')].filter((l) => l.textContent.trim()), o = (l) => Number(getComputedStyle(l).opacity); return { full: all.filter((l) => o(l) > .99).map((l) => l.textContent.slice(0, 8)), dim: all.filter((l) => o(l) < .5).length }; });
+    const seen = () => p.evaluate(() => { const all = [...document.querySelectorAll('.cm-line')].filter((l) => l.textContent.trim()), o = (l) => Number(getComputedStyle(l).opacity); return { full: all.filter((l) => o(l) > .99).map((l) => l.textContent.slice(0, 8)), dim: all.filter((l) => o(l) < .6).length }; });
     const until = async (want, what) => { let s; for (let i = 0; i < 80; i++) { s = await seen(); if (want(s)) return; await p.waitForTimeout(100); } throw new Error(what + ': ' + JSON.stringify(s)); }, one = (name) => (s) => s.full.length === 1 && s.full[0].startsWith(name) && s.dim > 2, all = (s) => !s.dim;
     await put(p, 'Line 1.2'); await p.keyboard.press('End'); await p.keyboard.type(' So'); await p.waitForSelector('.desk-host.away'); await until(all, 'not asked for'); await p.mouse.move(300, 300);
     await p.getByRole('button', { name: 'Type', exact: true }).click(); await p.getByRole('button', { name: 'Only the paragraph' }).click(); await until(one('Line 1.2'), 'while you choose it'); await p.keyboard.press('Escape'); await until(all, 'before you write');
