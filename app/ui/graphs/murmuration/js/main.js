@@ -11,6 +11,7 @@ import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest, FAST } from '../../rest.js';
 import { LAST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { thread, writeKey } from '../../key.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
@@ -475,9 +476,11 @@ gl.bindVertexArray(birdVAO);
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, F, false, 0, 0);
-const SEG = 48;
-const ts = new Float32Array((SEG + 1) * 4);
-for (let s = 0; s <= SEG; s++) ts.set([s / SEG, -1, s / SEG, 1], s * 4);
+// Every tie is a curve of so many pieces. A slow computer takes fewer while the camera travels, as it takes fewer pixels.
+// All of them lie in one buffer, one after the other.
+const strips = [48, 16, 8].map((pieces, i, all) => ({ pieces, first: all.slice(0, i).reduce((sum, n) => sum + (n + 1) * 2, 0), points: (pieces + 1) * 2 }));
+const strip = () => strips[grain === 1 ? 0 : grain > 0.6 ? 1 : 2];
+const ts = new Float32Array(strips.flatMap(({ pieces }) => Array.from({ length: pieces + 1 }, (_, s) => [s / pieces, -1, s / pieces, 1]).flat()));
 const tsBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tsBuf); gl.bufferData(gl.ARRAY_BUFFER, ts, gl.STATIC_DRAW);
 const edgeVAO = gl.createVertexArray();
 gl.bindVertexArray(edgeVAO);
@@ -510,7 +513,7 @@ gl.bindVertexArray(null);
 
 let W = 0, H = 0, DPR = 1, uiScale = 1, vpScale = 1, absT = null, skyT = null, initDone = false;
 const finest = () => Math.min(window.devicePixelRatio || 1, 2);
-let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+let grain = 1;   // fewer pixels, and ties of fewer pieces, while it moves, where a computer needs that (../../pace.js)
 function pixels() {
   DPR = finest() * grain; canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
   for (const t of [absT, skyT]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); }
@@ -636,17 +639,19 @@ function syncFocus() {
   focusDirty = true; labelClock = 1;
 }
 function setFocus(i) { if (hasAlone() || i !== focusNode) syncFocus(); }
+let called = false; // some birds have come down for what you chose, though their flock flies
 function updateFocus(dt) {
   if (!focusDirty) return;
   if (!N) { focusDirty = false; return; }
   const kr = REDUCED ? 1 : 1 - Math.exp(-dt / 0.15), kg = REDUCED ? 1 : dt / (HOSTED ? 0.32 : 0.9);    // pins ramp linearly so they reach exactly 1
   let moving = false;
+  called = false;
   for (let i = 0; i < N; i++) {
     const dr = fTargetR[i] - fShownR[i];
     if (Math.abs(dr) > 0.5) { fShownR[i] += dr * kr; moving = true; } else fShownR[i] = fTargetR[i];
     const dg = fTargetG[i] - fShownG[i];
     if (dg !== 0) { fShownG[i] = dg > 0 ? Math.min(fTargetG[i], fShownG[i] + 255 * kg) : Math.max(fTargetG[i], fShownG[i] - 255 * kg * 1.5); moving = true; }
-    focusD[i * 4] = fShownR[i]; focusD[i * 4 + 1] = fShownG[i];
+    focusD[i * 4] = fShownR[i]; focusD[i * 4 + 1] = fShownG[i]; called ||= fShownG[i] > 0;
   }
   gl.bindTexture(gl.TEXTURE_2D, tFocus);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -802,6 +807,9 @@ function render() {
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, made ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
   const rz = relZ();
+  // A tie stands between birds that have landed (settleOf in shaders.js). While all of them fly there is none to draw, and
+  // to find that out for each of many thousand ties takes a small graphics card longer than all the rest.
+  const standing = called || cl.some((k) => k.Se > 0.5);
   // bundles: between landed roosts (mid) and landed flocks (far to mid); thinning as single relations take over
   gl.useProgram(pBun.p);
   bindTex(gl, 4, tClu, pBun.u.uClu);
@@ -812,7 +820,8 @@ function render() {
   gl.uniform1f(pBun.u.uWScale, 0.11);
   gl.uniform1f(pBun.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pBun.u.uTies, made.ties);
   gl.bindVertexArray(bunVAO);
-  if (NBUN) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, NBUN);
+  const tie = strip();
+  if (NBUN && standing) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, tie.first, tie.points, NBUN);
   // single relations
   gl.useProgram(pEdge.p);
   bindCommon(pEdge, st[0].tex);
@@ -823,7 +832,7 @@ function render() {
   gl.uniform1f(pEdge.u.uBridgeG, 0.9 * mix(0.3, 1, smooth(2, 5, rz)));
   gl.uniform1f(pEdge.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pEdge.u.uTies, made.ties);
   gl.bindVertexArray(edgeVAO);
-  if (E > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, E);
+  if (E > 0 && standing) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, tie.first, tie.points, E);
   // birds
   gl.useProgram(pBird.p);
   bindCommon(pBird, st[0].tex);
@@ -2048,7 +2057,7 @@ window.addEventListener('keyup', (e) => {
   if (k === 'u') uPress = 0;
 });
 detail.addEventListener('click', (e) => { if (e.target.closest('.open') && ui.sel >= 0) openPage(ui.sel); });
-$('#helpbtn')?.addEventListener('click', () => { ui.legend = !ui.legend; $('#legend').classList.toggle('on', ui.legend); chromeDirty = true; });
+for (const [b, does] of [['#helpbtn', () => !ui.legend], ['#legend', () => false]]) $(b)?.addEventListener('click', (e) => { if (b === '#legend' && !e.target.closest('.shut')) return; ui.legend = does(); $('#legend').classList.toggle('on', ui.legend); chromeDirty = true; });
 $('#arr-mark')?.addEventListener('click', (e) => { if (e.target.closest('.u-btn')) toast(choreo.toggleUntouched() ? 'untouched — the sky as it stood before any agent' : 'the arrangement again'); });
 
 let toastT = 0;
@@ -2211,14 +2220,17 @@ function updateAmbient(dt) {
 
 // ------------------------------------------------------------------------------------------------
 // Legend
+// The colours of its signs under a dark sky.
+const LIT = { '#2e2c2a': '#efe6d6', '#45423e': '#d3c9b9', '#8a3b1e': '#f0a37e', '#3b3a38': '#b9b2aa', '#241a14': '#fff3dc', '#9c4a22': '#f0b48e', '#17565b': '#9fd6d6', '#6a3570': '#dcb2e6', '#c2421d': '#f2855a', 'rgba(60,58,54,0.55)': 'rgba(211,201,185,0.5)' };
 function drawLegend() {
+  const dark = document.body.classList.contains('night');
   const marks = document.querySelectorAll('#legend canvas');
   for (const cv of marks) {
     if (!cv.clientWidth) continue;   // the window has no size yet; resize() draws them when it has
     const g = cv.getContext('2d'), w = cv.width = cv.clientWidth * 2, h = cv.height = cv.clientHeight * 2;
     g.scale(2, 2); const W2c = w / 2, H2 = h / 2;
     const m = cv.dataset.m; g.lineCap = 'round';
-    const ink = (s) => (g.fillStyle = g.strokeStyle = s);
+    const ink = (s) => (g.fillStyle = g.strokeStyle = dark ? LIT[s] || s : s);
     const birdAt = (x, y, s, col, rot = 0) => { g.save(); ink(col); g.translate(x, y); g.rotate(rot); g.scale(s, s); g.beginPath(); g.moveTo(6, 0); g.lineTo(-4, -9); g.lineTo(-1, 0); g.lineTo(-4, 9); g.closePath(); g.fill(); g.beginPath(); g.ellipse(0, 0, 6, 1.6, 0, 0, 6.283); g.fill(); g.restore(); };
     const hline = (y, dash) => { g.setLineDash(dash || []); g.beginPath(); g.moveTo(4, y); g.lineTo(W2c - 4, y); g.stroke(); g.setLineDash([]); };
     if (m === 'flock') {
@@ -2228,9 +2240,16 @@ function drawLegend() {
         const spread = (1 - 0.68 * Math.abs(u)) * 5.2;
         const x = W2c / 2 + u * (W2c * 0.39) + Math.sin(k * 9.3) * 2.2;
         const y = H2 / 2 - Math.cos(u * 1.45) * 3.8 + 2.0 + Math.sin(k * 5.7) * spread;
-        const dark = Math.exp(-Math.pow((u - 0.08) * 3.2, 2));
-        ink(`rgba(26,24,26,${(0.32 + 0.58 * dark).toFixed(2)})`);
-        g.beginPath(); g.arc(x, y, 0.85 + 0.45 * dark, 0, 6.283); g.fill();
+        const fold = Math.exp(-Math.pow((u - 0.08) * 3.2, 2));
+        ink(`rgba(${dark ? '239,230,214' : '26,24,26'},${(0.32 + 0.58 * fold).toFixed(2)})`);
+        g.beginPath(); g.arc(x, y, 0.85 + 0.45 * fold, 0, 6.283); g.fill();
+      }
+    } else if (m === 'lantern') {   // afloat on the water at dusk
+      const deep = g.createLinearGradient(0, 0, 0, H2); deep.addColorStop(0, 'rgb(74, 54, 92)'); deep.addColorStop(1, 'rgb(26, 19, 48)'); g.fillStyle = deep; g.fillRect(3, 0, W2c - 6, H2);
+      for (const [x, y, s] of [[13, 7, 0.8], [33, 11, 1.1], [52, 8, 0.9]]) {
+        const lit = g.createRadialGradient(x, y, 0, x, y, 8 * s); lit.addColorStop(0, 'rgba(255, 196, 110, .75)'); lit.addColorStop(1, 'rgba(255, 118, 60, 0)'); g.fillStyle = lit; g.fillRect(x - 8 * s, y - 8 * s, 16 * s, 16 * s);
+        g.fillStyle = '#ffe9b4'; g.beginPath(); g.roundRect(x - 2 * s, y - 2.6 * s, 4 * s, 5 * s, [1.6 * s, 1.6 * s, 0.7 * s, 0.7 * s]); g.fill();
+        g.fillStyle = 'rgba(255, 186, 104, .45)'; g.fillRect(x - 2.2 * s, y + 4 * s, 4.4 * s, 0.8);
       }
     } else if (m === 'bird') birdAt(W2c / 2, H2 / 2, 1, '#1c1b1d');
     else if (m === 'gbird') birdAt(W2c / 2, H2 / 2, 0.9, 'rgba(28,27,29,0.72)');
@@ -2245,11 +2264,7 @@ function drawLegend() {
     } else if (m === 'roost') {
       ink('#2e2c2a'); for (let k = 0; k < 34; k++) { const r = 1.55 * Math.sqrt(k + 1.1), th = k * 2.39996; g.beginPath(); g.arc(W2c / 2 + (k ? r * Math.cos(th) : 0), H2 / 2 + (k ? r * Math.sin(th) : 0), k ? 0.8 : 1.8, 0, 6.283); g.fill(); }
     } else if (m === 'hyp') { ink('#8a3b1e'); g.lineWidth = 1.6; g.beginPath(); g.arc(W2c / 2, H2 / 2, 4.5, 0, 6.283); g.stroke(); }
-    else if (m === 'prov') { ['#3b3a38', '#241a14', '#9c4a22', '#17565b', '#6a3570'].forEach((c, k) => { ink(c); g.beginPath(); g.arc(8 + k * 13, H2 / 2, 4, 0, 6.283); g.fill(); }); }
-    else if (m === 'track') { ink('#8b3a17'); g.lineWidth = 1; g.beginPath(); g.ellipse(W2c / 2, H2 / 2, W2c / 2 - 3, H2 / 2 - 2, 0, 0, 6.283); g.stroke(); for (let a = 0; a < 6.283; a += 0.7) { const x = W2c / 2 + (W2c / 2 - 3) * Math.cos(a), y = H2 / 2 + (H2 / 2 - 2) * Math.sin(a); g.beginPath(); g.moveTo(x, y); g.lineTo(x - 3 * Math.cos(a), y - 3 * Math.sin(a)); g.stroke(); } }
-    else if (m === 'placed') { ink('#8b3a17'); g.font = 'italic 12px Spectral'; g.fillText('placed by', 4, H2 / 2 + 4); }
-    else if (m === 'shore') { ink('#2a1f1c'); g.lineWidth = 1; g.globalAlpha = 0.3; for (let x = 8; x < W2c; x += 16) { g.beginPath(); g.moveTo(x, 3); g.lineTo(x, 9); g.stroke(); } g.globalAlpha = 1; g.font = 'italic 11px Spectral'; g.fillText('off the axes', 2, H2 - 2); }
-    else if (m === 'lead') { ink('rgba(30,27,26,0.6)'); g.lineWidth = 0.8; g.beginPath(); g.moveTo(6, H2 - 4); g.lineTo(W2c - 14, 5); g.stroke(); g.font = 'italic 11px Instrument Serif'; }
+    else if (m.startsWith('prov-')) { ink(['#3b3a38', '#241a14', '#9c4a22', '#17565b', '#6a3570'][+m.slice(5)]); g.beginPath(); g.arc(W2c / 2, H2 / 2, 4, 0, 6.283); g.fill(); }
     else if (m === 'bundle') { ink('rgba(60,58,54,0.55)'); g.beginPath(); g.moveTo(4, H2 / 2); g.quadraticCurveTo(W2c / 2, H2 / 2 - 7, W2c - 4, H2 / 2); g.quadraticCurveTo(W2c / 2, H2 / 2 + 3, 4, H2 / 2); g.fill(); }
     else if (m === 'k-contains') { ink('#45423e'); g.lineWidth = 0.7; hline(H2 / 2 - 1.1); hline(H2 / 2 + 1.1); }
     else if (m === 'k-wrote') { ink('#45423e'); g.lineWidth = 1.3; hline(H2 / 2); }
@@ -2555,20 +2570,20 @@ if (!HUDQ) document.body.classList.add('nohud');
 if (EMBEDQ) document.body.classList.add('embed');
 if (HOSTEDQ) document.body.classList.add('hosted');
 {
-  const legFlock = $('#legend canvas[data-m="flock"]')?.nextElementSibling;
-  if (legFlock && cl.length) {
-    legFlock.innerHTML = `<b>a dark flock is one work or theme in the archive</b> (e.g. <i>${esc(cl[0].name)}</i>): its records flying together with faint followers; dark folds are where the flock banks edge-on`;
-  }
+  const sign = (m) => `<canvas data-m="${m}"></canvas>`;
+  writeKey(mine.whole || G, {
+    name: 'Murmuration', notes: sign('lantern'), strand: thread('#ffd79a', 'rgb(34, 20, 44)'),
+    things: [[sign('flock'), 'a book, in flight'], [sign('roost'), 'a book, landed'], [sign('hub'), 'book or author'], [sign('node'), 'what is in them']],
+    thing: (t) => t === 'hypothesis' || t === 'discovery' ? sign('hyp') : '',
+    hand: (p) => sign('prov-' + PROVS.indexOf(p)),
+    ties: [[sign('bundle'), 'many ties together']],
+    tie: (k) => sign(k === 'bridges' ? 'bridge' : k === 'inferred' ? 'inf' : k === 'links' ? 'k-echoes' : 'k-' + k),
+  });
 }
-$('#count').textContent = N === 0 ? 'empty archive' : `${plural(N, 'bird')} in ${plural(C, 'flock')}, ${plural(R_N, 'roost')} · ${plural(E, 'relation')}`;
 drawLegend();
 // Until its face has come a name is as wide as another one: it is measured again, and put in its place again.
 const faceCame = () => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) { f.cw = 0; f.gen = -1; } drawLegend(); chromeDirty = true; if (sched) sched.nudge(); };
 document.fonts.ready.then(faceCame); document.fonts.addEventListener('loadingdone', faceCame);
-{
-  const sr = streamRate < 1 ? `one bird for about every ${Math.round(1 / streamRate)} relations` : SKEIN > 1 ? `${SKEIN} birds for each relation` : 'one bird for each relation';
-  const el = $('#streamrate'); if (el) el.textContent = sr;
-}
 
 // ------------------------------------------------------------------------------------------------
 let last = performance.now(), rmSig = NaN, grabReq = null, sched = null;
@@ -2614,7 +2629,13 @@ function frame(now, dt, wind) {
     }
   } else {
     const simScale = (settleBusy || focusDirty || pinSettleT > 0 || choreo.busy() || ui.ambient) ? 1 : wind;
-    if (simScale >= 0.999) {
+    if (grain < 1 && simScale > 0) {
+      // Where the computer is too slow for all of it while the camera travels, the birds take one long step for a picture (two
+      // below 28 pictures a second) and not several short ones: every step costs nearly as much as drawing them.
+      const t = dt * simScale, n = t * 28 > 1 ? 2 : 1;
+      for (let s = 0; s < n; s++) simStep(s === 0 ? 1 : 0, t / n);
+      simAcc = 0;
+    } else if (simScale >= 0.999) {
       simAcc += dt;
       let steps = 0;
       while (simAcc >= SIM_DT && steps < 8) { simStep(steps === 0 ? 1 : 0, SIM_DT); simAcc -= SIM_DT; steps++; }
@@ -2655,7 +2676,7 @@ function frame(now, dt, wind) {
   const nightCls = sunEl < -5.5 && ui.deco;
   const darkTopCls = sunEl < -4.0 && ui.deco;
   const closeCls = relZ() > 2.2;
-  if (nightCls !== lastNightCls) { lastNightCls = nightCls; document.body.classList.toggle('night', nightCls); }
+  if (nightCls !== lastNightCls) { lastNightCls = nightCls; document.body.classList.toggle('night', nightCls); drawLegend(); }
   if (darkTopCls !== lastDarkTopCls) { lastDarkTopCls = darkTopCls; document.body.classList.toggle('dark-top', darkTopCls); }
   if (closeCls !== lastCloseCls) { lastCloseCls = closeCls; document.body.classList.toggle('close', closeCls); }
   cpuMs = cpuMs * 0.9 + (performance.now() - c0) * 0.1;
@@ -2687,7 +2708,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: () => hour * dark(), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: () => hour * dark(), reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour
