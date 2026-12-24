@@ -50,7 +50,7 @@ const FG1 = +(Q.get('g1') || +(0.45 * (1 + 0.45 * (liveDense - 1))).toFixed(3));
 const FG2 = +(Q.get('g2') || +(0.03 * Math.pow(liveDense, 1.85)).toFixed(4));
 const FGF = +(Q.get('gf') || 1);                                          // world units per seed unit
 // A few books lie across the window, which is wider than high, and not one above the other.
-const FEW = C <= 5;
+const FEW = C <= 7; // what is yours and what is the agents' among them
 if (FEW && C > 1) {
   const all = g.clusters.reduce((n, c) => n + c.size, 0) || 1, mean = (q) => g.clusters.reduce((n, c) => n + c[q] * c.size, 0) / all, mx = mean('x'), my = mean('y');
   let xx = 0, xy = 0, yy = 0; for (const c of g.clusters) { const x = c.x - mx, y = c.y - my; xx += c.size * x * x; xy += c.size * x * y; yy += c.size * y * y; }

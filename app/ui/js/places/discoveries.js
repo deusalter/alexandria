@@ -14,6 +14,7 @@ import { slashTo } from '../mind/find-key.js';
 import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
+import { passageOf } from '../mind/things.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
 import { announce, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
@@ -573,15 +574,31 @@ const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConne
 
 /** Nothing new: said once, with what can be done about it. */
 function none(page) {
-  page.append(
-    h(
-      'div',
-      { class: 'mind-empty', 'data-empty': 'true' },
-      h('h1', null, 'Nothing new'),
-      b('Look now', () => go('#discovery/look'), 'main big'),
-    ),
-    foot('new', null, true),
-  );
+  lie(page, 'Nothing new', b('Look now', () => go('#discovery/look'), 'main big'));
+  page.append(foot('new', null, true));
+}
+/** Two pages lie open and wait: the first with how your only book begins, when there is one. */
+function lie(page, title, act, chapter = null) {
+  const first = chapter && passageOf({ ref: chapter }),
+    l = first?.quote ? leaf(first, 'l') : blank('l'),
+    r = blank('r'),
+    h1 = h('h1', { class: 'th-title' }, h('span', null, title)),
+    canvas = threads(),
+    el = h('section', { class: 'join looking lying' }, l, h('div', { class: 'thought mind-empty', 'data-empty': 'true' }, h1, h('div', { class: 'th-acts' }, act)), r, canvas);
+  page.append(el);
+  keepSettled(el, () => {
+    if (l.view) settleLeaf(l);
+    const box = el.getBoundingClientRect(),
+      [a, m, z] = [l, h1.firstChild, r].map(x => x.getBoundingClientRect()),
+      y = m.top + m.height / 2;
+    canvas.setAttribute('width', box.width);
+    canvas.setAttribute('height', box.height);
+    canvas.replaceChildren();
+    if (a.right > m.left) return; // one above the other
+    thread(canvas, a.right, y, m.left - 16, y, 'l');
+    thread(canvas, z.left, y, m.right + 16, y, 'r');
+  });
+  if (chapter) fetchPages(el, [{ ref: chapter }]);
 }
 
 /** All of a kind, set like a concordance: one book's words run up to the title, the other's run on from it. */
@@ -740,15 +757,10 @@ function choose(page) {
     sources = [...known.folders, ...books];
   const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => (c.rawText || (c.text || []).join('')).trim())).length;
   if (books.length + known.notes + drafts < 2) {
-    page.append(
-      h(
-        'div',
-        { class: 'mind-empty', 'data-empty': 'true' },
-        h('h1', null, 'Discoveries'),
-        h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books'),
-      ),
-      foot(null),
-    );
+    const say = books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books';
+    const [w] = books;
+    lie(page, 'Discoveries', h('a', { class: 'mbt main big', href: '#library' }, say), w && ((w.toc || []).find(t => t.chars > 2000)?.textId || w.anchorTexts[0]));
+    page.append(foot(null));
     return;
   }
   for (const k in wanted) if (!sources.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone

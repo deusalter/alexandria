@@ -569,6 +569,10 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-step a { color: var(--ground-soft); }
 .choosing .thought, .looking .thought { align-self: center; }
 .looking .leaf:empty { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.looking > .mind-empty { grid-area: auto; height: auto; text-align: center; }
+.lying { --thread: var(--accent); }
+.lying > .threads { --thread: inherit; }
+.lying > .leaf:empty { --cloth: var(--accent) !important; }
 /* Choosing where to look: your books in a pile on either side, your folders as sheets on top of them. */
 .join.choosing { grid-template-rows: minmax(0, max-content); align-content: center; }
 @media (max-width: 1199px) {
