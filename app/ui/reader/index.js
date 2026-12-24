@@ -265,7 +265,7 @@ export function mount(host, route, ctx) {
     for (const b of flow.active?.blocks.values() || []) for (const m of b.el._text?.matchAll(whole) || []) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); }
   };
   // What you looked up, and found, is kept with its place, unless you want none of it kept (Settings).
-  let sought = null; const keepWord = () => { if (sought && store.get('words.keep', true)) ctx.api('POST', '/api/words', sought).then(({ word }) => { if (word) ctx.A.meta.words = true; }).catch((e) => console.error(e)); };
+  let lookedUp = null; const keepWord = () => { if (lookedUp && store.get('words.keep', true)) ctx.api('POST', '/api/words', lookedUp).then(({ word }) => { if (word) ctx.A.meta.words = true; }).catch((e) => console.error(e)); };
   const look = ctx.api && makeWord({ host: root, api: ctx.api, width: sideWidth, light: lit, found: keepWord, yours: () => !!ctx.A.meta.words,
     go: async (hit, met) => {
       if (hit.kind !== 'passage' || !book.chapter(hit.textId)) return ctx.go?.(hit.open);
@@ -277,7 +277,7 @@ export function mount(host, route, ctx) {
     if (!look || !flow.active) return;
     panel.close(); line.close(); notes.hide();
     const block = sel ? sel.parts[0].block : flow.place()?.block, word = sel && !sel.other && sel.quote.trim().length <= 80 ? sel.quote : '';
-    getSelection().removeAllRanges(); sought = word && sel.parts.length === 1 ? { workId: book.work.id, textId: flow.active.id, block, start: sel.parts[0].start, end: sel.parts[0].end } : null;
+    getSelection().removeAllRanges(); lookedUp = word && sel.parts.length === 1 ? { workId: book.work.id, textId: flow.active.id, block, start: sel.parts[0].start, end: sel.parts[0].end } : null;
     look.show(word, { workId: book.work.id, textId: flow.active.id, blockId: block }, flow.active.col);
   }
 

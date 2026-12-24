@@ -64,12 +64,20 @@ try {
     equal(asked, []); equal(kept().length, 2);
   });
 
+  await check('a sentence is drawn with a printer\'s marks, and the file keeps the marks of the book', async () => {
+    const own = `"Some of it is 'more,' and 'tis less," he said, "than the isles' own."`, one = { id: 'word-marks', word: 'less', met: 'less', quote: own, workId: 'w-moby-dick', textId: ONE, target: ONE + ':2', start: 0, end: 4, title: 'Moby-Dick', date: '2026-11-01T12:00:00.000Z' }, was = fs.readFileSync(FILE, 'utf8');
+    fs.writeFileSync(FILE, JSON.stringify(one) + '\n'); const p = await page(); await p.waitForSelector('.wd-word');
+    equal(await p.locator('.wd-said').textContent(), '“Some of it is ‘more,’ and ’tis less,” he said, “than the isles’ own.”'); equal(await p.locator('.wd-said b').allTextContents(), ['less']); equal(kept()[0].quote, own); fs.writeFileSync(FILE, was);
+  });
+
   await check('many words fill leaves that turn: none is cut, none is missed, and the words above say where you are', async () => {
     const from = path.join(t.dir, 'books', 'w-moby-dick', 'text'), text = fs.readdirSync(from).map((f) => JSON.parse(fs.readFileSync(path.join(from, f), 'utf8'))).find((c) => c.id === ONE).blocks[1].text, words = [...text.matchAll(/\b[a-z]{3,}\b/g)].slice(0, 40); equal(words.length, 40);
     fs.writeFileSync(FILE, words.map((m, i) => JSON.stringify({ id: `word-${String(i).padStart(12, '0')}`, word: m[0], met: m[0], quote: text.split('. ')[i % 3] + '.', workId: 'w-moby-dick', textId: ONE, target: ONE + ':2', start: m.index, end: m.index + m[0].length, title: 'Moby-Dick', date: new Date(Date.UTC(2026, 9, 1 + i, 12)).toISOString() })).join('\n') + '\n');
     for (const [w, h] of [[1280, 800], [1920, 1080], [1440, 900], [900, 700]]) {
       const p = await page('/words', { w, h }); await p.waitForSelector('.wd-word');
       const leaf = () => p.evaluate(() => { const run = document.querySelector('.wd-run'), box = run.getBoundingClientRect(), here = (el) => [...el.getClientRects()].some((r) => r.width && r.left >= box.left - 1 - 60 && r.right <= box.right + 1); return { at: run.scrollLeft, wide: run.clientWidth + parseFloat(getComputedStyle(run).columnGap), here: [...run.querySelectorAll('.wd-word')].filter(here).map((b) => b.closest('.wd').dataset.id), cut: [...run.querySelectorAll('.wd-word, .wd-from')].flatMap((el) => [...el.getClientRects()]).filter((r) => r.width && ((r.left < box.left - 1 && r.right > box.left + 1) || (r.left < box.right - 1 && r.right > box.right + 1) || r.bottom > box.bottom + 1)).length, above: [...document.querySelectorAll('.wd-guide span')].map((s) => s.textContent), older: document.querySelectorAll('.wd-foot button')[1].disabled }; });
+      const over = await p.evaluate(() => [...document.querySelectorAll('.wd')].map((el) => ({ el, parts: [...el.getClientRects()].map((r) => r.height / parseFloat(getComputedStyle(el).lineHeight)) })).filter((x) => x.parts.length > 1).map((x) => ({ hyphens: getComputedStyle(x.el).hyphens, least: Math.min(...x.parts) })));
+      ok(over.every((x) => x.hyphens === 'manual' && x.least > 2.5), 'an entry that goes over the end of a column has whole words, and three lines at least on either side: ' + JSON.stringify(over));
       const seen = []; for (let i = 0; i < 40; i++) { const l = await leaf(); equal(l.cut, 0, `nothing is cut on leaf ${i + 1} at ${w}`); ok(Math.abs(l.at - i * l.wide) < 2, `leaf ${i + 1} at ${w} stands straight: ${l.at}`); ok(l.above.every(Boolean), 'two words above leaf ' + (i + 1)); seen.push(...l.here); if (l.older) break; await p.keyboard.press(i % 2 ? 'PageDown' : 'ArrowRight'); await p.waitForFunction((x) => document.querySelector('.wd-run').scrollLeft > x, l.at); }
       equal(seen, words.map((_, i) => `word-${String(39 - i).padStart(12, '0')}`), `every word once at ${w}`);
       await p.keyboard.press('ArrowLeft'); equal((await leaf()).older, false);
