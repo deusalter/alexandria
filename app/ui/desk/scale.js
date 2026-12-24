@@ -2,14 +2,15 @@
 // the right: the beam leans to the heavier side. It is one thin thread, tied where it meets another, and the knot on a
 // cord is as large as what still hangs below it.
 import { shape } from '../js/dom.js';
-import { yarn } from '../studio/strand.js';
+
+let yarn = null; // the plain thread, fetched when something is first weighed
 
 /** How far it leans, from -1 (against) to 1 (for). One passage alone moves it less than five do. */
 export const leaning = (a, b) => (a - b) / (a + b + 1);
 /** The yarn's plies reach a little past its ends: here they stop where they are tied. */
 const tight = (g, c) => yarn(g, { ...c, from: c.from + 3 * c.unit, to: c.to - 3 * c.unit }), plain = (_name, g, c) => tight(g, c), svg = (cls) => shape('svg', { class: cls, 'aria-hidden': 'true' });
-/** Another theme's thread may still be on its way: then it is drawn when it is here. */
-const ready = (o, draw) => { const c = o.coming?.('strand'); if (c) c.then(() => draw(o.slot), () => draw(plain)); else draw(o.slot || plain); };
+/** A thread may still be on its way: then it is drawn when it is here. */
+const ready = async (o, draw) => { let slot = o.slot || plain; const theirs = o.coming?.('strand')?.catch(() => { slot = plain; }); yarn ||= (await import('../studio/strand.js')).yarn; if (theirs) await theirs; draw(slot); };
 /** knots: [where, how thick, how long], on a thread that is thin everywhere else. */
 const cord = (slot, into, { x, y, angle, long, thin = .75, knots, seed, u, hits }) => {
   if (long < 3 * u) return; const g = shape('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${angle.toFixed(2)})` });
