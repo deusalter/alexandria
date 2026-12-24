@@ -18,6 +18,7 @@ import { followEntryRules } from './memory/privacy.mjs';
 import { followNoteRules } from './notes/moved-outside.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { resumeImportQueueIfPending, closeImportQueue } from './import/queue.mjs';
+import { closePdfWorkers } from './export/pdf.mjs';
 import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
@@ -361,6 +362,7 @@ export async function startServer({
     releasedIndex = true;
     shutdownAllOcrWorkers();
     closeImportQueue(resolvedArchiveDir);
+    closePdfWorkers().catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);

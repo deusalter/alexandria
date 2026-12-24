@@ -20,6 +20,7 @@ import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrol
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { placesFollow } from './went.js';
 import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { look } from './versions.js';
@@ -33,9 +34,14 @@ function fitHead() {
   html.style.removeProperty('--bar-h');
   const ends = el => !el || el.getBoundingClientRect().right - room(el) <= head.clientWidth - room(head) + 1;
   const fits = () => ends(last) && ends(document.getElementById('places').lastElementChild);
+  const some = () => {
+    for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return true; }
+    if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; return fits(); }
+  };
   if (innerWidth < 800 * textZoom()) html.dataset.lines = 2;
-  for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return; }
-  if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; if (fits()) return; }
+  if (some()) return;
+  if (!html.dataset.lines && textZoom() <= 1.25) { delete html.dataset.hangs; html.dataset.lines = 2; if (some()) return; } // more than one line can hold
+  if (html.dataset.lines) { html.dataset.lines = 'bare'; if (fits()) return; } // its name gives way to what you can do
   if (textZoom() > 1.25) {
     delete html.dataset.hangs; delete html.dataset.lines;
     html.dataset.bar = 6;
@@ -228,6 +234,7 @@ function turnDays() {
 export async function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh');
   if (fresh) store.forget();
+  placesFollow();
   const first = (await opensHere()) ? '#morning' : null;
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];

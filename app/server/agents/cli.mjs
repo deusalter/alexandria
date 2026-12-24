@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { buildInvocationMcpConfig, prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
+import { prepareIsolatedMcpInvocation } from '../mcp/setup.mjs';
 import { getArchiveSensitivity, markUnsent } from '../memory/privacy.mjs';
 import { hideClosedNames } from '../memory/closed-names.mjs';
 
@@ -551,18 +551,11 @@ export function buildAgentInvocation(
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = null, archiveDir = null, model = null, picture = null } = {}
+  { useMcp = true, mcpArgs = [], model = null, picture = null } = {}
 ) {
-  let effectiveMcpArgs = [];
-  if (Array.isArray(mcpArgs)) {
-    effectiveMcpArgs = mcpArgs;
-  } else if (useMcp) {
-    const mcp = buildInvocationMcpConfig(agentId, archiveDir || workDir);
-    effectiveMcpArgs = mcp.args;
-  }
 
   if (agentId === 'claude') {
-    const hasMcp = useMcp && effectiveMcpArgs.length > 0;
+    const hasMcp = useMcp && mcpArgs.length > 0;
     const args = [
       ...bin.prefixArgs,
       '-p',
@@ -578,7 +571,7 @@ export function buildAgentInvocation(
       '--restricted',
       // Without a model the CLI uses the one the person chose in it.
       ...(typeof model === 'string' && /^[a-z0-9][a-z0-9.-]{0,63}$/i.test(model) ? ['--model', model] : []),
-      ...(hasMcp ? effectiveMcpArgs : ['--strict-mcp-config']),
+      ...(hasMcp ? mcpArgs : ['--strict-mcp-config']),
     ];
     if (picture) {
       // A picture goes in one message with the words.
@@ -611,7 +604,7 @@ export function buildAgentInvocation(
       '-c', 'approval_policy="never"',
       // Codex searches the web unless told not to, with words it takes from what it was sent.
       '-c', 'web_search="disabled"',
-      ...effectiveMcpArgs,
+      ...mcpArgs,
       '-C', workDir,
       ...(picture ? ['-i', picture.path] : []),
       '-',
@@ -627,7 +620,7 @@ export function buildAgentInvocation(
       '--sandbox',
       '--disable-slash-commands',
       '--output-format', 'stream-json',
-      ...effectiveMcpArgs,
+      ...mcpArgs,
       `-p=${picture ? `The picture is the file ${path.basename(picture.path)} in this folder: look at it first, and open nothing else.\n` : ''}${fullPrompt}`,
     ];
     return { executable: bin.executable, args, stdinText: null };
