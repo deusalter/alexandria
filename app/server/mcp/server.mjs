@@ -29,7 +29,7 @@ import {
   readAllowedLinkedNote,
   searchAllowedLinkedNotes,
 } from '../memory/linked-notes.mjs';
-import { evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
+import { enteredBy, evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
 import { realQuote } from '../agents/quotes.mjs';
 import { learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
@@ -309,7 +309,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     return {
       source: isExternal ? 'external-mcp' : 'in-app-mcp',
       tool: toolName,
-      ...(projectLabel ? { project: projectLabel } : {}),
+      ...(projectLabel ? { project: projectLabel, folder: enteredBy(getExternalMcpConfigSync(resolvedArchiveDir), canonicalAgent, effectiveCwd) } : {}),
       ...extra,
     };
   }
