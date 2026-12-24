@@ -2,6 +2,7 @@
 import { BUILTIN_STYLES, chosenCitationStyle, nameOfCitationStyle } from '../../desk/copy-quote.js';
 import { makeSources } from '../../desk/sources.js';
 import { A, api } from '../archive.js';
+import { onFiles } from '../bus.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -24,9 +25,11 @@ export function mount(main, route, ctx) {
     read: (workId) => go('#reader/' + workId),
   });
   page.show(null, route.arg);
-  loadStyles().then((changed) => { if (changed) page.draw(); });
+  const styled = () => loadStyles().then((changed) => { if (changed) page.draw(); });
+  styled();
+  const stop = onFiles('research', () => { page.follow(); styled(); });
   ctx.onKey(['Escape'], () => ctx.back());
   /** Another light or theme is the stylesheet's affair: it stays as it is, with what you are writing. */
   const again = () => state.route.surface === 'sources' && state.route.arg === route.arg;
-  return { focus: page.focus, again, destroy: page.destroy };
+  return { focus: page.focus, again, destroy() { stop(); page.destroy(); } };
 }
