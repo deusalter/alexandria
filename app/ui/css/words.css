@@ -22,7 +22,7 @@
 .wd-out { margin-left: auto; flex: none; padding: 0; border: 0; background: none; color: inherit; font: var(--t-1)/1.5 var(--f-label); opacity: 0; cursor: pointer; }
 .wd:hover .wd-out, .wd:focus-within .wd-out { opacity: 1; } .wd-out:hover { color: var(--ink); text-decoration: underline; }
 @media (hover: none) { .wd-out { opacity: 1; } }
-.wd-means { margin: var(--s-1) 0 0; break-before: avoid; } .wd-ipa { margin-left: .6em; font-size: var(--t-2); } .wd-means .lw-pos { break-after: avoid; } .wd-means li { break-inside: avoid; }
+.wd-means { margin: var(--s-1) 0 0; break-before: avoid; } .wd-ipa { margin-left: .6em; font-size: var(--t-2); } .wd-means .lw-pos { break-after: avoid; } .wd-means li, .wd-means .lw-entry:not(:has(.lw-body.open)) { break-inside: avoid; }
 .wd-means .lw-entry { padding: 0 0 var(--s-2); } .wd-means .lw-none { padding: 0; } .wd-means .lw-body { overflow: clip; }
 .wd-blank { height: 1px; break-before: column; }
 .wd-foot { display: flex; justify-content: space-between; min-height: var(--action-h); align-items: center; margin: 0 calc(-1 * var(--s-3)); } .wd-foot .mbt:disabled { opacity: .35; } .wd-foot .mbt[hidden] { display: none; }
