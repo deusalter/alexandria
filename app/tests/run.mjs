@@ -11,6 +11,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { failingChecksOf } from '../scripts/sweep-report.mjs';
+import { leftUndone } from './helpers/every-check.mjs';
 import {
   DEFAULT_BROWSER_PLACES,
   DEFAULT_MAX_COMMIT_RATIO,
@@ -23,7 +24,7 @@ import {
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(DIR, '..');
 // Helpers, a capture tool, and the one suite that spends real agent calls.
-const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ear.mjs', 'ui-capture.mjs', 'ui-summon-live.mjs']);
+const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ear.mjs', 'ui-capture.mjs', 'ui-summon-live.mjs', 'narrow.mjs']);
 let listOnly = false;
 let repeat = 1;
 let reportPath = '';
@@ -55,10 +56,10 @@ const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.h
 // suites go first, each to the part with least to do. Seconds as measured on GitHub Actions; the rest are guessed from the name.
 const SECONDS = {
   'ui-reader-notes': 177, 'ui-live-changes': 165, 'ui-library': 148, 'ui-shelves-b': 145, 'ui-shelves': 130,
-  'ui-reader-page-b': 126, 'ui-studio': 125, 'ui-rearrange': 119, 'ui-reader-page-a': 106, 'ui-frame': 105,
+  'ui-comes-back-a': 115, 'ui-comes-back-b': 110, 'ui-reader-page-b': 126, 'ui-studio': 125, 'ui-rearrange': 119, 'ui-reader-page-a': 106, 'ui-frame': 105,
   'ui-graph-words': 94, 'ui-graph-hosted-b': 90, 'ui-desk-near': 77, 'ui-notes': 71, 'ui-first-run': 69,
   'ui-walk-graph': 68, 'ui-graph-pace': 67, 'ui-writing-stays': 67, 'ui-search': 66, 'ui-check-list': 64,
-  'ui-still': 62, 'ui-details': 59, 'ui-templates': 59, 'ui-adding': 57, 'ui-scholar-evidence': 55,
+  'ui-still': 62, 'ui-still-themes': 75, 'ui-details': 59, 'ui-templates': 59, 'ui-adding': 57, 'ui-scholar-evidence': 55,
   'ui-text-on-demand': 53, 'ui-notes-kept': 52, 'ui-desk-sources': 50, 'ui-desk-press': 48, 'ui-ask': 48,
   'ui-arrange': 48, 'ui-morning': 46, 'ui-graph-planet-routes': 44, 'ui-said-library': 44, 'ui-discoveries': 43,
   'ui-a11y': 42, 'ui-daybook': 41, 'ui-desk-citing': 37, 'ui-agents-memory': 35, 'ui-unsent': 35, 'ui-composed': 34,
@@ -135,7 +136,12 @@ const run = (file, round = 1) => new Promise((resolve) => {
   }, LONGEST);
   p.on('close', (code) => { clearTimeout(timer);
     const ms = Date.now() - t;
-    const ok = code === 0 && !/^FAIL[: ]/m.test(out);
+    let ok = code === 0 && !/^FAIL[: ]/m.test(out);
+    const undone = ok ? leftUndone(fs.readFileSync(path.join(DIR, file), 'utf8'), out) : [];
+    if (undone.length) {
+      ok = false;
+      out += undone.map((what) => `\nFAIL: did not run: ${what}`).join('');
+    }
     if (repeat === 1 || !ok) {
       const prefix = repeat > 1 ? `[${round}/${repeat}] ` : '';
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${prefix}${file} ${(ms / 1000).toFixed(1)}s`);

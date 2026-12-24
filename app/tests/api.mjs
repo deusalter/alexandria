@@ -242,6 +242,16 @@ async function run() {
       }
     });
 
+    await check('an option that does not exist is named, and nothing starts', async () => {
+      for (const given of [['--halp'], ['--help=1'], ['--prot', '0'], ['4181']]) {
+        const run = promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', ...given], { timeout: 20000 });
+        const err = await run.then(() => assert.fail(`${given[0]} was taken`), (e) => e);
+        assert.equal(err.code, 1, given[0]);
+        assert.ok(err.stderr.includes(`There is no option ${given[0]}.`), err.stderr);
+        assert.doesNotMatch(err.stdout, /listening/);
+      }
+    });
+
     // 1. GET /api/health on fresh archive
     await check('GET /api/health on fresh archive', async () => {
       const { status, json } = await apiJson(srv, 'GET', '/api/health');
@@ -542,6 +552,19 @@ async function run() {
       assert.equal(typeof rawState._rev?.theme?.at, 'number');
       assert.equal(rawState._rev?.tempFlag?.seq, baseSeq + 12);
       assert.equal(rawState._rev?.tempFlag?.deleted, true);
+
+      // A list several windows change: what was put in and taken out counts by its time, however late or often it comes.
+      const did = async (...d) => { const r = await apiJson(srv, 'PUT', '/api/state', { key: 'bookmarks.w-x', did: d }); return r.status === 200 ? r.json.state['bookmarks.w-x'].map((x) => x.at).join('') : r.status; };
+      const s = baseSeq + 20, [a, b, c] = ['a', 'b', 'c'].map((at) => ({ at }));
+      assert.equal(await did({ s, put: a }, { s: s + 1, put: b }), 'ab');
+      assert.equal(await did({ s: s + 3, out: a }), 'b');
+      assert.equal(await did({ s: s + 2, put: a }, { s: s + 4, put: c }), 'bc', 'A late one must not bring back what was taken out after it');
+      assert.equal(await did({ s: s + 3, out: a }, { s: s + 1, put: b }), 'bc', 'The same once more changes nothing');
+      assert.equal(await did({ s: s + 5, put: a }), 'bca', 'Put in again later');
+      assert.equal(await did({ s: 5, put: { at: 'd' } }), 'bcad', 'One that waited for months is not lost');
+      for (const wrong of [[], [{ s, put: a, out: a }], [{ put: a }], [{ s: 0, put: a }], [null]]) assert.equal(await did(...wrong), 400, JSON.stringify(wrong));
+      assert.equal((await apiJson(srv, 'PUT', '/api/state', { key: 'theme', did: [{ s: s + 6, put: a }] })).status, 400, 'The theme is no list');
+      assert.equal((await apiJson(srv, 'GET', '/api/state')).json.state.theme, 'tacet');
 
       // Unreadable state.json stays untouched on GET, and is copied verbatim into .trash/ before PUT replaces it.
       const statePath = path.join(tmpArchive, 'state.json');

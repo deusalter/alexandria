@@ -6,6 +6,7 @@ import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { followed } from './went.js';
 
 export const PLACES = [
   { id: 'library', key: '1', name: 'Library' },
@@ -22,7 +23,7 @@ export function parse(hash) {
   const h = (hash || '').replace(/^#/, '') || 'library';
   const [path, q] = h.split('?');
   const parts = path.split('/');
-  return { surface: parts[0], arg: parts.slice(1).join('/') || null, query: new URLSearchParams(q || ''), hash: '#' + h, state: null };
+  return followed({ surface: parts[0], arg: parts.slice(1).join('/') || null, query: new URLSearchParams(q || ''), hash: '#' + h, state: null });
 }
 export const currentSurface = () => (state.route && state.route.surface) || 'library';
 
@@ -44,6 +45,7 @@ export function placeName(r) {
     const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);
     what = (m && m.title) || '';
   } else if (r.surface === 'agent-memory' && r.arg) what = agentName(r.arg.split('/')[0]);
+  else if (r.surface === 'graph' && r.arg) what = 'Pictures';
   else if (r.surface === 'human-memory' && r.arg) { const m = A.get(r.arg); what = m ? date(m.date) : ''; }
   return p.name + (what ? ' · ' + what : '');
 }
@@ -172,8 +174,8 @@ export function startRouter({ fresh = false, first = null } = {}) {
 
 // ---------- the text last open, and where you were in it ----------
 export function lastText(surface) {
-  const saved = store.get('last.' + surface, null);
-  if (canOpen(saved)) return saved;
+  const saved = [surface === 'reader' && store.get('visiting', null)?.textId, store.get('last.' + surface, null)].find(id => id && canOpen(id));
+  if (saved) return saved;
   return surface === 'studio' ? defaultChapter() : defaultText();
 }
 export function savedScroll(r) {

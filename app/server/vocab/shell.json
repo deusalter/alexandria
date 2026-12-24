@@ -755,6 +755,50 @@
         }
       }
     },
+    "draft.aim": {
+      "description": "Show a target beside a manuscript: how many words by a day, or how many in a day. Only when the person asks for one. It never changes the manuscript, and a target the person sets replaces it.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": ["studio"]
+              }
+            }
+          }
+        ],
+        "description": "Optional { surface: 'studio' }, empty object, or null."
+      },
+      "params": {
+        "manuscript": {
+          "type": "string",
+          "required": true,
+          "nonEmpty": true,
+          "description": "Existing manuscript id."
+        },
+        "words": {
+          "type": "number",
+          "min": 1,
+          "max": 10000000,
+          "description": "Words the whole manuscript should have."
+        },
+        "until": {
+          "type": "string",
+          "nonEmpty": true,
+          "description": "The day by which it should have them, as YYYY-MM-DD. Needs words."
+        },
+        "day": {
+          "type": "number",
+          "min": 1,
+          "max": 100000,
+          "description": "Words to write in a day."
+        }
+      }
+    },
     "desk.set": {
       "description": "Set a chapter (draft or book chapter) with 1 to 5 real notes, passages, blocks, or memories open beside it.",
       "targets": {
