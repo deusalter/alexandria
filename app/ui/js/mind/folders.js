@@ -512,7 +512,7 @@ async function putHere(P) {
     await move(from, (P.folder ? P.folder + '/' : '') + name, movingFolder);
   } catch (e) {
     failed(e);
-    drawnAgain();
+    if (P.page.isConnected) drawnAgain(); // else you have gone somewhere else
   }
 }
 /** The buttons for moving are gone: the keyboard goes to what stands in their place. */
@@ -554,6 +554,8 @@ export const asRead = s =>
     .replace(/,?\s*!?\[\[?[^\]]*$/, '') // a link the opening was cut off in
     .replace(/(^|\s)(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?/g, '$1')
     .replace(/[*_=~]{2}|`/g, '');
+const PART = 200, // so many notes of a folder at a time
+  come = new Map(); // folder → how many of them you had come to
 /** The folder on the page: its notes, the last one written on first. */
 export async function contents(P) {
   P.redrawFolder = async () => {
@@ -568,10 +570,11 @@ export async function contents(P) {
     now.scrollTop = top;
     if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
   };
-  const [at, deep] = await Promise.all([
-    level(P.folder).catch(() => null),
-    ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: 200 }).catch(() => ({ notes: [] })),
-  ]);
+  // As many as you had come to: you may be back from one of them, or something in the folder has changed.
+  const from = Array.from({ length: Math.ceil((come.get(P.folder) || 1) / PART) }, (_, i) => i * PART),
+    part = offset => ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: PART, offset });
+  const [at, ...parts] = await Promise.all([level(P.folder).catch(() => null), ...from.map(offset => part(offset).catch(() => ({ notes: [] })))]);
+  const deep = { notes: parts.flatMap(p => p.notes), total: parts[0].total };
   if (!P.page.isConnected) return;
   if (!at || !at.trail.length) {
     P.leaf.append(
@@ -594,6 +597,7 @@ export async function contents(P) {
     asked = 0;
   const rows = ({ notes, total = 0 }) => {
     asked += notes.length;
+    come.set(P.folder, asked);
     const left = total - asked;
     return [
       ...notes
@@ -619,7 +623,7 @@ export async function contents(P) {
         ? b(`${left.toLocaleString()} more`, async e => {
             const button = e.currentTarget;
             try {
-              const some = rows(await ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: 200, offset: asked }));
+              const some = rows(await part(asked));
               button.replaceWith(...some);
               some[0]?.focus();
             } catch (x) {
