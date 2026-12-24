@@ -795,11 +795,22 @@ function countChangedPages(files, dayStr, manifests) {
   return changed + then.size;
 }
 
+const alike = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((k) => a[k] === b[k]);
+
 export async function readAllSnapshotManifests(archiveDir) {
   const daysDir = historyDaysDir(archiveDir);
   const entries = await safeReadDir(daysDir);
   const manifests = [];
   const unreadable = [];
+  // The days are nearly all alike, so an entry that two of them agree on is held once: without this an archive of some
+  // thousand pages takes hundreds of megabytes to read them all. Nobody may change an entry in place.
+  const seen = new Map(); // a page's name → its entry in the day read last
+  const once = (f) => {
+    const was = seen.get(f.path);
+    if (was && alike(was, f)) return was;
+    seen.set(f.path, f);
+    return f;
+  };
   for (const e of entries) {
     if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
     let rec = null;
@@ -811,7 +822,7 @@ export async function readAllSnapshotManifests(archiveDir) {
       continue;
     }
     if (rec && typeof rec === 'object' && typeof rec.id === 'string' && Array.isArray(rec.files)) {
-      rec.files = rec.files.filter((f) => f && typeof f === 'object' && typeof f.path === 'string');
+      rec.files = rec.files.filter((f) => f && typeof f === 'object' && typeof f.path === 'string').map(once);
       Object.defineProperty(rec, '_fileName', { value: e.name, enumerable: false, configurable: true });
       manifests.push(rec);
     } else {

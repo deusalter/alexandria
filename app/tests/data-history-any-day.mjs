@@ -17,6 +17,7 @@ import {
   forgetHistoryPaths,
   listHistoryDays,
   pruneHistory,
+  readAllSnapshotManifests,
 } from '../server/history/engine.mjs';
 import { inspectBackup } from '../server/export/backup.mjs';
 
@@ -182,6 +183,14 @@ try {
     assert.ok(day2Snap.captureStats.filesReused >= 5, `expected >= 5 reused, got ${day2Snap.captureStats.filesReused}`);
     assert.equal(day2Snap.captureStats.filesHashed, 1, 'only the single edited note should be hashed');
     assert.equal(day2Snap.captureStats.bytesRead, Buffer.byteLength(updatedText, 'utf8'));
+  });
+
+  await check('what two days agree on is held once in memory, and what differs is not', async () => {
+    const [later, earlier] = await readAllSnapshotManifests(archiveDir);
+    const of = (m, p) => m.files.find((f) => f.path === p);
+    const same = 'books/w-moby/source.epub', edited = 'memory/notes/Research/Tides.md';
+    assert.ok(of(later, same) && of(later, same) === of(earlier, same), 'an unchanged page is one object in both days');
+    assert.notEqual(of(later, edited).sha256, of(earlier, edited).sha256, 'an edited one keeps what each day had');
   });
 
   await check('two computers capture the same day without overwriting and share objects once', async () => {
