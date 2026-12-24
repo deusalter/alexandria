@@ -157,37 +157,47 @@ function inDraft() {
 const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.lastEdited : d), '');
 
 // ---------- the page you stopped reading at ----------
-/** From a place in a chapter: the sentence before it, and what comes next, as paragraphs, some fifty words long. */
+/** The sentences of a book: a line of verse is not the end of one. */
+const said = text => sentences(text).reduce((all, s) => { const last = all.at(-1); if (last && !ENDED.test(text.slice(...last).trimEnd())) last[1] = s[1]; else all.push(s); return all; }, []);
+/** From a place in a chapter: { before, next }. next is what comes from there on, as paragraphs, some fifty words long, to the end of a sentence;
+    before is what you have read of the same sentence, or the end of the one before it. */
 export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
   const say = b => (b && b.kind !== 'h' && b.text) || '';
   let i = Math.max(0, blocks.findIndex(b => b.id === blockId));
+  if (!say(blocks[i])) at = 0;
   while (i < blocks.length && !say(blocks[i])) i++;
   if (i >= blocks.length) return null;
-  const all = sentences(say(blocks[i]));
-  let k = blocks[i].id === blockId ? all.findIndex(([, end]) => at < end) : 0;
-  if (k < 0) { k = 0; if (say(blocks[i + 1])) return readOn(blocks, blocks[i + 1].id, 0, { least, most }); }
-  const before = k > 0 ? say(blocks[i]).slice(...all[k - 1]) : '', next = [];
-  for (let n = 0; i < blocks.length && n < least; i++, k = 0) {
+  if (blocks[i].id !== blockId) at = 0;
+  const here = say(blocks[i]), all = said(here), word = wordly.segment(here).containing(at);
+  at = word ? word.index : here.length; // the Reader's place may be inside a word
+  let k = all.findIndex(([, end]) => at < end), from = k < 0 ? here.length : at;
+  // A sentence that is as good as read: from the next one on. With nothing after it, it stands whole.
+  if (k >= 0 && from > all[k][0] && count(here.slice(from, all[k][1])) < 4) from = all[k++][1];
+  if (from >= here.length) { if (say(blocks[i + 1])) return readOn(blocks, blocks[i + 1].id, 0, { least, most }); k = all.length - 1; from = all[k][0]; }
+  const start = all[k][0], before = tail(from > start ? here.slice(start, from) : k > 0 ? here.slice(...all[k - 1]) : '', least), next = [];
+  for (let n = 0, whole = null; i < blocks.length; i++, from = 0) {
     const text = say(blocks[i]);
     if (!text) continue;
-    let part = '';
-    for (const [a, b] of sentences(text).slice(k)) {
-      const s = text.slice(a, b), more = count(s);
-      if (n && n + more > most) { n = least; break; }
-      part += s;
-      if ((n += more) >= least) break;
+    let end = from;
+    for (const [, to] of said(text).filter(([, to]) => to > from)) {
+      const more = count(text.slice(end, to));
+      if (n && n + more > most) { whole = n; break; }
+      n += more; end = to;
+      if (n >= least) { whole = n; break; }
     }
-    if (part.trim()) next.push(clause(part.trimEnd(), most));
+    if (end > from) next.push(clause(text.slice(from, end).trimEnd(), most));
+    if (whole) break;
   }
-  return next.length ? { before: count(before) <= most ? before.trim() : '', next } : null;
+  return next.length ? { before, next } : null;
 }
-/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else at a clause, or at a word. Nothing is put in the place of the rest. */
+/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a pause, at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
   if (count(s) <= most * 1.3) return s;
-  const whole = sentences(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
+  const whole = said(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
   if (whole && count(whole) > most / 2) return whole;
   const [clauses, words, letters] = CUTS, last = (cuts, room, more) => cuts(s).map(([i]) => i + more).findLast(i => i && count(s.slice(0, i)) <= room);
-  return s.slice(0, last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
+  const pause = last(s => [...s.matchAll(/\n|[;:—；：؛]\s*(?=\S)/g)].map(m => [m.index + (m[0] !== '\n')]), most * 1.3, 0);
+  return s.slice(0, (count(s.slice(0, pause)) > most / 2 && pause) || last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
 }
 /** A book, open at a chapter: its words come when they are asked for (load). */
 function open(kind, w, id, at = {}) {
@@ -195,29 +205,34 @@ function open(kind, w, id, at = {}) {
   t.load = async () => {
     const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [], title = (text && text.title) || '';
     t.part = partOf(title, w.title, w.short);
-    if (at.quote) t.said = how => ({ before: '', next: [clause(at.quote, how.most || 58)] });
+    if (pictures(w)) { const b = blocks.find(b => b.kind === 'pdf-page' && b.page === at.leaf); t.pictures = true; t.part = at.leaf ? 'Page ' + ((b && b.pageLabel) || at.leaf) : ''; }
+    else if (at.quote) t.said = how => ({ before: '', next: [clause(at.quote, how.most || 58)] });
     else if (blocks.length) t.said = how => readOn(blocks, at.block || blocks[0].id, at.at || 0, how) || { before: '', next: [] };
   };
   return t;
 }
+/** Whether a book is only the pictures of its pages. What stands in it as text is the app's own (server/import/pdf.mjs). */
+const pictures = w => !!w.scanned && !w.machineReading;
 /** Where a book begins to be read: after its title page and its list of contents. */
 const opening = w => ((w.toc || []).find(t => t.chars > 2000) || {}).textId || (w.anchorTexts || [])[0];
 /** Your books. The guide is one of them once you have marked something in it. */
 const books = () => { const marked = new Set(A.annotations.map(a => a.workId)); return A.works.filter(w => !w.guide || marked.has(w.id)); };
 /** The book you were last in, or the last that came. */
 function inHand() {
-  const last = store.get('last.reader', null), was = last && workOf(last), begun = was && String(was.id).startsWith('w-') && A.get(was.id);
+  const last = store.get('last.reader', null), was = last && workOf(last), been = w => store.when('place.' + w.id);
+  // One that is gone: then the book you were in before it.
+  const begun = (was && String(was.id).startsWith('w-') && A.get(was.id)) || books().filter(been).sort((a, b) => been(b) - been(a))[0];
   return { last, begun: !!begun, w: begun || books().sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
 }
 function reading() {
   const { last, begun, w } = inHand();
   if (!w) return null;
-  const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') ? last : opening(w));
-  return Object.assign(open('reading', w, id, kept), { href: '#reader/' + (begun && id ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at].join(' ') });
+  const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') && workOf(last) === w ? last : opening(w)), leaf = pictures(w) && begun && store.get('leaf.' + w.id, 1);
+  return Object.assign(open('reading', w, id, { ...kept, leaf }), { href: '#reader/' + (begun && id ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at, leaf || ''].join(' ').trim() });
 }
 /** For a day with nothing new, and no mark that comes back: the opening of another book of yours. Each comes once in sixty days. */
 function shelf(id, day, shown) {
-  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
+  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && !pictures(w) && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
   return w ? Object.assign(open('shelf', w, opening(w)), { id: w.id, href: hrefFor(w.id) }) : null;
 }
 

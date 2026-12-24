@@ -107,7 +107,8 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   if (text && (asked || !rests(state, 'reading', 'last.reader', `place.${work.id}`))) {
     kinds.push('reading');
     const blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.findIndex((b) => b.id === place?.block));
-    if (open(text.id) && open(work.id)) items.push({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, text: blocks.slice(Math.max(0, i - 4), i + 1).map((b) => `[${b.id}] ${b === blocks[i] ? round(b.text, place?.at || 0, 900) : cut(b.text, 700)}`).join('\n'), what: `The page they stopped reading at, in [${blocks[i]?.id}]` });
+    // A book of scanned pages has no words: what stands in it is the app's own (server/import/pdf.mjs).
+    if (open(text.id) && open(work.id) && (!work.scanned || work.machineReading)) items.push({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, text: blocks.slice(Math.max(0, i - 4), i + 1).map((b) => `[${b.id}] ${b === blocks[i] ? round(b.text, place?.at || 0, 900) : cut(b.text, 700)}`).join('\n'), what: `The page they stopped reading at, in [${blocks[i]?.id}]` });
   }
   const finds = all.filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
   if (finds.length) kinds.push('found');
