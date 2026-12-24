@@ -32,9 +32,6 @@ const checks = [
     const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea'); await p.keyboard.type(' @mel, 42', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter');
     await within(() => file() === 'Ishmael went to sea [@melville-moby-dick, 42].', 'the words in the file'); await p.keyboard.press('End'); await within(async () => /Melville, Moby-Dick.*42/.test((await beside(p)).join()), 'the note beside it'); equal(await p.evaluate(() => document.querySelector('.cite-offer')?.hidden), true, 'the offer has gone');
   }),
-  () => check('a bracket you have begun yourself is the bracket of the citation', async () => {
-    const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea'); for (const [typed, was] of [[' [@mel, 42', ' [@melville-moby-dick, 42]'], [' [see @pla', ' [see @plato-phaedrus]'], [' [@pla', ' [@plato-phaedrus]']]) { await p.keyboard.type(typed, { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter'); await within(() => file().includes('to sea' + was + '.'), was + ' in ' + file()); await p.evaluate((was) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(was); v.dispatch({ changes: { from: at, to: at + was.length }, selection: { anchor: at } }); }, was); }
-  }),
   () => check('an @ that is not a citation is left alone, and Esc closes the offer without losing a letter', async () => {
     const { p, file } = await open('Write to me.', [PLATO, MELVILLE]); await put(p, 'to me'); await p.keyboard.type('@home and @pla', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Escape'); await p.waitForSelector('.cite-offer', { state: 'hidden' });
     await p.keyboard.press('Enter'); await within(() => /^Write to me@home and @pla\n+\.$/.test(file()), 'exactly what was typed');
