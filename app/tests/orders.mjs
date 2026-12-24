@@ -39,4 +39,4 @@ for (const [name, all, want] of [['answered in words, whatever it names', ANSWER
   const wrong = Object.entries(all).flatMap(([place, l]) => l.filter((x) => isOrder(x, place, NAMES) !== want).map((x) => `${place}: ${x}`)), n = Object.values(all).flat().length;
   console.log(`${wrong.length ? 'FAIL' : 'PASS'} ${name} (${n})${wrong.length ? '\n  ' + wrong.join('\n  ') : ''}`); bad += wrong.length;
 }
-process.exit(bad ? 1 : 0);
+console.log(`failed: ${bad}`); process.exit(bad ? 1 : 0);
