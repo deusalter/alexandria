@@ -53,7 +53,7 @@ function named(ref, label, vaults) {
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
   if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
   // A chapter is said with its book, and a passage by the chapter it stands in.
-  const it = x || A.get(String(ref).split(/[:#]/)[0]), book = it && it.workId && A.get(it.workId), chapter = it && it.title, whole = book && chapter && chapter !== book.title ? book.title + ', ' + chapter : chapter || (book && book.title);
+  const it = x?.title || x?.workId ? x : A.get(String(ref).split(/[:#]/)[0]), book = it && it.workId && A.get(it.workId), chapter = it && it.title, whole = book && chapter && chapter !== book.title ? book.title + ', ' + chapter : chapter || (book && book.title);
   return { ref, name: (x && (x.note || x.quote)) || (!x && label) || whole || label || ref, under: '' };
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one

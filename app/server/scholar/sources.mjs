@@ -16,6 +16,7 @@ import {
   formatNamePlain,
   generateCitationKey,
   httpError,
+  isNameless,
   isSafeId,
   moveToTrash,
   naturalSort,
@@ -1653,7 +1654,7 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
       title: meta.title || workId,
       ...(short && short !== meta.title ? { 'title-short': short } : {}),
       // A book whose author nobody named has none: in print it begins with its title.
-      ...(meta.author && !/^unknown(?: author)?$/i.test(String(meta.author).trim()) ? { author: meta.author } : {}),
+      ...(meta.author && !isNameless(meta.author) ? { author: meta.author } : {}),
       ...(meta.translator ? { translator: meta.translator } : {}),
       ...(meta.editor ? { editor: meta.editor } : {}),
       ...(meta.language ? { language: meta.language } : {}),

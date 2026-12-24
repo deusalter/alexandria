@@ -124,8 +124,8 @@ try {
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {
     const whole = 'The lead found <b>twelve fathoms</b>.\n\n  Over shingle. ' + 'And on. '.repeat(200) + 'The end.';
-    const chapter = await page.evaluate(async (id) => { const { A } = await import('/ui/js/archive.js'), t = A.texts.find((x) => x.workId === id); return { id: t.id, title: t.title }; }, work.id);
-    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }, { ref: chapter.id + '#p-12' }] });
+    const chapter = await page.evaluate(async (id) => { const { A } = await import('/ui/js/archive.js'), t = A.texts.find((x) => x.workId === id); const { blocks } = await A.loadText(t.id); return { id: t.id, title: t.title, block: blocks.at(-1).id }; }, work.id);
+    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }, { ref: chapter.id + '#p-12' }, { ref: chapter.block }] });
     await recordOutbound(dir, { agent: 'claude', items: [], promptChars: 12 });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
     equal(await sent.evaluateAll(all => all.map(x => [x.children[0].textContent, x.children[1].textContent])), [['Claude Code', 'Only your question'], ['Codex', 'The Northern Soundings']], 'Sent');
