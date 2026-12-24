@@ -46,7 +46,9 @@ export function sheet({ text, ctx, onChange, complete }) {
     close();
     remember();
     src = src.slice(0, at) + (on ? 'x' : ' ') + src.slice(at + 1);
+    const box = [...el.querySelectorAll('.md-box')].indexOf(document.activeElement);
     paint();
+    if (box >= 0) el.querySelectorAll('.md-box')[box]?.focus({ preventScroll: true }); // drawn again under your hand
     change();
   };
 
