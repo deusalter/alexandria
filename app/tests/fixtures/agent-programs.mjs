@@ -48,12 +48,13 @@ export const entriesOf = (home, id) => read(home, id);
 
 const same = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
 /** The entry an agent finds in `cwd`. Claude Code keeps one for each folder beside those for all. */
-export function entryIn(home, id, cwd, name = 'alexandria') {
+export const entryIn = (home, id, cwd, name) => nearest(home, id, cwd, name)?.command || null;
+function nearest(home, id, cwd, name = 'alexandria') {
   const all = read(home, id);
   for (let at = path.resolve(cwd); ; at = path.dirname(at)) {
     const own = Object.entries(all.folders).find(([folder]) => same(folder) === same(at))?.[1][name];
-    if (own) return own;
-    if (path.dirname(at) === at) return all.user[name] || null;
+    if (own) return { command: own, scope: 'Local config (private to you in this project)' };
+    if (path.dirname(at) === at) return all.user[name] ? { command: all.user[name], scope: 'User config (available in all your projects)' } : null;
   }
 }
 
@@ -128,6 +129,6 @@ export function run(id, args, home) {
     delete shelf[name]; keep(); return say(`Removed ${name}`);
   }
   if (what === 'list' && id === 'antigravity') return say(Object.keys(shelf).length ? ['NAME  TYPE  STATUS  COMMAND/URL', ...Object.entries(shelf).map(([n, c]) => `${n}  stdio  enabled  ${c.join(' ')}`)].join('\n') : 'No MCP servers configured.');
-  if (what === 'get' && id !== 'antigravity') { const found = entryIn(home, id, process.cwd(), name); return found ? say(`${name}:\n  Command: ${found.join(' ')}`) : say(`No MCP server found with name: ${name}`, 1); }
+  if (what === 'get' && id !== 'antigravity') { const found = nearest(home, id, process.cwd(), name); return found ? say(`${name}:\n${id === 'claude' ? `  Scope: ${found.scope}\n` : ''}  Command: ${found.command.join(' ')}`) : say(`No MCP server found with name: ${name}`, 1); }
   return say(`error: unknown command ${what}`, 2);
 }

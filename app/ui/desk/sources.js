@@ -46,7 +46,7 @@ export function makeSources(given) {
   // and a late answer never puts it back as it was before. (Not through keep(): nothing is being written.)
   const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; if (draft) list.push(draft); };
   const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
-  const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+  const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
 
   const cells = (r) => { const gaps = missingIn(r.s), n = o.uses(r.key).length; return [h('span', { class: 'src-who' }, who(r.names)), h('span', { class: 'src-when' }, String(r.year)), h('span', { class: 'src-what' }, r.title), gaps.length ? h('span', { class: 'src-gaps' }, 'no ' + gaps.join(', ')) : null, n > 1 ? h('span', { class: 'src-n', title: count(n, 'citation', 'citations') }, String(n)) : null].filter(Boolean); };
   function tally() { const n = list.filter((s) => (s !== draft || s.touched) && missingIn(s).length).length; lacking.hidden = !n && !unfinished; lacking.replaceChildren(h('span', null, n + ' unfinished')); lacking.setAttribute('aria-pressed', String(unfinished)); taking.hidden = !list.some((s) => s !== draft); return n; }
@@ -93,7 +93,7 @@ export function makeSources(given) {
     let own = null;
     own = entry = makeEntry(s, { change: (f, v, urgent) => mend(it.id, { [f]: v }, urgent, own), done: () => field.focus({ preventScroll: true }) }); entry.id = id;
     for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
-    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id)));
+    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-end' }, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id))));
     acts.querySelector('.src-kind').addEventListener('focusin', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
     const box = h('div', { class: 'src-open' }, entry.el, acts);
     it.el.classList.add('open'); it.el.append(box); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
@@ -174,7 +174,9 @@ export function makeSources(given) {
   const commit = (urgent = false) => entry?.commit(urgent);
   const going = () => commit(true); addEventListener('pagehide', going, true);
   function resize() { if (open && !o.page) el.style.width = o.width() + 'px'; }
-  async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); draw(id); if (id) entry?.open(); }
+  async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; select(-1); field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return;
+    if (!id && chosen) { tally(); return; }   // you have opened one of them meanwhile
+    id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); const was = shown[on]?.id; draw(id); if (id) entry?.open(); else { const i = was ? shown.findIndex((x) => x.id === was) : -1; if (i >= 0) select(i); } }
   function close() { if (!open || o.page) return; commit(); if (el.contains(document.activeElement)) document.activeElement.blur(); leave(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
   return { el, show, close, commit, resize, focus: () => field, draw: renew, get open() { return open; }, destroy() { dead = true; removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
 }
