@@ -181,21 +181,22 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
   // A sentence that is as good as read: from the next one on. With nothing after it, it stands whole.
   if (k >= 0 && from > all[k][0] && count(here.slice(from, all[k][1])) < 4) from = all[k++][1];
   if (from >= here.length) { if (say(blocks[i + 1])) return readOn(blocks, blocks[i + 1].id, 0, { least, most }); k = all.length - 1; from = all[k][0]; }
-  const start = all[k][0], before = tail(from > start ? here.slice(start, from) : k > 0 ? here.slice(...all[k - 1]) : '', least), next = [];
-  for (let n = 0, whole = null; i < blocks.length; i++, from = 0) {
+  const start = all[k][0], before = from > start ? here.slice(start, from) : k > 0 ? here.slice(...all[k - 1]) : '', next = [];
+  let n = 0, whole = false;
+  for (; i < blocks.length && !whole; i++, from = 0) {
     const text = say(blocks[i]);
     if (!text) continue;
     let end = from;
     for (const [, to] of said(text).filter(([, to]) => to > from)) {
       const more = count(text.slice(end, to));
-      if (n && n + more > most) { whole = n; break; }
+      if (n && n + more > most) { whole = true; break; }
       n += more; end = to;
-      if (n >= least) { whole = n; break; }
+      if (n >= least) { whole = true; break; }
     }
     if (end > from) next.push(clause(text.slice(from, end).trimEnd(), most));
-    if (whole) break;
   }
-  return next.length ? { before, next } : null;
+  // All of it where there is room, or else its end.
+  return next.length ? { before: count(before) + n <= most * 1.3 ? before : tail(before, least, 4), next } : null;
 }
 /** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a pause, at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
@@ -251,7 +252,7 @@ async function comingBack(day) {
   return got.items.map(m => ({ id: m.annotationId, work: m.work.id, why: m.reason.kind, said: m.reason.label }));
 }
 /** The end of some words, from a sentence, a clause or a word on. */
-const tail = (s, most) => { if (count(s) <= most) return s; for (const cuts of [x => sentences(x), ...CUTS.map(by => x => by(x).map(([, i]) => [i]))]) { const at = cuts(s).map(([i]) => i).find(i => i && i < s.length && count(s.slice(i)) <= most); if (at) return s.slice(at); } return s; };
+const tail = (s, most, few = 1) => { if (count(s) <= most) return s; for (const cuts of [x => sentences(x), ...CUTS.map(by => x => by(x).map(([, i]) => [i]))]) { const at = cuts(s).map(([i]) => i).find(i => i && i < s.length && count(s.slice(i)) <= most && count(s.slice(i)) >= few); if (at) return s.slice(at); } return s; };
 /** The beginning of some words, to the end of a sentence if one ends soon enough. */
 export const head = (s, most) => { if (count(s) <= most) return s; const ends = sentences(s).map(([, i]) => i), at = ends.findLast(i => count(s.slice(0, i)) <= most) || ends.slice(0, 1).find(i => count(s.slice(0, i)) <= most * 1.6); return at ? s.slice(0, at).trimEnd() : clause(s, most); };
 /** A passage you marked, where it stands in its book: { before, words, after }, with your note. m: { id, work, said, … }, as it is kept for the day. */
