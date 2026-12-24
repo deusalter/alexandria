@@ -1,16 +1,20 @@
-// What agents made for you, when two computers have it twice: an errand, a look of the graph, the morning page. Nobody
+// What agents made for you, when two computers have it twice: an errand, a discovery, a conversation, a look of the graph,
+// the morning page; and the settings of discoveries, of which what sends least stays. Nobody
 // has to choose between two files of data. Two different things under one name both stay, one of them under another
 // name; of one thing that went on in two places, the version that is further along stays, and the other goes to the trash.
-import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteFile, atomicWriteJson, copyToTrash, moveToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { hashOf, otherId } from '../given-ids.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { copyIn } from './pages.mjs';
 
 const PATIENCE_MS = 10 * 60 * 1000;
 const PLACES = [
   ['errand', /^errands\/(e-\d{3,})\.json$/],
+  ['discovery', /^discoveries\/(d-\d+)\.json$/],
+  ['summon', /^summons\/(s-\d+)\.json$/],
+  ['settings', /^discoveries\/(settings)\.json$/],
   ['look', /^compositions\/([a-z0-9-]+)\.json$/],
   ['picture', /^compositions\/([a-z0-9-]+)\.jpg$/],
   ['morning', /^mornings\/(\d{4}-\d{2}-\d{2})\.json$/],
@@ -25,8 +29,6 @@ export function madeOf(rel) {
 }
 
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
-/** Both computers settle the same two files, and must come to the same name. */
-const hashOf = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const later = (a, b) => {
   const [x, y] = [String(a.at || ''), String(b.at || '')];
   return x === y ? JSON.stringify(a) >= JSON.stringify(b) : x > y;
@@ -47,22 +49,75 @@ export function oneErrand(a, b) {
   return out;
 }
 
-async function settleErrand(base, file, mine, theirs, id) {
+/** One discovery: what you answered to it on either computer, the later answer when you did on both. */
+export function oneDiscovery(a, b) {
+  const answered = (d) => (d.status && d.status !== 'new' ? `1 ${d.response?.date || ''} ${JSON.stringify(d)}` : `0 ${JSON.stringify(d)}`);
+  const [first, second] = answered(a) >= answered(b) ? [a, b] : [b, a], out = structuredClone(first);
+  if (!out.response && second.response) out.response = second.response;
+  const answers = [...new Map([first, second].flatMap((d) => (Array.isArray(d.answers) ? d.answers : [])).map((x) => [JSON.stringify(x), x])).values()];
+  if (answers.length) out.answers = answers.sort((x, y) => String(x.date || '').localeCompare(String(y.date || '')));
+  return out;
+}
+
+/** One conversation, when one of the two only goes on where the other stops; null when something else was said on each. */
+export function oneConversation(a, b) {
+  const said = (c) => (Array.isArray(c.turns) ? c.turns : []).map((t) => [t?.by, String(t?.text || '')]);
+  const goesOn = (long, short) => long.length >= short.length && short.every(([by, text], i) => long[i][0] === by && (long[i][1] === text || (i === short.length - 1 && long[i][1].startsWith(text))));
+  const [x, y] = [said(a), said(b)], [xy, yx] = [goesOn(x, y), goesOn(y, x)];
+  if (!xy && !yx) return null;
+  const last = (c) => `${c.updatedAt || ''} ${JSON.stringify(c)}`;
+  return xy && yx ? (last(a) >= last(b) ? a : b) : xy ? a : b;
+}
+
+// What has a number: when two are the same thing, and how they become one.
+const NUMBERED = {
+  errand: { letter: 'e', folder: 'errands', same: ['asked', 'question', 'agent'], one: oneErrand },
+  discovery: { letter: 'd', folder: 'discoveries', same: ['date', 'agent', 'title', 'pairKey'], one: oneDiscovery },
+  summon: { letter: 's', folder: 'summons', same: ['createdAt', 'agent', 'prompt'], one: oneConversation },
+};
+async function settleNumbered(kind, base, file, mine, theirs, id) {
+  const { letter, folder, same, one } = NUMBERED[kind];
   if (theirs.id !== id || (mine && mine.id !== id)) return false;
-  if (!mine) await atomicWriteJson(file, theirs);
-  else if (['asked', 'question', 'agent'].every((key) => mine[key] === theirs[key])) {
-    const one = oneErrand(mine, theirs);
-    if (JSON.stringify(one) !== JSON.stringify(mine)) {
-      await copyToTrash(base, file);
-      await atomicWriteJson(file, one);
-    }
-  } else {
-    const other = `e-9${String(BigInt(`0x${hashOf([theirs.asked, theirs.question, theirs.agent]).slice(0, 15)}`) % 10n ** 12n).padStart(12, '0')}`;
-    const to = safeResolve(base, 'errands', `${other}.json`);
-    const there = await readJsonIfExists(to, null);
-    const its = { ...theirs, id: other };
-    await atomicWriteJson(to, there ? oneErrand(there, its) : its);
+  // While an answer is being written, its conversation is written again and again as this computer has it.
+  if (kind === 'summon' && (await import('../agents/threads.mjs')).isConversationRunning(base, id)) return false;
+  if (!mine) {
+    await atomicWriteJson(file, theirs);
+    return true;
   }
+  const both = same.every((key) => mine[key] === theirs[key]) ? one(mine, theirs) : null;
+  if (both) {
+    if (JSON.stringify(both) === JSON.stringify(mine)) return true;
+    await copyToTrash(base, file);
+    await atomicWriteJson(file, both);
+    return true;
+  }
+  const other = otherId(letter, [same.map((key) => theirs[key] ?? null), kind === 'summon' ? theirs.turns : null]), its = { ...theirs, id: other };
+  const to = safeResolve(base, folder, `${other}.json`), there = await readJsonIfExists(to, null);
+  await atomicWriteJson(to, (there && one(there, its)) || its);
+  return true;
+}
+
+/** Of two settings the one that asks agents less, sends less and asks you first. */
+export function leastOf(a, b) {
+  const out = { ...b, ...a }, less = (x, y) => (typeof x === 'number' && typeof y === 'number' ? Math.min(x, y) : (x ?? y)), modes = ['off', 'ask', 'daily'];
+  if (modes.includes(a.mode) && modes.includes(b.mode)) out.mode = modes[Math.min(modes.indexOf(a.mode), modes.indexOf(b.mode))];
+  for (const key of ['perDay', 'ceiling']) if (key in out) out[key] = less(a[key], b[key]);
+  if (typeof a.idleSeconds === 'number' && typeof b.idleSeconds === 'number') out.idleSeconds = Math.max(a.idleSeconds, b.idleSeconds);
+  if (b.respectBattery === true) out.respectBattery = true;
+  if ('yes' in out && JSON.stringify(a.yes) !== JSON.stringify(b.yes)) out.yes = null;
+  const [x, y] = [a.whileWriting, b.whileWriting].map((w) => (isObject(w) ? w : {}));
+  if (a.whileWriting || b.whileWriting) {
+    const alike = x.allowed === y.allowed && x.agent === y.agent, { agent, ...rest } = { ...y, ...x };
+    out.whileWriting = { ...rest, allowed: alike ? (x.allowed ?? null) : x.allowed === false || y.allowed === false ? false : null, ...(alike && agent ? { agent } : {}) };
+    if ('ceiling' in rest) out.whileWriting.ceiling = less(x.ceiling, y.ceiling);
+  }
+  return out;
+}
+async function settleSettings(base, file, mine, theirs) {
+  const least = mine ? leastOf(mine, theirs) : theirs;
+  if (mine && JSON.stringify(least) === JSON.stringify(mine)) return true;
+  if (mine) await copyToTrash(base, file);
+  await atomicWriteJson(file, least);
   return true;
 }
 
@@ -111,7 +166,7 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
   if (!kind) return null;
   if (kind === 'picture') return true; // it goes with its look, and is left alone until that is here
   const file = safeResolve(base, ...rel.split('/'));
-  return withArchiveLock(base, kind === 'errand' ? 'errands' : kind, async () => {
+  return withArchiveLock(base, NUMBERED[kind] && kind !== 'discovery' ? NUMBERED[kind].folder : /^(?:discovery|settings)$/.test(kind) ? 'connections' : kind, async () => {
     let mine, theirs;
     try {
       [mine, theirs] = sides ? sides.map((text) => JSON.parse(text)) : [await readJsonIfExists(file, null), JSON.parse(await fs.readFile(copyAbs, 'utf8'))];
@@ -123,7 +178,7 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
       await copyToTrash(base, file);
       await atomicWriteJson(file, mine);
     }
-    const settle = { errand: settleErrand, look: settleLook, morning: settleMorning }[kind];
+    const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
     if (!(await settle(base, file, mine, theirs, id, copyAbs && path.basename(copyAbs)))) return false;
     if (copyAbs) await moveToTrash(base, copyAbs);
     return true;

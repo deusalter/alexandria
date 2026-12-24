@@ -15,6 +15,7 @@ import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import {
   deleteProposedNote,
@@ -95,15 +96,6 @@ async function change(archiveDir, id, fn, { inRequest = false } = {}) {
     return rec;
   } finally {
     leave();
-  }
-}
-
-/** The moment, and three digits by chance: so that two computers that are apart do not give the same one. */
-async function nextId(archiveDir) {
-  for (;;) {
-    const id = `e-${new Date().toISOString().replace(/\D/g, '').slice(2, 14)}${String(crypto.randomInt(1000)).padStart(3, '0')}`;
-    const there = await Promise.all([['errands'], ['trash', 'errands']].map((dir) => fs.stat(safeResolve(archiveDir, ...dir, `${id}.json`)).catch(() => null)));
-    if (!there.some(Boolean)) return id;
   }
 }
 
@@ -845,7 +837,7 @@ export async function sendErrand(archiveDir, body) {
   const rec = await withArchiveLock(archiveDir, 'errands', async () => {
     const now = new Date().toISOString();
     const fresh = {
-      id: await nextId(archiveDir),
+      id: await newId(archiveDir, 'e', 'errands'),
       agent,
       question,
       ...(about ? { about } : {}),
