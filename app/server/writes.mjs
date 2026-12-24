@@ -22,6 +22,7 @@ import {
 import { getActiveArchiveIndex } from './archive.mjs';
 import { idBeside, noteIds } from './note-ids.mjs';
 import { formerFiles } from './manuscripts/former-files.mjs';
+import { lastNumberIn } from './manuscripts/paths.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
@@ -908,7 +909,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     const updatedMeta = {
       ...meta,
       chapters,
-      ...(typeof meta.nextN === 'number' ? { nextN: Math.max(meta.nextN, chNum + 1) } : {}),
+      ...(typeof meta.nextN === 'number' ? { nextN: Math.max(lastNumberIn(meta), chNum) + 1 } : {}),
       words: chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0),
     };
 
