@@ -105,7 +105,7 @@ try {
     must((await page.textContent('.mg-to .mg-title')) === 'South wall', await page.textContent('.mg-to'));
     must((await page.textContent('.mg-to .mg-say')) === 'Warm by noon.', 'it does not say how that note begins');
     await page.waitForFunction(() => document.querySelector('.mg path'));
-    must(await level(), 'it is not level with its line');
+    await waitForCondition(level, 'it is not level with its line');
     await page.click('.sheet .md-block', { position: { x: 4, y: 8 } });
     await page.waitForSelector('.md-edit:focus');
     await page.keyboard.press('Escape');
@@ -201,6 +201,22 @@ try {
     await page.click('.nc-foot >> text=Trash');
     await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
     await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');
+  });
+
+  await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
+    const broken = await page.evaluate(async () => {
+      const { themeOrder, wear } = await import('/ui/js/themes.js');
+      const { theme, light } = document.documentElement.dataset, out = [];
+      for (const id of themeOrder) {
+        wear(id, light);
+        const words = [...document.querySelectorAll('.nc-foot > *')], face = getComputedStyle(words[0]);
+        await document.fonts.load(`${face.fontSize} ${face.fontFamily}`, words.map(el => el.textContent).join(''));
+        if (new Set(words.map(el => el.offsetTop)).size !== 1) out.push(id);
+      }
+      wear(theme, light);
+      return out;
+    });
+    must(!broken.length, `in ${broken.join(', ')} they take two lines`);
   });
 
   await runner.check('a note changed somewhere else is kept, and so is what you wrote', async () => {
@@ -352,17 +368,36 @@ try {
       const c = document.querySelector('.ns-page canvas');
       return c && c.width >= Math.floor(c.parentElement.clientWidth) - 1;
     });
+    // A window too small to show any of it, and large again.
+    await page.evaluate(() => { document.querySelector('.ns-pdf').style.width = 0; });
+    await page.waitForFunction(() => !document.querySelector('.ns-pdf').clientWidth);
+    await page.waitForTimeout(300);
+    await page.evaluate(() => (document.querySelector('.ns-pdf').style.width = ''));
+    await page.waitForFunction(() => { const c = document.querySelector('.ns-page canvas'); return c && c.width >= Math.floor(c.parentElement.clientWidth) - 1; });
+    await inked(1);
     await page.setViewportSize({ width: 1280, height: 800 });
     must((await page.locator('.ns-page').count()) === count, 'pages are missing');
     await page.locator('.ns-page').last().scrollIntoViewIfNeeded();
     await inked(count);
     await page.waitForFunction(() => document.querySelectorAll('.ns-page canvas').length < 10);
+    // Files from elsewhere have names without a space.
+    put('Garden/A_Survey_of_the_Northern_Shoals_between_the_Two_Lights_with_Soundings_Taken_at_Slack_Water_1899.pdf', pdf);
+    await at('/n/Garden/A_Survey_of_the_Northern_Shoals_between_the_Two_Lights_with_Soundings_Taken_at_Slack_Water_1899.pdf');
+    await page.waitForFunction(() => { const e = document.querySelector('.is-pdf .ns-title'); return e?.textContent.startsWith('A_Survey') && e.scrollWidth <= e.clientWidth; });
   });
 
   await runner.check('a file that is not plain text is never opened for writing', async () => {
     await at('/n/Garden/old.md');
     await page.waitForSelector('.nt-leaf .mind-empty');
     must((await page.locator('.nt-leaf .sheet').count()) === 0, 'it can be written on');
+  });
+
+  await runner.check('the name Obsidian gives a paragraph is not one of its words', async () => {
+    const said = await page.evaluate(async () => {
+      const { noteWords } = await import('/ui/js/mind/note-leaf.js');
+      return ['The pond froze. ^pond-1', '^pond-1\n\nThen it thawed.', 'Two ^mid words, 3^2'].map(x => noteWords(x).flat().map(w => w.textContent ?? w).join('').trim());
+    });
+    must(JSON.stringify(said) === JSON.stringify(['The pond froze.', 'Then it thawed.', 'Two ^mid words, 3^2']), JSON.stringify(said));
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
