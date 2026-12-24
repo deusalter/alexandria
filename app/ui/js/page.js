@@ -53,9 +53,10 @@ function open(P, el, title, at, { seed, part, initial, text, label, rest, words,
     line: px('--line'), measure: px('--measure'), turned, narrow: P.page.classList.contains('narrow'),
     // How far it may reach to either side: to the edge of the window, but on a turned page not out of the page.
     room: turned ? { left: 0, right: at.width } : { left: at.left - page.left, right: page.right - at.left } }; ctx.beside = Math.min(beside, ctx.room.left);
-  const key = JSON.stringify([document.documentElement.dataset.theme, ctx], (k, v) => typeof v === 'number' ? Math.round(v * 4) / 4 : v); if (el._key === key) return; el._key = key;
+  // Half a point more or less is the same.
+  const sizes = [], key = JSON.stringify([document.documentElement.dataset.theme, ctx], (k, v) => typeof v === 'number' ? (sizes.push(v), 0) : v), same = () => el._key === key && el._sizes.every((x, i) => Math.abs(x - sizes[i]) < .5); if (same()) return; el._key = key; el._sizes = sizes;
   // It is drawn once, when you are near it, and the theme's drawing and the faces are here: what they measure would be another size a moment later.
-  const theme = document.documentElement.dataset.theme, draw = () => { if (el._key !== key) return; if (!el.isConnected) { el._key = null; return; } clearOpening(el); el._theme = theme; slot('opening', el, { ...ctx, work }); };
+  const theme = document.documentElement.dataset.theme, draw = () => { if (el._sizes !== sizes) return; if (!el.isConnected) { el._key = null; return; } clearOpening(el); el._theme = theme; slot('opening', el, { ...ctx, work }); };
   const late = () => { const all = [coming('opening'), document.fonts.status === 'loading' && document.fonts.ready].filter(Boolean); return all.length ? Promise.all(all).then(draw) : draw(); };
   if (el._theme !== theme) clearOpening(el); el._near?.disconnect(); if (close(title.getBoundingClientRect())) late(); else near(el).then(late);
 }
