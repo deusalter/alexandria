@@ -13,6 +13,7 @@ import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
+import { renamed } from './keeping.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -478,6 +479,7 @@ async function move(from, to, isFolder) {
   moves.push(one);
   const done = await posted;
   lastWroteMoved(from, to);
+  renamed(place => newName(place, { from, to }));
   forget();
   linksFollowed(done);
   // The note on screen takes its new name first: what it saves as it closes goes there.
