@@ -61,7 +61,7 @@ async function remove(w, button, fields, keepAll) {
   const stay = () => { button.disabled = fields.inert = false; button.textContent = 'Remove'; };
   if (!await keepAll()) { stay(); return; } // something you wrote is not kept yet, and says so
   try {
-    const gone = await api('DELETE', '/api/works/' + encodeURIComponent(w.id)), next = nextTo(w.id);
+    const next = nextTo(w.id), gone = await api('DELETE', '/api/works/' + encodeURIComponent(w.id));
     if (next) store.set('libSel', next); // you stay where you were on the shelf
     await refresh(); go('#library', { replace: true });
     toast(`Removed “${w.short || w.title}”.`, 12000, { label: 'Undo', run: () => putBack(gone.id) });
