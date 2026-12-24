@@ -108,6 +108,29 @@ try {
 
   await at('reader/' + book.text);
   await page.waitForSelector('[data-block]');
+  // Before any other question has marked these words.
+  await runner.check('words that begin or end within the small capitals of a chapter are marked, and the page is as it was when the question is closed', async () => {
+    const was = await page.evaluate(() => document.querySelector('.book .led').closest('[data-block]').innerHTML);
+    for (const [from, to] of [[0, 9], [6, 60]]) {
+      const words = await page.evaluate(async ([from, to]) => {
+        const { rangeOf } = await import('/ui/reader/offsets.js'), el = document.querySelector('.book .led').closest('[data-block]');
+        document.querySelector('.reader .column').focus();
+        getSelection().removeAllRanges();
+        getSelection().addRange(rangeOf(el, from, to));
+        return el._text.slice(from, to);
+      }, [from, to]);
+      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await page.keyboard.press('@');
+      await slip.waitFor();
+      const marked = await page.evaluate(() => document.querySelector('.asked')?.textContent.replaceAll('\u00AD', '').replaceAll('\u00A0', ' '));
+      must(marked === words, `marked: ${JSON.stringify([words, marked])}`);
+      await page.keyboard.press('Escape');
+      await slip.waitFor({ state: 'detached' });
+      const now = await page.evaluate(() => document.querySelector('.book .led').closest('[data-block]').innerHTML);
+      must(now === was, `the page is another: ${JSON.stringify([was, now])}`);
+    }
+  });
+
   const quote = await page.evaluate(() => {
     const block = [...document.querySelectorAll('p[data-block], [data-block]')].find(b => b.textContent.length > 60);
     const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -676,28 +699,6 @@ try {
     must(/Who lit it\?/.test(words) && /Something else/.test(words), 'only this is left: ' + words);
     await line.fill('');
     await close();
-  });
-
-  await runner.check('words that begin or end within the small capitals of a chapter are marked, and the page is as it was when the question is closed', async () => {
-    const was = await page.evaluate(() => document.querySelector('.book .led').closest('[data-block]').innerHTML);
-    for (const [from, to] of [[0, 9], [6, 60]]) {
-      const words = await page.evaluate(async ([from, to]) => {
-        const { rangeOf } = await import('/ui/reader/offsets.js'), el = document.querySelector('.book .led').closest('[data-block]');
-        document.querySelector('.reader .column').focus();
-        getSelection().removeAllRanges();
-        getSelection().addRange(rangeOf(el, from, to));
-        return el._text.slice(from, to);
-      }, [from, to]);
-      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
-      await page.keyboard.press('@');
-      await slip.waitFor();
-      const marked = await page.evaluate(() => document.querySelector('.asked')?.textContent.replaceAll('\u00AD', '').replaceAll('\u00A0', ' '));
-      must(marked === words, `marked: ${JSON.stringify([words, marked])}`);
-      await page.keyboard.press('Escape');
-      await slip.waitFor({ state: 'detached' });
-      const now = await page.evaluate(() => document.querySelector('.book .led').closest('[data-block]').innerHTML);
-      must(now === was, `the page is another: ${JSON.stringify([was, now])}`);
-    }
   });
 
   await runner.check('closed, it gives the keyboard back to where it was, however it was opened and closed', async () => {
