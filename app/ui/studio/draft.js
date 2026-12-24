@@ -81,6 +81,8 @@ async function load(id, o, KEY, free, both) {
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
   const stay = () => nowhere ? 'Keep this window open.' : 'Your words are kept in this window.';
   function changed(u) {
+    // A replacement is saved by itself, apart from what was typed just before and after it: so it is known again when it is undone.
+    const alone = u.docChanged && (u.transactions || []).some((tr) => tr.docChanged && tr.isUserEvent('input.replace')); if (alone && st && !settled(st)) save();
     st = u.state; if (!u.docChanged) return; wrote = Date.now();
     u.changes.iterChangedRanges((_a, _b, from, to) => { const l = st.field(places); for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos <= to; i++) if (l[i].kind === 'chapter') touched.add(l[i].n); });
     for (const tr of u.transactions || []) {
@@ -88,9 +90,10 @@ async function load(id, o, KEY, free, both) {
       const went = [], text = [], wide = (s, a, b) => { const w = /[\p{L}\p{N}'’.\-‑]/u, d = s.doc, l = d.lineAt(a), e = d.lineAt(b); let x = a, y = b; if (x > l.from && w.test(d.sliceString(x - 1, x)) && w.test(d.sliceString(x, Math.min(e.to, x + 1)))) while (x > l.from && w.test(d.sliceString(x - 1, x))) x--; if (y < e.to && w.test(d.sliceString(y, y + 1)) && w.test(d.sliceString(Math.max(l.from, y - 1), y))) while (y < e.to && w.test(d.sliceString(y, y + 1))) y++; return [x, y, d.sliceString(x, y)]; };
       let endA = -1, endC = -1;
       tr.changes.iterChanges((a, b, c, d, t) => { if (how !== 'replaced') { went.push(tr.startState.sliceDoc(a, b)); text.push(t.toString()); return; } const [xa, ya, wa] = wide(tr.startState, a, b), [xc, yc, wc] = wide(tr.state, c, d); if (xa < endA || xc < endC) return; endA = ya; endC = yc; went.push(wa); text.push(wc); });
-      const t = tally(went, text); if (t.added || (how === 'replaced' && t.out)) came = [...came.slice(-999), { how, words: t.added, ...(how === 'replaced' && { out: t.out }), ...(tr.isUserEvent('structure.kept') && { kept: true }) }];
+      const t = tally(went, text); const kept = tr.isUserEvent('structure.kept'), bare = how === 'replaced' || (how === 'restored' && !kept && !t.added);   // undone or done again, a replacement can take words away and bring none
+      if (t.added || (bare && t.out)) came = [...came.slice(-999), { how, words: t.added, ...(bare && { out: t.out }), ...(kept && { kept: true }) }];
     }
-    later();
+    if (alone) save(); else later();
   }
   function later() { const now = Date.now(); since ||= now; clearTimeout(timer); timer = setTimeout(save, Math.max(0, Math.min(PAUSE, LONGEST - (now - since)))); keeping ||= setTimeout(journal, KEEP); }
   function save() {

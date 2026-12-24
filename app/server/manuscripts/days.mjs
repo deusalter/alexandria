@@ -94,12 +94,14 @@ function pick(runs, n) {
   } return out;
 }
 
-/** What a caller says about words that came in whole: [{ how, words, out?, kept? }], kept when they are from a version. Nonsense is passed over: it may never stop a save. */
+/** What a caller says about words that came in whole: [{ how, words, out?, kept? }], kept when they are from a version. An undo that only took words away has no words, and `out`. Nonsense is passed over: it may never stop a save. */
 export function readCame(raw) {
   return (Array.isArray(raw) ? raw.slice(0, 1000) : []).flatMap((c) => {
     if (!c || typeof c !== 'object') return [];
-    if (c.how === 'replaced') { const words = Number.isInteger(c.words) && c.words > 0 ? c.words : 0, out = Number.isInteger(c.out) && c.out > 0 ? c.out : 0; return words || out ? [{ how: 'replaced', words, out }] : []; }
-    return CAME.includes(c.how) && Number.isInteger(c.words) && c.words > 0 ? [{ how: c.how, words: c.words, ...(c.kept === true && { kept: true }) }] : [];
+    const words = Number.isInteger(c.words) && c.words > 0 ? c.words : 0, out = Number.isInteger(c.out) && c.out > 0 ? c.out : 0;
+    if (c.how === 'replaced') return words || out ? [{ how: 'replaced', words, out }] : [];
+    if (c.how === 'restored' && !words && out && c.kept !== true) return [{ how: 'restored', words, out }];
+    return CAME.includes(c.how) && words ? [{ how: c.how, words, ...(c.kept === true && { kept: true }) }] : [];
   });
 }
 
@@ -174,17 +176,17 @@ async function note(archiveDir, msId, key, { changes = [], came = [], restored =
   let come = apart(step.come, step.gone), gone = apart(step.gone, step.come);
   // A Find-and-replace command changes text mechanically rather than writing or cutting by hand, so it (and undoing it)
   // counts as nothing: settle earlier edits first, deduct the replaced words, and advance the sitting's baseline past it.
-  const replaced = came.filter((c) => c.how === 'replaced'), wholeCame = restored ? [{ how: 'restored', words: sum(come), kept: true }] : came.filter((c) => c.how !== 'replaced');
+  const replaced = came.filter((c) => c.how === 'replaced'), wholeCame = restored ? [{ how: 'restored', words: sum(come), kept: true }] : came.filter((c) => c.how !== 'replaced' && c.words), undone = !restored && came.some((c) => c.how === 'restored' && !c.kept);
   const repAdd = replaced.reduce((n, c) => n + c.words, 0), repOut = replaced.reduce((n, c) => n + c.out, 0);
   let skipAdd = Math.min(repAdd, sum(come)), skipOut = Math.min(repOut, sum(gone)), undoRep = false;
   if (skipAdd || skipOut) {
     const added = sum(come) === skipAdd ? come : [], removed = sum(gone) === skipOut ? gone : [];
     if (added.length || removed.length) { s.reps.push({ added, removed }); if (s.reps.length > 32) s.reps.shift(); }
-  } else if (s.reps.length && wholeCame.some((c) => c.how === 'restored' && !c.kept)) {
+  } else if (s.reps.length && undone) {
     for (let i = s.reps.length - 1; i >= 0; i--) {
       const r = s.reps[i], pIn = makePool(), pOut = makePool(); pIn.add(r.added); pOut.add(r.removed);
-      const uIn = pIn.take(gone), uOut = pOut.take(come);
-      if ((r.added.length ? uIn.back.length : true) && (r.removed.length ? uOut.back.length : true) && (uIn.back.length || uOut.back.length)) {
+      const uIn = pIn.take(gone), uOut = pOut.take(come), nearly = (back, all) => sum(back) >= sum(all) * .9;     // it is undone whole: one of its words, typed and taken back, is not that
+      if (nearly(uIn.back, r.added) && nearly(uOut.back, r.removed)) {
         undoRep = true; skipAdd = sum(uOut.back); skipOut = sum(uIn.back);
         s.reps.splice(i, 1, { added: uOut.back, removed: uIn.back });     // so redo also counts as nothing
         come = uOut.rest; gone = uIn.rest; break;

@@ -95,6 +95,12 @@ await Promise.all([
     await b.write({ 1: renamed + '\n\n' + words(25, 'mine') }, at('09:02')); await is(b, [[25, 0, undefined]], 'and counts what you type after');
     b = await book({ 1: paras }); await b.write({ 1: takenOut }, at('09:00'), { came: [{ how: 'replaced', words: 0, out: 200 }] }); await is(b, [], 'take out all');
     b = await book({ 1: paras }); await b.write({ 1: renamed + '\n\n' + words(5, 'also') }, at('09:00'), { came: [{ how: 'replaced', words: 200, out: 200 }] }); await is(b, [[5, 0, undefined]], 'words typed in the same save still count');
+    const king = paras.replaceAll('Arthur', 'King Arthur'), undo = (words, out) => ({ came: [{ how: 'restored', words, ...(!words && { out }) }] }), typed = '\n\n' + words(3, 'mine');
+    b = await book({ 1: paras }); await b.write({ 1: paras + typed }, at('09:00')); await b.write({ 1: king + typed }, at('09:01'), { came: [{ how: 'replaced', words: 200, out: 0 }] }); await is(b, [[3, 0, undefined]], 'a word put before a name everywhere');
+    await b.write({ 1: king + typed + ' king' }, at('09:02')); await b.write({ 1: king + typed }, at('09:03'), undo(0, 1)); await is(b, [[3, 0, undefined]], 'the same word typed once, and undone');
+    for (let i = 0; i < 2; i++) { await b.write({ 1: paras + typed }, at('09:04'), undo(0, 200)); await is(b, [[3, 0, undefined]], 'undone, it only takes words away'); await b.write({ 1: king + typed }, at('09:05'), undo(200)); await is(b, [[3, 0, undefined]], 'done again'); }
+    b = await book({ 1: paras }); await b.write({ 1: paras + typed }, at('09:00')); await b.write({ 1: takenOut + typed }, at('09:01'), { came: [{ how: 'replaced', words: 0, out: 200 }] });
+    for (let i = 0; i < 2; i++) { await b.write({ 1: paras + typed }, at('09:02'), undo(200)); await is(b, [[3, 0, undefined]], 'what was taken out everywhere is back'); await b.write({ 1: takenOut + typed }, at('09:03'), undo(0, 200)); await is(b, [[3, 0, undefined]], 'and taken out again'); }
   }),
   check('words cut and pasted back together with fewer than a page of new ones: the new ones are pasted, not typed', async () => {
     const is = async (b, want, name) => deepEqual((await b.days(at('23:00'))).days.map((d) => [d.written, d.out, d.came]), want, name);
