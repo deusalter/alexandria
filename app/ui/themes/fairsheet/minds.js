@@ -19,7 +19,7 @@ export function minds(ground, { minds, add, defs, edge, wander, u }) {
     add(add(g, 'g', { 'clip-path': `url(#fm-${m.agent})` }), 'path', { d, class: 'fm-hach', 'stroke-width': 1.1 * u });
     add(g, 'path', { d: land, class: 'fm-coast', 'stroke-width': 1.7 * u, 'stroke-dasharray': LINE[m.agent].map((n) => n * u).join(' ') });
     const said = m.claims.filter((c) => c.part === 'guess'), many = said.length > 3; // many dangers lie inside one line
-    if (many) add(g, 'path', { d: edge([Math.min(...said.map((c) => c.words[0])) - 14 * u, Math.min(...said.map((c) => c.words[1])) - 10 * u, Math.max(...said.map((c) => c.words[2])) + 14 * u, Math.max(...said.map((c) => c.words[3])) + 12 * u], m.seed * 19, { amp: 5 * u, step: 14 * u, skew: 4 * u }), class: 'fm-danger', 'stroke-width': 1.5 * u, 'stroke-dasharray': `0 ${5 * u}` });
+    if (many) add(g, 'path', { d: edge([Math.min(...said.map((c) => c.words[0])) - 14 * u, Math.min(...said.map((c) => c.words[1])) - 10 * u, Math.max(...said.map((c) => c.words[2])) + 14 * u, (m.parts.guess[1] + m.parts.guess[3] + m.el.querySelector('[data-part=guess] > .vz-in').offsetHeight) / 2 + 10 * u], m.seed * 19, { amp: 5 * u, step: 14 * u, skew: 4 * u }), class: 'fm-danger', 'stroke-width': 1.5 * u, 'stroke-dasharray': `0 ${5 * u}` });
     for (const c of m.claims) {
       const [a, b, x, y] = c.words;
       if (c.contested) add(g, 'path', { d: edge([a - 14 * u, b - 8 * u, x + 22 * u, y + 8 * u], m.seed * 11, { amp: u, step: 20 * u }), class: 'fm-yours', 'stroke-width': u });
