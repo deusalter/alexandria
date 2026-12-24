@@ -172,6 +172,7 @@ export function hosted(g) {
   const rings = [0, 1].map(() => {
     const el = document.createElement('i');
     el.className = 'here';
+    el.setAttribute('aria-hidden', 'true');
     el.style.cssText = `position: fixed; left: 0; top: 0; width: ${RING}px; height: ${RING}px; border-radius: 50%; pointer-events: none; display: none`;
     return el;
   });
