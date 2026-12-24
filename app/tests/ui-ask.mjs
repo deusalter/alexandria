@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
-import { handleSummon } from '../server/agents.mjs';
+import { getConversation, handleSummon } from '../server/agents.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -36,6 +36,11 @@ const start = () =>
     agents = createServer((req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*').setHeader('Access-Control-Allow-Headers', '*');
       if (req.method === 'OPTIONS') return res.writeHead(204).end();
+      // Only who writes an answer knows that it is still coming.
+      if (req.method === 'GET')
+        return getConversation(srv.archiveDir, path.basename(req.url)).then(conversation =>
+          res.writeHead(conversation ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ conversation })),
+        );
       let raw = '';
       req.on('data', c => (raw += c));
       req.on('end', () => {
@@ -74,7 +79,10 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(port => {
     const real = window.fetch;
-    window.fetch = (url, o) => real(String(url).endsWith('/api/summon') ? `http://127.0.0.1:${port}/` : url, o);
+    window.fetch = (url, o) => {
+      const [, kept] = (!o?.method || o.method === 'GET') && /(\/api\/conversations\/s-\d+)$/.exec(url) || [];
+      return real(kept ? `http://127.0.0.1:${port}${kept}` : String(url).endsWith('/api/summon') ? `http://127.0.0.1:${port}/` : url, o);
+    };
   }, port);
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r =>
@@ -93,6 +101,8 @@ try {
     await line.press('Enter');
   };
   const rests = () => page.waitForFunction(() => document.querySelector('.dl-form') && !document.querySelector('.dl-form').hidden);
+  /** Something else was written to the archive, and it has been read again. */
+  const news = () => page.evaluate(async () => (await import('/ui/js/state.js')).state.place.follow());
   const wordsOf = () => page.locator('.dl-a .ans-body').allInnerTexts();
 
   await at('reader/' + book.text);
@@ -113,7 +123,7 @@ try {
     next = { text: 'It says that a coast is a decision.' };
     await page.keyboard.press('@');
     await page.waitForSelector('.margin.left .dl-who button');
-    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex', 'the agents on this computer');
+    must((await page.locator('.dl-who button').allTextContents()).join() === 'Claude Code,Codex,Both', 'the agents on this computer');
     await ask('What is this about?');
     await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('a coast is a decision'));
     await rests();
@@ -128,9 +138,10 @@ try {
   });
 
   /** Closed to its few words in the margin and opened again, with what the server has kept of it read. */
-  const reopen = async () => {
+  const reopen = async meanwhile => {
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });
+    await meanwhile?.();
     const read = page.waitForResponse('**/api/conversations/*');
     await page.locator('.margin.left .gloss button').click();
     await slip.waitFor();
@@ -213,6 +224,26 @@ try {
     await slip.waitFor();
   });
 
+  await runner.check('while you write, Ctrl K and the keys held with Alt answer as in any field, and the page keeps its own', async () => {
+    const line = page.locator('.dlg .dl-line'), writing = () => page.evaluate(() => document.activeElement.matches('.dlg .dl-line'));
+    await line.fill('Not sent yet');
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder input');
+    await page.keyboard.press('Escape');
+    must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'Search does not give the line back');
+    const light = () => page.evaluate(() => document.documentElement.dataset.light), was = await light();
+    for (const turn of [x => x !== was, x => x === was]) {
+      await page.keyboard.press('Alt+d');
+      for (const end = Date.now() + 5000; !turn(await light()); ) {
+        must(Date.now() < end, 'the light is the same');
+        await page.waitForTimeout(50);
+      }
+    }
+    await page.keyboard.press('Alt+n'); // a note of the Reader's
+    must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'you were taken from your line');
+    await line.fill('');
+  });
+
   let letCome;
   await runner.check('Esc stops an answer and keeps what had come; trying again asks for that turn', async () => {
     next = {
@@ -224,7 +255,13 @@ try {
     await page.keyboard.press('Escape');
     await rests();
     must((await wordsOf()).at(-1).includes('It begins'), 'what had come is gone');
-    await reopen();
+    // The archive's list has an answer only once it is whole. Read again because of something else, it does not take this one away.
+    await reopen(async () => {
+      await lookAgain();
+      await page.evaluate(async () => (await import('/ui/js/archive.js')).refresh());
+      await news();
+      must(/It begins/.test(await page.locator('.margin.left .gloss').innerText()), 'stopped and closed, it goes from the margin with the next news');
+    });
     next = { text: 'It goes out with the tide.', hold: true };
     await page.click('.dl-again button');
     await page.waitForFunction(() => /It goes out/.test(document.querySelector('.dl-said').innerText));
@@ -280,6 +317,8 @@ try {
     await address('#reader');
     // On a busy computer the list of conversations is older than the margin, and what the server has kept comes late.
     await page.evaluate(() => window.ALEXANDRIA.summons.forEach(s => s.followups?.splice(1)));
+    await news();
+    must(/It goes on/.test(await page.locator('.margin.left .gloss').innerText()), 'an older copy takes the place of the last answer');
     let kept = () => {};
     const late = new Promise(done => (kept = done)),
       hold = async route => (await late, await route.continue().catch(() => {}));
@@ -373,7 +412,78 @@ try {
     await page.waitForFunction(() => /Wait for this\?/.test(document.querySelector('.margin.left .dl-said')?.innerText || ''));
     await page.waitForSelector('.dl-foot >> text=Stop');
     finishLive();
-    await page.waitForTimeout(200);
+    const says = (words, does = true) =>
+      page.waitForFunction(([w, does]) => document.querySelector('.margin.left .dl-said')?.innerText.includes(w) === does, [words, does]).catch(async () => {
+        must(false, `“${words}” ${does ? 'does not come' : 'is still there'}: ${await page.locator('.dlg').allInnerTexts()} ${JSON.stringify(asked.at(-1)).slice(0, 300)}`);
+      });
+    await says('Still coming from the server.'); // it comes where you opened it again
+    await rests();
+
+    // 3. Opened again while it answers, it can be stopped, and it stays stopped while the archive does not know it yet.
+    //    One that was refused before it stands here and not in the archive.
+    slow = 1;
+    await ask('This is refused.');
+    await page.waitForSelector('.dl-failed');
+    next = { text: 'It begins once more at the harbour, and would go on for a long while from there.', hold: true };
+    await ask('And this one?');
+    await says('It begins once more');
+    await page.click('.dlg .dl-close');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    await page.click('.dl-foot >> text=Stop');
+    await rests();
+    await page.waitForSelector('.dl-again');
+    await page.click('.dlg .dl-close');
+    const c = kept(asked.at(-1).threadId);
+    let turns = c.turns.map((t, i) => (i === c.turns.length - 1 ? { ...t, status: 'streaming' } : t)),
+      reads = 0;
+    await page.route('**/api/conversations/*', r => (reads++, r.fulfill({ json: { conversation: { ...c, turns } } })));
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(100);
+    must(reads > 1, 'it is not looked at again');
+    must((await page.locator('.dl-again').count()) === 1, 'an answer you stopped is said to be coming');
+    await page.click('.dlg .dl-close');
+    // Nor when you have been somewhere else, and the margin has only what the archive says of it.
+    await page.click('#places a[href="#library"]');
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await page.click('#places a[href="#reader"]');
+    reads = 0;
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(100);
+    must((await page.locator('.dl-again').count()) === 1, 'come back to, an answer you stopped is said to be coming');
+    must(/It begins once more/.test(await page.locator('.dl-said').innerText()), 'the words that had come are gone');
+    await page.click('.dlg .dl-close');
+
+    // 4. One that was asked for in another window comes while you look.
+    turns = [...c.turns, { id: 'turn-90', by: 'you', text: 'Asked elsewhere?', status: 'done' }, { id: 'turn-91', by: 'codex', text: '', status: 'streaming' }];
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    await page.waitForSelector('.margin.left .ans-pulse');
+    turns = [...turns.slice(0, -1), { ...turns.at(-1), text: 'It came from there.', status: 'done' }];
+    await says('It came from there.');
+    await rests();
+    await page.click('.dlg .dl-close');
+
+    // 5. It failed there, and failed again for another reason: what is said is why it failed last.
+    for (const error of ['Codex is signed out.', 'Codex has reached its limit.']) {
+      turns = [...turns.slice(0, -1), { ...turns.at(-1), text: '', status: 'failed', error }];
+      await page.locator('.margin.left .gloss button').click();
+      await slip.waitFor();
+      await page.locator('.margin.left .dl-failed', { hasText: error }).waitFor();
+      await page.click('.dlg .dl-close');
+    }
+    await page.unroute('**/api/conversations/*');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+
+    // 6. What you stopped can be asked for again, once the archive has said what was asked in it.
+    await says('Asked elsewhere?', false);
+    next = { text: 'This time it comes to its end.' };
+    await page.click('.dl-again button');
+    await says('This time it comes to its end.');
+    await rests();
     await page.click('.dlg .dl-close');
   });
 
@@ -443,6 +553,15 @@ try {
   await runner.check('opened out, Esc puts it back beside its words from wherever the keyboard is', async () => {
     await page.locator('.margin.left .gloss button').first().click();
     await slip.waitFor();
+    // It hangs down below the last words of its chapter. The next one leaves it room, however often the margin is laid out.
+    for (let i = 0; i < 2; i++) {
+      const over = await page.evaluate(async () => {
+        const { state } = await import('/ui/js/state.js'), el = document.querySelector('.margin.left .dlg');
+        (await import('/ui/js/page.js')).layoutMargins(state.place.pageAt(el));
+        return el.getBoundingClientRect().bottom - el.closest('.page').getBoundingClientRect().bottom;
+      });
+      must(over <= 0, `the next chapter lies over the last ${Math.round(over)} px of it`);
+    }
     await page.click('.dl-foot >> text=Open out');
     await page.locator('.dl-out').waitFor();
     await page.evaluate(() => document.getElementById('main').focus());
@@ -494,6 +613,7 @@ try {
     await page.keyboard.press('@');
     await line.fill('What is this book about?');
     must((await page.textContent('.dl-dock .dl-title')) === book.title, 'it does not say what it is about');
+    must(await page.locator('.dl-dock').evaluate(e => getComputedStyle(e).borderTopStyle === 'solid' && e.offsetHeight > e.clientHeight), 'it has no edge, and the books under it look cut off');
     await page.click('.dl-send');
     await page.waitForFunction(() => /about charts/.test(document.querySelector('.dl-dock')?.innerText || ''));
     must(asked.at(-1).anchor.ref === book.work, `anchor ${JSON.stringify(asked.at(-1).anchor)}`);
