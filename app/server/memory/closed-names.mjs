@@ -37,6 +37,14 @@ const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]
 const CUT_ADDRESS_END = new RegExp(String.raw`\]\(\s*<?(${CUT}[^()\n"<>]){1,600})>?${STOP}`, 'g');
 const CUT_ADDRESS_START = new RegExp(String.raw`(${EDGE}\]?\(?<?)(${CUT}[^()[\]\n"<>]){1,600})(?=>?(?:\s+"[^"\n]*")?\))`, 'g');
 
+/** A question written in a note, which names folders and pages in quotation marks: to its end, or as far as it goes. */
+const ASKED = /(?:```+|~~~+)[ \t]*(?:base|dataview(?:js)?|query|tasks)\b[\s\S]*?(?:(?:\n|\\n)[ \t>]*(?:```|~~~)|$)/gi;
+/** What such a question asks of a file, where the rest of it was cut off. */
+const ASKS = /(?:\b(?:inFolder|hasLink|link|file|image)\(\s*|\bfile\.(?:path|name|basename|folder|links|embeds)\b[^"'\n]{0,40}|\bFROM\s+-?)(?:\\?"[^"\n]{1,600}|'[^'\n]{1,600})/g;
+const QUOTED = /(\\?")((?:(?!\\?")[^\n]){1,600})(\\?"|$)|(')([^'\n]{1,600})('|$)/g;
+/** The name of a view or a column. */
+const NAMED = /(\b(?:name|displayName):[ \t]*)((?!\\n)[^\s"'](?:(?!\\n)[^\n"'])*)/g;
+
 /** Without %20 and its like. A lone % is part of the name. */
 const decoded = (t) => t.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
 
@@ -264,7 +272,14 @@ function hideIn(text, names, { within = false } = {}) {
     return [...w.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu)]
       .some(({ index }) => w.length - index >= 4 && names.some((name) => name.startsWith(w.slice(index))));
   };
+  /** The strings of a question, without those that say a closed name or begin one. */
+  const unquoted = (asked) => asked.replace(QUOTED, (raw, a, one, b, c, two, d) => {
+    const said = one ?? two;
+    return closed(said) || says(said) || (fold(said).length >= 4 && begins(said)) ? `${a ?? c}…${b ?? d}` : raw;
+  });
   return text
+    .replace(ASKED, (raw) => unquoted(raw).replace(NAMED, (all, key, name) => (says(name) ? `${key}…` : all)))
+    .replace(ASKS, unquoted)
     .replace(WIKI, (raw, bang, inner) => {
       const [target, words] = inner.split(/\\?\|/);
       if (!closed(target)) return raw;
@@ -407,7 +422,7 @@ export async function closedNames(archiveDir) {
   };
 }
 
-const MAY_NAME = /\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
+const MAY_NAME = /\b(?:inFolder|hasLink|link|file|image)\(|\bfile\.\w|\bFROM\s|(?:```|~~~)[ \t]*(?:base|dataview|query|tasks)\b|\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
 
 /** Whether a text may name a page at all. */
 export const mayName = (text) => MAY_NAME.test(text);

@@ -77,6 +77,35 @@ await check('every way of linking a closed note goes as […], with your own wor
   assert.equal(await hideClosedNames(dir, '[[Marigold ledger|my Marigold Ledger]], [[Marigold ledger|Orchard accounts]] and [Marigold ledger](../quiet/Marigold%20ledger.md)'), '[[…]], [[…]] and […](…)');
 });
 
+await check('a closed picture, sound, film, table, canvas or base is not named by the note that shows it', async () => {
+  const files = ['tide song.mp3', 'tide film.mp4', 'tide sums.csv', 'tide board.canvas', 'tide shelf.base', 'tide scan.png', 'tide paper.pdf'];
+  for (const file of files) await note(`vault/quiet/${file}`, file.endsWith('.canvas') ? '{"nodes":[],"edges":[]}' : 'x');
+  await note('vault/open/lamp.png', 'x');
+  closeAllNoteIndexes();
+  for (const file of files) {
+    for (const text of [`![[${file}]]`, `![[${file}#Cards]]`, `![[${file}|300]]`, `![](../quiet/${encodeURIComponent(file)})`]) {
+      const sent = await hideClosedNames(dir, text);
+      assert.ok(!sent.includes('tide'), `${text} went out as ${sent}`);
+    }
+  }
+  assert.equal(await hideClosedNames(dir, '![[lamp.png|300]]'), '![[lamp.png|300]]');
+});
+
+await check('a base written in an open note names no closed folder or note, whole, as an answer in JSON or cut short', async () => {
+  const names = await closedNames(dir);
+  const base = ['```base', 'filters:', '  and:', '    - file.inFolder("vault/quiet")', '    - file.hasLink("Marigold ledger")', "    - file.path == 'vault/quiet/Marigold ledger.md'",
+    '    - file.name.contains("Marigold")', '    - file.name != "Lighthouse log"', '    - status == "done"', 'views:', '  - type: table', '    name: Marigold ledger', '```'].join('\n');
+  const sent = withoutNames(names, `Before.\n\n${base}\n\nThe quiet words "after" it.`);
+  none(sent);
+  assert.ok(!sent.includes('vault/quiet'), sent);
+  assert.ok(sent.includes('inFolder("…")') && sent.includes('"Lighthouse log"') && sent.includes('"done"') && sent.endsWith('The quiet words "after" it.'), sent);
+  const json = withoutNames(names, JSON.stringify({ text: base }));
+  none(json);
+  assert.ok(JSON.parse(json).text.includes('file.inFolder("…")'), json);
+  for (let i = 0; i < base.length; i += 1) assert.ok(!/arigold ledger["'.]/.test(withoutNames(names, base.slice(0, i))), base.slice(0, i));
+  for (const cut of ['…file.inFolder("vault/quiet") and', '- file.hasLink("Marigold ledger")', 'TABLE height FROM "vault/quiet"']) assert.ok(!/quiet|Marigold/.test(withoutNames(names, cut)), cut);
+});
+
 await check('a private book is not named by a link, and the words of an open note are not otherwise touched', async () => {
   const text = 'From [[The Salt Road]] I copied: salt, "the salt road", and [[Lighthouse log]].';
   assert.equal(await hideClosedNames(dir, text), text);
