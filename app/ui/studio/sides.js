@@ -122,17 +122,17 @@ export function makeSides(o) {
   }
   // What can be done with the citation you stand in hangs under its note. The notes below make room for it; nothing else moves.
   let held = null; const cited = (from) => (from == null || o.narrow() ? null : mine.find((it) => it.what === 'cite' && it.from === from && it.el.parentNode === right && !it.el.hidden));
-  const inSight = (it) => { const r = it.el.getBoundingClientRect(), b = o.page.getBoundingClientRect(), t = it.el.checkVisibility() && r.top >= b.top && r.bottom + 48 <= b.bottom && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && o.page.contains(t); };
+  const seen = (it) => it.el.checkVisibility({ visibilityProperty: true }), inSight = (it) => { const r = it.el.getBoundingClientRect(), b = o.page.getBoundingClientRect(), t = seen(it) && r.top >= b.top && r.bottom + 48 * (it.el.currentCSSZoom || 1) <= b.bottom && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && o.page.contains(t); };
   // Whether it hangs there now: under(null) takes it away again.
   function under(from, acts) {
-    const it = cited(from), was = held?.it; if (it && it === was) return true; const next = it && inSight(it) ? it : null; if (!next && !was) return false;
+    const it = cited(from), was = held?.it; if (it && it === was && seen(it)) return true; const next = it && it !== was && inSight(it) ? it : null; if (!next && !was) return false;
     if (was) { was.open = false; was.el.classList.remove('stood'); was.el.setAttribute('role', 'button'); } held = next && { it: next, acts };
     if (next) { next.open = true; next.el.classList.add('stood'); next.el.append(acts); } soon(); return !!next;
   }
   function makeRoom(narrow) {
     if (held && !mine.includes(held.it)) held = null; const notes = P.items.right.filter((it) => it._shown).sort((a, b) => a._top - b._top), first = held && !narrow ? notes.indexOf(held.it) : -1, z = held?.it.el.currentCSSZoom || 1; let floor = -Infinity, moved = false;
     if (first >= 0) { const { it, acts } = held, w = it.words; it.el.setAttribute('role', 'group'); acts.style.insetInlineStart = (it.el.dir === 'rtl' ? it.el.clientWidth - w.offsetLeft - w.offsetWidth : w.offsetLeft) + 'px'; floor = it._top + it._h + acts.getBoundingClientRect().height + 14 * z; }
-    for (const it of mine) { const i = notes.indexOf(it), by = first >= 0 && i > first ? Math.max(0, floor - it._top) : 0; if (by) { it._top += by; floor = it._top + it._h + 14 * z; moved = true; } it.el.style.translate = by ? `0 ${by / z}px` : ''; }
+    for (const it of [...mine.filter((x) => !notes.includes(x)), ...notes]) { const by = first >= 0 && notes.indexOf(it) > first ? Math.max(0, floor - it._top) : 0; if (by) { it._top += by; floor = it._top + it._h + 14 * z; moved = true; } it.el.style.translate = by ? `0 ${by / z}px` : ''; }
     if (moved) P._drawn?.();
   }
   // In a window too narrow for margins a mark stands beside the words an agent spoke about. Pressed, what it said stands at the foot.
