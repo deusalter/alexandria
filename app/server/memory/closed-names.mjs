@@ -343,10 +343,10 @@ function closedTarget(names, target, folder = null) {
       part?.names.forEach((name) => found.add(name));
     // A web address is no name of yours, whatever its path says.
     } else if (!/^\s*(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|tel|data):)/i.test(reading)) {
+      // Nothing need be there yet for its name to be private: the folder it would lie in is closed.
+      const up = readings(reading).map((one) => upFrom(folder, one)).filter(Boolean);
+      if (names.shut(...up)) up.forEach((rel) => found.add(fold(rel)));
       for (const one of readings(reading)) {
-        // Nothing need be there yet for its name to be private: the folder it would lie in is closed.
-        const up = upFrom(folder, one);
-        if (up && names.shut(up)) found.add(fold(up));
         // As it stands, and without what it asks for: Mom?v=1
         for (const name of new Set([targetName(one), targetName(one.replace(/\?[\s\S]*$/, ''))])) {
           if (!name) continue;
@@ -497,7 +497,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       let end = stop;
       if (paths && folder !== null && all.startsWith('..', i) && !/[^\s"'`[(,]/.test(was || '')) {
         const to = valueEnd(i, end), up = upFrom(folder, plain(i, to));
-        if (up && names.shut(up)) return void ((out += all.slice(done, i) + '…'), (done = to), said?.add(fold(up)), (starts.lastIndex = to));
+        if (names.shut(up)) return void ((out += all.slice(done, i) + '…'), (done = to), said?.add(fold(up)), (starts.lastIndex = to));
       }
       if (mark) for (let k = i; k < Math.min(stop, i + longest); k += 1) if (all[k] === mark && all[k - 1] !== '\\' && !letter(all[k + 1])) { end = k; break; }
       const word = /^[^\p{L}\p{N}]*[\p{L}\p{N}]+/u.exec(fold(all.slice(i, i + 80)))?.[0];
@@ -721,12 +721,8 @@ export async function closedNames(archiveDir) {
     has: (name) => names.has(name) || (!open.has(name) && inside(name)),
     /** Whether it lies in a closed folder, by its path alone. */
     inside,
-    /** Whether the page at this whole path is closed, or would be if it were written. */
-    shut(rel) {
-      const there = [rel, `${rel}.md`].map((one) => pages.get(fold(one))).find(Boolean);
-      if (there) return there === 'closed';
-      try { return closedAt(rel); } catch { return false; }
-    },
+    /** Whether the page at this whole path, given in every way it may be read, is closed or would be if it were written. */
+    shut: (...ways) => !ways.some((rel) => [rel, `${rel}.md`].some((one) => pages.get(fold(one)) === 'open')) && ways.some((rel) => { try { return closedAt(rel); } catch { return false; } }), // what is no path names nothing
     /** Every name, the open ones too. */
     each(tell) { names.forEach(tell); open.forEach(tell); },
     /** For what is left of a cut link, where only part of a name is there to compare. */

@@ -20,7 +20,7 @@ const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-rare-names-'));
 await ensureArchiveLayout(dir);
 const page = async (rel, text) => { const at = path.join(dir, 'memory', 'notes', ...rel.split('/')); await fsp.mkdir(path.dirname(at), { recursive: true }); await fsp.writeFile(at, text); };
 for (const file of ['Shut/Zinnia sums (old).xlsx', 'Open/Zinnia list.xlsx', 'Open/Zinnia.txt', 'Shut/Bramble.sql.gz', 'Shut/Thistle.csv.bak', 'Shut/Thistle.v2.docx', 'Shut/Prof.Lee.zip', 'Open/Periwinkle.txt']) await page(file, 'x');
-await page('Shut/Seen/Harbour.md', 'You let this folder be read.'); await page('Open/Harbour.md', 'Open.'); await page('Shut/Sorrel.md', 'You let this one be read.');
+await page('Shut/Seen/Harbour.md', 'You let this folder be read.'); await page('Open/Harbour.md', 'Open.'); for (const file of ['Shut/Sorrel.md', 'Shut/Sorrel leaf.md']) await page(file, 'You let this one be read.');
 
 /** Pages by way: what stands in each, and what an agent gets of it. */
 const TITLES = [`'Zinnia list'`, `(about Zinnia)`, `(it's Zinnia)`, `"Zinnia"`];
@@ -44,7 +44,7 @@ const ways = {
 /** What is open, or only looks like it, stays as it is. */
 const open = {
   Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'He said "[ME]: Zinnia.txt" loudly.', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', '["Zinnia", he said], and "[ME]: Zinnia" too.'],
-  'Shut/Seen': ['Kept [about Sorrel](../Sorrel.md) and [Sorrel](../Sorrel).', 'Kept [Foxglove](Foxglove.xlsx), [out](../../Open/Foxglove.xlsx) and [far](../../../Foxglove.xlsx).', '---\nup: ../../Open/Foxglove.png\n---\nKept .. and ../ too.'],
+  'Shut/Seen': ['Kept [[Sorrel]] and [[Sorrel leaf|the leaf]].', 'Kept [Foxglove](Foxglove.xlsx), [out](../../Open/Foxglove.xlsx) and [far](../../../Foxglove.xlsx).', '---\nup: ../../Open/Foxglove.png\n---\nKept .. and ../ too.'],
 };
 const pages = { space: [], endings: [], unwritten: [] };
 for (const [way, all] of Object.entries(ways)) for (const [i, [text, sent]] of all.entries()) { const rel = `${way === 'unwritten' ? 'Shut/Seen' : 'Open'}/${way}-${i}.md`; await page(rel, text); pages[way].push([rel, sent]); }
@@ -53,7 +53,7 @@ for (const [folder, all] of Object.entries(open)) for (const [i, text] of all.en
 await page('Shut/Seen/board.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Kept [about Foxglove](../Foxglove.xlsx)' }, { id: 'b', type: 'link', url: '../Foxglove.xlsx' }], edges: [] }));
 await page('Open/broken.canvas', `{"nodes":[{"id":"a","type":"text","text":${JSON.stringify('Kept, see [Periwinkle].\n\n[Periwinkle]: Periwinkle.txt')}}],"edges":[`);
 
-await setExclusion(dir, 'note-folder:Shut', true); for (const ref of ['note-folder:Shut/Seen', 'note:Shut/Sorrel.md']) await setAllowance(dir, ref, true);
+await setExclusion(dir, 'note-folder:Shut', true); for (const ref of ['note-folder:Shut/Seen', 'note:Shut/Sorrel.md', 'note:Shut/Sorrel leaf.md']) await setAllowance(dir, ref, true);
 for (const file of ['Zinnia list.xlsx', 'Zinnia.txt', 'Periwinkle.txt']) await setExclusion(dir, `note:Open/${file}`, true);
 
 const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
