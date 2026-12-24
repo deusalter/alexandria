@@ -57,20 +57,22 @@ export function apart(a, b, max, begun = false) {
 }
 
 /** The words that may have been meant by one of yours, nearest first and then the commonest. Empty where yours will do. */
-function meant(list, word, growing, count) {
-  const { words, places } = list, have = count(`"${word}" `);
+function meant(list, word, growing, count, nothing) {
+  const { words, places } = list, have = count(`"${word}" `), begins = growing && !have && count(word) > 0;
   // A word that is there is left alone, unless hardly anything has it (the search, we know, came to hardly anything).
-  // So is the beginning of one, while you are still typing it.
-  if (have > RARE || (!have && growing && count(word) > 0)) return [];
+  // So is the beginning of one, while you are still typing it, unless the words together find nothing at all.
+  if (have > RARE || (begins && !nothing)) return [];
   const max = [...word].length >= LONG ? 2 : 1, some = [], letters = [...word].sort().join('');
   for (let i = 0; i < words.length; i++) {
     if (have && places[i] < have * OFTENER) continue;
-    const d = apart(word, words[i], max, growing);
+    const d = apart(word, words[i], max, growing && !begins);
     if (d > max || words[i] === word || !LETTERS.test(words[i])) continue;
     some.push({ word: words[i], d, places: places[i], other: missed(word, words[i]) || [...words[i]].sort().join('') === letters ? 0 : 1 });
   }
   // A letter left out, or two swapped, is likelier than a wrong one: "lmp" is "lamp" before it is "lip", however common.
-  return some.sort((a, b) => a.d - b.d || a.other - b.other || b.places - a.places).slice(0, EACH);
+  const near = some.sort((a, b) => a.d - b.d || a.other - b.other || b.places - a.places).slice(0, EACH);
+  // A beginning, and yet nothing together: tried as it is first, then as a whole word put right ("Moby Dik").
+  return begins && near.length ? [{ word, d: 0, other: 0, places: 0 }, ...near] : near;
 }
 /** Whether all your letters are in the word, in your order: you only left some out. */
 function missed(yours, word) {
@@ -94,7 +96,7 @@ export async function otherWords(idx, typed, found, { fold, count }) {
     const word = fold(t[0]), length = [...word].length;
     if (length < SHORTEST || length > LONGEST || !LETTERS.test(word) || quoted.some(([a, z]) => t.index >= a && t.index < z)) return;
     const growing = i === tokens.length - 1 && t.index + t[0].length === text.length;
-    const some = meant(list, word, growing, count);
+    const some = meant(list, word, growing, count, !found && tokens.length > 1);
     if (some.length && doubtful.length < WORDS) doubtful.push({ at: t.index, was: t[0], some });
   });
   if (!doubtful.length) return null;

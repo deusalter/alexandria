@@ -400,13 +400,15 @@ async function run() {
         await ensureArchiveLayout(dir);
         const at = path.join(dir, 'books', 'w-pequod');
         await atomicWriteJson(path.join(at, 'meta.json'), { id: 'w-pequod', title: 'The Pequod', short: 'Pequod', author: 'Herman Melville', year: 1851 });
-        const blocks = ['Queequeg sharpened his harpoon by the lamp on the bridge.', 'And Queequeg slept.', 'Queequeg woke.', 'A lamp hung over the bridge, and the limp flag with it.', 'Once a quibble was heard.'];
+        const blocks = ['Queequeg sharpened his harpoon by the lamp on the bridge.', 'And Queequeg slept.', 'Queequeg woke.', 'A lamp hung over the bridge, and the limp flag with it.', 'Once a quibble was heard.', 'Moby Dick rose.'];
         await atomicWriteJson(path.join(at, 'text', '001.json'), { id: 't-pequod-1', n: 1, title: 'Loomings', blocks: blocks.map((text, i) => ({ id: `t-pequod-1:${i + 1}`, n: i + 1, text })), footnotes: [] });
+        await atomicWriteJson(path.join(at, 'text', '002.json'), { id: 't-pequod-2', n: 2, title: 'Ashore', blocks: [{ id: 't-pequod-2:1', n: 1, text: 'The dike held.' }], footnotes: [] });
         const ask = async (typed) => { const r = await searchForgiving(dir, { q: typed, typed, kind: 'passage' }); return [r.instead || null, r.total > 0]; };
         assert.deepEqual(await ask('quequeg'), ['Queequeg', true], 'a letter missing, and written as the book writes it');
         assert.deepEqual(await ask('Melvile'), ['Melville', true], 'an author');
         assert.deepEqual(await ask('lmp brdg'), ['lamp bridge', true], 'two words, one of them still being typed');
         assert.deepEqual(await ask('harpooon by the lmap '), ['harpoon by the lamp', true], 'added, and swapped');
+        assert.deepEqual(await ask('Moby Dik'), ['Moby Dick', true], 'your last word begins another, but the words together find nothing');
         assert.deepEqual(await ask('queequeg'), [null, true], 'found as typed');
         assert.deepEqual(await ask('quee'), [null, true], 'the beginning of a word');
         assert.deepEqual(await ask('"quequeg"'), [null, false], 'what you set in quotes stays as it is');
