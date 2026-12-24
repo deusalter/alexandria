@@ -188,34 +188,40 @@ export function settleLeaf(el, height = HEIGHT, least = 1) {
   const y = Math.max(0, view.clientHeight * height - w.height / 2) - (w.top - v.top);
   text.style.transform = `translateY(${y}px)`;
   const lines = [],
-    line = parseFloat(getComputedStyle(text).lineHeight),
+    line = parseFloat(getComputedStyle(text).lineHeight) || 0,
     edge = line * 4;
   for (const p of text.children) {
     const r = rect(p);
     if (r.bottom < v.top - edge || r.top > v.bottom + edge || (r.top > v.top + edge && r.bottom < v.bottom - edge)) continue;
-    // The lines of its text alone: an element in it would count as one tall line.
-    const texts = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    // The lines of its text alone: an element in it would count as one tall line. Each with the air it is set in, as the
+    // letters of some typefaces reach out of what the typeface says is theirs.
+    const texts = document.createTreeWalker(p, NodeFilter.SHOW_TEXT),
+      high = parseFloat(getComputedStyle(p).lineHeight) || 0;
     while (texts.nextNode()) {
       const range = document.createRange();
       range.selectNodeContents(texts.currentNode);
-      for (const { top, bottom } of range.getClientRects()) lines.push({ top: top - v.top, bottom: bottom - v.top });
+      const own = words.contains(texts.currentNode); // the words are set close
+      for (const { top, bottom } of range.getClientRects()) {
+        const air = own ? 0 : Math.max(0, (high - bottom + top) / 2);
+        lines.push({ top: top - air - v.top, bottom: bottom + air - v.top, over: own ? 3 : 0 });
+      }
     }
   }
   let by = 0;
   if (rect(text).top < v.top - 1) {
-    const cut = lines.filter(l => l.top < -0.5 && l.bottom > 0).map(l => -l.top), // the line at the edge, if there is one
+    const cut = lines.filter(l => l.top < -0.5 && l.bottom > 0.5).map(l => -l.top), // the line at the edge, if there is one
       down = cut.length ? Math.max(...cut) : Infinity,
       up = Math.min(...lines.filter(l => l.top >= -0.5).map(l => l.top));
     if (down < up && down <= v.bottom - rect(words).bottom) by = down;
-    else if (up < line * 2) by = -up;
+    else if (up < line * 2 && up <= rect(words).top - v.top + 1) by = -up;
   }
   by = Math.round(y + by) - y; // letters stand on whole pixels
   text.style.transform = `translateY(${y + by}px)`;
   let top = 0,
     foot = v.height;
   for (const l of lines) {
-    if (l.top + by < -1 && l.bottom + by > 0) top = Math.max(top, l.bottom + by + 4);
-    if (l.bottom + by > v.height + 1 && l.top + by < v.height) foot = Math.min(foot, l.top + by - 3); // its tallest letters stand a little above it
+    if (l.top + by < -1 && l.bottom + by > 1) top = Math.max(top, l.bottom + by);
+    if (l.bottom + by > v.height + 1 && l.top + by < v.height) foot = Math.min(foot, l.top + by - l.over); // its tallest letters stand a little above it
   }
   view.style.clipPath = `inset(${top}px -20px ${v.height - foot}px -20px)`;
 }

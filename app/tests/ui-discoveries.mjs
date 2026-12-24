@@ -155,15 +155,17 @@ try {
     for (const height of [811, 823, 1080, 800]) {
       await page.setViewportSize({ width: 1280, height });
       await page.waitForFunction(
-        () =>
-          [...document.querySelectorAll('.lf-view')].every(v => {
+        () => {
+          const starts = [...document.querySelectorAll('.lf-view')].map(v => {
             const text = v.firstElementChild,
               edge = v.getBoundingClientRect().top;
             const all = document.createRange();
             all.selectNodeContents(text);
             const tops = [...all.getClientRects()].filter(l => l.width && l.height < 60).map(l => l.top - edge);
-            return tops[0] < -40 && tops.some(t => Math.abs(t) <= 1.5) && v.style.clipPath.startsWith('inset(0px');
-          }),
+            return tops[0] < -40 && v.style.clipPath.startsWith('inset(0px') && Math.min(...tops.filter(t => t > -1.5));
+          });
+          return starts.every(s => s !== false && s < 8) && Math.abs(starts[0] - starts[1]) <= 1.5;
+        },
         null,
         { timeout: 5000 },
       );
