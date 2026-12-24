@@ -2,6 +2,7 @@
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
 import { capitals, h } from './set.js';
+import { printed } from './printed.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { makeNotes } from './notes.js';
@@ -145,10 +146,10 @@ export function mount(host, route, ctx) {
     thread.style.setProperty('--at', at.book.toFixed(4));
     keep(); const where = flow.type.turned ? `${at.sheet} of ${at.sheets}` : Math.round(at.book * 100) + '%';
     const name = top ? '' : c.title || c.label;
-    const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to ? 'where you were' : book.chapter(from.textId).label || book.chapter(from.textId).title), says = to || name + '\n' + where;
+    const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to ? 'where you were' : printed(book.chapter(from.textId).label || book.chapter(from.textId).title, book.lang)), says = to || name + '\n' + where;
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
     if (says !== placed && to) place.replaceChildren(h('button', { type: 'button', class: 'way-back', ...keyed('Alt ←'), onclick: back }, to));
-    else if (says !== placed) place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, name)] : []), h('span', { class: 'read-n' }, where));
+    else if (says !== placed) place.replaceChildren(...(name ? [h('bdi', { class: 'read-name' + (capitals(name) ? ' capitals' : '') }, printed(name, book.lang))] : []), h('span', { class: 'read-n' }, where));
     placed = says; const m = !!here(); if (m !== marked) { marked = m; buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(m)); ribbon.hidden = !m; }
     clearTimeout(sheetKept);
     // The address you came by stays while its chapter is on its way; one that names a passage, until you read on.
@@ -203,9 +204,9 @@ export function mount(host, route, ctx) {
   // Over the line you read the words that stand there, and a press goes to them.
   const wordsAt = (x) => scan ? null : book.share(x / root.clientWidth, 4 / root.clientWidth); let over = null;
   function tellLine() {
-    if (over == null || dead) return; const p = wordsAt(over), c = p ? book.chapter(p.textId) : chapterAt(over), words = p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, p.quote) : ''; label.replaceChildren(h('span', { class: 'thread-name', dir: 'auto' }, nameOf(c)), words); label.hidden = false; root.classList.toggle('telling', !!words);
+    if (over == null || dead) return; const p = wordsAt(over), c = p ? book.chapter(p.textId) : chapterAt(over), words = p?.quote ? h('span', { class: 'thread-words', dir: 'auto' }, printed(p.quote, book.lang)) : ''; label.replaceChildren(h('span', { class: 'thread-name', dir: 'auto' }, printed(nameOf(c), book.lang)), words); label.hidden = false; root.classList.toggle('telling', !!words);
     // They end with a whole word.
-    if (words) for (let t = p.quote, room; (room = words.clientWidth / words.scrollWidth) < 1 && / \S/.test(t);) { t = t.slice(0, Math.max(1, Math.floor(t.length * room))).replace(/\s+\S*$/, ''); words.textContent = t + '\u00a0…'; }
+    if (words) for (let t = words.textContent, room; (room = words.clientWidth / words.scrollWidth) < 1 && / \S/.test(t);) { t = t.slice(0, Math.max(1, Math.floor(t.length * room))).replace(/\s+\S*$/, ''); words.textContent = t + '\u00a0…'; }
     const w = label.offsetWidth; label.style.left = Math.max(8, Math.min(root.clientWidth - w - 8, over - w / 2)) + 'px';
   }
   thread.addEventListener('pointerenter', () => { if (!scan) book.words().then(tellLine, () => {}); });
