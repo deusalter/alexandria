@@ -217,10 +217,11 @@ export function chooser(page) {
       { from, to } = c;
     if (c.all) {
       // Whole paragraphs leave their place, for others or for none.
-      const [above, below] = [src.slice(0, from), src.slice(to)],
+      const sign = src.startsWith('\uFEFF') ? '\uFEFF' : '', // it stands before the first words, and is none of them
+        [above, below] = [src.slice(sign.length, from), src.slice(to)],
         [up, down] = [/\n*$/.exec(above)[0], /^\n*/.exec(below)[0]],
         [a, b] = [above.slice(0, above.length - up.length), below.slice(down.length)];
-      return page.replace(from, to, '', from, a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : /^---\s*$/m.test(b.split('\n', 1)[0]) ? '\n' + b : b); // a line across the page, now the first, begins no properties
+      return page.replace(from, to, '', from, sign + (a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : /^---\s*$/m.test(b.split('\n', 1)[0]) ? '\n' + b : b)); // a line across the page, now the first, begins no properties
     }
     const first = blocks[c.a].start,
       last = blocks[c.z].end,
