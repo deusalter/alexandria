@@ -1,6 +1,7 @@
 import { askFor, backAsked, besideAsked, drawn, getAsked, goOnAsked, leaveAsked, listAsked, planAsked, seenAsked, stopAsked, takeAsked } from '../team/asked.mjs';
 import { httpError } from '../http.mjs';
 import { novelOf, novelOfNote, sayNovel } from '../team/novel.mjs';
+import { indexFor } from '../team/theindex.mjs';
 
 const labels = { id: 'manuscript id', asked: 'id' }, at = '/api/manuscripts/:id/asked';
 // only: the ids of single changes and pages. Without it, all of the work is meant.
@@ -12,6 +13,7 @@ export const routes = [
   { method: 'GET', path: '/api/novel-of', async handler(_req, res, { archiveDir, query, sendJson }) { sendJson(res, 200, await novelOfNote(archiveDir, query.get('path') || '')); } },
   { method: 'GET', path: '/api/manuscripts/:id/belongs', paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { sendJson(res, 200, await novelOf(archiveDir, params.id)); } },
   { method: 'PUT', path: '/api/manuscripts/:id/belongs', paramLabels: labels, async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) { sendJson(res, 200, await sayNovel(archiveDir, params.id, await readJsonBody(req))); } },
+  { method: 'GET', path: '/api/manuscripts/:id/index', paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { sendJson(res, 200, await indexFor(archiveDir, params.id)); } },
   { method: 'GET', path: at, paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { sendJson(res, 200, { asked: await drawn(archiveDir, params.id, await listAsked(archiveDir, params.id)) }); } },
   { method: 'POST', path: at, paramLabels: labels, async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) { sendJson(res, 202, { asked: (await drawn(archiveDir, params.id, [await askFor(archiveDir, params.id, await readJsonBody(req))]))[0] }); } },
   { method: 'POST', path: `${at}/plan`, paramLabels: labels, async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) { sendJson(res, 200, await planAsked(archiveDir, params.id, await readJsonBody(req))); } },

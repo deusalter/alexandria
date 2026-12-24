@@ -21,7 +21,7 @@ const markOf = (s) => crypto.createHash('sha256').update(HOW + '\n' + s).digest(
 
 // ---- what is kept ----
 const filePath = (archiveDir, ms) => safeResolve(manuscriptDir(archiveDir, ms), 'says.json');
-async function kept(archiveDir, ms) {
+export async function kept(archiveDir, ms) {
   try { const o = JSON.parse((await fs.readFile(filePath(archiveDir, ms), 'utf8')).replace(/^\uFEFF/, '')); return o?.read && typeof o.read === 'object' ? o.read : {}; } catch (e) { if (e.code === 'ENOENT') return {}; if (e instanceof SyntaxError) return null; throw e; }
 }
 /** Notes on parts of a text that is no longer there are let go of when new ones come. */
@@ -34,6 +34,8 @@ function piecesOf(sources, agents) {
   for (const { ref, title, text } of sources) { let from = 0; while (from < text.length) { let to = Math.min(text.length, from + most); if (to < text.length) { const cut = text.lastIndexOf('\n\n', to); if (cut > from + most / 3) to = cut + 2; } const s = text.slice(from, to); if (/[\p{L}\p{N}]/u.test(s)) out.push({ ref, title, text: s, key: markOf(ref + '\n' + s) }); from = to; } }
   return out;
 }
+/** Whether this text has been read as it stands, whoever read it. */
+export const isRead = (was, source) => [['claude'], ['antigravity']].some((by) => piecesOf([source], by).every((p) => was[p.key]));
 /** Who reads what: each takes as much as fits, in turn. */
 function batches(pieces, agents) { const out = []; for (const p of pieces) { const last = out.at(-1); if (last && last.size + p.text.length <= PART[last.by]) { last.list.push(p); last.size += p.text.length; } else out.push({ by: agents[out.length % agents.length], list: [p], size: p.text.length }); } return out; }
 /** Who lays them side by side, and who questions that: the first that takes a long question, and one of another family. */
@@ -49,7 +51,7 @@ const toRead = (batch, nonce, fence) => ({ kind: 'reads', given: true, items: ba
   `- At most ${MOST_NOTES} for one text, those that matter first. Take the plain facts too: a small thing said once is what goes wrong later.`,
   '- Who says it and whether it is meant counts: a lie, a joke, a guess and a wrong memory are noted as that.'],
   more: [fence('novel', batch.list.map((p, i) => `[${i + 1}] ${p.title}${p.ref.startsWith('note:') ? ' (a page of the writer’s notes)' : ''}\n${p.text}`).join('\n\n'))],
-  form: 'Answer with one JSON object on a line for each, and nothing else:\n{"in":<number of the text>,"who":"<the person, place or thing, as the novel names it>","kind":"<one of the words above>","says":"<what is said, in at most fifteen words, in the language of the novel>","words":"<the exact words there that say it, as few as carry it, character for character>"}\nAt the end: {"end":true}' });
+  form: 'Answer with one JSON object on a line for each, and nothing else:\n{"in":<number of the text>,"who":"<the person, place or thing, as the novel names it>","kind":"<one of the words above>","says":"<what is said of it, as an index puts it: at most ten words, without the name, no capital and no full stop, in the language of the novel>","words":"<the exact words there that say it, as few as carry it, character for character>"}\nAt the end: {"end":true}' });
 const KIND_NAMES = 'contradiction, open or reason';
 const toCompare = (table, meant, nonce, fence) => ({ kind: 'compares', work: table, how: [
   '- The novel was read in parts, and what each part says was noted down: a number, where it stands, who or what, and the exact words. Lay the notes beside one another.',
@@ -85,7 +87,7 @@ function laidOut(notes, count, most) {
   const rules = count > 1 ? left.filter((f) => f.kind === 'rule') : [], groups = [...Map.groupBy(left.filter((f) => !rules.includes(f)), (f) => even(f.who).toLowerCase()).values()].sort((a, b) => long(b) - long(a)), out = Array.from({ length: count }, () => [...rules]);
   for (const g of groups) out.reduce((a, b) => (long(b) < long(a) ? b : a)).push(...g); return out.filter((l) => l.length).map((l) => l.sort((a, b) => a.i - b.i).map(line).join('\n').slice(0, most * 1.2));
 }
-const over = (a, b) => a.ref === b.ref && a.at < b.at + b.words.length && b.at < a.at + a.words.length;
+export const over = (a, b) => a.ref === b.ref && a.at < b.at + b.words.length && b.at < a.at + a.words.length;
 export const alike = (x, y) => (!x.second || !y.second ? !x.second && !y.second && over(x.first, y.first) : (over(x.first, y.first) && over(x.second, y.second)) || (over(x.first, y.second) && over(x.second, y.first)));
 export function readFound(raw, notes, textOf, order) {
   const side = (s) => { if (Number.isInteger(s)) { const f = notes.find((x) => x.i === s); return f && { ref: f.ref, before: f.before, words: f.words, after: f.after, at: f.at }; } const t = s && typeof s.ref === 'string' && textOf(s.ref.replace(/^\[|\]$/g, '')), at = t && find(t, s.words); return at ? { ref: s.ref.replace(/^\[|\]$/g, ''), ...at } : null; }, out = [];
