@@ -522,9 +522,9 @@ export async function throwAway(path, then) {
     if (openPage === from) go(then, { replace: true });
     sayUndo('In the trash.', async () => {
       const here = openPage; // none when you have left your notes: you are not brought back
-      await api('POST', '/api/notes/trash/restore', { id: trashed.id });
+      const { restored } = await api('POST', '/api/notes/trash/restore', { id: trashed.id });
       forget();
-      if (here && openPage === here) go((isNote(path) ? toNote : toFolder)(path), { replace: true });
+      if (here && openPage === here) go((restored.isDir ? toFolder : toNote)(restored.path), { replace: true });
     });
   } catch (e) {
     failed(e);
@@ -662,9 +662,10 @@ export async function trash(P) {
           !t.originalPath || t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
           b('Put back', async () => {
             try {
-              await api('POST', t.back, { id: t.id });
+              const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
               forget();
               redraw();
+              if (now && now !== t.name) toast(`“${t.name}” is back as “${now}”.`); // another has its name
             } catch (e) {
               failed(e);
             }
