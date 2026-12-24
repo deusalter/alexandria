@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
 
-const t = await openReader(['w-moby-dick']);
+const t = await openReader(['w-moby-dick', 'w-leaves-of-grass']);
 const { check } = t.runner;
 const FILE = path.join(t.dir, 'memory', 'yours', 'words.jsonl'), ONE = 't-moby-dick-1', panel = '.word-panel:not([hidden])';
 const kept = () => fs.existsSync(FILE) ? fs.readFileSync(FILE, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -19,7 +19,7 @@ try {
   await check('who never looked a word up sees nothing of it', async () => {
     const p = await page(''); await p.waitForSelector('.nc-day');
     equal((await p.locator('.nc-day').allTextContents()).includes('Words'), false);
-    await p.goto(`${t.base}/ui/index.html#human-memory/words`); await p.waitForSelector('.mind-empty h1'); equal(await p.locator('.mind-empty h1').textContent(), 'No words yet');
+    await p.goto(`${t.base}/ui/index.html#human-memory/words`); await p.waitForSelector('.mind-empty h1'); equal(await p.locator('.mind-empty h1').textContent(), 'No words yet'); await p.keyboard.press('ArrowRight'); await p.keyboard.press('PageUp'); equal(await p.locator('.mind-empty h1').textContent(), 'No words yet');
   });
 
   await check('a word whose meaning was shown is there, with its sentence and its book; one you typed is not', async () => {
@@ -40,6 +40,25 @@ try {
     const p = await page(), word = p.locator('.wd-word').first(); await word.focus(); await p.keyboard.press('Enter');
     await p.waitForSelector('.wd-means .lw-entry li'); equal(await word.getAttribute('aria-expanded'), 'true'); equal(await p.locator('.wd-means .lw-head').count(), 0, 'the word stands there already');
     await p.keyboard.press('Enter'); equal(await p.locator('.wd-means').count(), 0); equal(await word.getAttribute('aria-expanded'), 'false');
+  });
+
+  await check('More of a meaning turns onto the next leaves, and Less comes back', async () => {
+    const was = fs.readFileSync(FILE, 'utf8'); fs.writeFileSync(FILE, ['whale', 'water', 'head'].map((w, i) => JSON.stringify({ id: 'word-long-' + i, word: w, met: w, quote: `The ${w} was there.`, workId: 'w-moby-dick', textId: ONE, target: ONE + ':2', start: i, end: i + w.length, title: 'Moby-Dick', date: `2026-11-0${3 - i}T12:00:00.000Z` })).join('\n') + '\n');
+    try {
+      const p = await page('/words', { w: 900, h: 560 }), leaf = () => p.evaluate(() => { const run = document.querySelector('.wd-run'), wide = run.clientWidth + parseFloat(getComputedStyle(run).columnGap), [newer, older] = document.querySelectorAll('.wd-foot button'); return { at: Math.round(run.scrollLeft / wide), last: Math.ceil(run.scrollWidth / wide) - 1, turns: !older.hidden, newer: !newer.disabled, older: !older.disabled, above: [...document.querySelectorAll('.wd-guide span')].map((s) => s.textContent) }; });
+      await p.locator('.wd-word').nth(1).click(); await p.waitForSelector('.wd-means .lw-more'); const before = await leaf(), more = p.locator('.wd-means .lw-more').first();
+      await more.focus(); await p.keyboard.press('Enter'); const after = await leaf(); ok(after.last > before.last, `More takes more room: ${JSON.stringify([before, after])}`); ok(after.turns, 'the leaves can be turned');
+      const start = await p.evaluate(() => { const box = document.querySelector('.wd-run').getBoundingClientRect(), r = document.querySelector('.wd-means .lw-more[aria-expanded=true]').closest('.lw-entry').getClientRects()[0]; return r.left >= box.left - 1 && r.left < box.right; }); ok(start, 'you are where the meaning begins');
+      for (let i = after.at; i <= after.last; i++) { const l = await leaf(); equal(l.at, i); equal(l.last, after.last); ok(l.above.every(Boolean), `above leaf ${i + 1} stands a word: ${l.above}`); equal(l.older, i < after.last, `leaf ${i + 1} of ${after.last + 1}`); if (i < after.last) await p.locator('.wd-foot button').nth(1).click(); }
+      await more.focus(); await p.keyboard.press('Enter'); const less = await leaf(); equal(less.last, before.last); ok(less.at <= less.last); equal([less.turns, less.older], [less.last > 0, less.at < less.last]);
+    } finally { fs.writeFileSync(FILE, was); }
+  });
+
+  await check('a word of the short chapter below the one you read is kept with its own place', async () => {
+    const was = fs.readFileSync(FILE, 'utf8'), READ = 't-leaves-of-grass-8', BELOW = 't-leaves-of-grass-9', p = await t.page('#reader/' + READ, { h: 1000 }); await p.waitForSelector(`.book[data-text="${BELOW}"] [data-block]`);
+    const block = await p.evaluate((id) => [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]`)].find((el) => el._text?.includes('biography')).dataset.block, BELOW), active = () => p.evaluate(() => window.AX.state.page.flow.active.id);
+    await select(p, block, 'biography'); equal(await active(), READ); await saved(p, () => p.click('.selbar button:text-is("Look up")')); equal(await active(), READ, 'you still read the one above');
+    await p.waitForSelector(`${panel} .lw-entry`); const it = kept().at(-1); equal([it.met, it.textId, it.target], ['biography', BELOW, block]); ok(it.quote.includes('the biography famous'), it.quote); fs.writeFileSync(FILE, was);
   });
 
   await check('its book leads to the place, and Back to the word', async () => {

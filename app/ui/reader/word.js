@@ -32,14 +32,14 @@ export function meaning(entry, bare = false) {
   return h('article', { class: 'lw-entry' }, bare ? null : head, body, h('div', { class: 'lw-foot' }, h('span', { class: 'lw-src' }, entry.source)));
 }
 
-// A long entry shows its beginning; the rest is one press away.
-export function fold(article) {
+/** A long entry shows its beginning; the rest is one press away. turned: when it has been pressed. */
+export function fold(article, turned = null) {
   const body = article.querySelector('.lw-body');
   if (body.scrollHeight <= body.clientHeight + 4) return;
   body.classList.add('cut');
   const more = h('button', { type: 'button', class: 'word lw-more', 'aria-expanded': 'false', onclick() {
     const all = body.classList.toggle('open');
-    more.textContent = all ? 'Less' : 'More'; more.setAttribute('aria-expanded', String(all));
+    more.textContent = all ? 'Less' : 'More'; more.setAttribute('aria-expanded', String(all)); turned?.();
   } }, 'More');
   article.querySelector('.lw-foot').prepend(more);
 }
