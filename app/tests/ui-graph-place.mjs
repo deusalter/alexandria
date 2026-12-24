@@ -330,16 +330,18 @@ try {
 
   await runner.check('the other plate comes from the top, and what is written over it comes with it', async () => {
     const moving = await (await browser.newContext({ viewport: { width: 900, height: 560 } })).newPage();
-    await moving.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.drawn = true)));
-    await moving.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1`);
-    await moving.waitForFunction(() => window.drawn);
+    await authenticateContext(moving.context(), srv);
+    await moving.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=day#graph`);
+    await moving.click('.gfoot-which');
+    await moving.click('.mind-menu >> text=Pixelfield');
+    await moving.waitForSelector('#graph-host[data-graph=pixelfield][data-state=ready]', { state: 'attached' });
     const seen = await moving.evaluate(
       () =>
         new Promise(done => {
-          const names = document.getElementById('ov').style,
+          const names = document.querySelector('#graph-host iframe').contentDocument.getElementById('ov').style,
             seen = [],
             from = performance.now();
-          postMessage({ type: 'graph.control', op: 'late', on: true }, '*');
+          import('/ui/js/themes.js').then(m => m.toggleLight());
           const look = () => {
             if (seen.at(-1) !== names.clipPath) seen.push(names.clipPath);
             if ((seen.length > 1 && !names.clipPath) || performance.now() - from > 8000) done(seen);
