@@ -52,6 +52,11 @@ try {
   await check('What the name and the number say already is not said again', async () => {
     assert.deepEqual(await book('Of the Road', [`<h2>CHAPTER I.</h2><h3>THE GATE</h3><h3>And who keeps it.</h3>${p}`, `<h2>The Door</h2><h2>THE DOOR.</h2>${p}`, `<h2>Chapter III. The Wall</h2>${p}`]), [['Chapter 1', 'THE GATE — And who keeps it', ROAD], ['', 'The Door', ROAD], ['Chapter 3', 'The Wall', ROAD]]);
   });
+  await check('Nor under a note of the chapter before, which stands at the beginning of the next file', async () => {
+    const call = `<p>${ROAD}<a id="FNanchor_1" href="2.xhtml#Footnote_1" class="fnanchor">[1]</a></p>`, note = '<div class="footnote"><p><a id="Footnote_1" href="1.xhtml#FNanchor_1"><span class="label">[1]</span></a> The spring is meant.</p></div>';
+    const [, second] = await book('Of Gates', [`<h2 id="c1">CHAPTER I. THE GATE</h2>${call}`, `${note}<hr/><h2 id="c2">CHAPTER II. THE DOOR</h2>${p}`], [['CHAPTER I. THE GATE', '1.xhtml#c1'], ['CHAPTER II. THE DOOR', '2.xhtml#c2']]);
+    assert.deepEqual(second, ['Chapter 2', 'THE DOOR', ROAD]);
+  });
   await check('A book that begins with its title and no chapter keeps it, and a chapter that has the name of its book', async () => {
     assert.deepEqual(await book('The Tale', [`<h1>THE TALE</h1><h3>by A. Maker</h3>${p}`]), [['', 'THE TALE', '#by A. Maker', ROAD]]);
     assert.deepEqual(await book('The Gate', [`<h2>One</h2>${p}`, `<h2>THE GATE</h2><p>${ROAD}</p><h3>CHAPTER I of another book</h3>${p}`]), [['', 'One', ROAD], ['', 'THE GATE', ROAD, '#CHAPTER I of another book', ROAD]]);
