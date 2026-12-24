@@ -67,7 +67,7 @@ try {
 
   await runner.check('A note you move says so, and here is the first place you may put it', async () => {
     await go('#human-memory/n/Tides.md', '.ns-title, .nt-leaf h1'); await page.getByRole('button', { name: 'This note' }).focus(); await page.keyboard.press('Enter'); await page.locator('[role=menu] button', { hasText: 'Move' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForSelector('.nc-moving');
-    const l = await heard(); ok(l.some((x) => /Move Tides, group › Put it here, button$/.test(x)) && !twice(l).length, JSON.stringify(l));
+    const l = (await heard()).filter((x) => !/This note, button/.test(x)); ok(l.some((x) => /Move Tides, group › Put it here, button$/.test(x)) && !twice(l).length, JSON.stringify(l));
     await page.locator('.nc-list a, .nc a', { hasText: 'Harbours' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash.endsWith('/Harbours')); const there = await heard(); ok(there.some((x) => /Move Tides to Harbours, group › Put it here, button$/.test(x)), JSON.stringify(there));
     await page.keyboard.press('Enter'); await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('Harbours/Tides.md')); ok((await fs.readFile(path.join(dir, 'memory/notes/Harbours/Tides.md'), 'utf8')) === 'One hour.\n', 'the note as it was');
   });

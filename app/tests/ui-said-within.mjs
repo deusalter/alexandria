@@ -67,7 +67,7 @@ try {
   });
 
   await runner.check('A task in the Daybook leaves you on its box the first time too, and Back puts you in the note', async () => {
-    const made = await page.evaluate(async (token) => (await fetch('/api/memory', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': token }, body: JSON.stringify({ body: '- [ ] morning tide\n' }) })).status, srv.token); ok(made < 300, 'the entry: ' + made);
+    const made = await page.evaluate(async (token) => (await fetch('/api/memory', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': token }, body: JSON.stringify({ date: '2025-03-04', title: 'Tide', body: '- [ ] morning tide\n' }) })).status, srv.token); ok(made < 300, 'the entry: ' + made);
     await go('#library', '.page.library'); await go('#human-memory', '.db .md-box'); await page.focus('.db .md-box'); await page.keyboard.press('Space'); await page.waitForFunction(() => document.activeElement.matches('.md-box[aria-checked=true]'));
     await go('#human-memory/n/Slack.md', 'textarea.ns-title'); await page.keyboard.press('1'); await page.waitForSelector('.page.library'); await page.keyboard.press('Alt+ArrowLeft'); await page.waitForFunction(() => document.activeElement.matches('.nt-leaf'));
   });

@@ -137,7 +137,7 @@ async function answer(d, verdict, reason) {
   let page = '';
   const drawn = () => {
     const shows = JSON.stringify([d.status, d.response?.text, d.answers]);
-    if (shows === page) return;
+    if (shows === page && document.querySelector('.thought')) return; // the lists are put in order anew
     page = shows;
     const at = document.querySelector('.page')?.contains(document.activeElement) && document.activeElement,
       name = at && said(at);
