@@ -262,7 +262,7 @@ try {
         document.documentElement.style.getPropertyValue('--text-size')
       );
 
-      await openAskAndSubmit(page, '@claude make the text size bigger and edit this paragraph');
+      await openAskAndSubmit(page, '@claude make the text size bigger');
 
       await page.waitForSelector('.live-arrange-card .live-arrange-counts', { timeout: 6000 });
       const countsLoc = page.locator('.live-arrange-card .live-arrange-counts');
@@ -440,8 +440,8 @@ try {
     }
   });
 
-  // 5. Ordinary literary question in Reader still goes to /api/summon (not /api/arrange)
-  await runner.check('ordinary literary question in Reader routes to /api/summon and not /api/arrange', async () => {
+  // 5. A question in the Reader goes to /api/summon, and so does a sentence that only names a quiet or a day (not /api/arrange)
+  await runner.check('what is no order routes to /api/summon in the Reader and not to /api/arrange', async () => {
     let summonCalls = 0;
     let arrangeCalls = 0;
 
@@ -485,23 +485,35 @@ try {
     });
 
     try {
-      await page.goto(readerUrl, { waitUntil: 'load' });
-      await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+      for (const [i, say] of ['What is cut into stone here?', 'The quiet in this chapter frightens me', 'Can you give me more background on the author?'].entries()) {
+        await page.goto('about:blank');
+        await page.goto(readerUrl, { waitUntil: 'load' });
+        await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
 
-      await openAskAndSubmit(page, '@claude What is cut into stone here?');
+        await openAskAndSubmit(page, '@claude ' + say);
 
-      await page.waitForFunction(
-        () => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'),
-        undefined,
-        { timeout: 6000 }
-      );
+        await page.waitForFunction(
+          () => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'),
+          undefined,
+          { timeout: 6000 }
+        );
 
-      if (summonCalls !== 1) throw new Error(`Expected 1 /api/summon call, got ${summonCalls}`);
-      if (arrangeCalls !== 0) throw new Error(`Expected 0 /api/arrange calls, got ${arrangeCalls}`);
+        if (summonCalls !== i + 1) throw new Error(`${say}: expected ${i + 1} /api/summon calls, got ${summonCalls}`);
+        if (arrangeCalls !== 0) throw new Error(`${say}: expected 0 /api/arrange calls, got ${arrangeCalls}`);
+      }
     } finally {
       await page.unroute('**/api/summon');
       await page.unroute('**/api/arrange');
     }
+  });
+
+  // Which is which, in many sentences: tests/orders.mjs. Here only that the page asks it, with its own themes.
+  await runner.check('the page knows an order from a question, and its themes by their names', async () => {
+    const got = await page.evaluate(async () => {
+      const { shouldArrange } = await import('/ui/js/arrange.js');
+      return ['Switch to Fair Sheet', 'Switch to the present tense', '@claude make it darker', '@claude which theme does he return to'].map(x => shouldArrange(x, 'reader'));
+    });
+    if (JSON.stringify(got) !== '[true,false,true,false]') throw new Error('taken for the other: ' + got);
   });
 
   // 6. Extended shell options (library.order title/year, library.pull ids, list.arrange notes) apply cleanly and survive reload + Step back
@@ -687,6 +699,10 @@ try {
     if (afterD.theme !== 'proof' || afterD.light !== 'day') {
       throw new Error(`Pressing D must keep proof theme and toggle light to day, got ${JSON.stringify(afterD)}`);
     }
+    // The light is yours now: what the agent did is still told as it did it.
+    const told = () => page.evaluate(() => window.alexandria.log.at(-1).said);
+    const saidAfterD = await told();
+    if (!/ to Progressive Proof, negative$/.test(saidAfterD)) throw new Error(`The agent chose the night, not the day you chose: “${saidAfterD}”`);
 
     await page.waitForTimeout(250);
     await page.reload({ waitUntil: 'load' });
@@ -698,6 +714,7 @@ try {
     if (afterDReload.theme !== 'proof' || afterDReload.light !== 'day') {
       throw new Error(`Reload after D must keep proof/day, got ${JSON.stringify(afterDReload)}`);
     }
+    if ((await told()) !== saidAfterD) throw new Error(`Reload changed what the log says: “${await told()}”`);
 
     // Notes: agent filters to notes beside books; clicking Daybook restores today's writable entry.
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory`, { waitUntil: 'load' });
@@ -794,7 +811,28 @@ try {
     await page.locator('#hand .views button').first().click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'proof' && document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
     await page.keyboard.press('Escape');
+
+    // Kept in the light you chose, a view comes back in that light, and still says what the agent did.
+    const pressD = () => page.waitForTimeout(760).then(() => page.keyboard.press('d')); // a letter straight after another is taken for typing
+    await pressD();
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
+    await page.locator('#stamp .st-keep').click();
     await page.evaluate(() => window.alexandria.revert());
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant', undefined, { timeout: 5000 });
+    await pressD();
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'night', undefined, { timeout: 5000 });
+    await page.evaluate(async () => (await import('/ui/js/hand.js')).hand.applyView(window.alexandria.views().at(-1).name));
+    const ofYours = await page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      light: document.documentElement.dataset.light,
+      said: window.alexandria.log.at(-1).said,
+    }));
+    if (ofYours.theme !== 'proof' || ofYours.light !== 'day' || !/negative$/.test(ofYours.said)) {
+      throw new Error(`A view kept in your light must come back in it, got ${JSON.stringify(ofYours)}`);
+    }
+    await page.evaluate(() => window.alexandria.revert());
+    await pressD();
+    await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
 
     // When light follows the computer and OS switches to dark while on an agent theme, Step back must show dark too (matching reload).
     await page.emulateMedia({ colorScheme: 'light' });
@@ -931,6 +969,36 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForSelector('#stamp[hidden]', { state: 'attached', timeout: 5000 });
     same((await hand()).at, 'main', 'In the bar, with nothing left to step back, the focus is on');
+  });
+
+  await runner.check('the bar and the hand say only what is so: after Keep, with a long name, from an agent that has no hand here, and after U', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&fresh=1#library`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+    await page.evaluate(name => {
+      window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: 20 }, reason: 'Larger letters.' }]);
+      window.alexandria.direct([{ agent: 'claude', verb: 'view.keep', params: { name }, reason: 'For later.' }]);
+      window.alexandria.direct([{ agent: 'somebody', verb: 'tokens.tune', params: { size: 19 }, reason: 'Mine.' }]);
+      window.alexandria.direct([{ agent: 'claude', verb: 'tokens.tune', params: { size: 21 }, reason: 'Larger still.' }]);
+    }, 'N'.repeat(90));
+    const shown = () => page.evaluate(() => [...document.getElementById('stamp').childNodes].map(n => n.nodeType === 3 ? 'words: ' + n.data : n.className).filter(x => x !== 'words: '));
+    const wrong = [], is = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${what}: ${JSON.stringify(got)}`); };
+    is(await shown(), ['st-name', 'st-what', 'st-back', 'st-keep'], 'In the bar');
+    await page.focus('#stamp .st-back');
+    await page.keyboard.down('u');
+    await page.waitForSelector('body.holding', { timeout: 5000 });
+    await page.keyboard.up('u');
+    await page.waitForSelector('body:not(.holding)', { timeout: 5000 });
+    is(await page.evaluate(() => document.activeElement.className), 'st-back', 'After U the focus is on');
+    await page.locator('#stamp .st-keep').click();
+    await page.waitForSelector('#stamp .st-keep', { state: 'detached', timeout: 5000 });
+    is(await shown(), ['st-name', 'st-what', 'st-back'], 'In the bar, once it is kept');
+
+    await page.click('#stamp .st-name');
+    await page.waitForSelector('#hand:not([hidden]) .views .word', { timeout: 5000 });
+    const seen = await page.evaluate(() => { const el = document.getElementById('hand'), b = el.querySelector('.he.st-refused .mk-name'); return { wide: el.scrollWidth - el.clientWidth, name: b.textContent, agent: b.dataset.agent, said: b.closest('.hs').textContent.slice(0, 26) }; });
+    is(seen, { wide: 0, name: 'somebody', said: 'somebody retuned the page:' }, 'In the hand');
+    await page.keyboard.press('Escape');
+    if (wrong.length) throw new Error(wrong.join('; '));
   });
 
   // 9. Zero uncaught page errors
