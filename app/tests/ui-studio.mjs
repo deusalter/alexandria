@@ -13,7 +13,8 @@ const here = (p) => p.waitForFunction(() => AX.state.page?.view);
 const words = (p) => p.evaluate(() => AX.state.page.view.state.doc.toString().split(/\uE000[^\uE001]*\uE001/).slice(1));
 const caret = (p) => p.evaluate(() => { const v = AX.state.page.view, h = v.state.selection.main.head; return v.state.sliceDoc(Math.max(0, h - 8), h); });
 const settle = (p) => p.evaluate(() => new Promise((r) => { let n = 6; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); }));
-const within = async (what, name) => { for (let i = 0; i < 160; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+// A file can be on its way to another name, or not listed yet, while it is looked at: then it is looked at again.
+const within = async (what, name) => { let why = ''; for (let i = 0; i < 160; i++) { try { if (await what()) return; why = ''; } catch (e) { why = ' (' + e.message + ')'; } await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name + why); };
 const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + text.length; v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, text);
 
 // Four at a time: each opens the whole app.
@@ -29,7 +30,8 @@ const checks = [
   }),
   () => check('nothing written yet: a title begins a manuscript, and what you type is a file', async () => {
     const a = await t.archive(null), p = await open(a); equal(await p.getAttribute('.begin-bring', 'href'), '#bring-in', 'the way in for a draft'); await p.fill('.begin-title', 'The Salt Bench'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
-    await p.keyboard.type('Low Water'); await p.keyboard.press('Enter'); await p.keyboard.type('The "tide" went out.'); await p.keyboard.press('Enter'); await p.keyboard.type('Nobody saw it.');
+    await p.keyboard.type('Rain'); equal(await words(p), ['\nRain'], 'you begin in the text, not in the name'); await p.keyboard.press('Alt+c'); equal(await p.evaluate(() => document.querySelector('.desk-panel .pp-row.chapter .pp-first')?.textContent), 'Rain', 'an unnamed chapter goes by its first words'); await p.keyboard.press('Escape'); await p.waitForFunction(() => document.activeElement.closest('.cm-content')); await within(() => { const d = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0]; return fs.readdirSync(d).some((f) => f.endsWith('.md') && fs.readFileSync(d + '/' + f, 'utf8').trim() === 'Rain') && JSON.parse(fs.readFileSync(d + '/manuscript.json')).chapters[0].title === ''; }, 'the words in the file, and no name');
+    for (let i = 0; i < 4; i++) await p.keyboard.press('Backspace'); await p.keyboard.press('ArrowUp'); await p.keyboard.type('Low Water'); await p.keyboard.press('Control+Enter'); equal((await words(p)).length, 1, 'Ctrl Enter in a name makes no chapter'); await p.keyboard.type('The "tide" went out.'); await p.keyboard.press('Enter'); await p.keyboard.type('Nobody saw it.');
     await p.waitForFunction(() => document.querySelector('.read-n')?.textContent === '7 words'); const dir = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0], file = () => fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(dir + '/' + f, 'utf8'))[0];
     await within(() => file()?.trim() === 'The “tide” went out.\n\nNobody saw it.', 'the words in the file'); await within(() => JSON.parse(fs.readFileSync(dir + '/manuscript.json')).chapters[0]?.title === 'Low Water', 'its name');
     await p.reload(); await here(p); equal(await caret(p), 'saw it.'.padStart(8), 'the caret where it was'); equal(await p.evaluate(() => location.hash.endsWith('/01')), true, 'the address');
