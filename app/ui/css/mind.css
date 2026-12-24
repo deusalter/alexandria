@@ -328,7 +328,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-tag { font: inherit; color: var(--ink-soft); }
 .md-tag:hover { color: inherit; text-decoration: underline; }
 .sheet kbd { font: .84em var(--f-label); padding: 0 .35em; border: 1px solid var(--rule); border-bottom-width: 2px; } .sheet :is(sub, sup) { line-height: 0; }
-.sheet .md-ink { color: color-mix(in oklab, var(--said) 65%, var(--ink)); } .sheet .md-ground { background: color-mix(in srgb, var(--on) 32%, transparent); }
+.sheet .md-ink { color: oklch(from var(--said) min(l, .52) c h); } .sheet .md-ground { background: oklch(from var(--on) .88 max(c, .1) h / .8); }
+html[data-light=night] .sheet .md-ink { color: oklch(from var(--said) max(l, .74) c h); } html[data-light=night] .sheet .md-ground { background: oklch(from var(--on) .6 max(c, .1) h / .45); }
 .md-embed-body .md-aside { display: none; }
 .mind .md-aside { color: var(--ink-soft); font-size: var(--t-2); }
 .mind .md-foot { font-size: var(--t-2); display: flex; gap: var(--s-2); align-items: baseline; }

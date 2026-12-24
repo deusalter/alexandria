@@ -49,11 +49,12 @@ try {
     for (const unsaid of ['<u>', '&lt;', '<!--', '===', '[1][']) must(!all.includes(unsaid), `${unsaid} is seen`);
     is([hrefs['with brackets'], hrefs['by its number'], hrefs['example.org/a_(b)'], hrefs['example.org/angles']], ['https://example.org/a_(b)', 'https://example.org/one', 'https://example.org/a_(b)', 'https://example.org/angles'], 'links');
     is(await p.locator('.sheet .md-tag', { hasText: '#inside' }).count(), 1, 'a tag in brackets'); is(await p.locator('.sheet > :is(h2, h3)').evaluateAll((l) => l.filter((x) => !x.classList.contains('is-name')).map((x) => x.tagName + ' ' + x.textContent)), ['H2 Another heading', 'H3 And a smaller one', 'H3 Further down'], 'headings');
-    is(await p.locator('.sheet > pre').allTextContents(), ['indented code'], 'code'); await p.close();
+    is(await p.locator('.sheet > pre').allTextContents(), ['indented code'], 'code');
+    await p.locator('.sheet > .md-aside', { hasText: '[1]' }).click({ position: { x: 4, y: 4 } }); await p.locator('.md-edit').fill('[1]: https://example.org/two'); await p.keyboard.press('Escape'); await p.waitForSelector('.sheet a[href="https://example.org/two"]:text("by its number")'); await p.close();
   });
 
   await check('HTML that stands by itself folds, stands in the middle, has cells, and runs nothing', async () => {
-    const p = await open('Marks/HTML.md'), first = p.locator('.md-details').first(), box = first.locator('.md-box'); is(await box.isVisible(), false, 'folded'); await first.locator('.md-call-toggle').click(); is(await p.locator('.md-edit').count(), 0, 'the source is open'); await box.click();
+    const p = await open('Marks/HTML.md'), first = p.locator('.md-details').first(), box = first.locator('.md-box'); is(await box.isVisible(), false, 'folded'); await first.locator('.md-call-toggle').click(); is(await p.locator('.md-edit').count(), 0, 'the source is open'); await box.click(); await p.waitForSelector('.md-details .md-box[aria-checked="true"]'); is(await box.isVisible(), true, 'still open'); await p.waitForSelector('.sheet img');
     await waitForCondition(() => fs.readFileSync(file('Marks/HTML.md'), 'utf8') === NOTES['Marks/HTML.md'].replace('- [ ] a task in it', '- [x] a task in it'), 'the task is not done, or more has changed');
     is(await p.locator('.md-details').nth(1).innerText().then((t) => t.split(/\s*\n\s*/)), ['This one is open', 'Its words.'], 'open'); is(await p.locator('.sheet > div > p').evaluateAll((l) => l.filter((x) => getComputedStyle(x).textAlign === 'center').length), 2, 'in the middle');
     is(await p.locator('.md-table td').allTextContents(), ['Monday', '3.1 m', 'Both here'], 'cells'); is(await p.locator('.sheet img').evaluateAll((l) => l.map((x) => x.width)), [80], 'picture'); is(await p.locator('.sheet a[href="https://example.org/a_film"]').count(), 1, 'a frame is a link'); is(await p.locator('.sheet :is(iframe, script, style)').count(), 0, 'what runs');

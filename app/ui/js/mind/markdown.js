@@ -788,7 +788,7 @@ function html(src, ctx, base) {
     };
   if (kind === 'details') {
     const name = /^\s*<summary[^<>]*>([\s\S]*?)<\/summary\s*>/i.exec(within),
-      el = h('div', { class: 'md-details' + (/\sopen\b/i.test(more) ? '' : ' is-folded') });
+      el = h('div', { class: 'md-details' + (/\sopen\b/i.test(more) ? '' : ' is-folded'), 'data-fold': /\sopen\b/i.test(more) ? '+' : '-' });
     el.append(folder(el, name ? inline(name[1].trim(), ctx) : 'Details'), h('div', { class: 'md-call-body' }, part(name ? name[0].length : 0)));
     return el;
   }

@@ -269,6 +269,8 @@ function makePicture(path, { alt = '', width = null, height = null } = {}) {
   return img;
 }
 
+const pictureOf = (path, size) => h('span', { class: 'md-embed', 'data-kind': 'image' }, makePicture(path, size));
+
 /** A box in what is only shown here cannot be ticked, and says so. */
 export function onlyShown(els) {
   for (const el of els) for (const box of el.querySelectorAll('.md-box')) box.disabled = true;
@@ -373,7 +375,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   }
 
   if (!resolvedPath) {
-    return h(
+    const lost = h(
       'span',
       {
         class: 'md-embed wl new',
@@ -383,15 +385,18 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       },
       parsed.alt || parsed.targetPart,
     );
+    // A picture that the note's own links do not name: in HTML, or written a moment ago.
+    if (PICTURE.test(parsed.filePart))
+      ask('/api/notes/resolve', { target: parsed.filePart, from: currentPath || '' }).then(
+        x => PICTURE.test(x?.resolvedPath || '') && lost.isConnected && lost.replaceWith(pictureOf(x.resolvedPath, parsed)),
+        () => {},
+      );
+    return lost;
   }
 
   // Image embed
   if (PICTURE.test(resolvedPath)) {
-    return h(
-      'span',
-      { class: 'md-embed', 'data-kind': 'image' },
-      makePicture(resolvedPath, { alt: parsed.alt, width: parsed.width, height: parsed.height }),
-    );
+    return pictureOf(resolvedPath, parsed);
   }
 
   // PDF embed (reuses existing lazy pdf.js viewer)
