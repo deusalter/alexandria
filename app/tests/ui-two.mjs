@@ -439,8 +439,16 @@ try {
     await page.locator('.du-say', { hasText: 'claude: the book has a keeper for it.' }).click();
     equal(await page.locator('.du-point.on .ec-acts button').allInnerTexts(), ['Take', 'Leave'], 'What rests on a book can be kept');
     await page.locator('.du-say', { hasText: 'claude finds no reason given.' }).click();
-    equal((await page.locator('.du-book .pick a').evaluateAll(all => all.map(a => [a.querySelector('span').textContent, a.getAttribute('href'), a.classList.contains('mk-you')]))).filter(([, , yours]) => yours), [['The Lamp Room', '#studio/ms-room', true]], 'What both had before them');
+    equal((await page.locator('.du-book .pick a').evaluateAll(all => all.map(a => [a.querySelector('span').textContent, a.getAttribute('href'), a.classList.contains('mk-you')]))).filter(([, , yours]) => yours), [['The Lamp Room', '#studio/ms-room/01', true]], 'What both had before them');
     equal(await page.locator('.toast').count(), 0, 'Something was refused');
+    const here = await page.evaluate(() => location.hash);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await open(here, 'glossa');
+    await settled();
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(100);
+    equal([await text('.du-q'), await page.locator('.du-more').isVisible()], ['Does it go out too soon?', false], 'A question of one line is there whole');
+    await page.setViewportSize({ width: 1280, height: 800 });
     equal(await fs.readFile(path.join(at, '01-dusk.md'), 'utf8').then(x => x.includes(words)), true, 'Your words stay as they are');
   });
 

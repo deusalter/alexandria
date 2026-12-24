@@ -339,7 +339,7 @@ function one(page, id, chosenId, note) {
   /** Whether there is more of the question than is shown. */
   function fold() {
     const q = head.querySelector('.du-q');
-    head.querySelector('.du-more').hidden = !wholeQuestion && q.scrollHeight <= q.clientHeight + 4;
+    head.querySelector('.du-more').hidden = !wholeQuestion && q.scrollHeight - q.clientHeight < parseFloat(getComputedStyle(q).fontSize) / 2; // in some faces a letter reaches a little past its line
   }
   function settle() {
     if (!spread.isConnected || !book) return;
