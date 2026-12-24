@@ -113,6 +113,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* No room for margins: they are there without width, at the edges of the text, so that a theme lays its paper under the text. */
 :is(.book, .writing-page).narrow .margin { width: 0; overflow: hidden; visibility: hidden; } .narrow .margin > :is(:focus-within, .held) { visibility: visible; } /* on its way out of the margin: the keyboard stays in it */ :is(.book, .writing-page).narrow .tethers { display: none; }
 html .book.narrow .reading-body { grid-template-columns: 0 minmax(0, var(--open-w)) 0; column-gap: 30px; }
+.book .under { scroll-margin-block: calc(var(--line) * 2); }
 .book.narrow .under { margin: calc(var(--line) * .3) 0 calc(var(--line) * .6) 1.35em; padding-inline-start: var(--s-3); border-inline-start: 1px solid var(--rule); }
 
 /* On a spread, what belongs to the far page answers to a number. */
