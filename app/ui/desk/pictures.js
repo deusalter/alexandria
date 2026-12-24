@@ -95,7 +95,7 @@ export function makePictures(room) {
     if (!await drawnNear()) return; if (!img.isConnected) img = view.dom.querySelector('.ed-at ' + LARGE); if (!img) return; const p = at(view.state, view.posAtDOM(img)); plate.show(img, { said: p ? asShown(p.line, p.a, p.b).replace(/\[\^[^\]\s]+\]|<!--.*?-->/g, '').trim() : '', lang: view.contentDOM.lang });
   }
   /** The one whose caption you are in, or else the one in sight. */
-  async function look() { const box = document.activeElement?.closest('.cm-scroller') || room.view().scrollDOM; if (!await drawnNear()) return; const img = plate.inSight(box, '.ed-at ' + LARGE) || plate.inSight(box, LARGE); if (img) nearer(img, EditorView.findFromDOM(box)); }
+  async function look() { const box = document.activeElement?.closest('.cm-scroller') || room.view().scrollDOM; if (!await drawnNear()) return; const img = box.querySelector('.ed-at ' + LARGE) || plate.inSight(box, LARGE); if (img) nearer(img, EditorView.findFromDOM(box)); }
   const back = () => { if (plate?.open) { plate.close(true); room.view()?.focus(); } }, key = (e) => { if (!plate?.open) return false; if (altKey(e) === 'z') { plate.close(); return true; } return !e.ctrlKey && !e.metaKey && !e.altKey && plate.key(e); };
   // It stands after the paragraph the caret was in when you brought it, or where that one is empty. The caret goes to its caption, unless you have gone on.
   function put(src, place) {
