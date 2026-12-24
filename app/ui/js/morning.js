@@ -243,7 +243,7 @@ async function withWords(by) {
   const q = by && by.question;
   if (!q) return by;
   const beside = q.words && (await standsAt(q));
-  if (beside) return { ...by, question: { ...q, beside } };
+  if (beside) return { ...by, question: { ...q, beside: { ...beside, words: beside.words.replace(/\n\s*\n/g, '\n') } } }; // two paragraphs stand on two lines
   const [lead, ...order] = [by.lead, ...(by.order || KINDS)].filter(k => k !== 'question');
   return lead ? { ...by, question: null, lead, order } : null;
 }
