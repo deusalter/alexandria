@@ -4,6 +4,7 @@ import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
 import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { page } from './yours.js';
 
@@ -889,7 +890,7 @@ function drawOverlay(v, sem, now) {
     const isDupMotif = (i) => {
       if (i === focusNode || i === hover || linkEdge >= 0 || (litSet && litSet.has(i))) return false;
       if (placedMotifs.has(comm[i]) && T.nodeType[i] === 7) return true;
-      return placedMotifNames.has(shortLabel(i, focusNode).trim().toLowerCase());
+      return placedMotifNames.has(nameThere(i).trim().toLowerCase());
     };
     const max = state.ambient ? (v.P === 2 ? 8 : 12) : (v.P === 2 ? 20 : 32);
     const labelPos = (bx, by, s, b, side, marked = false) => {
@@ -930,8 +931,8 @@ function drawOverlay(v, sem, now) {
         if (focOn && focus[i] < 150 && i !== hover) continue;
         const [bx, by] = toBuf(v, X[i], Y[i]);
         if (bx < -20 || by < -10 || bx > v.w + 10 || by > v.h + 10) continue;
-        const text = shortLabel(i, focusNode);
-        const tk = text.trim().toLowerCase();
+        const whole = g.nodes[i].label || g.nodes[i].id, text = hasAlone() ? fitName(whole, linkEdge >= 0 ? 54 : 44) : nameThere(i);   // the names of the islands are gone then
+        const tk = `${comm[i]} ${whole.trim().toLowerCase()}`;
         if (usedTexts.has(tk) && linkEdge < 0) continue;
         const nodePx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
         const rawB = makeBitmap(text, LABEL_FONT, nodePx, 'tab', (T.nodeType[i] === 9) ? pal().red : null);
@@ -979,21 +980,10 @@ function shortLabel(i, ctxNode = -1) {
       if (rest.length > 0) s = rest;
     }
   }
-  if (s.length > 38) {
-    const sep = s.lastIndexOf(' · ');
-    if (sep > 6 && sep < s.length - 3) {
-      const loc = s.slice(sep + 3).trim();
-      if (loc.length <= 24) {
-        const avail = Math.max(8, 34 - loc.length);
-        let head = s.slice(0, Math.min(sep, avail)).replace(/\s+\S*$/, '');
-        if (head.length < 6) head = s.slice(0, Math.min(sep, avail));
-        return `${head}… · ${loc}`;
-      }
-    }
-    s = s.slice(0, 36).replace(/\s+\S*$/, '') + '…';
-  }
-  return s;
+  return fitName(s, 38);
 }
+/** In its own shape, where the book has been named. */
+const nameThere = (i) => fitName(ownName(g.nodes[i].label || g.nodes[i].id, CL[comm[i]].name), 38);
 
 // ------------------------------------------------------------------ DOM dissolves (12 fps, Bayer order)
 let TILES = [];
@@ -1204,6 +1194,7 @@ canvas.addEventListener('wheel', (e) => {
   }
 }, { passive: false });
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   exitAmbient(); cam.fly = null;
   down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
   cam.drag = true; cam.vx = cam.vy = 0; cam.anchor = null; cam.tLogZ = cam.logZ;
@@ -1211,6 +1202,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   if (state.ambient && performance.now() - state.ambientSince > 1500 && (Math.abs(e.movementX) + Math.abs(e.movementY) > 2)) exitAmbient();
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (down) {
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
     if (down.moved) {
@@ -1226,13 +1218,16 @@ canvas.addEventListener('pointermove', (e) => {
   lastMove = performance.now();
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.drag = false;
   if (down && !down.moved) click(e.clientX, e.clientY);
   if (down && down.moved && performance.now() - lastMove > 60) { cam.vx = cam.vy = 0; }
   down = null;
 });
-canvas.addEventListener('pointercancel', () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; });
-addEventListener('blur', () => { cam.drag = false; down = null; cam.keys.clear(); state.loupe = false; });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; cam.keys.clear(); };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', () => { letGo(); state.loupe = false; });
 canvas.addEventListener('pointerleave', () => { state.pointer = null; state.loupe = false; });
 canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const i = pickNode(e.clientX, e.clientY); if (i >= 0) { if (app) app.opened(i); else { select(i); openPage(i); } } });
 function click(sx, sy) {
