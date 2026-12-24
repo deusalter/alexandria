@@ -12,7 +12,13 @@ const fold = (s) => String(s).normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '').t
 const bare = (s) => s.replace(/\.(md|markdown)$/, '');
 /** The last step of a path, without what says which kind of file it is: the name as you would say it. */
 const FILE = /\.(?:md|markdown|txt|csv|tsv|canvas|base|excalidraw|pdf|epub|docx?|html?|png|jpe?g|gif|webp|svg|avif|bmp|ico|mp3|wav|ogg|m4a|flac|aac|mp4|webm|mov|mkv)$/;
-const spoken = (s) => bare(s.replace(/\/$/, '').split('/').pop()).replace(FILE, '');
+/** A kind of file not known here, when enough of the name stands before it: "Budget.xlsx", but not "Mr.Smith". */
+const OTHER_FILE = /(?<=.{4})\.[a-z][a-z0-9]{0,9}$/;
+const spoken = (names, s) => {
+  const file = bare(s.replace(/\/$/, '').split('/').pop());
+  // "Node.js.md" is a page about Node.js.
+  return FILE.test(file) ? file.replace(FILE, '') : names.is(`${file}.md`) || names.is(`${file}.markdown`) ? file : file.replace(OTHER_FILE, '');
+};
 
 // Every way to write a link: what it points at, and the words for it. A text may also come as it stands in JSON, with
 // \" for a quotation mark and \n for a new line.
@@ -27,10 +33,13 @@ const SAID = String.raw`(?:\\[\s\S]|[^[\]\\])`;
 const INLINE = new RegExp(String.raw`(!?\[(?:${SAID}|\[(?:${SAID}|\[${SAID}*\])*\]){0,600}\])\(\s*${TARGET}`, 'g');
 /** An address whose link words were cut off before it. */
 const ADDRESS = new RegExp(String.raw`\]\(\s*${TARGET}`, 'g');
-/** [label]: address "title", also in a quotation or a list, or after other words: "Note: [label]: address". */
+/**
+ * [label]: address "title", also in a quotation or a list, or after other words: "Note: [label]: address". The beginning and
+ * the end of a line are `(…)|` and not `(…)?`, which would not say that it was there when it is empty.
+ */
 const DEFINITION = new RegExp(
-  String.raw`((?:^\uFEFF?|\\n|")(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)]|\[[ xX]\])(?=[ \t])))*[ \t]*)?(?<!\])\[((?:\\.|[^[\]\n\\]){1,600})(\]:[ \t]*(?:\r?\n[ \t>]*|\\n[ \t>]*)?)`
-  + String.raw`(<[^<>\n]*>|(?!\S*:)(?:(?!\\n)[^\n"<>])+?\.(?:md|markdown)(?=[ \t\r\n\\"]|$)|(?:(?!\\n|\\?")\S)+)(${GAP}${TITLE}(?=[ \t]*(?:\r?\n|\\n|"|$)))?([ \t]*(?=\r?\n|\\n|"|$))?`,
+  String.raw`(?:((?:^\uFEFF?|\\n|")(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)]|\[[ xX]\])(?=[ \t])))*[ \t]*)|)(?<!\])\[((?:\\.|[^[\]\n\\]){1,600})(\]:[ \t]*(?:\r?\n[ \t>]*|\\n[ \t>]*)?)`
+  + String.raw`(<[^<>\n]*>|(?!\S*:)(?:(?!\\n)[^\n"<>])+?\.(?:md|markdown)(?=[ \t\r\n\\"]|$)|(?:(?!\\n|\\?")\S)+)(${GAP}${TITLE}(?=[ \t]*(?:\r?\n|\\n|"|$)))?(?:([ \t]*(?=\r?\n|\\n|"|$))|)`,
   'gm',
 );
 /** [words][label], [label][] and [label], which stand for what the definition of the label points at. */
@@ -317,7 +326,7 @@ function longNames(names) {
   if (!LONG.has(names)) {
     const long = new Set();
     names.some((name) => {
-      const file = spoken(name);
+      const file = spoken(names, name);
       if (file.length >= 4) long.add(file);
       return false;
     });
@@ -330,8 +339,8 @@ function longNames(names) {
 export const namesClosed = (names, target) => Boolean(closedTarget(names, target));
 
 /** Whether it is a definition: words after [label]: are words, unless they are a path. */
-const isDefinition = ([, start, label, after, url, title, end]) => /[/%]|\.md\b/i.test(url)
-  || !(start === undefined || label.startsWith('^') || /\n/.test(after) || (title === undefined && end === undefined));
+const isDefinition = ([, start, label, , url, title, end]) => /[/%]|\.md\b/i.test(url)
+  || !(start === undefined || label.startsWith('^') || (title === undefined && end === undefined));
 
 /** What the definitions in a text say, for another that stands over it or beside it: only them, as a text of their own. */
 export const definitionsIn = (text) => (/\]:/.test(text) ? [...text.matchAll(DEFINITION)].filter(isDefinition).map((match) => match[0]).join('\n') : '');
@@ -352,7 +361,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
   const target = (url, title) => address(url) || (title?.startsWith('(') ? address(`${url} ${title}`) : null);
   /** Whether your words for a hidden link say the name of anything closed, or a shorter one that the link points at. */
   const tells = (words, found) => {
-    const files = found.names.map(spoken).filter(Boolean);
+    const files = found.names.map((name) => spoken(names, name)).filter(Boolean);
     // As it stands, and without what makes a part of it bold.
     const some = [words, words.replace(/<[^<>]*>/g, '')].flatMap((said) => [said, said.replace(/[*~=`]/g, ''), said.replace(/[*~=`_]/g, '')]);
     return [...new Set(some)].flatMap((one) => readings(one)).some((one) => says(one) || files.some((name) => fold(one).includes(name)));
@@ -529,7 +538,12 @@ export async function closedNames(archiveDir) {
     }
   }
 
-  for (const name of [...names]) if (FILE.test(name) && !open.has(name.replace(FILE, ''))) names.add(name.replace(FILE, ''));
+  // A link to a file may leave out what kind it is.
+  const known = { is: (name) => names.has(name) };
+  for (const name of [...names]) {
+    const said = `${name.slice(0, name.lastIndexOf('/') + 1)}${spoken(known, name)}`;
+    if (!name.endsWith('/') && said !== bare(name) && !open.has(said)) names.add(said);
+  }
 
   const inside = (name) => folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`));
   // Also a note that is not written yet, when the link says it is in a closed folder.

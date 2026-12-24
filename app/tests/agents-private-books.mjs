@@ -33,12 +33,16 @@ const DEFINED = '[Quincewood]: ../Shut/Quincewood.md "Quincewood"\nKept. See [Qu
 page('Shut/Quincewood.md', 'x'); page('Shut/March.md', 'x'); page('Shut/Marimba list.txt', 'x'); page('Open/Solo Quince.md', 'x');
 page('Open/Harbour.md', 'x'); page('Open/Brackets.md', 'Meeting notes [March 1851]\n\nRead [about March]\n\n[about March]: Harbour.md\n');
 page('Open/Files.md', 'Kept. [about Marimba list](../Shut/Marimba%20list.txt), [[Shut/Marimba list.txt|about Marimba list]] and <a href="../Shut/Marimba list.txt">about Marimba list</a>.\n');
+page('Shut/Marimba sums.xlsx', 'x'); page('Open/Sheet.md', 'Kept. [about Marimba sums](../Shut/Marimba%20sums.xlsx) and [[Shut/Marimba sums.xlsx|about Marimba sums]].\n');
+for (const file of ['Marimbox.txt', 'Marimbord.canvas', 'Marimbell.md']) page(`Open/${file}`, '{}');
+page('Open/Beside.md', 'Kept. See [Marimbox].\n\n[Marimbox]: Marimbox.txt\n'); page('Open/Wrapped.md', 'Kept. See [Marimbox] and [Marimbell] and [Marimbord].\n\n[Marimbox]:\n  Marimbox.txt\n[Marimbell]:\n  Marimbell\n[Marimbord]:\n  Marimbord.canvas\n');
 page('Open/Board.canvas', JSON.stringify({ nodes: [{ id: '1', type: 'text', text: 'Note [in March]' }], edges: [] }));
 // The links stand far behind the opening of the chapter, which is all of it that the index keeps.
 book('big', { title: 'Big' }, Array.from({ length: 30 }, (_, i) => ({ blocks: i ? [LOUD] : [`${far} One lantern and a clavichord. ${far}`, 'Kept beside [[Shut/Quincewood]].'] })));
 book('named', { title: 'Book [[Shut/Quincewood]]' }, [{ title: 'About [[Shut/Quincewood]]', blocks: ['A quiet morning.'] }, ...Array.from({ length: 12 }, () => ({ blocks: [LOUD] })), { title: 'Then [[Shut/Quincewood]]', blocks: [`${far} One lantern.`] }]);
 book('open', { title: 'Open [Quincewood]', note: DEFINED }, [{ title: 'Notes on [Quincewood] today', blocks: ['An editorial date [March 1851]', DEFINED, 'Kept. Again [Quincewood].'], footnotes: ['Kept. As [Quincewood] says.', DEFINED] }]);
 const { annotation } = await createAnnotation(dir, { textId: 't-open-1', block: 't-open-1:1', quote: 'An editorial date', note: DEFINED });
+const quoted = (await createAnnotation(dir, { textId: 't-open-1', block: 't-open-1:3', quote: 'Kept. Again [Quincewood].', note: 'Mine.' })).annotation;
 const TITLES = ['Kept [then](<../Open/Solo Quince.md> "Solo Quince")', 'Kept [Solo Quince](<../Open/Solo Quince.md>)', 'Kept <a href="../Shut/Quincewood.md">Quincewood</a>', 'Kept [Quincewood](../Shut/Quincewood.md "Quincewood")'];
 const { manuscript } = await createManuscript(dir, { title: 'Draft', kind: 'essay' });
 const about = path.join(dir, 'manuscripts', manuscript.id, fs.readdirSync(path.join(dir, 'manuscripts', manuscript.id)).find((f) => f.endsWith('.json')));
@@ -49,7 +53,7 @@ for (const [i, title] of TITLES.entries()) {
   await createMemoryEntry(dir, { title, body: 'A day.', date: `2026-05-0${i + 1}` }); days.push(`h-2026-05-0${i + 1}`);
   await saveManuscriptChapter(dir, manuscript.id, i + 2, { title, text: 'A chapter.' });
 }
-await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); await setExclusion(dir, 'note:Open/Solo Quince.md', true);
+await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); for (const file of ['Solo Quince.md', 'Marimbox.txt', 'Marimbord.canvas', 'Marimbell.md']) await setExclusion(dir, `note:Open/${file}`, true);
 await setExternalMcpConfig(dir, { enabled: true, agents: { claude: { connected: true, scope: 'all', projects: [], places: [''] } } });
 
 const client = clientOf([process.execPath, getMcpServerEntrypoint(), '--archive', dir, '--agent', 'claude', '--external'], { cwd: root, env: { ...process.env, ALEXANDRIA_MCP_LAUNCHER_DIR: path.join(root, 'bin') } });
@@ -68,13 +72,20 @@ try {
   });
   await check('nothing that is read names it: a title, a note on a passage, a paragraph, a premise, a list of chapters', async () => {
     const wrong = [];
-    for (const ref of ['w-open', 't-open-1', 't-open-1:1', 't-open-1:2', 't-open-1:3', 't-open-1:fn1', 't-open-1:fn2', 'w-named', 't-named-1', annotation.id, manuscript.id, ...TITLES.map((_, i) => `${manuscript.id}/0${i + 2}`), `${manuscript.id}/01`, ...days, 'note:Open/Files.md']) {
+    for (const ref of ['w-open', 't-open-1', 't-open-1:1', 't-open-1:2', 't-open-1:3', 't-open-1:fn1', 't-open-1:fn2', 'w-named', 't-named-1', annotation.id, quoted.id, manuscript.id, ...TITLES.map((_, i) => `${manuscript.id}/0${i + 2}`), `${manuscript.id}/01`, ...days, 'note:Open/Files.md', 'note:Open/Sheet.md', 'note:Open/Wrapped.md', 'note:Open/Beside.md']) {
       const text = await read(ref);
-      if (/quince|marimba|\.md\b(?!")/i.test(text.replace(/ref="[^"]*"/, '')) || !(ref.includes('named') || /Kept/.test(text)) || !/^<archive-material ref="[^"]+" provenance="[^"]+" title="[^"]*" note="[^"]+">\n[\s\S]+\n<\/archive-material>$/.test(text)) wrong.push(`${ref}: ${text.slice(0, 500)}`);
+      if (/quince|marimb|\.md\b(?!")/i.test(text.replace(/ref="[^"]*"/, '')) || !(ref.includes('named') || /Kept/.test(text)) || !/^<archive-material ref="[^"]+" provenance="[^"]+" title="[^"]*" note="[^"]+">\n[\s\S]+\n<\/archive-material>$/.test(text)) wrong.push(`${ref}: ${text.slice(0, 500)}`);
     }
-    for (const args of [{ workId: 'w-open' }, { folder: 'Open', limit: 100 }]) { const { text } = await client.call('list_notes', args); if (/quince|marimba/i.test(text) || !/Kept/.test(text)) wrong.push(`${JSON.stringify(args)}: ${text.slice(0, 700)}`); }
-    for (const w of ['marimba', 'solo quince']) { const got = await search(w), none = await search(w.replace(/\w+$/, 'zqnowhere')); if (got !== none) wrong.push(`"${w}" finds: ${got.slice(0, 500)}\n---\n${none.slice(0, 500)}`); }
+    for (const args of [{ workId: 'w-open' }, { folder: 'Open', limit: 100 }]) { const { text } = await client.call('list_notes', args); if (/quince|marimb/i.test(text) || !/Kept/.test(text)) wrong.push(`${JSON.stringify(args)}: ${text.slice(0, 700)}`); }
+    for (const w of ['marimba', 'marimbox', 'marimbell', 'marimbord', 'solo quince']) { const got = await search(w), none = await search(w.replace(/\w+$/, 'zqnowhere')); if (got !== none) wrong.push(`"${w}" finds: ${got.slice(0, 500)}\n---\n${none.slice(0, 500)}`); }
     ok(!wrong.length, wrong.join('\n---\n'));
+  });
+  await check('nor does a quotation tell whether a guess at a hidden name is right', async () => {
+    for (const [target, words] of [['t-open-1:fn1', (w) => `As [${w}] says.`], ['t-open-1:3', (w) => `Again [${w}].`], ['t-open-1', (w) => `Again [${w}].`]]) {
+      const propose = (quote) => client.call('propose_note', { target, note: 'x', quote }), right = await propose(words('Quincewood')), wrong = await propose(words('Quinceword'));
+      ok(right.refused && right.text === wrong.text, `${target}: a right guess says "${right.text}", a wrong one "${wrong.text}"`);
+    }
+    ok(!(await client.call('propose_note', { target: 't-open-1:fn1', note: 'x', quote: 'Kept. As' })).refused, 'an open quotation is refused');
   });
   await check('words in brackets are read and found, also when a private page has their name', async () => {
     for (const [ref, words] of [['note:Open/Brackets.md', 'Meeting notes [March 1851]\n\nRead [about March]\n\n[about March]: Harbour.md'], ['note:Open/Board.canvas', 'Note [in March]'], ['t-open-1:1', 'An editorial date [March 1851]']]) { const text = await read(ref); ok(text.includes(words), `${ref}: ${text.slice(0, 500)}`); }
