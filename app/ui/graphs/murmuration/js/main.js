@@ -569,8 +569,16 @@ let sunBase = qn('sun', -2.2);
 const SUN0 = qn('sun', -2.2), sunAz = qn('az', 16), EXPQ = qn('exp', 1);
 // the weather: an agent may change it; the untouched sky is a layered twilight stratus over calm water
 const WX0 = { cloud: qn('cloud', 0.54), haze: 0.30, wind: 0.24 };
-const WX = { ...WX0, sunAdj: 0, top: MOODS.dusk.top.slice(), low: MOODS.dusk.low.slice(), warm: MOODS.dusk.warm.slice(), deep: MOODS.dusk.deep.slice(), glintCol: MOODS.dusk.glintCol.slice(), glint: MOODS.dusk.glint, lights: MOODS.dusk.lights, mist: MOODS.dusk.mist, aurora: MOODS.dusk.aurora };
-let sunEl = SUN0, night = 0;
+// In a room at night it is the same evening, an hour later: the sun is gone, and what is left of its light lies low over the water.
+// late: whether the room is dark; hour: how far the evening has come. A composition keeps the dusk it was painted in.
+const LATE = -6.8;
+let late = Q.get('theme') === 'night' && !Q.has('sun');
+const hourNow = () => (late && !made ? 1 : 0), moodNow = () => (hourNow() ? 'gloaming' : 'dusk');
+let hour = hourNow();
+const FIRST = MOODS[moodNow()];
+const WX = { ...WX0, sunAdj: 0, ember: 0, ...FIRST, top: FIRST.top.slice(), low: FIRST.low.slice(), warm: FIRST.warm.slice(), deep: FIRST.deep.slice(), glintCol: FIRST.glintCol.slice() };
+let sunEl = mix(SUN0, LATE, hour), night = 0;
+const dark = () => Math.min(1, night / smooth(-5.0, -9.0, LATE));   // how much of that evening is in the sky, whoever set the sun
 
 const relZ = () => cam.zoom / fitZoom;
 const toWorld = (px, py) => [cam.x + (px - W / 2) / cam.zoom, cam.y - (py - H / 2) / cam.zoom];
@@ -842,7 +850,7 @@ function render() {
   gl.uniform1f(pComp.u.uCloud, ui.deco ? WX.cloud : 0); gl.uniform1f(pComp.u.uHaze, WX.haze); gl.uniform1f(pComp.u.uWind, WX.wind);
   gl.uniform1f(pComp.u.uWater, 1);
   gl.uniform1f(pComp.u.uGlint, ui.deco ? WX.glint : 0); gl.uniform1f(pComp.u.uLights, ui.deco ? WX.lights : 0);
-  gl.uniform1f(pComp.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pComp.u.uAurora, ui.deco ? WX.aurora : 0);
+  gl.uniform1f(pComp.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pComp.u.uAurora, ui.deco ? WX.aurora : 0); gl.uniform1f(pComp.u.uEmber, WX.ember * dark());
   gl.uniform3fv(pComp.u.uSun, skySun);
   gl.uniform3fv(pComp.u.uSkyTop, WX.top); gl.uniform3fv(pComp.u.uSkyLow, WX.low); gl.uniform3fv(pComp.u.uCloudWarm, WX.warm);
   gl.uniform3fv(pComp.u.uWaterDeep, WX.deep); gl.uniform3fv(pComp.u.uGlintCol, WX.glintCol);
@@ -2343,7 +2351,7 @@ const choreo = makeChoreo({
   fit: () => [FIT_X, FIT_Y], fitZoom: () => fitZoom, W: () => W, H: () => H, embed: () => EMBEDQ || HOSTEDQ, uiScale: () => uiScale,
   inkIn, horizonY: () => HORIZON_Y, isHot: (c) => isFlockHot(c),
   rightClear: (y) => { const s = $('#score'); if (!HOSTEDQ && s && s.classList.contains('on')) { const r = s.getBoundingClientRect(); if (y >= r.top - 16 && y <= r.bottom + 16) return r.left - 12; } return W - 18; },
-  flyTo, sunBase: () => sunBase,
+  flyTo, sunBase: () => sunBase, mood: moodNow,
   snapshot: snapshotView,
   restore: (snap, instant, cameraOnly) => {
     if (!snap) return;
@@ -2585,9 +2593,10 @@ function frame(now, dt, wind) {
   updateSettle(dt);
   const flatGoal = ui.deco ? 0 : 1;
   ui.flat = REDUCED || Math.abs(flatGoal - ui.flat) < 0.005 ? flatGoal : ui.flat + (flatGoal - ui.flat) * (1 - Math.exp(-dt / 0.45));
-  // the light: fixed dusk, or the ambient hour
+  // the light: dusk, or an hour later, or the ambient hour
+  hour = REDUCED || made || Math.abs(hourNow() - hour) < 0.002 ? hourNow() : hour + (hourNow() - hour) * (1 - Math.exp(-dt / 0.9));
   if (ui.ambient && !REDUCED) ambClock += dt;
-  sunBase = ui.ambient || HOURQ ? sunForHour(ambClock) : SUN0;
+  sunBase = ui.ambient || HOURQ ? sunForHour(ambClock) : mix(SUN0, LATE, hour);
   choreo.update(dt);
   sunEl = WX.sunSet ? WX.sun : sunBase;
   night = smooth(-5.0, -9.0, sunEl);
@@ -2655,7 +2664,7 @@ function frame(now, dt, wind) {
 }
 
 function isBusy() {
-  if (mine.busy()) return true;
+  if (mine.busy() || hour !== hourNow()) return true;
   if (ui.ambient || cam.fly || cam.dragging || cam.keys.size > 0 || cam.anchor) return true;
   if (Math.abs(cam.targetLogZ - cam.logZ) > 1e-4) return true;
   if (Math.abs(cam.vx) + Math.abs(cam.vy) > 0.8 / cam.zoom) return true;
@@ -2678,7 +2687,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: () => hour * dark(), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour
@@ -2773,7 +2782,7 @@ window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedS
   find: (ref) => G.nodes.findIndex((n) => n.ref === ref), findNode, screenOf: (i) => toScreen(homeX[i], homeY[i]), relZ, simTime: () => simTime,
   focusInfo: () => focusInfo && { drawn: focusInfo.drawn.size, total: focusInfo.total }, sun: () => sunEl, isReal, capAudit, capFading: () => caps.filter((el) => { const o = parseFloat(el.firstChild.style.opacity || 0); return o > 0.06 && o < 0.8; }).length, fit: () => [FIT_X, FIT_Y, fitZoom], label: (i) => (G.nodes[i] ? G.nodes[i].label : '') };
 
-// shell control bridge: { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
+// shell control bridge: { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep' | 'late', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }.
 window.addEventListener('message', (e) => {
   const m = e.data;
@@ -2791,6 +2800,7 @@ window.addEventListener('message', (e) => {
       ok = true;
     }
     else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
+    else if (m.op === 'late') { late = !!m.on; sched.wake(); ok = true; }
   } catch (_) { ok = false; }
   const origin = e.origin && e.origin !== 'null' ? e.origin : '*';
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, origin); } catch (_) {}
