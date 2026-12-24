@@ -23,7 +23,7 @@ export function named(f) {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
     return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
   }
-  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
+  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [/^\d+$/.test(stem) ? 'Chapter ' + Number(stem) : stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
   if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
   if (f.domain === 'agent-memory') return [agentName(parts[2]) || parts[2], stem];
   if (/^book/.test(f.domain)) return [A.get(parts[1])?.title || parts[1], ''];
@@ -45,8 +45,8 @@ function whyNot(e) {
   if (e.status === 409 && /interrupted/.test(said)) return 'An earlier day has not finished coming back. Close Alexandria and open it again.';
   return e.status ? 'It could not be brought back.' + same : 'Alexandria did not answer. Some pages may have come back.';
 }
-/** Pages of words can be read as they were; lists and settings of the app cannot. */
-const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
+/** Pages of words can be read as they were, and your marks in a book; lists and settings of the app cannot. */
+const read = f => (/\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain)) || f.domain === 'annotations';
 
 export function mount(main, route, ctx) {
   const head = h('header', { class: 'tw-head' }), text = h('div', { class: 'ad-text' });

@@ -50,6 +50,7 @@ function fitHead() {
 }
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery' }; // screens of a place, marked in the bar as that place
+const DAYS_OF = { notes: 'reader', manuscripts: 'studio' }; // an earlier day of a page is marked as the place of that page
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 let drawnFor = null; // the address the bar was last drawn for
@@ -60,7 +61,7 @@ function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
   const bar = document.getElementById('places'), now = h('nav', null, PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
+    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : (surface === 'days' && DAYS_OF[state.route.arg.split('/')[0]]) || WITHIN[surface] || surface))));
   if (bar.innerHTML !== now.innerHTML || (!on && bar.contains(document.activeElement))) bar.replaceChildren(...now.childNodes); // the same bar is not said again
   if (on) document.querySelector(`#places a[href="${on}"]`)?.focus({ preventScroll: true });
   here(document.getElementById('to-settings'), surface === 'settings');
