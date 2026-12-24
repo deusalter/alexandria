@@ -69,7 +69,7 @@ function load(gid) {
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
     // A graph nobody has arranged is simply let go; one that carries an arrangement is kept, hidden.
-    if (hand.graphHeld(old)) { G.frames[old].frame.hidden = true; G.frames[old].at = Date.now(); }
+    if (hand.graphHeld(old)) { G.post({ type: 'graph.control', op: 'legend', on: false }, old); G.frames[old].frame.hidden = true; G.frames[old].at = Date.now(); }
     else { G.frames[old].frame.remove(); delete G.frames[old]; }
   }
   G.gid = gid;
@@ -111,8 +111,9 @@ const legendOpen = () => {
   try { return !!G.win()?.graph?.legend?.(); } catch { return false; } // the graph's page is not there yet
 };
 /** Opens or closes the legend. A screen reader hears the graph's page while it is open, for it is all that can be heard there. */
-const readLegend = (on = !legendOpen()) => {
+export const readLegend = (on = !legendOpen()) => {
   if (on) {
+    if (document.querySelector('.gc-over')) putDown(); // the pages of a discovery would lie over it
     before = document.activeElement;
     hear(true);
   }
@@ -123,7 +124,9 @@ let before = null; // where the keyboard was: it goes back there
 /** Closes the legend, or empties Find, or closes the card and gives back the view you had. True if there was anything to close. */
 export const closeGraphSelection = () => {
   if (find && legendOpen()) return readLegend(false), true;
-  if (find && find.close()) return true;
+  return !!find?.close() || putDown();
+};
+const putDown = () => {
   if (!card || !card.close()) return false;
   state.about = null;
   tell({ op: 'clear', back: true });

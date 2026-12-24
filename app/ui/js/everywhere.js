@@ -5,7 +5,7 @@ import { command } from './commands.js';
 import { searchFor } from './search.js';
 import { guideHere } from './guide.js';
 import { hand } from './hand.js';
-import { graphHost } from './places/graph.js';
+import { graphHost, readLegend } from './places/graph.js';
 import { PLACES, back, behind, go, lastText } from './router.js';
 import { state } from './state.js';
 import { travel } from './mind/travel.js';
@@ -35,7 +35,7 @@ export function addEverywhere() {
     { id: 'step-back', name: 'Step back', keys: ['⌫'], group: 'Everywhere', when: () => hand.anyActive(), run: () => hand.stepBack(travel) },
     { id: 'light', name: 'Day or night', keys: ['D'], group: 'Everywhere', slow: true, when: () => currentTheme().conditions.length > 1, run: toggleLight },
     { id: 'theme', name: 'Next theme', keys: ['T'], group: 'Everywhere', slow: true, run: nextTheme },
-    { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => graphHost.post({ type: 'graph.control', op: 'legend' }) },
+    { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => readLegend() },
     { id: 'keys', name: 'Keys', keys: ['?'], group: 'Everywhere', run: () => go('#settings/keys') },
   ];
   all.forEach(command);

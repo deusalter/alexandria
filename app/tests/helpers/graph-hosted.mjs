@@ -298,6 +298,8 @@ async function behaves(name) {
     must(!legend.blank, `${legend.blank} signs are not drawn`);
     must(legend.names.includes('your notes'), `it does not name your notes: ${legend.names}`);
     must(name === 'cloisonne' || legend.names.includes('ties of your notes'), `it does not name their ties: ${legend.names}`);
+    const red = ['discoveries in a book', 'discoveries between books'].filter(x => !legend.names.includes(x)); // its squares and its lines
+    must(name !== 'pixelfield' || !red.length, `it does not name ${red}`);
     must(near(await view(), before), 'the legend moved the graph');
     // Beside the card of what you chose, all of it can be read and closed.
     await ask({ op: 'go', id: mine.id });

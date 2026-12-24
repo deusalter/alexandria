@@ -1620,14 +1620,14 @@ $('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) t
 {
   const sign = (m, w = 66) => `<canvas data-m="${m}" width="${w}" height="21"></canvas>`;
   // its ties go by what they are, and only those that are there are named
-  const between = (e) => comm[src[e]] !== comm[dst[e]], is = (kind) => g.edges.some((e) => e.kind === kind), named = (there, ...row) => (there ? [row] : []);
+  const between = (e) => comm[src[e]] !== comm[dst[e]], across = bridges.some(between), is = (kind) => g.edges.some((e) => e.kind === kind), named = (there, ...row) => (there ? [row] : []);
   writeKey(mine.whole || g, {
     name: 'Pixelfield', notes: sign('lines'), strand: thread('var(--ink)', 'var(--paper)'),
-    things: [[sign('tone'), 'more things, denser'], ...named(bridges.some((e) => !between(e)), sign('station'), 'discoveries in a book')],
+    things: [[sign('tone'), 'more things, denser'], ...named(across, sign('station'), 'discoveries in a book')],
     thing: (t) => sign(`g${TYPES.indexOf(t)}_${t === 'discovery' ? 3 : t === 'hypothesis' ? 2 : 1}`, 27),
     hand: (p) => sign('g0_' + PROVS.indexOf(p), 27),
     ties: [
-      ...named(g.edges.some((_, e) => between(e)), sign('current'), 'many ties together'), ...named(bridges.some(between), sign('trace'), 'discoveries between books'),
+      ...named(g.edges.some((_, e) => between(e)), sign('current'), 'many ties together'), ...named(across, sign('trace'), 'discoveries between books'),
       ...named(g.edges.some((e) => !['inferred', 'bridges'].includes(e.kind)), sign('solid'), 'yours or a book’s'), ...named(is('inferred'), sign('inf'), 'supposed by an agent'), ...named(is('bridges'), sign('bridge'), 'one discovery'),
     ],
   });

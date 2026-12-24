@@ -139,7 +139,8 @@ try {
         source: n(nodes[0].ref, 'One'),
         target: n(nodes[1].ref, 'Two'),
       };
-      dispatchEvent(new MessageEvent('message', { data: { type: 'graph.link', link }, source: win }));
+      window.again = { data: { type: 'graph.link', link }, source: win };
+      dispatchEvent(new MessageEvent('message', again));
       return nodes.map(n => n.quote);
     });
     await page.waitForSelector('.gc-over');
@@ -151,6 +152,14 @@ try {
     await key('Escape');
     must((await page.locator('.gc-over').count()) === 0, 'it is still open');
     await page.waitForFunction(() => told.some(m => m.op === 'clear' && m.back));
+    // The key is read without the pages over it.
+    await page.evaluate(() => dispatchEvent(new MessageEvent('message', again)));
+    await page.waitForSelector('.gc-over');
+    await key('l');
+    await page.waitForFunction(() => document.querySelector('#graph-host iframe').contentWindow.graph.legend());
+    must((await page.locator('.gc-over').count()) === 0, 'the pages lie over the key');
+    await key('Escape');
+    await page.waitForFunction(() => !document.querySelector('#graph-host iframe').contentWindow.graph.legend());
   });
 
   await runner.check('the keys work inside the drawing too: Find, and F for all of the window', async () => {
@@ -212,6 +221,11 @@ try {
     await opens(false);
     await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
     must((await heard()).hidden === 'true,true', 'the closed legend is still heard');
+    await page.evaluate(async () => (await import('/ui/js/commands.js')).run('legend')); // chosen by its name in Search, it does the same
+    await opens(true);
+    await key('Escape');
+    await opens(false);
+    await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
     // Left open, it is closed when you come back.
     await key('l');
     await opens(true);
@@ -261,6 +275,18 @@ try {
     const stamp = page.locator('#stamp');
     await stamp.waitFor();
     must(/Codex/.test(await stamp.textContent()), 'nobody signed it');
+    // It is kept while you are at another graph, but not with its key open.
+    const legend = open =>
+      page.waitForFunction(o => document.querySelector('#graph-host iframe:not([hidden])').contentWindow.graph?.legend() === o, open);
+    await key('l');
+    await legend(true);
+    for (const name of ['Planet', 'Uranographia']) {
+      await page.click('.gfoot-which');
+      await page.click(`.mind-menu >> text=${name}`);
+      await page.waitForSelector(`.gfoot-which >> text=${name}`);
+      await ready();
+      await legend(false);
+    }
     await stamp.locator('text=Step back').click();
     await stamp.waitFor({ state: 'hidden' });
   });
