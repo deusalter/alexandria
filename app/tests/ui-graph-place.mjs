@@ -330,8 +330,9 @@ try {
 
   await runner.check('the other plate comes from the top, and what is written over it comes with it', async () => {
     const moving = await (await browser.newContext({ viewport: { width: 900, height: 560 } })).newPage();
+    await moving.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.drawn = true)));
     await moving.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1`);
-    await moving.waitForFunction(() => window.__pf?.state.loaded);
+    await moving.waitForFunction(() => window.drawn);
     const seen = await moving.evaluate(
       () =>
         new Promise(done => {
