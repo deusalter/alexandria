@@ -242,6 +242,16 @@ async function run() {
       }
     });
 
+    await check('an option that does not exist is named, and nothing starts', async () => {
+      for (const given of [['--halp'], ['--help=1'], ['--prot', '0'], ['4181']]) {
+        const run = promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', ...given], { timeout: 20000 });
+        const err = await run.then(() => assert.fail(`${given[0]} was taken`), (e) => e);
+        assert.equal(err.code, 1, given[0]);
+        assert.ok(err.stderr.includes(`There is no option ${given[0]}.`), err.stderr);
+        assert.doesNotMatch(err.stdout, /listening/);
+      }
+    });
+
     // 1. GET /api/health on fresh archive
     await check('GET /api/health on fresh archive', async () => {
       const { status, json } = await apiJson(srv, 'GET', '/api/health');

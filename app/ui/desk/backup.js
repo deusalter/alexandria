@@ -18,7 +18,7 @@ export function backup(host, o) {
   let set = null, broken = false, open = '', list = [], here = '', busy = false, dead = false;
   const chooser = window.alexandriaDesktop?.chooseFolder;
   const when = h('span', { class: 'back-when', role: 'status' }), say = h('p', { class: 'back-say', role: 'alert' }), go = h('button', { type: 'button', class: 'primary', hidden: true, onclick: () => broken ? mend() : run(now) }, 'Back up now');
-  const now = () => o.api('POST', '/api/backup', { save: true, timestamped: true });
+  const now = async () => { const made = await o.api('POST', '/api/backup', { save: true, timestamped: true }); set.lastBackupAt = new Date().toISOString(); return made; };
   const path = h('span', { class: 'set-path' }), pick = h('button', { type: 'button', class: 'word', onclick: ask });
   const typed = h('input', { type: 'text', class: 'back-path', 'aria-label': 'Backup folder', placeholder: 'Folder', autocomplete: 'off', spellcheck: 'false' });
   const form = h('form', { class: 'back-form', hidden: true, onsubmit: (e) => { e.preventDefault(); const to = typed.value.trim(); if (/^([a-z]:[\\/]|\/)/i.test(to)) use(to); else if (to) say.textContent = 'Write the whole path of the folder.'; }, onkeydown: (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(); } } }, typed, h('button', { type: 'submit', class: 'word' }, 'Use'));
@@ -41,9 +41,11 @@ export function backup(host, o) {
     if (busy) return; busy = true; say.textContent = ''; go.disabled = true; root.classList.add('busy'); const slow = setTimeout(() => { when.textContent = words; }, 700);
     try { await what(); await read(); } catch (e) { if (!dead) { tell(e, e.what); await read().catch(() => {}); } } finally { clearTimeout(slow); busy = false; go.disabled = false; root.classList.remove('busy'); if (!dead) draw(); }
   }
-  async function read() { if (set.folder) list = (await o.api('GET', '/api/backup/list')).backups; else list = []; if (!list.some((b) => b.path === open)) open = ''; }
+  // What stood in another folder is not in this one. Whether there is anything is not known until it could be read.
+  const AWAY = 'The folder is not there.'; let unread = false, gone = false;
+  async function read() { list = []; gone = false; unread = !!set.folder; if (set.folder) { const got = await o.api('GET', '/api/backup/list'); list = got.backups; gone = !!got.missing; if (gone) say.textContent ||= AWAY; else if (say.textContent === AWAY) say.textContent = ''; } unread = false; if (!list.some((b) => b.path === open)) open = ''; }
   function draw() {
-    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = !list.length;
+    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : gone && set.lastBackupAt ? saidOf(set.lastBackupAt) : unread || gone ? 'Not known' : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = !list.length;
     days.querySelectorAll('button').forEach((b) => { const is = b.dataset.on === String(set.enabled); b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
     const most = Math.max(1, ...list.map((b) => b.size)); 
     kept.replaceChildren(...list.map((b) => { const d = new Date(b.mtime), name = `${d.getDate()} ${d.toLocaleDateString('en', { month: 'long' })}${d.getFullYear() === new Date().getFullYear() ? '' : ' ' + d.getFullYear()}`, is = open === b.path, row = h('button', { type: 'button', class: 'back-row', 'aria-expanded': String(is), 'aria-label': `${name}, ${time(d)}, ${sizeOf(b.size)}`, title: b.filename, onclick: () => turn(b) }, h('span', { class: 'back-day' }, name), h('span', { class: 'back-time' }, time(d)), h('i', { class: 'back-long', style: { '--long': b.size / most } }), h('span', { class: 'back-size' }, sizeOf(b.size))); return h('li', { class: is ? 'on' : '' }, row, is ? inside(b) : null); }));
