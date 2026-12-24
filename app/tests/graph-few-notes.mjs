@@ -90,5 +90,18 @@ test('pixelfield: what is written stands in the middle of the paper, however lit
     assert.ok(Math.abs(papers[0][0] - x) < 30 && Math.abs(papers[0][1] - y) < 30, `${names}: its paper lies around ${papers[0].map(Math.round)}`);
   }
 });
+test('pixelfield: between a few books your page lies in the window, and not on the way from one to another', () => {
+  const eye = { x: 0, y: 0, z: 1, w: W, h: H, home: 1 }, letters = () => ({ font: '', measureText(s) { return { width: parseFloat(/([\d.]+)px/.exec(this.font)[1]) * 0.45 * s.length }; }, fillText() {}, strokeText() {}, putImageData() {}, getImageData: () => ({ data: [] }) });
+  globalThis.document = { createElement: () => ({ getContext: letters }) };
+  for (const books of [[[-420, 0], [420, 0]], [[-300, -200], [300, 200]], [[-400, 0], [0, -200], [0, 200], [300, 0]]]) {
+    const clouds = books.map(([x, y]) => ({ x, y, r: 90 })), ways = clouds.slice(1).map((c) => [clouds[0], c]), papers = [];
+    const notes = { count: 2, folders: [{ name: 'Ideas', notes: [0, 1] }], title: () => 'Leaf mould', x: new Float32Array(2), y: new Float32Array(2), r: new Float32Array(2), seen: new Uint8Array(2), begun: new Float32Array(1).fill(1) };
+    const sheet = page({ eye: () => eye, clouds: () => clouds, sea: () => ({ x: 0, y: 0, w: W - 60, h: H - 60, ways }), ink: () => ({ id: 'x', ink: '', paper: '' }), bring() {} })(notes);
+    sheet.step(0, 0, {}); sheet.under({ fillRect: (...r) => papers.push(r), drawImage() {} });
+    const [x, y, w, h] = papers[0], inside = ([a, b]) => a > x && a < x + w && b > y && b < y + h;
+    assert.ok(x >= 0 && y >= 0 && x + w <= W && y + h <= H, `${books}: it lies at ${papers[0].map(Math.round)}, beyond the window`);
+    for (const [a, b] of ways) for (let t = 0; t <= 1; t += 0.01) assert.ok(!inside([W / 2 + a.x + (b.x - a.x) * t, H / 2 + a.y + (b.y - a.y) * t]), `${books}: a way runs through it, at ${papers[0].map(Math.round)}`);
+  }
+});
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
