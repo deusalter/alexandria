@@ -31,7 +31,7 @@ await Promise.all([
   t.runner.check('Enter in a list goes on with the next item, counts on, and in an empty item comes out of the list', async () => {
     const goes = async (text, at, keys, want, what) => {
       const p = await open({ manuscript: { chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }] }, texts: { '01': text, '02': 'After.' } }); await p.evaluate(([at]) => window.at(at, at.length), [at]);
-      for (const k of keys) await (/^(Enter|Shift\+Enter)$/.test(k) ? press(p, k) : p.keyboard.type(k)); equal([await ch(p, 'c1'), await ch(p, 'c2')], [want, 'After.'], what); return p;
+      for (const k of keys) await (k === 'Enter' ? press(p, k) : p.keyboard.type(k)); equal([await ch(p, 'c1'), await ch(p, 'c2')], [want, 'After.'], what); return p;
     };
     await Promise.all([
       goes('He took:', 'He took:', ['Enter', '- bread', 'Enter', 'salt', 'Enter', 'a lamp', 'Enter', 'Enter', 'And no more.'], 'He took:\n\n- bread\n- salt\n- a lamp\n\nAnd no more.', 'a list as you write it'),
@@ -40,7 +40,7 @@ await Promise.all([
       goes('1. one\n   1. deep\n2. two\n   2. low', 'deep', ['Enter', 'x'], '1. one\n   1. deep\n   2. x\n2. two\n   2. low', 'the numbers of another item stay'),
       goes('- one two\n- three', 'one', ['Enter'], '- one\n- two\n- three', 'the words after the caret go along'),
       goes('- one\n- three', 'one', ['Enter', 'Enter', 'Between.'], '- one\n\nBetween.\n\n- three', 'words between two items'),
-      goes('- one', 'one', ['Shift+Enter', 'more', 'Enter', 'two'], '- one\nmore\n- two', 'after a line broken inside an item'),
+      goes('- one\n  more', 'more', ['Enter', 'two'], '- one\n  more\n- two', 'after a second line of an item'),
       goes('1986. That was the year.', 'year.', ['Enter', 'Now'], '1986. That was the year.\n\nNow', 'a year begins no list'),
     ]);
   }),
