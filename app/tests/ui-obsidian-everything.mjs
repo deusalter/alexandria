@@ -14,7 +14,7 @@ try {
   const root = path.join(srv.archiveDir, 'memory', 'notes'), file = (name) => path.join(root, name);
   fs.writeFileSync(file('Rope.md'), '- one\n  ```\n  - not an item\n  ```\n  > - nor this\n- the rope ^rope\n\n  Its paragraph.\n- after\n'); fs.writeFileSync(file('Odd.md'), '- ---\n  between\n  ---\n- code ^far\n  ```\nfar left\n      ```\n\n- [ ] \n  under its box\n\n> ---\n> quoted\n> ---\n'); fs.writeFileSync(file('Shows.md'), '![[Rope#^rope]]\n');
   browser = await launchBrowser(); const context = await browser.newContext({ viewport: { width: 1280, height: 1400 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
-  const open = async (name, until = '.sheet .md-block') => { const p = await context.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${name.split('/').map(encodeURIComponent).join('/')}`); await p.waitForSelector(until, { state: 'attached' }); return p; };
+  const open = async (name, until = '.sheet .md-block') => { const p = await context.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${name.split('/').map(encodeURIComponent).join('/')}`); await p.waitForSelector(until, { state: 'attached' }).catch(async (e) => { throw new Error(`${name} never shows ${until}, but ${JSON.stringify((await p.locator('body').innerText()).slice(-900))}: ${e.message.split('\n')[0]}`); }); return p; };
 
   await check('everything comes in as it was written', () => { for (const [name, words] of Object.entries(NOTES)) is(fs.readFileSync(file(name), 'utf8'), words, name); });
 
