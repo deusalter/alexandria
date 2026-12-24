@@ -38,16 +38,16 @@ export function makeKeep(ctx) {
     if (replaceKey && replaceKey !== k) delete all[replaceKey];
     aside(all, id, words);
     known.add(k);
-    all[k] = { ...words, id, from: me, at: Date.now(), ...(isNew(id) ? { sent: said.get(k) || [] } : {}) };
+    all[k] = { ...words, id, from: me, at: Date.now(), ...(isNew(id) ? { sent: [...new Set([...(said.get(k) || []), ...(all[k]?.sent || [])])] } : {}) };
     write(all);
     return k;
   }
   // Told before a new note is sent, for the answer may never come. Says whether it was sent before.
   function sends(id, note) {
-    const k = mine(id), sent = [...new Set([...(said.get(k) || []), print(note || '')])], all = local ? read() : {};
-    const again = !!(said.get(k) || all[k]?.sent)?.length; said.set(k, sent);
+    const k = mine(id), all = local ? read() : {}, had = [...(said.get(k) || []), ...(all[k]?.sent || [])], sent = [...new Set([...had, print(note || '')])];
+    said.set(k, sent);
     if (all[k]) { all[k] = { ...all[k], sent }; write(all); }
-    return again;
+    return had.length > 0;
   }
   // The same for what is kept under another name, as what another window left. An older version of this page did not say, and that stays so.
   function told(key, { at, note }) { const all = read(), w = all[key]; if (w?.sent && w.at === at) { all[key] = { ...w, sent: [...new Set([...w.sent, print(note)])] }; write(all); } }
@@ -88,7 +88,7 @@ export function makeKeep(ctx) {
     const away = await gone(); left = left.filter(([, w]) => w.from === me || away(w));
     for (let [key, w] of left) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
-      const held = read(), taken = held[key]?.at !== w.at && [key, mine(w.id)].find((k) => held[k]?.conflict && held[k].note === w.note); if (taken) { key = taken; w = held[taken]; }
+      const held = read(), taken = held[key]?.at !== w.at && [key, mine(w.id)].find((k) => held[k]?.conflict && held[k].note === w.note); if (taken) { key = taken; w = held[taken]; } else if (held[key]?.at === w.at) w = held[key];   // it may have been sent since
       const same = (list) => list.find((a) => a.id === w.id && sameNote(w, a)) || list.find((a) => itsOwn(w, a));
       if (read()[key]?.at !== w.at) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push(a); continue; }   // it arrived while we waited
       const was = same(there);
@@ -97,7 +97,7 @@ export function makeKeep(ctx) {
         let a = was; const named = w.rev ? `${key} ${w.at}` : key;
         if (!was) {
           const again = w.sent ? w.sent.length > 0 : isNew(w.id);   // the archive may have had it, until somebody wrote in it
-          if (isNew(w.id)) { if (w.from === me) sends(w.id, w.note); told(key, w); }
+          if (isNew(w.id)) { if (key === mine(w.id)) sends(w.id, w.note); else told(key, w); }
           a = (await fly(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: named, ...(again ? { again } : {}) }))).annotation;
         }
         if ((a.note || '') !== w.note) {

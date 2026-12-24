@@ -46,9 +46,14 @@ const texts = async (at) => (await notesAt(at)).map((a) => a.note || '').sort();
 const isPrivate = async (id) => Boolean(matchExclusion(await getExclusions(dir), id, { kind: 'note' }));
 
 /** What a window keeps of its notes. */
-function page() {
+function page(send = api) {
   const store = new Map(), local = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
-  return { ...makeKeep({ local, A: { annotations: [] }, api }), kept: () => Object.values(JSON.parse(store.get('alexandria.unsaved-notes')))[0] };
+  const all = () => JSON.parse(store.get('alexandria.unsaved-notes'));
+  return {
+    ...makeKeep({ local, A: { annotations: [] }, api: send }),
+    kept: () => Object.values(all())[0],
+    change: (how) => store.set('alexandria.unsaved-notes', JSON.stringify(Object.fromEntries(Object.entries(all()).map(([k, w]) => [k, how(w)])))),
+  };
 }
 /** This computer opens a book, with `left` still kept from a window that is closed. */
 async function openedAgain(left, send = api) {
@@ -153,6 +158,54 @@ try {
     const notes = await notesAt(at);
     assert.deepEqual(notes.map((a) => a.note).sort(), [FIRST, 'Rewritten'].sort());
     for (const a of notes) assert.ok(await isPrivate(a.id), a.note);
+  });
+
+  /** The first save reaches the archive, and its answer is lost. Then the note is made private and written anew, and the server started again. */
+  const lostAnswer = (at) => async (method, url, body) => {
+    const answer = await api(method, url, body);
+    if (method !== 'POST') return answer;
+    await api('POST', '/api/privacy/exclusions', { ref: answer.annotation.id, kind: 'note', label: FIRST });
+    await patch(answer.annotation, { note: 'Rewritten' });
+    throw new Error('The answer is lost');
+  };
+  const restarted = (method, url, body) => api(method, url, body && 'key' in body ? { ...body, key: `after the start ${body.key}` } : body);
+  const allPrivate = async (at, words) => {
+    const notes = await notesAt(at);
+    assert.deepEqual(notes.map((a) => a.note).sort(), words.sort());
+    for (const a of notes) assert.ok(await isPrivate(a.id), a.note);
+  };
+
+  await check('and when two windows bring the same words at the same moment', async () => {
+    const { at, left } = await leftBehind('both', FIRST, FIRST, { sent: false, made: false, id: 'draft-10' });
+    const store = new Map([['alexandria.unsaved-notes', JSON.stringify(left)]]);
+    const local = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+    let bothLooked, go;
+    const looked = new Promise((done) => { bothLooked = done; }), first = new Promise((done) => { go = done; });
+    const one = makeKeep({ local, A: { annotations: [] }, api: async (method, url, body) => { if (method === 'GET') await looked; return lostAnswer(at)(method, url, body); } }).recover();
+    const { makeKeep: another } = await import('../ui/reader/keep.js?another');
+    const two = another({ local, A: { annotations: [] }, api: async (method, url, body) => { if (method === 'GET') { bothLooked(); await first; } return restarted(method, url, body); } }).recover();
+    assert.equal((await one).refused, 1);
+    go();
+    await two;
+    await allPrivate(at, [FIRST, 'Rewritten']);
+  });
+
+  await check('and when a save of the window itself is still on its way', async () => {
+    const at = spot(), send = lostAnswer(at), keep = page(restarted);
+    keep.put('draft-11', { ...at, note: FIRST });
+    keep.during(Promise.resolve().then(() => { keep.sends('draft-11', FIRST); return send('POST', '/api/annotations', { ...at, kind: 'note', note: FIRST, key: keep.name('draft-11') }); })).catch(() => {});
+    await keep.recover();
+    await allPrivate(at, [FIRST, 'Rewritten']);
+  });
+
+  await check('what another place says was sent is not taken away when a window sends too', async () => {
+    const at = spot(), keep = page();
+    keep.put('draft-12', { ...at, note: FIRST });
+    keep.change((w) => ({ ...w, sent: ['told by another'] }));
+    keep.put('draft-12', { ...at, note: LATER });
+    keep.sends('draft-12', LATER);
+    assert.equal(keep.kept().sent.length, 2);
+    assert.ok(keep.kept().sent.includes('told by another'));
   });
 
   await check('and when the window that kept it is still open, and has not seen what the archive has', async () => {
