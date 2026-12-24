@@ -317,8 +317,9 @@ const FILE = {
   mtime: r => day(r.mtime, true), ctime: r => (r.ctime ? day(r.ctime, true) : null), tags: r => r.tags, links: r => r.links.map(l => link(l)), embeds: r => r.embeds.map(l => link(l)), aliases: r => propOf(r, 'aliases'), file: r => ({ kind: 'file', row: r }),
   backlinks: (r, all) => all.filter(x => x.links.some(l => sameNote(l, r.path))).map(x => link(x.path)), properties: r => map(r.props),
 };
+const most = (v, of) => ((v = v.map(num).filter(x => x !== null)), v.length ? of(...v) : null);
 const ALONE = {
-  today: () => day(new Date().setHours(0, 0, 0, 0), false), now: () => day(Date.now(), true), date: v => dayOf(v), number: v => num(v), min: (...v) => Math.min(...v.map(num)), max: (...v) => Math.max(...v.map(num)), list: v => (Array.isArray(v) ? v : v == null ? [] : [v]),
+  today: () => day(new Date().setHours(0, 0, 0, 0), false), now: () => day(Date.now(), true), date: v => dayOf(v), number: v => num(v), min: (...v) => most(v, Math.min), max: (...v) => most(v, Math.max), list: v => (Array.isArray(v) ? v : v == null ? [] : [v]),
   link: (to, shown) => link(pathIn(to), shown && wordsOf(shown)),
 };
 const ofKind = v => (Array.isArray(v) ? 'list' : v?.kind || typeof v);
@@ -347,7 +348,7 @@ export function work(it, at) {
     case 'at': {
       const of = go(it.of),
         k = go(it.at);
-      return Array.isArray(of) ? of[k < 0 ? of.length + k : k] ?? null : part(of, String(k), at);
+      return Array.isArray(of) ? (Number.isInteger(k) ? of.at(k) ?? null : unknown(`[${wordsOf(k)}]`)) : part(of, String(k), at);
     }
     case 'part':
       return part(go(it.of), it.name, at);
@@ -377,6 +378,7 @@ function both(sign, a, b) {
   const n = sign === '+' ? x + y : sign === '-' ? x - y : sign === '*' ? x * y : sign === '/' ? x / y : x % y;
   return Number.isFinite(n) ? n : null;
 }
+const CLOCK = { year: 'getFullYear', month: 'getMonth', day: 'getDate', hour: 'getHours', minute: 'getMinutes', second: 'getSeconds' };
 function part(of, name, at) {
   if (of == null) return null;
   if (of.kind === 'file') return Object.hasOwn(FILE, name) ? FILE[name](of.row, at.rows) : unknown('file.' + name);
@@ -385,7 +387,7 @@ function part(of, name, at) {
   if (of.kind === 'formulas') return formulaOf(name, at);
   if (name === 'length' && (typeof of === 'string' || Array.isArray(of))) return of.length;
   if (of.kind === 'day') {
-    const get = { year: 'getFullYear', month: 'getMonth', day: 'getDate', hour: 'getHours', minute: 'getMinutes', second: 'getSeconds' }[name];
+    const get = Object.hasOwn(CLOCK, name) && CLOCK[name];
     return get ? new Date(of.ms)[get]() + (name === 'month' ? 1 : 0) : unknown(name);
   }
   return of.kind === 'map' ? valueOf(Object.hasOwn(of.of, name) ? of.of[name] : null) : unknown(name);
@@ -416,6 +418,7 @@ function call({ what, args }, at) {
 /** Whether a file passes a filter: words, or { and | or | not: [filters] }. */
 export function passes(filter, at) {
   if (filter == null) return true;
+  if (typeof filter === 'boolean') return filter;
   if (typeof filter === 'string') return truth(work(formula(filter), at));
   if (typeof filter !== 'object' || Array.isArray(filter)) return unknown('filters: ' + wordsOf(valueOf(filter)));
   return Object.entries(filter).every(([how, some]) => {
@@ -425,10 +428,26 @@ export function passes(filter, at) {
     return how === 'not' ? !all.some(f => passes(f, at)) : unknown(how);
   });
 }
-const readable = filter => {
-  if (typeof filter === 'string') formula(filter);
-  else if (filter && typeof filter === 'object') Object.values(filter).flat().forEach(readable);
+/** Says what is not known in a filter, also where no file would come to it. */
+const readable = (filter, formulas, seen = new Set()) => {
+  if (filter == null || typeof filter === 'boolean') return;
+  if (typeof filter === 'string') return asked(formula(filter), formulas, seen);
+  if (typeof filter !== 'object' || Array.isArray(filter)) unknown('filters: ' + wordsOf(valueOf(filter)));
+  for (const [how, some] of Object.entries(filter)) {
+    if (!['and', 'or', 'not'].includes(how)) unknown(how);
+    for (const one of Array.isArray(some) ? some : [some]) readable(one, formulas, seen);
+  }
 };
+function asked(it, formulas, seen) {
+  if (!it || typeof it !== 'object') return;
+  if (Array.isArray(it)) return it.forEach(x => asked(x, formulas, seen));
+  const name = it.is === 'part' && it.of.is === 'name' && it.of.name === 'formula' ? it.name : null;
+  if (name !== null && !seen.has(name)) {
+    seen.add(name);
+    asked(formula(Object.hasOwn(formulas, name) ? formulas[name] : unknown('formula.' + name)), formulas, seen);
+  }
+  for (const x of [it.a, it.b, it.of, it.at, it.what, it.args]) asked(x, formulas, seen);
+}
 const DONE = { base: ['filters', 'formulas', 'properties', 'views'], view: ['type', 'name', 'filters', 'order', 'sort', 'groupBy', 'limit', 'image'] },
   // How wide or how high something is asks for nothing of the notes.
   LOOKS = ['columnSize', 'cardSize', 'imageFit', 'imageAspectRatio', 'rowHeight', 'markers', 'separator', 'indentProperties'];
@@ -438,6 +457,7 @@ export function leftOut(base, view) {
   return [
     ...Object.keys(base).filter(k => !DONE.base.includes(k) && !empty(base[k])),
     ...Object.keys(view).filter(k => !DONE.view.includes(k) && !LOOKS.includes(k) && !empty(view[k])),
+    ...(base.views == null || Array.isArray(base.views) ? [] : said(base.views, 'views')),
     ...(Array.isArray(view.order) ? [] : said(view.order, 'order')),
     ...(Array.isArray(view.sort) ? view.sort.filter(s => typeof s !== 'string' && !(s?.property ?? s?.column)) : [view.sort]).flatMap(s => said(s, 'sort')),
     ...(typeof view.groupBy === 'string' || view.groupBy?.property ? [] : said(view.groupBy, 'groupBy')),
@@ -456,8 +476,8 @@ export function columnOf(id, at) {
 export function shownBy(base, view, rows, self) {
   const mine = rows.find(r => r.path === self) || null,
     here = row => ({ row, rows, formulas: base.formulas || {}, self: mine });
-  readable(base.filters);
-  readable(view.filters);
+  readable(base.filters, base.formulas || {});
+  readable(view.filters, base.formulas || {});
   let got = rows.filter(row => passes(base.filters, here(row)) && passes(view.filters, here(row)));
   const by = (Array.isArray(view.sort) ? view.sort : []).map(s => (typeof s === 'string' ? { property: s } : { property: s?.property ?? s?.column, direction: s?.direction })).filter(s => s.property);
   const group = view.groupBy && (typeof view.groupBy === 'string' ? { property: view.groupBy } : view.groupBy),

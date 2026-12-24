@@ -13,11 +13,15 @@ const dayAs = d => new Date(d.ms).toLocaleString('en-GB', { day: 'numeric', mont
 
 /** text: what the base says. view: the name of the one view to show, or null. self: the note it stands in.
     ctx: as in markdown.js. → an element that fills itself, and reads again with .again() */
-export function base(text, { view = null, self = null, ctx }) {
+export function base(text, { view = null, self = null, ctx: around }) {
+  // In a base a picture is shown; anything else is a link, or a base could show itself in itself without end.
+  const ctx = { ...around, embed: (to, words) => { const [path, ...more] = to.split('|'); return PICTURE.test(path) ? around.embed(to, words) : around.link(path, [words || more.pop() || path]); } };
   const el = h('div', { class: 'md-base' });
   let at = 0, // the view you look at
     turn = 0;
-  el.again = async () => {
+  /** now: what the base says by now, if it has changed. */
+  el.again = async now => {
+    if (now !== undefined) text = now;
     const mine = ++turn;
     let all, rows;
     try {
@@ -52,8 +56,7 @@ function drawn(all, view, rows, self, ctx) {
   try {
     got = shownBy(all, view, rows, self);
   } catch (e) {
-    if (e instanceof Unknown) return [cannot(e.message)];
-    throw e;
+    return [cannot(e instanceof Unknown ? e.message : String(view.name || view.type || 'filters'))];
   }
   const kind = ['cards', 'list'].includes(view.type) ? view.type : 'table',
     order = (Array.isArray(view.order) ? view.order : []).map(String),
@@ -64,8 +67,7 @@ function drawn(all, view, rows, self, ctx) {
       try {
         return columnOf(id, got.here(row));
       } catch (e) {
-        if (!(e instanceof Unknown)) throw e;
-        lost.set(id, e.message);
+        lost.set(id, e instanceof Unknown ? e.message : id);
         return null;
       }
     };

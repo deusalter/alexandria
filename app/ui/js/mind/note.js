@@ -590,7 +590,12 @@ function file(P, n) {
           shown.hidden = !words.hidden;
           turn.setAttribute('aria-pressed', String(!words.hidden));
         }, '', { 'aria-pressed': 'false' });
-      shown.again = shown.firstChild.again;
+      shown.again = async () => {
+        const now = await fetch(raw(P.path)).then(x => (x.ok ? x.text() : null)).catch(() => null);
+        if (now === null) return;
+        words.firstChild.textContent = now;
+        shown.firstChild.again(now);
+      };
       leaf.append(h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, called(name)), turn, b('Save a copy', save)), h('div', { class: 'sheet' }, shown, words));
     }).catch(() => P.page.isConnected && leaf.replaceWith(only()));
   } else if (SOUND.test(name) || FILM.test(name) || VALUES.test(name)) {

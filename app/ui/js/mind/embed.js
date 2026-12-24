@@ -546,9 +546,15 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   if (BASE.test(resolvedPath)) {
     const body = h('div', { class: 'md-embed-body' }),
       wrap = named(body);
+    let turn = 0,
+      shown = null; // it keeps the view you look at when it is read again
     wrap.again = async () => {
-      const [got, { base }] = await Promise.all([fetch(rawUrl(resolvedPath)).catch(() => null), import('./base.js')]);
-      body.replaceChildren(got?.ok ? base(await got.text(), { view: parsed.heading || null, self: currentPath, ctx: baseCtx }) : h('p', { class: 'md-embed-lost' }, 'This file could not be read.'));
+      const mine = ++turn,
+        [text, { base }] = await Promise.all([fetch(rawUrl(resolvedPath)).then(got => (got.ok ? got.text() : null)).catch(() => null), import('./base.js')]);
+      if (mine !== turn) return;
+      if (text !== null && shown) return shown.again(text);
+      shown = text === null ? null : base(text, { view: parsed.heading || null, self: currentPath, ctx: baseCtx });
+      body.replaceChildren(shown || h('p', { class: 'md-embed-lost' }, 'This file could not be read.'));
     };
     wrap.again();
     return wrap;
