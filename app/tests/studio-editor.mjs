@@ -1,6 +1,7 @@
 // The Studio's editor by itself: the words are kept to the character, chapters cannot be broken by typing, and every
 // change can be taken back. Runs on an empty page, with chapters of a real book where size matters.
 import { openBare, chapters, equal, ok } from './helpers/bare.mjs';
+import { signsApart } from './helpers/lines.mjs';
 
 const t = await openBare(['css/shell.css', 'css/scale.css', 'css/desk.css']);
 const TWO = { manuscript: { parts: [{ n: 1, title: 'The Bench' }], chapters: [{ n: 4, title: 'Before' }, { n: 1, title: 'Salt', part: 1 }, { n: 2, title: '', part: 1 }] }, texts: { '04': 'One line.', '01': 'First paragraph here.\n\nSecond *paragraph* here.\n\n***\n\nThird.\n', '02': '' } };
@@ -23,10 +24,47 @@ await Promise.all([
     const p = await open({ manuscript: m, texts: odd }); equal(Object.fromEntries((await all(p)).map((x) => ['0' + x[0].slice(1), x[2]])), odd, 'texts');
     equal(await p.evaluate(() => ['a\r\nb\r\n', 'a\nb', 'a\r\nb\nc'].map(M.endings)), ['\r\n', '\n', '\n'], 'line endings');
   }),
+  t.runner.check('the arrows stop at every name, also at one that nobody has given yet', async () => {
+    const from = { manuscript: { parts: [{ n: 1, title: '' }], chapters: [{ n: 1, title: 'Salt' }, { n: 2, title: '', part: 1 }, { n: 3, title: '', part: 1 }] }, texts: { '01': 'One line here.', '02': 'Two lines here.', '03': 'Three.' } }, p = await open(from);
+    await p.evaluate((from) => { ed.destroy(); const page = document.getElementById('d').parentNode; page.classList.add('writing-page'); page.style.cssText = '--write: 20px; --line: 32px'; window.ed = E.makeEditor({ parent: document.getElementById('d'), doc: M.join(M.orderOf(from.manuscript), from.texts), unnamed: (i) => 'Chapter ' + i }); window.v = ed.view; }, from);   // its place says "Chapter 3" and has air above and below, as in the Studio
+    const names = async () => (await all(p)).map((x) => x[1]), here = () => p.evaluate(() => { const s = v.state.selection.main, e = M.section(v.state, M.indexAt(v.state, s.head)); return [e.kind[0] + e.n, s.head <= e.head ? 'name' : s.head - e.body, s.empty]; });
+    const way = async (key, n) => { const out = []; for (let i = 0; i < n; i++) { await press(p, key); out.push(await here()); } return out.map((x) => x[0] + ' ' + (x[1] === 'name' ? 'name' : 'words')); };
+    await p.evaluate(() => at('Three.', 3)); equal(await way('ArrowUp', 6), ['c3 name', 'c2 words', 'c2 name', 'p1 name', 'c1 words', 'c1 name'], 'up'); equal(await way('ArrowDown', 6), ['c1 words', 'p1 name', 'c2 name', 'c2 words', 'c3 name', 'c3 words'], 'and down the same way');
+    await p.evaluate(() => at('Three.', 3)); await press(p, 'Shift+ArrowUp'); equal(await here(), ['c3', 'name', false], 'chosen as far as the name'); await press(p, 'ArrowRight', 'ArrowUp'); await p.keyboard.type('Quay'); equal(await names(), ['Salt', '', '', 'Quay'], 'what is written there is the name'); equal(await ch(p, 'c2'), 'Two lines here.', 'and not the words before');
+  }),
   t.runner.check('Enter makes a paragraph, Backspace joins it again; the empty line between is never stood in', async () => {
     const p = await open(); await p.evaluate(() => at('paragraph here.', 9)); await press(p, 'Enter'); await p.keyboard.type('Now'); equal((await ch(p, 'c1')).slice(0, 27), 'First paragraph\n\nNowhere.\n\n', 'split, without the space');
     await press(p, 'Home', 'Backspace'); equal((await ch(p, 'c1')).slice(0, 26), 'First paragraphNowhere.\n\nS', 'joined'); await press(p, 'End', 'ArrowRight'); equal(await p.evaluate(() => v.state.sliceDoc(v.state.selection.main.head, v.state.selection.main.head + 6)), 'Second', 'one step to the next paragraph');
     await press(p, 'ArrowLeft'); await press(p, 'Delete'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.Second'), 'Delete joins too'); await press(p, 'Shift+Enter'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.\nSecond'), 'a single break');
+  }),
+  t.runner.check('Enter in a list goes on with the next item, counts on, and in an empty item comes out of the list', async () => {
+    const goes = async (text, at, keys, want, what, last, then = 'After.') => {
+      const p = await open(last ? { manuscript: { chapters: [{ n: 1, title: 'One' }] }, texts: { '01': text } } : { manuscript: { chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }] }, texts: { '01': text, '02': then } }); await p.evaluate(([at]) => window.at(at, at.length), [at]);
+      for (const k of keys) await (k === 'Enter' ? press(p, k) : p.keyboard.type(k)); equal((await all(p)).map((x) => x[2]), last ? [want] : [want, then], what); return p;
+    };
+    await Promise.all([
+      goes('He took:', 'He took:', ['Enter', '- bread', 'Enter', 'salt', 'Enter', 'a lamp', 'Enter', 'Enter', 'And no more.'], 'He took:\n\n- bread\n- salt\n- a lamp\n\nAnd no more.', 'a list as you write it'),
+      goes('He took:', 'He took:', ['Enter', '1. bread', 'Enter', 'salt', 'Enter', 'Enter', 'No more.'], 'He took:\n\n1. bread\n2. salt\n\nNo more.', 'also where the manuscript ends', true),
+      goes('1. one\n\n2. two\n\n3. three\n\nText.', 'one', ['Enter', 'new'], '1. one\n\n2. new\n\n3. two\n\n4. three\n\nText.', 'as far apart as the others, and those below count on').then(async (p) => { await press(p, 'Control+z', 'Control+z', 'Control+z'); equal(await ch(p, 'c1'), '1. one\n\n2. two\n\n3. three\n\nText.', 'and undone'); }),
+      goes('1. one\n   - deep\n2. two', 'deep', ['Enter', 'Enter', 'next'], '1. one\n   - deep\n2. next\n3. two', 'one step out'),
+      goes('1. one\n   1. deep\n2. two\n   2. low', 'deep', ['Enter', 'x'], '1. one\n   1. deep\n   2. x\n2. two\n   2. low', 'the numbers of another item stay'),
+      goes('- one two\n- three', 'one', ['Enter'], '- one\n- two\n- three', 'the words after the caret go along'),
+      goes('- one\n- three', 'one', ['Enter', 'Enter', 'Between.'], '- one\n\nBetween.\n\n- three', 'words between two items'),
+      goes('- one\n  more', 'more', ['Enter', 'two'], '- one\n  more\n- two', 'after a second line of an item'),
+      goes('1986. That was the year.', 'year.', ['Enter', 'Now'], '1986. That was the year.\n\nNow', 'a year begins no list'),
+      goes('He took:', 'He took:', ['Enter', '1. bread', 'Enter', 'salt'], 'He took:\n\n1. bread\n2. salt', 'the next chapter begins with a number, and keeps it', false, '2. The Second Day\n\nWe left.'),
+      goes('1. one\n   - deep', 'deep', ['Enter', 'Enter', 'two'], '1. one\n   - deep\n2. two', 'also one step out', false, 'It was May\n2. and cold.'),
+      goes('- one', 'one', ['Enter', 'two'], '- one\n- two', 'and does not tell how far apart they stand', false, '- other'),
+      ...['## Tuesday', '***', 'Then it was May.', '> He wrote:'].map((t) => goes(`1. bread\n${t}\n2. May was cold.`, 'bread', ['Enter', 'salt'], `1. bread\n2. salt\n${t}\n2. May was cold.`, 'no further than the list goes: ' + t)),
+      goes('- a\n- b\n\n1. c\n2. d', 'c', ['Enter', 'x'], '- a\n- b\n\n1. c\n2. x\n3. d', 'a list below another'),
+      goes('1. one\n\n   More of it.\n\n2. two', 'one', ['Enter', 'x'], '1. one\n\n2. x\n\n   More of it.\n\n3. two', 'past a second paragraph of an item'),
+    ]);
+  }),
+  t.runner.check('the sign of a note stays on the line of its word and its stop, at any width', async () => {
+    const p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': 'Thoreau keeps accounts the way other people keep a diary.[^1] The nails are there, and the lime.\n\nTwo words, and a mark[^2], then more of it “so he said.”[^3][^4] And on, with *another one.*[^5] The end.\n\n' + 'x'.repeat(160) + '.[^6] After.\n\nA thought beside a word<!-- to myself -->[^3]. Two of them[^a-very-long-name-of-a-note-1][^2]. In *italics[^4]*[^5] too, and a word[^1]b[^2] in two halves.' } });
+    await p.addStyleTag({ url: '/ui/css/desk.css' });
+    await p.evaluate(() => { const d = document.getElementById('d'), w = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'writing-page' })); w.style.cssText = '--write:20px;--line:32px;--f-you:serif;--f-label:sans-serif;width:900px'; d.style.width = '900px'; w.append(d); });
+    const [n, bad] = await signsApart(p); ok(n > 400, n + ' signs seen'); ok(!bad.length, bad.length + ' of ' + n + ', such as ' + bad.slice(0, 4).join(', '));
   }),
   t.runner.check('typing cannot break a chapter’s opening', async () => {
     const p = await open(); await p.evaluate(() => at('First')); await press(p, 'Backspace', 'Backspace'); equal(await all(p), WAS, 'Backspace at the beginning');
@@ -184,10 +222,10 @@ await Promise.all([
     equal(await go('year.', 5, 'Delete'), 'When was it?\n\n1986. That was the year.+ 5 degrees.', 'nor a plus'); equal(await go('+ 5', 0, 'Backspace'), 'When was it?\n\n1986. That was the year.+ 5 degrees.', 'by either key');
   }),
   t.runner.check('the lines of an item stand under each other, with the caret there or not; what prints as no list shows as none', async () => {
-    const long = ' and so it goes on, over the edge of the page and on to a second line, and then perhaps to a third one as well', T = ['Top.', '- alpha' + long + '\n- beta' + long + '\n  - gamma' + long, '7. delta' + long + '\n12. zeta' + long + '\n   eta' + long, '1986. epsilon' + long, 'Low.'].join('\n\n'), p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': T } });
+    const long = ' and so it goes on, over the edge of the page and on to a second line, and then perhaps to a third one as well', T = ['Top.', '- alpha' + long + '\n- beta' + long + '\n  - gamma' + long + '\n    - theta' + long + '\n      - iota' + long + '\n\t- kappa' + long + '\n    12. lambda' + long, '7. delta' + long + '\n12. zeta' + long + '\n   eta' + long, '1986. epsilon' + long, 'Low.'].join('\n\n'), p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': T } });
     // where the words of the first line begin, and those of the lines under it
     await p.evaluate(() => { document.getElementById('d').className = 'writing-page'; v.requestMeasure(); }); const lefts = (w) => p.evaluate((w) => { const n = document.createTreeWalker(document.querySelector('.cm-content'), 4); while (n.nextNode()) { const i = n.currentNode.data.indexOf(w); if (i < 0) continue; const r = document.createRange(); r.setStart(n.currentNode, i); r.setEnd(n.currentNode, n.currentNode.length); return [...new Set([...r.getClientRects()].filter((x) => x.width > 1).map((x) => Math.round(x.left)))]; } }, w);
-    for (const w of ['alpha', 'beta', 'gamma', 'delta', 'zeta', 'epsilon']) { await p.evaluate(() => at('Top.')); const off = await lefts(w); equal(off.length, 1, w + ' stands in one line with what is under it: ' + off); await p.evaluate((w) => at(w, 2), w); equal(await lefts(w), off, w + ' stays where it is when the caret comes'); }
+    for (const w of ['alpha', 'beta', 'gamma', 'theta', 'iota', 'kappa', 'lambda', 'delta', 'zeta', 'epsilon']) { await p.evaluate(() => at('Top.')); const off = await lefts(w); equal(off.length, 1, w + ' stands in one line with what is under it: ' + off); await p.evaluate((w) => at(w, 2), w); equal(await lefts(w), off, w + ' stays where it is when the caret comes'); }
     const q = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': '- one\n  goes on\n  and on\nnot this\n\n- - -\n\n    - far in\n\nLow.' } });
     equal(await q.evaluate(() => { at('Low.'); return [...document.querySelectorAll('.cm-line:not(.ed-hidden, .ed-opening)')].map((l) => l.textContent.trim() + ' | ' + l.className.match(/ed-\w+|in-li/g).join(' ')); }), ['• one | ed-li', 'goes on | ed-line in-li', 'and on | ed-line in-li', 'not this | ed-p', '- - - | ed-p', '- far in | ed-p', 'Low. | ed-p'], 'as they print');
   }),

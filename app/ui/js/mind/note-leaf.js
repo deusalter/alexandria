@@ -51,7 +51,7 @@ const lines = text =>
   text
     .replace(/^ {0,3}(> ?)+(\[![^\]\n]+\][+-]? ?)?/gm, '')
     .replace(/^(\s*)[-*+] +(\[[ xX/-]\] +)?/gm, '$1• ')
-    .replace(/ +\^[\w-]+(?=\r?$)/gm, '');
+    .replace(/(^| +)\^[\w-]+(?=\r?$)/gm, '');
 /** Words of a note, as they are read. */
 export const noteWords = text => inline(lines(text), still);
 /** The same on one line. */

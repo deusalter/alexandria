@@ -22,6 +22,7 @@ import {
   collectTrackedArchiveFiles,
   eachAtOnce,
   getMachineHistoryTag,
+  readDay,
   readHistoryObject,
   sha256FileStreaming,
   withHistoryLock,
@@ -96,10 +97,7 @@ async function draftsToLeaveWhole(base, record, leftFiles) {
 }
 
 function formatStamp(nowMs = Date.now()) {
-  return new Date(nowMs)
-    .toISOString()
-    .replace(/\.\d{3}Z$/, 'Z')
-    .replace(/:/g, '-');
+  return new Date(nowMs).toISOString().replace(/[:.]/g, '-'); // to the thousandth: what is written back comes after it
 }
 
 async function safeStat(filePath) {
@@ -259,11 +257,16 @@ export async function restoreArchiveToDay(
   assertValidSnapshotId(snapshotId);
   if (undo) keepNewerFiles = true;
 
-  return withExclusiveArchiveAccess(base, () =>
+  const done = await withExclusiveArchiveAccess(base, () =>
     withHistoryLock(base, async () => {
       // Refuse a new restore if an interrupted one still needs recovery first.
       const jPath = await historyRestoreJournalPath(base);
-      const existingJournal = await readJsonIfExists(jPath, null);
+      let existingJournal = await readJsonIfExists(jPath, null);
+      if (existingJournal?.phase === 'committed') {
+        // All its pages are in place: only the tidying was left.
+        await finishInterruptedRestore(base, existingJournal, jPath).catch(() => {});
+        existingJournal = await readJsonIfExists(jPath, null);
+      }
       if (existingJournal && existingJournal.phase) {
         throw httpError(
           409,
@@ -276,8 +279,8 @@ export async function restoreArchiveToDay(
       }
 
       const daysDir = safeResolve(base, HISTORY_DIR_NAME, 'days');
-      const record = await readJsonIfExists(safeResolve(daysDir, `${snapshotId}.json`), null);
-      if (!record || !Array.isArray(record.files)) {
+      const record = await readDay(base, snapshotId);
+      if (!record) {
         throw httpError(404, 'That day snapshot was not found.');
       }
       if (undo && !Array.isArray(record.changedByRestore)) {
@@ -650,9 +653,15 @@ export async function restoreArchiveToDay(
       }
 
       // 8. Clean up staging & journal, refresh live indexes, and notify SSE.
-      await forgetRestoreRules(base, journal.rulesToForget);
-      await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
-      await fs.unlink(jPath).catch(() => {});
+      //    The day is back, so nothing here may turn it into a failure. While the journal stays, the next
+      //    restore or the next start tidies up.
+      try {
+        await forgetRestoreRules(base, journal.rulesToForget);
+        await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
+        await fs.unlink(jPath).catch(() => {});
+      } catch {
+        warnings.push('Some notes are still closed to agents that were open before. That is put right with the next start.');
+      }
 
       await refreshLiveIndexes(base);
       notifyArchiveChanged(base, {
@@ -670,6 +679,8 @@ export async function restoreArchiveToDay(
       return report;
     })
   );
+  await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+  return done;
 }
 
 export async function restoreArchiveToDaySafe(
