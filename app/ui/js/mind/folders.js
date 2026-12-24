@@ -629,10 +629,10 @@ export async function trash(P) {
           !t.originalPath || t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
           b('Put back', async () => {
             try {
-              const now = (await api('POST', t.back, { id: t.id })).restored?.path;
+              const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
               forget();
               redraw();
-              if (now && stem(now) !== t.name) toast(`“${t.name}” is back as “${stem(now)}”.`); // another has its name
+              if (now && now !== t.name) toast(`“${t.name}” is back as “${now}”.`); // another has its name
             } catch (e) {
               failed(e);
             }

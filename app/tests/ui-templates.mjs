@@ -237,6 +237,10 @@ try {
     await at('/trash');
     await page.locator('.tr-row', { hasText: 'Log' }).getByRole('button', { name: 'Put back' }).click();
     await until(() => list(path.join(tpl, 'day')).join() === 'Log.md,Morning.md', 'not put back');
+    // Another has its name by now: it stands beside that one.
+    fs.mkdirSync(path.join(srv.archiveDir, 'trash', 'templates'), { recursive: true }); fs.writeFileSync(path.join(srv.archiveDir, 'trash', 'templates', '1700000000000-0a1b2c3d-day__Log.md'), 'An older log.\n');
+    await page.reload(); await page.locator('.tr-row', { hasText: 'Log' }).getByRole('button', { name: 'Put back' }).click();
+    await page.waitForSelector('#toast >> text=“Log” is back as “Log 2”.'); must(read(path.join(tpl, 'day'), 'Log 2.md') === 'An older log.\n', 'not beside it: ' + list(path.join(tpl, 'day'))); fs.unlinkSync(path.join(tpl, 'day', 'Log 2.md'));
   });
 
   await runner.check('an empty chapter has your chapter templates in its card, and Ctrl+Z takes the one chosen back', async () => {
