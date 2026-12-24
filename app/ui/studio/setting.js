@@ -3,7 +3,7 @@
 import { Facet, RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { directionOf, EAST, languageOf } from '../js/script.js';
-import { places, indexAt } from './text.js';
+import { places, indexAt, propsEnd, section } from './text.js';
 import { pictureIn } from './picture.js';
 
 // ---- what each line is ----
@@ -21,10 +21,12 @@ export function lines(state, from, to, own = state.selection.main.empty ? state.
   let line = doc.lineAt(from), full = false, most = 60;   // back to where a paragraph begins, for what a line is hangs on those above it
   while (line.number > 1 && !isOpening(line)) { const above = doc.line(line.number - 1); if (full && (--most < 0 || !(above.text.trim() || /^\s/.test(line.text)))) break; line = above; full = !!line.text.trim() && !DEF.test(line.text); }
   let run = 0, prev = null;                          // empty lines since the last full one; the last line that shows
+  const propsAt = (pos) => propsEnd(state, section(state, indexAt(state, pos))); let props = propsAt(line.from);
   const more = (n) => { for (let l; n <= doc.lines && !isOpening(l = doc.line(n)); n++) if (l.text.trim() && !DEF.test(l.text)) return true; return false; };   // words after this, in the same chapter
   for (;; line = doc.line(line.number + 1)) {
     const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
-    if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; }
+    if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; props = propsAt(line.from); }
+    else if (line.from <= props) { kind = 'props'; run = 0; }
     else if (!t.trim()) {
       const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || (!DEF.test(doc.line(line.number - 1).text) && !more(line.number + 1))); run++;
       hidden = run % 2 === 1 && !begins; kind = hidden ? 'gap' : 'blank'; if (begins) run = 0;
@@ -140,7 +142,7 @@ export function setting(o = {}) {
       const pic = o.picture && x.p; if (pic && !pic.caption && touch(line.from, line.to)) cls.push('uncaptioned');
       if (x.hidden) { if (start < 0 && line.from > 0) start = line.from - 1; cls.push('ed-hidden'); } else start = -1;
       attributes.class = cls.join(' '); if (x.dir) attributes.dir = x.dir; if (x.lang) attributes.lang = x.lang; deco.push(Decoration.line({ attributes }).range(line.from));
-      if (x.hidden || kind === 'blank' || kind === 'break') continue;
+      if (x.hidden || kind === 'blank' || kind === 'break' || kind === 'props') continue;   // properties are shown as written
       if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes

@@ -35,6 +35,7 @@ import {
   registerPendingObsidianImport,
   releasePendingObsidianImport,
   recordObsidianImportFailure,
+  movedChapter,
 } from '../notes/obsidian.mjs';
 import {
   listTemplates,
@@ -273,7 +274,8 @@ export const routes = [
       const from = query.get('from') || '';
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await resolveLink(archiveDir, target, from, { sync });
-      sendJson(res, 200, result);
+      const chapter = result.resolvedPath ? null : await movedChapter(archiveDir, target).catch(() => null);
+      sendJson(res, 200, chapter ? { ...result, chapter } : result);
     },
   },
   {

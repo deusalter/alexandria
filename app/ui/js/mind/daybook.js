@@ -321,6 +321,7 @@ const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && m.titl
 async function follow(target) {
   const at = await api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null);
   if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/'));
+  else if (at?.chapter) go('#studio/' + at.chapter.id);
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
 export const plain = {

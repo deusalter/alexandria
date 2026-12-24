@@ -815,6 +815,7 @@ export async function canvasView(P, n, tools, before = null) {
             if (err?.status !== 404 || turn !== asked) return;
             shown = null;
             body.replaceChildren(); // the note is gone, its words too
+            ask('/api/notes/resolve', { target: cleanPath, from: P.path }).then(r => r?.chapter && (head.firstChild.href = '#studio/' + r.chapter.id), () => {}); // or it is a chapter now
           });
         el.again();
       }
