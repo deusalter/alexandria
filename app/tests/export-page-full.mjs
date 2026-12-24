@@ -7,7 +7,7 @@ import path from 'node:path';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
-import { exportManuscriptPdf } from '../server/export/pdf.mjs';
+import { buildBook, exportManuscriptPdf } from '../server/export/pdf.mjs';
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log('PASS ' + name); } catch (e) { failed++; console.log(`FAIL ${name} — ${String(e.message).replace(/\s+/g, ' ')}`); } };
@@ -50,6 +50,18 @@ try {
     const right = (i) => i.transform[4] + i.width, edge = Math.max(...items.filter((i) => /ordinary|words/.test(i.str)).map(right)), all = items.map((i) => i.str).join('').replace(/\s+/g, '');
     assert.deepEqual(items.filter((i) => right(i) > edge + 1).map((i) => i.str.slice(0, 40)), [], 'past the edge'); assert.equal(all.split(long).length - 1, 4, 'each whole'); assert.ok(all.includes(word));
     const ends = items.map((i) => i.str.trim()).filter((s) => /shelf|box/.test(s)); assert.ok(ends.length > 8 && !ends.some((s) => /[a-z\d][.\-_]$/.test(s) && !/line=3\.$/.test(s)), 'a line ends at a joint: ' + ends.join(' | '));
+  });
+  await check('what is copied from the page has every letter, also of the words behind an address, in each typeface', async () => {
+    const { manuscript } = await createManuscript(dir, { title: 'Letters', kind: 'novel' });
+    const at = 'https://files.example.org/first-folio/figure-1/flag-ship/ff-index?filter=1&find=files', slash = 'https://example.org/aaaa/bbbb/cccc/dddd/eeee/ffff/gggg/hhhh/iiii/?longqueryparametervaluehere=1', prose = 'the first flag is off the cliff and we find files on the floor';
+    await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'One', text: `See www.example.org/details/history-of-the-printed-book for more of it. Then ${at} and ${slash} too, and ${prose}.` });
+    for (const font of ['EB Garamond', 'Libertinus Serif', 'Libre Caslon Text', 'Crimson Pro', 'Literata']) {
+      const { buffer } = await exportManuscriptPdf(dir, manuscript.id, { font }), pdf = await getDocument({ data: new Uint8Array(buffer), verbosity: 0 }).promise, items = [];
+      for (let n = 1; n <= pdf.numPages; n++) items.push(...(await (await pdf.getPage(n)).getTextContent()).items.map((i) => i.str));
+      const all = items.join('').replace(/\s+/g, ''); for (const s of [at, slash, prose.replace(/ /g, '')]) assert.ok(all.includes(s), `${font}: ${s} is ${all.slice(all.indexOf(s.slice(0, 8)), all.indexOf(s.slice(0, 8)) + s.length)}`);
+      assert.deepEqual(items.filter((s) => /iiii\/$/.test(s.trim())), [], font + ': a line ends behind a slash');
+    }
+    assert.ok(!/class="lead-in">[^<]*www/.test((await buildBook(dir, manuscript.id)).html), 'an address in small capitals');
   });
   await check('a web address that goes on over the page is the same address, and a line of it never ends in a sign', async () => {
     const { manuscript } = await createManuscript(dir, { title: 'Addresses', kind: 'novel' }), all = 24;

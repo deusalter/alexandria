@@ -195,8 +195,8 @@ function createChapterContext({ citationStyle, smartTypography, hyphenate, space
 }
 
 // A long web address goes on in the next line where it has a joint: after `=` and `&`, before every other sign, never right behind `https://`. So no line seems to end in a full stop or a hyphen.
-// A line would end behind a slash, a question mark or a hyphen by itself: each is held to the letter after it.
-const ADDRESS = /((?:https?:\/\/|www\.)[^\s<>]{20,})/i, JOINT = /(?<=[=&])(?=.)|(?<![:/])(?=\/[^/])|(?<!^(?:https?:\/\/)?www)(?=[.,?#%~_-][\p{L}\p{N}])/iu, HELD = /^(?:https?:\/\/|[/?-])./iu;
+// A line would end behind a slash, a question mark or a hyphen by itself: each is held to the letter after it, also where several signs follow each other.
+const ADDRESS = /((?:https?:\/\/|www\.)[^\s<>]{20,})/i, JOINT = /(?<=[=&])(?=.)|(?<![:/])(?=\/[^/])|(?<!\/|^(?:https?:\/\/)?www)(?=[.,?#%~_-][\p{L}\p{N}])/iu, HELD = /^(?:https?:\/\/|(?=[/?-]))[^\p{L}\p{N}]*./iu;
 const piece = (x) => { const [held = ''] = HELD.exec(x) || []; return (held && `<span class="held">${escapeXml(held)}</span>`) + escapeXml(x.slice(held.length)); };
 const printed = (text) => text.split(ADDRESS).map((x, i) => (i % 2 ? x.split(JOINT).map(piece).join('<wbr>') : escapeXml(x))).join('');
 
@@ -273,7 +273,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
 function applySmallCapsLeadIn(html) {
   const match = /^([^<]+)/.exec(html);
   if (!match) return html;
-  const lead = match[1];
+  const lead = match[1].replace(/(?:https?:\/\/|www\.)[^]*/i, ''); // an address is not set in capitals
   const words = lead.match(/\S+\s*/g);
   if (!words || words.length < 2) return html;
   const take = words[0].trim().length <= 3 && words.length >= 4 ? 4 : Math.min(3, words.length);
@@ -2084,7 +2084,8 @@ code {
   font-size: 0.88em;
 }
 
-.held { white-space: nowrap; }
+/* No ligature reaches over its end: the letters of an "fi" that is half in it would be lost in what is copied from the page. */
+.held { white-space: nowrap; font-feature-settings: "liga" 0, "clig" 0, "kern" 1; }
 
 sup.fn-ref {
   font-size: 0.68em;
