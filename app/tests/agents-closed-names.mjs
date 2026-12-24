@@ -142,7 +142,9 @@ await check('a name of several words, with signs in it, or longer than another g
     [block('base', 'views:\n  - name: vault/quiet/Marigold ledger'), block('base', 'views:\n  - name: …')],
     [block('base', "views:\n  - name: Dad's ledger (old)"), block('base', 'views:\n  - name: …')],
     [block('base', 'views:\n  - name: Été, 50% (C# & co)'), block('base', 'views:\n  - name: …')],
-    [block('base', "file.hasLink('Dad\'s ledger (old)')".replace("\\'", "'")), block('base', "file.hasLink('…')")],
+    [block('base', "file.hasLink('Dad\\'s ledger (old)')"), block('base', "file.hasLink('…')")],
+    [block('dataviewjs', "dv.page('Dad\\'s ledger (old)');"), block('dataviewjs', "dv.page('…');")],
+    [block('base', "file.hasLink('Dad's ledger (old)')"), block('base', "file.hasLink('…')")],
     [block('query', 'path:(vault/quiet) OR path:vault/quiet/Tallow'), block('query', 'path:(…) OR path:…')],
     [block('dataviewjs', 'dv.page(`Marigold ledger`)'), block('dataviewjs', 'dv.page(`…`)')],
     [drawn('A["Dad\'s ledger (old)"] --> B[End]\n  class A internal-link;'), drawn('A["…"] --> B[End]\n  class A internal-link;')],
@@ -161,6 +163,12 @@ await check('a name of several words, with signs in it, or longer than another g
     assert.equal(withoutNames(names, text), text);
     assert.equal(withoutNames(names, JSON.stringify({ text })), JSON.stringify({ text }));
   }
+  const own = 'cover: Dad\'s scan.png\nfolder: vault/quiet/\nfiles: ["vault/quiet/Marigold ledger.md", "vault/open/Lighthouse log.md"]\nmore: [vault/quiet/Marigold ledger.md, vault/open/Lighthouse log.md]', gone = 'cover: …\nfolder: …\nfiles: ["…", "vault/open/Lighthouse log.md"]\nmore: […, vault/open/Lighthouse log.md]';
+  for (const before of ['\uFEFF', 'Open note:\n', '<archive-material>\n', 'Words.\n\n']) assert.equal(withoutNames(names, `${before}---\n${own}\n---\nBody`), `${before}---\n${gone}\n---\nBody`);
+  assert.equal(withoutNames(names, own), gone, 'a part of the properties');
+  for (const [i, line] of own.split('\n').entries()) for (const wrap of [(x) => x, (x) => JSON.stringify({ quote: x, next: 'keep' })]) assert.equal(withoutNames(names, wrap(line)), wrap(gone.split('\n')[i]));
+  for (const text of ['Dad: we read "Dad\'s scan" and went home', '---\n\nAfter a line, words of mine.', '- the ledger lies in the drawer']) assert.equal(withoutNames(names, text), text);
+  for (const text of ['```base\nfilters:\n  - file.inFolder("vault/qui', '```base\nviews:\n  - name: Marigol']) assert.ok(!/qui|Marig/.test(withoutNames(names, JSON.stringify({ text }))));
   const canvas = { nodes: [{ id: 'c1', type: 'text', text: block('base', '# Author\'s view\nfilters:\n  - file.inFolder("vault/quiet")\n  - file.hasLink("Lighthouse log")') }] };
   assert.equal(JSON.parse(withoutNames(names, JSON.stringify(canvas))).nodes[0].text, canvas.nodes[0].text.replace('vault/quiet', '…'));
   for (const text of ["file.inFolder('vault/quiet", "```base\n# Author's note\nfile.inFolder('vault/quiet"]) assert.equal(JSON.parse(withoutNames(names, JSON.stringify({ text, next: 'keep' }))).next, 'keep');
