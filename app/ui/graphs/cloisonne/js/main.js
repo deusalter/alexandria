@@ -2,7 +2,9 @@
 import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_NAMES, PROV_NAMES } from './build.js';
 import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
+import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { composeFor, facts, strength } from '../../composed.js';
 
 const A = window.ALEXANDRIA;
@@ -26,7 +28,7 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 const AGENT = ['', '', 'Claude', 'Codex', 'Antigravity'];
 const PROV_LONG = ['a book', 'yours', 'Claude', 'Codex', 'Antigravity'];
 const GLASS_NAME = ['clear antique glass', 'rippled glass, blown by hand', 'seeded glass', 'reeded glass', 'fractured glass'];
-let YEAR_END = new Date().getFullYear() + 0.999;
+const YEAR_END = LAST_YEAR + 0.999;
 // the stone the window is set in (CSS px): the words live on it, not on the glass (zero in embed/hosted mode)
 const FRAME = (PARAM.embed || PARAM.hosted) ? { top: 0, bottom: 0, side: 0 } : { top: 44, bottom: 46, side: 14 };
 
@@ -89,11 +91,7 @@ function boot() {
 async function finish(world, tb) {
   W = world;
   W.yearF = W.yearF || new Float32Array(W.N);
-  let maxY = new Date().getFullYear();
-  for (let i = 0; i < W.N; i++) if (W.year[i] > maxY) maxY = W.year[i];
-  YEAR_END = Math.max(maxY + 0.999, new Date().getFullYear() + 0.999);
-  if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
-  $('#scrub .from').textContent = '2011'; $('#scrub .to').textContent = String(Math.floor(YEAR_END));
+  $('#scrub .from').textContent = String(FIRST_YEAR); $('#scrub .to').textContent = String(LAST_YEAR);
   R = await createRenderer();
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
@@ -129,7 +127,7 @@ async function finish(world, tb) {
   }
   // glazing: the panes light in the year each thing entered the archive (data); on deep links or embed the glass is already in
   const glaze = !reduced && !PARAM.embed && !PARAM.hosted && PARAM.intro && PARAM.year === null && !PARAM.zoom && !PARAM.focus && !PARAM.ambient;
-  if (glaze) { state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; sched.wake(); }, 900); }
+  if (glaze) { state.year = FIRST_YEAR - 0.4; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; sched.wake(); }, 900); }
   if (PARAM.zoom === 'mid') setView(...midView(PARAM.focus));
   if (PARAM.zoom === 'near') setView(...nearView(PARAM.focus));
   if (PARAM.zoom === 'far') setView(...farView());
@@ -384,9 +382,10 @@ canvas.addEventListener('wheel', (e) => {
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
-canvas.addEventListener('pointerdown', (e) => { if (!ready) return; userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   state.mouse = [e.clientX, e.clientY];
+  if (state.dragging && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!ready) return;
   if (!state.dragging && Math.hypot(e.clientX - state.lastMouse[0], e.clientY - state.lastMouse[1]) > 2) {
     state.hoverMoved = true;
@@ -401,7 +400,7 @@ canvas.addEventListener('pointermove', (e) => {
   state.vx += (dx / dt - state.vx) * 0.35; state.vy += (dy / dt - state.vy) * 0.35;
 });
 canvas.addEventListener('pointerup', (e) => {
-  if (!ready) return;
+  if (!ready || !state.dragging || e.button) return;
   state.dragging = false;
   if (state.moved < 5) {
     const s = pickAt(e.clientX, e.clientY);
@@ -415,6 +414,10 @@ canvas.addEventListener('pointerup', (e) => {
     state.vx = state.vy = 0;
   }
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { state.dragging = false; state.vx = state.vy = 0; state.keys.clear(); };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', letGo);
 canvas.addEventListener('pointerleave', () => { state.mouse = [-1, -1]; state.hoverMoved = false; });
 canvas.addEventListener('dblclick', (e) => { if (!ready) return; const s = pickAt(e.clientX, e.clientY); if (s >= 0) { if (app) app.opened(s); else flyToCell(s, 1.0); } });
 addEventListener('keydown', (e) => {
@@ -518,7 +521,7 @@ function buildMeta() {
     return yr !== null ? formatSignedYear(yr) : null;
   });
   W.byYear = new Map();
-  for (let i = 0; i < W.N; i++) { const y = W.year[i]; W.byYear.set(y, (W.byYear.get(y) || 0) + 1); }
+  for (let i = 0; i < W.N; i++) { const y = Math.min(W.year[i], LAST_YEAR); W.byYear.set(y, (W.byYear.get(y) || 0) + 1); }
 }
 const LIVE_TYPE_LABELS = {
   work: 'work', text: 'chapter', block: 'passage', footnote: 'footnote', passage: 'passage',
@@ -603,6 +606,7 @@ function quoteOf(i) {
   return W.realText[i];
 }
 const cellLabel = (i) => W.g.nodes[i].label;
+const nameThere = (i) => (alone() ? cellLabel(i) : ownName(cellLabel(i), W.g.clusters[W.cl[i]].name)); // in its own bloom, unless only some cells are lit and no bloom is named
 
 // ------------------------------------------------------------------------------ picking and focus
 function pickAt(sx, sy) { const [wx, wy] = toWorld(sx, sy); const s = pickSite(W, wx, wy); return s >= 0 && s < W.N ? s : -1; }
@@ -1091,7 +1095,7 @@ function placeInscriptions(nameAlpha, panels = []) {
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]);
     const boxW = rpx * 1.56, boxH = rpx * 1.36;
     const real = W.real[i];
-    const title = cellLabel(i);
+    const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
     const mayQuote = !!(real && rpx >= 78 * vps && quotes < 30 && quoteOf(i));
     const maxHFrac = mayQuote ? 0.58 : 0.86;
@@ -1120,9 +1124,9 @@ function placeInscriptions(nameAlpha, panels = []) {
     let el = insShown.get(i);
     if (!el && insFading.has(i)) { el = insFading.get(i).el; insFading.delete(i); insShown.set(i, el); el.classList.add('on'); }
     const mode = q ? 'q' : 't';
-    if (!el || el._mode !== mode) {
+    if (!el || el._mode !== mode || el._name !== title) {
       if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); el.style.visibility = ''; insShown.set(i, el); }
-      el._mode = mode;
+      el._mode = mode; el._name = title;
       const pv = W.prov[i];
       el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
@@ -1195,7 +1199,7 @@ function placePins(keep, occupied, panels) {
     if (i < 0 || i >= W.N || keep.has(i) || next.has(i)) continue;
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
     const force = state.link >= 0 || i === state.selected || (al && al.size <= 2), isFocus = state.link >= 0 || i === state.selected || !!al;
-    const title = short(cellLabel(i), 38), bw = Math.min(260, Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
+    const title = fitName(nameThere(i), state.link >= 0 ? 60 : al ? 48 : 38), bw = Math.min(state.link >= 0 ? 440 : al ? 360 : 260, lim[2] - lim[0], Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
     const cands = [[sx - bw / 2, sy - off - bh], [sx - bw / 2, sy + off], [sx + off, sy - bh / 2], [sx - off - bw, sy - bh / 2], [sx + off, sy - off - bh], [sx - off - bw, sy - off - bh], [sx + off, sy + off], [sx - off - bw, sy + off]];
     let pos = null;
     for (const [cx, cy] of cands) { const r = [cx - 4, cy - 4, cx + bw + 4, cy + bh + 4]; if (cx >= lim[0] && cx + bw <= lim[2] && cy >= lim[1] && cy + bh <= lim[3] && !overlaps(r, occupied) && !overlaps(r, chromeRects) && !overlaps(r, panels)) { pos = [cx, cy, r]; break; } }
@@ -1435,7 +1439,7 @@ function relight() {
     return;
   }
   state.yearPinnedByAgent = false;
-  state.year = 2011.2; state.yearTarget = YEAR_END; state.yearRate = 2.2;
+  state.year = FIRST_YEAR + 0.2; state.yearTarget = YEAR_END; state.yearRate = 2.2;
   flash('Relighting by year (T to finish).', 2.4);
 }
 function buildLegend() {
@@ -1483,7 +1487,7 @@ function buildLegend() {
 (function scrubber() {
   const el = $('#scrub'), track = el.querySelector('.track');
   let drag = false;
-  const setFrom = (x) => { const r = track.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (x - r.left) / r.width)); const y = 2011 + t * (YEAR_END - 2011); state.year = state.yearTarget = y; state.yearRate = 0; };
+  const setFrom = (x) => { const r = track.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (x - r.left) / r.width)); const y = FIRST_YEAR + t * (YEAR_END - FIRST_YEAR); state.year = state.yearTarget = y; state.yearRate = 0; };
   track.addEventListener('pointerdown', (e) => { drag = true; track.setPointerCapture(e.pointerId); setFrom(e.clientX); e.stopPropagation(); });
   track.addEventListener('pointermove', (e) => { if (drag) setFrom(e.clientX); });
   track.addEventListener('pointerup', () => { drag = false; });
@@ -1492,7 +1496,7 @@ function buildLegend() {
 let _scrubEls = null, _scrubPct = '', _scrubTxt = null;
 function updateScrub() {
   if (!_scrubEls) _scrubEls = { knob: $('#scrub .knob'), fill: $('#scrub .fill'), now: $('#scrub .now') };
-  const t = (Math.min(state.year, YEAR_END) - 2011) / (YEAR_END - 2011);
+  const t = (Math.min(state.year, YEAR_END) - FIRST_YEAR) / (YEAR_END - FIRST_YEAR);
   const pct = (Math.max(0, Math.min(1, t)) * 100).toFixed(2) + '%';
   if (pct !== _scrubPct) {
     _scrubPct = pct;
@@ -1500,7 +1504,7 @@ function updateScrub() {
     if (_scrubEls.fill) _scrubEls.fill.style.width = pct;
   }
   const y = Math.floor(state.year);
-  const txt = state.year >= YEAR_END - 0.01 ? '' : (y < 2011 ? '' : String(y));
+  const txt = state.year >= YEAR_END - 0.01 ? '' : (y < FIRST_YEAR ? '' : String(y));
   if (txt !== _scrubTxt) {
     _scrubTxt = txt;
     if (_scrubEls.now) _scrubEls.now.textContent = txt;
@@ -1603,11 +1607,11 @@ function updateAmbient(dt) {
   if (!state.ambient || !amb.act) return;
   const a = amb.act; a.t += dt;
   if (a.kind === 'relight') {
-    if (a.t > a.start - 1.4 && a.t < a.start) { state.yearTarget = 2010.6; state.yearRate = 9; }
-    if (a.t >= a.start && !a.started) { a.started = true; state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 16.4 / 28; }
+    if (a.t > a.start - 1.4 && a.t < a.start) { state.yearTarget = FIRST_YEAR - 0.4; state.yearRate = 9; }
+    if (a.t >= a.start && !a.started) { a.started = true; state.year = FIRST_YEAR - 0.4; state.yearTarget = YEAR_END; state.yearRate = 16.4 / 28; }
     if (a.started) {
       const y = Math.floor(state.year);
-      if (y !== a.lastY && y >= 2011 && y <= 2026) {
+      if (y !== a.lastY && y >= FIRST_YEAR && y <= LAST_YEAR) {
         a.lastY = y;
         const mem = A.memories.filter((m) => +m.date.slice(0, 4) === y);
         const pick = mem.length ? mem[Math.floor(arnd() * mem.length)] : null;
@@ -1988,7 +1992,7 @@ function relScore(T) {
 const topBlooms = (score, k) => Array.from({ length: W.C }, (_, c) => c).filter((c) => score[c] > 0).sort((x, y) => score[y] - score[x]).slice(0, k);
 
 // ---- palettes for refiring (linear rgb)
-const YEAR_RAMP = [[2011, [0.02, 0.05, 0.34]], [2015, [0.01, 0.2, 0.26]], [2019, [0.14, 0.32, 0.04]], [2022, [0.6, 0.34, 0.02]], [2026, [0.62, 0.08, 0.03]]];
+const YEAR_RAMP = [[0, [0.02, 0.05, 0.34]], [4, [0.01, 0.2, 0.26]], [8, [0.14, 0.32, 0.04]], [11, [0.6, 0.34, 0.02]], [15, [0.62, 0.08, 0.03]]].map(([after, c]) => [FIRST_YEAR + after, c]);
 const PROV_GLASS = [[0.5, 0.4, 0.2], [0.55, 0.04, 0.07], [0.5, 0.18, 0.06], [0.12, 0.2, 0.42], [0.04, 0.34, 0.26]];
 function rampAt(y) { let k = 0; while (k < YEAR_RAMP.length - 2 && YEAR_RAMP[k + 1][0] <= y) k++; const [ya, a] = YEAR_RAMP[k], [yb, b] = YEAR_RAMP[k + 1]; const t = clampNum((y - ya) / (yb - ya), 0, 1); return a.map((v, i) => v + (b[i] - v) * t); }
 const PALETTES = {
@@ -2204,7 +2208,7 @@ const VERBS = {
       (async () => {
         for (const i of pick) {
           if (token !== rest.tourToken) break;
-          state.year = state.yearTarget = W.year[i] + 0.999; state.yearRate = 0;
+          state.year = state.yearTarget = Math.min(YEAR_END, W.year[i] + 0.999); state.yearRate = 0;
           flyTo(W.incX[i], W.incY[i] - 30 / cellZoom(i, 200), cellZoom(i, 200), 1.2);
           const q = quoteOf(i);
           showCaption(`<div class="cap-year">${W.year[i]}</div>${q ? `<div class="cap-q">“${esc(short(q))}”</div>` : ''}<div class="cap-src">${esc(cellLabel(i))} · ${esc(bname(W.cl[i]))}</div><div class="cap-small" style="color:${AGC[a]}">a tour by ${AGN[a]}</div>`, true);
@@ -2221,8 +2225,8 @@ const VERBS = {
   },
   time: {
     run: async (a, T, p, snap) => {
-      if (p.sweep) { const [y0, y1] = p.sweep; const over = clampNum(p.over ?? 8, 1, 60); snap.touchedTime = true; state.yearPinnedByAgent = false; state.year = y0; state.yearTarget = y1 >= 2026 ? YEAR_END : y1 + 0.999; state.yearRate = (state.yearTarget - y0) / over; return { said: `swept the year scale from ${y0} to ${y1} over ${over} s` }; }
-      if (p.year !== undefined) { snap.touchedTime = true; state.yearPinnedByAgent = true; state.year = state.yearTarget = Math.min(YEAR_END, +p.year + 0.999); state.yearRate = 0; return { said: `set the year scale to ${p.year}` }; }
+      if (p.sweep) { const [y0, y1] = [p.sweep[0] ?? FIRST_YEAR, p.sweep[1] ?? LAST_YEAR].map((y) => Math.min(LAST_YEAR, Math.round(y))); const over = clampNum(p.over ?? 8, 1, 60); snap.touchedTime = true; state.yearPinnedByAgent = false; state.year = y0; state.yearTarget = y1 + 0.999; state.yearRate = Math.abs(state.yearTarget - y0) / over; return { said: `swept the year scale from ${y0} to ${y1} over ${over} s` }; }
+      if (p.year !== undefined) { snap.touchedTime = true; state.yearPinnedByAgent = true; const y = Math.min(LAST_YEAR, Math.round(+p.year)); state.year = state.yearTarget = y + 0.999; state.yearRate = 0; return { said: `set the year scale to ${y}` }; }
       return { refused: 'time needs a year or a sweep.' };
     },
   },
@@ -3094,7 +3098,7 @@ function frame(now, dt, wind) {
   figAnimating = !reduced && rest.cur && !rest.untouched && rest.cur.figures.some((f) => f.born && (now - f.born) < 880);
   updateProposals(now);
   if (rest.open && rest.ctxOpen && now - (rest.ctxT || 0) > 1000) { rest.ctxT = now; const pre = document.querySelector("#ctx pre"); if (pre) pre.textContent = context(); }
-  const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) : state.year;
+  const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) + 0.999 : state.year;   // a still shows whole years, each to its end
   const sw = arr.sweep;
   const sweepU = sw ? [(sw.t * sw.t * (3 - 2 * sw.t)) * sw.maxD, sw.origin[0], sw.origin[1], sw.agent] : [-1, 0, 0, 0];
   lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, reduced, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(lightHour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };

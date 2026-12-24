@@ -17,7 +17,9 @@ import {
 import { httpError } from '../http.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { asPutBack, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
+import { bringingBack } from '../sync/removed.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
 export const DEFAULT_KEEP_DAILY = 30;
@@ -868,9 +870,9 @@ const foldCase = process.platform === 'win32' || process.platform === 'darwin';
 const pageKey = (p) => (foldCase ? normalizePosix(p).toLowerCase() : normalizePosix(p));
 // How a forgotten page is written down: the hash of its name, or `any:` and that of its name in small letters where capitals
 // make no difference. A record goes from one system to another, so it is the record that says which.
-const printOf = { exact: (p) => sha256Buf(Buffer.from(normalizePosix(p), 'utf8')), any: (p) => `any:${sha256Buf(Buffer.from(normalizePosix(p).toLowerCase(), 'utf8'))}` };
-const pagePrint = (p) => (foldCase ? printOf.any(p) : printOf.exact(p));
-const pagePrints = (p) => [printOf.exact(p), printOf.any(p)];
+const namePrint = { exact: (p) => sha256Buf(Buffer.from(normalizePosix(p), 'utf8')), any: (p) => `any:${sha256Buf(Buffer.from(normalizePosix(p).toLowerCase(), 'utf8'))}` };
+const pagePrint = (p) => (foldCase ? namePrint.any(p) : namePrint.exact(p));
+const pagePrints = (p) => [namePrint.exact(p), namePrint.any(p)];
 
 /** A day without some pages: { day, objs, entries }, or null when it has none of them. */
 function withoutPages(m, isGone) {
@@ -1025,9 +1027,10 @@ async function finishForgetting(archiveDir, records, manifests, unreadable = [])
 
 /**
  * For each path, the newest day whose copy `sound` accepts, with the days read once for all of them. `here` says
- * whether a stored copy may be opened (one that is only in the cloud is not).
+ * whether a stored copy may be opened (one that is only in the cloud is not). A chapter that no day has whole is looked
+ * for in the versions of its draft. `held` is given every path that some day has, whole or not.
  */
-export async function findSoundVersions(archiveDir, relPaths, { sound, here }) {
+export async function findSoundVersions(archiveDir, relPaths, { sound, here, held = new Set() }) {
   const base = path.resolve(archiveDir);
   const manifests = await readAllSnapshotManifests(base);
   const found = new Map();
@@ -1037,10 +1040,20 @@ export async function findSoundVersions(archiveDir, relPaths, { sound, here }) {
     for (const m of page ? manifests : []) {
       const entry = await entryOnDay(base, m, page);
       if (!entry?.obj || !entry.sha256) continue;
+      held.add(relPath);
       if (!(await here(safeResolve(historyObjectsDir(base), ...entry.obj.split('/'))))) continue;
       const buf = await readHistoryObject(base, entry.obj, entry.sha256);
       if (!buf || !sound(relPath, buf)) continue;
-      found.set(relPath, { versionId: `snap:${m.id}`, day: m.day });
+      found.set(relPath, { versionId: `snap:${m.id}`, day: m.day, at: m.at });
+      break;
+    }
+    if (found.has(relPath) || !page?.chapter) continue;
+    const kept = (await listManuscriptChapterVersions(base, page.chapter)).sort((a, b) => (a.at < b.at ? 1 : -1));
+    if (kept.length) held.add(relPath);
+    for (const v of kept) {
+      const { buf } = await loadPageVersionBytes(base, relPath, v.id).catch(() => ({}));
+      if (!buf || !sound(relPath, buf)) continue;
+      found.set(relPath, { versionId: v.id, day: v.day, at: v.at });
       break;
     }
   }
@@ -1194,6 +1207,7 @@ export async function captureArchiveSnapshotUnlocked(
     };
   });
   const files = found.filter(Boolean);
+  await noteFirstDays(base, files, prevManifests, dayStr, id);
 
   const { counts, totalBytes } = computeSnapshotCounts(files);
 
@@ -1223,6 +1237,16 @@ export async function captureArchiveSnapshotUnlocked(
     ...summarizeSnapshot(record),
     captureStats: { filesReused, filesHashed, bytesRead, tookMs },
   };
+}
+
+/** Every file of a new copy says since when it is there, so that thinning out the older copies loses no day. */
+async function noteFirstDays(archiveDir, files, manifests, day, name) {
+  const days = daysOfCopies(await draftsFromObsidian(archiveDir));
+  const copies = new Map([...manifests.map((m) => [m._fileName, m]), ...manifests._unreadable.map((name) => [name, null])]);
+  for await (const [name, rec] of copiesInOrder([...copies.keys()], (name) => copies.get(name))) days.copy(name, rec);
+  const former = await namesWithoutNumber(archiveDir, new Set(files.map((f) => normalizePosix(f.path))));
+  const since = days.now(new Map(files.map((f) => [normalizePosix(f.path), printOf(f)])), { day, name, former });
+  for (const f of files) f.since = since.get(normalizePosix(f.path));
 }
 
 function isoWeekKey(dayStr) {
@@ -1892,6 +1916,12 @@ function trashFilenameMatchesRelPath(trashName, relPath, alternateRelPaths = [])
   return null;
 }
 
+/** When this copy in `.trash/` was made, if by its name it is one of this page; else null. */
+export function trashStampFor(trashName, relPath) {
+  const ts = trashFilenameMatchesRelPath(trashName, relPath);
+  return ts && parseTrashTimestampIso(ts);
+}
+
 async function listTrashVersionsForPath(archiveDir, copies) {
   const [relPath, ...alternateRelPaths] = copies.paths;
   const base = path.resolve(archiveDir);
@@ -2385,7 +2415,9 @@ async function restorePageVersionUnlocked(
   const manifests = await readAllSnapshotManifests(base);
   const page = await pageOf(base, resolvedPath, manifests);
   await ensureDir(path.dirname(targetAbs));
-  await atomicWriteFile(targetAbs, loaded.buf);
+  if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
+  const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
+  await atomicWriteFile(targetAbs, back);
   if (page.chapter && !page.chapter.now) {
     try {
       await relist(base, manifests, page, versionId);
@@ -2402,7 +2434,7 @@ async function restorePageVersionUnlocked(
     versionId,
     checkpointId,
     trashedPath,
-    newRev: contentRevision(loaded.buf),
+    newRev: contentRevision(back),
   };
 }
 
