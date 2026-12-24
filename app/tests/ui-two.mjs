@@ -39,6 +39,10 @@ setConversationRunner(async ({ agent, prompt, signal }) => {
   if (signal.aborted) return '';
   if (mood.fails === agent) throw new Error('Codex is out of quota. Wait a moment, or ask another agent.');
   const lamp = { ref: 't-harbour-1:2', quote: 'put out by the keeper’s own hand' };
+  if (prompt.includes('== Their draft: ')) {
+    const own = { ref: 'ms-room/01:3', quote: 'She turned the lamp down before the boat came in' };
+    return JSON.stringify({ claims: read ? [{ id: 'c1', say: 'disagree', why: `${agent} finds it in time.`, evidence: [own] }] : [{ text: `${agent}: it goes down too soon.`, evidence: [own] }, { text: `${agent}: the book has a keeper for it.`, evidence: [lamp] }, { text: `${agent} finds no reason given.`, evidence: [] }] });
+  }
   if (read) return JSON.stringify({ claims: [{ id: 'c1', say: 'agree', why: 'So it stands there.', evidence: [lamp] }, { id: 'c2', say: 'disagree', why: `${agent} reads it the other way.`, evidence: [lamp] }, { id: 'c3', say: 'cannot say', why: 'No word of it.' }] });
   return JSON.stringify({ claims: [{ text: `${agent}: nobody was told.`, evidence: [{ ref: 't-harbour-1:2', quote: 'and nobody was told' }] },
     agent === 'claude' ? { text: 'The keeper put the lamp out.', evidence: [lamp] } : { text: 'The wind put the lamp out.', evidence: [{ ref: 't-letters-1:2', quote: 'The wind put the lamp out that night' }] },
@@ -410,6 +414,34 @@ try {
     await page.keyboard.type('Who put the lamp');
     await page.getByRole('option', { name: /Who put the lamp out/ }).first().click();
     await page.waitForFunction(() => location.hash.startsWith('#two/s-') && !location.hash.includes('s-99'));
+  });
+
+  await check('asked in the Studio, the two have your draft: it lies between them as yours, and nothing is kept in it', async () => {
+    const at = path.join(dir, 'manuscripts', 'ms-room'), words = 'She turned the lamp down before the boat came in, and nobody on the stairs said a word.';
+    await fs.mkdir(at, { recursive: true });
+    await fs.writeFile(path.join(at, '01-dusk.md'), ['Mara counted the oil again.', 'The stairs were wet, as they had been all winter, and she took them two at a time.', words, 'Down in the harbour a rope ran out.', 'By morning the whole town had heard of it.'].join('\n\n') + '\n');
+    await atomicWriteJson(path.join(at, 'manuscript.json'), { id: 'ms-room', title: 'The Lamp Room', chapters: [{ n: 1, title: 'Dusk', file: '01-dusk.md' }] });
+    await open('#studio/ms-room/01');
+    await page.waitForFunction(() => window.AX?.state.page?.view);
+    await page.evaluate(words => { const { view } = window.AX.state.page, from = view.state.doc.toString().indexOf(words); view.focus(); view.dispatch({ selection: { anchor: from, head: from + words.length } }); }, words);
+    await page.keyboard.press('Alt+a');
+    await page.locator('.dlg .dl-line:focus').waitFor();
+    await page.locator('.dl-two').click();
+    await page.locator('.dl-line').fill('Does it go out too soon?');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#two/s-'));
+    await settled();
+    equal([await text('.du-about'), await page.locator('.du-about').evaluate(a => [a.classList.contains('mk-you'), a.classList.contains('mk-book'), a.getAttribute('href')])], [`“${words}”`, [true, false, '#studio/ms-room/01']], 'The words it is about are yours');
+    await page.locator('.du-book .leaf.own .lf-words').waitFor();
+    equal([await text('.du-book .lf-words'), await text('.du-book .lf-book'), await page.locator('.du-book .lf-p').count()], ['She turned the lamp down before the boat came in,', 'The Lamp Room', 5], 'The draft lies between them, open where the words are');
+    equal(await page.locator('.du-point.on .ec-acts').count(), 0, 'Take where nothing can be kept');
+    await page.keyboard.press('k');
+    await page.locator('.du-say', { hasText: 'claude: the book has a keeper for it.' }).click();
+    equal(await page.locator('.du-point.on .ec-acts button').allInnerTexts(), ['Take', 'Leave'], 'What rests on a book can be kept');
+    await page.locator('.du-say', { hasText: 'claude finds no reason given.' }).click();
+    equal((await page.locator('.du-book .pick a').evaluateAll(all => all.map(a => [a.querySelector('span').textContent, a.getAttribute('href'), a.classList.contains('mk-you')]))).filter(([, , yours]) => yours), [['The Lamp Room', '#studio/ms-room', true]], 'What both had before them');
+    equal(await page.locator('.toast').count(), 0, 'Something was refused');
+    equal(await fs.readFile(path.join(at, '01-dusk.md'), 'utf8').then(x => x.includes(words)), true, 'Your words stay as they are');
   });
 
   await check('nothing broke on the way', async () => equal(errors, [], 'Errors'));

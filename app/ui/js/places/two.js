@@ -16,6 +16,8 @@ import { hrefFor, replace } from '../router.js';
 
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
 const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agentName(agent));
+/** Whether it can be kept: a note stands in the margin of a book. */
+const stays = x => x.evidence.some(e => e.textId);
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
 const calls = n => h('span', { class: 'du-calls' }, n === 1 ? '1 call' : n + ' calls');
 const STANCE = { disagree: 'Disagrees', 'cannot-say': 'Cannot say', agree: 'Agrees' };
@@ -149,7 +151,7 @@ function one(page, id, chosenId, note) {
   }
 
   const decide = (p, said, state) => (follows = false, ask('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r), (spoken.textContent = ''), setTimeout(() => (spoken.textContent = DONE[state]), 20), takenAgain()), sorry));
-  const decideOn = state => chosen?.claim.evidence.length && !whole && chosen.claim.state !== state && decide(chosen, false, state);
+  const decideOn = state => chosen && stays(chosen.claim) && !whole && chosen.claim.state !== state && decide(chosen, false, state);
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
   onKey(['ArrowLeft'], () => turn(-1));
@@ -199,12 +201,12 @@ function one(page, id, chosenId, note) {
     return h(
       'article',
       { class: 'du-point' + (isOn ? ' on' : ''), 'data-id': p.id, 'data-stance': p.said?.stance || 'none' },
-      h('div', { class: 'du-side ' + side(p.by), 'data-of': p.by }, word(p, p.by, p.claim.text, !p.claim.evidence.length), h('p', { class: 'du-by' }, name(p.by)), heard(p.claim), isOn && p.claim.evidence.length ? acts(p, p.claim, false) : null),
+      h('div', { class: 'du-side ' + side(p.by), 'data-of': p.by }, word(p, p.by, p.claim.text, !p.claim.evidence.length), h('p', { class: 'du-by' }, name(p.by)), heard(p.claim), isOn && stays(p.claim) ? acts(p, p.claim, false) : null),
       h(
         'div',
         { class: 'du-side said ' + side(other), 'data-of': other },
         p.said
-          ? [h('p', { class: 'du-stance' }, h('span', { class: 'du-by' }, name(other), ' '), STANCE[p.said.stance]), word(p, other, p.said.why, !p.said.evidence.length), heard(p.said), isOn && p.said.evidence.length ? acts(p, p.said, true) : null]
+          ? [h('p', { class: 'du-stance' }, h('span', { class: 'du-by' }, name(other), ' '), STANCE[p.said.stance]), word(p, other, p.said.why, !p.said.evidence.length), heard(p.said), isOn && stays(p.said) ? acts(p, p.said, true) : null]
           : read ? h('p', { class: 'du-stance' }, h('span', { class: 'du-by' }, name(other), ' '), 'Says nothing') : null,
       ),
     );
@@ -251,7 +253,7 @@ function one(page, id, chosenId, note) {
       h('div', { class: 'du-ask' }, earlier(round.before),
         h('h1', { class: 'du-q mk-you' + (round.asked.text.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : -1 }, round.asked.text),
         b('Whole question', () => { wholeQuestion = !wholeQuestion; draw(); }, 'du-more', { 'aria-pressed': String(wholeQuestion), hidden: true }),
-        a.quote ? h('a', { class: 'du-about mk-book', href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
+        a.quote ? h('a', { class: 'du-about ' + (/^(?:ms-|note:)/.test(a.ref || '') ? 'mk-you' : 'mk-book'), href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
         earlier(round.after)),
       ...c.two.map((x, i) => h('div', { class: 'du-who ' + 'lr'[i] }, name(x), standing(x, i))),
     ];
@@ -312,9 +314,9 @@ function one(page, id, chosenId, note) {
         next.classList.add('mid');
         return next;
       }
-      // Neither rests on a passage here: the books both had before them lie closed.
-      const its = [...new Set((round.asked.passages || []).map(p => wholeOf(p.ref)).filter(w => w?.anchorTexts))];
-      return closed({ side: 'l', label: 'What both had before them', things: its.map(spine), href: x => '#reader/' + x });
+      // Neither rests on a passage here: the books both had before them lie closed, and your draft as sheets.
+      const its = [...new Set((round.asked.passages || []).map(p => wholeOf(p.ref)).filter(Boolean))], isDraft = x => x.startsWith('ms-');
+      return closed({ side: 'l', label: 'What both had before them', things: its.map(w => (isDraft(w.id) ? { id: w.id, name: w.title } : spine(w))), href: x => (isDraft(x) ? hrefFor(x) : '#reader/' + x) });
     };
     book = lay();
     nth.textContent = `${passage + 1} of ${n}`;
