@@ -1161,3 +1161,10 @@ html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }
 /* People: one plate as wide as the lines on it, without the wheel */
 html[data-theme=engine] .writing-page.names .pe-wheel-wrap { display: none; }
 html[data-theme=engine] .people-page::before { content: ""; position: absolute; inset: 0 calc(12 * var(--u)); background: var(--leaf); border-inline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* the agents' memory: three dials, hatched with their tinctures (minds.js) */
+html[data-theme=engine] .em[data-agent=claude] { --tinct: #234A85; } html[data-theme=engine] .em[data-agent=codex] { --tinct: #6E5109; } html[data-theme=engine] .em[data-agent=antigravity] { --tinct: #235B41; }
+html[data-theme=engine] .voices { --on-mind: #F6F4EC; } html[data-theme=engine] .voices .vz[data-part=sure] { padding-inline-end: calc(48 * var(--u)); } html[data-theme=engine] .voices .vz[data-part=fair] { padding-inline-end: calc(44 * var(--u)); } html[data-theme=engine] .em-field { fill: var(--tinct); } html[data-theme=engine] .em-paper { fill: var(--leaf); } html[data-theme=engine] .em-dense { stroke: #F6F4EC; stroke-opacity: .2; }
+html[data-theme=engine] .em-dense[data-agent=codex] { stroke-opacity: .13; } html[data-theme=engine] .em-open[data-agent=claude] { stroke: var(--p-claude); } html[data-theme=engine] .em-open[data-agent=codex] { stroke: var(--p-codex); } html[data-theme=engine] .em-open[data-agent=antigravity] { stroke: var(--p-antigravity); }
+html[data-theme=engine] .em[data-agent=claude] .em-line { stroke: var(--p-claude); } html[data-theme=engine] .em[data-agent=codex] .em-line { stroke: var(--p-codex); } html[data-theme=engine] .em[data-agent=antigravity] .em-line { stroke: var(--p-antigravity); }
+html[data-theme=engine] .em-line { fill: none; } html[data-theme=engine] .em-inner { fill: none; stroke: #F6F4EC; opacity: .75; } html[data-theme=engine] .em-yours { fill: var(--leaf); stroke: var(--p-you); }

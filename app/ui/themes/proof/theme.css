@@ -224,3 +224,8 @@ html[data-theme=proof] .edge { --eg-names: calc(48 * var(--u)); }
 /* Three words at the foot of the list of notes, in one line in the wide face as well. */
 html[data-theme=proof] .nc-foot { margin-inline: calc(-1 * var(--s-2)) calc(-1 * var(--s-4)); }
 html[data-theme=proof] .nc-foot .mbt { padding-inline: var(--s-2); }
+
+/* the agents' memory: three pulls, solid, through a screen, and bare (minds.js) */
+html[data-theme=proof] .pm[data-agent=claude] { --spot: var(--p-claude); } html[data-theme=proof] .pm[data-agent=codex] { --spot: var(--p-codex); } html[data-theme=proof] .pm[data-agent=antigravity] { --spot: var(--p-antigravity); }
+html[data-theme=proof] .voices { --on-mind: var(--ground); } html[data-theme=proof] .pm-solid { fill: var(--spot); } html[data-theme=proof] .pm-screen { fill: var(--spot); opacity: .62; }
+html[data-theme=proof] .pm-key { fill: none; stroke: var(--ink); } html[data-theme=proof] .pm-yours { fill: var(--leaf); stroke: var(--p-you); }

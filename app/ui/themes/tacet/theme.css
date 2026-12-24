@@ -1084,3 +1084,10 @@ html[data-theme=tacet] .t-playhead-line::before {
 html[data-theme=tacet] { --f-sc: "Source Serif 4", serif; --rail-r: 10; }
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=tacet] .even { font-variation-settings: "opsz" 13; }
+
+/* the agents' memory: a score for three, from loud to silent (minds.js) */
+html[data-theme=tacet] .tm[data-agent=claude] { --part: var(--p-claude); } html[data-theme=tacet] .tm[data-agent=codex] { --part: var(--p-codex); } html[data-theme=tacet] .tm[data-agent=antigravity] { --part: var(--p-antigravity); } html[data-theme=tacet][data-light=day] .tm[data-agent=antigravity] .tm-loud { fill: #0B9A76; }
+html[data-theme=tacet] .vc { --on-mind: #121419; } html[data-theme=tacet][data-light=day] .vc[data-agent=codex] { --on-mind: #F6F5EF; }
+html[data-theme=tacet] .tm-loud, html[data-theme=tacet] .tm-note { fill: var(--part); } html[data-theme=tacet] .tm-bar { fill: var(--ink); } html[data-theme=tacet][data-light=night] .tm-bar { fill: var(--ground); }
+html[data-theme=tacet] .tm-pin { fill: color-mix(in srgb, var(--part) 13%, var(--ground)); } html[data-theme=tacet] .tm-inner { fill: none; stroke: color-mix(in srgb, var(--part) 34%, var(--ground)); } html[data-theme=tacet] .tm-line { fill: none; stroke: var(--part); }
+html[data-theme=tacet] .tm-play { fill: #121419; } html[data-theme=tacet] .tm-wave { fill: none; stroke: #121419; } html[data-theme=tacet][data-light=day] .tm[data-agent=codex] .tm-play { fill: #F6F5EF; } html[data-theme=tacet] .tm-yours { fill: var(--leaf); } html[data-theme=tacet][data-light=day] .voices .cl-reply { color: color-mix(in srgb, var(--p-you) 84%, #000); }

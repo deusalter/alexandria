@@ -319,8 +319,8 @@ html[data-theme=zwischenraum] .people-page { --accent-ink: color-mix(in oklab, v
 html[data-theme=zwischenraum] .vc-ground [data-agent=claude] { --lit: #524572; --dim: #261f39; --clear: #8f84ad; } html[data-theme=zwischenraum] .vc-ground [data-agent=codex] { --lit: #17536a; --dim: #092631; --clear: #6fa3b5; } html[data-theme=zwischenraum] .vc-ground [data-agent=antigravity] { --lit: #6b4f17; --dim: #302309; --clear: #b99b57; }
 html[data-theme=zwischenraum] .voices .vz[data-part=fair] { --between: calc(32 * var(--u)); } html[data-theme=zwischenraum] .voices .vz[data-part=guess] { --between: calc(8 * var(--u)); }
 html[data-theme=zwischenraum] .voices .vz[data-part=sure] { padding-block: calc(26 * var(--u)) calc(14 * var(--u)); }
-html[data-theme=zwischenraum] .voices[data-drawn] .vz[data-part=sure] > .vz-in > :is(h2, .cl:not([data-status=contested])) .voice, html[data-theme=zwischenraum] .voices[data-drawn] .vz[data-part=sure] h2.voice { color: color-mix(in srgb, currentColor 40%, #f4f1ec); }
 html[data-theme=zwischenraum] .zm-lit { stop-color: var(--lit); } html[data-theme=zwischenraum] .zm-dim { stop-color: var(--dim); }
 html[data-theme=zwischenraum] .zm-rebate { fill: color-mix(in srgb, var(--clear) 30%, #0e0e0d); } html[data-theme=zwischenraum] .zm-pic.small { opacity: .62; } html[data-theme=zwischenraum] .zm-cut { fill: var(--ground); }
 html[data-theme=zwischenraum] .zm-place { fill: none; stroke: var(--clear); } html[data-theme=zwischenraum] .zm-yours { fill: #ebe5d6; } html[data-theme=zwischenraum] .zm-pin { fill: #c9432a; }
 html[data-theme=zwischenraum] .voices[data-drawn] .cl[data-status=contested] { --v-claude: #423659; --v-codex: #1d4656; --v-antigravity: #5c430e; --p-you: #a62d18; }
+html[data-theme=zwischenraum] .vc[data-agent=claude] { --on-mind: #e9e5ee; } html[data-theme=zwischenraum] .vc[data-agent=codex] { --on-mind: #e1ecf0; } html[data-theme=zwischenraum] .vc[data-agent=antigravity] { --on-mind: #f3ebd8; }

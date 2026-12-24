@@ -1007,4 +1007,4 @@ html[data-theme=selvedge] .sm-weft { stroke: #fff; stroke-opacity: .17; stroke-w
 html[data-theme=selvedge] .sm-ends { stroke: var(--yarn); opacity: .32; } html[data-theme=selvedge] .sm-picks { stroke: var(--yarn); opacity: .3; } html[data-theme=selvedge] :is(.sm-thread, .sm-last) { stroke: var(--yarn); }
 html[data-theme=selvedge] .sm-band { fill: color-mix(in srgb, var(--yarn) 55%, #0a0a21); } html[data-theme=selvedge] .sm-gold { fill: var(--sv-marigold, #F2A71B); }
 html[data-theme=selvedge] .sm-patch { fill: var(--leaf); } html[data-theme=selvedge] .sm-sewn { fill: none; stroke: var(--p-you); }
-html[data-theme=selvedge] .voices[data-drawn] .vz[data-part=sure] { --focus: var(--on-agent); } html[data-theme=selvedge] .voices[data-drawn] .vz[data-part=sure] > .vz-in > :is(h2, .cl:not([data-status=contested])) :is(.voice, button), html[data-theme=selvedge] .voices[data-drawn] .vz[data-part=sure] h2.voice { color: var(--on-agent); }
+html[data-theme=selvedge] .voices { --on-mind: var(--on-agent); }

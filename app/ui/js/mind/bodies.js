@@ -1,7 +1,6 @@
 /* Agents' memory as three bodies. What an agent is sure of lies on its body, large; what it only supposes lies outside it,
    small. Here is found how large the words can be and how wide each part is, so that a few claims fill the page and many
    still fit on it; the theme draws what they lie on (its slot `minds`, docs/THEMES.md). */
-import { on } from '../bus.js';
 import { shape, wander } from '../dom.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
@@ -9,7 +8,7 @@ import { coming, slot } from '../themes.js';
 
 const LEAST = .9, MOST = 2.4; // how far the words may shrink and grow
 export const MANY = 5; // more guesses than this may stand in two columns
-const CROWD = [0, .42, .5, .56], SHARE = { sure: .32, fair: .19, guess: .17 }, WANTS = { sure: 3.4, fair: 2.1, guess: 2 }; // of the width of a mind; and what a letter wants of the rest
+const CROWD = [0, .42, .5, .56], SHARE = { sure: .32, fair: .21, guess: .16 }, WANTS = { sure: 3.4, fair: 2.1, guess: 2 }; // of the width of a mind; and what a letter wants of the rest
 
 /** An edge that was torn, cut or drawn by hand: a closed line round a box. amp: how far it strays; step: how finely. */
 export function edge([x0, y0, x1, y1], seed, { amp = 5, step = 6, skew = 0 } = {}) {
@@ -29,15 +28,16 @@ export function bodies(page) {
   page.prepend(ground); page.append(over);
   const parts = minds.map((m) => [...m.querySelectorAll('.vz')].map((z) => ({ z, name: z.dataset.part, words: z.firstElementChild, said: [...z.querySelectorAll('.cl')].map((c) => c.textContent.length) })));
   const front = minds[page.dataset.front - 1], none = page.classList.contains('none');
+  const narrow = () => page.clientWidth < 860 * scale; // there what is less sure stands under what is surer, beside the body
   const tight = () => page.scrollHeight > page.clientHeight + 1;
   /** Each part has a share of the width, and of what is left as much as its words want. Many guesses may be given more (CROWD). */
   function wide(crowds = []) {
-    const narrow = page.clientWidth < 860 * scale;
+    page.toggleAttribute('data-narrow', narrow());
     parts.forEach((p, i) => {
       const want = p.map((x) => x.said.reduce((n, long) => n + 40 + long * WANTS[x.name], 0)), all = want.reduce((x, y) => x + y);
       const share = p.map((x) => (none ? { sure: .6, guess: .4 }[x.name] : x.name === 'sure' && !x.said.length ? .14 : SHARE[x.name])), left = 1 - share.reduce((x, y) => x + y), crowd = CROWD[crowds[i]];
-      const parts = narrow ? [none ? .6 : .55, none ? .4 : .45] : crowd ? p.map((x, k) => (x.name === 'guess' ? crowd : (1 - crowd) * share[k] / (1 - left - SHARE.guess))) : share.map((x, k) => x + (all ? left * want[k] / all : 0));
-      minds[i].style.setProperty('--parts', parts.map((x, k) => `minmax(${k || narrow ? 0 : 'min-content'}, ${x.toFixed(3)}fr)`).join(' '));
+      const parts = narrow() ? [none ? .6 : .55, none ? .4 : .45] : crowd ? p.map((x, k) => (x.name === 'guess' ? crowd : (1 - crowd) * share[k] / (1 - left - SHARE.guess))) : share.map((x, k) => x + (all ? left * want[k] / all : 0));
+      minds[i].style.setProperty('--parts', parts.map((x, k) => `minmax(${(k && p[k].said.length) || narrow() ? 0 : 'min-content'}, ${x.toFixed(3)}fr)`).join(' '));
     });
   }
   /** How large the words are. The mind you brought forward takes all the room there is; the other two keep to what they need. */
@@ -69,16 +69,17 @@ export function bodies(page) {
   function draw() {
     const o = page.getBoundingClientRect(), up = page.scrollTop, box = (r) => [r.left - o.left, r.top - o.top + up, r.right - o.left, r.bottom - o.top + up], w = page.clientWidth, h = page.scrollHeight;
     for (const s of [ground, over]) { s.setAttribute('width', w); s.setAttribute('height', h); s.style.height = h + 'px'; }
-    const ctx = { w, h, u: scale, light: state.light, shape, wander, edge, minds: minds.map((el, i) => ({
-      el, agent: el.dataset.agent, seed: i + 1, box: box(el.getBoundingClientRect()),
-      parts: Object.fromEntries([...el.querySelectorAll('.vz')].map((z) => [z.dataset.part, box(z.getBoundingClientRect())])),
+    const add = (to, tag, attrs) => { const e = shape(tag, attrs); to.append(e); return e; }, defs = add(ground, 'defs');
+    const ctx = { w, h, u: scale, light: state.light, add, defs, wander, edge, minds: minds.map((el, i) => { const all = box(el.getBoundingClientRect()), parts = Object.fromEntries([...el.querySelectorAll('.vz')].map((z) => [z.dataset.part, box(z.getBoundingClientRect())])), [, a, , b] = narrow() && parts.fair || all; return {
+      el, agent: el.dataset.agent, seed: i + 1, box: all, parts, reach: [a, b],
       claims: [...el.querySelectorAll('.cl')].map((c) => ({ part: c.closest('.vz').dataset.part, contested: c.dataset.status === 'contested', box: box(c.getBoundingClientRect()), words: box(wordsOf(c)), lines: [...c.querySelector('.cl-say span').getClientRects()].map(box) })),
-    })) };
+    }; }) };
     page.toggleAttribute('data-drawn', !coming('minds') && slot('minds', ground, ctx)); // until its drawing has come: ink on the bare ground
     for (const m of ctx.minds) m.claims.forEach((c, n) => { if (c.contested) cross(over, c, m.seed * 50 + n); });
   }
   const wait = coming('minds'); if (wait) wait.then(fit, () => {});
   fit(); document.fonts.ready.then(fit);
+  if (front) requestAnimationFrame(() => setTimeout(() => { if (page.isConnected && !page.scrollTop && tight()) page.scrollTop = front.offsetTop - 24 * scale; })); // the one you brought forward is in sight
   let was = ''; const watch = new ResizeObserver(() => { const now = page.clientWidth + ' ' + page.clientHeight; if (now !== was) { was = now; fit(); } }); was = page.clientWidth + ' ' + page.clientHeight; watch.observe(page);
   return () => watch.disconnect();
 }

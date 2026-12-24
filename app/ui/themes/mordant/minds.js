@@ -3,9 +3,8 @@
    on the bare paper beside them. Stippled for Claude Code, ruled for Codex, blotted for Antigravity, as everywhere in this theme. */
 const TEAR = { claude: { amp: 7, step: 5, skew: 7 }, codex: { amp: 3.4, step: 3, skew: 5 }, antigravity: { amp: 8, step: 8, skew: 8 } };
 
-export function minds(ground, { minds, shape, edge, u, light }) {
-  const night = light === 'night', defs = shape('defs'), add = (to, tag, attrs) => { const e = shape(tag, attrs); to.append(e); return e; };
-  ground.append(defs);
+export function minds(ground, { minds, add, defs, edge, u, light }) {
+  const night = light === 'night';
   const grain = add(defs, 'filter', { id: 'mm-dye', x: '-2%', y: '-2%', width: '104%', height: '104%' });
   add(grain, 'feTurbulence', { type: 'fractalNoise', baseFrequency: `${.006 / u} ${.011 / u}`, numOctaves: 5, seed: 7, result: 'n' });
   add(grain, 'feColorMatrix', { in: 'n', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 .04  1.1 0 0 0 -.42', result: 'm' });
@@ -29,7 +28,7 @@ export function minds(ground, { minds, shape, edge, u, light }) {
     const { sure, fair } = m.parts, high = foot - top;
     if (fair) { // no higher than its words want: the second sheet is tucked under the first
       const said = m.claims.filter((c) => c.part === 'fair'), over = 46 * u + high * .03;
-      sheet([fair[0] - 26 * u, Math.max(fair[1] + high * .045, said[0].box[1] - over), fair[2] - 2 * u, Math.min(fair[3] - high * .06, said.at(-1).box[3] + over)], m.seed + 11, 'mm-pale');
+      sheet([fair[0] - 26 * u, Math.min(said[0].box[1] - 24 * u, Math.max(fair[1] + high * .045, said[0].box[1] - over)), fair[2] - 2 * u, Math.max(said.at(-1).box[3] + 24 * u, Math.min(fair[3] - high * .06, said.at(-1).box[3] + over))], m.seed + 11, 'mm-pale');
     }
     sheet([sure[0], top - 5 * u, sure[2] - 6 * u, foot + 5 * u], m.seed + 3, 'mm-deep');
     m.claims.forEach((c, i) => { if (c.contested) add(add(g, 'g', { filter: 'url(#mm-lift)' }), 'path', { d: edge([c.words[0] - 15 * u, c.words[1] - 8 * u, c.words[2] + 26 * u, c.words[3] + 8 * u], m.seed * 9 + i, { amp: 4 * u, step: 5 * u, skew: 5 * u }), class: 'mm-yours' }); });

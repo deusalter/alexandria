@@ -1199,3 +1199,9 @@ html[data-theme=glossa] { --f-sc: "Source Serif 4", serif; }
 
 /* People: no columns, so no rules between them */
 html[data-theme=glossa] .writing-page.names .gl-furn-svg { display: none; }
+
+/* the agents' memory: a disputation of three (minds.js) */
+html[data-theme=glossa] .gm[data-agent=claude] { --a: var(--p-claude); --panel: #18428A; } html[data-theme=glossa] .gm[data-agent=codex] { --a: var(--p-codex); --panel: #115238; } html[data-theme=glossa] .gm[data-agent=antigravity] { --a: var(--p-antigravity); --panel: #684904; }
+html[data-theme=glossa] .voices { --on-mind: #F5F1E6; } html[data-theme=glossa] .gm-panel { fill: var(--panel); } html[data-theme=glossa] .gm-sign { font-family: var(--f-text); font-weight: 500; fill: #fff; opacity: .11; }
+html[data-theme=glossa] .gm-fine { fill: none; stroke: #F5F1E6; opacity: .7; } html[data-theme=glossa] :is(.gm-frame, .gm-point) { fill: none; stroke: var(--a); } html[data-theme=glossa] .gm-point { stroke-linecap: round; } html[data-theme=glossa] .gm-yours { fill: var(--leaf); stroke: var(--p-you); }
+html[data-theme=glossa] .voices .vz[data-part=guess] { padding-inline-start: calc(38 * var(--u)); }

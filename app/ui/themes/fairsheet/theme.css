@@ -988,3 +988,9 @@ html[data-theme=fairsheet] #toast {
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=fairsheet] { --rail-l: 22; }
+
+/* ── the agents' memory: three islands, their shallows, and dangers reported (minds.js) ── */
+html[data-theme=fairsheet] .voices { --on-mind: #7E1F52; padding-inline: calc(var(--edge) + 6 * var(--u)); } html[data-theme=fairsheet][data-light=night] .voices { --on-mind: #EFA9CB; } html[data-theme=fairsheet] .voices .vz[data-part=sure] { padding-inline-end: calc(44 * var(--u)); } html[data-theme=fairsheet] .voices[data-narrow] .vz[data-part=fair] + .vz { padding-top: calc(40 * var(--u)); }
+html[data-theme=fairsheet] :is(.fm-deep, .fm-shoal) { fill: none; stroke-linejoin: round; } html[data-theme=fairsheet] .fm-deep { stroke: var(--fs-shoal2); } html[data-theme=fairsheet] .fm-shoal { stroke: var(--fs-shoal); }
+html[data-theme=fairsheet] .fm-flat { fill: color-mix(in srgb, var(--fs-drying) 60%, var(--leaf)); stroke: var(--fs-hach); } html[data-theme=fairsheet] .fm-land { fill: var(--fs-land); } html[data-theme=fairsheet] .fm-coast { fill: none; stroke: var(--ink); }
+html[data-theme=fairsheet] .fm-hach { fill: none; stroke: var(--fs-hach); opacity: .7; } html[data-theme=fairsheet] .fm-danger { fill: none; stroke: var(--p-claude); stroke-linecap: round; } html[data-theme=fairsheet] .fm-yours { fill: var(--leaf); stroke: var(--p-you); }

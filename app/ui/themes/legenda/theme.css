@@ -1073,3 +1073,8 @@ html[data-theme=legenda] .even { font-variation-settings: "opsz" 13; }
 
 /* People: no columns, so no rules between them */
 html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
+
+/* the agents' memory: three fields of coloured pencil (minds.js) */
+html[data-theme=legenda] .lm[data-agent=claude] { --lead: #B31D5B; } html[data-theme=legenda] .lm[data-agent=codex] { --lead: #077052; } html[data-theme=legenda] .lm[data-agent=antigravity] { --lead: #A64607; }
+html[data-theme=legenda] .voices { --on-mind: #FCFCF8; } html[data-theme=legenda] .lm-full { fill: var(--lead); } html[data-theme=legenda] :is(.lm-over, .lm-bare, .lm-light) { fill: none; stroke: var(--lead); stroke-linejoin: round; stroke-linecap: round; } html[data-theme=legenda] .lm-over { opacity: .8; }
+html[data-theme=legenda] .lm-bare { stroke: #fff; opacity: .17; } html[data-theme=legenda] .lm-light { opacity: .13; } html[data-theme=legenda] .lm-yours { fill: var(--leaf); stroke: var(--p-you); }

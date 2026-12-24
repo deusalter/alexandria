@@ -126,10 +126,10 @@ try {
   });
 
   await runner.check('one of them comes forward by its name and by [ and ]', async () => {
-    const wide = agent => page.$eval(`.vc[data-agent=${agent}]`, el => el.getBoundingClientRect().width);
+    const high = agent => page.$eval(`.vc[data-agent=${agent}]`, el => el.getBoundingClientRect().height);
     await page.click('.vc[data-agent=codex] h2 button');
     await until(() => location.hash === '#agent-memory/codex' && document.querySelector('.voices[data-front="2"]'));
-    must((await wide('codex')) > 1.5 * (await wide('claude')), 'it is no wider');
+    must((await high('codex')) > 1.5 * (await high('claude')), 'it is no larger');
     await pause();
     await page.keyboard.press(']');
     await until(() => location.hash === '#agent-memory/antigravity');

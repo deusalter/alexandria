@@ -286,4 +286,6 @@ html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
 html[data-theme=mordant] .mm[data-agent=claude] { --dye: var(--g-claude); --second: #BDD0DD; } html[data-theme=mordant] .mm[data-agent=codex] { --dye: var(--g-codex); --second: #C6D5BB; } html[data-theme=mordant] .mm[data-agent=antigravity] { --dye: var(--g-antigravity); --second: #E9C4C2; }
 html[data-theme=mordant] .mm-deep { fill: var(--dye); } html[data-theme=mordant] .mm-pale { fill: var(--second); } html[data-theme=mordant] .mm-yours { fill: #FBF7EA; } html[data-theme=mordant] .mm-lip { fill: #FFFCF2; }
 html[data-theme=mordant] .mm-pool { fill: none; stroke: color-mix(in srgb, var(--dye) 60%, #000); opacity: .5; } html[data-theme=mordant] .mm-pool.mm-pale { stroke: var(--dye); opacity: .3; }
-html[data-theme=mordant] .voices[data-drawn] .vz[data-part=sure] { --focus: var(--on-agent); } html[data-theme=mordant] .voices[data-drawn] .vz[data-part=sure] > .vz-in > :is(h2, .cl:not([data-status=contested])) :is(.voice, button), html[data-theme=mordant] .voices[data-drawn] .vz[data-part=sure] h2.voice { color: var(--on-agent); }
+html[data-theme=mordant] .voices { --on-mind: var(--on-agent); }
+/* the sheets stay paper at night, so what is written on them keeps the inks of the day */
+html[data-theme=mordant][data-light=night] .voices[data-drawn] :is(.vz[data-part=fair], .cl[data-status=contested]) { --v-claude: #274764; --v-codex: #27483B; --v-antigravity: #7E2A40; --p-you: #A93E19; }

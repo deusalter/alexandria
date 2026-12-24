@@ -7,8 +7,7 @@ const NOTCH = {
   antigravity: (x, y, s) => [0, 1.35, 2.7].map((k) => `M${x + k * s} ${y}h${s}a${s / 2} ${s / 2} 0 0 1 ${-s} 0Z`).join(''),
 };
 
-export function minds(ground, { minds, shape, u }) {
-  const defs = shape('defs'), add = (to, tag, attrs) => { const e = shape(tag, attrs); to.append(e); return e; }; ground.append(defs);
+export function minds(ground, { minds, add, defs, u }) {
   const grain = add(defs, 'filter', { id: 'zm-grain', x: 0, y: 0, width: '100%', height: '100%' });
   add(grain, 'feTurbulence', { type: 'fractalNoise', baseFrequency: .8 / u, numOctaves: 2, seed: 3 }); add(grain, 'feColorMatrix', { values: '0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .22 -.05' }); add(grain, 'feComposite', { in2: 'SourceAlpha', operator: 'in' });
   for (const m of minds) {

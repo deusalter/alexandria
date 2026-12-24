@@ -7,8 +7,7 @@ const WEAVE = {
   antigravity: [24, 'M0 12L6 0M4 12L10 0M8 12L12 4M16 12L12 4M20 12L14 0M24 12L18 0', 'M0 4L2 0M22 0L24 4'],
 };
 
-export function minds(ground, { minds, shape, wander, u }) {
-  const defs = shape('defs'), add = (to, tag, attrs) => { const e = shape(tag, attrs); to.append(e); return e; }; ground.append(defs);
+export function minds(ground, { minds, add, defs, wander, u }) {
   for (const [name, [size, weft, warp]] of Object.entries(WEAVE)) {
     const p = add(defs, 'pattern', { id: 'sm-' + name, width: size, height: name === 'antigravity' ? size / 2 : size, patternUnits: 'userSpaceOnUse', patternTransform: `scale(${(name === 'antigravity' ? .7 : .62) * u})` });
     add(p, 'path', { d: weft, class: 'sm-weft' }); add(p, 'path', { d: warp, class: 'sm-warp' });
@@ -24,18 +23,19 @@ export function minds(ground, { minds, shape, wander, u }) {
     /* the warp runs on past the cloth: drawn first, so that it comes out from under it */
     const gap = 5 * u, ends = []; let d = '';
     for (let y = y0 + 5 * u, i = 0; y < y1 - 3 * u; y += gap, i++) {
-      const far = open + (8 + 26 * Math.abs(r(i * .83)) + 12 * Math.abs(r(i * 3.1))) * u, sag = r(i * .37 + 5) * 7 * u; ends.push([far, y + sag]);
+      if (y < m.reach[0] - 3 * u || y > m.reach[1]) { const far = close + (5 + 9 * Math.abs(r(i * .83))) * u; ends.push([far, y, close]); d += `M${close - 4 * u} ${y.toFixed(1)}H${far.toFixed(1)}`; continue; }
+      const far = open + (8 + 26 * Math.abs(r(i * .83)) + 12 * Math.abs(r(i * 3.1))) * u, sag = r(i * .37 + 5) * 7 * u; ends.push([far, y + sag, open - 20 * u]);
       d += `M${close - 4 * u} ${y.toFixed(1)}H${(open - 26 * u).toFixed(1)}Q${open} ${y.toFixed(1)} ${far.toFixed(1)} ${(y + sag).toFixed(1)}`;
     }
     add(threads, 'path', { d, class: 'sm-ends', 'stroke-width': 1.5 * u });
     if (fair) { // a pick of weft here and there, further and further apart
-      let w = ''; for (let x = close + 6 * u, n = 0; x < open - 20 * u; x += (5 + n++ * 1.15) * u) w += `M${x.toFixed(1)} ${(y0 + (2 + 3 * Math.abs(r(n))) * u).toFixed(1)}Q${(x + r(n * 1.7) * 5 * u).toFixed(1)} ${(y0 + y1) / 2} ${(x + r(n * .9) * 2 * u).toFixed(1)} ${(y1 - (2 + 3 * Math.abs(r(n + 9))) * u).toFixed(1)}`;
+      let w = ''; for (let x = close + 6 * u, n = 0; x < open - 20 * u; x += (5 + n++ * 1.15) * u) w += `M${x.toFixed(1)} ${(m.reach[0] + (3 * Math.abs(r(n)) - 1) * u).toFixed(1)}Q${(x + r(n * 1.7) * 5 * u).toFixed(1)} ${(m.reach[0] + m.reach[1]) / 2} ${(x + r(n * .9) * 2 * u).toFixed(1)} ${(m.reach[1] + (1 - 3 * Math.abs(r(n + 9))) * u).toFixed(1)}`;
       add(threads, 'path', { d: w, class: 'sm-picks', 'stroke-width': 1.3 * u });
     }
     // a guess hangs by one thread
     for (const c of m.claims) if (c.part === 'guess' && c.box[0] < guess[0] + (guess[2] - guess[0]) * .4) {
       const y = c.lines[0][3] + 2 * u, from = ends.reduce((a, b) => (Math.abs(b[1] - y) < Math.abs(a[1] - y) ? b : a), ends[0]);
-      add(g, 'path', { d: `M${open - 20 * u} ${from[1]}C${from[0] + 10 * u} ${from[1] - 4 * u} ${(from[0] + c.lines[0][0]) / 2} ${y + 26 * u} ${c.lines[0][0]} ${y}`, class: 'sm-thread', 'stroke-width': 1.5 * u });
+      add(g, 'path', { d: `M${from[2]} ${from[1]}C${from[0] + 10 * u} ${from[1] - 4 * u} ${(from[0] + c.lines[0][0]) / 2} ${y + 26 * u} ${c.lines[0][0]} ${y}`, class: 'sm-thread', 'stroke-width': 1.5 * u });
     }
     // the cloth itself, between its two selvedges
     const cloth = { x: x0, y: y0, width: close - x0, height: y1 - y0 };

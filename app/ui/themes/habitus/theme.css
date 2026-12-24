@@ -1193,3 +1193,10 @@ html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16
 html[data-theme=habitus] .writing-page.names .hb-leaf { top: calc(10 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(12 * var(--u)) !important; right: calc(12 * var(--u)); width: auto !important; }
 /* the slip is narrow: its three words keep to one line */
 html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }
+
+/* the agents' memory: three preparations, their slips, and pencil on the stone (minds.js) */
+html[data-theme=habitus] .hm[data-agent=claude] { --plate: #1A3FD0; } html[data-theme=habitus] .hm[data-agent=codex] { --plate: #1A212B; } html[data-theme=habitus] .hm[data-agent=antigravity] { --plate: #10296F; }
+html[data-theme=habitus][data-light=night] .hm[data-agent=claude] { --plate: #1B368F; } html[data-theme=habitus][data-light=night] .hm[data-agent=codex] { --plate: #1D2632; } html[data-theme=habitus][data-light=night] .hm[data-agent=antigravity] { --plate: #142F80; }
+html[data-theme=habitus] .voices { --on-mind: #F4F3EC; } html[data-theme=habitus] .hm-plate { fill: var(--plate); } html[data-theme=habitus] .hm-edge { fill: #000; opacity: .28; } html[data-theme=habitus] .hm-form { fill: none; stroke: #DDE8FF; opacity: .5; } html[data-theme=habitus] .hm-behind { opacity: .22; }
+html[data-theme=habitus] .hm-slip { fill: #FBFAF6; } html[data-theme=habitus][data-light=night] .hm-slip { fill: #15191F; } html[data-theme=habitus] .hm-pin { fill: #3A3935; } html[data-theme=habitus][data-light=night] .hm-pin { fill: #B5B2A8; } html[data-theme=habitus] .hm-yours { fill: var(--leaf); }
+html[data-theme=habitus] .voices .vz[data-part=fair] { --between: calc(22 * var(--u)); }

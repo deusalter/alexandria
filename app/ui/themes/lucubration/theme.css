@@ -1162,3 +1162,11 @@ html[data-theme=lucubration] .book .margin.right:not(.brim) > .fnote { left: 14p
 
 /* People: the lamp lights the whole sheet */
 html[data-theme=lucubration] .writing-page.names .luc-well { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(34 * var(--u)) !important; right: calc(34 * var(--u)); width: auto !important; } html[data-theme=lucubration] .writing-page.names .luc-wick { display: none; }
+
+/* the agents' memory: light through three windows (minds.js) */
+html[data-theme=lucubration] .vc-ground [data-agent=claude] { --near: #D5DFEC; --far: #9FB2CB; } html[data-theme=lucubration] .vc-ground [data-agent=codex] { --near: #DDD8EE; --far: #ABA2CC; } html[data-theme=lucubration] .vc-ground [data-agent=antigravity] { --near: #C4E6D2; --far: #86BC9F; }
+html[data-theme=lucubration] .vc[data-agent=claude] { --on-mind: #131E33; } html[data-theme=lucubration] .vc[data-agent=codex] { --on-mind: #221A3A; } html[data-theme=lucubration] .vc[data-agent=antigravity] { --on-mind: #0D2A1E; }
+html[data-theme=lucubration][data-light=day] .vc-ground [data-agent=claude] { --near: #2C4360; --far: #47628A; } html[data-theme=lucubration][data-light=day] .vc-ground [data-agent=codex] { --near: #463C63; --far: #655989; } html[data-theme=lucubration][data-light=day] .vc-ground [data-agent=antigravity] { --near: #1B4436; --far: #356853; }
+html[data-theme=lucubration][data-light=day] .vc[data-agent] { --on-mind: #F6F2E9; }
+html[data-theme=lucubration] .um-near { stop-color: var(--near); } html[data-theme=lucubration] .um-far { stop-color: var(--far); } html[data-theme=lucubration] .um-halo { fill: var(--far); opacity: .3; } html[data-theme=lucubration] .um-half { fill: var(--far); opacity: .2; }
+html[data-theme=lucubration] .um-bar { fill: none; stroke: #10132E; opacity: .16; } html[data-theme=lucubration] .um-grain { fill: #fff; opacity: .55; } html[data-theme=lucubration][data-light=day] .um-bar { stroke: #fff; opacity: .1; } html[data-theme=lucubration][data-light=day] .um-grain { opacity: .3; } html[data-theme=lucubration] .um-yours { fill: var(--leaf); }
