@@ -1953,6 +1953,26 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
 }
 
+/** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */
+export async function listRows(archiveDir, { made = false } = {}) {
+  const { db } = await ensureNoteIndexReady(archiveDir);
+  const links = new Map();
+  for (const l of db.prepare('SELECT source_path AS at, COALESCE(resolved_path, target_path_raw) AS leads, kind FROM links ORDER BY source_path, link_start').all()) {
+    if (!l.leads) continue;
+    if (!links.has(l.at)) links.set(l.at, { links: new Set(), embeds: new Set() });
+    links.get(l.at)[l.kind.includes('embed') ? 'embeds' : 'links'].add(l.leads);
+  }
+  const rows = db.prepare('SELECT path, size, mtime_ms, tags_json, frontmatter_json FROM files ORDER BY path').all().map((r) => ({
+    path: r.path, size: r.size, mtime: r.mtime_ms, tags: JSON.parse(r.tags_json || '[]'), props: JSON.parse(r.frontmatter_json || '{}'),
+    links: [...(links.get(r.path)?.links || [])], embeds: [...(links.get(r.path)?.embeds || [])],
+  }));
+  if (made) {
+    const root = notesRootDir(archiveDir);
+    for (let i = 0; i < rows.length; i += 64) await Promise.all(rows.slice(i, i + 64).map(async (r) => { const st = await pathStat(path.join(root, r.path)); if (st) r.ctime = Math.round(st.birthtimeMs || st.mtimeMs); }));
+  }
+  return { rows };
+}
+
 export async function listTags(archiveDir, { sync = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
   const rows = db.prepare(`

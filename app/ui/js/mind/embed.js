@@ -9,6 +9,7 @@ import { blocksOf, CALL, draw, fenceIn, headOf, linksByName, shuts } from './mar
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const PDF = /\.pdf$/i;
 const CANVAS = /\.canvas$/i;
+const BASE = /\.base$/i;
 const MAX_DEPTH = 4;
 const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
 const PDF_PLACE_RE = /^(?:page|height)=\d+(?:&\w+=[^&]*)*$/i;
@@ -329,6 +330,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   const innerCtx = {
     ...baseCtx,
     links: linksByName(noteData?.content || cleanSrc),
+    base: text => writtenBase(text, basePath, innerCtx),
     tick: () => {}, // read-only inside embeds: never rewrite the embedded note from here
     link: (target, shown) => {
       const l = known.find(target);
@@ -359,6 +361,17 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   };
 
   return onlyShown(blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx)));
+}
+
+/** A base written into a note itself, between two fences. */
+export function writtenBase(text, self, ctx) {
+  const wrap = h('div', { class: 'md-embed', 'data-kind': 'shown' });
+  import('./base.js').then(m => {
+    const el = m.base(text, { self, ctx });
+    wrap.append(el);
+    wrap.again = el.again;
+  });
+  return wrap;
 }
 
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
@@ -525,6 +538,17 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       } catch {
         if (mine === turn) put(null);
       }
+    };
+    wrap.again();
+    return wrap;
+  }
+
+  if (BASE.test(resolvedPath)) {
+    const body = h('div', { class: 'md-embed-body' }),
+      wrap = named(body);
+    wrap.again = async () => {
+      const [got, { base }] = await Promise.all([fetch(rawUrl(resolvedPath)).catch(() => null), import('./base.js')]);
+      body.replaceChildren(got?.ok ? base(await got.text(), { view: parsed.heading || null, self: currentPath, ctx: baseCtx }) : h('p', { class: 'md-embed-lost' }, 'This file could not be read.'));
     };
     wrap.again();
     return wrap;
