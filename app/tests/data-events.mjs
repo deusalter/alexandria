@@ -487,6 +487,38 @@ async function run() {
       await sse1.waitFor((e) => e.event === 'change' && !e.data.clientId && e.data.changes.some((c) => c.id === 'w-sea'), 5_000, start);
     });
 
+    await check('a second version is told of also when it comes while something else is being read, or was missed', async () => {
+      const index = getActiveArchiveIndex(tmpArchive), folder = path.join(tmpArchive, 'memory', 'notes', 'Second');
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(path.join(folder, 'Compass.md'), 'North.\n');
+      const told = (start) => sse1.waitFor((e) => e.event === 'change' && !e.data.clientId && e.data.changes.some((c) => c.kind === 'sync' && c.action === 'conflict' && c.relPath === 'memory/notes/Second/Compass.md'), 5_000, start);
+      const copy = path.join(folder, 'Compass.sync-conflict-20261222-150000-MAC02.md');
+      for (const meanwhile of ['a request that says no files', 'a request in the same folder', 'missed']) {
+        const own = index._scheduleWatchSync;
+        index._scheduleWatchSync = () => {}; // the watcher has heard of it, and has not looked yet
+        const start = sse1.events.length;
+        try {
+          await fs.writeFile(copy, `West, ${meanwhile}.\n`);
+          const until = Date.now() + 5_000;
+          while (![...index._watchDirtyPaths].some((rel) => rel.includes('sync-conflict')) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20));
+          assert.ok([...index._watchDirtyPaths].some((rel) => rel.includes('sync-conflict')), 'the watcher heard of it');
+        } finally {
+          index._scheduleWatchSync = own;
+        }
+        if (meanwhile === 'missed') {
+          index._watchDirtyPaths.clear();
+          index._watchNeedsFullScan = true;
+          index._scheduleWatchSync();
+        } else {
+          const where = meanwhile.endsWith('folder') ? ['memory/notes'] : null;
+          index.beginMutation(where);
+          await index.finishMutation(where, { clientId: 'win-one' });
+        }
+        await told(start).catch(() => assert.fail(`not told of: ${meanwhile}`));
+      }
+      await fs.rm(copy);
+    });
+
     // 4. Last-Event-ID replays missed events across reconnects
     await check('Last-Event-ID replays missed change events when a client reconnects', async () => {
       const lastSeq = sse1.events.filter((e) => e.event === 'change').at(-1).data.seq;

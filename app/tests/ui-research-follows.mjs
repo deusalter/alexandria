@@ -104,8 +104,8 @@ try {
 
   await check('Questions: a project that is moved in stands among the others; the table of one that went is shut', async () => {
     const id = await projectOf('Fog'), away = path.join(root, '..', path.basename(root) + '-away'), at = path.join(root, 'scholar/projects', id); await send('POST', `/api/scholar/projects/${id}/notes`, { kind: 'question', title: 'How thick?' });
-    const p = await open('questions/' + project); await seen(p, '.ask-others a', 'Fog'); fs.cpSync(at, away, { recursive: true }); await send('DELETE', '/api/scholar/projects/' + id); await seen(p, '.ask-others a', 'Fog', false);
-    const to = path.join(root, 'scholar/projects/moved-in'); fs.writeFileSync(path.join(away, 'project.json'), fs.readFileSync(path.join(away, 'project.json'), 'utf8').replace(id, 'moved-in')); fs.renameSync(away, to); await seen(p, '.ask-others a', 'Fog'); await p.close();
+    const p = await open('questions/' + project), step = (what, doing) => doing.catch((e) => { throw new Error(`${what}: ${e.message}`); }); await step('there at first', seen(p, '.ask-others a', 'Fog')); fs.cpSync(at, away, { recursive: true }); await send('DELETE', '/api/scholar/projects/' + id); await seen(p, '.ask-others a', 'Fog', false);
+    const to = path.join(root, 'scholar/projects/moved-in'); fs.writeFileSync(path.join(away, 'project.json'), fs.readFileSync(path.join(away, 'project.json'), 'utf8').replace(id, 'moved-in')); const n = await p.evaluate(() => window.told); fs.renameSync(away, to); await step(`moved in, after ${n} news`, seen(p, '.ask-others a', 'Fog').catch(async (e) => { throw new Error(`${e.message}, ${await p.evaluate(() => window.told)} news, projects ${JSON.stringify((await send('GET', '/api/scholar/projects')).projects.map((x) => [x.id, x.noteCount]))}`); })); await p.close();
     const q = await open('questions/moved-in'); await q.click('.ask-ways button'); await q.waitForSelector('.rt'); await q.fill('.rt-add', 'Sextant'); await q.waitForTimeout(300); await q.fill('.rt-add', ''); await q.locator('.rt th[data-q]').first().focus();
     await elsewhere(q, () => send('POST', '/api/scholar/sources', { id: 'sextant', type: 'book', title: 'The Sextant' })); await q.fill('.rt-add', 'Sextant'); await seen(q, '.rt-finder [role=option], .rt-adding [role=option]', 'The Sextant'); await q.fill('.rt-add', ''); await q.locator('.rt th[data-q]').first().focus();
     await send('DELETE', '/api/scholar/projects/moved-in'); await q.waitForSelector('.rt', { state: 'detached' }); await seen(q, '.ask-q', 'Who keeps the light?'); await q.close(); await send('DELETE', '/api/scholar/sources/sextant');
@@ -120,7 +120,7 @@ try {
 
   await check('a style of citing that comes from elsewhere can be chosen in the Studio', async () => {
     const p = await open('studio/ms-a/01'); await p.waitForSelector('.works-head'); const xml = '<?xml version="1.0"?><style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>Harbour Style</title><id>harbour-style</id><updated>2026-01-01T00:00:00+00:00</updated></info><citation><layout><text variable="title"/></layout></citation><bibliography><layout><text variable="title"/></layout></bibliography></style>';
-    put('scholar/styles/harbour-style.csl', xml); await p.waitForFunction(() => document.querySelector('.works-head').parentElement.textContent.includes('Harbour Style')); await p.close();
+    put('scholar/styles/harbour-style.csl', xml); await p.waitForTimeout(900); await p.locator('.works-head button').click(); await seen(p, '[role=menu] button, [role=menuitemradio], .menu-list button', 'Harbour Style'); await p.close();
   });
 
   const { template } = await send('POST', '/api/templates', { name: 'Walk', kind: 'note', content: 'Where did you go?\n' });
