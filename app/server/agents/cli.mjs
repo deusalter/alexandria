@@ -560,7 +560,7 @@ export function buildAgentInvocation(
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = [], model = null, picture = null } = {}
+  { useMcp = true, mcpArgs = [], model = null, picture = null, quick = false } = {}
 ) {
 
   if (agentId === 'claude') {
@@ -634,6 +634,7 @@ export function buildAgentInvocation(
       '--sandbox',
       '--disable-slash-commands',
       '--output-format', 'stream-json',
+      ...(quick ? ['--effort', 'low'] : []),
       ...mcpArgs,
       `-p=${picture ? `The picture is the file ${path.basename(picture.path)} in this folder: look at it first, and open nothing else.\n` : ''}${fullPrompt}`,
     ];
@@ -757,6 +758,8 @@ export function createStreamParser(agentId, onDelta, onCliError) {
  * - Always runs inside a fresh empty temporary directory outside the archive, removed afterwards.
  * - Never passes the archive's path in cwd, CLI arguments, environment variables, or MCP flags.
  * - Disables all built-in filesystem/shell tools on Claude Code and Codex.
+ * - quick: somebody is writing and an answer after a minute is none. Antigravity, which would think for most of that
+ *   minute, is told to think less; the others are quick enough as they are.
  * - image: a JPEG (Buffer) the agent is shown with the prompt. It lies in that temporary directory and goes with it.
  */
 export async function streamAgentReply(asked) {
@@ -783,6 +786,7 @@ async function reply({
   model = null,
   image = null,
   typed = '',
+  quick = false,
 }, run) {
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
@@ -810,6 +814,7 @@ async function reply({
         onDelta: emit,
         useMcp,
         ...(image ? { image } : {}),
+        ...(quick ? { quick } : {}),
       });
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
@@ -903,6 +908,7 @@ async function reply({
         mcpArgs: mcpSession?.args || [],
         model,
         picture,
+        quick,
       });
 
       // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.
