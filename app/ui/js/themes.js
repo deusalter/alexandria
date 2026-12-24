@@ -84,6 +84,15 @@ export function slot(name, el, ctx, plain) {
   if (plain) plain(el, ctx);
   return false;
 }
+/** A slot in a file of its own, for what is drawn only in a part you open now and then: fetched when that is opened. */
+export function later(load) {
+  let fn = null, coming = null;
+  const it = (el, ctx) => fn(el, ctx);
+  it.coming = () => fn ? null : coming ??= load().then(f => { fn = f; }, e => { coming = null; throw e; });
+  return it;
+}
+/** When this slot of the theme in use will be here; null when it is, or when the theme has none. */
+export const coming = name => currentTheme().slots?.[name]?.coming?.() || null;
 /** After a place is drawn, a theme may add to it. */
 export function decorate(main, ctx) {
   const t = currentTheme();
