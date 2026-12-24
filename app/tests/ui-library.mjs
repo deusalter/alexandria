@@ -92,6 +92,7 @@ try {
   // The page hears of a notch before the shelf has moved by it, and where it is busy by a good while before.
   for (const theme of ['mordant', 'engine']) await runner.check('a notch that comes just as the shelf goes on to a whole row counts too: ' + theme, async () => {
     const p = await open(500, [1280, 800], { libSort: 'author' }, '', {}, theme); await p.emulateMedia({ reducedMotion: 'no-preference' }); await p.waitForFunction(() => document.querySelector('.shelf')._rows?.());
+    await p.evaluate(async () => { await document.fonts.ready; const laid = () => document.querySelector('.shelf')._rows()?.p; for (let p = laid(), n = 0; n < 30; n++) { await new Promise((r) => requestAnimationFrame(r)); if (laid() !== p) { p = laid(); n = 0; } } }); // a letter that comes late lays the shelf anew, which ends every way it is on
     const least = await p.evaluate(async () => {
       const now = performance.now.bind(performance), start = now(); performance.now = () => start + (now() - start) / 8; // a glide lasts two seconds, so that a slow machine too has more than one step of it
       const el = document.querySelector('.shelf'), { over, rowH } = el._rows(), goesOn = async () => { const from = el.scrollTop, end = now() + 5000; for (let last = from; now() < end; last = el.scrollTop) { await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); if (el.scrollTop > from + 1 && el.scrollTop > last) return; } }; // until a step has moved it, and before the page is told of that
