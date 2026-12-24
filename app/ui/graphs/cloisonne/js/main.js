@@ -4,6 +4,7 @@ import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
 import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { composeFor, facts, strength } from '../../composed.js';
 
 const A = window.ALEXANDRIA;
@@ -297,17 +298,18 @@ RMQ.addEventListener && RMQ.addEventListener('change', (e) => { reduced = e.matc
 const clock = () => (performance.now() - t0) / 1000;
 
 // ------------------------------------------------------------------------------ views and camera
+let foot = FRAME.bottom;   // what is kept free under the window: in the app, the line at its foot
 function computeFit() {
   const [x0, y0, x1, y1] = W.bounds;
   const availW = Math.max(100, state.W - 2 * FRAME.side);
-  const availH = Math.max(100, state.H - FRAME.top - FRAME.bottom);
+  const availH = Math.max(100, state.H - FRAME.top - foot);
   const padX = Math.max(18, Math.round(availW * 0.025));
   const padY = Math.max(16, Math.round(availH * 0.032));
   fitZoom = Math.min((availW - 2 * padX) / (x1 - x0), (availH - 2 * padY) / (y1 - y0));   // contain: whole window fits with dark margin on all four sides
   minZoom = HOSTED ? fitZoom * 0.35 : fitZoom;
   maxZoom = 185 / W.meanR;                                          // close-up antique glass: rich detail without oversized empty panes
 }
-function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - FRAME.bottom) / 2 / fitZoom, fitZoom]; }
+function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - foot) / 2 / fitZoom, fitZoom]; }
 function resolveFocus(f) {
   if (!f) return null;
   const low = f.toLowerCase();
@@ -343,7 +345,7 @@ function clampPan() {
     return;
   }
   const loX = x0 + (state.W / 2 - FRAME.side) / z, hiX = x1 - (state.W / 2 - FRAME.side) / z;
-  const loY = y0 + (state.H / 2 - FRAME.bottom) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
+  const loY = y0 + (state.H / 2 - foot) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
   state.cx = loX > hiX ? (loX + hiX) / 2 : Math.max(loX, Math.min(hiX, state.cx));
   state.cy = loY > hiY ? (loY + hiY) / 2 : Math.max(loY, Math.min(hiY, state.cy));
 }
@@ -381,9 +383,10 @@ canvas.addEventListener('wheel', (e) => {
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
-canvas.addEventListener('pointerdown', (e) => { if (!ready) return; userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   state.mouse = [e.clientX, e.clientY];
+  if (state.dragging && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!ready) return;
   if (!state.dragging && Math.hypot(e.clientX - state.lastMouse[0], e.clientY - state.lastMouse[1]) > 2) {
     state.hoverMoved = true;
@@ -398,7 +401,7 @@ canvas.addEventListener('pointermove', (e) => {
   state.vx += (dx / dt - state.vx) * 0.35; state.vy += (dy / dt - state.vy) * 0.35;
 });
 canvas.addEventListener('pointerup', (e) => {
-  if (!ready) return;
+  if (!ready || !state.dragging || e.button) return;
   state.dragging = false;
   if (state.moved < 5) {
     const s = pickAt(e.clientX, e.clientY);
@@ -604,6 +607,7 @@ function quoteOf(i) {
   return W.realText[i];
 }
 const cellLabel = (i) => W.g.nodes[i].label;
+const nameThere = (i) => (alone() ? cellLabel(i) : ownName(cellLabel(i), W.g.clusters[W.cl[i]].name)); // in its own bloom, unless only some cells are lit and no bloom is named
 
 // ------------------------------------------------------------------------------ picking and focus
 function pickAt(sx, sy) { const [wx, wy] = toWorld(sx, sy); const s = pickSite(W, wx, wy); return s >= 0 && s < W.N ? s : -1; }
@@ -1092,7 +1096,7 @@ function placeInscriptions(nameAlpha, panels = []) {
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]);
     const boxW = rpx * 1.56, boxH = rpx * 1.36;
     const real = W.real[i];
-    const title = cellLabel(i);
+    const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
     const mayQuote = !!(real && rpx >= 78 * vps && quotes < 30 && quoteOf(i));
     const maxHFrac = mayQuote ? 0.58 : 0.86;
@@ -1121,9 +1125,9 @@ function placeInscriptions(nameAlpha, panels = []) {
     let el = insShown.get(i);
     if (!el && insFading.has(i)) { el = insFading.get(i).el; insFading.delete(i); insShown.set(i, el); el.classList.add('on'); }
     const mode = q ? 'q' : 't';
-    if (!el || el._mode !== mode) {
+    if (!el || el._mode !== mode || el._name !== title) {
       if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); el.style.visibility = ''; insShown.set(i, el); }
-      el._mode = mode;
+      el._mode = mode; el._name = title;
       const pv = W.prov[i];
       el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
@@ -1196,7 +1200,7 @@ function placePins(keep, occupied, panels) {
     if (i < 0 || i >= W.N || keep.has(i) || next.has(i)) continue;
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
     const force = state.link >= 0 || i === state.selected || (al && al.size <= 2), isFocus = state.link >= 0 || i === state.selected || !!al;
-    const title = short(cellLabel(i), 38), bw = Math.min(260, Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
+    const title = fitName(nameThere(i), state.link >= 0 ? 60 : al ? 48 : 38), bw = Math.min(state.link >= 0 ? 440 : al ? 360 : 260, lim[2] - lim[0], Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
     const cands = [[sx - bw / 2, sy - off - bh], [sx - bw / 2, sy + off], [sx + off, sy - bh / 2], [sx - off - bw, sy - bh / 2], [sx + off, sy - off - bh], [sx - off - bw, sy - off - bh], [sx + off, sy + off], [sx - off - bw, sy + off]];
     let pos = null;
     for (const [cx, cy] of cands) { const r = [cx - 4, cy - 4, cx + bw + 4, cy + bh + 4]; if (cx >= lim[0] && cx + bw <= lim[2] && cy >= lim[1] && cy + bh <= lim[3] && !overlaps(r, occupied) && !overlaps(r, chromeRects) && !overlaps(r, panels)) { pos = [cx, cy, r]; break; } }
@@ -3169,6 +3173,7 @@ const joinApp = () => hosted({
   move(dx, dy) { state.fly = null; state.anchor = null; state.vx = state.vy = 0; state.cx += dx * state.W / state.zoom; state.cy -= dy * state.H / state.zoom; clampPan(); },
   zoom: (times) => zoomBy(Math.log(times)),
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
+  below(px) { if (px === foot) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; resize(); if (whole) setView(...farView()); sched.wake(); },
 });
 
 // ---- parent-window postMessage bridge (unified Round 3C reply shape)

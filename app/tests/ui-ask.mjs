@@ -224,6 +224,26 @@ try {
     await slip.waitFor();
   });
 
+  await runner.check('while you write, Ctrl K and the keys held with Alt answer as in any field, and the page keeps its own', async () => {
+    const line = page.locator('.dlg .dl-line'), writing = () => page.evaluate(() => document.activeElement.matches('.dlg .dl-line'));
+    await line.fill('Not sent yet');
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder input');
+    await page.keyboard.press('Escape');
+    must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'Search does not give the line back');
+    const light = () => page.evaluate(() => document.documentElement.dataset.light), was = await light();
+    for (const turn of [x => x !== was, x => x === was]) {
+      await page.keyboard.press('Alt+d');
+      for (const end = Date.now() + 5000; !turn(await light()); ) {
+        must(Date.now() < end, 'the light is the same');
+        await page.waitForTimeout(50);
+      }
+    }
+    await page.keyboard.press('Alt+n'); // a note of the Reader's
+    must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'you were taken from your line');
+    await line.fill('');
+  });
+
   let letCome;
   await runner.check('Esc stops an answer and keeps what had come; trying again asks for that turn', async () => {
     next = {
@@ -533,6 +553,15 @@ try {
   await runner.check('opened out, Esc puts it back beside its words from wherever the keyboard is', async () => {
     await page.locator('.margin.left .gloss button').first().click();
     await slip.waitFor();
+    // It hangs down below the last words of its chapter. The next one leaves it room, however often the margin is laid out.
+    for (let i = 0; i < 2; i++) {
+      const over = await page.evaluate(async () => {
+        const { state } = await import('/ui/js/state.js'), el = document.querySelector('.margin.left .dlg');
+        (await import('/ui/js/page.js')).layoutMargins(state.place.pageAt(el));
+        return el.getBoundingClientRect().bottom - el.closest('.page').getBoundingClientRect().bottom;
+      });
+      must(over <= 0, `the next chapter lies over the last ${Math.round(over)} px of it`);
+    }
     await page.click('.dl-foot >> text=Open out');
     await page.locator('.dl-out').waitFor();
     await page.evaluate(() => document.getElementById('main').focus());
