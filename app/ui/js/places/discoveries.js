@@ -7,7 +7,7 @@ import { A, AGENTS, agentName, api } from '../archive.js';
 import { modeNow, question as mayRead, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { errandsLink } from '../errands.js';
+import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
@@ -22,6 +22,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 
+const FEW = 4; // of a kind, that stand on the page whole
 const KINDS = { new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' };
 const MODES = { off: 'Off', ask: 'When you ask', daily: 'A few a day' };
 const PAGE = 200;
@@ -126,9 +127,16 @@ on('archive:changed', () => {
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
 
+/** Why you contest them, as far as you have written it, until the archive has it. refused: it was sent, and not kept. */
+const whys = new Map(); // id → { words, refused }
+const newest = new Map(); // id → what you said to it last
+
 async function answer(d, verdict, reason) {
   d = current(d);
-  const was = { status: d.status, response: d.response };
+  const was = { status: d.status, response: d.response },
+    mine = {},
+    last = () => newest.get(d.id) === mine;
+  newest.set(d.id, mine);
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   // The button you pressed is gone: the keyboard goes to what stands in its place.
@@ -144,7 +152,7 @@ async function answer(d, verdict, reason) {
     redraw();
     if (!at || !nowhere()) return;
     const same = [...document.querySelectorAll('.page :is(a, button)')].find(x => x.localName === at.localName && said(x) === name);
-    (same || document.querySelector('.thought .th-acts button'))?.focus({ preventScroll: true });
+    (same || [...document.querySelectorAll('.thought .th-acts button')].find(x => x.checkVisibility()))?.focus({ preventScroll: true });
   };
   drawn();
   announce(KINDS[verdict]);
@@ -153,18 +161,21 @@ async function answer(d, verdict, reason) {
   saving = saving.then(() => req).catch(() => {});
   try {
     const saved = await req;
+    if (last()) whys.delete(d.id);
     if (saved && saved.discovery) {
       Object.assign(d, saved.discovery);
       const cur = current(d);
       if (cur !== d) Object.assign(cur, saved.discovery);
     }
   } catch (e) {
+    if (reason) whys.set(d.id, { words: reason, refused: last() }); // they stand in the field again
+    if (!last()) return; // you have said something else to it since
     Object.assign(d, was);
     const cur = current(d);
     if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
-  if (here()) drawn();
+  if (here() && !writingHere()) drawn(); // you may be writing about another one by now
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
 let answering = null; // { id, agent, text, ctrl }
@@ -348,7 +359,7 @@ const failed = () =>
   h(
     'div',
     { class: 'mind-empty', 'data-empty': 'true' },
-    h('p', null, 'Your discoveries could not be read.'),
+    h('p', { role: 'heading', 'aria-level': '1' }, 'Your discoveries could not be read.'),
     b('Try again', () => redraw(), 'main big'),
   );
 
@@ -411,6 +422,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      proposedLink(),
       errandsLink(),
       mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
@@ -434,20 +446,29 @@ function one(page, d) {
   let acts;
   if (d.status === 'new') {
     const why = h('textarea', { class: 'mk-you', rows: 3, placeholder: 'Why not?', 'data-unsent': '' });
+    const kept = whys.get(d.id),
+      refused = Boolean(kept?.refused);
+    why.value = kept?.words || '';
+    why.addEventListener('input', () => whys.set(d.id, { words: why.value }));
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         contest();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        swap(false);
       }
     });
     const slip = h(
       'div',
-      { class: 'th-slip', hidden: true },
+      {
+        class: 'th-slip',
+        hidden: !refused,
+        onkeydown: e => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          swap(false);
+        },
+      },
       why,
       h(
         'div',
@@ -458,12 +479,13 @@ function one(page, d) {
     );
     const row = h(
       'div',
-      { class: 'th-acts' },
+      { class: 'th-acts', hidden: refused },
       b('Keep', () => answer(d, 'kept'), 'main'),
       b('Contest', () => swap(true)),
       b('Dismiss', () => answer(d, 'dismissed')),
     );
     const swap = on => {
+      if (!on && whys.has(d.id)) whys.set(d.id, { words: why.value });
       slip.hidden = !on;
       row.hidden = on;
       el.settle();
@@ -642,6 +664,9 @@ function index(page, kind) {
     if (document.activeElement !== document.body) back = null;
     const held = back || (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id);
     body.replaceChildren(...rows.slice(from, to).map((d, k) => row(d, from + k)));
+    const lines = [...body.querySelectorAll('.ix-words')],
+      cut = lines.map(e => e.scrollWidth > e.clientWidth + 2);
+    lines.forEach((e, i) => e.classList.toggle('cut', cut[i]));
     if (held) {
       const again = body.querySelector(`[data-id="${CSS.escape(held)}"]`);
       if (again) again.focus({ preventScroll: true });
@@ -656,7 +681,12 @@ function index(page, kind) {
     ].map(d => row(d, 0));
     for (const r of longest) Object.assign(r.style, { height: 'auto', visibility: 'hidden' });
     view.append(p, ...longest);
-    height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + 8));
+    // A few stand there whole, as long as all of them have room.
+    for (const size of all.length <= FEW && !find.value ? ['few', 'few snug', ''] : ['']) {
+      ix.className = `ix ${size}`;
+      height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + (size === 'few' ? 40 : size ? 24 : 8)));
+      if (all.length * height <= view.clientHeight) break;
+    }
     for (const x of [p, ...longest]) x.remove();
     draw();
   };
@@ -688,7 +718,8 @@ function index(page, kind) {
       find.dispatchEvent(new Event('input'));
     }
   });
-  page.append(h('div', { class: 'ix' }, find, view), foot(kind));
+  const ix = h('div', { class: 'ix' }, h('h1', { class: 'sr-only' }, KINDS[kind]), find, view);
+  page.append(ix, foot(kind));
   measure();
   if (was?.caret) {
     find.focus({ preventScroll: true });

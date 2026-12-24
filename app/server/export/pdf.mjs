@@ -200,6 +200,12 @@ const ADDRESS = /((?:https?:\/\/|www\.)[^\s<>]{20,})/i, JOINT = /(?<=[=&])(?=.)|
 const piece = (x) => { const [held = ''] = HELD.exec(x) || []; return (held && `<span class="held">${escapeXml(held)}</span>`) + escapeXml(x.slice(held.length)); };
 const printed = (text) => text.split(ADDRESS).map((x, i) => (i % 2 ? x.split(JOINT).map(piece).join('<wbr>') : escapeXml(x))).join('');
 
+// The last word of a paragraph is left whole, as in the Reader: half a word is no line to end on.
+function endWhole(html) {
+  let i = html.length, tag = false; for (; i > 0; i--) { const c = html[i - 1]; if (c === '>') tag = true; else if (c === '<') tag = false; else if (!tag && /\s/.test(c)) break; }
+  return html.slice(0, i) + html.slice(i).replaceAll('\u00AD', '');
+}
+
 function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen = true) {
   let out = '';
   for (const node of inlines || []) {
@@ -331,7 +337,7 @@ function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = 
         out.push(`<${tag} class="flow-block"${startAttr}${way(block)}>${items}</${tag}>`);
         afterBreak = true;
       } else if (block.type === 'paragraph') {
-        let inner = renderInlines(block.inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false));
+        let inner = endWhole(renderInlines(block.inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false)));
         if (!leadInApplied) {
           if (hasCapitals(block.lang)) inner = applySmallCapsLeadIn(inner);
           leadInApplied = true;

@@ -4,27 +4,30 @@
 const HAND = '"La Belle Aurore", "Redaction", cursive';
 
 /* eye(): { x, y, z, w, h, home } what the window shows: the middle, pixels to a unit, its size, and z with all in view;
-   clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free);
+   clouds(): the books' places [{ x, y, r }], or null while they are still moving; sea(): when they are few, all there is
+   to see { x, y, w, h } and the ways between them [[a, b]]; ink(): the palette; bring(points, free);
    lies(where): given once, where() is the page in the window now [x0, y0, x1, y1], or null: no other name is written over it */
-export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
-  const { count, folders, x, y, r, seen } = notes;
+export const page = ({ eye, clouds, sea, ink, bring, lies }) => (notes) => {
+  const { count, folders, x, y, r, seen, begun } = notes;
   const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
   const X = new Float32Array(count), Y = new Float32Array(count), L = new Float32Array(count);
   let sheet = null, heads = [], unit = 0, last = '', view = null, laid = 1, mid = null; // laid: pixels to a unit when the page was laid out; mid: where it stands when it is alone
   // The largest page that fits between the clouds, as near the middle as there is room for one. Without a cloud it is all there is.
   function room(all, z) {
     if (!all.length) { const v = eye(), h = Math.min(v.h * 0.74, 330 + Math.sqrt(count) * 16) / z; mid ||= { x: v.x, y: v.y }; return { ...mid, w: Math.min(h * 1.35, v.w * 0.86 / z), h }; }
-    const x0 = Math.min(...all.map((c) => c.x)), x1 = Math.max(...all.map((c) => c.x)), y0 = Math.min(...all.map((c) => c.y)), y1 = Math.max(...all.map((c) => c.y)), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    const open = sea?.(), side = (q, s) => { const at = all.map((c) => c[q]), a = Math.min(...at), b = Math.max(...at); return open ? [open[q], open[s] * 0.8] : [(a + b) / 2, b - a]; }, [mx, across] = side('x', 'w'), [my, down] = side('y', 'h');
     let best = null; const want = Math.min(560, 290 + Math.sqrt(count) * 7) / z;
     for (let i = -6; i <= 6; i++) for (let j = -5; j <= 5; j++) for (const wide of [0.8, 1.05, 1.35, 1.7]) {
-      const cx = mx + i / 12 * (x1 - x0), cy = my + j / 11 * (y1 - y0); let h = want / Math.sqrt(wide);
+      const cx = mx + i / 12 * across, cy = my + j / 11 * down; let h = want / Math.sqrt(wide);
       for (const c of all) { const dx = Math.abs(c.x - cx), dy = Math.abs(c.y - cy), R = c.r + 22 / z; h = Math.min(h, Math.max((dx - R) * 2 / wide, (dy - R) * 2)); }
-      const far = Math.hypot(i / 6, j / 5), good = h * h * wide * (1 - 0.35 * far); if (h > 0 && (!best || good > best.good)) best = { good, x: cx, y: cy, w: h * wide, h };
+      if (open) h = Math.min(h, (open.w / 2 - Math.abs(cx - open.x)) * 2 / wide, (open.h / 2 - Math.abs(cy - open.y)) * 2);
+      const far = Math.hypot(i / 6, j / 5), good = h * h * wide * (1 - 0.35 * far) * (open?.ways.some((way) => crosses(way, cx, cy, h * wide / 2 + 20 / z, h / 2 + 20 / z)) ? 0.1 : 1); if (h > 0 && (!best || good > best.good)) best = { good, x: cx, y: cy, w: h * wide, h };
     }
     const least = 210 / z; if (!best) best = { x: mx, y: my, w: least, h: least };
     if (best.w * best.h < least * least) { const k = Math.sqrt(least * least / (best.w * best.h)); best.w *= k; best.h *= k; }
     return best;
   }
+  const crosses = ([a, b], x, y, w, h) => { for (let t = 0; t <= 1; t += 0.02) if (Math.abs(a.x + (b.x - a.x) * t - x) < w && Math.abs(a.y + (b.y - a.y) * t - y) < h) return true; return false; };
   // The name of a folder over its column, in lines where it is long: it never runs into the next one.
   const wideAt = (text, px) => { measure.font = `${Math.round(px / 1.5)}px ${HAND}`; return Math.ceil(measure.measureText(text).width) * 1.5 + 6; };
   function inLines(name, px, room) {
@@ -41,12 +44,12 @@ export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
       const tall = new Array(cols).fill(0);
       for (const f of [...folders.keys()].sort((a, b) => folders[b].notes.length - folders[a].notes.length)) {
         const c = tall.indexOf(Math.min(...tall)), left = sheet.x - sheet.w / 2 + c * (wide + gap); let at = tall[c] + (tall[c] ? head * 0.55 : 0), run = 0;
-        if (put) heads.push({ f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, px, lines: lines[f] }); at += head * (1.12 + 0.88 * (lines[f].length - 1));
+        const block = put && { f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, px, lines: lines[f], top: at, w: wide }; if (put) heads.push(block); at += head * (1.12 + 0.88 * (lines[f].length - 1));
         for (const k of folders[f].notes) {
           const w = Math.min(wide, long[k] * u); if (run && run + w > wide) { run = 0; at += u * 1.9; }
           if (put) { X[k] = left + run + w / 2; Y[k] = sheet.y - sheet.h / 2 + at + u; L[k] = w; } run += w + u * 1.25;
         }
-        tall[c] = at + u * 1.9;
+        tall[c] = at + u * 1.9; if (put) block.h = tall[c] - block.top;
       }
       return Math.max(...tall);
     };
@@ -91,7 +94,9 @@ export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
     },
     under(pen) {
       if (!view) return; const [a, b] = at(sheet.x - sheet.w / 2, sheet.y - sheet.h / 2), pad = 15; pen.fillStyle = ink().paper;
-      pen.fillRect(Math.round(a - pad), Math.round(b - pad), Math.round(sheet.w * view.z + 2 * pad), Math.round(sheet.h * view.z + 2 * pad));
+      // looking back, the page is only as large as what is written on it
+      if (begun.every((b) => b >= 1)) return void pen.fillRect(Math.round(a - pad), Math.round(b - pad), Math.round(sheet.w * view.z + 2 * pad), Math.round(sheet.h * view.z + 2 * pad));
+      for (const h of heads) if (begun[h.f] > 0) pen.fillRect(Math.round(a + (h.x - sheet.x + sheet.w / 2) * view.z - pad), Math.round(b + h.top * view.z - pad), Math.round(h.w * view.z + 2 * pad), Math.round(h.h * view.z + 2 * pad));
     },
     dots(pen, shade) {
       if (!view) return; const u = unit * view.z, tall = Math.max(1, u * 0.62), read = u >= 7.5; pen.fillStyle = ink().ink; if (read) { pen.font = this.font(u * 1.5); pen.textBaseline = 'middle'; }
