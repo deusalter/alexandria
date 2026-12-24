@@ -41,6 +41,9 @@ try {
     assert.deepEqual(cut[0].slice(0, 3), ['and ' + Array.from({ length: 20 }, (_, i) => 'word' + i).join(' '), true, false]); assert.match(cut[1][0], /^word1\d\d .*word199$/); assert.match(cut[2][0], /^(海是灰色的，)+他$/); assert.ok(cut[2][0].length < 100); assert.deepEqual(cut[3], ['short', true, true]);
     assert.ok(cut[4][0].length < 100 && cut[4][1] && cut[4][0].endsWith('海是灰色的'), 'a sentence without spaces or commas is not shortened'); assert.ok(cut[5][0].split(' ').length < 35 && cut[5][0].split(' ').length > 24, 'a long sentence with the caret in its middle is not shortened');
     assert.deepEqual(r.runs, [{ text: 'It was ', em: false }, { text: 'his', em: true }, { caret: true }, { text: ' log', em: false }, { text: ', he said', em: false }]); assert.deepEqual(r.end, [{ text: 'And so', em: false }, { caret: true }]);
+    const read = await p.evaluate(async () => { const { plainAt } = await import('/ui/js/morning.js'); // ‸ is the caret
+      return ['---\na: b\n---\nOne‸ two', '- [ ] bread‸\n- milk', 'By the [[Pier|old pier]] we‸ sat', 'By the [[Pi‸er]] we', 'See [the chart](a.pdf)‸', '> [!note] He said‸', '1. first\n2. sec‸ond', 'Before\n```js\nlet a = 1;\n```\nAfter‸', '| a | b |\nAfter‸', 'Kept %%not this%%apart‸', '==light== and ~~struck~~‸', 'It ends here‸ ^a1b2', '```\nleft open‸', 'Five * six‸'].map((x) => { const [t, at] = plainAt(x.replace('‸', ''), x.indexOf('‸')); return t.slice(0, at) + '‸' + t.slice(at); }); });
+    assert.deepEqual(read, ['One‸ two', 'bread‸\nmilk', 'By the old pier we‸ sat', 'By the Pier‸ we', 'See the chart‸', 'He said‸', 'first\nsec‸ond', 'Before\n\nAfter‸', '\nAfter‸', 'Kept apart‸', 'light and struck‸', 'It ends here‸', '‸', 'Five * six‸']);
     assert.deepEqual(r.day, ['2027-03-01', '2027-03-02', '2026-12-31']); assert.deepEqual(r.asked, ['Why does it end with a book?', '', '']);
     const on = await p.evaluate(async () => { const { readOn } = await import('/ui/js/morning.js'), long = 'word '.repeat(70).trim(), B = [{ id: 'b:1', kind: 'h', text: 'Heading' }, { id: 'b:2', kind: 'p', text: 'First one. Second one stands here. Third.' }, { id: 'b:3', kind: 'p', text: `${long}; and ${long}.` }];
       return [readOn(B, 'b:2', 12, { least: 4 }), readOn(B, 'b:2', 400, { least: 4 }), readOn(B, 'b:1', 0, { least: 2 }), readOn([], 'x', 0)]; });
@@ -248,6 +251,34 @@ try {
     assert.match(await p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words; }), /upper window and/, 'kept, and not known to the page'); await p.context().close();
   });
 
+  await runner.check('what you wrote last may be a note: it stands without its marks, and once you write in the Studio your draft is back', async () => {
+    const note = (name) => path.join(dir, 'memory/notes/Sea', name + '.md'), words = '.mn-writing .mn-words', again = async (p) => { await p.keyboard.press('Alt+0'); await stands(p); };
+    put('memory/notes/Sea/Buoys.md', '---\ntags: [sea]\n---\nWhat they mark.\n\n## Channel\n\n- [ ] Ask at the harbour.\n\nThe red ones stand to the left.\n');
+    let p = await start('2027-06-01T09:00:00Z', '#human-memory/n/Sea/Buoys.md'); await p.locator('.sheet [role=checkbox]').click(); await waitForCondition(() => fs.readFileSync(note('Buoys'), 'utf8').includes('[x] Ask'), 'the box was not ticked');
+    await again(p); assert.ok(!/harbour|Buoys/.test(await text(p, '.mn-sheet')), 'a box you ticked is no writing'); await p.goBack();
+    // What you type is there at once, before the note has saved it on its own.
+    await p.getByText('The red ones stand').click(); await p.waitForSelector('.md-edit:focus'); await p.keyboard.press('Control+End'); await p.keyboard.type(' The **green** ones, by the [[Harbour|old harbour]], were'); await again(p);
+    assert.equal(await text(p, words), 'The green ones, by the old harbour, were'); assert.equal(await text(p, '.mn-writing .mn-before'), 'The red ones stand to the left.'); assert.match(await text(p, '.mn-writing .mn-of'), /^Buoys\s*Channel/);
+    assert.ok(await p.locator(words).evaluate((el) => el.lastElementChild?.matches('.mn-caret') && !el.lastElementChild.nextSibling), 'the caret does not stand at the end'); await kept((s) => s['last.note']?.path === 'Sea/Buoys.md', 'not kept'); await p.context().close();
+    // The next day opens on it, and it opens where you wrote, also when agents may not see its folder: this is your page. With another name it is still the same note.
+    assert.ok((await fetch(`${srv.baseUrl}/api/notes/privacy`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ folder: 'Sea', allowAgents: false }) })).ok, 'the folder is not private');
+    p = await start('2027-06-02T09:00:00Z'); await stands(p); assert.equal(await text(p, words), 'The green ones, by the old harbour, were'); await p.click('.mn-writing'); await p.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Sea/Buoys.md?at=Channel');
+    await p.click('textarea.ns-title'); await p.keyboard.press('Control+a'); await p.keyboard.type('Green buoys'); await p.keyboard.press('Enter'); await waitForCondition(() => fs.existsSync(note('Green buoys')), 'no new name'); await again(p); assert.match(await text(p, '.mn-writing .mn-of'), /^Green buoys/);
+    await p.evaluate((id) => { location.hash = '#studio/' + id; }, ms.id); await p.click('.cm-content .cm-line:nth-last-child(1 of .cm-line)'); await p.keyboard.press('End'); await p.keyboard.type(' and rowed'); await again(p); assert.match(await text(p, '.mn-writing .mn-of'), /^The Keeper/); await p.context().close();
+    // A note that is gone is passed over.
+    p = await start('2027-06-02T10:00:00Z', '#library'); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('last.note', { path: 'Sea/Nowhere.md', at: 4 }))); await again(p); assert.match(await text(p, '.mn-writing .mn-of'), /^The Keeper/); await p.context().close();
+  });
+  await runner.check('and so may one of your days; and a sentence you left the Studio with at once is there', async () => {
+    const words = '.mn-writing .mn-words', again = async (p) => { await p.keyboard.press('Alt+0'); await stands(p); }, p = await start('2027-06-03T20:00:00Z', '#human-memory');
+    await p.locator('.today .db-write').click(); await p.keyboard.type('Fog all day. Who lit the lamp before he came?'); await again(p);
+    assert.equal(await text(p, words), 'Who lit the lamp before he came?'); assert.equal(await text(p, '.mn-writing .mn-of'), await p.evaluate(async () => (await import('/ui/js/archive.js')).date('2027-06-03'))); assert.ok(!(await p.locator('.mn-question').allTextContents()).join().includes('Who lit the lamp'), 'the same words stand on it twice');
+    await p.evaluate(() => { location.hash = '#human-memory'; }); await p.locator('.today .sheet-end').click(); await p.waitForSelector('.today .md-edit:focus'); await p.keyboard.type('Nobody has **ever** asked'); await again(p); assert.equal(await text(p, words), 'Nobody has ever asked');
+    await p.click('.mn-writing'); await p.waitForFunction(() => location.hash === '#human-memory/h-2027-06-03');
+    // In the Studio: words put in all at once, and gone before the caret's place would have been kept.
+    await p.evaluate((id) => { location.hash = '#studio/' + id; }, ms.id); await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.type('. He slept.'); await p.waitForTimeout(400);
+    await p.evaluate(() => { const v = window.AX.state.page.view, at = v.state.selection.main.head, words = ' The lamp burned on'; v.dispatch({ changes: { from: at, insert: words }, selection: { anchor: at + words.length }, userEvent: 'input.paste' }); location.hash = '#morning'; }); await stands(p);
+    assert.equal(await text(p, words), 'The lamp burned on'); assert.equal(await text(p, '.mn-writing .mn-before'), 'He slept.'); await p.context().close();
+  });
   await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);
