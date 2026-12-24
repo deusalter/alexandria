@@ -958,6 +958,14 @@ function withoutForgotten(rec, forgetting) {
   return left.day;
 }
 
+/** `(day, path)`: whether this page was forgotten on that day or later. And `changed()`: whether anything was since. */
+export async function whatWasForgotten(archiveDir) {
+  const names = async () => String((await safeReadDir(forgottenDir(archiveDir))).map((e) => e.name).sort());
+  const then = await names();
+  const forgetting = forgettingOf(await readForgotten(archiveDir));
+  return { is: (day, p) => forgetting(day, p).length > 0, changed: async () => (await names()) !== then };
+}
+
 /** One day or checkpoint, as `readAllSnapshotManifests` reads them, or null. */
 export async function readDay(archiveDir, snapshotId) {
   const rec = await readJsonIfExists(safeResolve(historyDaysDir(archiveDir), `${snapshotId}.json`), null);
