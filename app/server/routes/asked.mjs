@@ -1,6 +1,7 @@
 import { askFor, backAsked, besideAsked, drawn, getAsked, goOnAsked, leaveAsked, listAsked, lookAsked, planAsked, seenAsked, stopAsked, takeAsked } from '../team/asked.mjs';
 import { httpError } from '../http.mjs';
 import { novelOf, novelOfNote, sayNovel } from '../team/novel.mjs';
+import { modelsOf } from '../team/models.mjs';
 import { indexFor } from '../team/theindex.mjs';
 
 const labels = { id: 'manuscript id', asked: 'id' }, at = '/api/manuscripts/:id/asked';
@@ -10,6 +11,7 @@ const some = (body) => { const l = only(body); if (!l) throw httpError(400, 'Say
 const act = (name, fn, { status = 200, bare = false } = {}) => ({ method: 'POST', path: `${at}/:asked/${name}`, paramLabels: labels, async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) { sendJson(res, status, { asked: (await drawn(archiveDir, params.id, [await fn(archiveDir, params.id, params.asked, bare ? null : await readJsonBody(req))]))[0] }); } });
 
 export const routes = [
+  { method: 'GET', path: '/api/agents/:agent/models', paramLabels: { agent: 'agent' }, async handler(_req, res, { params, sendJson }) { sendJson(res, 200, { models: await modelsOf(params.agent) }); } },
   { method: 'GET', path: '/api/novel-of', async handler(_req, res, { archiveDir, query, sendJson }) { sendJson(res, 200, await novelOfNote(archiveDir, query.get('path') || '')); } },
   { method: 'GET', path: '/api/manuscripts/:id/belongs', paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { sendJson(res, 200, await novelOf(archiveDir, params.id)); } },
   { method: 'PUT', path: '/api/manuscripts/:id/belongs', paramLabels: labels, async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) { sendJson(res, 200, await sayNovel(archiveDir, params.id, await readJsonBody(req))); } },

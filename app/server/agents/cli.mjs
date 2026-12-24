@@ -179,7 +179,7 @@ function isElectronExecPath(executable) {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
-function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
+export function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS, { cwd, most = 16_384 } = {}) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -193,6 +193,7 @@ function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
         : process.env;
       child = spawn(executable, args, {
         env,
+        cwd,
         shell: false,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -215,8 +216,9 @@ function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
       resolve({ code, stdout, stderr, timedOut, error });
     };
 
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
-      if (stdout.length < 16_384) stdout += chunk.toString('utf8');
+      if (stdout.length < most) stdout += chunk;
     });
     child.stderr.on('data', (chunk) => {
       if (stderr.length < 16_384) stderr += chunk.toString('utf8');
@@ -555,6 +557,9 @@ export const CODEX_DISABLED_FEATURES = [
    (bridgeMcp). Tried with Codex 0.179.0. */
 const CODEX_WITHOUT_FILES = { CODEX_EXEC_SERVER_URL: 'none' };
 
+/** Whether this can be the name of a model. It becomes a word of its own on the command line, and never a flag. */
+export const isModel = (name) => typeof name === 'string' && /^\w[\w .()[\]/-]{0,79}$/.test(name);
+
 /** Who can look something up on the web and do nothing else. Antigravity has no switch that leaves it only that. */
 export const WEB_AGENTS = ['claude', 'codex'];
 
@@ -586,7 +591,7 @@ export function buildAgentInvocation(
       '--disable-slash-commands',
       '--restricted',
       // Without a model the CLI uses the one the person chose in it.
-      ...(typeof model === 'string' && /^[a-z0-9][a-z0-9.-]{0,63}$/i.test(model) ? ['--model', model] : []),
+      ...(isModel(model) ? ['--model', model] : []),
       ...(hasMcp ? mcpArgs : ['--strict-mcp-config']),
     ];
     if (picture) {
@@ -616,6 +621,7 @@ export function buildAgentInvocation(
       '--ignore-user-config',
       '--ignore-rules',
       '--no-subagents',
+      ...(isModel(model) ? ['--model', model] : []),
       ...disableArgs,
       '-c', 'approval_policy="never"',
       // Codex searches the web unless told not to, with words it takes from what it was sent.
@@ -642,6 +648,7 @@ export function buildAgentInvocation(
       '--disable-slash-commands',
       '--output-format', 'stream-json',
       ...(quick ? ['--effort', 'low'] : []),
+      ...(isModel(model) ? ['--model', model] : []),
       ...mcpArgs,
       `-p=${picture ? `The picture is the file ${path.basename(picture.path)} in this folder: look at it first, and open nothing else.\n` : ''}${fullPrompt}`,
     ];
@@ -828,6 +835,7 @@ async function reply({
         onDelta: emit,
         useMcp,
         ...(image ? { image } : {}),
+        ...(model ? { model } : {}),
         ...(quick ? { quick } : {}),
         ...(web ? { web, onSeen } : {}),
       });
@@ -1113,7 +1121,7 @@ async function reply({
     });
     if (agent !== 'antigravity' || !homeOfItsOwn) return await call(childEnv);
     home = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-home-'));
-    const chosen = await modelOfAntigravity();
+    const chosen = isModel(model) ? null : await modelOfAntigravity();
     try {
       return await call(withHome(childEnv, home), chosen ? [...invocation.args.slice(0, -1), '--model', chosen, invocation.args.at(-1)] : invocation.args);
     } catch (err) {
