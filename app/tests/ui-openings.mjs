@@ -11,14 +11,14 @@ const head = (p, id) => p.evaluate((id) => [...document.querySelectorAll(`.book[
 
 await t.together([
   () => check('the first page of a book says whose it is and what it is called, and only the first', async () => {
-    const p = await t.page('#reader/t-moby-dick-pre-1'); equal(await head(p, 't-moby-dick-pre-1'), ['Herman Melville', 'Moby-Dick;', 'or, The Whale', 'ETYMOLOGY']);
+    const p = await t.page('#reader/t-moby-dick-pre-1'); equal(await head(p, 't-moby-dick-pre-1'), ['Herman Melville', 'Moby-Dick', 'or, The Whale', 'ETYMOLOGY'], 'what stands there');
     equal(await p.evaluate(async () => { const f = AX.state.page.flow; await f.go({ textId: 't-moby-dick-1' }); return document.querySelectorAll('.book-title').length <= 1 && !document.querySelector('.book[data-text="t-moby-dick-1"] .book-title'); }), true, 'a later chapter');
     const [by, name, chapter] = await p.evaluate(async () => { await AX.state.page.flow.go({ textId: 't-moby-dick-pre-1' }); return ['.book-by', '.book-title', '.text-title'].map((s) => parseFloat(getComputedStyle(document.querySelector('.book[data-text="t-moby-dick-pre-1"] ' + s)).fontSize)); });
     ok(name > chapter * 1.8 && chapter > by, `sizes ${by}, ${name}, ${chapter}`); await p.close();
   }),
   () => check('it is not said twice: not where the book begins with its own name, nor over its own picture', async () => {
     const p = await t.page('#reader/t-moby-dick-1'), of = (book, blocks, title) => p.evaluate(async ([b, blocks, title]) => (await import('/ui/reader/set.js')).bookOn(b, { blocks }, title), [book, blocks, title]), M = { title: 'Moby-Dick; or, The Whale', author: 'Herman Melville' }, prose = [{ kind: 'p', text: 'Call me Ishmael.' }];
-    equal(await of(M, prose, 'Loomings'), { by: 'Herman Melville', main: 'Moby-Dick;', rest: 'or, The Whale' }); equal(await of(M, prose, 'MOBY-DICK'), { by: 'Herman Melville' }, 'the chapter is called like the book');
+    equal(await of(M, prose, 'Loomings'), { by: 'Herman Melville', main: 'Moby-Dick', rest: 'or, The Whale' }, 'in two'); equal(await of(M, prose, 'MOBY-DICK'), { by: 'Herman Melville' }, 'the chapter is called like the book');
     equal(await of(M, [{ kind: 'h', text: 'MOBY DICK' }, { kind: 'p', text: 'by Herman Melville' }, ...prose], 'Title page'), null, 'a title page of its own'); equal(await of(M, [{ kind: 'image', src: 'x.png' }, ...prose], 'Loomings'), null, 'a picture first'); equal(await of({ title: '', author: 'A' }, prose, 'One'), null, 'no name');
     equal(await of({ title: 'Walden' }, prose, 'Economy'), { main: 'Walden' }, 'nobody named'); await p.close();
   }),

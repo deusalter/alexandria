@@ -10,7 +10,7 @@ export function opening(el, ctx) {
   const { lines } = ctx.title; if (!lines.length) return;
   const u = scale, night = ctx.light === 'night', r = rng(ctx.seed), inks = INKS[night ? 'night' : 'day'], black = night ? '#D4D1C6' : '#22232A', how = night ? 'screen' : 'multiply', I = ctx.initial;
   const L = -Math.min(ctx.room.left - 8 * u, 90 * u), R = Math.min(ctx.room.right - 8 * u, Math.max(ctx.head.w, ...lines.map((l) => l.x + l.w)) + 90 * u), H = Math.max(ctx.head.h, I ? I.y + I.h + 16 * u : 0), g = sheet(el, 'pf-plates', L, 0, R - L, H);
-  const top = lines[0].y - 14 * u, foot = lines.at(-1).y + lines.at(-1).h + 16 * u, k = Math.min(1, Math.max(.24, (lines[0].used / (112 * u)) ** 1.4)), turn = r() * 6.283, off = [0, 1, 2].map((i) => [Math.cos(turn + i * 2.1) * (9 + 3 * r()) * u * k, Math.sin(turn + i * 2.1) * (8 + 3 * r()) * u * k]);
+  const top = lines[0].y - 14 * u, foot = lines.at(-1).y + lines.at(-1).h + 16 * u, k = Math.min(1, Math.max(.15, (lines[0].used / (108 * u)) ** 2.3)), turn = r() * 6.283, off = [0, 1, 2].map((i) => [Math.cos(turn + i * 2.1) * (9 + 3 * r()) * u * k, Math.sin(turn + i * 2.1) * (8 + 3 * r()) * u * k]);
   /** A plate: dots that grow towards the foot, kept to the shape that cut() leaves. */
   const plate = (i, a, b, step, cut) => {
     const p = spare(L, 0, R - L, H); p.fillStyle = inks[i]; p.beginPath(); const c = Math.cos(ANGLE[i]), s = Math.sin(ANGLE[i]), n = Math.ceil(Math.hypot(R - L, b - a) / step), mx = (L + R) / 2, my = (a + b) / 2;

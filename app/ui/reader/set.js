@@ -189,7 +189,7 @@ export function turn(el, b, way) {
 // Where it brings a picture of its own, that is its opening, and none is drawn (theirs).
 export const theirs = (blocks) => { const i = blocks.findIndex((b) => !['h', 'image'].includes(b.kind || 'p')); return blocks.slice(0, i < 0 ? 1 : i).some((b) => b.kind === 'image'); };
 export function bookOn(book, { blocks }, title) {
-  const plain = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), [, main = book?.title?.trim(), rest] = /^(.{3,}?[;:])\s+(.+)$/su.exec(book?.title?.trim() || '') || [], name = plain(main); if (!name || theirs(blocks)) return null;
+  const plain = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), [, main = book?.title?.trim(), rest] = /^(.{3,}?)[;:]\s+(.+)$/su.exec(book?.title?.trim() || '') || [], name = plain(main); if (!name || theirs(blocks)) return null;
   if (blocks.slice(0, 8).some((b) => { const t = plain(textOf(b)); return t.length < 160 && t.startsWith(name); })) return null;
   return { by: book.author, ...(plain(title) !== name && plain(title) !== plain(book.title) && { main, rest }) };
 }

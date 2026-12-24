@@ -3,8 +3,8 @@
 import { h } from '../reader/set.js';
 import { bodyOf, indexAt, places, section } from './text.js';
 
-// o: { view, page, id, opens({ el, title, at, seed, part, text }) }
 const scaleOf = (css) => parseFloat(css.getPropertyValue('--u')) || 1;
+// o: { view, page, id, opens({ el, title, at, label, words, seed, part, text }) }
 export function makeOpenings(o) {
   const { view } = o, layer = h('div', { class: 'ed-opens' }), drawn = new Map(); let timer = 0;
   function place() {

@@ -1,13 +1,12 @@
 // Where a chapter begins, Zwischenraum darkens the room: the title is thrown on the black cloth as a lantern slide, large and with the
 // light of a long exposure around it, and the sheet with the text lies below. The first letter is a photogram, mounted on the sheet.
-import { h, scale } from '../../js/theme-kit.js';
-
-const rng = (seed) => { let a = 7; for (const c of seed) a = Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; };
+import { scale } from '../../js/theme-kit.js';
+import { rng, sheet as on } from '../../js/opening.js';
 
 export function opening(el, ctx) {
   const { lines } = ctx.title; if (!lines.length) return;
   const u = scale, r = rng(ctx.seed), I = ctx.initial, dpr = Math.min(2, devicePixelRatio || 1);
-  const sheet = (name, x, y, w, hi) => { const c = h('canvas', { class: name, style: { left: x + 'px', top: y + 'px', width: w + 'px', height: hi + 'px' } }); c.width = Math.max(1, Math.round(w * dpr)); c.height = Math.max(1, Math.round(hi * dpr)); const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, -x * dpr, -y * dpr); el.append(c); return g; };
+  const sheet = (...where) => on(el, ...where);
   const face = ctx.title.face, font = (px) => `${face.fontStyle} ${face.fontWeight} ${px}px ${face.fontFamily}`;
 
   // ---------- the slide ----------
