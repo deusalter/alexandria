@@ -240,26 +240,29 @@ function one(page, id, chosenId, note) {
 
   // ---------- the page ----------
   let drawn = '',
-    headed = '';
+    headed = [];
   function draw() {
     const top = rows.scrollTop,
       read = head.querySelector('.du-q')?.scrollTop || 0,
       held = spread.contains(document.activeElement) && { of: document.activeElement.closest('[data-of]')?.dataset.of, id: document.activeElement.closest('.du-point')?.dataset.id, text: document.activeElement.textContent, say: document.activeElement.classList.contains('du-say') };
     const a = c.anchor || {},
       earlier = t => t && h('button', { type: 'button', class: 'du-earlier mk-you', onclick: () => show(t.id) }, t.text);
-    const asks = h('header', null,
+    const asks = [
       h('div', { class: 'du-ask' }, earlier(round.before),
         h('h1', { class: 'du-q mk-you' + (round.asked.text.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : -1 }, round.asked.text),
         b('Whole question', () => { wholeQuestion = !wholeQuestion; draw(); }, 'du-more', { 'aria-pressed': String(wholeQuestion), hidden: true }),
         a.quote ? h('a', { class: 'du-about mk-book', href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
         earlier(round.after)),
       ...c.two.map((x, i) => h('div', { class: 'du-who ' + 'lr'[i] }, name(x), standing(x, i))),
-    );
+    ];
     // While they answer this is drawn many times. The question is not put there anew, or it would be read out each time.
-    if (asks.innerHTML !== headed) {
-      headed = asks.innerHTML;
-      head.replaceChildren(...asks.childNodes);
-    }
+    asks.forEach((part, i) => {
+      const is = round.asked.id + part.outerHTML;
+      if (is === headed[i]) return;
+      headed[i] = is;
+      if (head.children[i]) head.children[i].replaceWith(part);
+      else head.append(part);
+    });
     if (wholeQuestion) head.querySelector('.du-q').scrollTop = read;
     fold();
     spread.classList.toggle('whole', whole);
