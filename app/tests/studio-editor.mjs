@@ -44,6 +44,29 @@ await Promise.all([
     await press(p, 'Home', 'Backspace'); equal((await ch(p, 'c1')).slice(0, 26), 'First paragraphNowhere.\n\nS', 'joined'); await press(p, 'End', 'ArrowRight'); equal(await p.evaluate(() => v.state.sliceDoc(v.state.selection.main.head, v.state.selection.main.head + 6)), 'Second', 'one step to the next paragraph');
     await press(p, 'ArrowLeft'); await press(p, 'Delete'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.Second'), 'Delete joins too'); await press(p, 'Shift+Enter'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.\nSecond'), 'a single break');
   }),
+  t.runner.check('Enter in a list goes on with the next item, counts on, and in an empty item comes out of the list', async () => {
+    const goes = async (text, at, keys, want, what, last, then = 'After.') => {
+      const p = await open(last ? { manuscript: { chapters: [{ n: 1, title: 'One' }] }, texts: { '01': text } } : { manuscript: { chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }] }, texts: { '01': text, '02': then } }); await p.evaluate(([at]) => window.at(at, at.length), [at]);
+      for (const k of keys) await (k === 'Enter' ? press(p, k) : p.keyboard.type(k)); equal((await all(p)).map((x) => x[2]), last ? [want] : [want, then], what); return p;
+    };
+    await Promise.all([
+      goes('He took:', 'He took:', ['Enter', '- bread', 'Enter', 'salt', 'Enter', 'a lamp', 'Enter', 'Enter', 'And no more.'], 'He took:\n\n- bread\n- salt\n- a lamp\n\nAnd no more.', 'a list as you write it'),
+      goes('He took:', 'He took:', ['Enter', '1. bread', 'Enter', 'salt', 'Enter', 'Enter', 'No more.'], 'He took:\n\n1. bread\n2. salt\n\nNo more.', 'also where the manuscript ends', true),
+      goes('1. one\n\n2. two\n\n3. three\n\nText.', 'one', ['Enter', 'new'], '1. one\n\n2. new\n\n3. two\n\n4. three\n\nText.', 'as far apart as the others, and those below count on').then(async (p) => { await press(p, 'Control+z', 'Control+z', 'Control+z'); equal(await ch(p, 'c1'), '1. one\n\n2. two\n\n3. three\n\nText.', 'and undone'); }),
+      goes('1. one\n   - deep\n2. two', 'deep', ['Enter', 'Enter', 'next'], '1. one\n   - deep\n2. next\n3. two', 'one step out'),
+      goes('1. one\n   1. deep\n2. two\n   2. low', 'deep', ['Enter', 'x'], '1. one\n   1. deep\n   2. x\n2. two\n   2. low', 'the numbers of another item stay'),
+      goes('- one two\n- three', 'one', ['Enter'], '- one\n- two\n- three', 'the words after the caret go along'),
+      goes('- one\n- three', 'one', ['Enter', 'Enter', 'Between.'], '- one\n\nBetween.\n\n- three', 'words between two items'),
+      goes('- one\n  more', 'more', ['Enter', 'two'], '- one\n  more\n- two', 'after a second line of an item'),
+      goes('1986. That was the year.', 'year.', ['Enter', 'Now'], '1986. That was the year.\n\nNow', 'a year begins no list'),
+      goes('He took:', 'He took:', ['Enter', '1. bread', 'Enter', 'salt'], 'He took:\n\n1. bread\n2. salt', 'the next chapter begins with a number, and keeps it', false, '2. The Second Day\n\nWe left.'),
+      goes('1. one\n   - deep', 'deep', ['Enter', 'Enter', 'two'], '1. one\n   - deep\n2. two', 'also one step out', false, 'It was May\n2. and cold.'),
+      goes('- one', 'one', ['Enter', 'two'], '- one\n- two', 'and does not tell how far apart they stand', false, '- other'),
+      ...['## Tuesday', '***', 'Then it was May.', '> He wrote:'].map((t) => goes(`1. bread\n${t}\n2. May was cold.`, 'bread', ['Enter', 'salt'], `1. bread\n2. salt\n${t}\n2. May was cold.`, 'no further than the list goes: ' + t)),
+      goes('- a\n- b\n\n1. c\n2. d', 'c', ['Enter', 'x'], '- a\n- b\n\n1. c\n2. x\n3. d', 'a list below another'),
+      goes('1. one\n\n   More of it.\n\n2. two', 'one', ['Enter', 'x'], '1. one\n\n2. x\n\n   More of it.\n\n3. two', 'past a second paragraph of an item'),
+    ]);
+  }),
   t.runner.check('the sign of a note stays on the line of its word and its stop, at any width', async () => {
     const p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': 'Thoreau keeps accounts the way other people keep a diary.[^1] The nails are there, and the lime.\n\nTwo words, and a mark[^2], then more of it “so he said.”[^3][^4] And on, with *another one.*[^5] The end.\n\n' + 'x'.repeat(160) + '.[^6] After.\n\nA thought beside a word<!-- to myself -->[^3]. Two of them[^a-very-long-name-of-a-note-1][^2]. In *italics[^4]*[^5] too, and a word[^1]b[^2] in two halves.' } });
     await p.addStyleTag({ url: '/ui/css/desk.css' });
