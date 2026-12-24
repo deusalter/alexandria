@@ -10,7 +10,6 @@
      { type: 'graph.control', op: 'clear', back }    nothing is chosen; back: and the view is the one you had before
      { type: 'graph.control', op: 'room', left, top, right, bottom }   how much of each side the app is covering
      { type: 'graph.control', op: 'whole' | 'nearer' | 'further' }
-   again: true on any of these    this page was drawn anew and is told what the one before it knew; its answer says so too
    To the app:
      { type: 'graph.ready' }                         from here on it answers
      { type: 'graph.select', node }                  what you pressed, with what it is tied to; null: nothing
@@ -43,7 +42,6 @@ const clean = kind => String(kind || '').replaceAll('_', ' ');
    through the page); the few that belong to a graph are answered below. One the app sends on is let through. */
 let answer = null,
   does = null,
-  again = false,
   wake = () => {};
 const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan'];
 if (HOSTED) {
@@ -60,18 +58,16 @@ if (HOSTED) {
     e.stopImmediatePropagation();
     let ok = false;
     try {
-      again = m.again === true;
       ok = !!does && does[m.op](m) !== false;
     } catch (error) {
       console.error(error);
     }
-    again = false;
     wake();
     say({ type: 'graph.controlled', op: m.op, ok });
   });
 }
 
-const say = message => window.parent.postMessage(again ? { ...message, again } : message, location.origin);
+const say = message => window.parent.postMessage(message, location.origin);
 
 export function hosted(g) {
   const { nodes, edges } = g.graph;

@@ -30,9 +30,12 @@ export const GRAPHS = {
   pixelfield: graph('pixelfield', 'Pixelfield'),
   planet: graph('planet', 'Planet'),
 };
-// Pixelfield draws its dark plate only when it is opened with it. Murmuration is opened at its hour, and lets the evening come when it is told.
-for (const id of ['pixelfield', 'murmuration']) GRAPHS[id].url = () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`;
-GRAPHS.murmuration.told = gid => G.post({ type: 'graph.control', op: 'late', on: isNight() }, gid);
+// Pixelfield has a plate for the night, and Murmuration an evening. They are opened as it is outside, and turn when they are told.
+for (const id of ['pixelfield', 'murmuration'])
+  Object.assign(GRAPHS[id], {
+    url: () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`,
+    told: () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, id),
+  });
 
 /** The graph you chose with this theme, or the theme's own. */
 export function currentGraph() {
@@ -61,16 +64,13 @@ G.gidOf = (win) => Object.keys(G.frames).find(id => { try { return G.frames[id].
 G.api = () => { try { const w = G.win(); return w && w.graph; } catch (e) { return null; } };
 G.spec = () => GRAPHS[G.gid];
 function tellLight(gid) {
-  GRAPHS[gid].told(gid);
+  GRAPHS[gid].told();
   G.frames[gid].url = GRAPHS[gid].url();
 }
 function load(gid) {
   ensureHost();
-  // A graph whose address follows the light is drawn again when the light changes,
-  // unless an agent's arrangement is on it, or it can be told.
-  const drawn = G.frames[gid], other = drawn && drawn.url !== GRAPHS[gid].url();
-  if (other && drawn.ready && GRAPHS[gid].told) tellLight(gid);
-  else if (other && !hand.graphHeld(gid)) { G.frames[gid].frame.remove(); delete G.frames[gid]; if (G.gid === gid) G.frame = null; }
+  // The light changed since it was last told.
+  if (G.frames[gid]?.ready && G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid);
   if (G.gid === gid && G.frame) return;
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
@@ -111,18 +111,12 @@ function wire(f) {
 // ---------- what the drawing says ----------
 let card = null,
   find = null; // while the place is open
-let chosen = null, // what the card is about and what Find looks for, as the drawing is told: one that is drawn anew hears it again
-  sought = null;
-const tell = message => {
-  if (message.op === 'find') sought = message.text ? message : null;
-  else if (!G.ready && ['go', 'link'].includes(message.op)) chosen = message; // it is told when it can hear
-  return G.post({ type: 'graph.control', ...message });
-};
+const tell = message => G.post({ type: 'graph.control', ...message });
 /** Closes the card and gives back the view you had, or empties Find. True if there was anything to close. */
 export const closeGraphSelection = () => {
   if (find && find.close()) return true;
   if (!card || !card.close()) return false;
-  state.about = chosen = null;
+  state.about = null;
   tell({ op: 'clear', back: true });
   return true;
 };
@@ -148,14 +142,12 @@ window.addEventListener('message', ev => {
   }
   if (!G.shown || !card || ev.source !== G.win()) return;
   if (m.type === 'graph.select') {
-    if (!m.node) card.close();
-    else if (!m.again || !card.shows(m)) card.node(m.node);
-    chosen = m.node && { op: 'go', id: m.node.id };
+    if (m.node) card.node(m.node);
+    else card.close();
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
-    if (!m.again || !card.shows(m)) card.link(m.link);
-    chosen = { op: 'link', id: m.link.id };
+    card.link(m.link);
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
   }
   if (m.type === 'graph.found') find.found(m);
@@ -167,11 +159,10 @@ window.addEventListener('message', ev => {
 function markReady(gid) {
   G.frames[gid].ready = true;
   room(gid);
-  if (GRAPHS[gid].told && G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid); // the light changed while it was being drawn
+  if (G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid); // the light changed while it was being drawn
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
-  if (G.shown) for (const m of [sought, chosen]) if (m) tell({ ...m, again: true });
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
@@ -339,7 +330,7 @@ export function mount(main) {
     },
     destroy() {
       tell({ op: 'clear' });
-      card = find = chosen = sought = null;
+      card = find = null;
       wide(false);
       if (state.route.surface !== 'graph') G.hide(); // drawn again in place, the graph goes on
     },

@@ -240,94 +240,75 @@ try {
     }
   });
 
-  await runner.check('day or night comes to what you chose: the card, the keyboard and the whole window stay', async () => {
+  await runner.check('day or night comes to the graph you look at: what you chose, the keyboard and the whole window stay', async () => {
     await page.setViewportSize({ width: 900, height: 560 });
     await at('graph');
-    // One is the same by day and by night; the other has a plate for each and is drawn anew.
-    for (const name of ['Uranographia', 'Pixelfield']) {
-      await page.click('.gfoot-which');
-      await page.click(`.mind-menu >> text=${name}`);
-      await ready();
-      await key('/');
-      await page.keyboard.type(book.title);
-      await page.waitForSelector('.gfoot-hits button');
-      await page.keyboard.press('Enter');
-      await card.waitFor();
-      await key('f');
-      const light = await page.evaluate(() => {
-        window.chosen = null;
-        addEventListener('message', e => e.data?.type === 'graph.select' && e.data.node && (window.chosen = e.data.node.title));
-        return document.documentElement.dataset.light;
-      });
-      await key('d');
-      await page.waitForFunction(was => document.documentElement.dataset.light !== was, light);
-      if (name === 'Pixelfield') await page.waitForFunction(title => window.chosen === title, book.title); // chosen in the new drawing too
-      const kept = await page.evaluate(() => ({
-        card: document.querySelector('.gc:not([hidden]) h2')?.textContent,
-        wide: document.body.classList.contains('graph-wide'),
-        keys: document.activeElement.textContent,
-      }));
-      must(kept.card === book.title && kept.wide && kept.keys === 'Open', `${name}, after the light changed: ${JSON.stringify(kept)}`);
-      await key('f');
-      await key('Escape');
-      must(!(await card.isVisible()), 'Esc does not close it any more');
-    }
-  });
-
-  await runner.check('a graph drawn anew for the night leaves the keyboard, the list and the card where they are', async () => {
-    await at('graph');
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Pixelfield');
-    await ready();
-    await page.evaluate(() => {
-      window.heard = [];
-      addEventListener('message', e => e.data?.again && window.heard.push(e.data.type));
-    });
     const now = () =>
       page.evaluate(() => {
         const a = document.activeElement;
         return JSON.stringify({
+          drawing: (document.querySelector('#graph-host iframe').contentWindow.drawing ??= Math.random()),
           at: [a.className, a.value ?? a.textContent],
           card: document.querySelector('.gc:not([hidden]) h2')?.textContent,
           scrolled: document.querySelector('.gc')?.scrollTop,
           hits: document.querySelector('.gfoot-hits:not([hidden])')?.textContent,
+          wide: document.body.classList.contains('graph-wide'),
         });
       });
-    const stays = async (where, answers) => {
-      const before = await now();
-      await page.evaluate(() => (window.heard = []));
+    const light = () => page.evaluate(() => document.documentElement.dataset.light);
+    const plate = ink => page.waitForFunction(i => document.querySelector('#graph-host iframe').contentWindow.graph.state?.ink === i, ink);
+    const stays = async (name, where) => {
+      const before = await now(),
+        was = await light();
       await key('Alt+d');
-      await page.waitForFunction(all => all.every(t => window.heard.includes(t)), answers);
+      await page.waitForFunction(l => document.documentElement.dataset.light !== l, was);
+      if (name === 'Pixelfield') await plate(was === 'day' ? 'night' : 'proof');
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-      must((await now()) === before, `${where}: ${before}, and after the light changed: ${await now()}`);
+      must((await now()) === before, `${name}, ${where}: ${before}, and after the light changed: ${await now()}`);
     };
     const find = async () => {
       await key('/');
       await page.keyboard.type(book.title);
       await page.waitForSelector('.gfoot-hits button');
     };
-    await find();
-    await page.keyboard.press('ArrowUp');
-    must(await page.evaluate(() => !!document.activeElement.closest('.gfoot-hits')), 'the keyboard is not in the list');
-    await stays('on what was found', ['graph.found']);
-    await page.keyboard.press('Enter');
-    await card.waitFor();
-    await page.locator('.gc-ties button').last().focus();
-    await stays('on the last tie', ['graph.select']);
-    await page.focus('.gfoot-which');
-    await stays('on the graph’s name', ['graph.select']);
-    await find();
-    await stays('in Find, with a card open', ['graph.found', 'graph.select']);
-    await key('Escape');
-    // What you press while it is being drawn is not lost.
-    await page.evaluate(() => (window.heard = []));
-    await key('Alt+d');
-    const tie = page.locator('.gc-ties button[data-inside="1"]').last(),
-      name = await tie.locator('.gc-to').textContent();
-    must((await page.getAttribute('#graph-host', 'data-state')) === 'loading', 'it is not being drawn');
-    await tie.click();
-    await page.waitForFunction(n => document.querySelector('.gc:not([hidden]) h2')?.textContent === n, name);
-    await key('Escape');
+    // One is the same by day and by night, the other has a plate for each.
+    for (const name of ['Uranographia', 'Pixelfield']) {
+      await page.click('.gfoot-which');
+      await page.click(`.mind-menu >> text=${name}`);
+      await ready();
+      await find();
+      await page.keyboard.press('ArrowUp');
+      must(await page.evaluate(() => !!document.activeElement.closest('.gfoot-hits')), 'the keyboard is not in the list');
+      await stays(name, 'on what was found');
+      await page.keyboard.press('Enter');
+      await card.waitFor();
+      await key('f');
+      await page.locator('.gc-ties button').last().focus();
+      await stays(name, 'on the last tie, in the whole window');
+      await key('f');
+      await find();
+      await stays(name, 'in Find, with a card open');
+      await key('Escape');
+      await key('Escape');
+      must(!(await card.isVisible()), 'Esc does not close it any more');
+    }
+    // What an agent arranged stays too, and a Step back does not bring the other plate.
+    const screens = () => page.evaluate(() => document.querySelector('#graph-host iframe').contentWindow.graph.state.screen);
+    const was = await light(),
+      plain = await screens();
+    await page.evaluate(() => {
+      const list = [{ agent: 'codex', verb: 'screen', target: null, params: { screen: 'line' }, reason: 'Lines.' }];
+      window.alexandria.direct([
+        { agent: 'codex', verb: 'graph.direct', target: { graph: 'pixelfield' }, params: { list }, reason: 'Lines.' },
+      ]);
+    });
+    await page.waitForFunction(s => document.querySelector('#graph-host iframe').contentWindow.graph.state.screen !== s, plain);
+    const lines = await screens();
+    await stays('Pixelfield', 'arranged');
+    must((await screens()) === lines, 'the light took the agent’s lines away');
+    await page.evaluate(() => window.alexandria.stepBack());
+    await page.waitForFunction(s => document.querySelector('#graph-host iframe').contentWindow.graph.state.screen === s, plain);
+    await plate(was === 'day' ? 'night' : 'proof');
   });
 
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));

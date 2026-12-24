@@ -275,11 +275,6 @@ export function graphCard(stage, tell, opts = {}) {
       if (was && hadFocus && typeof opts.onCloseFocus === 'function') opts.onCloseFocus();
       return was;
     },
-    /** Whether it is about this node or this link already. */
-    shows({ node, link }) {
-      if (node) return cur?.type === 'node' && cur.id === node.id;
-      return cur?.type === 'link' && ['source', 'target'].every(end => cur.link[end].id === link[end].id);
-    },
     node(n) {
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
@@ -338,7 +333,6 @@ export function graphCard(stage, tell, opts = {}) {
 /** Find: opens at the foot of the graph. What you type lights up in the drawing and is listed above. */
 export function graphFind(foot, tell) {
   let q = '',
-    listed = '', // what the list below was found for
     rows = [];
   const list = h('ul', { class: 'gfoot-hits', hidden: true });
   const box = h('input', {
@@ -393,8 +387,7 @@ export function graphFind(foot, tell) {
   const find = {
     focus: () => box.focus(),
     found(m) {
-      if (m.text !== q || !q || (m.again && m.text === listed)) return;
-      listed = q;
+      if (m.text !== q || !q) return;
       const had = rows.length || list.hidden;
       rows = m.nodes;
       const shown = rows.slice(0, 9);
