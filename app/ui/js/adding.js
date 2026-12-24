@@ -207,7 +207,7 @@ export function add(files) {
 export async function addUrl(rawUrl) {
   let url = String(rawUrl || '').trim();
   if (!url) return;
-  if (!/[a-z][a-z0-9+.-]*:/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
+  if (!/^(?:[a-z][a-z0-9+-]*:|[a-z][a-z0-9+.-]*:\/\/)/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
   if (!waiting()) newly = true;
   stopped = false;
   listen();

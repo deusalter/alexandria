@@ -1468,7 +1468,7 @@ function extractVolumeMarkers(title) {
   // Ignore parenthetical edition/series tags (e.g. "(Saga Book 1)") so differing series labels don't block matching
   const s = foldPunct(title || '').replace(/\([^)]*\)/g, ' ');
   const out = [];
-  const re = /(?:^|[\s:;—–,-])(?:#\s*(\d+)|(?:vol(?:ume)?|book|part|tome|series|no)\.?\s+(?:the\s+)?(\d+|(?:x{0,3}(?:ix|iv|v?i{0,3}))|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth))(?=$|[\s:;—–,.)\]])/gi;
+  const re = /(?:^|[\s:;—–,-])(?:#\s*(\d+)|(?:vol(?:ume)?|book|part|tome|series|no)(?:\.\s*|\s+)(?:the\s+)?(\d+|(?:x{0,3}(?:ix|iv|v?i{0,3}))|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth))(?=$|[\s:;—–,.)\]])/gi;
   let m;
   while ((m = re.exec(s))) {
     const raw = (m[1] || m[2] || '').toLowerCase();

@@ -10,7 +10,7 @@ import { decodeTextBuffer, httpError, stripSoftHyphens } from './common.mjs';
 
 const text = (v) => stripSoftHyphens(typeof v === 'string' ? v : '').replace(/\r\n?/g, '\n').trim();
 const isRecord = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-const stem = (file) => path.posix.basename(String(file || '').replace(/\\/g, '/')).replace(/\.[^.]{1,8}$/, '');
+const stem = (file) => path.posix.basename(String(file || '').replace(/\\/g, '/')).replace(/(?:\.calibre_(?:highlights|annotation_collection)|\.[^.]{1,8})$/i, '');
 
 /** The day of a moment, as it was where you are. Nothing for one that cannot be. */
 function dayOf(ms) {
@@ -243,7 +243,7 @@ export const READER_EXTENSIONS = ['.lua', '.json', '.mrexpt', '.calibre_highligh
 export const sourceOf = (format) => SOURCES[format];
 
 const parsed = (buf) => { try { return JSON.parse(decodeTextBuffer(buf)); } catch { return null; } };
-const isLua = (sample) => /^\uFEFF?(?:\s|--[^\n]*\n)*return\s*\{/.test(sample) && /\["(?:annotations|highlight|bookmarks|doc_props|doc_path)"\]/.test(sample);
+const isLua = (sample) => /^\uFEFF?(?:\s|--\[\[[\s\S]*?\]\]|--[^\n]*\n)*return\s*\{/.test(sample) && /\["(?:annotations|highlight|bookmarks|doc_props|doc_path)"\]/.test(sample);
 
 const KOREADERS = /^metadata\.[a-z0-9]+\.lua$/i;
 
