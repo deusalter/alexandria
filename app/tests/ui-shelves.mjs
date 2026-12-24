@@ -41,8 +41,25 @@ const wrong = (page) => page.evaluate(() => {
   return [...new Set(out)];
 });
 
+/** Groups as an agent may name them: long, without a space, with slashes. A name stands just above its own books, runs into nothing, and has three lines at most. */
+const PLATES = ['proof', 'habitus', 'glossa', 'fairsheet', 'selvedge', 'tacet'];
+const names = (page) => page.evaluate(async () => {
+  const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id), said = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'Natural things and weather', 'A name that goes on for four lines or more, though it stands over a single book and no other', 'Poems', 'Everything that is left'];
+  let at = 0; const groups = [1, 1, 1, 2, 1, 1, 99].map((n, i) => ({ name: said[i], ids: ids.slice(at, at += n) })).filter((g) => g.ids.length);
+  await window.alexandria.direct([{ agent: 'claude', verb: 'library.group', target: { surface: 'library' }, params: { title: 'By what they look at', groups }, reason: 'Because.' }]);
+  for (const end = Date.now() + 8000; !document.querySelector('.st-group') && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const out = [], box = (el) => el.getBoundingClientRect(), all = [...document.querySelectorAll('.st-group')].map((el) => { const r = document.createRange(); r.selectNodeContents(el); const [T, E] = [box(r), box(el)]; return { name: el.textContent.slice(0, 24), left: T.left, right: Math.min(T.right, E.right + 2), top: E.top, bottom: E.bottom, lines: Math.round(E.height / parseFloat(getComputedStyle(el).lineHeight)) }; });
+  if (all.length < 3) out.push('only ' + all.length + ' names'); const books = [...document.querySelectorAll('.st-book')].map(box), over = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  for (const a of all) {
+    if (a.lines > 3) out.push(`${a.name}: ${a.lines} lines`); if (a.right > innerWidth) out.push(a.name + ' passes the edge of the window'); if (books.some((b) => over(a, b))) out.push(a.name + ' runs into a book');
+    for (const b of all) { if (a === b) continue; if (over(a, b)) out.push(`${a.name} runs into ${b.name}`); if (Math.abs(a.bottom - b.bottom) > 2 && Math.abs(a.bottom - b.bottom) < 30) out.push(`${a.name} does not stand on the line of ${b.name}`); }
+  }
+  return out;
+});
+
 try {
-  const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof', 'habitus', 'engine', 'legenda', 'glossa', 'fairsheet', 'selvedge', 'tacet', 'lucubration']; // Mordant's has a test of its own
+  const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof', 'habitus', 'engine', 'legenda']; // the other five are in ui-shelves-b.mjs, and Mordant's has a test of its own
   for (const n of [3, 10, 80, 500]) {
     const pages = await Promise.all([[1280, 800], [1920, 1080]].map(async ([width, height]) => {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(page.context(), srv);
@@ -75,6 +92,7 @@ try {
           bad = await wrong(page); ok(!bad.length, `the window at ${size.width}×${size.height}: ${bad.slice(0, 3).join('; ')}`); ok(await id() === chosen, 'another book is chosen');
         }
       }
+      if ((n === 10 || n === 80) && PLATES.includes(theme)) { const said = await names(page); ok(!said.length, 'names of groups: ' + said.slice(0, 5).join('; ')); }
     })));
     await Promise.all(pages.map(({ page }) => page.close()));
   }

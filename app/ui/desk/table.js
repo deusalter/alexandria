@@ -9,6 +9,8 @@ import { makeAsking } from './table-ask.js';
 
 const SIDE = { supports: 'for', contradicts: 'against' }, SPOKEN = { for: 'For', against: 'Against' };
 export const sideOf = (e) => SIDE[e.relation] || 'on';
+/** Where a passage stands in its book: its paragraph, and in it the very words. */
+export const inBook = (l) => '#reader/' + l.textId + (l.blockId ? '?at=' + encodeURIComponent(l.blockId) + (l.start != null && l.end != null ? `&start=${l.start}&end=${l.end}` + (l.endBlockId ? '&to=' + encodeURIComponent(l.endBlockId) : '') : '') : '');
 const waits = (e) => e.status === 'proposed', many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** The sentence of a passage that a word was found in. */
 export function sentenceAt(text, at) {
@@ -30,7 +32,7 @@ export function cut(els) {
 export async function makeTable(o) {
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
-  const name = (r) => { const s = r.workId && o.called(r.workId); return s && !(r.author && s.includes(r.author)) ? s : r.title.split(/[:;]/)[0]; }, short = (agent) => o.agentName(agent).split(' ')[0], link = (e) => '#reader/' + e.textId + (e.blockId ? '?at=' + encodeURIComponent(e.blockId) : '');
+  const name = (r) => { const s = r.workId && o.called(r.workId); return s && !(r.author && s.includes(r.author)) ? s : r.title.split(/[:;]/)[0]; }, short = (agent) => o.agentName(agent).split(' ')[0], link = inBook;
 
   // ---- drawing ----
   const signed = (e) => (e.proposedBy ? { 'data-agent': e.proposedBy } : {});
@@ -68,7 +70,7 @@ export async function makeTable(o) {
   }
   // As far up as it needs to stand in the window.
   function fit(el) {
-    const room = root.getBoundingClientRect(), most = room.height - table.tHead.offsetHeight - 12; el.style.top = el.style.maxHeight = el.style.overflowY = ''; if (el.offsetHeight > most) { el.style.maxHeight = most + 'px'; el.style.overflowY = 'auto'; } const box = el.getBoundingClientRect(); if (box.bottom > room.bottom - 8) el.style.top = Math.max(room.top + table.tHead.offsetHeight + 4 - box.top, room.bottom - 8 - box.bottom) + el.offsetTop + 'px';
+    const top = root.getBoundingClientRect().top + root.clientTop, room = { top, bottom: top + root.clientHeight }, /* without the scrollbar under it */ most = root.clientHeight - table.tHead.offsetHeight - 12; el.style.top = el.style.maxHeight = el.style.overflowY = ''; if (el.offsetHeight > most) { el.style.maxHeight = most + 'px'; el.style.overflowY = 'auto'; } const box = el.getBoundingClientRect(); if (box.bottom > room.bottom - 8) el.style.top = Math.max(room.top + table.tHead.offsetHeight + 4 - box.top, room.bottom - 8 - box.bottom) + el.offsetTop + 'px';
   }
   const open = (e) => { if (e?.textId) { o.keep(at); o.go(link(e)); } };
 

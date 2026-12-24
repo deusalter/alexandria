@@ -13,6 +13,8 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 import { importEpubBuffer } from '../server/epub.mjs';
+import { lookup } from '../server/dictionary/english.mjs';
+import { extractHtmlDocument } from '../server/import/html-extract.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dir, '..');
@@ -592,6 +594,40 @@ async function run() {
       assert.equal(ch4.title, 'SEA POEM');
       const stanzas = ch4.blocks.filter((b) => b.kind === 'verse');
       assert.equal(stanzas.length, 2, `Expected 2 stanzas, got ${stanzas.length}`);
+    });
+
+    await check('A first letter stays with its word: alone in a block over its paragraph, or a word of its own', async () => {
+      const paras = (body) => extractHtmlDocument(`<html><body>${body}</body></html>`, { isWord: (w) => lookup(w).length > 0 }).items.filter((i) => i.kind === 'p').map((i) => [i.text, i.dropcap?.text || '']);
+      assert.deepEqual(paras('<div class="initial"><img src="o.jpg" alt="O"/></div>\n<p>\n<span class="smcap">ld</span> Roger.</p>'), [['Old Roger.', 'O']]);
+      assert.deepEqual(paras('<div class="dropcap">\n  <span>T</span>\n</div>\n<p>  he end.</p>'), [['The end.', 'T']]);
+      assert.deepEqual(paras('<p class="dropcap"><span class="dropcap">T</span></p>\n<p> he end.</p>'), [['The end.', 'T']]);
+      assert.deepEqual(paras('<p><span class="dropcap">A</span> wonderful thing.</p>'), [['A wonderful thing.', 'A']]);
+      assert.deepEqual(paras('<p><span class="dropcap">“I</span> fully agree.”</p>'), [['“I fully agree.”', '“I']]);
+      // A line break in the source file, or an apostrophe, is inside the word.
+      assert.deepEqual(paras('<p><span class="dropcap">A</span>\nfter that.</p>'), [['After that.', 'A']]);
+      assert.deepEqual(paras('<p><span class="dropcap">I</span>\n<span class="smcap">t was</span> so.</p>'), [['It was so.', 'I']]);
+      assert.deepEqual(paras('<p><span class="dropcap">“I</span> ’m here.”</p>'), [['“I’m here.”', '“I']]);
+      for (const [alt, rest, whole] of [['É', 'tait-il…', 'Était-il…'], ['“I', 't was.', '“It was.']]) assert.deepEqual(paras(`<div class="initial"><img src="i.png" alt="${alt}"/></div><p>${rest}</p>`), [[whole, alt]]);
+      assert.deepEqual(paras('<p><span class="dropcap">\n  A\n</span> wonderful.</p>'), [['A wonderful.', 'A']]);
+      // As before: the space inside the letter's own span, or after a picture or a letter that is no word, is none.
+      assert.deepEqual(paras('<p><span class="dropcap">A </span>fter that.</p>'), [['After that.', 'A']]);
+      assert.deepEqual(paras('<p><span class="dropcap">T</span> he end.</p>'), [['The end.', 'T']]);
+      assert.deepEqual(paras('<p><span class="letra"> <img src="m.jpg" alt="M"/></span>\nR. BENNET</p>'), [['MR. BENNET', 'M']]);
+      assert.deepEqual(paras('<p><img class="dropcap" src="a.jpg" alt="A"/>\nLAS!</p>'), [['ALAS!', 'A']]);
+      // A letter in a block of its own that is no first letter stays where it is.
+      assert.deepEqual(paras('<div><img src="o.jpg" alt="O"/></div><p>The next day.</p>').at(-1), ['The next day.', '']);
+      // A picture that is called by a letter is one also without a class, over a paragraph that goes on in the middle of a word.
+      for (const [alt, rest, whole] of [['A', 'LICE was beginning.', 'ALICE was beginning.'], ['"C', 'URIOUSER and curiouser!"', '"CURIOUSER and curiouser!"'], ['O', 'ld Roger.', 'Old Roger.'], ['I', 'T was the White Rabbit.', 'IT was the White Rabbit.']]) for (const box of ['p', 'div']) assert.deepEqual(paras(`<div class="figleft"><img src="a.png" alt="${alt.replace(/"/g, '&quot;')}"/></div><${box}>${rest}</${box}>`), [[whole, alt]]);
+      // "A" and "LARGE" are two words, for the book has them both elsewhere; so are "I" and "was".
+      const ELSEWHERE = '<p>A large house, and a tree. I was there; it was late, and I went.</p>';
+      assert.deepEqual(paras(`${ELSEWHERE}<div><img src="a.png" alt="A"/></div><div>LARGE rose-tree stood there.</div>`)[1], ['A LARGE rose-tree stood there.', 'A']);
+      // "ALONG" is a word, though the book has "long" more often; so it stays one.
+      for (const [rest, whole] of [['LONG the bank they went, a long, long mile.', 'ALONG the bank they went, a long, long mile.'], ['WAY went the ship, on its way, a long way.', 'AWAY went the ship, on its way, a long way.']]) for (const first of ['<div class="initial"><img src="a.png" alt="A"/></div><p>', '<div class="initial"><span>A</span></div><p>', '<p><span class="letra">A</span>\n']) assert.equal(paras(ELSEWHERE + first + rest + '</p>')[1][0], whole);
+      assert.deepEqual(['was born.', 't was so.'].map((rest) => paras(`${ELSEWHERE}<div class="initial"><span>I</span></div><p>${rest}</p>`)[1][0]), ['I was born.', 'It was so.']);
+      assert.deepEqual(paras('<div class="initial">I</div><p>1. One.</p>').at(-1), ['1. One.', '']);
+      // Nor when the paragraph has its whole word already, or other words stand between.
+      assert.deepEqual(paras('<div class="initial"><img src="s.jpg" alt="S"/></div><p>SIR THOMAS</p>').at(-1), ['SIR THOMAS', '']);
+      assert.deepEqual(paras('<div class="initial"><img src="o.jpg" alt="O"/></div>\nld bare words.<p>Then more.</p>').at(-1), ['Then more.', '']);
     });
 
     await check('Second book with same short title does not overwrite first; SVG allowlist blocks bypasses; UTF-16, Latin-1, and DRM handled', async () => {

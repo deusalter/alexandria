@@ -268,6 +268,27 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
     const okVerse = await verifyQuotations(archiveDir, { markdown: verseCopy.markdown });
     assert.equal(okVerse.ok, true);
 
+    // Where it is from, in your own words below it or after it, changes nothing in the quotation
+    const verse = verseCopy.markdown.replace(verseCopy.marker, '').trimEnd(), m = verseCopy.marker, plain = verse.replace(/\s*\[@[^\]]*\]$/, '');
+    for (const md of [
+      `${verse}\n> — Plato, Phaedrus\n${m}`,
+      `${verse}\n>\n> -- Plato [@k, 3]\n${m}`,
+      `${plain}\n> – Plato ${m}`,
+      `${plain} (Phaedrus, 3)\n${m}`,
+      `${plain} (Phaedrus, 3). ${m}`,
+      `${plain}\n> (Phaedrus, 3)\n> — Plato\n${m}`,
+      `${plain}\n> — Plato\n>\n> (Phaedrus, 3)\n${m}`,
+    ]) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [true, 0], `With its source: ${md}`);
+      const other = md.replace(/^> (\S+)/, '> Never');
+      assert.equal((await verifyQuotations(archiveDir, { markdown: other })).changed, 1, `Changed, with its source: ${other}`);
+    }
+    // Words of yours that are no such line are told
+    for (const md of [`${plain}\n> and so it was\n${m}`, `${plain}\n> — Plato\n> and so it was\n${m}`]) {
+      assert.equal((await verifyQuotations(archiveDir, { markdown: md })).changed, 1, `Words added: ${md}`);
+    }
+
     // Blank line between blockquote and marker must fail
     const withGap = `> FAKE line of verse\n> second line of verse\n\n${verseCopy.marker}`;
     const resGap = await verifyQuotations(archiveDir, { markdown: withGap });
