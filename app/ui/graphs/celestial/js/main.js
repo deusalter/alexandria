@@ -2194,8 +2194,9 @@ function drawOverlay() {
     rimExclBoxes.push(rimInfo.sealBox);
   }
 
-  // ---- Empty archive: quiet centered plate legend, no stars or NaNs
+  // ---- Empty archive: quiet centered plate legend, no stars or NaNs. With notes of yours alone the river is all of the sky.
   if (n === 0) {
+    if (mine.count) return drawHandChrome(cl, tm, plateR, cx0, cy0, plateA);
     const emptyA = grow * 0.88;
     const hFs = Math.round(18 * us);
     const sFs = Math.round(14 * us);
