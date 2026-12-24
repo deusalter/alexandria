@@ -311,7 +311,7 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
       if (begun) { await until(() => kept(n)[0]?.note === 'one', 'in the archive'); shut = true; await p.keyboard.type(' two'); }
       await p.waitForSelector('.saying .read-status >> text=could not be saved'); await nt.hover(); await p.click(book + ' .note-acts button:text-is("Remove")');
       const stands = (when) => until(() => p.evaluate(([book, all]) => document.querySelector(book + ' .nt')?.innerText === all, [book, all]).catch(() => false), `“${all}” ${when}`);
-      await stands('there again'); await p.reload(); if (begun) await stands('there after a reload'); else await p.waitForSelector('.saying .read-status >> text=A note of yours is not in the archive yet.');
+      await stands('there again'); await p.reload(); await p.waitForSelector('.saying .read-status >> text=A note of yours is not in the archive yet.');
       shut = false; await p.evaluate(() => dispatchEvent(new Event('online'))); await until(() => kept(n)[0]?.note === all, 'in the archive once it can'); equal(kept(n).length, 1, 'one note'); await p.close();
     }
   }),
