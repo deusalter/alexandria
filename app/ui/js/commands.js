@@ -2,6 +2,7 @@
    offers it, and the desktop's menus name it by id. What every place can do is in everywhere.js.
      command({ id, name, keys: ['G', 'Ctrl K'], group, run, when, slow })
        when   it is there only while this returns true
+       also   another word Search finds it by
        slow   waits a moment after its key, in case you had begun to type */
 const list = new Map();
 

@@ -31,7 +31,7 @@ export function addEverywhere() {
     { id: 'errands', name: 'Errands', group: 'Everywhere', run: () => go('#errands') },
     { id: 'days', name: 'Earlier days', group: 'Everywhere', run: () => go('#days') },
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
-    { id: 'guide', name: 'The guide', keys: ['F1'], group: 'Go', run: guideHere },
+    { id: 'guide', name: 'The guide', also: 'help', keys: ['F1'], group: 'Go', run: guideHere },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
