@@ -2,7 +2,9 @@
 import { Renderer, IDX } from './gl.js';
 import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
+import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { page } from './yours.js';
 
@@ -65,7 +67,7 @@ for (let i = 0; i < N; i++) {
   // recency (blink) only where a true date exists: real items dated within 90 days of today
   let rc = 0; const ref = g.nodes[i].ref;
   if (ref) { const d = A.dateOf && A.dateOf(ref); if (d) { const days = (TODAY - Date.parse(d)) / 864e5; rc = days < 0 ? 0 : days <= 7 ? 3 : days <= 30 ? 2 : days <= 90 ? 1 : 0; } }
-  attr[4 * i + 3] = clamp(T.nodeYear[i] - 2011, 0, 15) | (ref ? 16 : 0) | (rc << 5);
+  attr[4 * i + 3] = clamp(T.nodeYear[i] - FIRST_YEAR, 0, 15) | (ref ? 16 : 0) | (rc << 5);
 }
 const eattr = new Uint8Array(E * 4), imp = new Float32Array(E), bridges = [], rest = [];
 for (let e = 0; e < E; e++) {
@@ -888,7 +890,7 @@ function drawOverlay(v, sem, now) {
     const isDupMotif = (i) => {
       if (i === focusNode || i === hover || linkEdge >= 0 || (litSet && litSet.has(i))) return false;
       if (placedMotifs.has(comm[i]) && T.nodeType[i] === 7) return true;
-      return placedMotifNames.has(shortLabel(i, focusNode).trim().toLowerCase());
+      return placedMotifNames.has(nameThere(i).trim().toLowerCase());
     };
     const max = state.ambient ? (v.P === 2 ? 8 : 12) : (v.P === 2 ? 20 : 32);
     const labelPos = (bx, by, s, b, side, marked = false) => {
@@ -929,8 +931,8 @@ function drawOverlay(v, sem, now) {
         if (focOn && focus[i] < 150 && i !== hover) continue;
         const [bx, by] = toBuf(v, X[i], Y[i]);
         if (bx < -20 || by < -10 || bx > v.w + 10 || by > v.h + 10) continue;
-        const text = shortLabel(i, focusNode);
-        const tk = text.trim().toLowerCase();
+        const whole = g.nodes[i].label || g.nodes[i].id, text = hasAlone() ? fitName(whole, linkEdge >= 0 ? 54 : 44) : nameThere(i);   // the names of the islands are gone then
+        const tk = `${comm[i]} ${whole.trim().toLowerCase()}`;
         if (usedTexts.has(tk) && linkEdge < 0) continue;
         const nodePx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
         const rawB = makeBitmap(text, LABEL_FONT, nodePx, 'tab', (T.nodeType[i] === 9) ? pal().red : null);
@@ -978,21 +980,10 @@ function shortLabel(i, ctxNode = -1) {
       if (rest.length > 0) s = rest;
     }
   }
-  if (s.length > 38) {
-    const sep = s.lastIndexOf(' · ');
-    if (sep > 6 && sep < s.length - 3) {
-      const loc = s.slice(sep + 3).trim();
-      if (loc.length <= 24) {
-        const avail = Math.max(8, 34 - loc.length);
-        let head = s.slice(0, Math.min(sep, avail)).replace(/\s+\S*$/, '');
-        if (head.length < 6) head = s.slice(0, Math.min(sep, avail));
-        return `${head}… · ${loc}`;
-      }
-    }
-    s = s.slice(0, 36).replace(/\s+\S*$/, '') + '…';
-  }
-  return s;
+  return fitName(s, 38);
 }
+/** In its own shape, where the book has been named. */
+const nameThere = (i) => fitName(ownName(g.nodes[i].label || g.nodes[i].id, CL[comm[i]].name), 38);
 
 // ------------------------------------------------------------------ DOM dissolves (12 fps, Bayer order)
 let TILES = [];
