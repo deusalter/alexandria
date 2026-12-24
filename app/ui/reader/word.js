@@ -81,7 +81,7 @@ export function makeWord(o) {
     const elsewhere = places.length ? [h('h3', { class: 'pp-head lw-elsewhere' }, 'Elsewhere'), ...places.map(place),
       !answer.more ? null : all ? line('lw-how', 'There are more.') : h('button', { type: 'button', class: 'word lw-all', onclick: () => ask(true) }, 'All places')] : [];
     const held = all ? list.scrollTop : 0;
-    const yours = o.yours() ? h('a', { class: 'word lw-all', href: '#human-memory/words' }, 'Your words') : null;
+    const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
     list.replaceChildren(...[...none(answer), ...entries, ...skipped, ...elsewhere, yours].filter(Boolean));
     if (answer.found && came && field.value.trim() === came) { came = ''; o.found(); }
     for (const article of entries) fold(article);

@@ -65,7 +65,7 @@ try {
   });
 
   await check('many words fill leaves that turn: none is cut, none is missed, and the words above say where you are', async () => {
-    const text = JSON.parse(fs.readFileSync(path.join(t.dir, 'books', 'w-moby-dick', 'text', '001.json'), 'utf8')).blocks.find((b) => b.id === ONE + ':2').text, words = [...text.matchAll(/[a-z]{4,}/g)].slice(0, 40);
+    const from = path.join(t.dir, 'books', 'w-moby-dick', 'text'), text = fs.readdirSync(from).map((f) => JSON.parse(fs.readFileSync(path.join(from, f), 'utf8'))).find((c) => c.id === ONE).blocks[1].text, words = [...text.matchAll(/\b[a-z]{3,}\b/g)].slice(0, 40); equal(words.length, 40);
     fs.writeFileSync(FILE, words.map((m, i) => JSON.stringify({ id: `word-${String(i).padStart(12, '0')}`, word: m[0], met: m[0], quote: text.split('. ')[i % 3] + '.', workId: 'w-moby-dick', textId: ONE, target: ONE + ':2', start: m.index, end: m.index + m[0].length, title: 'Moby-Dick', date: new Date(Date.UTC(2026, 9, 1 + i, 12)).toISOString() })).join('\n') + '\n');
     for (const [w, h] of [[1280, 800], [1920, 1080], [900, 700]]) {
       const p = await page('/words', { w, h }); await p.waitForSelector('.wd-word');

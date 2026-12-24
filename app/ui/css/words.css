@@ -24,5 +24,5 @@
 @media (hover: none) { .wd-out { opacity: 1; } }
 .wd-means { margin: var(--s-1) 0 0; } .wd-means .lw-ipa { margin: 0; font-size: var(--t-2); }
 .wd-means .lw-entry { padding: 0 0 var(--s-2); } .wd-means .lw-none { padding: 0; } .wd-means .lw-body { overflow: clip; }
-.wd-foot { display: flex; justify-content: space-between; min-height: var(--action-h); align-items: center; margin: 0 calc(-1 * var(--s-3)); } .wd-foot .mbt:disabled { opacity: .35; }
+.wd-foot { display: flex; justify-content: space-between; min-height: var(--action-h); align-items: center; margin: 0 calc(-1 * var(--s-3)); } .wd-foot .mbt:disabled { opacity: .35; } .wd-foot .mbt[hidden] { display: none; }
 @media (max-width: 1019px) { .wd-run { columns: 1; } .wd-page { padding-inline: var(--s-5); } }
