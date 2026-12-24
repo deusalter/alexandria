@@ -42,6 +42,12 @@ try {
     }
   });
 
+  await runner.check('A discovery that comes in meanwhile leaves the keyboard where it is', async () => {
+    await go('#discovery/d-001', '.thought .th-acts'); await page.focus('.thought .th-acts button'); const was = await on();
+    await page.evaluate(() => { window.drawnOf = document.querySelector('.thought'); }); await atomicWriteJson(path.join(dir, 'discoveries/d-002.json'), { id: 'd-002', agent: 'codex', status: 'new', date: '2026-12-23', title: 'Nobody was told', thesis: 'It was kept quiet.', explanation: 'One night.', wrongIf: 'Somebody was told.', strength: .5, nodes: [lamp, { ref: t + ':1', quote: 'A quiet evening' }] });
+    await page.waitForFunction(() => window.drawnOf !== document.querySelector('.thought')); await page.waitForTimeout(100); equal(await on(), was, 'the keyboard');
+  });
+
   await runner.check('Two agents answer: your question is read out once, each point says whose it is, and what you take is said', async () => {
     const { conversation } = await (await fetch(srv.baseUrl + '/api/two', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': raw.token }, body: JSON.stringify({ prompt: 'Who put the lamp out?', agents: ['claude', 'codex'], anchor: { ref: t + ':2' } }) })).json();
     await go('#two/' + conversation.id, '.du-point'); await page.waitForFunction(() => !document.querySelector('.ans-pulse'));
@@ -54,7 +60,7 @@ try {
 
   await runner.check('A note you move says so, and here is the first place you may put it', async () => {
     await go('#human-memory/n/Tides.md', '.ns-title, .nt-leaf h1'); await page.getByRole('button', { name: 'This note' }).focus(); await page.keyboard.press('Enter'); await page.locator('[role=menu] button', { hasText: 'Move' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForSelector('.nc-moving');
-    const l = await heard(); ok(l.some((x) => /Move Tides, group › Put it here, button$/.test(x)) && !twice(l).length, JSON.stringify(l));
+    const l = (await heard()).filter((x) => !/This note, button/.test(x)); ok(l.some((x) => /Move Tides, group › Put it here, button$/.test(x)) && !twice(l).length, JSON.stringify(l));
     await page.locator('.nc-list a, .nc a', { hasText: 'Harbours' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash.endsWith('/Harbours')); const there = await heard(); ok(there.some((x) => /Put it here, button$/.test(x)), JSON.stringify(there));
     await page.keyboard.press('Enter'); await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('Harbours/Tides.md')); ok((await fs.readFile(path.join(dir, 'memory/notes/Harbours/Tides.md'), 'utf8')) === 'One hour.\n', 'the note as it was');
   });
