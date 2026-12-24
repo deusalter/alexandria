@@ -8,8 +8,8 @@ const BEFORE = '“The pans will do without me,” she said. She could not have 
 const AFTER = '“The pans were measured short the year he died,” she said, “and I am the one who measured them. I cannot sit at the assize and swear to that line.”';
 const seven = (mine) => [
   'Ines Quarrie had kept the key to the reckoning house for eleven years before she used it for anything but reckoning. On the night before the assize she let herself in by the yard door, set the lamp where it could not be seen from the road, and took down the books for the year her father drowned.',
-  'They were in her own hand. That was what she had not been ready for. She had been nineteen, and she had written *lost with the boat* in the column where the other women’s husbands had *wages owing*, and ruled the line under it as straight as any other.',
-  'Tobit found her there toward four. He stood in the door with the rain on him and did not ask what she was reading.',
+  'They were in her own hand. She had been nineteen, and she had written *lost with the boat* in the column where the other women’s husbands had *wages owing*, and ruled the line under it as straight as any other.',
+  'Tobit found her there toward four. He stood in the door with the rain on him.',
   '“You are going, then,” he said.',
   mine,
   'He looked at the ruled line for some time. Then he took the lamp from the shelf and held it for her while she put the books back, each in its own dust.',
@@ -88,14 +88,13 @@ const draw = async ([scene, A]) => {
     put('<p class="soft"><u>Her page</u>, <u>9 chapters</u>, <u>The salt law</u></p>', { left: px(left), top: px(y + 24 * u + d.offsetHeight + 14 * u + e.offsetHeight + 10 * u), width: px(wide) });
   }
   if (scene === 'back') {
-    const first = find(A.after.slice(0, 30)); let sc = first.startContainer.parentElement; while (sc && !(sc.scrollHeight > sc.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement; const by = rel(first).y - H * .36; if (sc && by > 0) { sc.scrollTop += by; await new Promise((ok) => setTimeout(ok, 400)); }
-    const r = find(A.after); if (r) CSS_.highlights.set('tm-new', new Highlight(r)); const p = rel(r), top = p.y - 6 * u;
-    const say = put(`<p class="who"><b data-agent="claude">Claude</b></p><p class="voice" data-agent="claude" style="margin-top:4px">Now she has a reason she can say aloud, and one she keeps to herself.</p><p style="margin-top:8px;display:flex;gap:14px"><span class="act">Step back</span><span class="act">Answer</span></p>`, { left: px(left), top: px(top), width: px(wide) });
-    path(`M${left + say.offsetWidth} ${p.y + p.h * .5}L${p.x - 5 * u} ${p.y + p.h * .5}`, ink('claude'));
-    const y = top + say.offsetHeight + 34 * u, t = strand(left, right, y); for (const f of [.2, .55, .72]) knot(t.at(f), y, 'claude');
-    const hang = y + 26 * u; path(`M${t.at(.2)} ${y}L${left + 30 * u} ${hang}M${t.at(.55)} ${y}L${left + wide - 62 * u} ${hang}`, ink('claude'), { 'stroke-width': u });
-    put(`<h3 style="font-size:var(--t-4)">What Ines knows, and when</h3><p>At nineteen she writes the tally and does not see what it says.</p><p>At the dinner Hale tells her what a short measure is worth. She laughs.</p><p>In the reckoning house she reads her own line.</p>`, { left: px(left), top: px(hang), width: px(wide - 20 * u), height: px(Math.max(120 * u, H - hang - 60 * u)), padding: '16px 18px', fontSize: px(14.5 * u), lineHeight: 1.45 }, 'sheet theirs').dataset.agent = 'claude';
-    for (const x of [left + 30 * u, left + wide - 62 * u]) knot(x, hang, 'claude', 2.6);
+    
+    const r = find(A.after); if (r) CSS_.highlights.set('tm-new', new Highlight(r)); const p = rel(r), y = 196 * u, t = strand(left, right, y, 1.15), hang = y + 34 * u, pw = wide - 26 * u;
+    put('Ines', { left: px(left), top: px(y - 58 * u), fontSize: px(34 * u) }, 'name'); for (const f of [.2, .55, .72]) knot(t.at(f), y, 'claude');
+    for (const [f, b] of [[.2, .12], [.55, .88]]) path(`M${t.at(f)} ${y}L${left + b * pw} ${hang}`, ink('claude'), { 'stroke-width': u });
+    put('<h3 style="font-size:var(--t-4)">What Ines knows, and when</h3><p>At nineteen she writes the tally and does not see what it says.</p><p>At the dinner Hale tells her what a short measure is worth. She laughs.</p><p>In the reckoning house she reads her own line.</p><p>Inland she says half of it.</p>', { left: px(left), top: px(hang), width: px(pw), height: px(p.y - hang - 34 * u), padding: '16px 18px', fontSize: px(14.5 * u), lineHeight: 1.45 }, 'sheet theirs').dataset.agent = 'claude'; for (const b of [.12, .88]) knot(left + b * pw, hang, 'claude', 2.6);
+    path(`M${t.at(.97)} ${y}C${right + 30 * u} ${y} ${right - 4 * u} ${p.y + p.h * .5} ${p.x - 5 * u} ${p.y + p.h * .5}`, ink('claude'));
+    put('<p class="who"><b data-agent="claude">Claude</b></p><p class="voice" data-agent="claude" style="margin-top:3px">Now she has a reason she can say aloud.</p><p style="margin-top:7px;display:flex;gap:14px"><span class="act">Step back</span><span class="act">Answer</span></p>', { left: px(left), top: px(p.y - 6 * u), width: px(pw - 8 * u) });
   }
   if (scene === 'line' || scene === 'plies') {
     for (const c of host.children) if (c !== el) c.style.visibility = 'hidden';
@@ -124,12 +123,13 @@ const draw = async ([scene, A]) => {
       const low = yy + 158 * u, c1 = cx(.27), c2 = cx(.7), cols = [x0, x0 + 196 * u, x0 + 392 * u].map((x) => x), far = [x1 - 560 * u, x1 - 366 * u, x1 - 172 * u];
       say('claude', cols[0], low, 172, 'She wrote the weight down. She knows.', '“forty and six”, 3'); say('codex', cols[1], low, 172, 'She wrote it and did not read it.', '“did not look at it twice”, 3'); say('antigravity', cols[2], low, 172, 'Her page says yes, the chapter says no.', 'Ines Quarrie');
       say('claude', far[0], low, 172, 'He holds the lamp for her. That is his yes.', '“held it for her”, 7'); say('codex', far[1], low, 172, 'He asks about the pans. He expects her back.', '“And the pans?”, 7'); say('antigravity', far[2], low, 172, 'He is told half of it.', '“the half of it”, 9');
-      who.forEach((a, i) => { for (const [c, h, x] of [[c1, 92, cols[i]], [c2, 104, far[i]]]) { const yl = yy + h * u * (i - 1) * .95, xs = c + (i - 1) * 62 * u; path(`M${xs} ${yl}C${xs} ${yl + 70 * u} ${x + 4 * u} ${low - 70 * u} ${x + 4 * u} ${low - 8 * u}`, ink(a), { 'stroke-width': 1.3 * u, 'stroke-dasharray': `${1 * u} ${4 * u}`, 'stroke-linecap': 'round' }); } });
+      who.forEach((a, i) => { for (const [c, h, x] of [[c1, 92, cols[i]], [c2, 104, far[i]]]) { const yl = yy + h * u * (i - 1) * .95, xs = i ? c + (i - 1) * 62 * u : c - 128 * u, ys = i ? yl : yy; path(`M${xs} ${ys}C${xs} ${ys + 90 * u} ${x + 4 * u} ${low - 70 * u} ${x + 4 * u} ${low - 8 * u}`, ink(a), { 'stroke-width': 1.3 * u, 'stroke-dasharray': `${1 * u} ${4 * u}`, 'stroke-linecap': 'round' }); } });
       put('<h3 style="font-size:var(--t-5)">Why Ines leaves</h3><p><span class="new" data-agent="claude">She found the short measure in her own hand, and she will not swear to it.</span> <span class="new" data-agent="codex">She does not leave because of Tobit, though he will always think so.</span></p>', { left: px(x0), top: px(H - 150 * u), width: px(x1 - x0), height: px(170 * u), padding: `${22 * u}px ${28 * u}px`, fontSize: px(17 * u), lineHeight: 1.5 }, 'sheet yours');
     }
   }
   if (scene === 'person-ask' || scene === 'person-back') {
     const head = find('Ines Quarrie'), h = rel(head); let leaf = head.startContainer.parentElement; while (leaf && leaf.getBoundingClientRect().width < 480 * u) leaf = leaf.parentElement; const lx = leaf.getBoundingClientRect().left - box.left, l = 52 * u; let r = lx - 34 * u; while (leaf && getComputedStyle(leaf).borderLeftWidth === '0px' && leaf !== host) leaf = leaf.parentElement; if (leaf && leaf !== host) r = leaf.getBoundingClientRect().left - box.left - 30 * u;
+    const day = [...host.querySelectorAll('*')].find((n) => n.childElementCount === 0 && n.textContent.trim() === 'Daybook'); if (day) { let c = day; while (c.parentElement !== host && c.parentElement.getBoundingClientRect().width < 340 * u) c = c.parentElement; c.style.visibility = 'hidden'; for (const x of c.querySelectorAll('*')) x.style.visibility = 'hidden'; }
     const w = r - l, y = h.y + h.h * .6, t = strand(l, r, y, 1.15), back = scene === 'person-back'; path(`M${t.at(.97)} ${y}C${r + 30 * u} ${y} ${h.x - 40 * u} ${y + 2 * u} ${h.x - 6 * u} ${y}`, back ? ink('claude') : 'var(--p-you)');
     if (!back) {
       const d = put('<p class="hand line">Work out why she leaves. Then make chapter 7 say it.<span class="caret"></span></p>', { left: px(l), top: px(y + 30 * u), width: px(w) }), e = put(`<p class="who">${names(['claude'])}</p>`, { left: px(l), top: px(y + 30 * u + d.offsetHeight + 14 * u) });
