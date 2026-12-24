@@ -218,6 +218,7 @@ await check('words sent for a window that is gone are another’s: what this one
 await check('a new note is found again by its words: what was written there since is not gone over', async () => {
   newBrowser();
   const archive = newArchive(), a = await openWindow(archive), b = await openWindow(archive), whole = 'The tide had turned.';
+  a.keep.sends('draft-1', 'The tide');
   a.keep.put('draft-1', { ...archive.at, note: whole });
   news();
   a.close();

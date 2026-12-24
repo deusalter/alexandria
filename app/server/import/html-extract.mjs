@@ -690,16 +690,22 @@ function getImageSrcFromNode(node, cssHints = null) {
 
 // A first letter set in a block of its own, over the paragraph it begins (`<div class="initial"><img alt="O"></div>`
 // and then `<p>ld Roger…`), goes to the head of that paragraph: it is the first letter of its first word.
-function joinLoneInitial(block, next, cssHints) {
-  if (!['div', 'p'].includes(tagName(block)) || !next || tagName(next) !== 'p') return false;
+// times: how often a word stands in the book. twoWords: whether this letter is a word of its own before that one.
+function joinLoneInitial(block, next, cssHints, times, twoWords) {
+  const words = (el) => { const first = el.children?.find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim())); return tagName(el) === 'p' || (tagName(el) === 'div' && !!first && (!isElement(first) || /^(?:span|i|em|b|strong|small|big|a)$/.test(tagName(first)))); };
+  if (!['div', 'p'].includes(tagName(block)) || !next || !words(next)) return false;
   const inside = (block.children || []).filter((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
   const letter = inside.length === 1 && isElement(inside[0]) ? inside[0] : null;
   if (!letter) return false;
   const image = tagName(letter) === 'img';
-  if (!(isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints))) return false;
+  const named = isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints);
+  if (!named && !image) return false;
   const said = collapseProseWhitespace(image ? getAttr(letter, 'alt') : extractPlainTextSimple(letter));
   const rest = extractPlainTextSimple(next).replace(/^[\s“"‘'«]+/, '');
   if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\p{L}/u.test(rest)) return false;
+  // Any picture that is called by one letter is the first of a word, when the paragraph goes on in the middle of one.
+  // Of "T was" too, where the letter left is no word, and stands nowhere else or the book has "it".
+  if (!named && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(/^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
   // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
   if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
@@ -709,6 +715,8 @@ function joinLoneInitial(block, next, cssHints) {
   }
   // Away from its block it must still be known for the first letter, or a picture saying “É” would be only a picture.
   if (!isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
+  // "A" and "LARGE" are two words, "A" and "LICE" are one.
+  if (twoWords(said.at(-1), /^[\p{L}’']+/u.exec(rest)?.[0] || '')) { letter.apart = true; next.children.unshift({ type: 'text', data: ' ', parent: next }); }
   next.children.unshift(letter); letter.parent = next;
   return true;
 }
@@ -767,7 +775,8 @@ const readingText = (n) => n.type === 'text' ? n.data || '' : (n.children || [])
 // Note: Footnote marker text is KEPT in `text` with exact `[markerStart, markerEnd)` offsets,
 // so `epub.mjs` strips it ONLY when the reference actually resolves to a real footnote!
 
-function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
+// twoWords: whether a letter is a word of its own before the word after it, where that is known.
+function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = null } = {}) {
   if (!preserveBreaks) {
     let out = '';
     const emRanges = [];
@@ -844,7 +853,10 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
             // Do not insert a spurious space right after a dropcap letter before the rest of the word
             // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
             // A letter that is a word of its own keeps the space the source has after it: "A wonderful", "I was".
-            const itsOwnWord = spaceOutsideDropcap && !spaceBreaksLine && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
+            // Where the source breaks its line there, the book's other words say whether it is one: "hope" is a word, "fter" is none.
+            const goesOn = spaceBreaksLine && twoWords ? /^[\p{L}’']+/u.exec(str.slice(i))?.[0] || '' : '';
+            const apart = !spaceBreaksLine || (goesOn !== '' && twoWords(out.at(-1), goesOn));
+            const itsOwnWord = spaceOutsideDropcap && apart && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
             const suppressAfterDropcap = !itsOwnWord && dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
             if (!suppressAfterDropcap) {
               pushChar(' ', {
@@ -1090,7 +1102,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
           strong: state.strong,
           sc: state.sc,
           dropcap: true,
-          drawn: true,
+          drawn: !n.apart,
           dropcapImage: imgRef,
           indent: state.indent,
         });
@@ -1202,7 +1214,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
   for (const n of nodeList) {
     walk(n, { em: false, strong: false, sc: false, dropcap: false, dropcapImage: null, indent: 0, inSup: false });
   }
-  const result = normalizeSegmentList(segments, { preserveBreaks });
+  const result = normalizeSegmentList(segments, { preserveBreaks, twoWords: opts.twoWords });
   if (fnHrefs && result.refMarks && result.refMarks.length > 0) {
     fnHrefs.push(...result.refMarks);
   }
@@ -1425,7 +1437,7 @@ function extractTableBlock(tableNode, opts) {
 
   // Skip TOC / List-of-Illustrations link grids
   if (linkCount >= 5 && linkCount >= rowNodes.length) {
-    return { skip: true };
+    return { skip: true, links: linkCount };
   }
 
   const headers = [];
@@ -1623,6 +1635,19 @@ function isInternalLinkOnlyNode(node, longest = 140, share = 0.7) {
   return linkText.length >= full.length * share;
 }
 
+/** Whether this begins with a link into the book, and goes on: an entry of the contents that says what is in the chapter. */
+function beginsWithLink(node) {
+  const first = (n) => { for (const ch of n.children || []) { if (isElement(ch) ? tagName(ch) === 'a' && extractPlainTextSimple(ch).trim() : (ch.data || '').trim()) return ch; const inside = isElement(ch) && first(ch); if (inside) return inside; } return null; };
+  const a = first(node); return !!a && isElement(a) && !!getAttr(a, 'href') && !/^(?:https?:|mailto:)/i.test(getAttr(a, 'href').trim());
+}
+
+/** The anchor that the first link in here leads to. */
+function anchorLedTo(node) {
+  if (tagName(node) === 'a') return getAttr(node, 'href').split('#')[1] || '';
+  for (const ch of node.children || []) { const to = isElement(ch) && anchorLedTo(ch); if (to) return to; }
+  return '';
+}
+
 // ---------- Main HTML/XHTML Document Extractor ----------
 
 export function extractHtmlDocument(html, {
@@ -1632,7 +1657,10 @@ export function extractHtmlDocument(html, {
   defaultDir = '',
   defaultLang = '',
   budget = null,
+  lists = false, // whether to say where a list was left out that only leads into the book: { kind: 'list', had: its anchors }
   noteCalls = new Map(),   // collectNoteCalls of the whole book, from who puts the notes beside their words afterwards
+  timesInBook = null,      // how often a word stands in the whole book, where this is one file of several
+  isWord = () => true,     // whether there is such a word; who does not know says yes, and a first letter stays with what follows it
 } = {}) {
   const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true, withStartIndices: true });
   assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, sourcePath || 'HTML document');
@@ -1665,6 +1693,20 @@ export function extractHtmlDocument(html, {
   const docTitle = titleEl ? collapseProseWhitespace(extractPlainTextSimple(titleEl)) : '';
   const bodyEpubTypes = getEpubType(body);
   const bodyClasses = getClasses(body);
+
+  let counted = null;
+  const times = (word) => {
+    if (timesInBook) return timesInBook(word);
+    if (!counted) {
+      counted = new Map(); const said = [];
+      (function hear(n) { for (const c of n.children || []) if (c.type === 'text') said.push(c.data); else if (isElement(c) && !FORBIDDEN_TAGS.has(tagName(c))) { const apart = /^(?:div|p|h\d|li|td|br)$/.test(tagName(c)) ? ' ' : ''; said.push(apart); hear(c); said.push(apart); } })(body);
+      for (const [w] of said.join('').toLowerCase().matchAll(/[\p{L}’']+/gu)) counted.set(w, (counted.get(w) || 0) + 1);
+    }
+    return counted.get(word.toLowerCase()) || 0;
+  };
+  // "A" before "LARGE" is a word of its own: the book has "large" elsewhere, and there is no "alarge", in it or in the
+  // language. Where both could be, "ALONG" and "A LONG", nothing is changed.
+  const twoWords = (letter, word) => /^[AIOÀY]$/u.test(letter) && times(word) > 1 && !times(letter + word) && !isWord((letter + word).toLowerCase());
 
   // Step 1: Collect all footnote nodes (carrying preceding empty anchor IDs like `<p><a id="linknote-1"/></p>`!)
   const footnoteNodeSet = new Set();
@@ -2116,11 +2158,13 @@ export function extractHtmlDocument(html, {
     // Check for embedded vignette image + caption inside heading (e.g. pg1342 `<h2><img/><span class="caption">...</span>CHAPTER II</h2>`)
     const headingImgs = [];
     let headingCap = '';
+    let leftOut = false; // the place of a picture, in an e-book that is given out without its pictures
     function scanHeadingMedia(n) {
       if (!n || !n.children) return;
       for (const ch of n.children) {
         if (!isElement(ch)) continue;
         const ct = tagName(ch);
+        if (/^img_/.test(getAttr(ch, 'id')) && ct === 'span') leftOut = true;
         if (ct === 'img' || ct === 'svg') {
           const info = getImageSrcFromNode(ch, mergedCss);
           if (info && !info.isDropcap) headingImgs.push(info);
@@ -2141,7 +2185,7 @@ export function extractHtmlDocument(html, {
       cssHints: mergedCss,
       sourcePath,
       resolveImage,
-      skipCaptionNodes: headingImgs.length > 0,
+      skipCaptionNodes: headingImgs.length > 0 || leftOut,
     });
 
     if (rich.text) {
@@ -2156,9 +2200,11 @@ export function extractHtmlDocument(html, {
         ruby: rich.ruby,
         ids,
         fnHrefs,
-        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true } : {}),
+        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true, to: anchorLedTo(node) } : {}),
+        ...(headingCap && (headingImgs.length || leftOut) ? { captioned: true } : {}),
       }, node, curDir, curLang);
     }
+    if (leftOut && !headingImgs.length && headingCap) pushTextItem({ kind: 'p', text: headingCap, em: [], strong: [], sc: [], ids: rich.text ? [] : ids, fnHrefs: [] }, node, curDir, curLang);
 
     // Emit any vignette illustration that was nested inside the heading as a proper image block right after the heading
     for (let i = 0; i < headingImgs.length; i++) {
@@ -2324,6 +2370,7 @@ export function extractHtmlDocument(html, {
       sourcePath,
       resolveImage,
       pageAnchors,
+      twoWords,
     });
     const ids = flushPendingIds(collectAnchorIds(node));
 
@@ -2354,7 +2401,7 @@ export function extractHtmlDocument(html, {
       return;
     }
 
-    const isLinkOnly = isInternalLinkOnlyNode(node);
+    const leads = isInternalLinkOnlyNode(node) ? { isLinkOnly: true, to: anchorLedTo(node) } : lists && beginsWithLink(node) ? { beginsWithLink: true } : {};
 
     if (isVerse) {
       const lineObjs = rich.lines || rich.text.split('\n').map((t) => ({ text: t, indent: 0 }));
@@ -2368,7 +2415,7 @@ export function extractHtmlDocument(html, {
         ruby: rich.ruby,
         ids,
         fnHrefs,
-        ...(isLinkOnly ? { isLinkOnly: true } : {}),
+        ...leads,
         ...(pageAnchors.length ? { pageLabel: pageAnchors[0] } : {}),
       }, node, curDir, curLang);
     } else {
@@ -2382,7 +2429,7 @@ export function extractHtmlDocument(html, {
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
         ids,
         fnHrefs,
-        ...(isLinkOnly ? { isLinkOnly: true } : {}),
+        ...leads,
         ...(pageAnchors.length ? { pageLabel: pageAnchors[0] } : {}),
       }, node, curDir, curLang);
     }
@@ -2473,7 +2520,7 @@ export function extractHtmlDocument(html, {
       // What follows it at once: words standing between would be the ones it begins.
       const after = container.children.slice(at + 1).find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
       const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
-      if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss)) {
+      if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss, times, twoWords)) {
         flushInline();
         for (const id of collectAnchorIds(ch)) pendingIds.add(id);
         continue;
@@ -2486,6 +2533,7 @@ export function extractHtmlDocument(html, {
       }
       if (isTocNavNode(ch)) {
         flushInline();
+        leftOut(ch);
         continue;
       }
       if (footnoteNodeSet.has(ch)) {
@@ -2528,6 +2576,12 @@ export function extractHtmlDocument(html, {
     flushInline();
   }
 
+  function leftOut(node) {
+    if (!lists) return;
+    const had = [...collectAnchorIds(node)], last = items.at(-1);
+    if (last?.kind === 'list') last.had.push(...had); else items.push({ kind: 'list', had });
+  }
+
   function walk(node, curDir, curLang) {
     if (!node || !isElement(node)) return;
     const tag = tagName(node);
@@ -2539,7 +2593,7 @@ export function extractHtmlDocument(html, {
       return;
     }
 
-    if (isTocNavNode(node)) return;
+    if (isTocNavNode(node)) { leftOut(node); return; }
 
     if (footnoteNodeSet.has(node)) {
       const entry =
@@ -2610,11 +2664,11 @@ export function extractHtmlDocument(html, {
         cssHints: mergedCss,
         sourcePath,
       });
-      if (tbl.skip) return;
+      if (tbl.skip) { if (tbl.links) leftOut(node); return; }
       if (tbl.block) {
         const ids = flushPendingIds(collectAnchorIds(node));
         const isLinkOnly = isInternalLinkOnlyNode(node, Infinity, 0.5);   // the contents of many books are a table
-        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true } : {}) }, node, nextDir, nextLang);
+        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true, links: countElements(node, (el) => tagName(el) === 'a') } : {}) }, node, nextDir, nextLang);
         return;
       }
       // tbl.unwrap -> walk children

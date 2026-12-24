@@ -6,10 +6,48 @@
 // is first seen in the copy after one that cannot be read. An older copy has no `since`: there its own day counts.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { readChapterName } from '../manuscripts/paths.mjs';
 import { readManifest } from '../notes/obsidian-scan.mjs';
 
 export const COPY = /^\d{4}-\d{2}-\d{2}.*\.json$/;
 const SINCE = /^(?:before )?\d{4}-\d{2}-\d{2}$/;
+
+const HOUR = 3_600_000;
+/** The copy of a day, which the app makes by itself, has the day of your clock in its name; those that you make, UTC. */
+const isOfItsDay = (name) => name[10] !== 'T';
+const dayInName = (name) => Date.UTC(name.slice(0, 4), name.slice(5, 7) - 1, name.slice(8, 10));
+
+/** When a copy was made. One that cannot be read says it in its name, or is the copy of its day, which is its last. */
+function timeOf(name, rec) {
+  const day = dayInName(name), at = Date.parse(rec?.at);
+  // Clocks are up to fourteen hours before UTC and twelve behind it.
+  if (at >= day - 14 * HOUR && at < day + 36 * HOUR) return at;
+  const m = /^T(\d{2})-(\d{2})-(\d{2})/.exec(name.slice(10));
+  return m ? day + m[1] * HOUR + m[2] * 60_000 + m[3] * 1000 : day + 24 * HOUR - 1;
+}
+
+/**
+ * The copies among the files `names`, from the oldest to the newest, each as `[name, await read(name)]`: null for one that
+ * cannot be read. Their time counts and not the names, which put a day's own copy before those that you made earlier that day.
+ */
+export async function* copiesInOrder(names, read) {
+  let waiting = []; // read, but one with a later day in its name may have been made before
+  async function* before(time) {
+    waiting.sort((a, b) => a.at - b.at);
+    while (waiting.length && waiting[0].at < time) {
+      yield waiting.shift().copy;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+  for (const same of groupBy(names.filter((name) => COPY.test(name)).sort(), (name) => name.slice(0, 10)).values()) {
+    yield* before(dayInName(same[0]) - 14 * HOUR);
+    for (const name of same) {
+      const rec = await read(name);
+      waiting.push({ copy: [name, rec], at: timeOf(name, rec) });
+    }
+  }
+  yield* before(Infinity);
+}
 
 /** 'YYYY-MM-DD' when a value starts with a real calendar day that is not still to come, else null. */
 export function realDay(value, today = latestToday()) {
@@ -35,10 +73,7 @@ export function latestToday() {
 const CHAPTER = /^(manuscripts\/[^/]+)\/([^/]+\.md)$/i;
 
 const chapterSlug = (rel) => rel.replace(/^.*\//, '').replace(/^\d+-/, '').toLowerCase();
-const chapterNumber = (rel) => {
-  const m = /^(\d+)(?=[-.])/.exec(rel.replace(/^.*\//, ''));
-  return m ? Number(m[1]) : null;
-};
+const chapterNumber = (rel) => readChapterName(rel.replace(/^.*\//, '')).n;
 
 /**
  * Follow the chapters of a draft from Obsidian from one copy to the next. Every import numbers them again by
@@ -120,9 +155,11 @@ export async function draftsFromObsidian(archiveDir) {
 /** The folder of the draft a chapter stands in, else null. */
 const folderOf = (rel) => (rel.startsWith('manuscripts/') && CHAPTER.exec(rel)?.[1]) || null;
 const dayOf = (since) => since.slice(-10);
-const baseName = (rel) => rel.replace(/^.*\//, '');
-const inMemory = (rel) => /^memory\/.*\.md$/i.test(rel);
-export const printOf = (f) => (f.size === 0 || (f.words === 0 && /\.md$/i.test(f.path)) ? null : f.sha256);
+/** What came before a day is older than what came on it. */
+const isEarlier = (a, b) => dayOf(a) < dayOf(b) || (dayOf(a) === dayOf(b) && a.length > b.length);
+const baseName = (rel) => rel.replace(/^.*\//, '').toLowerCase();
+const inMemory = (rel) => /^memory\/.*\.(?:md|txt)$/i.test(rel);
+export const printOf = (f) => (f.size === 0 || (f.words === 0 && /\.(?:md|txt)$/i.test(f.path)) ? null : f.sha256);
 /** What a file is known by under another name. Those without words are all alike. A chapter stays in its draft. */
 function wordsOf(rel, sha) {
   if (sha === null) return inMemory(rel) ? 'nothing' : null;
@@ -152,10 +189,12 @@ function groupBy(items, mark) {
  */
 export function daysOfCopies(renumbered) {
   const first = new Map(); // a path, or a draft's folder and a chapter's number -> { since, told }
-  const drafts = new Map(); // folder of a renumbered draft -> { last: Map(path -> sha256), origin: Map(path -> since) }
+  // The folder of a renumbered draft -> { last: Map(path -> sha256), origin: Map(path -> since), words: Map(path -> Map(sha256 -> since)) }
+  const drafts = new Map();
   let last = new Map(); // the files of the copy before: path -> sha256
   let beginning = null;
   let afterGap = false;
+  let latest = ''; // the day of the last copy that has your clock's
 
   const draftOf = (rel) => {
     const dir = folderOf(rel);
@@ -180,6 +219,28 @@ export function daysOfCopies(renumbered) {
       if (since && (!best || dayOf(since) < dayOf(best))) best = since;
     }
     return best;
+  }
+
+  /** Since when the chapters `now` of a renumbered draft are there; null for one that may be new or not. */
+  function followDraft(dir, now, fresh) {
+    const draft = drafts.get(dir) || { last: new Map(), origin: new Map(), words: new Map() };
+    const out = followChapters(draft.last, now, draft.origin, fresh);
+    // One that was not in the copy before may have been in an earlier one, of another computer: with the same words it is that.
+    for (const [rel, sha] of now) {
+      const since = !draft.last.has(rel) && sha && draft.words.get(rel)?.get(sha);
+      if (since && (!out.get(rel) || isEarlier(since, out.get(rel)))) out.set(rel, since);
+    }
+    return out;
+  }
+  /** Whether a chapter may be an older one that was gone from the last copy: it has its name, or its words and its number or title. */
+  function mayBeOlder(dir, rel, sha, since) {
+    const draft = drafts.get(dir);
+    if (!draft || draft.last.has(rel)) return false;
+    for (const [name, words] of draft.words) {
+      const alike = name === rel || (sha && words.has(sha) && (chapterSlug(name) === chapterSlug(rel) || (chapterNumber(rel) !== null && chapterNumber(name) === chapterNumber(rel))));
+      if (alike && [...words.values()].some((was) => isEarlier(was, since))) return true;
+    }
+    return false;
   }
 
   /** Map(path -> since) for `files`, Map(path -> sha256 or null). `fresh` is for what is new, `unsure` for what may be. */
@@ -215,15 +276,21 @@ export function daysOfCopies(renumbered) {
     }
 
     for (const [dir, now] of inDrafts) {
-      const draft = drafts.get(dir) || { last: new Map(), origin: new Map() };
-      for (const [rel, since] of followChapters(draft.last, now, draft.origin, fresh)) out.set(rel, since || unsure);
+      for (const [rel, since] of followDraft(dir, now, fresh)) out.set(rel, since || unsure);
     }
     return out;
   }
 
+  // The days in the copies are of your clock or of UTC. What was not there yet in the copy of a day is not older than that
+  // day, and what is there in it is not newer.
+  const notBefore = (day) => (day < latest ? latest : day);
+  const notAfter = (name, day, since) => (day && isOfItsDay(name) && dayOf(since) > day ? (since.length > 10 ? `before ${day}` : day) : since);
+
   return {
     copy(name, rec) {
-      beginning ??= name.slice(0, 10);
+      const day = realDay(rec?.day) || realDay(name);
+      const label = day || name.slice(0, 10);
+      if (!beginning || label < beginning) beginning = label;
       if (!rec || !Array.isArray(rec.files)) {
         afterGap = true;
         return;
@@ -236,28 +303,45 @@ export function daysOfCopies(renumbered) {
         files.set(rel, printOf(f));
         if (SINCE.test(f.since)) told.set(rel, f.since);
       }
-      const day = realDay(rec.day) || realDay(name);
-      const unsure = `before ${day || name.slice(0, 10)}`;
-      const fresh = day && !afterGap && name.slice(0, 10) !== beginning ? day : unsure;
+      const unsure = `before ${label}`;
+      const fresh = day && !afterGap && label !== beginning ? notBefore(day) : unsure;
       const seen = told.size === files.size ? told : follow(files, { fresh, unsure, isGone: (rel) => !files.has(rel) });
       const byDraft = new Map();
-      for (const rel of files.keys()) {
-        const since = told.get(rel) || seen.get(rel);
+      for (const [rel, sha] of files) {
         const dir = draftOf(rel);
         if (dir) {
           if (!byDraft.has(dir)) byDraft.set(dir, new Map());
-          byDraft.get(dir).set(rel, files.get(rel));
-          if (!drafts.has(dir)) drafts.set(dir, { last: new Map(), origin: new Map() });
-          drafts.get(dir).origin.set(rel, since);
+          byDraft.get(dir).set(rel, sha);
           continue;
         }
+        const since = notAfter(name, day, told.get(rel) || seen.get(rel));
         take(rel, since, told.has(rel));
         if (numbered(rel) !== rel) take(numbered(rel), since, told.has(rel));
       }
-      // A draft that is not in this copy is not begun yet, or put away for a while.
-      for (const [dir, now] of byDraft) drafts.get(dir).last = now;
+      for (const [dir, now] of byDraft) {
+        // What a copy says it knew from the copies that were there when it was made. One that came late may know more.
+        const here = [...now.keys()].some((rel) => told.has(rel)) ? followDraft(dir, now, null) : null;
+        const sinces = new Map();
+        for (const [rel, sha] of now) {
+          let since = told.get(rel) || seen.get(rel);
+          if (told.has(rel)) {
+            if (here.get(rel)) since = isEarlier(here.get(rel), since) ? here.get(rel) : since;
+            else if (mayBeOlder(dir, rel, sha, since)) since = `before ${dayOf(since)}`;
+          }
+          sinces.set(rel, notAfter(name, day, since));
+        }
+        if (!drafts.has(dir)) drafts.set(dir, { last: new Map(), origin: new Map(), words: new Map() });
+        const draft = drafts.get(dir);
+        for (const [rel, since] of sinces) {
+          draft.origin.set(rel, since);
+          if (!draft.words.has(rel)) draft.words.set(rel, new Map());
+          draft.words.get(rel).set(now.get(rel), since);
+        }
+        draft.last = now; // a draft that is not in this copy is not begun yet, or put away for a while
+      }
       last = files;
       afterGap = false;
+      if (day && isOfItsDay(name) && day > latest) latest = day;
     },
 
     /** Which of `files` must be read, because their names say too little. */
@@ -276,18 +360,20 @@ export function daysOfCopies(renumbered) {
 
     /**
      * Since when `files` (Map(path -> sha256, null without words)) are there. `day` is for new ones when all that is there is
-     * given, else they have null. `former`: Map(path -> names it had before). `isGone`: a path is there no more.
+     * given, for the copy `name`, else they have null. `former`: Map(path -> names it had before). `isGone`: a path is there no more.
      */
-    now(files, { day = null, former = null, isGone = (rel) => !files.has(rel) } = {}) {
+    now(files, { day = null, name = '', former = null, isGone = (rel) => !files.has(rel) } = {}) {
       const unsure = day && `before ${day}`;
-      return follow(files, { fresh: beginning && !afterGap ? day : unsure, unsure, former, isGone });
+      const since = follow(files, { fresh: beginning && !afterGap ? day && notBefore(day) : unsure, unsure, former, isGone });
+      if (day) for (const [rel, was] of since) since.set(rel, notAfter(name, day, was));
+      return since;
     },
   };
 }
 
 /**
- * Chapters whose file had no number in its name until the app gave it one: Map(path -> its names from before), from the
- * `formerFiles` in manuscript.json. A name that two chapters had says nothing.
+ * Chapters whose file had no number in its name, or another one, until the app gave it its own: Map(path -> its names from
+ * before), from the `formerFiles` in manuscript.json. A name that two chapters had says nothing.
  */
 export async function namesWithoutNumber(archiveDir, rels) {
   const out = new Map();
@@ -301,7 +387,7 @@ export async function namesWithoutNumber(archiveDir, rels) {
     }
     const had = (Array.isArray(chapters) ? chapters : []).flatMap((c) =>
       (typeof c?.file === 'string' && Array.isArray(c.formerFiles) ? c.formerFiles : [])
-        .filter((name) => typeof name === 'string' && chapterNumber(name) === null)
+        .filter((name) => typeof name === 'string' && chapterNumber(name) !== Number(c.n))
         .map((name) => ({ rel: `${dir}/${c.file}`.normalize('NFC'), was: `${dir}/${name}`.normalize('NFC') })));
     for (const same of groupBy(had, (x) => x.was).values()) {
       if (same.length > 1 || rels.has(same[0].was)) continue;
