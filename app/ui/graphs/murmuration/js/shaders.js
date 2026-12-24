@@ -235,7 +235,12 @@ float settledOfNode(int i){
 }
 void main(){
   int i = gl_InstanceID; ivec2 tc = ivec2(i % uTexW, i / uTexW);
-  vec4 S = texelFetch(uState, tc, 0), H = texelFetch(uHome, tc, 0), M = texelFetch(uMeta, tc, 0), M2 = texelFetch(uMeta2, tc, 0);
+  vec4 S = texelFetch(uState, tc, 0);
+#ifndef MADE
+  // a bird far outside the window, further than the largest is wide, is left out before anything is worked out
+  if (any(greaterThan(abs(S.xy - uCenter) * uZoom, uViewport * 0.5 + 600.0 * uDpr))) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+#endif
+  vec4 H = texelFetch(uHome, tc, 0), M = texelFetch(uMeta, tc, 0), M2 = texelFetch(uMeta2, tc, 0);
   int c = int(M.x + 0.5), kind = int(M.y + 0.5), ref = int(M.z + 0.5);
   float seed = M.w;
   int leader = kind == 0 ? i : kind == 1 ? ref : int(H.x + 0.5);
