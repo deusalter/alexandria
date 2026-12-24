@@ -1,6 +1,6 @@
 // How the words of a manuscript look while they are written: set as they will print. Paragraphs are parted by an empty
 // line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is.
-import { RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
+import { Facet, RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { directionOf, EAST, languageOf } from '../js/script.js';
 import { places, indexAt } from './text.js';
@@ -101,15 +101,30 @@ class Picture extends WidgetType {
   toDOM(view) { return this.draw(this.name, view); }
   ignoreEvent() { return false; }
 }
-const HIDE = Decoration.replace({}), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), SIGN = Decoration.mark({ class: 'ed-sign' }), BEFORE = Decoration.mark({ class: 'ed-before', inclusiveStart: true }), DOT = Decoration.replace({ widget: new Sign('ed-dot', '•') });
+const HIDE = Decoration.replace({}), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), SIGN = Decoration.mark({ class: 'ed-sign' }), BEFORE = Decoration.mark({ class: 'ed-before', inclusiveStart: true }), IN = Decoration.mark({ class: 'ed-indent' }), DOT = Decoration.replace({ widget: new Sign('ed-dot', '•') });
+// The end of the last word and what closes it; one letter where a line may end between any two.
+const LAST = /(?:[^\s\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\p{sc=Thai}\p{sc=Laoo}\p{sc=Khmr}\p{sc=Mymr}]{1,16}|\S\p{M}*[\u0E33\u0EB3]?[^\s\p{L}\p{N}]{0,3})$/u, STOPS = /^[^\s\p{L}\p{N}[*_<@\\]{0,4}/u;
+const KEEP = Decoration.mark({ class: 'ed-keep', inclusiveStart: true, inclusiveEnd: true });
+// Where a line does not end: from the last word through its stops and every sign that follows without a space. One stretch
+// for all of them, since two that meet could part there. signs: { from, to, own } as they stand; own: it brings its own words.
+export function holds(text, begin, signs) {
+  const out = [];
+  for (const s of signs) {
+    const last = out.at(-1), before = text.slice(Math.max(begin, last?.[1] ?? 0), s.from), from = s.from - (s.own ? 0 : LAST.exec(before)?.[0].length || 0), to = s.to + STOPS.exec(text.slice(s.to))[0].length;
+    if (last && (from <= last[1] || /^[^\s\p{L}\p{N}]*$/u.test(before))) last[1] = to; else out.push([from, to]);
+  }
+  return out;
+}
+// Signs that others draw in the line: (state) => [{ from, to, own }], as they stand.
+export const signs = Facet.define();
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
 // o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state),
 // picture(name, view) the picture itself, still: it is only read, so no sign ever shows }
 export function setting(o = {}) {
   const draw = (view) => {
-    const st = view.state, sel = st.selection, deco = [], atoms = new RangeSetBuilder(), touch = o.still ? () => false : (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
-    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to));
+    const st = view.state, sel = st.selection, deco = [], held = [], atoms = new RangeSetBuilder(), touch = o.still ? () => false : (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
+    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), others = st.facet(signs).flatMap((f) => f(st));
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     for (const x of all) {
@@ -129,9 +144,11 @@ export function setting(o = {}) {
       if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes
-        const a = line.from + li.search(/\S/); deco.push(BEFORE.range(line.from, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
+        const a = line.from + li.search(/\S/); if (a > line.from) deco.push(IN.range(line.from, a)); deco.push(BEFORE.range(a, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
       } else if (lead) deco.push((touch(line.from, line.to) ? SIGN : HIDE).range(line.from, line.from + lead));
-      for (const p of pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off)) {
+      const parts = pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => p.kind === 'note' || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)];
+      if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from).map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own })))) held.push(KEEP.range(line.from + a, line.from + b));
+      for (const p of parts) {
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
         else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (/\[\^[^\]\s]+\]$/.test(line.text.slice(0, p.from - line.from)) ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
@@ -144,10 +161,10 @@ export function setting(o = {}) {
       }
     }
     if (start >= 0) { const last = all.at(-1).line.to; if (last > start) atoms.add(start, last, WHOLE); }
-    return { deco: Decoration.set(deco, true), atoms: atoms.finish() };
+    return { deco: Decoration.set(deco, true), held: Decoration.set(held), atoms: atoms.finish() };
   };
   return ViewPlugin.fromClass(class {
     constructor(view) { Object.assign(this, draw(view)); }
     update(u) { if (u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some((t) => t.reconfigured || t.effects.length)) Object.assign(this, draw(u.view)); }
-  }, { decorations: (v) => v.deco, provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty) });
+  }, { decorations: (v) => v.deco, provide: (plugin) => [EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty), EditorView.outerDecorations.of((view) => view.plugin(plugin)?.held || Decoration.none)] }); // round what every layer draws, so that none of it parts what is held
 }

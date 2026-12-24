@@ -7,7 +7,7 @@ import { blockAt, offsetAt, rangeOf, sentences } from './offsets.js';
 export function makePassage(o) {
   let last = null, busy = false, on = false, dead = false, growing = false;   // last: what was chosen, paragraph by paragraph: the next is counted from it when its selection has gone
   const drawn = [], flow = () => o.flow(), notes = () => o.notes();
-  const pageAt = (el) => flow().pageOf(el.closest('.book').dataset.text), worded = (P) => [...P.blocks.values()].map((x) => x.el).filter((el) => el._text?.trim());
+  const pageAt = (el) => flow().pageOf(el.closest('.book').dataset.text), worded = (P) => [...P.blocks.values()].map((x) => x.el).filter((el) => el._text?.trim() && !el.matches('.shut'));   // not what an agent folded to a line
 
   const onPage = (el) => { const s = o.scroller.getBoundingClientRect(), c = flow().active.col.getBoundingClientRect(); return [...el.getClientRects()].some((q) => (flow().type.turned ? q.left >= c.left - 9 && q.left < c.right : q.bottom > s.top && q.top < s.bottom)); };
   function inView(range) {
@@ -48,7 +48,8 @@ export function makePassage(o) {
       }
       if (!inView(rangeOf(el, hit.start, hit.end)) && (!await o.go({ textId: P.id, block: el.dataset.block, start: hit.start, end: hit.end }) || dead)) return;
       take([{ textId: P.id, block: el.dataset.block, ...hit }]); const m = notes().marked(notes().current());
-      o.announce?.(el._text.slice(hit.start, hit.end) + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
+      const words = [...el.querySelectorAll('[data-as]')].reduce((t, k) => t.replace(k.textContent.replaceAll('\u00ad', ''), () => k.dataset.as), el._text.slice(hit.start, hit.end));   // a key in the guide is said as it is drawn
+      o.announce?.(words + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
     } finally { busy = false; }
   }
   function take(parts) {
