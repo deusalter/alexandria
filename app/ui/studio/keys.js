@@ -27,27 +27,30 @@ function inList(st, pos) {
   const all = lines(st, pos, pos); if (!all.at(-1).li) return null; const [it, ...above] = all.filter((x) => x.kind === 'li').map(itemIn).reverse();
   return !it || pos < it.x.line.from + it.m[0].length || (it.n > 1 && above.find((x) => x.deep <= it.deep)?.n !== it.n - 1) ? null : { it, above };
 }
-// The numbers below go up by one, as far as they follow each other.
-function countOn({ doc }, line, { deep, n }) {
-  const out = []; let gap = 0;
-  for (let k = line.number + 1; n && k <= doc.lines; k++) {
-    const l = doc.line(k), m = ITEM.exec(l.text); if (!l.text.trim()) { if (++gap > 1) break; continue; }
-    if (m && m[1].length < deep) break; if (m && m[1].length === deep) { if (+m[3] !== n + 1) break; n++; out.push({ from: l.from + deep, to: l.from + deep + m[3].length, insert: String(n + 1) }); } else if (gap && !/^\s/.test(l.text)) break;
-    gap = 0;
+// The numbers below an item, from the line last on, when the one there gets the number now: as far as they follow each
+// other, and no further than the list goes, as the page shows it. Another chapter never changes.
+function countOn(st, { x, deep, n }, last, now = n + 1) {
+  if (!n) return []; const { doc } = st, out = []; let was = n, end = last.number;
+  for (let k = end + 1, empty = 0; k <= doc.lines && empty < 2; k++) { const t = doc.line(k).text; if (t.charCodeAt(0) === 0xE000) break; empty = t.trim() ? 0 : empty + 1; end = k; }
+  for (const y of lines(st, x.line.from, doc.line(end).to, -1)) {
+    if (y.line.number <= x.line.number) continue; if (y.e) return y.line.number <= last.number ? [] : out; const i = y.kind === 'li' ? itemIn(y) : null;
+    if (y.line.number <= last.number) { if (i?.deep === deep && i.n) was = i.n; continue; }
+    if (i?.deep === deep) { if (i.n !== was + 1 || was === now) break; was++; const from = y.line.from + deep; out.push({ from, to: from + i.m[3].length, insert: String(++now) }); } else if (i ? i.deep < deep : !y.hidden && !y.li && !(y.kind === 'p' && /^\s+\S/.test(y.line.text))) break;
   }
   return out;
 }
 // Enter goes on with the next item, close under this one or an empty line below, as the list has it. In an item without
 // words it comes one step out, and at last out of the list.
 function nextItem(st, r) {
-  const list = inList(st, r.from); if (!list) return null; const { it, above } = list, { doc } = st, line = it.x.line, full = (n) => n >= 1 && n <= doc.lines && !!doc.line(n).text.trim() && doc.line(n).text.charCodeAt(0) !== 0xE000;
+  const list = inList(st, r.from); if (!list) return null; const { it, above } = list, { doc } = st, line = it.x.line, text = (n) => (n >= 1 && n <= doc.lines ? doc.line(n).text : '\uE000'), empty = (n) => !text(n).trim(), full = (n) => !empty(n) && text(n).charCodeAt(0) !== 0xE000;
   if (r.empty && r.from <= line.to && !line.text.slice(it.m[0].length).trim()) {
     const out = above.find((x) => x.deep < it.deep), sign = out ? nextSign(out) : full(line.number - 1) ? '\n' : '', tail = !out && full(line.number + 1) ? '\n' : '';
-    return { changes: [{ from: line.from, to: line.to, insert: sign + tail }, ...(out ? countOn(st, line, out) : [])], selection: { anchor: line.from + sign.length } };
+    return { changes: [{ from: line.from, to: line.to, insert: sign + tail }, ...(out ? countOn(st, out, line) : [])], selection: { anchor: line.from + sign.length } };
   }
-  const last = doc.lineAt(r.to), below = last.number + 2 <= doc.lines ? ITEM.exec(doc.line(last.number + 2).text) : null, apart = above.length ? !full(line.number - 1) : !full(last.number + 1) && below?.[1].length === it.deep && !below[2] === !it.m[2];
+  const last = doc.lineAt(r.to), over = above.find((x) => x.deep <= it.deep), like = (m, n) => m?.[1].length === it.deep && !m[2] === !it.m[2] && (!it.n || +m[3] === it.n + n);   // the one above in the same list, or else the one below, tells how far apart they stand
+  const apart = over && like(over.m, -1) ? !full(line.number - 1) : empty(last.number + 1) && like(ITEM.exec(text(last.number + 2)), 1);
   let from = r.from, to = r.to; while (from > line.from + it.m[0].length && doc.sliceString(from - 1, from) === ' ') from--; while (doc.sliceString(to, to + 1) === ' ') to++;
-  const insert = (apart ? '\n\n' : '\n') + nextSign(it); return { changes: [{ from, to, insert }, ...countOn(st, last, it)], selection: { anchor: from + insert.length } };
+  const insert = (apart ? '\n\n' : '\n') + nextSign(it); return { changes: [{ from, to, insert }, ...countOn(st, it, last)], selection: { anchor: from + insert.length } };
 }
 
 function enter({ state: st, dispatch }) {
