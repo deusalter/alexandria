@@ -167,7 +167,8 @@ function fromBefore(made, graph, careful) {
   return { made: out, told };
 }
 
-/** Asks an agent for a composition, or, with { composition, picture } of what it made, to look at it and mend it.
+/** Asks an agent for a composition, or, with { composition, picture } of what it made, to look at it and mend it. from: the id
+    of a kept one that is to be changed.
     tell(event, data): 'colour' { name, hex } and 'title' { title } while it is still writing. Resolves to
     { composition }, { refused, attempt } when the app cannot draw what it wrote (attempt goes along when it is asked to mend it), or { done: true } when it leaves it as it is. */
 export async function askForComposition(archiveDir, body, { signal, tell = () => {}, runner = null } = {}) {
@@ -185,12 +186,18 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
     throw refusal(400, `That composition is for the ${before.graph}, and not for the ${body.graph}.`);
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const [graph, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]);
+  if (body.from) await known(archiveDir, String(body.from));
+  const had = body.from ? readComposition(await readJsonIfExists(placeOf(archiveDir, String(body.from), 'json'))) : null;
+  if (had && had.graph !== body.graph) throw refusal(400, 'That picture is of another graph.');
   const withheld = await privateGroups(archiveDir, graph);
   if (withheld.size && !body.nameless) throw refusal(409, 'Something here is private: the picture has to be made without the names.');
-  const groups = numbered(graph, before?.groups),
-    how = { works: archive.works, kept: groups, withheld, nameless: Boolean(body.nameless), wish };
-  const was = fromBefore(attempt, body.graph, (await getExclusions(archiveDir)).items.length > 0),
-    why = refused && was.told(refused);
+  // As soon as anything here is private, nothing that was said of your things goes along: it may name what is private by now.
+  const careful = (await getExclusions(archiveDir)).items.length > 0,
+    was = fromBefore(attempt, body.graph, careful),
+    why = refused && was.told(refused),
+    have = had && fromBefore({ ...had, reason: undefined }, body.graph, careful).made;
+  const groups = numbered(graph, (before || had)?.groups),
+    how = { works: archive.works, kept: groups, withheld, nameless: Boolean(body.nameless), wish, have };
   const prompt =
     before || refused ? again(body.graph, graph, was.made, { ...how, round, rounds, refused: why }) : ask(body.graph, graph, how);
   const told = graph.clusters.map((c, i) => (withheld.has(i) ? null : c.name)).filter(Boolean);
@@ -206,6 +213,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
         title: how.nameless ? 'A picture of your graph, without the names' : 'A picture of your graph, with the names on it',
         text: how.nameless ? '' : told.join('\n'),
       },
+      ...(had ? [{ ref: null, kind: 'composition', title: 'The picture you want changed', text: JSON.stringify(have) }] : []),
       ...(wish ? [{ ref: null, kind: 'wish', title: 'What you asked for', text: wish }] : []),
       ...(before || refused
         ? [{ ref: null, kind: 'composition', title: 'What it had made', text: [JSON.stringify(was.made), why].filter(Boolean).join('\n') }]
