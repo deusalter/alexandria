@@ -139,6 +139,7 @@ async function reply({ id }, stance, text = '') {
     there = () => known.items.some(x => x.id === id); // you may have forgotten it since
   try {
     const { item } = await sent;
+    delete item.replyTrashPath; // where your old words went: the list does not say it, and nothing else has changed
     if (!last()) Object.assign(latest.get(id) || {}, { was: item });
     else if (there()) put(item);
   } catch (e) {

@@ -38,7 +38,7 @@ try {
   await runner.check('What you answer to a claim is said, and the keyboard stays with it', async () => {
     await go('#agent-memory/claude/am-1', '.claim'); const on = () => page.evaluate(() => document.activeElement.textContent), press = async (name) => { await page.getByRole('button', { name, exact: true }).focus(); await ear.said(); await page.keyboard.press('Enter'); return ear.said({ quiet: 700, some: true }); };
     const heard = await press('That is right'); equal(await on(), 'That is right', 'after That is right'); ok(await page.$eval('.th-acts .on', (e) => e.ariaPressed === 'true'), 'pressed'); ok(!twice(heard).length, 'twice: ' + JSON.stringify(heard));
-    await press('That is right'); await page.waitForTimeout(900); equal([await on(), await page.$eval('.th-acts button', (e) => e.ariaPressed)], ['That is right', 'false'], 'taken back');
+    const back = await press('That is right'); await page.waitForTimeout(900); back.push(...await ear.said()); ok(!twice(back).length, 'taken back twice: ' + JSON.stringify(back)); equal([await on(), await page.$eval('.th-acts button', (e) => e.ariaPressed)], ['That is right', 'false'], 'taken back');
     await press('Not so'); await page.keyboard.type('Only at night.'); await page.keyboard.press('Tab'); equal(await on(), 'Save', 'the next'); await page.keyboard.press('Escape'); await page.waitForSelector('.cm-slip', { state: 'hidden' }); equal(await on(), 'Not so', 'after Escape');
   });
 
@@ -64,12 +64,21 @@ try {
         return { below: last > innerHeight, wide: [...v.querySelectorAll('.cl-say > span, .vc-read')].filter((x) => x.getBoundingClientRect().right > x.closest('.vc').getBoundingClientRect().right + 1).length }; });
       await page.waitForFunction(() => { const v = document.querySelector('.voices'); return v.scrollHeight - v.clientHeight - v.scrollTop < 2; }); equal(await cut(), { below: false, wide: 0 }, hash + ' ' + size);
     }
-    for (const [id, sides] of [['am-1', 2], ['am-2', 1]]) for (const [width, height] of [[900, 800], [1280, 800], [1520, 800], [1920, 1080]]) {
-      await page.setViewportSize({ width, height }); await go('#agent-memory/claude/' + id, '.claim .ev-of'); const is = await page.$$eval('.cm-side', (l) => l.filter((x) => x.querySelector('.ev-of')).map((x) => [x.clientWidth, x.querySelector('.ev').scrollWidth - x.querySelector('.ev').clientWidth]));
-      ok(is.length === sides && is.every(([w, over]) => w > 230 && over < 2), `room for what speaks for ${id} at ${width}: ${JSON.stringify(is)}`);
-    }
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  });
+
+  await runner.check('What speaks for a claim and against it is read whole, in every window and with long words', async () => {
+    const long = ' An extraordinary misunderstanding, remembering the passage where understanding begins.';
+    for (const size of ['', '32px']) for (const [id, sides] of [['am-1', 2], ['am-2', 1]]) for (const [width, height] of [[800, 600], [860, 800], [1000, 800], [1280, 800], [1520, 800], [1720, 1080], [1920, 1080], [2560, 1440]]) {
+      await page.evaluate((s) => { document.documentElement.style.fontSize = s; }, size); await page.setViewportSize({ width, height }); for (const [hash, sel] of [['#agent-memory', '.vc-read'], ['#agent-memory/claude/' + id, '.claim .ev-of']]) { await page.evaluate((h) => window.AX.go(h), hash); await page.waitForSelector(sel); }
+      const is = await page.$$eval('.cm-side', (l, more) => l.filter((x) => x.querySelector('.ev-of')).map((x) => {
+        x.querySelector('.ev-words, q').append(more); const ev = x.querySelector('.ev'), box = ev.getBoundingClientRect(), range = document.createRange(); range.selectNodeContents(ev);
+        return { room: Math.round(x.clientWidth / parseFloat(getComputedStyle(x.querySelector('q')).fontSize)), cut: [...range.getClientRects()].filter((r) => r.left < box.left - 1 || r.right > box.right + 1).length, over: ev.scrollWidth - ev.clientWidth };
+      }), long);
+      ok(is.length === sides && is.every((x) => x.room >= 9 && !x.cut && x.over < 2), `${id} at ${width} ${size}: ${JSON.stringify(is)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 }); await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
   });
 
   await runner.check('No errors in the page', async () => equal(errors, [], 'errors'));
