@@ -9,7 +9,7 @@ import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
-import { emptyState, toast } from '../pieces.js';
+import { announce, emptyState, toast } from '../pieces.js';
 import { go, lastText } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -30,7 +30,7 @@ function takenNote(x) {
     foot: /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, 'asked of two agents') : h('a', { href: `#errands/${x.from}?note=${x.id}` }, 'from an errand') });
   if (x.disputed) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': x.disputed.agent }, h('b', { class: 'mk-name' }, agentName(x.disputed.agent)), ' ', x.disputed.note)); // in its own colour and letters, hanging from the claim
   el.dataset.taken = x.id;
-  return { agent: x.agent, target: x.target, el };
+  return { id: 'taken/' + x.id, agent: x.agent, target: x.target, el };
 }
 const beside = P => id => (P.blocks.has(id) ? id : (P.chapter.footnotes || []).find(f => f.id === id && P.blocks.has(f.block))?.block);
 on('taken', () => {
@@ -39,7 +39,7 @@ on('taken', () => {
     for (const P of (work.anchorTexts || []).map(id => flow.pageOf(id)).filter(Boolean)) {
       const both = i => i.el.dataset.taken || i.el.dataset.two;
       for (const i of P.items.left.filter(both)) flow.drop(P, i.el);
-      for (const g of saidBeside(P).filter(both)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons });
+      for (const g of saidBeside(P).filter(both)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id });
       flow.settle(P);
     }
   });
@@ -102,7 +102,7 @@ async function missing(id, e) {
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
-  A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
+  A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
@@ -158,7 +158,7 @@ function pageOf(it, id) {
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
-  else if (now?.reader?.flow && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
+  else if (now?.reader?.flow && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };
