@@ -2600,7 +2600,7 @@ export class ArchiveIndex extends EventEmitter {
         const lower = base.toLowerCase();
         if (
           /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
-          / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)-/i.test(base)
+          / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
         ) {
           maybeSyncArtifact = true;
           break;

@@ -200,6 +200,22 @@ try {
     }
   });
 
+  await check('two looks with one picture, and one whose name is a word like any other: both are there', async () => {
+    for (const [name, other] of [['harbour', jpeg(1)], ['untitled', jpeg(2)]]) {
+      const a = await made(`alike-${name}`, { [`compositions/${name}.json`]: look('Harbour', '1'), [`compositions/${name}.jpg`]: jpeg(1), [`compositions/${name} 2.json`]: look('Harbour', '2'), [`compositions/${name} 2.jpg`]: other });
+      quiet(await a.pass());
+      assert.equal((await listCompositions(a.dir)).length, 2, name);
+    }
+  });
+
+  await check('an errand that has its answer stays before one that only tried more often; an answer you have not seen is new', async () => {
+    const { oneErrand } = await import('../server/sync/made.mjs');
+    const [tried, done] = [errand('Who?', { calls: { made: 3 }, answer: null, state: 'stopped' }), errand('Who?', { calls: { made: 2 } })];
+    for (const e of [oneErrand(tried, done), oneErrand(done, tried)]) assert.equal(e.state, 'done');
+    const [old, on] = [errand('Who?', { seenAt: '2026-05-01T10:06:00.000Z' }), errand('Who?', { calls: { made: 4 }, earlier: [{ claims: [] }], answer: { at: '2026-05-01T11:00:00.000Z', claims: [] } })];
+    assert.equal(oneErrand(old, on).seenAt, undefined);
+  });
+
   await check('an errand that read on is not put back by the other computer, where you only looked at it', async () => {
     const read = (n) => Array.from({ length: 2 }, (_, i) => ({ id: `p${i + 1}`, state: i < n ? 'read' : 'todo' }));
     const on = errand('Who?', { at: '2026-05-01T10:05:00.000Z', calls: { planned: 4, made: 4, ceiling: 5 }, parts: read(2), earlier: [{ answered: 'partly', claims: [claim('c1', 'Half')] }], answer: { answered: 'yes', claims: [claim('c2', 'All of it')] } });
@@ -221,10 +237,13 @@ try {
     const two = (agent, first, second) => ({ ...talk(['Who?']), agent, two: ['claude', 'codex'], participants: ['claude', 'codex'], updatedAt: '2026-05-01T12:00:00.000Z', turns: [{ id: 'turn-1', by: 'you', text: 'Who?', status: 'done' }, turn(2, 'claude', first), turn(3, 'codex', second)] });
     const states = (t) => t.turns.flatMap((x) => (x.claims || []).flatMap((y) => [y.state, y.proposalId, y.said?.state].filter(Boolean)));
     const said = (state) => ({ said: { by: 'codex', stance: 'disagree', why: 'No.', evidence: [], state } });
-    for (const [i, [one, other, want]] of [
+    const readBy = (t, first, second) => { for (const [n, done] of [[1, first], [2, second]]) t.turns[n].read = { status: done ? 'done' : 'streaming' }; return t; };
+    for (const [i, [one, other, want, reads]] of [
       [two('claude', [c('c1', 'left'), c('c2', 'open')], [c('c1', 'open')]), two('claude', [c('c1', 'open'), c('c2', 'taken', { proposalId: 'p-1' })], [c('c1', 'open')]), ['left', 'taken', 'p-1', 'open']],
       [two('claude', [c('c1', 'open', said('left'))], null), two('claude', [c('c1', 'open', said('open'))], null), ['open', 'left']],
       [two('claude', [c('c1', 'open')], null), two('codex', null, null), ['open']],
+      [readBy(two('claude', [c('c1', 'open', said('open'))], [c('c1', 'open')]), true, true), readBy(two('claude', [c('c1', 'open')], [c('c1', 'left')]), true, false), ['open', 'open', 'left'], ['done', 'done']],
+      [readBy(two('claude', [c('c1', 'open')], [c('c1', 'open', said('left'))]), true, false), readBy(two('claude', [c('c1', 'open', { said: { ...said('taken').said, proposalId: 'p-9' } })], [c('c1', 'open')]), false, true), ['open', 'taken', 'open', 'left'], ['done', 'done']],
       [two('claude', [c('c1', 'open')], null), two('codex', null, [c('c1', 'left')]), ['open', 'left']],
     ].entries()) {
       const out = [];
@@ -233,6 +252,7 @@ try {
         quiet(await a.pass());
         assert.deepEqual(await a.files('summons'), ['s-01.json'], `${i}: one conversation`);
         assert.deepEqual(states(await a.read('summons/s-01.json')), want, String(i));
+        if (reads) assert.deepEqual((await a.read('summons/s-01.json')).turns.slice(1).map((t) => t.read.status), reads);
         out.push(json(await a.read('summons/s-01.json')));
       }
       assert.equal(out[0], out[1], 'whichever lay under the name');

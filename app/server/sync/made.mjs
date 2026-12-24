@@ -38,14 +38,15 @@ const later = (a, b) => {
 const claimsOf = (errand) => [errand.answer, ...(Array.isArray(errand.earlier) ? errand.earlier : [])].flatMap((a) => (Array.isArray(a?.claims) ? a.claims : []));
 
 // How far an errand has come. When it was last touched says less: it is touched when you only look at it.
-const farOf = (e) => [Number(e.calls?.made) || 0, (Array.isArray(e.parts) ? e.parts : []).filter((p) => p?.state === 'read').length, (Array.isArray(e.earlier) ? e.earlier.length : 0) + (e.answer ? 1 : 0)];
+const farOf = (e) => [(Array.isArray(e.earlier) ? e.earlier.length : 0) + (e.answer ? 1 : 0), (Array.isArray(e.parts) ? e.parts : []).filter((p) => p?.state === 'read').length, Number(e.calls?.made) || 0];
 const further = (a, b) => { const [x, y] = [farOf(a), farOf(b)], i = x.findIndex((n, k) => n !== y[k]); return i < 0 ? later(a, b) : x[i] > y[i]; };
 
 /** One errand as two computers have it: the one that is further along, with what you decided and saw on either. */
 export function oneErrand(a, b) {
   const [first, second] = further(a, b) ? [a, b] : [b, a];
   const out = structuredClone(first);
-  const seen = [a.seenAt, b.seenAt].filter(Boolean).sort()[0];
+  // Seen is the answer you saw, not one that came later.
+  const seen = [a, b].filter((e) => e.answer?.at === out.answer?.at).map((e) => e.seenAt).filter(Boolean).sort()[0];
   if (seen && out.state === 'done') out.seenAt = seen;
   const decided = new Map(claimsOf(second).filter((c) => c.state && c.state !== 'open').map((c) => [`${c.id} ${c.text}`, c]));
   for (const claim of claimsOf(out)) {
@@ -77,13 +78,17 @@ function decide(to, from) {
 function oneTurn(a, b) {
   const [x, y] = [String(a?.text || ''), String(b?.text || '')];
   if (a?.by !== b?.by || (a?.by === 'you' ? x !== y : !x.startsWith(y) && !y.startsWith(x))) return null;
-  const far = (t) => [String(t.text || '').length, t.status === 'done' ? 1 : 0, t.read?.status === 'done' ? 1 : 0], [f, g] = [far(a), far(b)], i = f.findIndex((n, k) => n !== g[k]);
+  const far = (t) => [String(t.text || '').length, t.status === 'done' ? 1 : 0], [f, g] = [far(a), far(b)], i = f.findIndex((n, k) => n !== g[k]);
   const [first, second] = (i < 0 ? JSON.stringify(a) >= JSON.stringify(b) : f[i] > g[i]) ? [a, b] : [b, a], out = structuredClone(first);
   for (const claim of Array.isArray(out.claims) ? out.claims : []) {
     const its = (Array.isArray(second.claims) ? second.claims : []).find((c) => c.id === claim.id && c.text === claim.text);
     decide(claim, its);
-    if (claim.said?.why === its?.said?.why) decide(claim.said, its?.said);
+    // What the other agent said of it may have come on one computer only, or something else on each: then what you decided about stays.
+    if (!its?.said) continue;
+    if (!claim.said || (claim.said.why !== its.said.why && claim.said.state === 'open' && its.said.state !== 'open')) claim.said = structuredClone(its.said);
+    else if (claim.said.why === its.said.why) decide(claim.said, its.said);
   }
+  if (second.read?.status === 'done' && out.read?.status !== 'done') out.read = structuredClone(second.read);
   return out;
 }
 
@@ -154,7 +159,7 @@ export function leastOf(one, two) {
   if (a.whileWriting || b.whileWriting) {
     const alike = x.allowed === y.allowed && x.agent === y.agent, { agent, ...rest } = { ...y, ...x };
     out.whileWriting = { ...rest, allowed: alike ? (x.allowed ?? null) : x.allowed === false || y.allowed === false ? false : null, ...(alike && agent ? { agent } : {}) };
-    if ('ceiling' in rest) out.whileWriting.ceiling = less(x.ceiling, y.ceiling);
+    if ('ceiling' in rest) out.whileWriting.ceiling = Math.min(...[x, y].map((w) => w.ceiling ?? DEFAULT_DISCOVERY_SETTINGS.whileWriting.ceiling));
   }
   return out;
 }
@@ -215,7 +220,7 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
   const file = safeResolve(base, ...rel.split('/'));
   if (kind === 'picture') { // it goes with its look, and is left alone until that is here, unless it is the same
     const [one, two] = await Promise.all([file, copyAbs].map((at) => at && fs.readFile(at).catch(() => null)));
-    if (one && two && one.equals(two)) await moveToTrash(base, copyAbs);
+    if (one && two && one.equals(two) && !(await fs.stat(copyAbs.replace(/\.jpg$/i, '.json')).catch(() => null))) await moveToTrash(base, copyAbs);
     return true;
   }
   return withArchiveLock(base, NUMBERED[kind] && kind !== 'discovery' ? NUMBERED[kind].folder : /^(?:discovery|settings)$/.test(kind) ? 'connections' : kind, async () => {
