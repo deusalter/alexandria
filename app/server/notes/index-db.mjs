@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { bare, bareWithPlaces, plain } from '../bare.mjs';
 import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
-import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
+import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
 import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
@@ -1829,6 +1829,18 @@ function saidAround(all, rawQuery) {
   return { text: lead + said.slice(a, b) + (b < said.length ? '…' : ''), start: lead.length + from - a, end: lead.length + to - a };
 }
 
+/** The same for a note that begins with front matter. What it says itself comes first, and is never cut out together with
+    a piece of that; where the words stand in the front matter only, the line they stand in is shown. */
+function saidInside(all, rawQuery) {
+  const { bodyOffset } = parseFrontMatter(all), own = saidAround(all.slice(bodyOffset), rawQuery);
+  if (own.end > own.start) return own;
+  for (const line of all.slice(0, bodyOffset).split('\n')) {
+    const there = saidAround(line.trim(), rawQuery);
+    if (there.end > there.start) return there;
+  }
+  return own;
+}
+
 /** The notes at these paths, those that are gone left out; shared says another file has the same name. */
 export function queryNamed(db, paths) {
   const row = db.prepare('SELECT path, folder, name, ext, kind, title, stem_lower, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?');
@@ -1960,7 +1972,7 @@ export function queryListSearch(
       const id = r._ftsRowid;
       delete r._ftsRowid;
       Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0 } });
-      try { r.match = saidAround(body.get(id)?.text || '', q); } catch {}
+      try { r.match = (r.has_frontmatter ? saidInside : saidAround)(body.get(id)?.text || '', q); } catch {}
     }
   }
 
@@ -2006,8 +2018,9 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
         f.opening,
         f.words,
         f.mtime_ms AS mtimeMs,
-        notes_fts.said AS said,
-        CASE WHEN notes_fts.said IS NULL THEN snippet(notes_fts, 3, '[[', ']]', '…', 24) END AS snippet,
+        f.has_frontmatter AS front,
+        CASE WHEN f.has_frontmatter THEN coalesce(notes_fts.said, notes_fts.body) ELSE notes_fts.said END AS said,
+        CASE WHEN notes_fts.said IS NULL AND NOT f.has_frontmatter THEN snippet(notes_fts, 3, '[[', ']]', '…', 24) END AS snippet,
         bm25(notes_fts, 0.0, 10.0, 5.0, 1.0) AS rank
       FROM notes_fts
       JOIN files f ON f.path = notes_fts.path
@@ -2015,9 +2028,9 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
       ORDER BY rank ASC
       LIMIT ?
     `).all(...params);
-    return rows.map(({ said, ...r }) => {
+    return rows.map(({ said, front, ...r }) => {
       if (!said) return r;
-      const m = saidAround(said, q);
+      const m = (front ? saidInside : saidAround)(said, q);
       return { ...r, snippet: m.end > m.start ? `${m.text.slice(0, m.start)}[[${m.text.slice(m.start, m.end)}]]${m.text.slice(m.end)}` : m.text };
     });
   } catch {
