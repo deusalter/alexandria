@@ -10,6 +10,7 @@ import { startServer } from '../server/index.mjs';
 import { listOutbound, setExclusion } from '../server/memory/index.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { against, changeIn, layIn, readAnswer, takeOut } from '../server/team/hand.mjs';
+import { together } from '../ui/team/stand.js';
 
 const MS = 'ms-the-salt-assize', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-team-')), servers = []; let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log('PASS: ' + name); } catch (e) { failed++; console.log('FAIL: ' + name + ': ' + String(e.stack || e.message).replace(/\s+/g, ' ').slice(0, 600)); } };
@@ -100,6 +101,11 @@ await check('words you pointed at go along, and a great novel still fits on a co
   const notes = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`The Salt Assize/World/A rather long name for a page of notes, number ${i}.md`, 'x\n'])), long = 'Ines said “"no" is no answer”. '.repeat(1500), a = await open({ texts: [ONE, TWO + '\n' + long, THREE], notes }); says(WHY);
   equal((await a.call('POST', '/asked', { agent: 'antigravity', ask: 'x', about: { n: 2, part: { words: 'Never written.' } } })).status, 409, 'not there'); equal((await a.call('GET', '/asked')).asked.length, 0, 'and nothing is kept of it'); await a.ask({ agent: 'antigravity', about: { n: 2, part: { before: '', words: 'The carts stood ready.', after: '', at: 0 } } });
   const { prompt } = seen[0]; ok(prompt.length + prompt.match(/"/g).length < 32_000, 'length ' + prompt.length); ok(/pointed at, in \[ms-the-salt-assize\/02\]\nThe carts stood ready\./.test(prompt) && prompt.includes('more, which list_notes gives'), 'what it holds');
+});
+await check('what you are writing and what it wrote become one text; a paragraph you wrote in, if only at its end, stays yours', () => {
+  const was = 'Ines counted the baskets, and then the rakes.\n\nNobody spoke.\n\nThe horse stood.\n', put = (id, words, instead) => ({ id, at: was.indexOf(words), before: was.slice(0, was.indexOf(words)).slice(-48), words, after: was.slice(was.indexOf(words) + words.length).slice(0, 48), instead }), changes = [put('c1', 'baskets', 'sacks'), put('c2', 'rakes', 'men'), put('c3', 'Nobody spoke', 'Nobody asked')];
+  const theirs = changes.reduce((t, c) => t.replace(c.words, c.instead), was), one = (mine) => { const got = together(was, theirs, mine, changes); return [got.text, got.waits]; };
+  equal(one(was.replace('The horse stood.', 'The horse stood. It rained.')), [theirs.replace('The horse stood.', 'The horse stood. It rained.'), []], 'clear of it'); equal(one(was.replace('Nobody spoke.', 'Nobody spoke. Not one.')), [theirs.replace('Nobody asked.', 'Nobody spoke. Not one.'), ['c3']], 'added at the end'); equal(one('Then ' + was), ['Then ' + was.replace('Nobody spoke', 'Nobody asked'), ['c1', 'c2']], 'added at the beginning'); equal(together(was, theirs + '\nMore.\n', was, changes), null, 'somebody else wrote too');
 });
 await check('a note tells which novel it belongs to', async () => { const a = await open(), of = async (p) => (await (await fetch(`http://${a.srv.host}:${a.srv.port}/api/novel-of?path=${encodeURIComponent(p)}`, { headers: { 'X-Alexandria-Token': a.srv.token } })).json()); equal([(await of('The Salt Assize/World/The salt law.md')).novel?.id, (await of('Diary/Today.md')).among], [MS, [{ id: MS, title: 'The Salt Assize' }]], 'which'); });
 
