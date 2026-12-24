@@ -77,28 +77,59 @@ export function outline(list, scroll, sheet, named = () => {}) {
     const all = heads(),
       top = Math.min(...all.map(x => +x.tagName[1])),
       shown = all.filter(x => +x.tagName[1] <= top + (all.length > 12 ? 0 : 1)),
-      here = list.querySelector('.nc-note.on');
-    box?.remove();
-    list.querySelector('.nc-heads')?.remove();
-    box = null;
+      here = list.querySelector('.nc-note.on'),
+      had = rows.map(r => r.el);
+    for (const x of list.querySelectorAll('.nc-heads')) if (x !== box) x.remove();
     reads = all.map(x => x.tagName + x.textContent).join('\n');
     rows = [];
-    if (shown.length < 3 || !here) return void anew?.();
-    rows = shown.map(head => {
-      const n = all.indexOf(head);
-      const el = h('button', { type: 'button', class: +head.tagName[1] > top ? 'deep' : null, 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' }, head.textContent);
-      return { el, head, n };
-    });
-    box = h('div', { class: 'nc-heads', role: 'group', 'aria-label': 'In this note' }, rows.map(r => r.el));
-    box.addEventListener('click', e => {
-      const r = rows.find(x => x.el === e.target.closest('button'));
-      if (r && !carried) see(r.head);
-    });
-    box.addEventListener('keydown', key);
-    box.addEventListener('pointerdown', drag);
-    here.after(box);
+    if (shown.length < 3 || !here) {
+      box?.remove();
+      box = null;
+      return void anew?.();
+    }
+    if (!box) {
+      box = h('div', { class: 'nc-heads', role: 'group', 'aria-label': 'In this note' });
+      box.addEventListener('click', e => {
+        const r = rows.find(x => x.el === e.target.closest('button'));
+        if (r && !carried) see(r.head);
+      });
+      box.addEventListener('keydown', key);
+      box.addEventListener('pointerdown', drag);
+    }
+    rows = shown.map(head => ({ head, n: all.indexOf(head), says: head.textContent }));
+    again(had);
+    for (const [i, r] of rows.entries()) {
+      r.el.classList.toggle('deep', +r.head.tagName[1] > top);
+      if (box.children[i] !== r.el) box.insertBefore(r.el, box.children[i] || null);
+    }
+    if (here.nextSibling !== box) here.after(box);
     mark();
     anew?.();
+  }
+  /** What you press, or are at, stays under your hand: a row that says what it said is the button it was. They are known from
+      the top and from the end, since what you wrote is between the two; of the others by what they say, or by their number. */
+  function again(had) {
+    const take = (r, i) => ([r.el] = had.splice(i, 1)),
+      left = () => rows.filter(r => !r.el);
+    for (const r of rows) {
+      if (had[0]?.textContent !== r.says) break;
+      take(r, 0);
+    }
+    for (const r of left().reverse()) {
+      if (had.at(-1)?.textContent !== r.says) break;
+      take(r, had.length - 1);
+    }
+    for (const r of left()) {
+      const i = had.findIndex(x => x.textContent === r.says);
+      if (i >= 0) take(r, i);
+    }
+    if (left().length === had.length)
+      for (const r of left()) {
+        take(r, 0);
+        r.el.textContent = r.says;
+      }
+    for (const r of left()) r.el = h('button', { type: 'button', 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' }, r.says);
+    for (const x of had) x.remove();
   }
 
   /* Which block of the note a row names. It is asked for each time: what you write above it moves it on. */
@@ -115,18 +146,9 @@ export function outline(list, scroll, sheet, named = () => {}) {
       name = el.textContent,
       many = rows.length;
     if (k < 0) return null;
-    // What you were writing may have brought headings, also of the same name: they are counted from the side where you were not.
-    const field = body.querySelector('.md-edit'),
-      it = rows[k].head.isConnected ? rows[k].head : field?.matches('.is-head') ? field : null,
-      follows = (a, b) => !!a && !!b && !!(a.compareDocumentPosition(b) & 4),
-      all = heads(),
-      n = follows(field, it) ? -1 - all.filter(x => follows(it, x)).length : all.filter(x => follows(x, it)).length;
     sheet.close();
     fresh();
-    const head = it && heads().at(n),
-      row = rows.find(r => r.head === head);
-    if (row || head?.textContent === name) return row; // it may be too deep to stand here now
-    return near(name, k) || (rows.length === many ? rows[k] : null);
+    return rows.find(r => r.el === el) || near(name, k) || (rows.length === many ? rows[k] : null);
   }
   /** The row with this name that is nearest to where one stood. */
   const near = (name, k) =>
