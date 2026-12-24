@@ -60,7 +60,7 @@ await check('the place is the first words in sight, wherever you jump', async ()
 });
 await check('a chapter without a word in it can be scrolled past its title', async () => {
   const p = await t.page('#reader/' + EMPTY, { ready: `.book[data-text="${EMPTY}"] .text-title` }); await still(p);
-  const said = await p.evaluate(async (id) => { const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), title = P.querySelector('.text-title'); s.scrollTop += title.getBoundingClientRect().bottom - s.getBoundingClientRect().top + 40; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); if (title.getBoundingClientRect().bottom > s.getBoundingClientRect().top) return 'the title is still in sight'; const { textId, block } = AX.state.page.flow.place(); return [textId, block]; }, EMPTY);
+  const said = await p.evaluate(async (id) => { const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), title = P.querySelector('.text-title'); s.scrollTop += title.getBoundingClientRect().bottom - s.getBoundingClientRect().top + 4; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); if (title.getBoundingClientRect().bottom > s.getBoundingClientRect().top) return 'the title is still in sight'; const { textId, block } = AX.state.page.flow.place(); return [textId, block]; }, EMPTY);
   equal(JSON.stringify(said), JSON.stringify([EMPTY, null]), 'where you are'); await p.close();
 });
 await check('the way back keeps the keyboard while the page moves under it', async () => {

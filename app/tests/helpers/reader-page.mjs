@@ -156,7 +156,7 @@ await t.together(half([
   }),
   () => check('across two pages an agent’s words and their paragraph show the same number, in every theme, with paragraph numbers or without', async () => {
     const dir = path.join(t.dir, 'memory', 'agents', 'antigravity'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'ag-i-33', agent: 'antigravity', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-33:3', title: 'A title', text: 'Words of an agent beside the page.' }) + '\n');
-    const p = await t.page(M + '33', { w: 1920, h: 1160 }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); const wrong = {};
+    const p = await t.page(M + '33', { w: 1920, h: 1300 }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); const wrong = {};
     for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) for (const numbers of [false, true]) {
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await p.evaluate((n) => AX.state.page.flow.setType({ numbers: n }), numbers); await settle(p);
       const bad = await p.evaluate(() => { const P = AX.state.page, far = P.items.left.find((x) => x._shown && x.block.endsWith(':3')), mark = far?.el.querySelector('.who-no'), no = P.tethers.querySelector('.no'); if (!far) return 'no words'; const b = P.col.querySelector(`[data-block="${far.block}"]`);
