@@ -3,10 +3,12 @@
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
+import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { blocksOf, CALL, draw, fenceIn, headOf, linksByName, shuts } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const PDF = /\.pdf$/i;
+const CANVAS = /\.canvas$/i;
 const MAX_DEPTH = 4;
 const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
 const PDF_PLACE_RE = /^(?:page|height)=\d+(?:&\w+=[^&]*)*$/i;
@@ -498,7 +500,32 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
     return wrap;
   }
 
-  // Other attachment types (audio, csv, canvas, etc.): clean link inside `.md-embed`
+  const named = body => h('div', { class: 'md-embed', 'data-kind': 'shown' }, h('a', { class: 'md-embed-from wl', href: toNote(resolvedPath) }, parsed.alt || stem(resolvedPath)), body);
+  if (SOUND.test(resolvedPath) || FILM.test(resolvedPath)) return named(player(rawUrl(resolvedPath), resolvedPath, P?.stop));
+
+  // A list of values, and a canvas. Both are read again when their file changes.
+  if (VALUES.test(resolvedPath) || CANVAS.test(resolvedPath)) {
+    const body = h('div', { class: 'md-embed-body' }),
+      wrap = named(body),
+      put = el => body.replaceChildren(el || h('p', { class: 'md-embed-lost' }, 'This file could not be read.'));
+    let turn = 0;
+    wrap.again = async () => {
+      const mine = ++turn;
+      try {
+        const got = await fetch(rawUrl(resolvedPath));
+        if (!got.ok) throw new Error();
+        const text = await got.text(),
+          el = VALUES.test(resolvedPath) ? tableOf(text, stem(resolvedPath)) : (await import('./canvas-still.js')).canvasStill(P, resolvedPath, text, path => makePicture(path));
+        if (mine === turn) put(el);
+      } catch {
+        if (mine === turn) put(null);
+      }
+    };
+    wrap.again();
+    return wrap;
+  }
+
+  // Any other file: its name leads to it.
   return h(
     'span',
     { class: 'md-embed', 'data-kind': 'file' },
