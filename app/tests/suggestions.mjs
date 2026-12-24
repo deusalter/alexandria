@@ -46,6 +46,8 @@ await check('a picture stays where it is; only its caption can be changed', () =
 await check('quotations, sources, footnotes and notes to self are not touched', () => {
   const t = 'He wrote “the sea is cold” [@melville, 12] and left[^1]. <!-- check this --> It is so.\n\n> A cold sea.\n\n[^1]: Or so they say.', p = (words, instead) => proposal({ words, instead }, t, 0, t.length);
   equal([p('sea is cold', 'sea is wet'), p('[@melville, 12]', '[@melville, 13]'), p('left[^1]', 'left'), p('A cold sea', 'A wet sea'), p('check this', 'check'), p('Or so they say', 'So they say'), p('It is so', 'It is so [@plato]')], Array(7).fill(null), 'none'); equal(p('and left[^1]. ', 'and went[^1]. ')?.instead, 'went', 'the words beside them can be');
+  const said = (t, words, instead) => proposal({ words, instead }, t, 0, t.length); for (const q of ['"the sea is cold"', '“the sea is cold”.', '"the sea is cold",', '„the sea is cold“', '«\u00a0the sea is cold\u00a0»', '*"the sea is cold"*']) equal(said(`He wrote ${q} [@melville, 12] and left.`, 'sea is cold', 'sea is wet'), null, q);
+  equal(said('"Go," she said. He wrote "cold" [@melville].', 'she said', 'she cried')?.instead, 'cried', 'what stands between two quotations is yours'); equal(said('She said "go home" and went.', 'go home', 'go away')?.instead, 'away', 'and so is what somebody says in your story');
 });
 await check('a long chapter goes in pieces of whole paragraphs', () => { const par = 'word '.repeat(400).trim(), t = Array(9).fill(par).join('\n\n'), p = piecesOf(t); ok(p.length > 1 && p.every(([a, b]) => b - a <= 9000), 'pieces ' + JSON.stringify(p)); equal(p.map(([a, b]) => t.slice(a, b)).join(''), t, 'all of it'); });
 

@@ -56,6 +56,10 @@ const checks = [
     const whole = async (style) => { const [n, bad] = await signsApart(p); ok(n > 100, n + ' signs seen'); ok(!bad.length, style + ': ' + bad.length + ' of ' + n + ', such as ' + bad.slice(0, 4).join(', ')); }; await whole('as notes');
     await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.one'); await p.click('.src-style button'); await p.click('[role=menuitemradio]:has-text("MLA")'); await within(() => p.evaluate(() => [...document.querySelectorAll('.ed-cite')].some((x) => /\(Plato/.test(x.textContent))), 'in the line'); await p.keyboard.press('Escape'); await whole('in the line');
   }),
+  () => check('notes to one line stand beside it in the order of their numbers, whichever kind they are', async () => {
+    const { p } = await open('One[^1] two [@plato-phaedrus] three[^2] four [@yates-1966].\n\nFive [@melville-moby-dick] six[^3] seven [@plato-phaedrus] eight[^4].\n\n[^1]: a\n[^2]: b\n[^3]: c\n[^4]: d'); await within(async () => (await beside(p)).length === 8, 'eight notes');
+    for (const theme of ['mordant', 'glossa', 'tacet', 'selvedge']) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x, theme); await p.evaluate(() => document.fonts.ready); await within(async () => (await beside(p)).map((x) => x[0]).join('') === '12345678', theme).catch(async (e) => { throw new Error(e.message + ': ' + (await beside(p)).map((x) => x[0]).join('')); }); }
+  }),
   () => check('notes and footnotes are numbered in one run, and the works are listed after the words', async () => {
     const { p } = await open(); await within(async () => (await beside(p)).length === 3, 'three notes'); const n = await beside(p); equal(n.map((x) => x[0]), ['1', '2', '3'], 'numbers'); ok(/Plato/.test(n[0]) && /As I do/.test(n[1]) && /Yates/.test(n[2]), 'in the order they are read: ' + n.join(' | '));
     await within(async () => (await works(p)).length === 2, 'two works');

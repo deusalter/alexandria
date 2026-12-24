@@ -38,10 +38,12 @@ export async function settleSuggestions(archiveDir, id, states) {
 // ---- what is sent ----
 const plain = (t) => t.replace(/\r\n?/g, '\n');
 // Whose words are not the writer's own, or are signs with a meaning: no change may touch these.
+// Words in quotation marks, whichever, right before their source; a stop may stand between the two.
+const QUOTED = /(?:“[^”\n]*”|„[^“”\n]*[“”]|«[^»\n]*»|»[^«\n]*«|"[^"\n]*")[*_]{0,3}[.,;:!?…]{0,3}(?=\s*(?:\[[^[\]\n]*@|<!--\s*ax-quote))/g;
 function guarded(text) {
   const out = []; const add = (re, from = () => 0) => { for (const m of text.matchAll(re)) out.push([m.index + from(m), m.index + m[0].length]); };
   out.push(...hiddenIn(text));   // a picture stays; its caption is words
-  add(HELD); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(/“[^”\n]*”(?=\s*(?:\[[^[\]\n]*@|<!--\s*ax-quote))/g); add(/[\uE000-\uE0FF]/g); return out;
+  add(HELD); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(QUOTED); add(/[\uE000-\uE0FF]/g); return out;
 }
 // Pieces of whole paragraphs, each short enough to be answered soon: [[from, to]].
 export function piecesOf(text, from = 0, to = text.length) {
