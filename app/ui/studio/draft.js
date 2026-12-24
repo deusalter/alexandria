@@ -95,7 +95,7 @@ async function load(id, o, KEY, free, both) {
       const t = tally(went, text); const kept = tr.isUserEvent('structure.kept'), bare = how === 'replaced' || (how === 'restored' && !kept && !t.added);   // undone or done again, a replacement can take words away and bring none
       if (t.added || (bare && t.out)) came = [...came.slice(-999), { how, words: t.added, ...(bare && { out: t.out }), ...(kept && { kept: true }) }];
     }
-    if (alone) save(); else later();
+    later(); if (alone) save();                      // the copy in this window is due all the same: the archive may not answer
   }
   function later() { const now = Date.now(); since ||= now; clearTimeout(timer); timer = setTimeout(save, Math.max(0, Math.min(PAUSE, LONGEST - (now - since)))); keeping ||= setTimeout(journal, KEEP); }
   function save() {
