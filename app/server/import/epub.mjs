@@ -1135,6 +1135,48 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
   });
 }
 
+const LONE_NUMBER_RE = /^(?:[ivxlc]+|\d{1,3})\.?$/i, UNIT_ALONE_RE = /^(chapter|stave|canto|book|part|letter|act|section)\s+[\p{L}\d]+\.?$/iu;
+const loneNumber = (t) => { const s = cleanHeadingTitle(t); return LONE_NUMBER_RE.test(s) ? (/^\d/.test(s) ? Number(s) : romanToInt(s)) : null; };
+/**
+ * What belongs to one chapter and was cut into several, for each piece has a heading. Pieces of one file are joined where
+ * - a chapter's name has a number of its own under it, "I.", and the next ones have nothing but "II." and "III.": the parts of one story,
+ *   unless most of the book is cut so, for then these are its chapters;
+ * - a leaf with a drawing gives the name of the story that follows it, or "STAVE TWO" and the next leaf that stave's name, every time.
+ */
+function joinPieces(secs) {
+  const words = (sec) => wordsIn(sec.bodyItems), names = (sec) => (sec.heads || []).map((h) => h.text), gone = new Set();
+  const into = (first, sec, body) => { first.bodyItems = body; for (const id of sec.matchedFrags || []) first.matchedFrags.add(id); gone.add(sec); };
+  const stories = [];
+  secs.forEach((sec, i) => {
+    const said = names(sec), inOne = said.length === 1 && /^(.*\p{L}[.:])\s+(1|I)\.?$/u.exec(said[0].trim());
+    if (!(inOne || (said.length > 1 && loneNumber(said.at(-1)) === 1)) || /^(?:part|book|volume)\b/i.test(said[0])) return;
+    const parts = []; for (let j = i + 1; secs[j]?.fullPath === sec.fullPath && names(secs[j]).length === 1 && loneNumber(names(secs[j])[0]) === parts.length + 2; j++) parts.push(secs[j]);
+    if (parts.length) stories.push({ sec, parts, inOne });
+  });
+  if (stories.reduce((n, { parts }) => n + parts.length + 1, 0) * 2 < secs.filter((sec) => words(sec) >= SOME_WORDS).length) {
+    for (const { sec, parts, inOne } of stories) {
+      const last = sec.heads.at(-1);
+      if (inOne) { sec.heads = [{ ...last, text: inOne[1] }]; sec.bodyItems = [{ ...last, text: `${inOne[2]}.`, ids: [] }, ...sec.bodyItems]; }
+      else { sec.heads = sec.heads.slice(0, -1); sec.bodyItems = [last, ...sec.bodyItems]; }
+      sec.leadingHeadings = names(sec);
+      if (inOne && lettersOf(sec.tocTitle) === lettersOf(last.text)) sec.tocTitle = inOne[1];
+      for (const part of parts) into(sec, part, [...sec.bodyItems, ...part.heads, ...part.bodyItems]);
+    }
+  }
+  const leaf = (sec) => names(sec).length > 0 && !gone.has(sec) && words(sec) < SOME_WORDS && sec.bodyItems.some((it) => it.kind === 'image');
+  const units = secs.map((sec, i) => (leaf(sec) && names(sec).length === 1 && UNIT_ALONE_RE.test(names(sec)[0].trim()) ? i : -1)).filter((i) => i >= 0);
+  const staves = units.length > 2 && units.every((i, n) => (!n || i - units[n - 1] === 2) && secs[i + 1] && names(secs[i + 1]).length && !UNIT_ALONE_RE.test(names(secs[i + 1])[0].trim()));
+  secs.forEach((sec, i) => {
+    const next = secs[i + 1]; if (!next || next.fullPath !== sec.fullPath || !leaf(sec) || words(next) < SOME_WORDS) return;
+    const same = lettersOf(names(sec)[0]) === lettersOf(names(next)[0]);
+    if (!same && !(staves && units.includes(i))) return;
+    if (!same) sec.heads = [...sec.heads, ...next.heads];
+    sec.leadingHeadings = names(sec);
+    into(sec, next, [...sec.bodyItems.filter((it) => it.kind === 'image' || lettersOf(it.text) !== lettersOf(names(sec)[0])), ...(same ? next.heads.slice(1) : []), ...next.bodyItems]);
+  });
+  return secs.filter((sec) => !gone.has(sec));
+}
+
 /**
  * The book's own title over that of its first chapter is a half title: a leaf with nothing but titles on it, as they are left out
  * elsewhere. The lines under it are read in their order, without those that say who made the book and what it is (`leaf`). The chapter begins,
@@ -1664,7 +1706,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file));
 
   // 4. Split documents into sections, merging spine-chunk continuations
-  const rawSections = [];
+  let rawSections = [];
   let passedBodymatter = !bodymatterPath;
   const endnotesOnlyDocs = new Set();
 
@@ -1710,6 +1752,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   if (rawSections.length === 0) {
     throw httpError(400, 'No readable text could be extracted from this EPUB.');
   }
+  rawSections = joinPieces(rawSections);
 
   // 5. Partition into main body sections (first real page first!) vs backmatter (licences, transcriber's notes, colophons kept at the end!)
   const bodySections = [];
