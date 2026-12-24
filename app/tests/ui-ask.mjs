@@ -106,9 +106,9 @@ try {
     while ((node = walk.nextNode()) && node.data.trim().length < 40);
     const r = document.createRange();
     r.setStart(node, 0);
-    r.setEnd(node, 24);
+    r.setEnd(node, Math.min(node.length, 120)); // long enough to run over a line, which is held together by spaces of its own
     getSelection().addRange(r);
-    return r.toString().trim();
+    return r.toString().replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim();
   });
 
   await runner.check('a question about words is answered beside them, and says which words', async () => {
@@ -122,7 +122,7 @@ try {
     const q = asked.at(-1);
     must(q.agent === 'claude' && q.prompt === 'What is this about?' && !q.threadId, `sent ${JSON.stringify(q)}`);
     must(q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
-    must((await page.locator('.asked').textContent()).trim() === quote, 'the words are not marked');
+    must((await page.locator('.asked').textContent()).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim() === quote, 'the words are not marked');
     const near = await page.evaluate(() =>
       Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.asked').getBoundingClientRect().top),
     );
