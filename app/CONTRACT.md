@@ -275,7 +275,7 @@ Sources stand against your project's questions in one table projected directly f
       "plato-phaedrus::rn-001": {
         "rowKey": "plato-phaedrus",
         "questionId": "rn-001",
-        "entries": [{ "noteId": "rn-003", "title": "Thamus warns Theuth", "body": "", "status": "verified", "proposedBy": null, "claimId": "rn-002", "relation": "supports", "quote": "this discovery of yours will create forgetfulness", "workId": "w-phaedrus", "sourceId": "plato-phaedrus", "textId": "t-phaedrus-2", "blockId": "t-phaedrus-2:358", "start": 102, "end": 152, "page": "275a", "shortCitation": "Plato, Phaedrus, 275a", "shortCitationRuns": [{ "text": "Plato, " }, { "text": "Phaedrus", "italic": true }, { "text": ", 275a" }], "updated": "2026-12-22T12:00:00.000Z" }],
+        "entries": [{ "noteId": "rn-003", "title": "Thamus warns Theuth", "body": "", "status": "verified", "proposedBy": null, "claimId": "rn-002", "relation": "supports", "quote": "this discovery of yours will create forgetfulness", "workId": "w-phaedrus", "sourceId": "plato-phaedrus", "textId": "t-phaedrus-2", "blockId": "t-phaedrus-2:358", "start": 102, "end": 152, "page": "275a", "shortCitation": "Plato, Phaedrus, 275a", "shortCitationRuns": [{ "text": "Plato, " }, { "text": "Phaedrus", "italic": true }, { "text": ", 275a" }], "updated": "2026-12-22T12:00:00.000Z", "label": "Thamus warns Theuth", "tags": ["For"] }],
         "notFound": null
       }
     },
