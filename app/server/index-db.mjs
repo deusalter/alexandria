@@ -11,7 +11,7 @@ import { bare } from './bare.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
-import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 import { watchTree } from './watch-tree.mjs';
@@ -4077,7 +4077,7 @@ export class ArchiveIndex extends EventEmitter {
       mdByName.set(m.fileName, content);
       mdByKey.set(fileNameKey(m.fileName), { fileName: m.fileName, content });
       const num = numberInName(m.fileName);
-      if (num !== null && !mdByNum.has(num) && !owners.another(m.fileName, num)) mdByNum.set(num, { fileName: m.fileName, content });
+      if (num !== null && !mdByNum.has(num) && !isKeptFromObsidian(m.fileName) && !owners.anothers(m.fileName, num)) mdByNum.set(num, { fileName: m.fileName, content });
     }
 
     const usedMdFiles = new Set();

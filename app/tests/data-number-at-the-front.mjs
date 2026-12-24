@@ -11,6 +11,7 @@ import { captureArchiveSnapshot, classifyHistoryPath, listPageHistory, restorePa
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { listSyncConflicts, resolveSyncConflict } from '../server/sync/engine.mjs';
 import { classifyArchiveFile } from '../server/sync/names.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
@@ -68,6 +69,21 @@ await check('an earlier version that is kept beside a chapter is there to read, 
   }
   assert.equal((await d.shown()).length, all + names.length);
   assert.ok(kept.includes('2025-03-02-first-2026-12-01.md') && kept.includes('1st-march-2026-12-01.md') && kept.includes('one-2026-12-01.md'), kept.join());
+});
+
+await check('and so is the version of another computer, when you keep both', async () => {
+  const of = (name) => name.replace(/\.md$/, " (Desk's conflicted copy 2025-03-01).md");
+  const names = ['01-2-ropes.md', '02-two.md', '03-three.md', '2025-03-02-first.md'];
+  const d = await draft([['2 ropes', 'First.'], ['Two', 'Second.'], ['Three', 'Third.']], { '2025-03-02-first.md': 'Of March.' });
+  for (const name of names) await fs.writeFile(path.join(d.at, of(name)), `${name}, from there.\n`);
+  const conflicts = await listSyncConflicts(d.dir);
+  assert.equal(conflicts.length, names.length);
+  for (const c of conflicts) await resolveSyncConflict(d.dir, c.id, { choice: 'keep-both' });
+  const shown = await d.shown();
+  for (const name of names) assert.ok(shown.some(([, text]) => text === `${name}, from there.`), `that of ${name} is not shown: ${JSON.stringify(shown)}`);
+  assert.equal(shown.length, 2 * names.length);
+  await fs.unlink(path.join(d.at, '03-three.md'));
+  assert.equal((await d.shown())[2][1], '', 'nor is one shown for a chapter whose file is gone');
 });
 
 await check('what was kept from Obsidian beside a page of one day is no version of another day\'s page', async () => {

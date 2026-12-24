@@ -732,8 +732,8 @@ export async function createManuscript(archiveDir, body) {
   });
 }
 
-/** `theirs` says of a name whether another chapter has that file. */
-async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile, theirs) {
+/** `anothers` says of a file whether it belongs to another chapter. */
+async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile, anothers) {
   if (oldFile) {
     const oldPath = safeResolve(msDir, oldFile);
     try {
@@ -768,7 +768,7 @@ async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile, theirs)
     .map((e) => e.name)
     .sort();
   for (const name of mdFiles) {
-    if (numberInName(name) === chNum && !theirs(name)) {
+    if (numberInName(name) === chNum && !anothers(name)) {
       const candidatePath = safeResolve(msDir, name);
       try {
         const text = await fs.readFile(candidatePath, 'utf8');
@@ -853,7 +853,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
           ? existing.title
           : `Chapter ${chNum}`;
 
-    const { another } = fileOwners(chapters), theirs = (name) => another(name, chNum);
+    const owners = fileOwners(chapters), theirs = (name) => owners.another(name, chNum), anothers = (name) => owners.anothers(name, chNum);
     const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
     const wanted = `${nn}-${slugify(title, 'chapter')}.md`;
     const newFile = theirs(wanted) ? await chapterNameBeside(msDir, wanted, oldFile, { theirs }) : wanted;
@@ -864,7 +864,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       chNum,
       oldFile,
       newFile,
-      theirs
+      anothers
     );
     const currentRevision = currentDiskText !== null ? contentRevision(currentDiskText) : null;
 
@@ -935,7 +935,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
 
       const beforeWriteRename = checkRevision
         ? async () => {
-            const latest = await readExistingChapterOnDisk(msDir, chNum, oldFile, newFile, theirs);
+            const latest = await readExistingChapterOnDisk(msDir, chNum, oldFile, newFile, anothers);
             const latestRev = latest.currentText !== null ? contentRevision(latest.currentText) : null;
             if (expectedRev !== latestRev) {
               throw conflictError(latestRev, latest.currentText);

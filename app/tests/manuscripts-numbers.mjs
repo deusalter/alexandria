@@ -255,6 +255,29 @@ try {
     assert.deepEqual(Object.values((await getVersion(d.dir, d.id, version.id)).texts).map((t) => (t.text ?? t).trim()), ALL, 'and a version that is kept');
   });
 
+  await check('nor the version that another computer has of that other chapter, or what a rename left of it', async () => {
+    const copies = ["02-three (Desk's conflicted copy 2025-03-01).md", '02-three.sync-conflict-20250301-120000-ABCD123.md', '02-three-DESKTOP-ABC1234.md', '02-three 2.md', '02-three.conflict-20250301-120000-desk.md'];
+    for (const [theirs, former] of [...copies.map((c) => [c, false]), [copies[0], true], ['02-three.md', true]]) {
+      const d = await draft({ remove: false });
+      await fs.unlink(path.join(d.at, '02-two.md'));
+      const meta = JSON.parse(await fs.readFile(d.file, 'utf8'));
+      if (former) meta.chapters[2].formerFiles = ['02-three.md'];
+      else {
+        meta.chapters[2].file = '02-three.md';
+        await fs.rename(path.join(d.at, '03-three.md'), path.join(d.at, '02-three.md'));
+      }
+      await fs.writeFile(d.file, JSON.stringify(meta));
+      await fs.writeFile(path.join(d.at, theirs), 'Third, from there.\n');
+      const say = `${theirs}${former ? ', a name it had' : ''}`;
+      assert.equal((await d.open()).texts['02'].text, '', say);
+      assert.equal((await loadManuscriptForExport(d.dir, d.id)).chapters[1].rawText, '', say);
+      await d.save([[1, 'One'], [2, 'Too'], [3, 'Three']]);
+      assert.equal(await fs.readFile(path.join(d.at, theirs), 'utf8'), 'Third, from there.\n', `${say}, after another title`);
+      await d.save([[1, 'One'], [3, 'Three']]);
+      assert.ok((await fs.readdir(d.at)).includes(theirs), `${say}, after the chapter was removed`);
+    }
+  });
+
   await check('naming or removing a chapter whose file is gone leaves the file of another where it is', async () => {
     for (const second of [[[2, 'Too']], []]) {
       const d = await besideItsNumber();

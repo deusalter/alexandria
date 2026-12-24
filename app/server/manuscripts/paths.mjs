@@ -4,7 +4,7 @@ import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atom
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
-import { detectCloudPlaceholder, isSyncTempFile, numberInName } from '../sync/names.mjs';
+import { detectCloudPlaceholder, isSyncTempFile, numberInName, originalNameOf } from '../sync/names.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 
 export { numberInName };
@@ -313,7 +313,7 @@ export async function findChapterFileOnDisk(msDir, chapter, dirEntries, chapters
   const chNum = chapter && Number.isInteger(Number(chapter.n)) ? Number(chapter.n) : null;
   if (chNum != null) {
     const owners = fileOwners(chapters);
-    const its = mdFiles.filter((name) => numberInName(name) === chNum && !isKeptFromObsidian(name) && !owners.another(name, chNum));
+    const its = mdFiles.filter((name) => numberInName(name) === chNum && !isKeptFromObsidian(name) && !owners.anothers(name, chNum));
     // Yours before what a sync program copied, which sorts first; that is only for when nothing else is left.
     const file = its.length > 1 ? its.find((name) => copyOfChapter(name, mdFiles) === null) || its[0] : its[0];
     if (file) return { file, fullPath: safeResolve(msDir, file) };
@@ -464,11 +464,42 @@ export async function discoverUnlistedChapters(
   return discovered;
 }
 
-/** Which file a chapter has: `chapters` are those of the draft now, and `give` tells of a name that one gets. */
+/**
+ * Which file a chapter has: `chapters` are those of the draft now, and `give` tells of a name that one gets. `another` says
+ * whether a name is that of another chapter, and `anothers` whether a file that is there belongs to one: it is its file, or has
+ * a name that only others had before, or is another computer's version of such a file.
+ */
 export function fileOwners(chapters) {
-  const key = (name) => name.normalize('NFC').toLowerCase(), owners = new Map();
-  for (const c of chapters) if (typeof c?.file === 'string' && c.file && !owners.has(key(c.file))) owners.set(key(c.file), Number(c.n));
-  return { give: (name, n) => owners.set(key(name), Number(n)), another: (name, n) => (owners.get(key(name)) ?? Number(n)) !== Number(n) };
+  const key = (name) => name.normalize('NFC').toLowerCase(), owners = new Map(), had = new Map(), names = [];
+  const list = Array.isArray(chapters) ? chapters : [];
+  for (const c of list) {
+    if (typeof c?.file === 'string' && c.file && !owners.has(key(c.file))) owners.set(key(c.file), Number(c.n));
+    for (const name of [c?.file, ...(Array.isArray(c?.formerFiles) ? c.formerFiles : [])]) {
+      if (typeof name !== 'string' || !name) continue;
+      names.push(name);
+      had.set(key(name), [...(had.get(key(name)) || []), Number(c.n)]);
+    }
+  }
+  const whose = (name) => {
+    if (owners.has(key(name))) return [owners.get(key(name))];
+    if (had.has(key(name))) return had.get(key(name));
+    const from = isKeptFromObsidian(name) ? null : originalNameOf(name) || copyOfChapter(name, names)?.originalName;
+    return from && from !== name ? whose(from) : [];
+  };
+  return {
+    give: (name, n) => owners.set(key(name), Number(n)),
+    another: (name, n) => (owners.get(key(name)) ?? Number(n)) !== Number(n),
+    anothers: (name, n) => { const its = whose(name); return its.length > 0 && !its.includes(Number(n)); },
+  };
+}
+
+/**
+ * What a file is called that is kept beside the chapter file `stem`: without the number of that chapter, so that it is one by
+ * itself. A title may begin with a number too: under that of another chapter it would not be shown, so `word` goes before it.
+ */
+export function stemBesideChapter(stem, word) {
+  const own = stem.replace(/^\d{1,3}(?:[\s._-]+|$)/, '').trim() || 'chapter';
+  return readChapterName(own).n === null ? own : `${word}-${own}`;
 }
 
 /**
