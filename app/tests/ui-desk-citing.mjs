@@ -49,7 +49,7 @@ const checks = [
   () => check('with only the page in sight, Read and Change stand below the citation', async () => {
     const { p } = await open('As he says [@melville-moby-dick, 42] and goes on.', [{ ...MELVILLE, 'x-alexandria': { workId: 'w-one' } }]); await p.waitForSelector('.fnote.cited'); await p.click('.ed-cite'); await p.waitForSelector('.fnote .cite-acts button');
     await p.keyboard.press('Control+k'); await p.keyboard.type('Only the page'); await p.keyboard.press('Enter'); await p.waitForSelector('.desk-host.only'); await p.waitForSelector('.cite-offer:not([hidden]) .cite-acts button');
-    ok(await p.isVisible('.cite-offer .cite-print'), 'how it prints'); await p.keyboard.press('Tab'); await p.waitForFunction(() => document.activeElement.textContent === 'Read');
+    await p.waitForFunction(() => /Melville/.test(document.querySelector('.cite-offer .cite-print')?.textContent)); await p.keyboard.press('Tab'); await p.waitForFunction(() => document.activeElement.textContent === 'Read');
   }),
   () => check('what stands below a citation is reached by Tab, and a slow press on it works', async () => {
     const { p } = await open('As he says [@melville-moby-dick, 42].', [{ ...MELVILLE, 'x-alexandria': { workId: 'w-one' } }]); await p.waitForSelector('.fnote.cited'); await p.click('.ed-cite'); await p.waitForSelector('.fnote .cite-acts button'); const names = await p.locator('.cite-acts button').allTextContents(), focused = () => p.evaluate(() => document.activeElement.textContent); equal(names, ['Read', 'Change'], 'both');
