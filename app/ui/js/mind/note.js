@@ -29,7 +29,7 @@ const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks
 export async function note(P, at) {
   const moves = movesAhead(); // asked before the note is read: it may be moved meanwhile
   let n;
-  const lead = (path, how) => (P.beside ? P.beside.to(path) : go(toNote(path), how));
+  const lead = (path, how, at) => (P.beside ? P.beside.to(path, at) : go(toNote(path) + (at ? '?at=' + encodeURIComponent(at) : ''), how));
   // A slow one has its name already.
   const name = P.path && h('h1', { class: 'ns-title' }, stem(P.path)),
     slow = setTimeout(() => name && P.leaf.append(name), 300);
@@ -72,21 +72,31 @@ export async function note(P, at) {
     }
   };
   const { learn: learned, find: resolved } = linksOf(n.outgoingLinks);
+  const spot = target => (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '');
   const link = (target, shown) => {
+    target = target.trim();
     const l = resolved(target),
-      path = l && l.resolvedPath;
+      path = l && l.resolvedPath,
+      at = target.indexOf('#'),
+      here = !at || (at > 0 && !!path && path === P.path); // in this note: it goes there each time, and nothing is read again
     return h(
       'a',
       {
         class: 'wl' + (l && !path ? ' new' : ''),
         'data-to': path ? null : target,
-        href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '') : '#',
-        onclick: path
-          ? null
-          : e => {
+        href: path ? toNote(path) + spot(target) : '#',
+        onclick: here
+          ? e => {
+              if (e.ctrlKey || e.metaKey || e.shiftKey) return;
               e.preventDefault();
-              follow(target, l);
-            },
+              arrive(target.slice(at + 1));
+            }
+          : path
+            ? null
+            : e => {
+                e.preventDefault();
+                follow(target, l);
+              },
       },
       shown,
     );
@@ -99,11 +109,12 @@ export async function note(P, at) {
   };
   async function follow(target, l, from) {
     // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in, when that is shown in this one
+    if (!from && target.startsWith('#')) return arrive(target.slice(1));
     await save(); // a new note has its place only now
     try {
-      const x = l ? null : await ask('/api/notes/resolve', { target, from: from || P.path || '' });
+      const x = l ? null : await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
       const path = x && x.resolvedPath;
-      if (path) return lead(path);
+      if (path) return lead(path, undefined, target.split('#').slice(1).join('#'));
       const to = target.split('#')[0].replace(/^\/+/, ''),
         home = from ? parent(from) : P.folder,
         folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
@@ -516,14 +527,15 @@ export async function note(P, at) {
   P.leaf.append(scroll);
   fit();
   document.fonts.ready.then(fit);
-  const aside = margin(P, n, scroll, body.el),
+  const aside = margin(P, n, scroll, body.el, body.written),
     heads = outline(P.col, scroll, body);
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
   P.words = body;
   P.leave = () => (document.activeElement === title ? unnamed() : body.close()); // Esc, wherever you are in it
   if (!P.path) title.focus({ preventScroll: true });
-  if (at) {
+  /** To a heading or a block of this note. */
+  function arrive(at) {
     const t = placeIn(body.el, body.text(), at);
     for (let c = t; (c = c?.closest('.md-call.is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
     if (t) t.scrollIntoView({ block: at.startsWith('^') ? 'center' : 'start' });
@@ -532,6 +544,7 @@ export async function note(P, at) {
       setTimeout(() => t.classList.remove('arrived'), 1400);
     }
   }
+  if (at) arrive(at);
   P.stop.push(async () => {
     clearTimeout(timer);
     body.close();
