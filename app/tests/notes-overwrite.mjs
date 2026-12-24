@@ -569,6 +569,8 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
+    // This window hears of no change, as when its line to the server is down: an open note follows its file, and only the revision may tell here.
+    await page.route('**/api/events*', (r) => r.abort());
     await page.goto(`${srv.baseUrl}/ui/index.html#human-memory`, { waitUntil: 'load' });
     await page.locator('.nc-dir', { hasText: 'field' }).first().click();
     await page.locator('.fp-row', { hasText: 'harbour-ui' }).first().click();
