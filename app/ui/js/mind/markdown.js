@@ -3,7 +3,7 @@
 import { h } from '../dom.js';
 import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/,
+const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
   HEAD = /^#{1,6}(\s|$)/,
   RULE = /^ {0,3}([-*_])( *\1){2,} *$/,
   QUOTE = /^ {0,3}>/;
@@ -70,13 +70,19 @@ const TASK_LABELS = {
   '!': 'Important',
 };
 
+/** Whether a line ends the code that a fence of these signs began. */
+export const shuts = (line, fence) => line.trim().startsWith(fence) && !line.trim().slice(fence.length).replaceAll(fence[0], '').trim();
+/** The fence that begins code inside an item of a list: set in, or right after its sign. */
+export const fenceIn = line => /^(?:\s+|\s*(?:[-*+]|\d{1,9}[.)])\s+)(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
+
 const footSlug = id => String(id).toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
 const jumpBehavior = () => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
 /** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none. */
 export function blocksOf(src) {
   const lines = [];
-  for (let i = 0; i <= src.length;) {
+  // Some programs begin a file with a sign nobody sees. It belongs to no block, and stays.
+  for (let i = src[0] === '\uFEFF' ? 1 : 0; i <= src.length;) {
     let j = src.indexOf('\n', i);
     if (j < 0) j = src.length;
     lines.push({ at: i, end: j, text: src.slice(i, j).replace(/\r$/, '') });
@@ -111,11 +117,7 @@ export function blocksOf(src) {
       m;
     if ((m = FENCE.exec(l.text))) {
       z = i + 1;
-      while (
-        z < lines.length &&
-        !(lines[z].text.trim().startsWith(m[1]) && !lines[z].text.trim().slice(m[1].length).replaceAll(m[1][0], '').trim())
-      )
-        z++;
+      while (z < lines.length && !shuts(lines[z].text, m[1])) z++;
       z = Math.min(z, lines.length - 1);
       push('code', i, z);
     } else if (/^\s*\$\$/.test(l.text)) {
@@ -140,15 +142,19 @@ export function blocksOf(src) {
       push('table', i, z);
     } else if (ITEM.test(l.text)) {
       for (;;) {
+        // Code in an item goes on to its end, also over empty lines. Without an end it is read like other lines.
+        const fence = fenceIn(lines[z].text),
+          shut = fence ? lines.findIndex((x, k) => k > z && shuts(x.text, fence)) : -1;
+        if (shut > 0) z = shut;
         const n = lines[z + 1];
         if (!n) break;
         if (!blank(n)) {
-          if (HEAD.test(n.text) || (FENCE.test(n.text) && !/^\s/.test(n.text))) break;
+          if (HEAD.test(n.text) || /^(?:`{3}|~{3}|>)/.test(n.text) || (RULE.test(n.text) && !/^\s/.test(n.text))) break;
           z++;
           continue;
         }
         const after = lines[z + 2];
-        if (after && !blank(after) && (ITEM.test(after.text) || /^\s{2,}/.test(after.text))) z += 2;
+        if (after && !blank(after) && (ITEM.test(after.text) || /^(?:\s{2,}|\t)/.test(after.text))) z += 2;
         else break;
       }
       push('list', i, z);
@@ -285,73 +291,114 @@ export function inline(text, ctx) {
   return out;
 }
 
+/* A list. What stands in an item is drawn as it would be on the page: words, code, a table, a quotation, a list. */
 function list(src, ctx, base) {
-  const root = { depth: -1, el: null, kids: [] };
-  const stack = [root];
-  let at = 0;
-  for (const whole of src.split('\n')) {
-    const line = whole.replace(/\r$/, ''),
-      m = ITEM.exec(line),
-      start = at;
+  const root = { depth: -1, parts: [] };
+  let stack = [root],
+    at = 0,
+    code = null, // the fence that is open, and how far it is set in
+    gap = false; // the line before is empty
+  /** A line of an item, and where its words stand in the source. */
+  const say = (item, text, from) => {
+    if (!item.parts.at(-1)?.lines) item.parts.push({ lines: [] });
+    item.parts.at(-1).lines.push({ text, from });
+  };
+  const rows = src.split('\n').map(x => x.replace(/\r$/, ''));
+  const opens = (i, text, deep) => {
+    const m = FENCE.exec(text);
+    if (m && rows.slice(i + 1).some(x => shuts(x, m[1]))) code = { fence: m[1], deep };
+  };
+  src.split('\n').forEach((whole, i) => {
+    const line = rows[i],
+      from = base + at,
+      last = stack.at(-1),
+      m = !code && ITEM.exec(line);
     at += whole.length + 1;
-    if (!m) {
-      const last = stack.at(-1);
-      if (line.trim() && last !== root) last.body.push('\n' + line.trim());
-      continue;
+    if (m) {
+      const depth = m[1].replaceAll('\t', '    ').length;
+      while (stack.length > 1 && stack.at(-1).depth >= depth) stack.pop();
+      let text = line.slice(m[0].length),
+        box = null;
+      const t = TASK_MARK.exec(text);
+      if (t) {
+        box = { on: /[xX]/.test(t[1]), mark: t[1], at: from + m[0].length + 1 };
+        text = text.slice(t[0].length);
+      }
+      const over = stack.at(-1),
+        item = { depth, sign: /\d/.test(m[2]) ? m[2].at(-1) : '', n: parseInt(m[2], 10), box, parts: [] };
+      say(item, text, from + line.length - text.length);
+      if (!over.parts.at(-1)?.items) over.parts.push({ items: [] });
+      over.parts.at(-1).items.push(item);
+      stack.push(item);
+      gap = false;
+      return opens(i, text, m[0].length);
     }
-    const depth = m[1].replaceAll('\t', '    ').length;
-    while (stack.length > 1 && stack.at(-1).depth >= depth) stack.pop();
-    let text = line.slice(m[0].length),
-      box = null;
-    const t = TASK_MARK.exec(text);
-    if (t) {
-      const mark = t[1];
-      box = { on: /[xX]/.test(mark), mark, at: base + start + m[0].length + 1 };
-      text = text.slice(t[0].length);
+    if (last === root) return;
+    if (code) {
+      const text = line.slice(Math.min(code.deep, /^\s*/.exec(line)[0].length));
+      if (shuts(line, code.fence)) code = null;
+      return say(last, text, from + line.length - text.length);
     }
-    const item = { depth, ordered: /\d/.test(m[2]), n: parseInt(m[2], 10), box, body: [text], kids: [] };
-    stack.at(-1).kids.push(item);
-    stack.push(item);
-  }
-  // Bullets after numbers are a list of their own.
-  const draw = kids => {
-    const runs = [];
-    for (const k of kids) (runs.length && runs.at(-1)[0].ordered === k.ordered ? runs.at(-1) : (runs.push([]), runs.at(-1))).push(k);
-    return runs.length > 1 ? h('div', null, runs.map(one)) : one(runs[0]);
+    const text = line.trimStart(),
+      deep = line.length - text.length;
+    if (gap && text) {
+      // After an empty line it belongs to the item it is set in under.
+      const far = line.slice(0, deep).replaceAll('\t', '    ').length,
+        k = stack.findLastIndex(x => x !== root && x.depth < far);
+      if (k > 0) stack = stack.slice(0, k + 1);
+    }
+    gap = !text;
+    say(stack.at(-1), text, from + deep);
+    opens(i, text, deep);
+  });
+  // Bullets after numbers are a list of their own, and so are numbers with another sign after them.
+  const draw = items => {
+    const parts = [];
+    for (const k of items) (parts.length && parts.at(-1)[0].sign === k.sign ? parts.at(-1) : (parts.push([]), parts.at(-1))).push(k);
+    return parts.length > 1 ? h('div', null, parts.map(one)) : one(parts[0]);
   };
-  const one = kids => {
-    const ordered = kids[0].ordered;
-    return h(
-      ordered ? 'ol' : 'ul',
-      { start: ordered && kids[0].n !== 1 ? kids[0].n : null },
-      kids.map(k =>
-        h(
-          'li',
-          {
-            class: k.box ? 'md-task' + (k.box.on ? ' done' : '') + (k.box.mark === '-' ? ' cancelled' : '') : null,
-            'data-task': k.box ? k.box.mark : null,
-          },
-          k.box
-            ? h('button', {
-                type: 'button',
-                class: 'md-box',
-                role: 'checkbox',
-                'aria-checked': String(k.box.on),
-                'aria-label': TASK_LABELS[k.box.mark] || 'Task',
-                'data-task': k.box.mark,
-                onclick: e => {
-                  e.stopPropagation();
-                  ctx.tick(k.box.at, !k.box.on);
-                },
-              })
-            : null,
-          h('span', runs(k.body.join('')), inline(k.body.join(''), ctx)),
-          k.kids.length ? draw(k.kids) : null,
-        ),
-      ),
+  const one = items => h(items[0].sign ? 'ol' : 'ul', { start: items[0].sign && items[0].n !== 1 ? items[0].n : null }, items.map(item));
+  const item = k =>
+    h(
+      'li',
+      {
+        class: k.box ? 'md-task' + (k.box.on ? ' done' : '') + (k.box.mark === '-' ? ' cancelled' : '') : null,
+        'data-task': k.box ? k.box.mark : null,
+      },
+      k.box
+        ? h('button', {
+            type: 'button',
+            class: 'md-box',
+            role: 'checkbox',
+            'aria-checked': String(k.box.on),
+            'aria-label': TASK_LABELS[k.box.mark] || 'Task ' + k.box.mark,
+            'data-task': k.box.mark,
+            onclick: e => {
+              e.stopPropagation();
+              ctx.tick(k.box.at, !k.box.on);
+            },
+          })
+        : null,
+      k.parts.flatMap((p, i) => (p.items ? draw(p.items) : said(p.lines, !i))),
     );
+  /** The lines of an item: its first words stand beside its sign, whatever follows stands under them. */
+  const said = (lines, first) => {
+    const body = lines.map(l => l.text).join('\n'),
+      blocks = blocksOf(first && ITEM.test(lines[0].text) ? 'x'.repeat(lines[0].text.length) + body.slice(lines[0].text.length) : body),
+      starts = [];
+    let to = 0;
+    for (const l of lines) {
+      starts.push([to, l.from]);
+      to += l.text.length + 1;
+    }
+    const tick = (at, on) => {
+      const [a, z] = starts.findLast(([a]) => a <= at);
+      ctx.tick(z + at - a, on);
+    };
+    const beside = first && (!blocks[0] || (blocks[0].kind === 'text' && blocks[0].start === 0)) ? body.slice(0, blocks.shift()?.end || 0) : null;
+    return [beside === null ? null : h('span', runs(beside), inline(beside, ctx)), ...inside(blocks, body, { ...ctx, tick })];
   };
-  return root.kids.length ? draw(root.kids) : h('p', null, src);
+  return root.parts.length ? draw(root.parts.flatMap(p => p.items || [])) : h('p', null, src);
 }
 function table(src, ctx) {
   // A line of a cell's own ends it, also between two backticks. Only a row that would have too many cells then is read
