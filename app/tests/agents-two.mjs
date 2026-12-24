@@ -476,6 +476,25 @@ try {
     }
     await at.srv.close();
   });
+
+  await check('a closed name you typed yourself goes to both as you typed it, also asked twice, and still from nowhere else', async () => {
+    const at = await open('typed-name', { harbour: ['A quiet evening.', 'He wrote beside [[Letters]] that the lamp went out by ten.'], letters: [WIND] });
+    await setExclusion(at.dir, 'w-letters', true, { label: 'Letters' });
+    const seen = [];
+    setConversationRunner(agents(seen));
+    const prompt = 'Does [[Letters]] say when the lamp went out?', line = `The question: ${prompt}`;
+    const { id } = await at.ask({ prompt });
+    await at.until(id);
+    await at.call('POST', `/api/two/${id}/go-on`, { prompt });
+    await at.until(id);
+    assert.equal(seen.length, 8);
+    for (const s of seen) {
+      assert.equal(s.prompt.split(line).length, 2, s.prompt);
+      const rest = s.prompt.replace(line, '');
+      assert.ok(rest.includes('beside [[…]] that') && !rest.includes('Letters'), rest);
+    }
+    await at.srv.close();
+  });
 } finally {
   resetConversationRunner();
   setTwoFreeMemory(null);
