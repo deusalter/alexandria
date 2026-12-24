@@ -180,7 +180,7 @@ export function mount(host, route, ctx) {
   const visiting = () => visit.on ? { visit: visit.began ?? at?.book ?? null, sought } : {}, spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at, was: true, ...visiting() }; };
   function leave(to) { const p = spot(); if (p) trail.push({ ...p, to }); if (trail.length > 20) trail.shift(); }
   // False when the chapter could not be brought: you stay where you are, and can try again.
-  async function go(p, again = () => go(p)) { plate.close(true); try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } }
+  async function go(p, again = () => go(p)) { putOut(); plate.close(true); try { await flow.go(p.textId, { block: p.block, at: p.at ?? p.start ?? 0, end: p.end, top: p.at != null ? .02 : .3, come: p.sought || (!p.was && [p.block, p.to || p.block]) }); return true; } catch (e) { if (!dead) trouble(e, again); return false; } }
   let stuck = null; function trouble(e, again) { if (flow.active) say(e.message, { word: 'Try again', fn: again }); else { stuck?.remove(); stuck = ctx.stuck(e.message, () => { stuck.remove(); stuck = null; again(); }); scroller.append(stuck); } }
   const landed = () => { visit.ends(); at = flow.place() || at; tellPlace(); };   // where you went yourself, or came back to your own place, is where you are
   async function jump(p) { aloud?.away(); leave(p.textId); if (await go(p, () => jump(p))) landed(); else trail.pop(); }
@@ -244,7 +244,10 @@ export function mount(host, route, ctx) {
 
   // ---- contents, search, type ----
   const press = (b, yes) => b.setAttribute('aria-expanded', String(yes)), words = typeof Highlight === 'function' ? new Highlight() : null; if (words) CSS.highlights.set('page-find', words);
-  function highlight(q) { if (!words) return; words.clear(); const re = q && q.length > 1 && pattern(q); if (!re) return; for (const b of flow.active?.blocks.values() || []) { const t = b.el._text; if (!t) continue; re.lastIndex = 0; for (let m; (m = re.exec(t));) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); if (!m[0].length) re.lastIndex++; } } }
+  // A looked-up word lit where you went to it: until you take hold of the page, press Escape or go elsewhere.
+  let atPlace = false; const putOut = () => { if (!atPlace) return false; atPlace = false; words?.clear(); return true; };
+  scroller.addEventListener('pointerdown', putOut);
+  function highlight(q) { if (!words) return; atPlace = false; words.clear(); const re = q && q.length > 1 && pattern(q); if (!re) return; for (const b of flow.active?.blocks.values() || []) { const t = b.el._text; if (!t) continue; re.lastIndex = 0; for (let m; (m = re.exec(t));) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); if (!m[0].length) re.lastIndex++; } } }
   let looking = '';
   // What opens over the left margin is as wide as the margin allows.
   function sideWidth() { const g = flow.geo, col = flow.active ? flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left : 0; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); }
@@ -262,7 +265,7 @@ export function mount(host, route, ctx) {
 
   // ---- a word looked up: in the language of its passage, and in your other places ----
   const lit = (word) => {   // where else it stands on this chapter's pages; the rest of the archive is listed
-    if (!words) return; words.clear(); if (word.length < 2) return;
+    if (!words) return; atPlace = false; words.clear(); if (word.length < 2) return;
     const whole = new RegExp('(?<![\\p{L}\\p{M}])' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{M}])', 'giu');
     for (const b of flow.active?.blocks.values() || []) for (const m of b.el._text?.matchAll(whole) || []) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); }
   };
@@ -270,9 +273,10 @@ export function mount(host, route, ctx) {
   let lookedUp = null; const keepWord = () => { if (lookedUp && store.get('words.keep', true)) ctx.api('POST', '/api/words', lookedUp).then(({ word }) => { if (word) ctx.A.meta.words = true; }).catch((e) => console.error(e)); };
   const look = ctx.api && makeWord({ host: root, api: ctx.api, width: sideWidth, light: lit, found: keepWord, yours: () => !!ctx.A.meta.words,
     go: async (hit, met) => {
-      if (hit.kind !== 'passage' || !book.chapter(hit.textId)) return ctx.go?.(hit.open);
+      // In another book the address says which words to light.
+      if (hit.kind !== 'passage' || !book.chapter(hit.textId)) return ctx.go?.(hit.kind === 'passage' && hit.end > hit.start && hit.open.includes('?at=') ? `${hit.open}&start=${hit.start}&end=${hit.end}` : hit.open);
       await jump({ textId: hit.textId, block: hit.block, start: hit.start });
-      lit(met); scroller.addEventListener('pointerdown', () => words?.clear(), { once: true });   // lit until you take hold of the page
+      lit(met); atPlace = true;
     },
     onClose: (from) => { if (from) home(); } });
   function lookUp(sel) {
@@ -335,7 +339,7 @@ export function mount(host, route, ctx) {
     if (e.ctrlKey && e.altKey) return;   // AltGr: a sign is being typed
     if (e.altKey && k === 'ArrowLeft' && trail.length && !(typing && optionWrites(e))) { done(); back(); return; }
     if (typing && !((alt || e.altKey && !e.ctrlKey && !optionWrites(e)) && letters[low])) return;
-    if (k === 'Escape') { if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (original?.key(e)) done(); return; }
+    if (k === 'Escape') { if (!ocrCrop.hidden) { done(); hideCrop(); } else if (!ocrNotice.hidden) { done(); hideOcrNotice(); } else if (passage.letGo()) done(); else if (notes.showing) { done(); notes.hide(); getSelection().removeAllRanges(); } else if (line.open) { done(); line.close(); } else if (look?.open) { done(); look.close(); } else if (panel.open) { done(); panel.close(); } else if (putOut()) done(); else if (original?.key(e)) done(); return; }
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey && !alt) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     const img = !e.altKey && ((k === ' ' || k === 'Enter') ? plateAt(e.target) : /^z$/i.test(k) && !scan && plate.inSight(scroller)); if (img) { done(); plate.show(img); return; }
