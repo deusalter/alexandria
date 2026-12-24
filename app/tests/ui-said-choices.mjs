@@ -38,6 +38,11 @@ try {
     }
   });
 
+  await runner.check('So does the style of your citations', async () => {
+    await go('#sources', '.src-styled, .sources .menu-word button'); await page.locator('.sources .menu-word button', { hasText: 'Style:' }).focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.menu-list'); await page.keyboard.press('ArrowDown'); const name = await page.evaluate(() => document.activeElement.textContent); await page.keyboard.press('Enter');
+    await focused(new RegExp('^Style: ' + name + '$')); await go('#library', '.lib-go');
+  });
+
   await runner.check('Closing the details of a book leaves you at the book', async () => {
     const title = await page.$eval('.lib-title', (e) => e.textContent); await page.locator('.lib-go a', { hasText: 'Details' }).focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.page.details'); await page.keyboard.press('Escape');
     await page.waitForSelector('.page.library:not(.details)'); await focused(new RegExp(`${title}$`)); equal(await page.evaluate(() => document.activeElement.className), 'primary', 'the way in');
