@@ -38,7 +38,7 @@ try {
     ok((await focused(p)).includes('lw-list'), 'the keyboard is at the meanings: ' + await focused(p));
     await p.keyboard.press('Escape');
     equal(await p.locator(panel).count(), 0);
-    ok((await focused(p)).includes('column'), 'and back at the page: ' + await focused(p));
+    ok(await p.evaluate(() => !!document.activeElement.closest('.column')), 'and back at the page: ' + await focused(p));
   });
 
   await check('a passage is not offered to be looked up', async () => {
