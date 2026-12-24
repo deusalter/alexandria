@@ -114,9 +114,14 @@ try {
       told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'codex', why: long, source: n('A'), target: other } });
       seen.push({ title: 'why', outside: over().length || outside() });
       // A typeface that comes late is wider than the one the title was measured in.
+      const late = new FontFace('Late', 'url(/ui/fonts/alegreya/Alegreya-VF.woff2)');
+      document.fonts.add(late);
+      late.load();
       told({ type: 'graph.select', node: n('Phaedrus · INTRODUCTION') });
       card.querySelector('h2').style.letterSpacing = '0.5em';
-      document.fonts.dispatchEvent(new Event('loadingdone'));
+      await document.fonts.ready;
+      await new Promise(r => setTimeout(r));
+      document.fonts.delete(late);
       seen.push({ title: 'a late typeface', outside: outside() });
       // Its book has words of its own for the year.
       ALEXANDRIA.works.push({ id: 'w-old', title: 'Phaedrus', year: -370, yearLabel: 'c. 370 BC' });

@@ -80,10 +80,9 @@ export function graphCard(stage, tell, opts = {}) {
         t.dataset.size = size;
         if (t.scrollWidth <= t.clientWidth) break;
       }
+    if (document.fonts.status === 'loading') document.fonts.ready.then(fit);
   };
   new ResizeObserver(fit).observe(card);
-  const faces = () => (card.isConnected ? fit() : document.fonts.removeEventListener('loadingdone', faces));
-  document.fonts.addEventListener('loadingdone', faces);
   let over = null,
     from = null, // the thing you came to a link from: it stands on top
     cur = null,  // { type: 'node', id, node } | { type: 'link', link, from } | null
