@@ -99,7 +99,7 @@ try {
     must(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', '20 Writing', '01 The wall.md')), 'an empty note was made');
   });
 
-  await runner.check('the properties are set apart from the words, and no scene begins in them', async () => {
+  await runner.check('the properties are set apart from the words, no scene begins in them, and they are not read aloud', async () => {
     await at(`studio/${ms}/01`);
     await page.reload(); // the draft came by the route, not through this page
     await page.waitForSelector('.writing-page .ed-props');
@@ -108,6 +108,13 @@ try {
       return { props: [...document.querySelectorAll('.writing-page .ed-props')].map((l) => l.textContent), small: size('.writing-page .ed-props') < size('.writing-page .ed-p') };
     });
     must(set.small && set.props[0] === '---' && set.props.includes('type: chapter'), JSON.stringify(set));
+    const said = await page.evaluate(async () => {
+      const { draftText } = await import('/ui/aloud/draft.js'), text = draftText({ id: 'said-here', title: '', lang: 'en', store: { get() {}, set() {} }, voice: {} }), out = [];
+      text.open(AX.state.page.view);
+      for (let p = { pos: 0 }; p && out.length < 40; p = await text.next(p, 1)) out.push(text.get(p)?.text);
+      return out.join('\n');
+    });
+    must(said.includes('Night came') && !/type: chapter|^---$/m.test(said), said);
     await page.getByRole('button', { name: 'Contents' }).click();
     await page.waitForSelector('#desk-list [role=option]');
     await waitForCondition(async () => (await page.locator('#desk-list').innerText()).includes('Night came'), 'no scenes listed');
