@@ -243,12 +243,13 @@ const asks = (folder, kinds = KINDS) => {
     onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromPicked(files) : add(files.map(file => ({ file }))); } });
   document.body.append(input); return input;
 };
-/* A folder with Obsidian's own folder in it is a vault, not a folder of books: taken in here its notes would stand on the
-   shelf, the private ones too. It comes through Move in, where you say what goes where and what agents may read. */
+/* A folder with Obsidian's settings in it (.obsidian, which holds JSON) is a vault, not a folder of books: taken in here its
+   notes would stand on the shelf, the private ones too. It comes through Move in, where you say what goes where and what
+   agents may read. */
 const moveVault = () => { go('#human-memory/movein'); toast('That is an Obsidian vault. It moves in here.', 9000); };
 function fromPicked(files) {
   const path = f => f.webkitRelativePath.split('/'), vaults = new Set();
-  for (const f of files) { const at = path(f).indexOf('.obsidian'); if (at > 0) vaults.add(path(f).slice(0, at).join('/') + '/'); }
+  for (const f of files) { const at = path(f).indexOf('.obsidian'); if (at > 0 && f.name.endsWith('.json')) vaults.add(path(f).slice(0, at).join('/') + '/'); }
   if ([...vaults].some(v => v.split('/').length === 2)) return moveVault();
   const mine = files.filter(f => !path(f).slice(1).some(hidden) && ![...vaults].some(v => f.webkitRelativePath.startsWith(v)));
   fromFolder(withoutSavedPageFrames(mine).map(file => ({ file, into: path(file)[0] })), vaults.size > 0);
@@ -345,16 +346,15 @@ async function fromFolder(all, leftVault) {
 async function dropped(items) {
   const out = [], files = [];
   let vault = false, leftVault = false;
+  const inside = async (entry) => { const reader = entry.createReader(), kids = []; for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) kids.push(...part); return kids; };
   const walk = async (entry, into, insideSavedAssets = false) => {
     if (entry.isFile) {
       if (insideSavedAssets && isHtmlName(entry.name)) return;
       out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into });
       return;
     }
-    const reader = entry.createReader();
-    const kids = [];
-    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) kids.push(...part);
-    if (kids.some(x => x.isDirectory && x.name === '.obsidian')) { // as in fromPicked
+    const kids = await inside(entry), settings = kids.find(x => x.isDirectory && x.name === '.obsidian');
+    if (settings && (await inside(settings)).some(x => x.name.endsWith('.json'))) { // as in fromPicked
       if (entries.includes(entry)) vault = true; else leftVault = true;
       return;
     }
