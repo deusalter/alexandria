@@ -130,14 +130,14 @@ export function setting(o = {}) {
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     for (const x of all) {
       const { line, kind } = x, cls = ['ed-' + kind], attributes = {};
-      if (kind === 'p' && ['p', 'line', 'picture'].includes(x.prev)) cls.push('ind'); if (x.prev === 'opening' && !x.hidden) cls.push('ed-first');
+      if (kind === 'p' && ['p', 'line', 'picture'].includes(x.prev)) cls.push('ind'); if (x.prev === 'opening' && !x.hidden) attributes['data-first'] = '';
       const li = kind === 'li' && LI.exec(line.text)[0], deep = li ? Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1) : 0; if (li) { const n = /\d+/.exec(li)?.[0].length || 0; hang = [deep && 'deep' + deep, n > 2 ? `--sign: calc(${n}ch + .62em)` : n && '--sign: 1.8em']; } const goesOn = kind === 'line' && x.li; if (goesOn) cls.push('in-li'); if (li || goesOn) { if (hang[0]) cls.push(hang[0]); if (hang[1]) attributes.style = hang[1]; }
       const own = (k) => k === 'q' || k === 'li'; if (own(kind) ? x.prev !== kind && ['p', 'line', 'h', 'q', 'li'].includes(x.prev) : kind === 'p' && own(x.prev)) cls.push('apart');   // a list and a quotation stand clear of what is round them
       if (kind === 'opening' || kind === 'part') {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; attributes.role = 'heading'; attributes['aria-level'] = '2'; if (label) attributes['data-label'] = label;
         const words = line.text.slice(x.e.len) || o.unnamed?.(i, st) || '', here = !o.still && sel.main.head >= line.from && sel.main.head <= line.to; if (here ? naming?.i !== i : naming?.i === i) naming = here ? { i, words } : null; Object.assign(attributes, capitals(here ? line.text.slice(x.e.len) : words)); if (attributes['data-capitals'] == null) delete attributes['data-capitals'];
         attributes.style = `--fit: ${fitOf(here ? naming.words : words)}`;
-        if (i > 0 && st.field(places)[i - 1].kind !== 'part') cls.push('ed-after');   // behind the words of another chapter
+        if (i > 0 && st.field(places)[i - 1].kind !== 'part') attributes['data-after'] = '';   // behind the words of another chapter
         if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
