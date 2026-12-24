@@ -41,6 +41,7 @@ export async function pages(P, url, scroller, opts = null) {
   if (!P.page.isConnected) return; // you went on meanwhile
   const el = h('div', { class: 'ns-pdf' });
   const paint = async (box, n) => {
+    if (!box.clientWidth) return;
     const mine = (box.turn = (box.turn || 0) + 1),
       page = await doc.getPage(n),
       size = page.getViewport({ scale: 1 }),
@@ -64,15 +65,15 @@ export async function pages(P, url, scroller, opts = null) {
     },
     { root: singlePage ? null : scroller, rootMargin: '100% 0px' },
   );
-  // Another width, another picture: what is in sight is drawn again, sharp.
-  let wide = 0,
+  // Another width, another picture: what is in sight is drawn again, sharp. In a window too small to show it, it waits.
+  let wide = null,
     soon = 0;
   const grown = new ResizeObserver(() => {
     if (el.clientWidth === wide) return;
-    const first = !wide;
+    const first = wide === null;
     wide = el.clientWidth;
     clearTimeout(soon);
-    if (!first) soon = setTimeout(() => [...el.children].filter(x => x.near).forEach(x => paint(x, Number(x.dataset.page)).catch(() => {})), 200);
+    if (!first && wide) soon = setTimeout(() => [...el.children].filter(x => x.near).forEach(x => paint(x, Number(x.dataset.page)).catch(() => {})), 200);
   });
   grown.observe(el);
   P.stop.push(() => (near.disconnect(), grown.disconnect(), clearTimeout(soon)));
