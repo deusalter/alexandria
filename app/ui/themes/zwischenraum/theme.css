@@ -333,6 +333,7 @@ html[data-theme=zwischenraum] .writing-page .cm-content .cm-line[data-after] { -
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { border-image-outset: calc(var(--line) * 3) 100vw 0; }
 html[data-theme=zwischenraum] .writing-page .cm-content [data-label]::before, html[data-theme=zwischenraum] .writing-page .cm-content .unnamed[data-name]::after { color: #98958d; }
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line[data-first] { padding-top: calc(var(--line) * 1.6); }
+html[data-theme=zwischenraum] .desk-host.only .cm-content :is(.ed-opening, .ed-part) { color: var(--ink); border-image: none; } html[data-theme=zwischenraum] .desk-host.only .cm-content [data-label]::before, html[data-theme=zwischenraum] .desk-host.only .cm-content .unnamed[data-name]::after { color: transparent; }
 html[data-theme=zwischenraum] .ed-opens { z-index: 2; mix-blend-mode: screen; }   /* light falls on what is there */
 html[data-theme=zwischenraum] .writing-page.name-at-head::before, html[data-theme=zwischenraum] .writing-page.name-at-foot::after { opacity: 0 !important; }
 html[data-theme=zwischenraum] .book.turned .text-head { isolation: isolate; background: #0c0c0b; padding: calc(var(--line) * (1.6 + var(--sink, 0))) calc(26 * var(--u, 1px)) calc(var(--line) * .8); --title-room: calc(var(--measure) - 52 * var(--u, 1px)); }

@@ -7,7 +7,7 @@ const s = await openStudio(), THEMES = fs.readdirSync(new URL('../ui/themes', im
 await s.runner.check('in the Studio the opening is drawn behind the name while you write it: the caret, the keys and the words are yours', async () => {
   const a = await s.archive({ title: 'The Salt Road', chapters: [{ n: 1, title: 'The Coast', text: LONG + '\n\nThen rain.' }, { n: 2, title: 'Toll', text: LONG }] }), c = await s.context(), wrong = [];
   for (const theme of ['mordant', 'selvedge', 'zwischenraum', 'proof']) {
-    const p = s.watch(await c.newPage()); await p.goto(`${a.base}/ui/index.html?theme=${theme}&light=day&nohint#studio/${s.MS}/01`); await p.waitForFunction(() => document.querySelector('.ed-opens')?.querySelector('canvas, svg')); await p.evaluate(() => document.fonts.ready);
+    const p = s.watch(await c.newPage()); await p.goto(`${a.base}/ui/index.html?theme=${theme}&light=day&nohint#studio/${s.MS}/01`); await p.waitForFunction(() => AX.state.page?.view && document.querySelector('.ed-opens')?.querySelector('canvas, svg')); await p.evaluate(() => document.fonts.ready);
     const look = () => p.evaluate(() => { const l = document.querySelector('.cm-line.ed-opening'), r = document.createRange(); r.selectNodeContents(l); const b = r.getBoundingClientRect(), n = l.nextElementSibling.getBoundingClientRect(); return [b.x, b.y, b.width, b.height, n.y].map(Math.round).join(' '); }), was = await look();
     await p.evaluate(() => { document.querySelector('.ed-opens').style.display = 'none'; }); if (await look() !== was) wrong.push(theme + ': the drawing moves the words'); await p.evaluate(() => { document.querySelector('.ed-opens').style.display = ''; });
     // A press between two letters puts the caret there, and what is typed goes there.

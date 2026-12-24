@@ -34,6 +34,9 @@ export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words
 
 /** Takes away what is drawn, and calls off what a theme still had coming for it (el._off). */
 export function clearOpening(el) { el._off?.(); el._off = null; el.replaceChildren(); }
+/** When an opening is, or comes, within half a window of being seen. Of a long book only the openings you come to are drawn. */
+const NEAR = .5, close = (r) => r.bottom > -NEAR * innerHeight && r.top < (1 + NEAR) * innerHeight && r.right > -NEAR * innerWidth && r.left < (1 + NEAR) * innerWidth;
+const near = (el) => new Promise((ok) => { (el._near = new IntersectionObserver((all, o) => { if (!all.at(-1).isIntersecting) return; o.disconnect(); el._near = null; ok(); }, { rootMargin: NEAR * 100 + '%', scrollMargin: NEAR * 100 + '%' })).observe(el); });
 
 const wordsIn = (el) => { if (!el) return null; const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
 let pencil = null;
@@ -51,9 +54,10 @@ function open(P, el, title, at, { seed, part, initial, text, label, rest, words,
     // How far it may reach to either side: to the edge of the window, but on a turned page not out of the page.
     room: turned ? { left: 0, right: at.width } : { left: at.left - page.left, right: page.right - at.left } }; ctx.beside = Math.min(beside, ctx.room.left);
   const key = JSON.stringify([document.documentElement.dataset.theme, ctx], (k, v) => typeof v === 'number' ? Math.round(v * 4) / 4 : v); if (el._key === key) return; el._key = key;
-  // It is drawn once, when the theme's drawing is here and the faces are: what they measure would be another size a moment later.
-  const theme = document.documentElement.dataset.theme, late = [coming('opening'), document.fonts.status === 'loading' && document.fonts.ready].filter(Boolean), draw = () => { if (el._key !== key) return; if (!el.isConnected) { el._key = null; return; } clearOpening(el); el._theme = theme; slot('opening', el, { ...ctx, work }); };
-  if (!late.length) return draw(); if (el._theme !== theme) clearOpening(el); Promise.all(late).then(draw);
+  // It is drawn once, when you are near it, and the theme's drawing and the faces are here: what they measure would be another size a moment later.
+  const theme = document.documentElement.dataset.theme, draw = () => { if (el._key !== key) return; if (!el.isConnected) { el._key = null; return; } clearOpening(el); el._theme = theme; slot('opening', el, { ...ctx, work }); };
+  const late = () => { const all = [coming('opening'), document.fonts.status === 'loading' && document.fonts.ready].filter(Boolean); return all.length ? Promise.all(all).then(draw) : draw(); };
+  if (el._theme !== theme) clearOpening(el); el._near?.disconnect(); if (close(title.getBoundingClientRect())) late(); else near(el).then(late);
 }
 const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let seen = false; for (let n; (n = walk.nextNode());) { if (n.parentElement.closest('[data-x]')) continue; for (let i = 0; i < n.length; i++) { if (!/[\p{L}\p{N}]/u.test(n.data[i])) continue; if (seen) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getClientRects()[0]; } seen = true; } } };
 
