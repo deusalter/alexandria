@@ -219,9 +219,9 @@ export function mount(host, route, ctx) {
 
   // ---- bookmarks ----
   const bookmarks = () => { const b = store.get(KEY.marks, []); return Array.isArray(b) ? b.filter((m) => book.chapter(m.textId)) : []; };
-  function here() {                                   // a bookmark whose words are on the open page or screen
+  function here() {                                   // a bookmark at the place you are, or whose words are on the open page or screen
     const P = flow.active; if (!P) return null; const s = scroller.getBoundingClientRect();
-    return bookmarks().find((m) => { if (m.textId !== P.id) return false; if (!m.block) return at?.block == null; const el = P.blocks.get(m.block)?.el; if (!el) return false;
+    return bookmarks().find((m) => { if (m.textId !== P.id) return false; if (at && same(m, at)) return true; if (!m.block) return at?.block == null; const el = P.blocks.get(m.block)?.el; if (!el) return false;
       const w = el._text && rangeOf(el, m.at, m.at + 1), r = w ? headOf(w) : el.getClientRects()[0]; return r && r.bottom > s.top + 2 && r.top < s.bottom - 20 && r.left >= s.left && r.left < s.right; });
   }
   // One bookmark added or taken away: what another window did to the others stays as it did it.

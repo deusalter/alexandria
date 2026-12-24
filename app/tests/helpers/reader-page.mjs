@@ -65,6 +65,12 @@ await t.together(half([
           out.push([theme, turned, hit, Math.round(b.left - col.right) > 0 && b.right < innerWidth && b.left - col.right < 40]); } } return out; }); await p.close(); return [w, out]; }));
     for (const [w, out] of on) for (const [theme, turned, hit, beside] of out) equal([hit, beside], ['', true], `${theme}, ${w} wide, ${turned ? 'turned' : 'scrolled'}`);
   }),
+  () => check('a bookmark shows wherever you press for it, also when a paragraph has only its last line left at the top', async () => {
+    const p = await t.page(M + '42'), bad = [], rest = () => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 40))))), to = (y) => p.evaluate((y) => { document.querySelector('.page-run').scrollTop = y; }, y);
+    const first = await p.evaluate(() => { const run = document.querySelector('.page-run'), b = document.querySelectorAll('.book[data-text="t-moby-dick-42"] p.blk')[1]; return run.scrollTop + b.getBoundingClientRect().bottom - run.getBoundingClientRect().top; });
+    for (let left = 70; left > 0; left -= 6) { await to(first - left); await rest(); await p.keyboard.press('b'); await rest(); const shown = await p.isVisible('.ribbon'); await p.keyboard.press('b'); await rest(); if (!shown || await p.isVisible('.ribbon')) bad.push([left, shown]); }
+    equal(bad, [], 'how much of the paragraph is left, and whether it showed'); await p.close();
+  }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {
     const p = await t.page(M + '37'); await press(p, 'End', ' ', ' '); await active(p, 't-moby-dick-38'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-38');
     for (let i = 0; i < 6 && await p.evaluate(() => AX.state.page.id) !== 't-moby-dick-39'; i++) await press(p, ' '); await active(p, 't-moby-dick-39'); await p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-40"]')); equal(await p.locator('.book[data-text="t-moby-dick-36"]').count(), 0, 'a chapter far behind is let go'); await press(p, '[', '['); await active(p, 't-moby-dick-37'); await press(p, ']', ']'); await active(p, 't-moby-dick-39');
