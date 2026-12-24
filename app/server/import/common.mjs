@@ -13,6 +13,7 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
+import { wrote } from '../writers.mjs';
 import {
   IMPORT_LIMITS,
   decodeXmlBuffer,
@@ -116,6 +117,13 @@ export function httpError(statusCode, message) {
 export function stripSoftHyphens(text) {
   return String(text || '').replace(/\u00AD/g, '');
 }
+
+// Chinese and Japanese are written without spaces: where a source file only broke its line between two of their
+// characters, the words go on with none. (Korean is not among them: it has spaces.)
+const EAST = '[\\u3000-\\u303F\\u3040-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\uFF01-\\uFF60]';
+const EAST_WRAP_RE = new RegExp(`(?<=${EAST})[ \\t]*\\r?\\n[ \\t\\r\\n]*(?=${EAST})`, 'g');
+export const unwrapEast = (text) => text.replace(EAST_WRAP_RE, '');
+export const joinWrappedLines = (lines) => unwrapEast(lines.join('\n')).replace(/\n/g, ' ');
 
 export function collapseProseWhitespace(text) {
   return stripSoftHyphens(text)
@@ -500,7 +508,7 @@ const PRESERVED_USER_SCALAR_FIELDS = [
   'calibreKey',
 ];
 
-const PRESERVED_USER_LIST_FIELDS = ['subjects', 'tags', 'collections', 'motifs'];
+const PRESERVED_USER_LIST_FIELDS = ['subjects', 'tags', 'collections', 'motifs', 'calibreTags'];
 
 export function mergePreservedUserMeta(existingMeta, freshMeta) {
   if (!existingMeta || typeof existingMeta !== 'object' || Array.isArray(existingMeta)) {
@@ -1254,6 +1262,7 @@ async function renameDirWithRetry(src, dest) {
   let lastErr;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(src, dest);
       await fs.rename(src, dest);
       return;
     } catch (err) {

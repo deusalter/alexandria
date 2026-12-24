@@ -5,6 +5,7 @@ import { EditorState, Prec, StateEffect, StateField } from '../vendor/codemirror
 import { Decoration, EditorView, keymap, WidgetType } from '../vendor/codemirror/view.js';
 import { offer, OPEN, SPOT, withName } from '../js/mind/templates.js';
 import { h } from '../reader/set.js';
+import { lets } from './caret.js';
 import { indexAt, section, sectionOf, structural } from './text.js';
 
 // The chapter at a place in the draft, while nothing is written in it.
@@ -84,5 +85,6 @@ export function blank(meta) {
     update: (was, tr) => tr.docChanged || tr.selection ? rooms(tr.state, was.seen.map((at) => tr.changes.mapPos(at, -1))) : was,
     provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
   });
-  return [begun, Prec.highest(named), Prec.highest(keymap.of([{ key: 'Enter', run: into, shift: into }])), field, keymap.of([{ key: 'Tab', run: (view) => !!(emptyHere(view.state) && names?.isConnected && names.first()) }])];
+  const spot = lets.of((state, pos) => beginIn(state, section(state, indexAt(state, pos))) === pos);
+  return [begun, spot, Prec.highest(named), Prec.highest(keymap.of([{ key: 'Enter', run: into, shift: into }])), field, keymap.of([{ key: 'Tab', run: (view) => !!(emptyHere(view.state) && names?.isConnected && names.first()) }])];
 }

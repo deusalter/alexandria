@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
-import { followChapters, realDay } from '../server/graph-days.mjs';
+import { followChapters, realDay } from '../server/history/first-days.mjs';
 
 let failed = 0;
 async function check(name, fn) {
