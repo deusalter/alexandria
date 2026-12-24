@@ -35,11 +35,14 @@ const inPage = () => {
     if (aria('selected') === 'true') state.push('chosen');
     if (aria('current') && aria('current') !== 'false') state.push('current');
     if (el.disabled || aria('disabled') === 'true') state.push('unavailable');
-    const value = 'value' in el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(button|checkbox|radio|submit)$/.test(el.type) ? tidy(el.value) : tidy(aria('valuetext') || aria('valuenow'));
+    const value = 'value' in el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(button|checkbox|radio|submit)$/.test(el.type) ? tidy(el.value) : '';
+    const dial = aria('valuetext') || aria('valuenow') || '';
     const by = aria('describedby');
     const place = aria('posinset') ? `${aria('posinset')} of ${aria('setsize')}` : '';
-    const more = aria('description') ? tidy(aria('description')) : by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : '';
-    return [tidy(el.computedName) || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, more, place].filter(Boolean).join(', ');
+    // What stands over it under the mouse is read out after its name, unless it is the name, or the description is there and empty.
+    const over = !el.hasAttribute('aria-description') && tidy(el.title) !== tidy(el.computedName) ? tidy(el.title) : '';
+    const more = by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : tidy(aria('description')) || over;
+    return [tidy(el.computedName) || (/^(paragraph|blockquote|generic|none|)$/.test(el.computedRole) || el.matches('.blk') ? tidy(el.innerText) : '') || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, dial, more, place].filter(Boolean).join(', ');
   };
   const focused = el => {
     if (!el || el === document.body) return;

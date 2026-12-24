@@ -229,6 +229,25 @@ async function run() {
       assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
     });
 
+    await check('what a note says is quoted from the note, and its front matter only where the words stand nowhere else', async () => {
+      const front = '---\ncreated: 2025-01-04\ntags: [january, water]\nsource: https://example.org/pond\n---\n';
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Fronted', title: 'Pond', content: front + 'The pond froze in January.\n' });
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Fronted', title: 'Étang', content: front + 'L’étang a gelé en January.\n' });
+      for (const [q, title, text, said] of [
+        ['january', 'Pond', 'The pond froze in January.', 'January'],
+        ['froze', 'Pond', 'The pond froze in January.', 'froze'],
+        ['gele', 'Étang', 'L’étang a gelé en January.', 'gelé'],
+        ['example.org', 'Pond', 'source: https://example.org/pond', 'example.org'],
+      ]) {
+        const { notes } = (await apiJson(base, 'GET', `/api/notes/list?folder=Fronted&q=${encodeURIComponent(q)}`)).json;
+        const { match } = notes.find((n) => n.title === title);
+        assert.equal(match.text.trim(), text, q);
+        assert.equal(match.text.slice(match.start, match.end), said, q);
+        const { results } = (await apiJson(base, 'GET', `/api/notes/search?folder=Fronted&q=${encodeURIComponent(q)}`)).json;
+        assert.equal(results.find((n) => n.title === title).snippet.trim(), text.replace(said, `[[${said}]]`), q);
+      }
+    });
+
     await check('in a long note the words are found as quickly as in a short one, also where two pieces of it meet', async () => {
       const filler = 'Παλιὰ χαρτιὰ καὶ ὄνειρα. ';
       const add = (title, content) => apiJson(base, 'POST', '/api/notes/file', { folder: 'Long', title, content });

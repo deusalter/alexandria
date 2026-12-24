@@ -2,7 +2,7 @@
 // contents do, over the left margin, and covers none of the text. Everything in it comes from a dictionary or from
 // your archive, so it is all set as text.
 import { h } from './set.js';
-import { announce } from '../js/dom.js';
+import { announce } from '../js/pieces.js';
 
 // o: { host, api(method, url), width(), go(hit), light(word), onClose(from) }
 export function makeWord(o) {

@@ -44,6 +44,7 @@ function note(what, lines, says) {
   heard.push(what, ...lines.map((l) => '    ' + l));
   for (const l of lines) if (/\(no name\)|, generic$/.test(l)) wrong.push(`${what}: something without a name: ${l}`);
   for (const d of twice(lines.filter((l) => l.startsWith('¶') && !l.startsWith('¶ (unheard)')))) wrong.push(`${what}: said twice: ${d}`);
+  if (lines.some((l, i) => i > 0 && l === lines[i - 1])) wrong.push(`${what}: the same line again and again: ${lines.find((l, i) => i > 0 && l === lines[i - 1])}`);
   for (const s of [says].flat().filter(Boolean)) if (!lines.some((l) => s.test(l))) throw new Error(`${what}: never heard ${s}. Heard: ${lines.join(' | ') || 'nothing'}`);
   return lines;
 }
@@ -80,7 +81,7 @@ await check('the library and a book: found, opened and read by ear', async () =>
   await press('Control+k', /Search, dialog › Search, combobox/);
   await type('phaedrus', /Phaedrus Plato/, /Phaedrus Plato/);
   await rest();
-  await press('Enter', [/Reader · Phaedrus/, /¶ INTRODUCTION/], /¶ INTRODUCTION/);
+  await press('Enter', /Reader · Phaedrus/, /Reader · Phaedrus/);
   await rest();
   // With motion on the page slides, and where you are is said once it has come to rest.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -89,29 +90,29 @@ await check('the library and a book: found, opened and read by ear', async () =>
   const now = await page.locator('.read-n').textContent();
   if (now === from || !turned.some((l) => new RegExp(`(^|\\D)${now} of the book`).test(l))) throw new Error(`turned from ${from} to ${now}, and heard ${turned.join(' | ')}`);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await press('c', /Contents, complementary › .*combobox/);
+  await press('Alt+c', /Contents, complementary › .*combobox/);
   await press('ArrowDown', /PHAEDRUS, option/);
-  await press('Enter', /PHAEDRUS, article/);
+  await press('Enter', /PHAEDRUS, heading/);
   await press('Space', /Page \d+ of \d+|\d+% of the book/);
-  await press('[', /¶ .*INTRODUCTION/i);
+  await press('Alt+[', /INTRODUCTION, heading/i);
 });
 
 await check('a sentence marked, remarked on and asked about, and a word looked up', async () => {
-  await press('m', /Marked “/);
-  await press('m', /Already marked\./);
-  await press('n', /Your note, textbox, On “/);
+  await press('Alt+j', /¶ .{20,}/);
+  await press('Alt+m', /Marked\./);
+  await press('Alt+n', /Your note, textbox, on “/);
   await type('Memory and writing.');
   await rest();
-  await press('Escape', [/INTRODUCTION.*, article/i, /Note saved/], /Note saved/);
-  await press('b', /Bookmarked “/);
-  await press('a', /Ask, dialog › Your question, textbox/);
+  await press('Escape', /, paragraph/);
+  await press('Alt+b', /Bookmarked\./);
+  await press('Alt+a', /Ask, dialog › Your question, textbox/);
   await type('What does this mean?');
   await press('Enter', /Claude Code: Writing only reminds you/, /Claude Code: /);
   await press('Escape');
-  await press('w', /Look up, complementary › Word to look up, textbox/);
+  await press('Alt+w', /Look up, complementary › Word to look up, textbox/);
   await type('invention');
   await press('Enter', /invention, noun, .+ meanings\./, /invention, /);
-  await press('Escape', /, article/);
+  await press('Escape');
 });
 
 await check('a page written with a quotation, and an agent’s edit heard, taken, stepped back and left', async () => {
@@ -120,24 +121,24 @@ await check('a page written with a quotation, and an agent’s edit heard, taken
   await press('Tab', /Kind, radiogroup › Novel, radio/);
   await press('ArrowRight', /Essay, radio, chosen/);
   await tabTo(/Begin, button/, 4);
-  await press('Enter', [/The manuscript, textbox/, /Heading, empty/], /Heading, empty/);
+  await press('Enter', /The manuscript, textbox/, /Its name/);
   await rest();
   await type('Forgetting');
-  await press('Enter', /¶ Text/);
+  await press('Enter');
   await type('Writing is said to weaken memory. ');
   await rest();
   await press('Alt+b', /Title or author, combobox/);
   await type('phaed', /Phaedrus Plato, option/);
-  await press('Enter', [/, article/, /Phaedrus, beside the manuscript/], /beside the manuscript/);
+  await press('Enter', /Phaedrus, INTRODUCTION, article/, /Phaedrus, .+, article/);
   await rest();
-  await press('q', [/The manuscript, textbox/, /Quoted from Phaedrus: “/], /Quoted from/);
+  await press('Alt+q', [/The manuscript, textbox/, /Quoted from Phaedrus: “/], /Quoted from/);
   await rest();
   await press('Alt+g', /Edits, group › What to look for, textbox/);
   await tabTo(/Ask, button/, 3);
   await press('Enter', /Claude Code made 1 suggestion/, /made 1 suggestion/);
   await rest();
-  // From the title, where the caret's own "Heading" and "Text" are said too: the suggestion is what stands.
-  await press('Control+Home', /Heading/);
+  // From the name, which says itself too: the suggestion is what stands.
+  await press('Control+Home');
   await press('Alt+n', /Claude Code, 1 of 1: “is said to weaken” would become “weakens”\. Fewer words\. .+ takes it, .+ leaves it\./);
   const stands = await page.locator('#say').textContent();
   if (!/1 of 1/.test(stands)) throw new Error(`the suggestion was spoken over by “${stands}”`);
@@ -160,7 +161,7 @@ await check('a note that links to the page, a search, another theme, and the dra
   await type('forgetting', /option/, /option/);
   await press('ArrowDown', /option, chosen/);
   await press('Escape');
-  await press('t', /¶ Theme: /, /¶ Theme: /);
+  await press('Alt+t', /¶ Theme: /, /¶ Theme: /);
   await press('Alt+3', /Studio · On forgetting/, /The manuscript, textbox/);
   await rest();
   await press('Control+e', /Export/, /Export/);
