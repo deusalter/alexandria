@@ -44,7 +44,10 @@ export function makeContents(o) {
   const commit = () => { for (const x of [...written]) x.dispatchEvent(new Event('change')); };
 
   // ---- the list ----
-  const plain = (t) => t.replace(/<!--[\s\S]*?(-->|$)|\[\^[^\]]*\]|[*_#>]/g, '').trim(), first = (sc) => plain(st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 160))).split(/\s+/).slice(0, 8).join(' ');
+  const plain = (t) => t.replace(/<!--[\s\S]*?(-->|$)|\[\^[^\]]*\]|[*_#>]/g, '').trim();
+  // A heading is called by its words; a scene by its own first ones, not those of the headings, which have rows themselves.
+  const called = (x) => x.text.replace(/<!--[\s\S]*?(-->|$)|\[\^[^\]]*\]|[*_]|\s+#+\s*$/g, '').trim() || x.text;
+  const first = (sc) => { const t = st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 400)); return (plain(t.replace(/^(?:#{1,3}[ \t].*(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || plain(t)).split(/\s+/).slice(0, 8).join(' '); };
   const rule = (n, most, goal) => h('i', { class: 'pp-rule', style: `--long:${(n / most * 100).toFixed(2)}%${goal ? `;--goal:${(Math.min(goal, most) / most * 100).toFixed(2)}%` : ''}`, 'data-goal': goal ? '' : null });
   function draw(keep) {
     const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
@@ -56,9 +59,9 @@ export function makeContents(o) {
       if (s.i === cur) {
         const l = scenes(state, s), apart = l.length > 1 || key === `s${s.n}.0`, heads = headings(state, s), high = Math.min(...heads.map((x) => x.level)), low = high + (heads.length > 12 ? 0 : 1);
         l.forEach((sc, k) => {
-          const named = heads.find((x) => x.from === sc.from); // it begins with a heading, which is its name here
-          if (apart) put({ key: 's' + s.n + '.' + k, s, i: s.i, inner: true, scene: k, pos: sc.from }, 'scene' + (named ? ' head' : ''), `Scene ${k + 1}: ${named ? plain(named.text) : first(sc)}`, h('span', { class: 'pp-t' }, named ? plain(named.text) : first(sc)));
-          heads.forEach((x, j) => { if (x.at === k && x.level <= low && !(apart && x === named)) put({ key: 'h' + s.n + '.' + j, s, i: s.i, inner: true, heading: j, pos: x.from }, 'scene head' + (apart ? ' under' : '') + (x.level > high ? ' deep' : ''), 'Heading: ' + plain(x.text), h('span', { class: 'pp-t' }, plain(x.text))); });
+          const tops = heads.filter((x) => x.at === k && !x.up), named = tops.length === 1 && tops[0].from === sc.from && tops[0]; // one heading over the whole scene is its name here
+          if (apart) put({ key: 's' + s.n + '.' + k, s, i: s.i, inner: true, scene: k, pos: sc.from }, 'scene' + (named ? ' head' : ''), `Scene ${k + 1}: ${named ? called(named) : first(sc)}`, h('span', { class: 'pp-t' }, named ? called(named) : first(sc)));
+          heads.forEach((x, j) => { if (x.at === k && x.level <= low && !(apart && x === named)) put({ key: 'h' + s.n + '.' + j, s, i: s.i, inner: true, heading: j, pos: x.from }, 'scene head' + (apart ? ' under' : '') + (x.level > high ? ' deep' : ''), 'Heading: ' + called(x), h('span', { class: 'pp-t' }, called(x))); });
         });
       }
     }
@@ -88,7 +91,7 @@ export function makeContents(o) {
     view.dispatch({ ...t, scrollIntoView: false }); if (at >= from && at <= to) { was.sel = EditorSelection.single(Math.min(st().selection.main.head + at - from, st().doc.length)); was.top = null; } mark();
   }
   // A heading is known again by the place it came to.
-  function settle(t, r) { if (!t) return false; send(t, r); const at = st().selection.main.head; draw('c' + r.s.n); choose(Math.max(0, rows.findIndex((x) => x.inner && x.pos === at))); see(rows[on]); return true; }
+  function settle(t, r) { if (!t) return false; send(t, r); const at = st().selection.main.head; draw('c' + r.s.n); choose(Math.max(0, rows.findIndex((x) => x.heading != null && x.pos === at))); see(rows[on]); return true; }
   function shift(d, leap) {
     const r = rows[on]; if (!r) return; const state = st(), was = r.el.ariaLabel; let t = null, key = r.key;
     if (r.heading != null) { const s = section(state, r.i); if (settle(moveHeading(state, s, r.heading, d), r)) { const s = section(st(), r.i), l = headings(st(), s), at = l.findIndex((x) => x.from === rows[on].pos), near = kin(l, at); o.announce?.(`${near.indexOf(at) + 1} of ${near.length}`); } return; }
