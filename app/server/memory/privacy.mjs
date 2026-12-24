@@ -780,8 +780,10 @@ export async function keepPrivateBack(archiveDir, now, then) {
     if (items.some((x) => x.ref === m.id) || here.some((x) => same(x, m))) continue; // it says itself what it is
     const hidden = renamed.filter((x) => noteIdsBefore(x.ref).includes(m.id)).map((x) => x.ref);
     if (!hidden.length) continue;
-    // Two versions of one mark were both kept, and one is private: who can say which of the two these words became.
-    if (here.some((x) => x.id === m.id && kin(x, m)) && !here.some((x) => hidden.includes(x.id) && kin(x, m))) continue;
+    // Two versions of one mark were both kept, and one is private: who can say which of the two these words became. It is
+    // open only when each private one is here and is another mark. Of one that was thrown away nobody can say that.
+    const another = (id) => here.some((x) => x.id === id) && here.every((x) => x.id !== id || (x.uids?.length && !kin(x, m)));
+    if (here.some((x) => x.id === m.id && kin(x, m)) && hidden.every(another)) continue;
     await setExclusion(archiveDir, m.id, true, { kind: 'note', label: String(m.note || m.quote || '').trim().slice(0, 80) });
   }
 }

@@ -67,12 +67,49 @@ try {
     });
   }
 
+  await check('a day you save in the app while an earlier one comes back is not written over, nor is one that needs an entry of its own', async () => {
+    const dir = await archive('day-in-the-app'), rel = 'memory/yours/2026-05-02-harbour.md', at = path.join(dir, ...rel.split('/'));
+    const text = (body) => `---\ndate: 2026-05-02\ntitle: Harbour\n---\n\n${body}`;
+    await fs.mkdir(path.dirname(at), { recursive: true });
+    await fs.writeFile(at, text('Before.\n'));
+    const day = await captureArchiveSnapshot(dir, { name: 'then' });
+    await fs.writeFile(at, text('Now.\n'));
+    const srv = await startServer({ archiveDir: dir, port: 0 });
+    try {
+      const url = `http://${srv.host}:${srv.port}`, headers = { 'content-type': 'application/json', origin: url, ...(srv.token ? { authorization: `Bearer ${srv.token}` } : {}) };
+      const { memories = [] } = await (await fetch(`${url}/api/archive`, { headers })).json(), id = memories.find((m) => m.title === 'Harbour')?.id || 'h-2026-05-02';
+      const save = (body, was, more = {}) => fetch(`${url}/api/memory/${id}`, { method: 'PUT', headers, body: JSON.stringify({ body, was, ...more }) });
+      let go, saved = false;
+      const held = enqueueWrite(archiveQueueKey(dir, 'memory::yours'), () => new Promise((r) => { go = r; }));
+      const saving = save('Saved just now.\n', 'Now.\n').then((r) => { saved = true; return r; });
+      const back = restorePageVersion(dir, { relPath: rel, versionId: `snap:${day.id}` }).then(() => 200, (e) => e.statusCode);
+      await new Promise((r) => setTimeout(r, 300)); // long enough for one that does not wait
+      assert.equal(saved, false, 'it waits for its turn');
+      go();
+      await held;
+      assert.equal((await saving).status, 200);
+      assert.equal(await back, 409);
+      assert.match(await fs.readFile(at, 'utf8'), /Saved just now\./);
+      assert.equal((await save('In another window.\n', 'Long ago.\n', { beside: '2026-05-02' })).status, 200);
+      const all = await Promise.all((await fs.readdir(path.dirname(at))).map((n) => fs.readFile(path.join(path.dirname(at), n), 'utf8')));
+      assert.deepEqual([all.length, all.filter((t) => t.includes('In another window.')).length, all.filter((t) => t.includes('Saved just now.')).length], [2, 1, 1]);
+    } finally {
+      await srv.close();
+    }
+  });
+
   const line = (m) => JSON.stringify({ quote: 'The light', note: 'Mine', ...m }) + '\n';
   await check('of two versions of a mark that were both kept, one private: what comes back is private', async () => {
     const dir = await archive('split');
     await setExclusion(dir, 'a-66-1a2b3c', true);
     const now = line({ id: 'a-66', uids: ['u-1', 'v-1'], note: 'For all' }) + line({ id: 'a-66-1a2b3c', uids: ['u-1', 'v-2'], note: 'Nobody knows' });
     await keepPrivateBack(dir, now, line({ id: 'a-66', uids: ['u-1'], note: 'Nobody knows' }));
+    assert.equal(await isExcluded(dir, 'a-66'), true);
+  });
+  await check('the private one of the two was thrown away: what comes back is private all the same', async () => {
+    const dir = await archive('split-gone');
+    await setExclusion(dir, 'a-66-1a2b3c', true);
+    await keepPrivateBack(dir, line({ id: 'a-66', uids: ['u-1', 'v-1'], note: 'For all' }), line({ id: 'a-66', uids: ['u-1'], note: 'Nobody knows' }));
     assert.equal(await isExcluded(dir, 'a-66'), true);
   });
   await check('a mark that is open, and has nothing private beside it, stays open', async () => {

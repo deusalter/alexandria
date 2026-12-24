@@ -2349,10 +2349,10 @@ async function relist(archiveDir, manifests, { relPath, chapter }, versionId) {
 
 /** In turn with whatever else writes this page. Marks in a book wait before that already (`routes/history.mjs`). */
 function inTurnOf(base, relPath, fn) {
-  const [top, second] = relPath.split('/');
-  if (top === 'manuscripts' && isManuscriptId(second)) return withManuscriptLock(base, second, fn);
-  if (relPath.startsWith('memory/yours/')) return enqueueWrite(archiveQueueKey(base, 'memory::yours'), fn);
-  if (relPath.startsWith('memory/notes/')) return enqueueArchiveOp(base, fn);
+  const low = relPath.toLowerCase(), second = relPath.split('/')[1]; // the same file in other letters, on most computers
+  if (low.startsWith('manuscripts/') && isManuscriptId(second)) return withManuscriptLock(base, second, fn);
+  if (low.startsWith('memory/yours/')) return enqueueWrite(archiveQueueKey(base, 'memory::yours'), fn);
+  if (low.startsWith('memory/notes/')) return enqueueArchiveOp(base, fn);
   return fn();
 }
 
