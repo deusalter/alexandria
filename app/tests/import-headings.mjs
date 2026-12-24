@@ -16,11 +16,11 @@ const archive = await fs.mkdtemp(path.join(os.tmpdir(), 'alx-heads-'));
 const ROAD = 'The road over the hill was old, and the people of the valley kept it, each family its own part, from one spring to the next.';
 
 /** Makes a book of these files, and returns of each chapter its number, its name and what stands in it, a heading with a # before it. */
-async function book(title, files, toc = []) {
+async function book(title, files, toc = [], maker = 'A. Maker') {
   const zip = new AdmZip(), names = files.map((_, i) => `${i + 1}.xhtml`), add = (name, text) => zip.addFile(name, Buffer.from(text, 'utf8'));
   add('mimetype', 'application/epub+zip');
   add('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
-  add('book.opf', `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">${title}</dc:identifier><dc:title>${title}</dc:title><dc:creator>A. Maker</dc:creator><dc:language>en</dc:language></metadata>
+  add('book.opf', `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">${title}</dc:identifier><dc:title>${title}</dc:title><dc:creator>${maker}</dc:creator><dc:language>en</dc:language></metadata>
     <manifest>${names.map((n, i) => `<item id="f${i}" href="${n}" media-type="application/xhtml+xml"/>`).join('')}<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>
     <spine toc="ncx">${names.map((_, i) => `<itemref idref="f${i}"/>`).join('')}</spine></package>`);
   add('toc.ncx', `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>${toc.map(([label, src], i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${label}</text></navLabel><content src="${src}"/></navPoint>`).join('')}</navMap></ncx>`);
@@ -89,6 +89,29 @@ try {
     const dracula = await book('Dracula: A Novel', [`<h1>DRACULA</h1><h2>CHAPTER I</h2><h3>THE GATE</h3>${long}`, ...more(['CHAPTER II', 'CHAPTER III'], '<h3>THE DOOR</h3>')]); assert.deepEqual(dracula[0].slice(0, 2), ['Chapter 1', 'THE GATE']);
     const sub = await book('The Hill; Or, The Modern Keeper', [`<h1>THE HILL</h1><h2>OR, THE MODERN KEEPER</h2><h2>LETTER 1</h2>${long}`, ...more(['LETTER 2', 'LETTER 3'])]); assert.deepEqual(sub[0], ['Letter 1', 'Letter 1', ...LONG]);
     const twice = await book('On the Weather of the Hill by Means of Long Walks', [`<h1>On the Weather of the Hill by Means of Long Walks</h1><p>by A. Maker</p>`, `<h2>ON THE WEATHER OF THE HILL.</h2><h2>INTRODUCTION.</h2>${long}`, ...more(['CHAPTER I. THE GATE', 'CHAPTER II. THE DOOR'])]); assert.ok(twice.some((c) => c[1] === 'INTRODUCTION'), JSON.stringify(twice.map((c) => c.slice(0, 3))));
+  });
+  await check('The first work of a collection keeps its name, also behind a leaf with the title of the whole', async () => {
+    const leaf = (t) => `<h1>${t}</h1><p>by A. Maker</p>`, has = async (title, files, name) => { for (const all of [[leaf(title), ...files], files]) { const texts = await book(title, all), one = texts.find((c) => c.join(' ').includes(ROAD)); assert.equal(one[1], name, title + ': ' + JSON.stringify(one.slice(0, 3))); } };
+    const dogs = more(['A DOCTOR’S VISIT', 'AN UPHEAVAL', 'IONITCH']), DOG = 'THE LADY WITH THE DOG', novel = (name, n) => [`<h2>${name}</h2><h3>CHAPTER I</h3>${long}`, ...Array.from({ length: n }, (_, i) => `<h3>CHAPTER ${['II', 'III'][i]}</h3>${long}`)];
+    for (const title of ['The Lady with the Dog and Other Stories', 'The Lady with the Dog, and Other Stories', 'The Lady with the Dog: and Other Stories', 'The Lady with the Dog &amp; Other Stories', 'The Lady with the Dog, Ionitch and Other Stories']) await has(title, [`<h2>${DOG}</h2><h2>I.</h2>${long}`, ...dogs], DOG);
+    await has('The Lady with the Dog and Other Stories', [`<h2>${DOG}</h2><h3>I.</h3>${long}`, `<h3>II.</h3>${long}`, `<h3>III.</h3>${long}`, `<h3>IV.</h3>${long}`, ...dogs], DOG);
+    await has('Hamlet: and Other Plays', [`<h2>HAMLET</h2><h2>ACT I</h2>${long}`, ...more(['ACT II', 'ACT III']), `<h2>OTHELLO</h2><h2>ACT I</h2>${long}`, ...more(['ACT II'])], 'HAMLET');
+    await has('The Time Machine and The Invisible Man', [...novel('THE TIME MACHINE', 2), ...novel('THE INVISIBLE MAN', 1)], 'THE TIME MACHINE');
+    await has('The Raven', [`<h2>THE RAVEN</h2><h2>I.</h2>${long}`, ...more(['ANNABEL LEE', 'ELDORADO'])], 'THE RAVEN');
+  });
+  await check('A preface, an epilogue, a note or the name of the author as large as the title of the book does not make it the name of the first chapter', async () => {
+    const two = more(['CHAPTER II', 'CHAPTER III'], '<h3>THE DOOR</h3>'), one = (name) => `<h1>${name}</h1><h2>CHAPTER I</h2><h3>THE GATE</h3>${long}`, large = (name) => `<h1>${name}</h1>${long}`;
+    for (const [title, name] of [['The Hill in the Valley — Volume 1', 'THE HILL IN THE VALLEY'], ['Dracula: A Novel', 'DRACULA'], ['The Hill; or, The Modern Keeper', 'THE HILL']])
+      for (const files of [[one(name), ...two, large('TRANSCRIBER’S NOTE')], [one(name), ...two, large('EPILOGUE')], [one(name), ...two, large('A NOTE ON THE TEXT'), large('ABOUT THE AUTHOR')], [large('PREFACE'), one(name), ...two], ['<h1>A. MAKER</h1><p>in one volume</p>', one(name), ...two]]) {
+        const texts = await book(title, files), first = texts.find((c) => c.includes('THE GATE')); assert.deepEqual(first?.slice(0, 2), ['Chapter 1', 'THE GATE'], title + ': ' + JSON.stringify(texts.map((c) => c.slice(0, 3))));
+      }
+  });
+  await check('A story with its number before its name, a second title in two lines, and what the contents call a chapter', async () => {
+    const holmes = await book('The Adventures of Sherlock Holmes', [`<h1>THE ADVENTURES OF SHERLOCK HOLMES</h1><h2>I. A SCANDAL IN BOHEMIA</h2><h3>I.</h3>${long}`, ...more(['II. THE RED-HEADED LEAGUE', 'III. A CASE OF IDENTITY'])]); assert.ok(holmes[0][0] === 'Chapter 1' && holmes[0][1].startsWith('A SCANDAL IN BOHEMIA'), JSON.stringify(holmes[0].slice(0, 4)));
+    const split = await book('Frankenstein; or, The Modern Prometheus', [`<h2>FRANKENSTEIN;</h2><h3>OR,</h3><h2>THE MODERN PROMETHEUS.</h2><hr/><h2>LETTER I.</h2>${long}`, ...more(['LETTER II.', 'LETTER III.'])]); assert.deepEqual(split[0], ['Letter 1', 'Letter 1', ...LONG]);
+    for (const [title, name, want] of [['The Long Hill', 'By the Sea', 'By the Sea'], ['The Long Hill', 'A Strange Story', 'A Strange Story'], ['Dracula: A Novel', 'Dracula', 'Chapter 1']]) { const [first] = await book(title, [`<h1>${title.toUpperCase()}</h1><h2>CHAPTER I</h2>${long}`, ...more(['CHAPTER II', 'CHAPTER III'])], [[name, '1.xhtml'], ['The Door', '2.xhtml'], ['The Road', '3.xhtml']]); assert.deepEqual(first.slice(0, 2), ['Chapter 1', want]); }
+    const [ibn] = await book('The Long Hill', [`<h1>THE LONG HILL</h1><h2>IBN</h2><h2>I.</h2><h3>THE GATE</h3>${long}`, ...more(['II.', 'III.'], '<h3>THE DOOR</h3>')], [], 'Ibn'); assert.deepEqual(ibn.slice(0, 2), ['Section 1', 'THE GATE'], 'a number is not the first letter of who made it');
+    const doyle = await book("Makers' Winter Tales", [`<h1>MAKERS’ WINTER TALES</h1><h2>A. C. Maker</h2><h2>THE GOLDEN GATE</h2>${long}`, ...more(['THE DOOR', 'THE WALL'])], [], 'Arthur Conan Maker'); assert.deepEqual(doyle[0], ['', 'THE GOLDEN GATE', ...LONG]);
   });
   await check('A second line under the name of a chapter stays on its page', async () => {
     assert.deepEqual(await book('Of the Hill', [`<h2>MEMB. I</h2><h3>Against the Hill itself.</h3>${p}`, `<h2>HIS SECOND BOOK</h2><h3>concerning the ROAD:</h3><h4>To whom it belongs</h4>${p}`]), [['', 'MEMB. I', '#Against the Hill itself.', ROAD], ['', 'HIS SECOND BOOK', '#concerning the ROAD:', '#To whom it belongs', ROAD]]);

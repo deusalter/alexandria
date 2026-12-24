@@ -1141,6 +1141,10 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
  */
 const FIRST_RE = /^(?:(?:chapter|stave|canto|book|part|letter|act|section)\s+(?:the\s+)?(?:1|i|one|first)\b|(?:1|i)\.?$|(?:(?:the|[\p{L}]+[’']s?) )?(?:preface|foreword|introduction|prologue)\.?$)/iu;
 const COUNTED_RE = /^(?:(?:chapter|stave|canto|book|part|letter|act|section|vol(?:ume)?)\b|(?:\d+|[ivxlc]+)(?:[.:)]|\s*$))/iu;
+const ONLY_COUNTED_RE = /^(?:(?:chapter|stave|canto|book|part|letter|act|section|vol(?:ume)?)\b|(?:\d+|[ivxlc]+)[.:)]?\s*$)/iu;
+/** What stands beside the chapters of any book, however large its heading is: it says nothing of whether the others are works of their own. */
+const BESIDE_RE = /^(?:(?:the|a|an|[\p{L}]+[’']s?|original|general)\s+)*(?:preface|foreword|introduction|introductory|prologue|epilogue|afterword|postscript|conclusion|appendix|appendices|notes?|footnotes|endnotes|index|glossary|bibliography|contents|(?:list of )?(?:illustrations|characters)|dedication|epigraph|advertisement|acknowledge?ments?|errata|chronology|maps?|characters|dramatis personae|about the|also by|other (?:books|works)|to the reader|end|finis)\b/iu;
+const beside = ({ heads: [h], matter }) => matter === 'back' || [BESIDE_RE, FRONT_RE, EXACT_BACKMATTER_HEADING_RE, AMBIGUOUS_BACKMATTER_HEADING_RE].some((re) => re.test(cleanHeadingTitle(h.text)));
 const saysFirst = (h) => FIRST_RE.test(cleanHeadingTitle(h.text));
 function withoutHalfTitle(sec, own, { title, usual, first }) {   // own: whether its first heading is the title of the book; usual: how large the headings of most chapters are
   if (!sec.heads?.length) return;
@@ -1148,7 +1152,7 @@ function withoutHalfTitle(sec, own, { title, usual, first }) {   // own: whether
   const part = `${lettersApart(head.text)} `, next = over[1]?.kind === 'h' ? lettersApart(over[1].text) : '';
   let from = next.startsWith(part) && FIRST_RE.test(next.slice(part.length)) ? 1 : -1; const under = from < 0 && own ? over.slice(1).filter((it) => it.kind === 'h' && !title.leaf(it.text)) : [];
   if (under.length) {
-    const number = under.find(saysFirst), larger = number && under.slice(0, under.indexOf(number)).find((it) => it.level < number.level && !COUNTED_RE.test(it.text.trim()));
+    const number = under.find(saysFirst), larger = number && under.slice(0, under.indexOf(number)).find((it) => it.level < number.level && !ONLY_COUNTED_RE.test(it.text.trim()));
     const name = larger && (!usual || larger.level === usual) ? larger
       : number && (!usual || head.level < usual || number.level <= usual) ? number   // among headings of its own size it may be the name of this chapter, and the number a part of it
         : first && (head.level < usual || own === 'whole') ? under.find((it) => it.level === usual) : null;
@@ -1158,16 +1162,24 @@ function withoutHalfTitle(sec, own, { title, usual, first }) {   // own: whether
   let to = from; while (over[to]?.kind === 'h') to++;
   sec.heads = over.slice(from, to); sec.leadingHeadings = sec.heads.map((h) => h.text);
   sec.bodyItems = [...sec.bodyItems.slice(0, notes), ...under.filter((it) => over.indexOf(it) < from && it.level <= over[from].level), ...over.slice(to), ...(end < 0 ? [] : items.slice(end))];
-  if (lettersOf(sec.tocTitle) === lettersOf(head.text) || title.leaf(sec.tocTitle || '') || title.own(sec.tocTitle || '') === 'whole') sec.tocTitle = '';
+  if (lettersOf(sec.tocTitle) === lettersOf(head.text) || title.maker(sec.tocTitle) || /^(?:whole|main)$/.test(title.own(sec.tocTitle))) sec.tocTitle = '';
 }
-/** Whether the first heading of a chapter is the title of the book. A part of the title is that where the book calls itself so on a leaf of its own, or where nothing else in it is as large: "THE INVISIBLE MAN" may be one of the works in it. So may "THE RAVEN" of "The Raven: and Other Poems", where the others have names as well, or begin with a first chapter too. */
+/**
+ * Whether the first heading of a chapter is the title of the book. One of the works the title counts up never is, "THE RAVEN" of "The Raven and Other
+ * Poems", however often it stands there. Less than the whole title, "DRACULA" of "Dracula: A Novel", is that, unless the other chapters have names of
+ * their own beside it, or begin with a first chapter too: then it may be a work among works. Any other piece of the title only where nothing else in the
+ * book is as large, or where the book calls itself so on a leaf of its own.
+ */
 function halfTitles(sections, title) {
   const starts = sections.filter((s) => s.heads?.length);
   return (sec) => {
-    const head = sec.heads?.[0], own = head ? title.own(head.text) : ''; if (!own || own === 'whole') return own;
-    const letters = lettersOf(head.text); if (starts.some(({ heads: [h] }) => h.level < head.level && title.own(h.text) && lettersOf(h.text).startsWith(letters))) return 'whole';
-    const others = starts.filter(({ heads: [h] }) => h.level <= head.level && title.own(h.text) !== 'whole' && lettersOf(h.text) !== letters); if (own === 'part') return others.length ? '' : own;
-    const named = others.filter(({ heads: [h] }) => !COUNTED_RE.test(h.text.trim())); return named.length * 2 > others.length || named.some(({ heads }) => heads[1] && saysFirst(heads[1])) ? '' : 'whole';
+    const head = sec.heads?.[0], own = head ? title.own(head.text) : ''; if (!own) return ''; if (own !== 'whole' && title.among(head.text)) return '';
+    const letters = lettersOf(head.text), others = starts.filter(({ heads: [h] }) => h.level <= head.level && title.own(h.text) !== 'whole' && lettersOf(h.text) !== letters && !title.leaf(h.text));
+    const chapters = others.filter((s) => !beside(s)), named = chapters.filter(({ heads: [h] }) => !COUNTED_RE.test(h.text.trim())), names = named.length * 2 > chapters.length;
+    if (own === 'whole') return names && sec.heads[1] && ONLY_COUNTED_RE.test(sec.heads[1].text.trim()) && saysFirst(sec.heads[1]) ? '' : own;   // "THE RAVEN", and "I.", among other poems
+    if (names || named.some(({ heads }) => heads[1] && saysFirst(heads[1]))) return '';
+    if (own === 'main' || starts.some(({ heads: [h] }) => h.level < head.level && title.own(h.text) && lettersOf(h.text).startsWith(letters))) return 'whole';
+    return others.length ? '' : own;
   };
 }
 const lettersApart = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -1175,18 +1187,26 @@ const lettersApart = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]
 const LEAF_RE = /^(?:(?:by|translated|rendered|edited|illustrated|written|selected|retold|with|being)\b|in (?:prose|verse)\b|an? (?:\p{L}+ ){0,2}(?:tale|story|novel|romance|history|comedy|tragedy|play|poem|memoir)\b)/iu;
 /**
  * own(heading): how much of the title of the book it is. 'whole', also as a half title gives it: "THE BROTHERS GRIMM FAIRY TALES" of "Grimms' Fairy
- * Tales"; 'main' without the second title, "DRACULA" of "Dracula: A Novel"; 'part', any other piece of it. leaf(heading): whether it only says who made the book, or its second title.
+ * Tales"; 'main' without the second title, "DRACULA" of "Dracula: A Novel"; 'part', any other piece of it. among(heading): whether it is one of
+ * several the title counts up. leaf(heading): whether it only says who made the book (`maker`), or its second title.
  */
 function titleOf(title, author) {
   const words = (t) => String(t || '').toLowerCase().replace(/[’']s?\b/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/(..)s$/, '$1'));
-  const whole = lettersOf(title), [first, ...second] = title.split(/\s*[:;/—–]\s*/), main = words(first), makers = words(author);
+  const whole = lettersOf(title), [first, ...second] = title.split(/\s*[:;/—–]\s*/), main = words(first), makers = words(author), under = second.join(' ');
+  const maker = (t) => { const said = words(t).filter((w) => !/^(?:sir|dr|mr|mrs|miss|rev|lord|lady)$/.test(w)); return said.length >= Math.min(2, makers.length || 2) && said.some((w) => w.length > 1) && said.every((w) => makers.includes(w) || (w.length === 1 && makers.some((m) => m[0] === w))); };
   return {
+    maker,
+    among(t) {
+      const said = lettersApart(t).split(' ').join('[^\\p{L}\\p{N}]+'), at = said && new RegExp(`(?<![\\p{L}\\p{N}])${said}(?![\\p{L}\\p{N}])`, 'iu').exec(title); if (!at) return false;
+      const before = title.slice(0, at.index), after = title.slice(at.index + at[0].length);
+      return /(?:\band|&)\s*$/i.test(before) || /^[\s.,:;—–-]*(?:&|(?:and|with other)\b)/i.test(after) || /^\s*,\s*(?!(?:or|an?|being|by|in|with|from|illustrated|translated|edited|complete|unabridged|annotated)\b).*(?:\band\b|&)/i.test(after);
+    },
     own(t) {
       const letters = lettersOf(t), said = words(t); if (!letters) return ''; if (letters === whole) return 'whole';
       if (letters === lettersOf(first) || (main.length > 1 && said.length <= main.length + 3 && main.every((w) => said.includes(w)))) return second.some((x) => x.trim()) ? 'main' : 'whole';
       return letters.length >= 8 && whole.includes(letters) ? 'part' : '';
     },
-    leaf(t) { const letters = lettersOf(t), said = words(t).filter((w) => !/^(?:sir|dr|mr|mrs|miss|rev|lord|lady)$/.test(w)); return LEAF_RE.test(t.trim()) || (letters !== '' && (letters === whole || letters === lettersOf(second.join(' ')))) || (said.length >= Math.min(2, makers.length || 2) && said.every((w) => makers.includes(w))); },
+    leaf(t) { const letters = lettersOf(t); return LEAF_RE.test(t.trim()) || (letters !== '' && [whole, lettersOf(under), lettersOf(under.replace(/^or\b/i, ''))].includes(letters)) || maker(t); },
   };
 }
 
