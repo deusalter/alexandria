@@ -97,7 +97,7 @@ await check('old verb forms, endings and the table’s broken lines do not lead 
 });
 
 await check('old forms, old spellings and elisions are read', () => {
-  for (const [word, of] of [['goeth', 'go'], ['knowest', 'know'], ['loveth', 'love'], ['sitteth', 'sit'], ["lov'd", 'love'], ["ev'ry", 'every'], ['hath', 'have'], ['spake', 'speak'], ["tow'rds", 'towards'], ["med'cine", 'medicine'], ["o'ercometh", 'overcome'], ['a-begging', 'beg'], ['holpen', 'help'], ['brethren', 'brother'], ['yclept', 'ycleped'], ['musick', 'music'], ['workmen', 'workman'], ['outstript', 'outstrip'], ['theirs', 'their'], ["o'ercame", 'overcome']]) {
+  for (const [word, of] of [['goeth', 'go'], ['knowest', 'know'], ['loveth', 'love'], ['sitteth', 'sit'], ["lov'd", 'love'], ["ev'ry", 'every'], ['hath', 'have'], ['spake', 'speak'], ["tow'rds", 'towards'], ["med'cine", 'medicine'], ["med'cines", 'medicine'], ["trav'llers", 'traveller'], ["hon'st", 'honest'], ["go'st", 'go'], ['a-dying', 'die'], ["o'ercometh", 'overcome'], ['a-begging', 'beg'], ['holpen', 'help'], ['brethren', 'brother'], ['yclept', 'ycleped'], ['musick', 'music'], ['workmen', 'workman'], ['outstript', 'outstrip'], ['theirs', 'their'], ["o'ercame", 'overcome']]) {
     assert.ok(answered(word).includes(`>${of}`), `${word}: ${answered(word)}`);
   }
   for (const word of ['whilst', 'shew', 'connexion', 'colour', 'gaol', 'thee', 'quoth', 'wist']) {
@@ -128,9 +128,14 @@ await check('a word written small is not answered with an abbreviation or a name
   assert.equal(first('nasa').word, 'NASA');
 });
 
+await check('a word begins with the kind it has the most meanings as, and an old ending is not read as another word', () => {
+  for (const [word, kind] of [['long', 'adjective'], ['old', 'adjective'], ['good', 'adjective'], ['go', 'verb'], ['see', 'verb'], ['run', 'verb'], ['ship', 'noun'], ['back', 'noun'], ['sound', 'noun'], ['book', 'noun'], ['love', 'noun'], ['well', 'adverb']]) assert.equal(lookup(word)[0].groups[0].pos, kind, word);
+  for (const [word, never] of [["go'st", 'Goost'], ["be'st", 'beast'], ['a-dying', 'dye']]) assert.ok(!lookup(word).some((e) => e.word === never), word);
+});
+
 await check('the small words are answered as what they mostly are', () => {
   const says = (word) => { const [entry] = lookup(word); assert.equal(entry.source, WEBSTER, word); return entry.texts[0]; };
-  for (const [word, kind] of [['thee', /^pron\./], ['ye', /^pron\./], ['thou', /^pron\./], ['he', /^pron\./], ['in', /^prep\./], ['at', /^prep\./], ['with', /^prep\./], ['the', /^definite article/], ['not', /^adv\./], ['ho', /interj\./], ['do', /^v\. t\. or auxiliary/], ['will', /^v\. t\. & auxiliary/], ['can', /\[imp\. Could/]]) assert.match(says(word), kind, word);
+  for (const [word, kind] of [['thee', /^pron\./], ['ye', /^pron\./], ['thou', /^pron\./], ['he', /^pron\./], ['in', /^prep\./], ['at', /^prep\./], ['with', /^prep\./], ['the', /^definite article/], ['not', /^adv\./], ['ho', /^Hoa, interj\./], ['do', /^v\. t\. or auxiliary/], ['will', /^v\. t\. & auxiliary/], ['can', /\[imp\. Could/]]) assert.match(says(word), kind, word);
   for (const [word, kind] of [['off', /^prep\./], ['yet', /^adv\./], ['down', /^prep\./], ['till', /^prep\./], ['mine', /^pron\./], ['o', /^interj\./]]) assert.match(says(word), kind, word);
   assert.equal(lookup('mine').some((e) => e.source === WORDNET), true, 'and the pit is there too');
   assert.deepEqual([lookup('out')[0].source, lookup('out')[0].groups[0].pos], [WORDNET, 'adverb']);
@@ -251,7 +256,7 @@ try {
       const { body } = await get(`lookup?word=${word}&${at}`);
       assert.deepEqual([body.language, body.dictionary, body.found], [{ code: 'la', name: 'Latin' }, false, false], word);
     }
-    for (const word of ['‘peccata’', 'sed', 'tamen', 'virumque', 'populusque']) assert.equal((await get(`lookup?word=${encodeURIComponent(word)}&${at}`)).body.language.code, 'la', word);
+    for (const word of ['‘peccata’', 'sed', 'tamen', 'virumque', 'populusque', 'ecce', 'vix', 'meque']) assert.equal((await get(`lookup?word=${encodeURIComponent(word)}&${at}`)).body.language.code, 'la', word);
     for (const word of ['corpus', 'amor']) assert.deepEqual([(await get(`lookup?word=${word}&${at}`)).body].map((b) => [b.language.code, b.found]), [['en', true]], word);
     assert.deepEqual([(await get(`lookup?word=corpusants&${at}`)).body].map((b) => [b.language.code, b.dictionary, b.found]), [['en', true, false]]);
     assert.equal((await get('lookup?word=peccata&workId=w-pain&textId=t-pain-1')).body.language.code, 'fr', 'a French book is not asked for its Latin');
