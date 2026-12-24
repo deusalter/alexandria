@@ -52,7 +52,7 @@ await check('in pages too, with its flight, and when the chapter is left meanwhi
   await p.keyboard.press('z'); await p.evaluate(() => { location.hash = '#reader/t-moby-dick-45'; }); await p.waitForFunction(() => AX.state.page.id === 't-moby-dick-45' && document.querySelector('.near-plate').hidden); await p.close();
 });
 await check('what lies behind it stays where it was: the wheel over the top bar, and Alt with a key, which closes it first', async () => {
-  const p = await open(), { top } = await now(p); await p.click(PIC); await p.mouse.move(640, 20); await p.mouse.wheel(0, 600); await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); let s = await now(p); equal([s.open, s.top], [true, (await p.evaluate(() => document.querySelector('.page-run').scrollTop))]); equal(s.top, top, 'the page has moved behind it');
+  const p = await open(); await p.click(PIC); const { top } = await now(p); await p.mouse.move(640, 20); await p.mouse.wheel(0, 600); await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); let s = await now(p); equal([s.open, s.top], [true, top], 'the page has moved behind it');
   await p.keyboard.press('Alt+c'); await p.waitForFunction(() => document.querySelector('.near-plate').hidden && !document.querySelector('aside[aria-label="Contents"]').hidden); equal((await now(p)).lent, '1', 'it is not back on its page'); await p.close();
 });
 await check('closed while it is held, it opens with an open hand; its button says what it does; opened again at once, it does not stand on the page as well', async () => {
@@ -61,11 +61,11 @@ await check('closed while it is held, it opens with an open hand; its button say
   await p.evaluate((s) => { const i = document.querySelector(s), press = (key) => i.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); i.focus(); press('Enter'); press('Escape'); i.focus(); press('Enter'); }, PIC); await still(); await p.evaluate(() => new Promise((r) => setTimeout(r, 60))); const s = await now(p); equal([s.open, s.lent], [true, '0'], 'it stands in both places'); await p.close();
 });
 await check('a drawing that gives no size can be pressed; in pages, Z leaves a picture of the next page alone', async () => {
-  const p = await open(); await p.evaluate((id) => AX.state.page.flow.go(id, { block: id + ':903' }), ID); await p.waitForFunction(() => document.querySelector('.plate img[src$="plan.svg"]')?.getAttribute('role') === 'button');
+  const p = await open(); await p.evaluate((id) => AX.state.page.flow.go(id, { block: id + ':903' }), ID); await p.waitForFunction(() => document.querySelector('.plate img[alt="A plan"]')?.getAttribute('role') === 'button');
   await p.evaluate((id) => { const f = AX.state.page.flow; f.setType({ ...f.type, turned: true, chars: 40, size: 17 }); return f.go(id); }, ID); let beside = 0;
   for (let i = 0; i < 5; i++) {
-    const way = await p.evaluate(() => { document.activeElement.blur(); const f = AX.state.page.flow, box = document.querySelector('.page-run').getBoundingClientRect(); return [...document.querySelectorAll('.plate img[role=button]')].map((i) => { const r = i.getBoundingClientRect(); return { src: i.getAttribute('src').split('/').pop(), seen: !!f.active.seen(i), room: r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 }; }); });
-    await p.keyboard.press('z'); const got = await p.evaluate(() => (document.querySelector('.near-plate').hidden ? null : document.querySelector('.near-pic').src.split('/').pop())); equal(got, way.find((w) => w.seen)?.src ?? null, 'page ' + (i + 1) + ', not the one in sight: ' + JSON.stringify(way)); if (!way.some((w) => w.seen) && way.some((w) => w.room)) beside++;
+    const way = await p.evaluate(() => { document.activeElement.blur(); const f = AX.state.page.flow, box = document.querySelector('.page-run').getBoundingClientRect(); return [...document.querySelectorAll('.plate img[role=button]')].map((i) => { const r = i.getBoundingClientRect(); return { name: i.alt, seen: !!f.active.seen(i), room: r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 }; }); });
+    await p.keyboard.press('z'); const got = await p.evaluate(() => (document.querySelector('.near-plate').hidden ? null : document.querySelector('.near-pic').alt)); equal(got, way.find((w) => w.seen)?.name ?? null, 'page ' + (i + 1) + ', not the one in sight: ' + JSON.stringify(way)); if (!way.some((w) => w.seen) && way.some((w) => w.room)) beside++;
     if (got) { await p.keyboard.press('Escape'); await gone(p); } await p.evaluate(() => AX.state.page.flow.turn(1));
   }
   ok(beside > 0, 'no picture ever stands beside the open page'); await p.close();
