@@ -6,6 +6,7 @@ import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { makeNotes } from './notes.js';
 import { makePassage } from './passage.js';
+import { daysHref } from '../js/edge.js';
 import { makePanel } from './panel.js';
 import { makeWord } from './word.js';
 import { makeTypeLine, fit, fits } from './type.js';
@@ -247,7 +248,7 @@ export function mount(host, route, ctx) {
   let looking = '';
   // What opens over the left margin is as wide as the margin allows.
   function sideWidth() { const g = flow.geo, col = flow.active ? flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left : 0; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); }
-  const panel = makePanel({ host: root, book, here: () => at, width: sideWidth,
+  const panel = makePanel({ host: root, book, here: () => at, width: sideWidth, earlier: book.work.guide || ctx.quote ? null : daysHref(`notes/${book.work.id}.jsonl`),
     go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: async () => { const p = panel.from; panel.from = null; if (p) await comeBack(p); },
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); landed(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
