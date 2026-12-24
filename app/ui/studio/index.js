@@ -58,7 +58,7 @@ export function mount(host, route, ctx) {
     for (const more of ['tight', 'closer', 'few']) { const css = getComputedStyle(foot); if (wide(near) + wide(far) + (root.classList.contains('tight') ? 12 : 120) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)) return; root.classList.add(more); }
   }
   const full = new ResizeObserver(() => { if (!dead) roomy(); }); full.observe(foot.children[0]); full.observe(far);
-  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const { from, off } = where || stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const { from, off } = where?.from <= st().doc.length ? where : stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
     // At once, not only with the next frame: a press in between would find the words of another place under it.
     const rest = () => { view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; }; if (shown()) { view.coordsAtPos(from); rest(); }
     requestAnimationFrame(() => { if (dead) return; dressing = false; if (!aimed) rest(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }

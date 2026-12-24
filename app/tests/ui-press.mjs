@@ -57,6 +57,23 @@ await Promise.all([
     await settle(p); await new Promise((r) => setTimeout(r, 600)); const c = await spot(p, line, 'awake'); await p.mouse.dblclick(c.x + c.w / 2, c.y, { delay: 60 }); equal((await chosen(p)).words, 'awake', 'the word you clicked twice');
     await p.keyboard.press('ArrowRight'); await p.keyboard.type('n'); await settle(p); const far = await p.evaluate(() => { const v = AX.state.page.view, box = document.querySelector('.writing-page').getBoundingClientRect(); return (v.coordsAtPos(v.state.selection.main.head).top - box.top) / box.height; }); ok(Math.abs(far - .42) < .03, 'the line is not at its height: ' + far);
   }),
+  check('a face that arrives when much of the end has just gone finds the page as it is', async () => {
+    const p = await open({ chapter: '04' }), wrong = await p.evaluate(async () => {
+      const v = AX.state.page.view, said = [], hear = (e) => said.push(e.message), frames = (n) => new Promise((r) => { const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); }); addEventListener('error', hear); addEventListener('unhandledrejection', (e) => said.push(String(e.reason)));
+      v.scrollDOM.scrollTop = v.scrollDOM.scrollHeight; await frames(8); const n = v.state.doc.length; v.dispatch({ changes: { from: v.state.doc.toString().indexOf('Mornings 2 '), to: n }, userEvent: 'delete' }); document.fonts.dispatchEvent(new Event('loadingdone')); await frames(8); return said;
+    }); equal(wrong, [], 'what went wrong');
+  }),
+  check('the empty page around a chapter’s name is not its name: what you write there is a text', async () => {
+    const p = await open({ chapter: '02' }), here = () => p.evaluate(async () => { const { indexAt, section } = await import('/ui/studio/text.js'), st = AX.state.page.view.state, s = section(st, indexAt(st, st.selection.main.head)); return [s.title, st.selection.main.head >= s.body ? 'words' : 'name', st.selection.main.empty]; });
+    const name = (n) => p.evaluate((n) => { const l = [...document.querySelectorAll('.cm-line')].find((x) => x.textContent.endsWith(n)), r = l.getBoundingClientRect(), css = getComputedStyle(l); return { top: r.top + parseFloat(css.paddingTop), bottom: r.bottom - parseFloat(css.paddingBottom), over: parseFloat(css.paddingTop), under: parseFloat(css.paddingBottom) }; }, n);
+    const click = async (x, y, n = 1) => { await press(p, x, y, n); await settle(p); return here(); }, apart = () => new Promise((r) => setTimeout(r, 600));
+    await see(p, 'The water went.'); await p.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('The water went.') + 15 } }); v.focus(); }); await p.keyboard.press('Control+Enter'); await p.keyboard.type('Slack'); await settle(p); await see(p, 'Slack');
+    let l = await name('Slack'); ok(l.under > 20 && l.over > 20, 'there is no air: ' + JSON.stringify(l));
+    for (const x of [500, 1000]) for (const y of [2, l.under / 2, l.under - 2]) { await p.evaluate(() => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('Slack') + 5 } }); }); equal(await click(x, l.bottom + y), ['Slack', 'words', true], `${y} under the name`); await apart(); }
+    equal(await click(1000, l.bottom - 6), ['Slack', 'name', true], 'beside the name'); await apart(); equal(await click(500, l.bottom + 20), ['Slack', 'words', true], 'and under it'); equal(await click(500, l.bottom + 20, 2), ['Slack', 'words', true], 'clicked twice'); await p.keyboard.type('Nobody came.');
+    await apart(); equal(await click(500, l.top - l.over / 2), ['Ebb', 'words', true], 'above the name you are in the chapter before'); await p.keyboard.type(' It stayed.'); const text = await p.evaluate(() => AX.state.page.view.state.doc.toString()); ok(/The water went\. It stayed\.\n+.{2,6}Slack\n+Nobody came\./su.test(text), text.slice(0, 200));
+    await see(p, 'Nobody came.'); l = await name('Slack'); const to = await spot(p, 'Nobody came.', 'came'); await apart(); await down(p, to.x, l.bottom + 20); await p.mouse.move(to.x, to.y, { steps: 4 }); await p.mouse.up(); equal((await chosen(p)).words, 'Nobody ', 'dragged from the air into the words');
+  }),
   check('beside the page it is the same', async () => {
     const p = await open({ w: 1500, chapter: '02' }); await p.keyboard.press('Alt+b'); await p.waitForSelector('.beside-book'); await p.locator('.beside-book', { hasText: 'Spring' }).click(); await p.waitForSelector('.second .cm-line'); await settle(p);
     const line = 'Mornings 1 ', mine = () => p.evaluate(() => getSelection().toString()); const at = await spot(p, line, 'ferry', '.second');

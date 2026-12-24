@@ -29,7 +29,7 @@ export function writeIn(view, s, text, at, { here = true, scrollIntoView = false
 }
 // Where to begin in a chapter that says what its template wrote and nothing else; null in any other.
 export function beginIn(state, s) {
-  const t = s?.kind === 'chapter' && state.field(begun).get(s.n), now = t && said(t, s.title);
+  const t = s?.kind === 'chapter' && state.field(begun, false)?.get(s.n), now = t && said(t, s.title);
   return now && s.end - s.body === now.text.length && state.sliceDoc(s.body, s.end) === now.text ? s.body + now.at : null;
 }
 // Such a chapter's name stands where its template asks for it, as you write it, and one undo takes back both. A version
