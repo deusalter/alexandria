@@ -2193,14 +2193,17 @@ function updateAmbient(dt) {
 
 // ------------------------------------------------------------------------------------------------
 // Legend
+// The colours of its signs under a dark sky.
+const LIT = { '#2e2c2a': '#efe6d6', '#45423e': '#d3c9b9', '#8a3b1e': '#f0a37e', '#3b3a38': '#b9b2aa', '#241a14': '#fff3dc', '#9c4a22': '#f0b48e', '#17565b': '#9fd6d6', '#6a3570': '#dcb2e6', '#c2421d': '#f2855a', 'rgba(60,58,54,0.55)': 'rgba(211,201,185,0.5)' };
 function drawLegend() {
+  const dark = document.body.classList.contains('night');
   const marks = document.querySelectorAll('#legend canvas');
   for (const cv of marks) {
     if (!cv.clientWidth) continue;   // the window has no size yet; resize() draws them when it has
     const g = cv.getContext('2d'), w = cv.width = cv.clientWidth * 2, h = cv.height = cv.clientHeight * 2;
     g.scale(2, 2); const W2c = w / 2, H2 = h / 2;
     const m = cv.dataset.m; g.lineCap = 'round';
-    const ink = (s) => (g.fillStyle = g.strokeStyle = s);
+    const ink = (s) => (g.fillStyle = g.strokeStyle = dark ? LIT[s] || s : s);
     const birdAt = (x, y, s, col, rot = 0) => { g.save(); ink(col); g.translate(x, y); g.rotate(rot); g.scale(s, s); g.beginPath(); g.moveTo(6, 0); g.lineTo(-4, -9); g.lineTo(-1, 0); g.lineTo(-4, 9); g.closePath(); g.fill(); g.beginPath(); g.ellipse(0, 0, 6, 1.6, 0, 0, 6.283); g.fill(); g.restore(); };
     const hline = (y, dash) => { g.setLineDash(dash || []); g.beginPath(); g.moveTo(4, y); g.lineTo(W2c - 4, y); g.stroke(); g.setLineDash([]); };
     if (m === 'flock') {
@@ -2210,9 +2213,9 @@ function drawLegend() {
         const spread = (1 - 0.68 * Math.abs(u)) * 5.2;
         const x = W2c / 2 + u * (W2c * 0.39) + Math.sin(k * 9.3) * 2.2;
         const y = H2 / 2 - Math.cos(u * 1.45) * 3.8 + 2.0 + Math.sin(k * 5.7) * spread;
-        const dark = Math.exp(-Math.pow((u - 0.08) * 3.2, 2));
-        ink(`rgba(26,24,26,${(0.32 + 0.58 * dark).toFixed(2)})`);
-        g.beginPath(); g.arc(x, y, 0.85 + 0.45 * dark, 0, 6.283); g.fill();
+        const fold = Math.exp(-Math.pow((u - 0.08) * 3.2, 2));
+        ink(`rgba(${dark ? '239,230,214' : '26,24,26'},${(0.32 + 0.58 * fold).toFixed(2)})`);
+        g.beginPath(); g.arc(x, y, 0.85 + 0.45 * fold, 0, 6.283); g.fill();
       }
     } else if (m === 'bird') birdAt(W2c / 2, H2 / 2, 1, '#1c1b1d');
     else if (m === 'gbird') birdAt(W2c / 2, H2 / 2, 0.9, 'rgba(28,27,29,0.72)');
@@ -2632,7 +2635,7 @@ function frame(now, dt, wind) {
   const nightCls = sunEl < -5.5 && ui.deco;
   const darkTopCls = sunEl < -4.0 && ui.deco;
   const closeCls = relZ() > 2.2;
-  if (nightCls !== lastNightCls) { lastNightCls = nightCls; document.body.classList.toggle('night', nightCls); }
+  if (nightCls !== lastNightCls) { lastNightCls = nightCls; document.body.classList.toggle('night', nightCls); drawLegend(); }
   if (darkTopCls !== lastDarkTopCls) { lastDarkTopCls = darkTopCls; document.body.classList.toggle('dark-top', darkTopCls); }
   if (closeCls !== lastCloseCls) { lastCloseCls = closeCls; document.body.classList.toggle('close', closeCls); }
   cpuMs = cpuMs * 0.9 + (performance.now() - c0) * 0.1;

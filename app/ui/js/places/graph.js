@@ -118,11 +118,11 @@ export const closeGraphSelection = () => {
   tell({ op: 'clear', back: true });
   return true;
 };
-// The card stands on the right and the line at the foot: what the graph shows you comes into the rest.
+// The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
-  G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64 }, gid);
+  G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: foot?.height ? Math.ceil(stage.bottom - foot.top) + 4 : 64, night: isNight() }, gid);
 };
 window.addEventListener('message', ev => {
   const m = ev.data || {};
@@ -224,6 +224,7 @@ G.show = function (gid) {
   load(gid);
   G.shown = true; host.classList.add('on');
   requestAnimationFrame(place); place();
+  if (G.ready) room(gid);
 };
 G.hide = function () {
   if (!host || !G.shown) return;
@@ -301,10 +302,7 @@ export function mount(main) {
   onKey(['f', 'F'], () => wide());
   onKey(['l', 'L'], () => tell({ op: 'legend' }));
   G.show(gid);
-  if (G.ready) {
-    room();
-    if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
-  }
+  if (G.ready && !(G.frames[gid]?.index || []).length) tell({ op: 'index' });
   const slash = slashTo(() => find);
   const PAN = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   return {

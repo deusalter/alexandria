@@ -137,6 +137,7 @@ svg.ls, svg.ms { flex: none; vertical-align: middle; }
 #legend { position: fixed; left: var(--ml); top: var(--mt); max-height: calc(100vh - var(--mt) - var(--mb)); overflow: auto; padding: 18px 26px 18px 14px; background: var(--paper2); border-right: 1px solid rgba(30,20,14,.85); box-shadow: 4px 0 0 var(--paper2), 4.6px 0 0 rgba(30,20,14,.55), 14px 0 24px rgba(20,12,10,.18);
   opacity: 0; transform: translateX(-12px); transition: opacity .3s, transform .3s; pointer-events: none; color: var(--ink2); scrollbar-width: thin; z-index: 7; }
 #legend.on { opacity: 1; transform: none; pointer-events: auto; }
+[data-light=night] #legend { --paper2: #171a26; --ink: #f4eedc; --ink2: #ddd3bd; border-right-color: rgba(244,238,220,.45); box-shadow: 4px 0 0 var(--paper2), 4.6px 0 0 rgba(244,238,220,.26), 14px 0 24px rgba(0,0,0,.3); scrollbar-color: rgba(244,238,220,.4) transparent; }
 #legend h2 { font: 700 15px var(--caps); letter-spacing: .14em; text-transform: uppercase; color: var(--ink); }
 #legend .strata { display: flex; width: 54px; height: 14px; outline: .6px solid rgba(30,20,14,.7); } #legend .strata i { flex: 1; }
 
@@ -322,7 +323,7 @@ body.hosted #cartouche { display: none !important; }
 body.hosted #labels { clip-path: none; }
 body:not(.hosted) #legend .shut { display: none; }
 #legend .shut { position: sticky; top: 0; float: right; margin: -6px -10px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
-#legend .shut:hover { color: var(--road); }
+#legend .shut:hover { color: var(--road); } [data-light=night] #legend .shut:hover { color: #fff; }
 #legend:focus { outline: none; }
 body.hosted #legend { max-height: calc(100vh - var(--mt) - max(var(--mb), var(--foot, 0px))); }
 @media (prefers-reduced-motion: reduce) { #proposal, #errata, #legend, #commission, #book, .lb { transition-duration: .01s !important; } }

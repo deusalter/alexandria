@@ -190,6 +190,8 @@ body.paged #colophon, body.paged #arr-mark, body.paged #hints, body.paged #legen
 #legend h2 { font: italic 400 24px/1 "Instrument Serif", serif; }
 #legend .key { font-family: "Spectral", serif; }
 #legend canvas { width: 64px; height: 20px; }
+/* under a dark sky it is dark itself, and its signs are lit as the lettering is */
+body.night #legend { background: rgba(23,25,38,.95); border-top-color: rgba(246,238,224,.5); color: #efe6d6; scrollbar-color: rgba(246,238,224,.38) rgba(246,238,224,.08); }
 
 /* search: one typeset line on a translucent paper slip so results stay crisp over the birds */
 #search { position: fixed; left: 50%; top: 26%; transform: translateX(-50%); width: min(560px, calc(100vw - 48px)); padding: 16px 22px 14px; background: rgba(238,231,219,.95); border-top: 1px solid rgba(29,27,26,.55); box-shadow: 0 10px 30px rgba(18,16,20,.14); opacity: 0; pointer-events: none; transition: opacity .25s; }
@@ -236,9 +238,9 @@ body.dark-top #arr-mark .h-claude { color: #f0b48e; } body.dark-top #arr-mark .h
 body.dark-top #colophon::before { background: radial-gradient(closest-side, rgba(14,14,22,.5), rgba(14,14,22,0)); }
 body.night .h-claude { color: #f0b48e; } body.night .h-codex { color: #9fd6d6; } body.night .h-antigravity { color: #dcb2e6; }
 /* paper panels keep full dark ink contrast even when the sky is in night/blue-hour mode */
-body.night #score .h-claude, body.night #detail .h-claude, body.night #legend .h-claude, body.night #conduct .h-claude, body.night #search .h-claude, body.night #proposal .h-claude, body.night #page .h-claude { color: var(--h-claude); }
-body.night #score .h-codex, body.night #detail .h-codex, body.night #legend .h-codex, body.night #conduct .h-codex, body.night #search .h-codex, body.night #proposal .h-codex, body.night #page .h-codex { color: var(--h-codex); }
-body.night #score .h-antigravity, body.night #detail .h-antigravity, body.night #legend .h-antigravity, body.night #conduct .h-antigravity, body.night #search .h-antigravity, body.night #proposal .h-antigravity, body.night #page .h-antigravity { color: var(--h-antigravity); }
+body.night #score .h-claude, body.night #detail .h-claude, body.night #conduct .h-claude, body.night #search .h-claude, body.night #proposal .h-claude, body.night #page .h-claude { color: var(--h-claude); }
+body.night #score .h-codex, body.night #detail .h-codex, body.night #conduct .h-codex, body.night #search .h-codex, body.night #proposal .h-codex, body.night #page .h-codex { color: var(--h-codex); }
+body.night #score .h-antigravity, body.night #detail .h-antigravity, body.night #conduct .h-antigravity, body.night #search .h-antigravity, body.night #proposal .h-antigravity, body.night #page .h-antigravity { color: var(--h-antigravity); }
 
 body.ambient #colophon, body.ambient #hints, body.ambient #detail, body.ambient #legend, body.ambient #hud, body.ambient #toast { opacity: 0 !important; pointer-events: none !important; }
 body.ambient { cursor: none; }
@@ -260,7 +262,7 @@ body.embed #score.wide { top: 18px; bottom: 20px; right: 18px; }
 body.hosted #legend { max-height: calc(100vh - 26px - max(26px, var(--foot, 0px))); }
 body:not(.hosted) #legend .shut { display: none; }
 #legend .shut { position: sticky; top: 0; float: right; margin: -6px -10px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
-#legend .shut:hover { color: var(--h-claude); }
+#legend .shut:hover { color: var(--h-claude); } body.night #legend .shut:hover { color: #f0b48e; }
 #legend:focus { outline: none; }
 body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #score, body.hosted #conduct, body.hosted #proposal, body.hosted #toast, body.hosted #detail, body.hosted #page, body.hosted #search { display: none !important; }
 @media (max-width: 1050px) {

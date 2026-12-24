@@ -289,6 +289,25 @@ async function behaves(name) {
     must(legend.letters >= 15, `its letters are ${legend.letters} px`);
     must(!legend.blank, `${legend.blank} signs are not drawn`);
     must(near(await view(), before), 'the legend moved the graph');
+    // By night it is dark, and as easy to read. Murmuration's goes by its own sky; the others are dark always, or drawn anew.
+    if (name === 'planet' || name === 'murmuration')
+      for (const night of [true, false]) {
+        await ask({ op: 'room', ...ROOM, bottom: 64, night });
+        const [paper, ink] = await page.evaluate(night => {
+          const { document: d, getComputedStyle: style } = graph(),
+            l = d.getElementById('legend');
+          if (graph().MURM) d.body.classList.toggle('night', night);
+          const light = colour => {
+            const part = v => (v /= 255) && (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+            const [r, g, b] = colour.match(/[\d.]+/g).map(Number);
+            return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
+          };
+          return [light(style(l).backgroundColor), light(style(l.querySelector('li')).color)];
+        }, night);
+        must(night ? paper < 0.03 : paper > 0.6, `its paper by ${night ? 'night' : 'day'}: ${paper.toFixed(3)}`);
+        const apart = (Math.max(paper, ink) + 0.05) / (Math.min(paper, ink) + 0.05);
+        must(apart >= 7, `by ${night ? 'night' : 'day'} its letters stand out ${apart.toFixed(1)} to 1`);
+      }
     if (name === 'planet')
       await until(() => {
         const l = graph().document.getElementById('legend').getBoundingClientRect(); // its names stand beside it

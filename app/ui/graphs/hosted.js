@@ -8,7 +8,7 @@
      { type: 'graph.control', op: 'go', id }         chooses it and brings it into view
      { type: 'graph.control', op: 'link', id }       chooses a link and brings both of its ends into view
      { type: 'graph.control', op: 'clear', back }    nothing is chosen; back: and the view is the one you had before
-     { type: 'graph.control', op: 'room', left, top, right, bottom }   how much of each side the app is covering
+     { type: 'graph.control', op: 'room', left, top, right, bottom, night }   how much of each side the app is covering, and whether it is dark
      { type: 'graph.control', op: 'whole' | 'nearer' | 'further' }
      { type: 'graph.control', op: 'legend', on }     the page opens or closes it; here the keyboard goes to it
    To the app:
@@ -223,6 +223,7 @@ export function hosted(g) {
       Object.keys(room).forEach(side => (room[side] = Math.max(0, Number(m[side]) || 0)));
       // The page's own leaves, such as the legend, end above what the app shows at the foot.
       document.documentElement.style.setProperty('--foot', `${room.bottom}px`);
+      document.documentElement.dataset.light = m.night ? 'night' : 'day';
       freed();
     },
     whole: () => g.whole(),
