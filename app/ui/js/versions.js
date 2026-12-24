@@ -11,6 +11,8 @@ export const twoOf = relPath => two.find(x => x.relPath === relPath) || null;
 export const versionHref = c => '#versions/' + encodeURIComponent(c.id);
 /** The two versions of a day in the daybook, which is all on one page: the day itself says it (mind/daybook.js). */
 export const twoOfDay = id => two.find(x => x.domain === 'memory' && plain(x.openRoute) === '#human-memory/' + id) || null;
+/** Whether a day of the daybook has come only in part. */
+export const dayLate = id => part.some(x => plain(x.openRoute) === '#human-memory/' + id);
 /** Files of a folder the other computer has and this one does not yet. */
 export const awaited = folder => missing.filter(x => x.startsWith(folder + '/') && !x.slice(folder.length + 1).includes('/'));
 
@@ -58,5 +60,9 @@ export function look() {
 on('route', mark);
 on('address', mark); // the Reader and the Studio write where you are as you go
 on('archive:named', mark);
-on('sync', look);
+let soon = null;
+on('elsewhere', ({ changes, own }) => { // a second version came or went, or one of the two was written on
+  if (own || (changes && !changes.some(c => c.kind === 'sync' || two.some(x => c.relPath && x.relPath.endsWith('/' + c.relPath))))) return;
+  soon ||= setTimeout(() => { soon = null; look(); }, 250); // many files may come at once
+});
 addEventListener('focus', look); // you may come from the other computer's words having just arrived

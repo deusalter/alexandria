@@ -15,7 +15,7 @@
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
-import { beside, layGrid, linesOf, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
+import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
@@ -80,7 +80,19 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
 export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dress = () => {}, air = 60, apart, bend = 0, lay = plan, ready, draw: inside, row: behind = () => {}, lit = () => {} }) {
   el.classList.add('stand', 'even');
   const stage = h('div', { class: 'st-stage' }); if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' })); el.append(stage);
-  const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el);
+  const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
+  const name = h('span', { class: 'st-group', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } }), known = new Map(); // how wide a group's name is as it will be drawn, asked once for each layout
+  /** What the browser keeps together of a group's name: set in no room at all, each part has a line of its own. */
+  function partsOf(t) {
+    if (known.has(t)) return known.get(t);
+    el.append(name); name.textContent = t;
+    const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, parts = [], half = 10 * units();
+    const letters = [...new Intl.Segmenter().segment(t)].filter(g => g.segment.trim()).map(({ segment, index }) => { const end = index + segment.length, to = box(0, end).width; return { index, end, at: [to - box(index, end).width, to] }; });
+    name.classList.add('apart'); let top = -Infinity;
+    for (const g of letters) { const y = box(g.index, g.end).top; if (y > top + half) { parts.push([]); top = y; } parts.at(-1).push(g.at); }
+    name.classList.remove('apart'); name.remove(); known.set(t, parts); return parts;
+  }
+  const nameWide = t => Math.ceil(partsOf(t).at(-1)?.at(-1)[1] || 0);
   let now = ctx, p = null, look = null, size = '', rows = [], watch = null, shown = new Map(); // id → { el, w, b, key }
   const night = () => document.documentElement.dataset.light === 'night';
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
@@ -103,12 +115,13 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   };
 
   function layout() {
+    known.clear();
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
-    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
-    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, chosen: now.selected, still: now.still, air, apart, measure: onSpine });
+    const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: inside || hasPicture(w) ? 0 : 48 * u + Math.max(longest(titleOf(w), word => onCover(word, 16 * u)), longest(w.author || '', word => Math.max(onCover(word, 15 * u), inSmall(word, 15 * u)))) }));
+    const at = wide => lay({ books, groups: now.groups || [{ name: '', ids: books.map(b => b.id) }], W: wide, H: room.row - sag, caseH: room.case - sag, u, chosen: now.selected, still: now.still, air, apart, measure: onSpine, nameWide, partsOf });
     let across = W; p = at(W);
     if (now.index) { const wide = now.index(!!p.scrolls); if (wide) p = at(across = W - wide); }
-    if (bend && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, (across - r.end) / 2); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
+    if (bend && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, Math.min((across - r.end) / 2, across - p.width)); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
     look = { u, night: night(), small: p.mode === 'case', width: across, measure: onSpine, sag, bent };
     if (ready && books.length) ready(p, look, now.all);
     size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); for (const k of ['--pane', '--pane-framed']) el.style.removeProperty(k); if (bend && p.scrolls) pane();
@@ -130,7 +143,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   }
   const names = (r, under) => {
     if (!now.groups || now.groups.length < 2) return [];
-    return r.names.map(n => { const q = bend ? bent(n.x) : { x: n.x, y: 0, deg: 0 }; return h('span', { class: 'st-group', style: { left: q.x + 'px', top: (p.nameY ?? under) + q.y + 'px', transform: q.deg ? `rotate(${q.deg}deg)` : '' } }, n.name); });
+    return r.names.map(n => { const q = bend ? bent(n.x) : { x: n.x, y: 0, deg: 0 }; return h('span', { class: 'st-group' + (n.cut ? ' cut' : ''), title: n.cut ? n.name : null, style: { left: q.x + 'px', top: (p.nameY ?? under) + (n.y || 0) + q.y + 'px', width: n.w ? n.w + 'px' : '', whiteSpace: n.w ? 'normal' : '', transform: q.deg ? `rotate(${q.deg}deg)` : '' } }, n.name); });
   };
   const mark = () => { for (const [id, s] of shown) { const on = id === now.selected; s.el.setAttribute('aria-selected', String(on)); s.el.classList.toggle('dim', !on && !!now.matches && !now.matches.has(id)); } lit([...shown.values()], look, now.selected); };
 
@@ -188,12 +201,13 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el._update = c => {
     const same = c.all === now.all && c.groups === now.groups; now = c;
     if (!p) return;
-    if (p.mode === 'case' && same && !c.alone) { mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
+    if (p.mode === 'case' && same && !c.alone) { const r = rows.find(x => x.plan.books.some(b => b.id === c.selected)); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
 
   const faces = [spine, cover || spine].map(f => f.font.replace(/^(.*?)(")/, '$117px $2')); faces.push('17px ' + getComputedStyle(el).getPropertyValue('--f-label')); // the letters or years beside it are set in that
+  el.append(name); { const css = getComputedStyle(name); faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();
   Promise.all(faces.map(f => document.fonts.load(f))).catch(() => {}).then(() => {
     if (!el.isConnected) return;
     draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
