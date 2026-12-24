@@ -2,6 +2,7 @@
 // a file you choose, drop or paste; a copy is kept beside the chapters. The line that holds it is never seen.
 import { EditorState, Prec, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
+import { altKey } from '../js/commands.js';
 import { h, picture } from '../js/dom.js';
 import { asShown } from '../studio/find.js';
 import { pictureIn, turned } from '../studio/picture.js';
@@ -93,7 +94,7 @@ export function makePictures(room) {
   }
   /** The one whose caption you are in, or else the one in sight. */
   async function look() { const box = document.activeElement?.closest('.cm-scroller') || room.view().scrollDOM; if (!await drawnNear()) return; const img = plate.inSight(box, '.ed-at ' + LARGE) || plate.inSight(box, LARGE); if (img) nearer(img, EditorView.findFromDOM(box)); }
-  const back = () => { if (plate?.open) { plate.close(true); room.view()?.focus(); } }, key = (e) => !!plate?.open && !e.ctrlKey && !e.metaKey && !e.altKey && plate.key(e);
+  const back = () => { if (plate?.open) { plate.close(true); room.view()?.focus(); } }, key = (e) => { if (!plate?.open) return false; if (altKey(e) === 'z') { plate.close(); return true; } return !e.ctrlKey && !e.metaKey && !e.altKey && plate.key(e); };
   // It stands after the paragraph the caret was in when you brought it, or where that one is empty. The caret goes to its caption, unless you have gone on.
   function put(src, place) {
     const view = room.view(), st = view.state, s = section(st, indexAt(st, place.at)); if (s?.kind !== 'chapter') throw new Error('Its place is gone.'); const follow = st.selection.main.head === place.at; let line = st.doc.lineAt(Math.max(s.body, place.at)); const blank = !line.text.trim();
