@@ -286,7 +286,7 @@ async function scrubCanvasContent(
     }
     if (typeof node.url === 'string' && names && namesClosed(names, node.url, folder)) nextNode = { ...nextNode, url: '…' };
     if (node.type === 'text' && typeof node.text === 'string') nextNode = { ...nextNode, text: await sent(node.text) };
-    if (typeof nextNode.label === 'string') nextNode = { ...nextNode, label: await sent(nextNode.label) };
+    if (typeof nextNode.label === 'string') nextNode = { ...nextNode, label: /[\\/]|\.[a-z0-9]{2,10}$/i.test(node.label) && names && namesClosed(names, node.label, folder) ? '…' : await sent(node.label) }; // a group called as a file is
     safeNodes.push(nextNode);
   }
 

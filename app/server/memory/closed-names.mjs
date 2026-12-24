@@ -97,7 +97,14 @@ const FRONT = /(?<=^|["\n>\uFEFF]|\\n)---[ \t]*(?:\r?\n|(?:\\r)?\\n)(?=(?:\s|\\[
 /** Where a value ends in any case: with its line, or with the quotation. In JSON both are written with a \. */
 const VALUE_END = /\n|"|(?<=(?<!\\)(?:\\\\)*)\\[nrt"]/g;
 /** A line that is a property, or one of its list: what stands in it, up to its end. */
-const PROPERTY = /((?:^|["\n\uFEFF]|\\n)[ \t]*(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+))(\[[^\]\n]{1,600}\]?|\\"(?:(?!\\n|\\")[^\n"]){1,600}\\"|"[^"\n]{1,600}"|(?:[^\n"\\]|\\(?![n"])){1,600})(?=[ \t]*(?:\\n|\r?\n|"|$))/g;
+const PROPERTY = /((?:^|["\n\uFEFF]|\\n)[ \t>]*(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+))(\[[^\]\n]{1,600}\]?|\\"(?:(?!\\n|\\")[^\n"]){1,600}\\"|"[^"\n]{1,600}"|(?:[^\n"\\]|\\(?![n"])){1,600})(?=[ \t]*(?:\\n|\r?\n|"|$))/g;
+
+/** A field of Dataview, on a line of its own or in brackets within one: "cover:: Diary/tide.png", [up:: Diary/March.md]. */
+const FIELD = new RegExp([
+  String.raw`((?:^|["\n\uFEFF]|\\n)(?:[ \t>]|(?:[-*+]|\d{1,9}[.)]|\[[^\]\n]\])[ \t])*KEY)((?:[^\n"\\]|\\(?![n"])){1,600})`,
+  String.raw`(\[KEY)([^\n"\\[\]]{1,600})(?=\])`,
+  String.raw`(\(KEY)((?:[^\n"\\()]|\([^\n"\\()]{0,600}\)){1,600})(?=\))`,
+].join('|').replaceAll('KEY', String.raw`[^\s:"\\()[\]#>][^\n:"\\()[\]]{0,60}::[ \t]*`), 'g');
 
 /** Without %20 and its like. A lone % is part of the name. */
 const decoded = (t) => t.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
@@ -566,6 +573,10 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       // A path, or a list of them; one within a sentence is a word of yours.
       const sent = sweep(value, { paths: true });
       return sent !== value && (/^\[[^\]\n]*\]?$/.test(value) || /^[\s…"'\\]*$/.test(sent)) ? key + sent : raw;
+    })
+    .replace(FIELD, (raw, ...found) => {
+      const [key, value] = found.slice(0, 6).filter((part) => part !== undefined);
+      return key + value.replace(/[^,]+/g, (one) => { const sent = sweep(one, { paths: true }); return /^[\s…"'\\]*$/.test(sent) ? sent : one; });
     });
   for (const definition of beside ? beside.matchAll(DEFINITION) : []) defined(definition);
   // First the addresses, which may hold a [[link]] themselves.
@@ -733,7 +744,7 @@ export async function closedNames(archiveDir) {
   };
 }
 
-const MAY_NAME = /(?:inFolder|hasLink|link|file|image|pages?)\(|file\.\w|FROM\s|(?:`{3}|~~~)[ \t]*(?:base|dataview|query|tasks|mermaid)\b|(?:[^\s:]:|(?:^|\n|\\n|")[ \t]*-)[ \t]+[^\n]{0,300}(?:\/|\.[a-z][a-z0-9]{1,9}\b)|\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src|data|poster|cite|action)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
+const MAY_NAME = /(?:inFolder|hasLink|link|file|image|pages?)\(|file\.\w|FROM\s|(?:`{3}|~~~)[ \t]*(?:base|dataview|query|tasks|mermaid)\b|(?:[^\s:]:[: \t]|(?:^|\n|\\n|")[ \t]*-[ \t])[^\n]{0,300}(?:\/|\.[a-z][a-z0-9]{1,9}\b)|\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src|data|poster|cite|action)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
 
 /** Whether a text that may be cut short could name a page at all. */
 export const mayName = (text) => MAY_NAME.test(text) || /<[a-z][^<>]*$/i.test(text);

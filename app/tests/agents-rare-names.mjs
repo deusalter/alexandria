@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Four rarer ways to write down where a private file is. An agent reads, lists and finds the open page without the name of
+// Rarer ways to write down where a private file is. An agent reads, lists and finds the open page without the name of
 // that file, and all the rest of it as you wrote it. Made-up notes only.
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
@@ -40,17 +40,21 @@ const ways = {
     [`Kept [about Foxglove].\n\n[about Foxglove]: ../${file} 'Foxglove'`, 'Kept […].\n\n[…]: …'],
     [`---\ncover: ../${file}\n---\nKept.`, '---\ncover: …\n---\nKept.'],
   ]),
+  fields: ['../Shut/Bramble.sql.gz', 'Shut/Zinnia sums (old).xlsx', 'Zinnia list.xlsx'].flatMap((at) => [
+    [`Kept.\ncover:: ${at}\n> **seen**:: ${at}\n> up: ${at}`, 'Kept.\ncover:: …\n> **seen**:: …\n> up: …'],
+    [`- [ ] Kept [cover:: ${at}] and (seen::${at}) today\n1. all:: ${at}, Open/Harbour.md`, '- [ ] Kept [cover:: …] and (seen::…) today\n1. all:: …, Open/Harbour.md'],
+  ]),
 };
 /** What is open, or only looks like it, stays as it is. */
 const open = {
-  Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'He said "[ME]: Zinnia.txt" loudly.', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', '["Zinnia", he said], and "[ME]: Zinnia" too.'],
+  Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'He said "[ME]: Zinnia.txt" loudly.', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', 'up:: Open/Harbour.md\nsaid:: he kept Zinnia.txt there\nstd::vector [mood:: calm, and (still)] (site:: https://example.org/Shut/x.png)', '["Zinnia", he said], and "[ME]: Zinnia" too.'],
   'Shut/Seen': ['Kept [[Sorrel]] and [[Sorrel leaf|the leaf]].', 'Kept [Foxglove](Foxglove.xlsx), [out](../../Open/Foxglove.xlsx) and [far](../../../Foxglove.xlsx).', '---\nup: ../../Open/Foxglove.png\n---\nKept .. and ../ too.'],
 };
-const pages = { space: [], endings: [], unwritten: [] };
+const pages = { space: [], endings: [], unwritten: [], fields: [] };
 for (const [way, all] of Object.entries(ways)) for (const [i, [text, sent]] of all.entries()) { const rel = `${way === 'unwritten' ? 'Shut/Seen' : 'Open'}/${way}-${i}.md`; await page(rel, text); pages[way].push([rel, sent]); }
 const stays = [];
 for (const [folder, all] of Object.entries(open)) for (const [i, text] of all.entries()) { const rel = `${folder}/stays-${i}.md`; await page(rel, text); stays.push([rel, text]); }
-await page('Shut/Seen/board.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Kept [about Foxglove](../Foxglove.xlsx)' }, { id: 'b', type: 'link', url: '../Foxglove.xlsx' }], edges: [] }));
+await page('Shut/Seen/board.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Kept [about Foxglove](../Foxglove.xlsx)' }, { id: 'b', type: 'link', url: '../Foxglove.xlsx' }, { id: 'c', type: 'group', label: 'Shut/Zinnia sums (old).xlsx' }, { id: 'd', type: 'group', label: 'Sorrel and Zinnia' }], edges: [] }));
 await page('Open/broken.canvas', `{"nodes":[{"id":"a","type":"text","text":${JSON.stringify('Kept, see [Periwinkle].\n\n[Periwinkle]: Periwinkle.txt')}}],"edges":[`);
 
 await setExclusion(dir, 'note-folder:Shut', true); for (const ref of ['note-folder:Shut/Seen', 'note:Shut/Sorrel.md', 'note:Shut/Sorrel leaf.md']) await setAllowance(dir, ref, true);
@@ -89,6 +93,10 @@ try {
     const { nodes } = JSON.parse(await read('Shut/Seen/board.canvas'));
     assert.deepEqual([nodes[0].text, nodes[1].url], ['Kept […](…)', '…']);
     assert.ok(!/foxglove/i.test((await call('list_notes', { folder: 'Shut/Seen' })).replace(/Kept \[Foxglove\]\(Foxglove\.xlsx\), \[out\]\(\.\.\/\.\.\/Open\/Foxglove\.xlsx\) and \[far\]\([./]*Foxglove\.xlsx\)|up: \.\.\/\.\.\/Open\/Foxglove\.png/g, '')), 'the list names it');
+  });
+  await check('a field of Dataview, a property in a quotation, and the label of a group on a canvas', async () => {
+    assert.deepEqual(await wrongIn(pages.fields), []);
+    assert.deepEqual(JSON.parse(await read('Shut/Seen/board.canvas')).nodes.slice(2).map((node) => node.label), ['…', 'Sorrel and Zinnia']);
   });
   await check('all else stays as you wrote it', async () => {
     assert.deepEqual(await wrongIn(stays), []);
