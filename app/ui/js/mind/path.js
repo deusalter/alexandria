@@ -3,6 +3,7 @@
    has to know of it. hand.js calls it after every drawing. */
 import { agentName } from '../archive.js';
 import { askOpen } from '../ask.js';
+import { on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { onKey } from '../keys.js';
 import { go, hrefFor } from '../router.js';
@@ -35,9 +36,14 @@ document.addEventListener(
   true,
 );
 
+/** Whether a stop is on the page you are on. */
+const near = stop => !!stop && whole(hrefFor(stop.ref)) === whole(state.route.hash);
+// Reading on, you may come into the chapter of another stop: then you are there.
+on('address', () => { if (step && !near(path.stops[at]) && path.stops.some(near)) walk(path); });
+
 const same = (a, b) => !!a && !!b && JSON.stringify([a.title, a.stops]) === JSON.stringify([b.title, b.stops]);
 // The page above ends where the path begins, however many lines the reason takes.
-const tall = new ResizeObserver(([line]) => document.getElementById('main').style.setProperty('--path-h', line.target.offsetHeight + 'px'));
+const tall = new ResizeObserver(([line]) => document.body.style.setProperty('--path-h', line.target.offsetHeight + 'px'));
 
 /** Draws the path you are on, or takes it away. */
 export function walk(laid) {
@@ -45,7 +51,7 @@ export function walk(laid) {
   tall.disconnect();
   const on = !!laid && HERE.includes(state.route.surface);
   document.body.classList.toggle('on-path', on);
-  if (!on) document.getElementById('main').style.removeProperty('--path-h');
+  if (!on) document.body.style.removeProperty('--path-h');
   // While you hold U the path is only out of sight: your place on it is kept.
   if (!document.body.classList.contains('holding')) {
     if (!same(path, laid)) at = 0;
@@ -56,8 +62,7 @@ export function walk(laid) {
   const { stops, title, by } = laid,
     main = document.getElementById('main');
   // You may have come here by another way: then you are at the stop of this page; if it is none, at the one you left.
-  const near = i => stops[i] && whole(hrefFor(stops[i].ref)) === whole(state.route.hash);
-  const found = [at, at + 1, at - 1, ...stops.keys()].find(near);
+  const found = [at, at + 1, at - 1, ...stops.keys()].find(i => near(stops[i]));
   if (found >= 0) at = found;
   const to = i => {
     if (!stops[i]) return;
@@ -98,7 +103,7 @@ export function walk(laid) {
       turn(at + 1, 'on'),
     ),
   );
-  main.style.setProperty('--path-h', line.offsetHeight + 'px');
+  document.body.style.setProperty('--path-h', line.offsetHeight + 'px');
   tall.observe(line);
   step = way => to(at + way);
   // The arrows too, where they do not turn the pages of a book.

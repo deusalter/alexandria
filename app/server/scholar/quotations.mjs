@@ -335,6 +335,32 @@ function extractLastQuotedSpan(segment) {
 }
 
 /**
+ * Your own word on where a block quotation is from is no part of it: last lines like "— Thoreau" and "(Walden, 3)", or
+ * "(Walden, 3)" after the words. What stands before it, as further readings of the quotation.
+ */
+function withoutCredit(bqLines) {
+  const cite = /\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/;
+  const lines = [...bqLines];
+  const last = () => (lines.at(-1) ?? '').replace(cite, '').trim();
+  const readings = [];
+  const read = () => {
+    const words = lines.join('\n').replace(cite, '').trim();
+    for (const some of [words, words.replace(/\s*\([^()]*\)[.,;:]?$/, '').trim()]) {
+      readings.push(some);
+      if (/[”»"][.,;:!?]?$/.test(some)) readings.push(extractLastQuotedSpan(some));
+    }
+  };
+  while (lines.length > 1 && !last()) lines.pop();
+  read();
+  while (lines.length > 1 && /^(?:(?:[—–]|--)\s*\S|\([^()]*\)[.,;:]?$)/.test(last())) {
+    lines.pop();
+    while (lines.length > 1 && !last()) lines.pop();
+    read();
+  }
+  return readings;
+}
+
+/**
  * Find the start offset of the current paragraph (after the preceding blank line or previous marker).
  */
 function findParagraphStart(text, offset) {
@@ -372,7 +398,7 @@ export function parseQuotationMarkers(markdown) {
     const beforeOnLine = text.slice(lineStart, start);
 
     let extractedQuote = null;
-    let otherReadings = []; // in a blockquote: the quotation may also be the whole of it, or the words between quotation marks it ends with
+    let otherReadings = []; // in a blockquote: the quotation may also be the whole of it, the words between quotation marks it ends with, or what stands before your word on where it is from
     let placement = 'standalone';
 
     if (beforeOnLine.trimStart().startsWith('>')) {
@@ -408,7 +434,7 @@ export function parseQuotationMarkers(markdown) {
       const whole = bqLines.join('\n').replace(/\s*\[[^\]]*@[^\]]*\][.,;:!?]?\s*$/, '').trim();
       // Never its last line alone: what was written above the copied words stands in the quotation too.
       const between = /[”»"][.,;:!?]?$/.test(withoutTrailingCite) ? extractLastQuotedSpan(bqLines.join('\n')) : null;
-      otherReadings = [...new Set([whole, between])].filter((x) => x && x !== extractedQuote);
+      otherReadings = [whole, between, ...withoutCredit(bqLines)];
     } else if (beforeOnLine.trim()) {
       // Inline marker after text on the same line (may wrap across lines within the same paragraph)
       placement = 'inline';
@@ -442,6 +468,7 @@ export function parseQuotationMarkers(markdown) {
                 .join('\n')
                 .replace(/\s*\[[^\]]*@[^\]]*\]\s*$/, '')
                 .trim();
+              otherReadings = withoutCredit(bqLines);
             }
           } else {
             const paraStart = Math.max(prevMarkerEnd, findParagraphStart(text, prevLineStart));
@@ -452,6 +479,7 @@ export function parseQuotationMarkers(markdown) {
       }
     }
 
+    otherReadings = [...new Set(otherReadings)].filter((x) => x && x !== extractedQuote);
     prevMarkerEnd = end;
     results.push({
       start,
