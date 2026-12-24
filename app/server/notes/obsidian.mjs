@@ -345,8 +345,10 @@ export async function recoverPendingChapterRenames(msDir, metaPath, { msId = nul
     }
   }
 
-  // Update manifest pointers for any tracked vault chapters whose journal update hadn't run before crash
-  if (vaultFiles && planMsId) {
+  // Update manifest pointers for any tracked vault chapters whose journal update hadn't run before crash. Not once you went
+  // back to a day before that import: the chapters have their earlier files, and the manifest names these.
+  const wentBack = plan.metaApplied === true && reorgId && meta && meta.lastReorgId !== reorgId;
+  if (vaultFiles && planMsId && !wentBack) {
     if (Array.isArray(plan.journalEntries) && plan.journalEntries.length > 0) {
       for (const je of plan.journalEntries) {
         if (!je || !je.relPath || !je.record || typeof je.record !== 'object') continue;

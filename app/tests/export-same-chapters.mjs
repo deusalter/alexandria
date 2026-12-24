@@ -12,6 +12,8 @@ import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
 import { trashChapterFile } from '../server/manuscripts/trash.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { createManuscript } from '../server/writes.mjs';
 import { startServer } from '../server/index.mjs';
 
@@ -58,10 +60,10 @@ async function assertSame(dir, id, words) {
 }
 
 /** As an import from Obsidian leaves a draft when it is cut off while it gives the chapters their new names. */
-async function cutOff({ id, at }, names = { '01-one.md': '01-the-first.md' }) {
+async function cutOff({ id, at }, names = { '01-one.md': '01-the-first.md' }, from = {}) {
   const renames = Object.entries(names).map(([oldFile, newFile], i) => {
     const newN = Number(newFile.slice(0, 2));
-    return { oldFile, tmpFile: `.reorg-4242-${i}-0a1b2c3d.md.tmp`, newFile, newId: `${id}/0${newN}`, newN, relPath: `Book/${oldFile}` };
+    return { oldFile, tmpFile: `.reorg-4242-${i}-0a1b2c3d.md.tmp`, newFile, newId: `${id}/0${newN}`, newN, relPath: from[oldFile] ?? `Book/${oldFile}` };
   });
   for (const r of renames) await fs.rename(path.join(at, r.oldFile), path.join(at, r.tmpFile));
   await fs.writeFile(path.join(at, '.reorg-plan.json'), JSON.stringify({ reorgId: 'reorg-1', msId: id, phase: 'phase-b', renames }));
@@ -136,7 +138,31 @@ try {
     assert.deepEqual(await exportHolds(dir, id), own, 'the export');
     assert.deepEqual((await studioShows(dir, id)), own, 'the Studio');
   });
+
+  await check('also when the same folder is brought in once more', async () => {
+    const dir = path.join(root, String((made += 1)));
+    const vault = path.join(root, 'vault');
+    await ensureArchiveLayout(dir);
+    await fs.mkdir(path.join(vault, 'Book'), { recursive: true });
+    await fs.writeFile(path.join(vault, 'Book', '01 One.md'), '# One\n\nAlpha.\n');
+    await fs.writeFile(path.join(vault, 'Book', '02 Two.md'), '# Two\n\nBeta.\n');
+    const bringIn = () => importObsidianVault(dir, { vaultPath: vault, folders: [{ path: 'Book', action: 'manuscript' }] });
+    await bringIn();
+    const id = 'ms-book', at = path.join(dir, 'manuscripts', id);
+    const own = await exportHolds(dir, id);
+    assert.deepEqual(own.map((c) => [c[0], c[1], /Alpha/.test(c[2])]), [[1, 'One', true], [2, 'Two', false]]);
+    const day = await captureArchiveSnapshot(dir, { force: true });
+    await cutOff({ id, at }, { '01-one.md': '02-one.md', '02-two.md': '01-two.md' }, { '01-one.md': 'Book/01 One.md', '02-two.md': 'Book/02 Two.md' });
+    await exportHolds(dir, id);
+    await restoreArchiveToDaySafe(dir, day.id ?? day.snapshot?.id, { keepNewerFiles: false });
+    await fs.writeFile(path.join(vault, 'Book', '01 One.md'), '# One\n\nAlpha, changed there.\n');
+    await bringIn();
+    const now = await exportHolds(dir, id);
+    assert.deepEqual(now.map((c) => [c[0], c[1], /Alpha, changed there/.test(c[2])]), [[1, 'One', true], [2, 'Two', false]]);
+    assert.deepEqual((await fs.readdir(at)).filter((name) => /\.md$|reorg/.test(name)), ['01-one.md', '02-two.md']);
+  });
 } finally {
+  for (let n = 1; n <= made; n += 1) closeNoteIndex(path.join(root, String(n)));
   await fs.rm(root, { recursive: true, force: true });
 }
 
