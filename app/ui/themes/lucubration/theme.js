@@ -88,7 +88,6 @@ kit.registerTheme({
     reader: 'Desk',
     studio: 'Desk',
     'human-memory': 'Exposure',
-    'agent-memory': 'Borrowed',
     discovery: 'Rays',
     graph: 'Night',
   },
@@ -225,7 +224,7 @@ kit.registerTheme({
     },
   },
 
-  /* Presentation-only pass: blackbody date temperatures & agent-memory plate hue */
+  /* Presentation-only pass: blackbody date temperatures */
   decorate(main, ctx) {
     const isDay = ctx.light === 'day';
     if (ctx.surface === 'reader') {

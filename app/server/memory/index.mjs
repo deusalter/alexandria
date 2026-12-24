@@ -16,6 +16,7 @@ export {
   deleteMemoryEntry,
   clearAgentMemory,
   selectRelevantMemory,
+  isAboutThePerson,
 } from './store.mjs';
 
 export {

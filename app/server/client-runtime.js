@@ -37,13 +37,7 @@
     A.annotations.forEach(function (a) { put(a.id, 'annotation', a, a.target); });
     (A.linkedNotes || []).forEach(function (n) { put(n.id, 'note-doc', n); });
     A.memories.forEach(function (h) { put(h.id, 'memory', h); });
-    A.agents.forEach(function (ag) {
-      put(ag.id, 'agent', ag);
-      ag.memory.understanding.forEach(function (x) { put(x.id, 'understanding', x, ag.id); });
-      ag.memory.interpretations.forEach(function (x) { put(x.id, 'interpretation', x, ag.id); });
-      ag.memory.hypotheses.forEach(function (x) { put(x.id, 'hypothesis', x, ag.id); });
-      ag.memory.research.forEach(function (x) { put(x.id, 'research', x, ag.id); });
-    });
+    A.agents.forEach(function (ag) { put(ag.id, 'agent', ag); });
     A.summons.forEach(function (s) { put(s.id, 'summons', s); });
     A.discoveries.forEach(function (d) { put(d.id, 'discovery', d); });
     A.meta.correspondents.forEach(function (c) { put(c.id, 'person', c); });
@@ -106,7 +100,7 @@
   /** get(id) -> the object itself, or null. */
   function get(id) { var e = entry(id); return e ? e.item : null; }
   /** typeOf(id) -> 'work' | 'passage' | 'text' | 'block' | 'footnote' | 'manuscript' | 'chapter' | 'character' | 'motif'
-   *  | 'annotation' | 'memory' | 'agent' | 'understanding' | 'interpretation' | 'hypothesis' | 'research' | 'summons'
+   *  | 'annotation' | 'memory' | 'agent' | 'summons'
    *  | 'discovery' | 'person' | null */
   function typeOf(id) {
     var e = entry(id);
@@ -141,9 +135,6 @@
       case 'work': return x.note;
       case 'motif': return x.gloss;
       case 'character': return x.note;
-      case 'understanding': case 'interpretation': return x.text;
-      case 'hypothesis': return x.claim;
-      case 'research': return x.summary;
       case 'summons': return x.response.join('\n\n');
       case 'discovery': return x.thesis + '\n\n' + x.explanation;
       case 'manuscript': return x.synopsis.join('\n\n');
@@ -193,9 +184,6 @@
       case 'note-doc': return x.title || x.relPath || String(id);
       case 'memory': return x.kind.replace(/-/g, ' ') + ', ' + formatDate(x.date) + ' — ' + x.title;
       case 'agent': return x.name;
-      case 'understanding': case 'interpretation': return x.title;
-      case 'hypothesis': return clip(x.claim, 72);
-      case 'research': return clip(x.question, 72);
       case 'summons': return clip(x.prompt, 72);
       case 'discovery': return x.title;
       case 'person': return x.name;
@@ -216,7 +204,6 @@
       case 'manuscript': case 'chapter': case 'character': case 'annotation': case 'note-doc': case 'motif': return 'human';
       case 'memory': return e.item.voice || 'human';
       case 'agent': return e.item.id;
-      case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return e.parent;
       case 'summons': case 'discovery': return e.item.agent;
       case 'person': return e.item.id === A.meta.owner.id ? 'human' : 'correspondent';
       default: return null;
@@ -246,14 +233,9 @@
       case 'motif': (x.related || []).forEach(function (m) { add(m, 'related'); }); break;
       case 'annotation': add(x.target, 'annotates'); (x.links || []).forEach(function (l) { add(l, 'link'); }); break;
       case 'memory': (x.links || []).forEach(function (l) { add(l, 'link'); }); if (x.with) add(x.with, 'with'); break;
-      case 'interpretation': add(x.target, 'reads'); break;
-      case 'hypothesis': x.evidence.forEach(function (ev) { add(ev.ref, ev.weight < 0 ? 'evidence-against' : 'evidence'); }); break;
-      case 'research': x.sources.forEach(function (s) { add(s.ref, 'source'); }); break;
       case 'summons':
         add(x.agent, 'agent'); add(x.anchor.ref, 'anchor');
         x.residue.crossrefs.forEach(function (c) { add(c.from, 'crossref'); add(c.to, 'crossref'); });
-        (x.residue.memory || []).forEach(function (m) { add(m, 'residue'); });
-        if (x.residue.hypothesis) add(x.residue.hypothesis.id, 'hypothesis');
         break;
       case 'discovery': add(x.agent, 'agent'); x.nodes.forEach(function (n) { add(n.ref, 'node'); }); break;
     }
@@ -304,11 +286,6 @@
     A.memories.forEach(function (h) { push(h, 'memory'); });
     A.summons.forEach(function (s) { push(s, 'summons'); });
     A.discoveries.forEach(function (d) { push(d, 'discovery'); });
-    A.agents.forEach(function (ag) {
-      ag.memory.interpretations.forEach(function (x) { push(x, 'interpretation'); });
-      ag.memory.hypotheses.forEach(function (x) { push(x, 'hypothesis'); });
-      ag.memory.research.forEach(function (x) { push(x, 'research'); });
-    });
     return out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
   }
 

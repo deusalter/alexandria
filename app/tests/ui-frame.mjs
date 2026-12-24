@@ -21,7 +21,7 @@ try {
   page.on('pageerror', (e) => pageErrors.push(e.message));
   await open(page, '#library', '&theme=mordant&light=day');
 
-  await runner.check('the bar says the same ten words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
+  await runner.check('the bar says the same nine words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
     for (const width of [900, 1024, 1280, 1920, 2560]) {
       await page.setViewportSize({ width, height: 800 });
       const wrong = await page.evaluate(async (list) => {
@@ -29,7 +29,7 @@ try {
         for (const t of list) {
           html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
           const words = [...head.querySelectorAll('.place, .tool:not([hidden])')], said = words.map((w) => w.textContent.trim()).join(' | ');
-          if (said !== 'Library | Reader | Studio | Notes | Agents’ memory | Discoveries | Graph | Search | Ask | Settings') out.push(`${t}: ${said}`);
+          if (said !== 'Library | Reader | Studio | Notes | Discoveries | Graph | Search | Ask | Settings') out.push(`${t}: ${said}`);
           if (head.scrollWidth > head.clientWidth) out.push(`${t} is ${head.scrollWidth} wide`);
           words.forEach((w, i) => { const r = w.getBoundingClientRect(), n = words[i + 1] && words[i + 1].getBoundingClientRect(); if (r.height < 28 || w.scrollWidth > w.clientWidth + 1 || r.right > innerWidth || (n && n.left < r.right - 1)) out.push(`${t}: ${w.textContent}`); });
         }

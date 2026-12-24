@@ -13,8 +13,8 @@ import { look } from '../versions.js';
 
 /** What the page is called where you know it from. */
 function name(c) {
-  const [, id] = c.openRoute.split('/').map(decodeURIComponent), it = () => (c.domain === 'annotations' ? known(id) : A.get(id));
-  if (c.domain === 'agent-memory' && id) return agentName(id) || id;
+  const [, id] = (c.openRoute || '').split('/').map(decodeURIComponent), it = () => (c.domain === 'annotations' ? known(id) : A.get(id));
+  if (c.domain === 'agent-memory') return agentName(c.relPath.split('/')[2]);
   if (c.domain === 'memory') { const m = it(), day = m?.date || /\d{4}-\d\d-\d\d/.exec(c.relPath)?.[0]; return (m?.title !== day && m?.title) || (day ? longDate(day) : c.title.split('/').pop()); }
   return (/^(annotations|manuscript)/.test(c.domain) && it()?.title) || c.title.split('/').pop();
 }

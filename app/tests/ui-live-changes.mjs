@@ -648,18 +648,6 @@ try {
     await page.locator('.fd-kinds a', { hasText: 'Kept' }).waitFor();
   });
 
-  await check('a question you are writing over Agents\u2019 memory stays, and what an agent wrote down is there after it', async () => {
-    await page.route('**/api/agents', r => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } })); // so that there is one to ask, on any computer; nothing is sent
-    await start('#agent-memory');
-    await page.waitForSelector('#main .page');
-    await page.keyboard.press('@');
-    await page.locator('.dl-line').fill('What do you make of me');
-    await elsewhere(() => send('POST', '/api/agent-memory', { agent: 'claude', kind: 'hypothesis', title: 'Low water', body: 'You read the tide tables first.', claim: 'You read the tide tables first.', confidence: 0.6 }));
-    equal(await page.locator('.dl-line').inputValue(), 'What do you make of me', 'The question is still there');
-    await page.keyboard.press('Escape');
-    await onPage('tide tables');
-  });
-
   await check('what this window writes is not read again', async () => {
     read = 0;
     await page.evaluate(async id => { const { api } = await import('/ui/js/archive.js'); await api('POST', '/api/annotations', { textId: id, block: 6, start: 0, end: 9, quote: 'Paragraph', kind: 'mark' }); }, one);

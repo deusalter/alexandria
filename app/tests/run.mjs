@@ -62,7 +62,7 @@ const SECONDS = {
   'ui-still': 62, 'ui-still-themes': 75, 'ui-details': 59, 'ui-templates': 59, 'ui-adding': 57, 'ui-scholar-evidence': 55,
   'ui-text-on-demand': 53, 'ui-notes-kept': 52, 'ui-desk-sources': 50, 'ui-desk-press': 48, 'ui-ask': 48,
   'ui-arrange': 48, 'ui-morning': 46, 'ui-graph-planet-routes': 44, 'ui-said-library': 44, 'ui-discoveries': 43,
-  'ui-a11y': 42, 'ui-daybook': 41, 'ui-desk-citing': 37, 'ui-agents-memory': 35, 'ui-unsent': 35, 'ui-composed': 34,
+  'ui-a11y': 42, 'ui-daybook': 41, 'ui-desk-citing': 37, 'ui-unsent': 35, 'ui-composed': 34,
   'ui-graph-hosted-a': 33, 'ui-desk-suggesting': 33, 'ui-scale': 32, 'ui-walk-reader': 31, 'ui-aloud': 30,
   'ui-kept': 30, 'notes-overwrite': 30, 'ui-desk-pictures': 29, 'ui-start': 28, 'ui-graph-place': 27,
   'ui-walk-themes-a': 27, 'ui-discovery-reply': 27, 'ui-agents-see': 25, 'ui-discoveries-notes': 25,
