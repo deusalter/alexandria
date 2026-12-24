@@ -329,14 +329,17 @@ try {
     const [edit, del] = await page.locator('.db-note').first().locator('.live-note-act').evaluateAll(all => all.map(e => e.getBoundingClientRect()).map(r => [r.left, r.right]));
     must(del[0] - edit[1] >= 10, `Edit and Delete stand ${del[0] - edit[1]} apart`);
     // However long the name of the book is, they stay beside its first line.
-    const [name, act, two] = await page.locator('.db-note').first().evaluate(row => {
-      const from = row.querySelector('.db-from'), was = from.textContent;
-      from.textContent = 'The Life and Strange Surprizing Adventures of Robinson Crusoe, of York, Mariner, Who Lived Eight and Twenty Years All Alone in an Un-inhabited Island · I Go to Sea';
-      const line = from.getClientRects()[0], it = row.querySelector('.live-note-act').getBoundingClientRect(), high = from.offsetHeight > parseFloat(getComputedStyle(from).lineHeight) * 1.5;
-      from.textContent = was;
-      return [[line.top, line.right], [it.top, it.left], high];
-    });
-    must(two && act[1] > name[1] && Math.abs(act[0] - name[0]) < 12, `beside a long name: ${JSON.stringify([name, act, two])}`);
+    const long = 'The Life and Strange Surprizing Adventures of Robinson Crusoe, of York, Mariner, Who Lived Eight and Twenty Years All Alone in an Un-inhabited Island · I Go to Sea';
+    for (const called of [long, long.replace(/ /g, '_')]) {
+      const [name, act, two] = await page.locator('.db-note').first().evaluate((row, called) => {
+        const from = row.querySelector('.db-from'), was = from.textContent, words = document.createRange();
+        from.textContent = called; words.selectNodeContents(from);
+        const lines = [...words.getClientRects()], it = row.querySelector('.live-note-act').getBoundingClientRect();
+        from.textContent = was;
+        return [[lines[0].top, Math.max(...lines.map(r => r.right))], [it.top, it.left], lines.length > 1];
+      }, called);
+      must(two && act[1] > name[1] && Math.abs(act[0] - name[0]) < 12, `beside a long name: ${JSON.stringify([name, act, two])}`);
+    }
     await page.click('.db-quote');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });
