@@ -408,7 +408,7 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
     }
 
     // Strong **...** or __...__
-    if ((ch === '*' && s[i + 1] === '*') || (ch === '_' && s[i + 1] === '_' && !isWordChar(s[i - 1]))) {
+    if ((ch === '*' && s[i + 1] === '*') || (ch === '_' && s[i + 1] === '_' && !wordBefore(s, i))) {
       const delim = ch + ch;
       const close = findClosingDelim(s, i + 2, delim, ch === '_');
       if (close !== -1) {
@@ -437,7 +437,7 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
     }
 
     // Emphasis *...* or _..._
-    if ((ch === '*' && s[i + 1] !== '*' && s[i + 1] !== ' ') || (ch === '_' && s[i + 1] !== '_' && s[i + 1] !== ' ' && !isWordChar(s[i - 1]))) {
+    if ((ch === '*' && s[i + 1] !== '*' && s[i + 1] !== ' ') || (ch === '_' && s[i + 1] !== '_' && s[i + 1] !== ' ' && !wordBefore(s, i))) {
       const close = findClosingSingleDelim(s, i + 1, ch);
       if (close !== -1) {
         flush();
@@ -458,9 +458,9 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
   return nodes;
 }
 
-function isWordChar(ch) {
-  return Boolean(ch && /[A-Za-z0-9\u00C0-\u024F]/.test(ch));
-}
+// A letter or a figure of any script, as in the Studio: the `_` in `α_1` belongs to the word.
+const wordBefore = (s, i) => /[\p{L}\p{N}]$/u.test(s.slice(Math.max(0, i - 2), i));
+const wordAfter = (s, i) => /^[\p{L}\p{N}]/u.test(s.slice(i, i + 2));
 
 function findMatchingBracket(s, openIdx) {
   let depth = 0;
@@ -506,7 +506,7 @@ function findClosingDelim(s, start, delim, requireWordBoundary = false) {
       idx = pos + 1;
       continue;
     }
-    if (requireWordBoundary && isWordChar(s[pos + delim.length])) {
+    if (requireWordBoundary && wordAfter(s, pos + delim.length)) {
       idx = pos + 1;
       continue;
     }
@@ -523,7 +523,7 @@ function findClosingSingleDelim(s, start, ch) {
       // Skip doubled delimiters
       if (s[i + 1] === ch) { i++; continue; }
       if (s[i - 1] === ' ') continue;
-      if (ch === '_' && isWordChar(s[i + 1])) continue;
+      if (ch === '_' && wordAfter(s, i + 1)) continue;
       if (i > start) return i;
     }
   }
@@ -910,23 +910,44 @@ function findCodeSpanEnd(line, pos) {
 }
 
 /**
- * Find the index of `-->` on `line` starting at `startIdx`, skipping inline code spans
- * and stopping if a nested `<!--` appears first.
- * When `requireLineEnd` is true (multi-line block comments), `-->` must end the line (trailing whitespace allowed),
- * so an ordinary arrow like `A --> B` never closes an unclosed line-start `<!--`.
+ * Scan `line` starting at `startIdx` for the matching `-->` that brings comment nesting depth to 0,
+ * skipping inline code spans. When `isBlockComment` is true and a nested `<!--` was encountered
+ * (`sawNested`), the outermost `-->` that brings depth to 0 must end the line (trailing whitespace
+ * allowed), so a stray line-start `<!--` followed by a real comment and an ordinary `A --> B` arrow
+ * never swallows the prose between them, while non-nested multi-line comments can still close mid-line.
+ * Returns `{ end, depth, sawNested }` where `end` is the index of the closing `-->` (or -1 if still open).
  */
-function findCommentCloseOnLine(line, startIdx) {
+function findCommentCloseOnLine(line, startIdx, initialDepth = 1, isBlockComment = false, initialSawNested = false) {
+  let depth = initialDepth;
+  let sawNested = initialSawNested;
   let i = startIdx;
   while (i < line.length) {
     if (line[i] === '`') {
       const endCode = findCodeSpanEnd(line, i);
       if (endCode !== -1) { i = endCode; continue; }
     }
-    if (line.startsWith('<!--', i)) return -1;
-    if (line.startsWith('-->', i)) return i;
+    if (line.startsWith('<!--', i)) {
+      depth += 1;
+      sawNested = true;
+      i += 4;
+      continue;
+    }
+    if (line.startsWith('-->', i)) {
+      if (depth === 1) {
+        if (!(isBlockComment && sawNested) || line.slice(i + 3).trim() === '') {
+          return { end: i, depth: 0, sawNested };
+        }
+        // Mid-line arrow `A --> B` cannot close a nested line-starting multi-line block comment.
+        i += 3;
+        continue;
+      }
+      depth -= 1;
+      i += 3;
+      continue;
+    }
     i++;
   }
-  return -1;
+  return { end: -1, depth, sawNested };
 }
 
 function isInlineCommentBoundary(line) {
@@ -944,10 +965,12 @@ function isInlineCommentBoundary(line) {
   return false;
 }
 
-function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
+function hasClosingCommentAhead(lines, startLineIdx, isBlockComment, initialDepth = 1, initialSawNested = false) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let depth = initialDepth;
+  let sawNested = initialSawNested;
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
     if (!isBlockComment && isInlineCommentBoundary(line)) return false;
@@ -964,27 +987,20 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
     }
     if (inFence) continue;
 
-    // Scan line using the exact same closer rule as the stripping loop.
-    if (findCommentCloseOnLine(line, 0) !== -1) return true;
-    // Abort if a nested `<!--` appears before any closer on this line.
-    let i = 0;
-    while (i < line.length) {
-      if (line[i] === '`') {
-        const endCode = findCodeSpanEnd(line, i);
-        if (endCode !== -1) { i = endCode; continue; }
-      }
-      if (line.startsWith('<!--', i)) return false;
-      i++;
-    }
+    // Scan line using the exact same nested depth & block-end rule as the stripping loop.
+    const res = findCommentCloseOnLine(line, 0, depth, isBlockComment, sawNested);
+    if (res.end !== -1) return true;
+    depth = res.depth;
+    sawNested = res.sawNested;
   }
   return false;
 }
 
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`) outside fenced code blocks
- * and inline code spans.
- * - A line-starting multi-line comment (`^\s*<!--`) closes only where `-->` ends a line
- *   (so an unclosed `<!--` never swallows prose up to an ordinary `A --> B` arrow).
+ * and inline code spans, including nested `<!-- ... -->` comments inside multi-line comments.
+ * - A nested line-starting multi-line comment (`^\s*<!--`) closes only where `-->` brings depth to 0
+ *   at the end of a line (so a stray `<!--` + real comment + `A --> B` arrow never swallows prose).
  * - A mid-line comment closes only within the same paragraph (never across blank lines,
  *   `>`-only quote breaks, headings, lists, or scene breaks).
  * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
@@ -996,13 +1012,14 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
-  let inComment = false;
+  let commentDepth = 0;
+  let commentSawNested = false;
   let inBlockComment = false;
   let keepCurrentComment = false;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
-    if (!inComment) {
+    if (commentDepth === 0) {
       const fence = isFenceLine(line, { allowQuoted: true });
       if (fence) {
         if (!inFence) {
@@ -1026,17 +1043,20 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     let res = '';
     let i = 0;
     while (i < line.length) {
-      if (inComment) {
-        const end = findCommentCloseOnLine(line, i);
-        if (end === -1) {
+      if (commentDepth > 0) {
+        const closed = findCommentCloseOnLine(line, i, commentDepth, inBlockComment, commentSawNested);
+        if (closed.end === -1) {
           if (keepCurrentComment) res += line.slice(i);
+          commentDepth = closed.depth;
+          commentSawNested = closed.sawNested;
           i = line.length;
         } else {
-          if (keepCurrentComment) res += line.slice(i, end + 3);
-          inComment = false;
+          if (keepCurrentComment) res += line.slice(i, closed.end + 3);
+          commentDepth = 0;
+          commentSawNested = false;
           inBlockComment = false;
           keepCurrentComment = false;
-          i = end + 3;
+          i = closed.end + 3;
         }
         continue;
       }
@@ -1062,13 +1082,14 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
       if (line.startsWith('<!--', i)) {
         const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
-        const sameLineEnd = findCommentCloseOnLine(line, i + 4);
+        const sameLine = findCommentCloseOnLine(line, i + 4, 1, false, false);
         const isBlockStart = line.slice(0, i).trim() === '';
-        if (sameLineEnd !== -1) {
-          if (isScholar) res += line.slice(i, sameLineEnd + 3);
-          i = sameLineEnd + 3;
-        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart)) {
-          inComment = true;
+        if (sameLine.end !== -1) {
+          if (isScholar) res += line.slice(i, sameLine.end + 3);
+          i = sameLine.end + 3;
+        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart, sameLine.depth, sameLine.sawNested)) {
+          commentDepth = sameLine.depth;
+          commentSawNested = sameLine.sawNested;
           inBlockComment = isBlockStart;
           keepCurrentComment = isScholar;
           if (isScholar) res += line.slice(i);
@@ -1086,7 +1107,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     }
 
     // If the entire line was inside/only a stripped comment, omit it; otherwise preserve blank lines.
-    if (res.trim() !== '' || (line.trim() === '' && !inComment)) {
+    if (res.trim() !== '' || (line.trim() === '' && commentDepth === 0)) {
       out.push(res);
     }
   }
@@ -1257,6 +1278,10 @@ export function parseAuthorField(author) {
   if (parts.length === 1) return [{ literal: s }];
   return [{ family: parts[parts.length - 1], given: parts.slice(0, -1).join(' ') }];
 }
+
+/** An essay is set as one text with its notes numbered through; one as long as a book, or with parts, as a book. */
+export const ESSAY_WORDS = 20000;
+export const isShortEssay = (ms) => ms.kind === 'essay' && ms.words <= ESSAY_WORDS && !ms.parts?.length && ms.chapters.length > 0;
 
 /**
  * Load a manuscript directly from `<archive>/manuscripts/<msId>` with full chapter text.
