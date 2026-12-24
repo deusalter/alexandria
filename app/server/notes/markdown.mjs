@@ -87,6 +87,8 @@ function stripTrailingBlockId(s) {
 export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
   const text = String(content || '').slice(bodyOffset);
   const lines = text.split(/\r?\n/);
+  // What says nothing by itself: a row of a table, a picture alone on its line, the text of a footnote.
+  const wordless = (s) => /^\|/.test(s) || /^(?:!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]\s*|!\[[^\]]*\]\([^)]*\)\s*)+$/i.test(s) || /^\[\^[^\]\s]+\]:/.test(s);
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -119,6 +121,17 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       continue;
     }
     if (isStandaloneBlockId(trimmed)) continue;
+    if (wordless(trimmed)) continue;
+    // A comment is not read on the page: %% … %%, on one line or over several.
+    if (trimmed.startsWith('%%')) {
+      const ends = trimmed.indexOf('%%', 2);
+      if (ends === trimmed.length - 2) continue;
+      const last = ends < 0 ? lines.findIndex((l, k) => k > i && l.includes('%%')) : -1;
+      if (last > 0) {
+        i = last;
+        continue;
+      }
+    }
     const first = stripTrailingBlockId(trimmed);
     if (!first) continue;
 
@@ -129,7 +142,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       if (!nextRaw) break;
       if (/^#{1,6}(?:[ \t]+|$)/.test(nextRaw)) break;
       if (/^(`{3,}|~{3,})/.test(nextRaw)) break;
-      if (isStandaloneBlockId(nextRaw)) break;
+      if (isStandaloneBlockId(nextRaw) || wordless(nextRaw)) break;
       const next = stripTrailingBlockId(nextRaw);
       if (!next) break;
       collected.push(next);
@@ -1133,7 +1146,7 @@ export function unlinkable(content) {
   return scanProtectedRanges(content, parseFrontMatter(content).bodyOffset, buildLineOffsets(content)).protectedRanges;
 }
 
-export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
+export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = '' } = {}) {
   const text = String(content || '');
   const lineOffsets = buildLineOffsets(text);
   const frontMatter = parseFrontMatter(text);
@@ -1694,10 +1707,14 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
     });
   }
 
-  // Title resolution: front matter `title`, else first H1 heading, else filename stem
+  // Title resolution: front matter `title`, else first H1 heading, else filename stem.
+  // A note (fileName given) is called what its page is called, by its file, whatever its first heading says; only a name
+  // nobody gave (Untitled, a row of digits) stands back behind that heading.
+  const named = fileName && !/^(?:Untitled(?: \d+)?|\d{8,14})$/i.test(fileName) ? fileName : '';
   const firstH1 = headings.find((h) => h.level === 1);
   const title =
     (typeof fm.title === 'string' && fm.title.trim()) ||
+    named ||
     (firstH1 && firstH1.text) ||
     fallbackTitle;
 
