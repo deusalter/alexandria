@@ -385,6 +385,7 @@ async function run() {
       assert.ok(csp.includes("object-src 'none'"), `Missing object-src 'none' in CSP: ${csp}`);
       assert.ok(csp.includes("base-uri 'none'"), `Missing base-uri 'none' in CSP: ${csp}`);
       assert.ok(csp.includes("frame-ancestors 'self'"), `Missing frame-ancestors 'self' in CSP: ${csp}`);
+      assert.equal(csp.split(';').map((s) => s.trim()).find((s) => s.startsWith('media-src')), "media-src 'self' blob:", 'sound and film come from here alone');
       assert.ok(!csp.includes("'unsafe-eval'"), `CSP must not allow unsafe-eval: ${csp}`);
       const scriptDirective = csp.split(';').map((s) => s.trim()).find((s) => s.startsWith('script-src')) || '';
       assert.ok(!scriptDirective.includes("'unsafe-inline'"), `script-src must not allow unsafe-inline: ${scriptDirective}`);

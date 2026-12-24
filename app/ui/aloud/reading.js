@@ -21,7 +21,8 @@ export function makeReading(o) {
 
   // ---- the light ----
   const block = (range) => { const n = range?.startContainer; return (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.blk, .text-head, .cm-content'); };
-  const still = matchMedia('(prefers-reduced-motion: reduce)'), over = (el, how) => el?.animate?.(how, { duration: FADE, easing: 'ease-out' });
+  const still = matchMedia('(prefers-reduced-motion: reduce)'); let fades = [];
+  const over = (el, how) => { const f = el?.animate?.(how, { duration: FADE, easing: 'ease-out' }); fades = fades.filter((x) => x.playState === 'running'); if (f) fades.push(f); };
   const COMES = { '--lit': ['var(--ink-soft)', 'var(--ink)'], '--glow': ['transparent', 'var(--lamplight, transparent)'] }, GOES = { '--out': ['var(--ink)', 'var(--ink-soft)'] };
   // A paragraph is set anew when you mark something in it: the light goes to the new one.
   const anew = new MutationObserver(() => { if (shown?.range.collapsed) draw(false); });
@@ -32,7 +33,7 @@ export function makeReading(o) {
     marks?.['aloud-out'].add(was.range); going = setTimeout(() => marks?.['aloud-out'].clear(), FADE); if (was.el === el) over(el, { ...COMES, ...GOES }); else { over(el, COMES); over(was.el, GOES); }
   }
   function dark() {
-    marks?.['aloud-word'].clear(); if (!shown) return; const { range, first } = shown; shown = null; first?.classList.remove('said-first'); for (const m of Object.values(marks || {})) m.clear(); clearTimeout(going); anew.disconnect();
+    marks?.['aloud-word'].clear(); if (!shown) return; const { range, first } = shown; shown = null; first?.classList.remove('said-first'); for (const f of fades) f.cancel(); fades = []; /* one that has only just come does not go again */ for (const m of Object.values(marks || {})) m.clear(); clearTimeout(going); anew.disconnect();
     root.classList.remove('lamp'); marks?.['aloud-out'].add(range); going = setTimeout(() => { marks?.['aloud-out'].clear(); root.classList.remove('hearing'); }, FADE);
   }
 
