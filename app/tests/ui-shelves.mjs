@@ -21,7 +21,7 @@ const wrong = (page) => page.evaluate(() => {
   if (!books.length) return ['no books'];
   if (S.bottom > hand.top + 1 || hand.bottom > innerHeight + 1) out.push('the shelf runs into the book in hand');
   if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window');
-  const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 2 || chosen.bottom > S.bottom + 2) out.push('the chosen book is out of sight');
+  const it = shelf.querySelector('[aria-selected=true]'), chosen = it && box(it); if (!it || chosen.top < S.top - 2 || chosen.bottom > S.bottom + 2) out.push('the chosen book is out of sight' + (it ? '' : ', and not drawn'));
   // A shelf that scrolls stands on whole rows: no book is cut by the edge of the window. What a bent window hides is not hit; the frame of the keyboard lies over the first pixels.
   for (const b of shelf.querySelectorAll('[role=option]')) { const B = box(b); for (const [cut, y] of [[B.top < S.top - 3 && B.bottom > S.top + 5, S.top + 5], [B.bottom > S.bottom + 3 && B.top < S.bottom - 5, S.bottom - 5]]) if (cut && document.elementFromPoint((B.left + B.right) / 2, y)?.closest('[role=option]') === b) out.push('a book is cut by the edge of the shelf: ' + b.getAttribute('aria-label')); }
   const words = (el) => { const r = document.createRange(); r.selectNodeContents(el); return box(r); }, places = [];
