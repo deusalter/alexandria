@@ -168,10 +168,11 @@ export async function lookUp(archiveDir, asked) {
     if (other.entries.length) { word = hyphened; result = other; }
   }
   // An English book has Latin in it: a word that English does not know and Latin does is looked up as Latin.
-  if (builtIn && !result.entries.length && isLatin(keyOf(joined.replace(/^['’‘]+|['’‘]+$/g, ''), 'la'))) {
+  const plain = (joined || '').replace(/^['’‘]+|['’‘]+$/g, '');
+  if (builtIn && !result.entries.length && isLatin(keyOf(plain, 'la'))) {
     language = languageOf('la');
     builtIn = false;
-    result = await meanings(joined);
+    result = await meanings(plain);
   }
   const { entries, skipped } = result;
   const answer = { word, language, dictionary: builtIn || result.covered, found: entries.length > 0, entries };
