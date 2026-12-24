@@ -48,7 +48,7 @@ const QUOTED = /(\\?")((?:(?!\\?")[^\n]){1,600})(\\?"|$)|(')([^'\n]{1,600})('|$)
 /** The same without quotation marks: path:Diary, "path includes Diary", the name of a view. */
 const AFTER = /((?:\b|(?<=\\n))(?:(?:path|file|filename|folder|root|section|heading|content|line|block|name|displayName):[ \t]*|(?:path|filename|folder|root|heading|description)[ \t]+(?:does not include|includes?|regex (?:matches|does not match))[ \t]+))([^\s"'(\\](?:(?!\\n|\\?")[^\n"'()]){0,300})/gi;
 /** The words in a box of a drawing, and the names of the boxes that are links. */
-const BOX = /([[({|>]\s*\\?"?)((?:(?!\\n|\\?")[^\n[\](){}|"]){1,600})(?=\\?"?\s*[\])}|])/g;
+const BOX = /([[({|>]\s*\\?"?)((?:(?!\\n|\\?")[^\n[\](){}|"]){1,600})(?=\\?"?\s*(?:[\])}|]|$))/g;
 const LINKED = /(?:\b|(?<=\\n))class[ \t]+((?:(?!\\n)[^\n;]){1,300}?)[ \t]+internal-link\b|([^\s;&[\](){}|"]{1,300})(?:[[({][^\n]{0,600}?[\])}])?:::internal-link\b/g;
 /** A property, or one of its list, that is a path or a file. */
 const PROPERTY = /((?:^|\n|\\n|")[ \t]*(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+)(?:\\?"|')?)((?:(?!\\n)[^\n"'\\[\]:]){0,300}(?:\/(?:(?!\\n)[^\n"'\\[\]:/]){1,300}|\.[a-z][a-z0-9]{1,9}))(?=\\?"|'|[ \t]*(?:\\n|\r?\n|$))/gi;
@@ -292,14 +292,15 @@ function hideIn(text, names, { within = false } = {}) {
     const end = ends.find((i) => closed(said.slice(0, i))) ?? ends.find((i) => asksFor(said.slice(0, i)));
     return end === undefined ? raw : `${key}…${said.slice(end)}`;
   });
-  const undrawn = (drawing) => {
-    if (!drawing.includes('internal-link')) return drawing;
+  const undrawn = (drawing, cut) => {
+    // Cut short, it may have gone on to say which boxes are links.
+    if (!cut && !drawing.includes('internal-link')) return drawing;
     const links = [...drawing.matchAll(LINKED)].flatMap(([, some, one]) => (some ?? one).split(',')).map((one) => one.trim()).filter((one) => one && asksFor(one));
     const boxes = drawing.replace(BOX, (raw, open, said) => (asksFor(said) ? `${open}…` : raw));
     return links.reduce((all, one) => all.replaceAll(one, '…'), boxes);
   };
   text = text
-    .replace(ASKED, (raw, fence, kind) => (/mermaid/i.test(kind) ? undrawn(raw) : unnamed(unquoted(raw))))
+    .replace(ASKED, (raw, fence, kind, asked, at, all) => (/mermaid/i.test(kind) ? undrawn(raw, at + raw.length === all.length) : unnamed(unquoted(raw))))
     .replace(ASKS, unquoted)
     .replace(PROPERTY, (raw, key, to) => (closed(to) ? `${key}…` : raw));
   return text
