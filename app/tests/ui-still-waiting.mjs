@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launchBrowser, createRunner, startRealServer } from './ui-harness.mjs';
-import { makeArchive, openWatched } from './helpers/still.mjs';
+import { makeArchive, openWatched, still } from './helpers/still.mjs';
 
 const runner = createRunner();
 let srv = null, browser = null, dir = null;
@@ -106,6 +106,24 @@ const checks = [
     assert.equal(await order.getAttribute('aria-expanded'), 'true', 'the menu is open');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => /slack water/i.test(document.getElementById('main').textContent));
+    return app;
+  }],
+  ['the shelf fills book by book while more are being added, also after a menu was open, and is still afterwards', async () => {
+    const app = await openWatched(browser, srv), { page } = app, order = page.getByRole('button', { name: /^Order/ }), go = [];
+    const titles = ['Neap', 'Spring Tide', 'Undertow'], held = titles.map((t, i) => new Promise((r) => { go[i] = r; }));
+    await page.route('**/api/import/queue*', async (r) => { await held[titles.findIndex((t) => decodeURIComponent(r.request().url()).includes(t))]; await r.continue().catch(() => {}); });
+    const shelf = () => page.evaluate((all) => all.filter((t) => document.getElementById('main').textContent.toLowerCase().includes(t.toLowerCase())), titles);
+    const shows = (n) => within(async () => (await shelf()).length >= n, `${n} of them on the shelf`, 30000);
+    await page.locator('input[type=file]').first().setInputFiles(titles.map((t) => ({ name: t + '.md', mimeType: 'text/markdown', buffer: Buffer.from(`# ${t}\n\n` + `The water of ${t.length} hours went out, and so did we. `.repeat(30)) })));
+    go[0](); await shows(1);
+    assert.deepEqual(await shelf(), ['Neap'], 'the first stands there while the others are on their way');
+    await order.click(); go[1]();
+    await page.waitForFunction(() => window.ALEXANDRIA.works.some((w) => w.title === 'Spring Tide'));
+    assert.deepEqual([await shelf(), await order.getAttribute('aria-expanded')], [['Neap'], 'true'], 'nothing is drawn under the open menu');
+    await page.keyboard.press('Escape'); await shows(2);
+    assert.deepEqual(await shelf(), ['Neap', 'Spring Tide'], 'the second comes when the menu is closed, the third is on its way');
+    go[2](); await shows(3);
+    await still(app, 'The Library, when all have come', '#library');
     return app;
   }],
 ];
