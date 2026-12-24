@@ -51,6 +51,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 /* EB Garamond has a German f and a Latin u and v of its own, without small capitals: here they keep the common form. */
 .book :is(.sc, .led, .speaker, .dateline, .signature):is(:lang(de), :lang(la)) { font-feature-settings: "locl" 0; }
 .book .salutation { text-align: start; }
+.book p:is(.address, .dateline, .salutation, .signature) { text-indent: 0; break-after: avoid; } .book p.dateline { margin-bottom: var(--line); } .book p.signature { break-before: avoid; break-after: auto; }
 .book .break { height: calc(var(--line) * 2); display: grid; place-items: center; text-indent: 0; color: var(--ink-soft); }
 .book .break.bare::after { content: var(--break, "⁂"); font-family: var(--f-text); font-size: 1.05em; line-height: 1; }
 .book .plate { --pic-h: 78vh; text-indent: 0; margin: var(--line) 0; text-align: center; text-align-last: center; break-inside: avoid; }
