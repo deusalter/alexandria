@@ -116,7 +116,7 @@ await check('a speech keeps its speaker whatever else the block is called, a not
 }, ['blk speech', 'Socrates ', 'fnref', 11, 10, true, 5]);
 
 await check('the marks of a typewriter are drawn as a printer sets them; the book keeps its own, and every place in it stays', async () => {
-  const { printed } = await import('/ui/reader/printed.js'), { setBlock, setNote, setOpening } = await import('/ui/reader/set.js'), { runs, offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js');
+  const { printed, setBlock, setNote, setOpening } = await import('/ui/reader/set.js'), { runs, offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js');
   const text = '"\'Tis so," she said, "and \'I know it\' too." He was 6\' 2" in the \'60s.', el = setBlock({ id: 'q', kind: 'p', text, em: [[1, 8]] }, { lang: 'en', soften: (await hyphenatorFor('en')).soften, marks: [{ id: 'm', start: 26, end: 40 }] }), r = runs(el), drawn = r.list.map((x) => x.node.data).join('').replaceAll(SHY, ''); document.body.append(el);
   let lost = 0; for (let i = 0; i < text.length; i++) { const g = rangeOf(el, i, i + 1); if (offsetAt(el, g.startContainer, g.startOffset) !== i) lost++; } el.remove();
   return [drawn, el._text === text, r.length === text.length, lost, setNote({ id: 'n', mark: '1', text: '"So."' }, { lang: 'en' }).textContent, setOpening({ title: "The Dogs' Year", lang: 'en' }).textContent, printed("L'eau d'une \"source\"", 'fr'), setBlock({ kind: 'p', text: '"As it is"' }).textContent, printed('Plato (429-347 B.C.), 1854-55, pp. 7-12; 2026-12-23, F-16, 3-ply, 1-800-5'),
@@ -125,7 +125,7 @@ await check('the marks of a typewriter are drawn as a printer sets them; the boo
   ['Pages 8–12, 98–104, 381–5, 955–1012 and 70–19 B.C.', 'Ring 555-1234 in 1999-05, 5-1.5 or 3-2', '“—and so on,” he resumed', '‘10’ or ‘1984’ or ‘5’, in the ’60s', '“He was 6\' 2" tall,” she said, “in 1842” and “in 1843”', 'a lone " or \' between'], ["l’eau dit 'bonjour' à 'Pierre'", 'un po’ di l’acqua']]);
 
 await t.runner.check('of the marks in real books, set straight and then drawn again, nearly every one comes back', async () => {
-  let all = 0, wrong = 0; for (const c of [...whale, dante[0]]) { const [n, bad] = await p.evaluate(async (blocks) => { const { printed } = await import('/ui/reader/printed.js'); let n = 0, bad = 0; for (const b of blocks) { const was = b.lines ? b.lines.map((l) => l.text ?? l).join('\n') : b.text || '', now = printed(was.replace(/[“”]/g, '"').replace(/[‘’]/g, "'")); [...was].forEach((x, i) => { if (/[“”‘’]/.test(x)) { n++; if ([...now][i] !== x) bad++; } }); } return [n, bad]; }, c.blocks); all += n; wrong += bad; }
+  let all = 0, wrong = 0; for (const c of [...whale, dante[0]]) { const [n, bad] = await p.evaluate(async (blocks) => { const { printed } = await import('/ui/reader/set.js'); let n = 0, bad = 0; for (const b of blocks) { const was = b.lines ? b.lines.map((l) => l.text ?? l).join('\n') : b.text || '', now = printed(was.replace(/[“”]/g, '"').replace(/[‘’]/g, "'")); [...was].forEach((x, i) => { if (/[“”‘’]/.test(x)) { n++; if ([...now][i] !== x) bad++; } }); } return [n, bad]; }, c.blocks); all += n; wrong += bad; }
   ok(all > 200 && wrong / all < .005, `${wrong} of ${all} are wrong`);
 });
 
