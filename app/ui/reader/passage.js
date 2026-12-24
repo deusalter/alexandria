@@ -48,7 +48,8 @@ export function makePassage(o) {
       }
       if (!inView(rangeOf(el, hit.start, hit.end)) && (!await o.go({ textId: P.id, block: el.dataset.block, start: hit.start, end: hit.end }) || dead)) return;
       take([{ textId: P.id, block: el.dataset.block, ...hit }]); const m = notes().marked(notes().current());
-      o.announce?.(el._text.slice(hit.start, hit.end) + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
+      const words = [...el.querySelectorAll('[data-as]')].reduce((t, k) => t.replace(k.textContent.replaceAll('\u00ad', ''), () => k.dataset.as), el._text.slice(hit.start, hit.end));   // a key in the guide is said as it is drawn
+      o.announce?.(words + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
     } finally { busy = false; }
   }
   function take(parts) {

@@ -61,6 +61,12 @@ try {
       ok(await page.locator('[role=menu]').isVisible(), 'the menu was taken away'); ok(await from() === stood && !/Add books/.test(await words()), `the word of the menu went from ${stood} to ${await from()}`);
       await page.keyboard.press('Escape'); await waitForCondition(async () => /Add books/.test(await words()), 'the words of the Library do not come', 6000); const at = await stands(page); ok(at.hash === '#library/classics' && /lib-from/.test(at.on), JSON.stringify(at));
     }],
+    ['a press that closes the menu does what it is on, also when one of the ten has come meanwhile', async () => {
+      const { page } = await empty(), one = await held(page, '**/api/starters/*');
+      await page.locator('.shelf').focus(); await page.keyboard.press('ArrowRight'); await page.locator('.lib-act').click(); await one.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]');
+      one.free(); await waitForCondition(async () => (await page.locator('.lib-act').innerText()) === 'Read', 'it was not added', 15000); await page.waitForTimeout(300);
+      await page.locator('.lib-own a').click({ delay: 250 }); await waitForCondition(async () => /^#studio/.test((await stands(page)).hash), 'the press was lost', 6000);
+    }],
     ['beside one of the ten, the first shelf does not come back under a menu when one of your own comes', async () => {
       const { srv, page, bring } = await empty(), { books } = await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json();
       await fetch(`${srv.baseUrl}/api/starters/${books[3].name}`, { method: 'POST', headers: srv.headers }); await page.waitForFunction(() => location.hash === '#library/classics' && !document.querySelector('.lib-own'));

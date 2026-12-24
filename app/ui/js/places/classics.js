@@ -90,7 +90,8 @@ export function mountClassics(page, app, fitTitle) {
     said.point();
   }
   changed = draw;
-  const shut = on('menu:shut', () => queueMicrotask(draw));
+  // The press that closed the menu is let finish first: drawn again under it, what you press would not hear it.
+  const pressed = () => { if (!gone) document.querySelector('#main :active') ? setTimeout(pressed, 100) : draw(); }, shut = on('menu:shut', () => setTimeout(pressed));
   const said = shelfSaid(shelf, 'Ten classics', () => ({ id: ctx?.selected, ids: shown().map(b => b.id), more: ctx && [chosen().yearLabel, here(chosen()) ? 'in your books' : ''].filter(Boolean).join(', ') }));
 
   // What came to the archive meanwhile is drawn on the page that is here, so that the focus stays where it is.
