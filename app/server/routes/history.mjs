@@ -13,6 +13,7 @@ import {
   getPageVersionDetail,
   listHistoryDays,
   listPageHistory,
+  resolveRefToArchivePath,
   restorePageVersion,
 } from '../history/engine.mjs';
 import { noteWritten } from '../check/index.mjs';
@@ -111,7 +112,7 @@ export const routes = [
       };
       let result;
       try {
-        result = await (/^[\\/]*notes[\\/]/i.test(body?.path || '') ? enqueueWrite(archiveQueueKey(archiveDir, 'notes'), marks) : restore());
+        result = await ((await resolveRefToArchivePath(archiveDir, page)).toLowerCase().startsWith('notes/') ? enqueueWrite(archiveQueueKey(archiveDir, 'notes'), marks) : restore());
       } catch (err) {
         if (err && err.statusCode === 409 && 'currentRev' in err) {
           sendJson(res, 409, { error: err.message, currentRev: err.currentRev });

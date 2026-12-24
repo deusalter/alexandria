@@ -19,7 +19,9 @@ import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
 import { asPutBack, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
+import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
+import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
 export const DEFAULT_KEEP_DAILY = 30;
@@ -2345,6 +2347,15 @@ async function relist(archiveDir, manifests, { relPath, chapter }, versionId) {
   return from ? bringChapterBack(archiveDir, chapter.msId, { ...from, names: [...names], file }) : false;
 }
 
+/** In turn with whatever else writes this page. Marks in a book wait before that already (`routes/history.mjs`). */
+function inTurnOf(base, relPath, fn) {
+  const [top, second] = relPath.split('/');
+  if (top === 'manuscripts' && isManuscriptId(second)) return withManuscriptLock(base, second, fn);
+  if (relPath.startsWith('memory/yours/')) return enqueueWrite(archiveQueueKey(base, 'memory::yours'), fn);
+  if (relPath.startsWith('memory/notes/')) return enqueueArchiveOp(base, fn);
+  return fn();
+}
+
 async function restorePageVersionUnlocked(
   archiveDir,
   {
@@ -2417,7 +2428,16 @@ async function restorePageVersionUnlocked(
   await ensureDir(path.dirname(targetAbs));
   if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
   const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
-  await atomicWriteFile(targetAbs, back);
+  await inTurnOf(base, resolvedPath, async () => {
+    // What was saved while the page as it was then was looked for stays: it is newer than what you looked at.
+    const now = await safeReadBuf(targetAbs);
+    if (now ? !currentBuf?.equals(now) : currentBuf) {
+      const err = httpError(409, 'This page changed while an earlier day of it was brought back.');
+      err.currentRev = now ? contentRevision(now) : null;
+      throw err;
+    }
+    await atomicWriteFile(targetAbs, back);
+  });
   if (page.chapter && !page.chapter.now) {
     try {
       await relist(base, manifests, page, versionId);
