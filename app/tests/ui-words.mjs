@@ -1,0 +1,81 @@
+// The words you looked up in your books, as leaves of a dictionary: they come by themselves, each leads to its place and
+// back, one can be taken out, and who never looked anything up sees none of it.
+import fs from 'node:fs';
+import path from 'node:path';
+import { openReader, equal, ok, select } from './helpers/reader.mjs';
+
+const t = await openReader(['w-moby-dick']);
+const { check } = t.runner;
+const FILE = path.join(t.dir, 'memory', 'yours', 'words.jsonl'), ONE = 't-moby-dick-1', panel = '.word-panel:not([hidden])';
+const kept = () => fs.existsSync(FILE) ? fs.readFileSync(FILE, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+const page = (at = '/words', o = {}) => t.page('#human-memory' + at, { ready: '.mind', ...o });
+const shown = (p) => p.locator('.wd-word').allTextContents();
+const lookUp = async (p, word) => {
+  await select(p, ONE + ':2', word); await p.click('.selbar button:text-is("Look up")'); await p.waitForSelector(`${panel} .lw-entry`);
+};
+const saved = (p, press) => Promise.all([p.waitForResponse((r) => r.url().includes('/api/words') && r.request().method() !== 'GET'), press()]);
+
+try {
+  await check('who never looked a word up sees nothing of it', async () => {
+    const p = await page(''); await p.waitForSelector('.nc-day');
+    equal((await p.locator('.nc-day').allTextContents()).includes('Words'), false);
+    await p.goto(`${t.base}/ui/index.html#human-memory/words`); await p.waitForSelector('.mind-empty h1'); equal(await p.locator('.mind-empty h1').textContent(), 'No words yet');
+  });
+
+  await check('a word whose meaning was shown is there, with its sentence and its book; one you typed is not', async () => {
+    const p = await t.page('#reader/' + ONE);
+    await saved(p, () => lookUp(p, 'insular')); equal(await p.locator(`${panel} a:text-is("Your words")`).count(), 0, 'nothing leads to an empty page');
+    await p.keyboard.press('Escape'); await saved(p, () => lookUp(p, 'wharves'));
+    await p.keyboard.press('Escape'); await p.keyboard.press('w'); await p.keyboard.type('lantern'); await p.keyboard.press('Enter'); await p.waitForFunction((s) => document.querySelector(s + ' .lw-head')?.textContent.startsWith('lantern'), panel);
+    equal(kept().map((w) => w.word), ['insular', 'wharf']);
+    await p.click(`${panel} a:text-is("Your words")`); await p.waitForSelector('.wd-word');
+    equal(await shown(p), ['wharf', 'insular'], 'the newest first');
+    equal(await p.locator('.nc-day.on').textContent(), 'Words');
+    ok((await p.locator('.wd-said').first().textContent()).includes('wharves as Indian isles by coral reefs'), 'the sentence it stood in'); equal(await p.locator('.wd-said b').allTextContents(), ['wharves', 'insular']);
+    ok((await p.locator('.wd-from a').first().textContent()).startsWith('Herman Melville, Moby'), await p.locator('.wd-from a').first().textContent());
+    equal(await p.locator('.wd-foot button:visible').count(), 0, 'one leaf has nothing to turn');
+  });
+
+  await check('a press gives the meaning, and another takes it away', async () => {
+    const p = await page(), word = p.locator('.wd-word').first(); await word.focus(); await p.keyboard.press('Enter');
+    await p.waitForSelector('.wd-means .lw-entry li'); equal(await word.getAttribute('aria-expanded'), 'true'); equal(await p.locator('.wd-means .lw-head').count(), 0, 'the word stands there already');
+    await p.keyboard.press('Enter'); equal(await p.locator('.wd-means').count(), 0); equal(await word.getAttribute('aria-expanded'), 'false');
+  });
+
+  await check('its book leads to the place, and Back to the word', async () => {
+    const p = await page(); await p.locator('.wd-from a').nth(1).click(); await p.waitForSelector(`.page.reader [data-block="${ONE}:2"]`);
+    ok(await p.evaluate((id) => { const r = document.querySelector(`[data-block="${id}"]`).getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; }, ONE + ':2'), 'the passage is on the page');
+    await p.goBack(); await p.waitForSelector('.wd-word');
+    equal(await p.evaluate(() => document.activeElement?.closest('.wd')?.querySelector('.wd-word').textContent), 'insular', 'the keyboard is where you left');
+  });
+
+  await check('one is taken out, and Undo brings it back to its place', async () => {
+    const p = await page(), out = p.locator('.wd-out').first(); await out.focus(); await saved(p, () => p.keyboard.press('Enter'));
+    await p.waitForFunction(() => document.querySelectorAll('.wd-word').length === 1); equal(kept().map((w) => w.word), ['insular']); equal(await p.evaluate(() => document.activeElement.textContent), 'insular', 'the keyboard goes to the next');
+    await saved(p, () => p.click('#toast button:text-is("Undo")')); await p.waitForFunction(() => document.querySelectorAll('.wd-word').length === 2);
+    equal(await shown(p), ['wharf', 'insular']); equal(kept().map((w) => w.word).sort(), ['insular', 'wharf']);
+  });
+
+  await check('Settings: they are not kept when you want none', async () => {
+    const p = await t.page('#settings/archive', { ready: '.set-part' }), row = p.locator('.choice[aria-label="Words you look up"]'); equal(await row.locator('[aria-checked="true"]').textContent(), 'Keep');
+    await row.locator('[data-id="no"]').click(); equal(await row.locator('[aria-checked="true"]').textContent(), 'Do not keep');
+    const asked = []; p.on('request', (r) => { if (r.url().includes('/api/words')) asked.push(r.method()); });
+    await p.goto(`${t.base}/ui/index.html#reader/${ONE}`); await p.waitForSelector('.book .blk'); await lookUp(p, 'commerce'); await p.keyboard.press('Escape'); await lookUp(p, 'streets');
+    equal(asked, []); equal(kept().length, 2);
+  });
+
+  await check('many words fill leaves that turn: none is cut, none is missed, and the words above say where you are', async () => {
+    const text = JSON.parse(fs.readFileSync(path.join(t.dir, 'books', 'w-moby-dick', 'text', '001.json'), 'utf8')).blocks.find((b) => b.id === ONE + ':2').text, words = [...text.matchAll(/[a-z]{4,}/g)].slice(0, 40);
+    fs.writeFileSync(FILE, words.map((m, i) => JSON.stringify({ id: `word-${String(i).padStart(12, '0')}`, word: m[0], met: m[0], quote: text.split('. ')[i % 3] + '.', workId: 'w-moby-dick', textId: ONE, target: ONE + ':2', start: m.index, end: m.index + m[0].length, title: 'Moby-Dick', date: new Date(Date.UTC(2026, 9, 1 + i, 12)).toISOString() })).join('\n') + '\n');
+    for (const [w, h] of [[1280, 800], [1920, 1080], [900, 700]]) {
+      const p = await page('/words', { w, h }); await p.waitForSelector('.wd-word');
+      const leaf = () => p.evaluate(() => { const run = document.querySelector('.wd-run'), box = run.getBoundingClientRect(), here = (el) => [...el.getClientRects()].some((r) => r.width && r.left >= box.left - 1 - 60 && r.right <= box.right + 1); return { at: run.scrollLeft, here: [...run.querySelectorAll('.wd-word')].filter(here).map((b) => b.closest('.wd').dataset.id), cut: [...run.querySelectorAll('.wd-word, .wd-from')].flatMap((el) => [...el.getClientRects()]).filter((r) => r.width && ((r.left < box.left - 1 && r.right > box.left + 1) || (r.left < box.right - 1 && r.right > box.right + 1) || r.bottom > box.bottom + 1)).length, above: [...document.querySelectorAll('.wd-guide span')].map((s) => s.textContent), older: document.querySelectorAll('.wd-foot button')[1].disabled }; });
+      const seen = []; for (let i = 0; i < 40; i++) { const l = await leaf(); equal(l.cut, 0, `nothing is cut on leaf ${i + 1} at ${w}`); ok(l.above.every(Boolean), 'two words above leaf ' + (i + 1)); seen.push(...l.here); if (l.older) break; await p.keyboard.press(i % 2 ? 'PageDown' : 'ArrowRight'); await p.waitForFunction((x) => document.querySelector('.wd-run').scrollLeft > x, l.at); }
+      equal(seen, words.map((_, i) => `word-${String(39 - i).padStart(12, '0')}`), `every word once at ${w}`);
+      await p.keyboard.press('ArrowLeft'); equal((await leaf()).older, false);
+      await p.locator('.wd-word').first().focus(); equal((await leaf()).at, 0, 'the leaf goes along with the keyboard'); await p.context().close();
+    }
+  });
+} finally {
+  await t.finish();
+}
