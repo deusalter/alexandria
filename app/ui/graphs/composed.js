@@ -391,13 +391,30 @@ const OTHERWISE = {
 export const ON_LIGHT = {
   pixelfield: { ...OTHERWISE.pixelfield, thing: { colour: '#2a2218' } },
   celestial: { ...OTHERWISE.celestial, star: { colour: '#2a2218' } },
+  murmuration: { ...OTHERWISE.murmuration, bird: { colour: '#2a2218' } },
 };
-/** The same, for a graph that is to wear it. otherwise: what the parts are that it says nothing about. */
+/** The same, for a graph that is to wear it. otherwise: what the parts are, and the things they give, that it says nothing about. */
 export function composeFor(graph, made, otherwise = OTHERWISE[graph]) {
   if (Object.hasOwn(PARTS, object(made ?? null, 'composition').graph) && made.graph !== graph)
     problem('graph', `this is the ${graph}, and the composition is for the ${made.graph}`);
-  const composed = compose(made);
-  return { ...composed, parts: { ...compose({ graph, ...otherwise }).parts, ...composed.parts } };
+  const composed = compose(made),
+    parts = { ...composed.parts };
+  for (const [part, said] of Object.entries(otherwise)) {
+    const own = parts[part],
+      left = Object.entries(said).filter(([channel]) => !own?.gives.includes(channel));
+    if (!left.length) continue;
+    const plain = compose({ graph, [part]: Object.fromEntries(left) }).parts[part];
+    parts[part] = !own
+      ? plain
+      : {
+          ...own,
+          gives: [...plain.gives, ...own.gives],
+          code: plain.code + own.code,
+          uses: new Set([...plain.uses, ...own.uses]),
+          value: (channel, truths) => (own.gives.includes(channel) ? own : plain).value(channel, truths),
+        };
+  }
+  return { ...composed, parts };
 }
 
 function partOf(part, said, known, colours, trees) {
@@ -607,9 +624,23 @@ const AROUND = {
   pixelfield: ['thing', 'plate', full => ({ land: full, shore: 0, printed: 1 })],
   planet: ['land', 'sea', () => ({ coast: 1, depth: 0 })],
 };
+/** What a light looks like on a screen, as f_knee has it. */
+const onScreen = c => {
+  const m = Math.max(...c);
+  if (m <= 0.7) return c;
+  const to = 1 - 0.3 * Math.exp((0.7 - m) / 0.3),
+    white = 0.35 * Math.min(1, Math.max(0, (m - 1) / 2));
+  return c.map(v => ((v * to) / m) * (1 - white) + to * white);
+};
+const WHOSE = [
+  ['book', 'from a book'],
+  ['yours', 'the person wrote'],
+  ['agent', 'an agent supposed'],
+];
 /** A picture may make things and ties faint or small and may not hide them. What nobody would find in it, in words for
-    the agent that made it, or nothing: a thing or a tie so nearly of the colour of what lies around it. truths: facts() of
-    the graph with these nodes. */
+    the agent that made it, or nothing: a thing or a tie so nearly of the colour of what lies around it, most of the time
+    or while it stands still. Asked of what is from a book, the person's and an agent's by themselves, however few they
+    are. truths: facts() of the graph with these nodes. */
 export function hidden(made, truths, nodes) {
   const { parts } = composeFor(made.graph, made),
     [name, around, there] = AROUND[made.graph],
@@ -623,39 +654,60 @@ export function hidden(made, truths, nodes) {
       ),
     here = { ...middle(name), follows: 0, crosses: 0, landed: 0, heart: 1, coast: 0, border: 0 },
     behind = middle(around),
-    places = spots(7, 1).map(([x, y], k) => {
-      const at = { x, y, time: STILL, wx: x, wy: y, high: (y + 1) / 2, edge: Math.hypot(x, y), dither: (k * 0.618) % 1 },
-        through = parts.behind ? parts.behind.value('colour', at).map(v => v * (parts.behind.value('light', at) ?? 1)) : [1, 1, 1];
-      return { at, through, lies: there(0.4 + 0.1 * k) };
-    }),
+    when = moments({ uses: new Set([name, around, 'behind', 'ties'].flatMap(p => [...(parts[p]?.uses || [])])) }),
+    // what a part gives there, with the light of its own; plain: its colour where it gives none
+    lit = (part, truth, plain) => {
+      const light = 1 + (part?.value('light', truth) ?? 0);
+      return (part?.value('colour', truth) || plain).map(v => v * light);
+    },
+    places = when.map(time =>
+      spots(7, 1).map(([x, y], k) => {
+        const at = { x, y, time, wx: x, wy: y, high: (y + 1) / 2, edge: Math.hypot(x, y), dither: (k * 0.618) % 1 },
+          strong = parts.behind?.value('light', at) ?? 1;
+        const through = parts.behind ? (parts.behind.value('colour', at) || toLight([0.9, 0, 0])).map(v => v * strong) : [1, 1, 1];
+        return { at, through, lies: there(0.4 + 0.1 * k) };
+      }),
+    ),
     ground = ({ at, lies }, group) =>
-      fromLight(parts[around]?.value('colour', { ...behind, ...(group ?? {}), ...lies, ...at }) || [0.006, 0.006, 0.007]), // the lead as it is
+      fromLight(onScreen(lit(parts[around], { ...behind, ...(group ?? {}), ...lies, ...at }, [0.006, 0.006, 0.007]))), // the lead as it is
     apart = (a, b) => (Math.max(a[0], b[0]) < 0.2 ? 0 : Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])), // black on black is nothing
     mostly = far => far.sort((a, b) => a - b)[far.length >> 1] < 0.05,
-    step = Math.max(1, Math.floor(n / 400));
-  let lost = 0,
-    asked = 0;
-  // What it says nothing about goes by the ground (ON_LIGHT), and is found on any.
-  for (let i = 0; i < n && (made[name] || !ON_LIGHT[made.graph]); i += step, asked++) {
-    const truth = of(i),
-      group = groups ? truth : truths.groups.of(nodes[i].cluster || 0);
-    lost += mostly(
-      places.map(place => {
-        const knows = { ...here, ...truth, ...place.at };
-        if (parts[name].value('light', knows) > 0.3) return 1;
-        const colour = parts[name].value('colour', knows).map((v, k) => v * place.through[k]);
-        return apart(fromLight(colour), ground(place, group));
-      }),
-    );
-  }
-  if (asked && lost > asked / 10)
-    return `${name}.colour: ${lost} of ${asked} ${groups ? 'groups' : 'things'} have so nearly the colour of what lies around them that nobody would find them. They may be faint or small, and may not be hidden.`;
+    // while it stands still, and whenever else it changes
+    never = far => {
+      const all = places.map(at => at.map(far));
+      return mostly([...all[0]]) || (all.length > 1 && mostly(all.flat()));
+    },
+    enough = when.length > 1 ? 80 : 250,
+    found = [];
+  // Where it gives them no colour theirs goes by the ground (ON_LIGHT), and is found on any.
+  if (made[name]?.colour !== undefined || !ON_LIGHT[made.graph])
+    for (const [whose, words] of WHOSE) {
+      const all = Array.from({ length: n }, (_, i) => i).filter(i => of(i)[whose] && (!groups || truths.groups.many[i])),
+        some = all.filter((_, k) => k % Math.ceil(all.length / enough) === 0);
+      const lost = some.filter(i => {
+        const truth = of(i),
+          group = groups ? truth : truths.groups.of(nodes[i].cluster || 0);
+        return never(place =>
+          apart(
+            fromLight(onScreen(lit(parts[name], { ...here, ...truth, ...place.at }).map((v, k) => v * place.through[k]))),
+            ground(place, group),
+          ),
+        );
+      }).length;
+      // one of a few may have been given that colour by chance
+      if (some.length)
+        found.push({ words, asked: some.length, lost: lost > Math.max(some.length / 10, some.length < 5 ? 0 : 1) ? lost : 0 });
+    }
+  const gone = found.filter(f => f.lost),
+    sum = key => gone.reduce((all, f) => all + f[key], 0);
+  if (gone.length)
+    return `${name}.colour: ${sum('lost')} of ${sum('asked')} ${groups ? 'groups' : 'things'}${gone.length < found.length ? ' ' + gone.map(f => f.words).join(' or ') : ''} have so nearly the colour of what lies around them that nobody would find them. They may be faint or small, and may not be hidden.`;
   // over the glass of the window a wire lies on every colour there is, and is never lost on all of them
   if (parts.ties && made.graph !== 'cloisonne')
     for (const agent of [0, 1])
       for (const strength of [1, 0.6, 0.3]) {
         const colour = parts.ties.value('colour', { strength, agent });
-        if (colour && mostly(places.map(place => apart(fromLight(colour), ground(place)))))
+        if (colour && never(place => apart(fromLight(onScreen(colour)), ground(place))))
           return `ties.colour: ${agent ? 'those an agent supposed' : 'they'} have so nearly the colour of what lies around them that nobody would find them. They may be faint, and may not be hidden.`;
       }
   return null;

@@ -317,7 +317,7 @@ test('a picture may make a thing faint and may not hide it', () => {
   assert.match(of({ graph: 'celestial', sky: { colour: '#101828' }, star: { colour: '#121a2a' } }), /^star\.colour: 60 of 60 things/);
   assert.match(
     of({ graph: 'murmuration', sky: { colour: '#e8e2d2' }, bird: { colour: 'agent ? #e8e2d2 : #202020' } }),
-    /^bird\.colour: 12 of 60/,
+    /^bird\.colour: 12 of 12 things an agent supposed/,
   );
   assert.match(of({ graph: 'pixelfield', plate: { colour: '#40566b' }, thing: { colour: '#40566b' } }), /^thing\.colour/);
   assert.match(of({ graph: 'planet', land: { colour: '#31495a' }, sea: { colour: '#31495a' } }), /^land\.colour: 5 of 5 groups/);
@@ -338,6 +338,65 @@ test('a picture may make a thing faint and may not hide it', () => {
   ])
     assert.equal(of({ graph, [part]: { colour: '#1a2130' } }), null, graph);
   assert.equal(of({ graph: 'celestial', sky: { colour: '#e8e2d2' } }), null); // its stars are dark there
+  assert.equal(of({ graph: 'murmuration', sky: { colour: '#e8e2d2' } }), null); // and so are its birds
+  // a lamp is as good as hidden where all is white, and in the light of a sea that shines
+  for (const made of [
+    { graph: 'celestial', sky: { colour: '#ffffff' }, star: { colour: '#ffffff', light: '2' } },
+    { graph: 'murmuration', sky: { colour: '#ffffff' }, bird: { colour: '#ffffff', light: '2' } },
+    { graph: 'pixelfield', plate: { colour: '#ffffff' }, thing: { colour: '#ffffff', light: '2' } },
+    { graph: 'planet', sea: { colour: '#ffffff', light: '2' }, land: { colour: '#ffffff', light: '2' } },
+  ])
+    assert.match(of(made), /colour: \d+ of \d+/, made.graph);
+  // what moves is looked at more than once: it may dip into the ground, and may not stay there
+  const pulse = ink => of({ graph: 'celestial', sky: { colour: '#101828' }, star: { colour: `mix(#101828, #e8e2d2, ${ink})` } });
+  assert.equal(pulse('smoothstep(0, 2, abs(time - 59))'), null);
+  assert.match(pulse('1 - smoothstep(1, 3, abs(time - 20))'), /^star/); // there at the second it stands still at, and never again
+  assert.match(pulse('smoothstep(1, 3, abs(time - 20))'), /^star/); // and gone for whoever asked for no movement
+});
+test('the few things you wrote are asked about by themselves', () => {
+  const nodes = Array.from({ length: 200 }, (_, i) => ({
+      type: 'passage',
+      cluster: i % 5,
+      year: 1800 + i,
+      provenance: i % 50 ? 'book' : 'human',
+    })),
+    truths = facts({ nodes, edges: [] }),
+    said = hidden(
+      { title: 'x', graph: 'celestial', sky: { colour: '#101828' }, star: { colour: 'yours ? #101828 : #e8e2d2' } },
+      truths,
+      nodes,
+    );
+  assert.match(said, /^star\.colour: 4 of 4 things the person wrote have/);
+});
+test('any one thing may be said about a part, and the rest of it is as it was', () => {
+  const nodes = Array.from({ length: 30 }, (_, i) => ({ type: 'passage', cluster: i % 3, provenance: ['book', 'human', 'claude'][i % 3] })),
+    truths = facts({ nodes, edges: [] });
+  let asked = 0;
+  for (const [graph, parts] of Object.entries(PARTS))
+    for (const [part, { gives }] of Object.entries(parts))
+      for (const [channel, [kind]] of Object.entries(gives)) {
+        const made = { graph, title: 'x', [part]: { [channel]: kind === 'colour' ? '#c04020' : '0.5' } },
+          where = `${graph} ${part}.${channel}`;
+        assert.doesNotThrow(() => hidden(made, truths, nodes), where);
+        const worn = composeFor(graph, made);
+        assert.ok(worn.parts[part].gives.includes(channel), where);
+        // what the graph draws all of its things by, and the ground they lie on, always has a colour
+        for (const main of Object.keys(composeFor(graph, { graph, ties: { seen: '1' } }).parts))
+          if (parts[main].gives.colour)
+            assert.ok(main === 'ties' || worn.parts[main].gives.includes('colour'), `${where}: ${main} has no colour`);
+        asked++;
+      }
+  assert.ok(asked > 30);
+  // its own names and colours are not those of what was left out
+  const bird = composeFor('murmuration', {
+    graph: 'murmuration',
+    colours: { ink: '#ff0000' },
+    names: { half: 'age * 0.5' },
+    bird: { size: '1 + half' },
+  }).parts.bird;
+  near(bird.value('size', { age: 1 }), 1.5, 1e-6);
+  assert.ok(bird.value('colour', {}).every(v => v > 0.4));
+  assert.ok(bird.code.includes('madeColour = ') && bird.code.includes('madeSize = ') && bird.uses.has('age'));
 });
 test('names are light on a dark ground and dark on a light one', () => {
   assert.equal(lettering([[0.01, 0.01, 0.03]]).dark, true);

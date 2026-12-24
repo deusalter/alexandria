@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // UI test: what holds in every graph, whatever an agent composes (ui/graphs/composed.js). The thing you have chosen stands
 // out, also where the agent gave it the colour it lies on and said that it is not there. And a book's, yours and an agent's
-// can be told apart in a grey picture, by how the thing is drawn or by how its name is written.
+// can be told apart in a grey picture, by how the thing is drawn or by how its name is written. The ring around what you
+// have chosen lies over your notes too.
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
+import { seedNotesGraphFixture } from './helpers/notes-graph-fixture.mjs';
 
 const SIZE = { width: 560, height: 360 };
 const GREY = '#4c4c4c';
@@ -29,8 +31,9 @@ let srv = null,
   browser = null,
   desk = null; // a page that measures pictures
 
-/** The graph wearing this, with the same one thing chosen in it, which is a book's, yours or an agent's: { shot, at }. */
-async function chosen(name, made, whose) {
+/** The graph wearing this, with the same one thing chosen in it, which is a book's, yours or an agent's: { shot, at }; and
+    bare: the same without the ring. id: another thing, as it is. */
+async function chosen(name, made, whose, id) {
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   await authenticateContext(context, srv);
   const page = await context.newPage(),
@@ -39,18 +42,20 @@ async function chosen(name, made, whose) {
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true)));
   // One thing out of a book becomes a memory of one of the three. Everything else stays as it is.
-  await page.route('**/api/corpus.js*', async r => {
-    const from = await r.fetch({ headers: { ...r.request().headers(), 'X-Alexandria-Token': srv.token } }); // its ticket is for a page alone
-    await r.fulfill({
-      response: from,
-      body: `${await from.text()}
+  if (id) await page.addInitScript(id => (window.theOne = id), id);
+  else
+    await page.route('**/api/corpus.js*', async r => {
+      const from = await r.fetch({ headers: { ...r.request().headers(), 'X-Alexandria-Token': srv.token } }); // its ticket is for a page alone
+      await r.fulfill({
+        response: from,
+        body: `${await from.text()}
 ;(() => { const A = self.ALEXANDRIA, make = A.makeGraph;
   Object.defineProperty(A, 'makeGraph', { configurable: true, writable: true, value: o => {
     const g = make.call(A, o), n = g.nodes.find(n => self.theOne ? (n.ref || n.id) === self.theOne : !['work', 'author', 'motif', 'memory'].includes(n.type) && g.edges.some(e => g.nodes[e.source] === n || g.nodes[e.target] === n));
     if (n) Object.assign(n, { type: 'memory', provenance: '${whose}', label: 'The tide table' }), (self.theOne = n.ref || n.id);
     return g; } }); })();`,
+      });
     });
-  });
   try {
     await page.goto(`${srv.baseUrl}/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0`, { waitUntil: 'commit' });
     await page.waitForFunction(() => window.isReady && window.graph?.wear);
@@ -74,7 +79,8 @@ async function chosen(name, made, whose) {
     });
     must(at, 'what was chosen is not in the window');
     must(!errors.length, errors.join(' | '));
-    return { shot: last.toString('base64'), at };
+    await page.addStyleTag({ content: '.here { visibility: hidden }' });
+    return { shot: last.toString('base64'), at, bare: (await page.screenshot()).toString('base64') };
   } finally {
     await context.close();
   }
@@ -110,6 +116,25 @@ async function standsOut(name) {
   must(ways >= 8, `it is seen in ${ways} of 24 directions`);
 }
 
+/** All of the ring around a note is seen, and not only what comes out from under the page your notes lie on. */
+async function ringed(name) {
+  const { shot, at, bare } = await chosen(name, HIDDEN[name], 'human', 'note:Navigation/Soundings.md'),
+    half = 20,
+    n = 2 * half + 1,
+    [on, off] = await Promise.all([light({ shot, at }, half), light({ shot: bare, at }, half)]);
+  let ways = 0;
+  for (let k = 0; k < 24; k++) {
+    const [c, s] = [Math.cos((k * Math.PI) / 12), Math.sin((k * Math.PI) / 12)];
+    let most = 0;
+    for (let r = 11; r <= 17; r++) {
+      const i = Math.round(half + r * s) * n + Math.round(half + r * c);
+      most = Math.max(most, Math.abs(on[i] - off[i]));
+    }
+    if (most > 30) ways++;
+  }
+  must(ways >= 22, `it is seen in ${ways} of 24 directions`);
+}
+
 async function toldApart(name) {
   const [book, yours, agent, again] = await Promise.all(
     ['book', 'human', 'claude', 'book'].map(async whose => light(await chosen(name, FLAT[name], whose), 40)),
@@ -136,6 +161,8 @@ try {
     await runner.check(`${name}: what you have chosen stands out, whatever it wears`, () => standsOut(name));
     await runner.check(`${name}: a book's, yours and an agent's are told apart without colour`, () => toldApart(name));
   }
+  await seedNotesGraphFixture(srv.archiveDir);
+  for (const name of Object.keys(HIDDEN)) await runner.check(`${name}: the ring lies over your notes`, () => ringed(name));
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();

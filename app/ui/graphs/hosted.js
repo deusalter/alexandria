@@ -176,7 +176,8 @@ export function hosted(g) {
     el.style.cssText = `position: fixed; left: 0; top: 0; width: ${RING}px; height: ${RING}px; border-radius: 50%; pointer-events: none; display: none`;
     return el;
   });
-  (document.getElementById('gl') || document.body.lastChild)?.after(...rings);
+  // over the drawing and over your notes (yours.js, which may come before or after this), and under the names
+  (document.getElementById('yours') || document.getElementById('gl') || document.body.lastChild)?.after(...rings);
   function ring() {
     const inks = g.ink?.(),
       on = !inks ? [] : chosenLink >= 0 ? [edges[chosenLink].source, edges[chosenLink].target] : chosen >= 0 ? [chosen] : [];
