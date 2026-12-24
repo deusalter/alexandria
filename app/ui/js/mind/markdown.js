@@ -852,7 +852,7 @@ export function ended(before, after, n) {
     return { back: rest.length, ahead: n, insert: '*'.repeat(n) + rest, caret: n };
   }
   // The other one was begun inside it and is still open: both end.
-  const j = open.findLastIndex(x => x.n === n), all = j < 0 ? 0 : sum(open.slice(j).map(x => x.n));
+  const j = open.slice(0, -1).findLastIndex(x => x.n === n), all = j < 0 ? 0 : sum(open.slice(j).map(x => x.n));
   if (all && close >= all) {
     const cut = top.to === before.length ? top.n : 0, rest = air(before.slice(0, before.length - cut));
     return { back: cut + rest.length, ahead: all, insert: '*'.repeat(all - cut) + rest, caret: all - 2 * cut };
