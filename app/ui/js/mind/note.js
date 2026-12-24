@@ -6,13 +6,13 @@ import { toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
 import { iso } from './daybook.js';
-import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
 import { comeBack, keeps, leaves, renamed } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
-import { linksOf, placeIn, renderEmbed } from './embed.js';
+import { linksOf, placeIn, renderEmbed, writtenBase } from './embed.js';
 import { outline } from './outline.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
@@ -152,6 +152,7 @@ export async function note(P, at) {
         resolveLocal: resolved,
         baseCtx: ctx,
       }),
+    base: text => writtenBase(text, P.path, ctx),
     up: () => title.focus(),
     down: () => names.first(),
   };
@@ -656,6 +657,28 @@ function file(P, n) {
         margin(P, n, turns, null);
       });
     return;
+  } else if (/\.base$/i.test(name)) {
+    const leaf = (turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name })),
+      ctx = { tag: t => h('button', { type: 'button', class: 'md-tag', onclick: () => P.seek('#' + t) }, '#' + t), address: (href, kids) => (/^(https?|mailto):/i.test(href) ? h('a', { href, target: '_blank', rel: 'noreferrer noopener' }, kids) : h('span', null, kids)), link: (_, shown) => shown, embed: target => renderEmbed(target, '', { P, currentPath: P.path, resolveLocal: () => null, baseCtx: ctx }), tick() {} };
+    P.leaf.append(leaf);
+    Promise.all([fetch(raw(P.path)), import('./base.js')]).then(async ([got, m]) => {
+      if (!got.ok) throw new Error();
+      const text = await got.text(),
+        shown = h('div', { class: 'md-embed', 'data-kind': 'shown' }, m.base(text, { self: P.path, ctx })),
+        words = h('pre', { hidden: true }, h('code', null, text)),
+        turn = b('Text', () => {
+          words.hidden = !words.hidden;
+          shown.hidden = !words.hidden;
+          turn.setAttribute('aria-pressed', String(!words.hidden));
+        }, '', { 'aria-pressed': 'false' });
+      shown.again = async () => {
+        const now = await fetch(raw(P.path)).then(x => (x.ok ? x.text() : null)).catch(() => null);
+        if (now === null) return;
+        words.firstChild.textContent = now;
+        shown.firstChild.again(now);
+      };
+      leaf.append(h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, called(name)), turn, b('Save a copy', save)), h('div', { class: 'sheet' }, shown, words));
+    }).catch(() => P.page.isConnected && leaf.replaceWith(only()));
   } else if (SOUND.test(name) || FILM.test(name) || VALUES.test(name)) {
     const leaf = (turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.\w+$/, '')), b('Save a copy', save))));
     P.leaf.append(leaf);

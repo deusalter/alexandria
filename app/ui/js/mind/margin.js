@@ -2,7 +2,7 @@
 import { api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, b, isNote, opening, stem, toNote } from './folders.js';
+import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
@@ -42,7 +42,7 @@ export function margin(P, n, scroll, body, written = () => null) {
         el = h(
           'a',
           { class: 'mg-to', href },
-          h('span', { class: 'mg-title' }, l.title || stem(path)),
+          h('span', { class: 'mg-title' }, l.title || called(path)),
           l.opening ? h('span', { class: 'mg-say' }, opening(l.opening)) : null,
         ),
         lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
@@ -279,7 +279,12 @@ const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', 
 const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
-  if (m) return m[1].split('|').pop().split('/').pop();
+  if (m) {
+    const [to, ...words] = m[1].split('|'),
+      said = words.filter(w => !/^\d+(x\d+)?$/.test(w.trim())).pop(), // the width of a picture is no word
+      [file, view] = to.split('/').pop().split(/#(.*)/s);
+    return said ?? (/\.(canvas|base)$/i.test(file) ? called(file) + (view ? ', ' + view : '') : to.split('/').pop());
+  }
   const t = /^!?\[([^\]]*)\]\(/.exec(s);
   return t ? t[1] : s;
 };
