@@ -47,7 +47,7 @@ const ways = {
 };
 /** What is open, or only looks like it, stays as it is. */
 const open = {
-  Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'He said "[ME]: Zinnia.txt" loudly.', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', 'up:: Open/Harbour.md\nsaid:: he kept Zinnia.txt there\nstd::vector [mood:: calm, and (still)] (site:: https://example.org/Shut/x.png)', '["Zinnia", he said], and "[ME]: Zinnia" too.'],
+  Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'He said "[ME]: Zinnia.txt" loudly.', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', 'See <a href="Harbour.md">ours</a> cover: Zinnia.txt', 'up:: Open/Harbour.md\nsaid:: he kept Zinnia.txt there\nstd::vector [mood:: calm, and (still)] (site:: https://example.org/Shut/x.png)', '["Zinnia", he said], and "[ME]: Zinnia" too.'],
   'Shut/Seen': ['Kept [[Sorrel]] and [[Sorrel leaf|the leaf]].', 'Kept [Foxglove](Foxglove.xlsx), [out](../../Open/Foxglove.xlsx) and [far](../../../Foxglove.xlsx).', '---\nup: ../../Open/Foxglove.png\n---\nKept .. and ../ too.'],
 };
 const pages = { space: [], endings: [], unwritten: [], fields: [] };

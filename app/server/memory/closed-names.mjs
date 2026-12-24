@@ -97,11 +97,11 @@ const FRONT = /(?<=^|["\n>\uFEFF]|\\n)---[ \t]*(?:\r?\n|(?:\\r)?\\n)(?=(?:\s|\\[
 /** Where a value ends in any case: with its line, or with the quotation. In JSON both are written with a \. */
 const VALUE_END = /\n|"|(?<=(?<!\\)(?:\\\\)*)\\[nrt"]/g;
 /** A line that is a property, or one of its list: what stands in it, up to its end. */
-const PROPERTY = /((?:^|["\n\uFEFF]|\\n)[ \t>]*(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+))(\[[^\]\n]{1,600}\]?|\\"(?:(?!\\n|\\")[^\n"]){1,600}\\"|"[^"\n]{1,600}"|(?:[^\n"\\]|\\(?![n"])){1,600})(?=[ \t]*(?:\\n|\r?\n|"|$))/g;
+const PROPERTY = /((?:(?:^|[\n\uFEFF]|\\n)[ \t>]*|"[ \t]*)(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+))(\[[^\]\n]{1,600}\]?|\\"(?:(?!\\n|\\")[^\n"]){1,600}\\"|"[^"\n]{1,600}"|(?:[^\n"\\]|\\(?![n"])){1,600})(?=[ \t]*(?:\\n|\r?\n|"|$))/g;
 
 /** A field of Dataview, on a line of its own or in brackets within one: "cover:: Diary/tide.png", [up:: Diary/March.md]. */
 const FIELD = new RegExp([
-  String.raw`((?:^|["\n\uFEFF]|\\n)(?:[ \t>]|(?:[-*+]|\d{1,9}[.)]|\[[^\]\n]\])[ \t])*KEY)((?:[^\n"\\]|\\(?![n"])){1,600})`,
+  String.raw`((?:"[ \t]*|(?:^|[\n\uFEFF]|\\n)[ \t>]*)(?:(?:[-*+]|\d{1,9}[.)]|\[[^\]\n]\])[ \t]+)*KEY)((?:[^\n"\\]|\\(?![n"])){1,600})`,
   String.raw`(\[KEY)([^\n"\\[\]]{1,600})(?=\])`,
   String.raw`(\(KEY)((?:[^\n"\\()]|\([^\n"\\()]{0,600}\)){1,600})(?=\))`,
 ].join('|').replaceAll('KEY', String.raw`[^\s:"\\()[\]#>][^\n:"\\()[\]]{0,60}::[ \t]*`), 'g');
