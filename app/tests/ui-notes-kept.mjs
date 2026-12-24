@@ -579,7 +579,7 @@ try {
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Rushes');
     await page.keyboard.press('Enter');
-    await there('Rushes/Dry.md');
+    await page.waitForFunction(() => location.hash === '#human-memory/f/Rushes');
     await to('Moved', 'Rushes/Moved.md');
     await says('Start. Unsaved. Extra.');
     await write(' Again.');
