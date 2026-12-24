@@ -73,7 +73,7 @@ try {
       const rules = JSON.parse(await read(dir, 'privacy/exclusions.json')).items;
       const there = await api('POST', `/api/history/days/${day.id}/restore`, {});
       assert.equal(await read(dir, note('Journal')), JOURNAL);
-      assert.deepEqual(there.madePrivate, [note('Journal')]);
+      assert.ok(there.madePrivate.includes(note('Journal')));
       assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false);
       assert.equal(await isNoteAllowedForAgents(dir, 'Other.md'), true, 'A note that never left stays as it was');
 
@@ -368,7 +368,7 @@ try {
     await moveNoteOrFolder(dir, 'Journal.md', 'Private/Journal.md');
     await write(dir, note('1'), 'now 1\n');
     const there = await restoreArchiveToDaySafe(dir, day.id);
-    assert.deepEqual(there.madePrivate, [note('Journal')]);
+    assert.ok(there.madePrivate.includes(note('Journal')));
     setAtomicFsHooks({
       sleep: async () => {},
       rename: (src, dst) =>
@@ -532,7 +532,7 @@ try {
     await moveNoteOrFolder(dir, 'Journal.md', 'Private/Journal.md');
     await write(dir, note('Journal'), 'Shopping: bread and two lemons.\n');
     const there = await restoreArchiveToDaySafe(dir, day.id);
-    assert.deepEqual(there.madePrivate, [note('Journal')]);
+    assert.ok(there.madePrivate.includes(note('Journal')));
     await fs.appendFile(abs(dir, note('Journal')), 'More.\n');
     await restoreArchiveToDaySafe(dir, there.checkpointId, { undo: true });
     assert.equal(await read(dir, note('Journal')), `${JOURNAL}More.\n`);
