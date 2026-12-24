@@ -307,6 +307,14 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-embed-body > * + * { margin-top: .5em; } .md-embed-lost { color: var(--ink-soft); }
 .md-embed-body .md-embed:is([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) { margin-inline-start: var(--s-4); }
 .md-embed[data-kind="pdf"] > .md-embed-body { max-height: 520px; overflow-y: auto; }
+.md-embed[data-kind="shown"] { display: block; margin: var(--s-3) 0; }
+.sheet .md-embed[data-kind="shown"] > .md-embed-from { display: inline-block; font: 600 var(--t-2)/1.4 var(--f-label); color: var(--ink-soft); text-decoration: none; margin-bottom: var(--s-1); }
+.md-sound { display: flex; align-items: center; gap: var(--s-3); max-width: calc(480 * var(--u)); padding-block: var(--s-2); border-block: 1px solid var(--rule); }
+.md-play { min-width: 4em; min-height: calc(28 * var(--u)); text-align: start; font: 600 var(--t-2)/1 var(--f-label); } .md-play:hover { text-decoration: underline; text-underline-offset: 3px; }
+.md-sound input { flex: 1; min-width: 0; accent-color: var(--accent); } .md-time { min-width: 5.5em; text-align: end; font: var(--t-2)/1 var(--f-label); font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.md-film { display: grid; place-items: center; min-height: calc(200 * var(--u)); background: var(--wash-1); } .md-film:has(video:not([hidden])) { min-height: 0; background: #000; } .md-film video { max-width: 100%; max-height: 80vh; }
+.md-values { max-height: calc(480 * var(--u)); overflow: auto; } .md-table .num { text-align: end; font-variant-numeric: tabular-nums; } .md-more { padding: var(--s-2) 0; color: var(--ink-soft); font: var(--t-2)/1.4 var(--f-label); } .is-pdf > .md-values { max-height: none; }
+.cv-still { position: relative; overflow: hidden; border: 1px solid var(--rule); } .cv-still .cv-body { overflow: hidden; } .cv-said { position: absolute; transform: translate(-50%, -50%); padding: 2px 6px; background: var(--leaf); font: var(--t-2)/1.2 var(--f-label); color: var(--ink-soft); }
 .md-embed[data-kind="image"] { display: inline-block; max-width: 100%; }
 .md-table { overflow-x: auto; padding-inline-end: 3px; margin-inline-end: -3px; } /* room for the caret after the last word */
 .md-table table { border-collapse: collapse; font-size: var(--t-3); }

@@ -14,7 +14,7 @@ try {
   const root = path.join(srv.archiveDir, 'memory', 'notes'), file = (name) => path.join(root, name);
   fs.writeFileSync(file('Rope.md'), '- one\n  ```\n  - not an item\n  ```\n  > - nor this\n- the rope ^rope\n\n  Its paragraph.\n- after\n'); fs.writeFileSync(file('Odd.md'), '- ---\n  between\n  ---\n- code ^far\n  ```\nfar left\n      ```\n\n- [ ] \n  under its box\n\n> ---\n> quoted\n> ---\n'); fs.writeFileSync(file('Shows.md'), '![[Rope#^rope]]\n');
   browser = await launchBrowser(); const context = await browser.newContext({ viewport: { width: 1280, height: 1400 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
-  const open = async (name) => { const p = await context.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${name.split('/').map(encodeURIComponent).join('/')}`); await p.waitForSelector('.sheet .md-block', { state: 'attached' }); return p; };
+  const open = async (name, until = '.sheet .md-block') => { const p = await context.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${name.split('/').map(encodeURIComponent).join('/')}`); await p.waitForSelector(until, { state: 'attached' }); return p; };
 
   await check('everything comes in as it was written', () => { for (const [name, words] of Object.entries(NOTES)) is(fs.readFileSync(file(name), 'utf8'), words, name); });
 
@@ -100,6 +100,25 @@ try {
     fs.writeFileSync(file('Lines.md'), 'First\n=====\n\nIts words.\n\nSecond\n------\n\nMore words.\nand a last line\n---\n\nThird\n---\n\nEnd.\n');
     const p = await open('Lines.md'); const got = await p.evaluate(async (src) => { const { extractHeadingSlice } = await import('/ui/js/mind/embed.js'), { sectionsOf, moveSection } = await import('/ui/js/mind/outline.js'); const all = sectionsOf(src); return [extractHeadingSlice(src, 'Second'), all.map((x) => x.level), moveSection(src, all.at(-1).i, all[1].from).includes('Third\n---\n\nEnd.\n\nSecond\n------')]; }, fs.readFileSync(file('Lines.md'), 'utf8'));
     is(got, ['More words.', [1, 2, 2, 2], true]); await p.close();
+  });
+
+  await check('sound and film play in the note, and nothing is fetched before you press', async () => {
+    const p = await open('Marks/Files.md'), asked = []; p.on('request', (r) => { if (/waves|film/.test(decodeURIComponent(r.url()))) asked.push(r.url()); }); const sound = p.locator('.md-sound').first(); await sound.scrollIntoViewIfNeeded(); is(asked, [], 'fetched');
+    await sound.getByRole('button', { name: 'Play' }).click(); await waitForCondition(() => sound.locator('.md-time').textContent().then((t) => / \/ 0:01$/.test(t)), 'how long it is is not said'); is(await sound.locator('input').isEnabled(), true, 'the place'); is(asked.length, 1, 'fetched');
+    await p.locator('.md-film').getByRole('button', { name: 'Play' }).click(); await p.waitForSelector('.md-film .md-embed-lost'); must((await p.locator('.md-film').innerText()).includes('could not be played'), 'a film that is none'); await p.close();
+    const own = await open('files/waves.wav', '.md-sound'); is(await own.getByRole('button', { name: 'Play' }).count(), 1, 'its own page'); is(await own.getByRole('button', { name: 'Save a copy' }).count(), 1, 'a copy'); await own.close();
+  });
+
+  await check('a list of values is a table, in a note and by itself', async () => {
+    fs.writeFileSync(file('files/odd.csv'), '\uFEFFName;Said;N\r\n"Ada; the first";"two\nlines, ""so""";1,5\r\nBo;;\r\n');
+    const p = await open('files/odd.csv', '.md-values'); is(await p.locator('.md-values tr').evaluateAll((l) => l.map((r) => [...r.children].map((c) => c.textContent))), [['Name', 'Said', 'N'], ['Ada; the first', 'two\nlines, "so"', '1,5'], ['Bo', '', '']], 'values'); await p.close();
+    const q = await open('Marks/Files.md'); await q.waitForSelector('.md-values td'); is(await q.locator('.md-values td').allTextContents(), ['Monday', '3.1', 'Tuesday', '2.9'], 'in a note'); await q.close();
+  });
+
+  await check('a canvas stands in a note as a whole, and cannot be moved there', async () => {
+    const p = await open('Marks/Files.md'), still = p.locator('.cv-still'); await p.waitForSelector('.cv-still .cv-node:has-text("They come twice a day")', { state: 'attached' }); is(await still.locator('.cv-node').count(), 5, 'cards'); is(await still.locator('.cv-edge').count(), 2, 'lines');
+    const out = await still.evaluate((s) => { const a = s.getBoundingClientRect(); return [...s.querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom; }).length; }); is(out, 0, 'cards outside'); is(await still.evaluate((s) => s.inert), true, 'only shown');
+    await p.close();
   });
 
   await check('no error on any page', () => is(errors, []));
