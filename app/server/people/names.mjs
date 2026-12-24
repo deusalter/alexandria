@@ -33,6 +33,7 @@ export const GOES_ON = list(`is was were are be been being had has have did does
   war ist hatte hat und oder aber in im an am auf mit von zu als wie nicht nun auch noch est était avait a et ou mais dans sur avec pour que qui ne se era fue y o con por no è e ma che non si`);
 const TO_BE_IN = list('into at near through across toward towards around round outside inside beyond aboard leaving reached reach off nach hacia desde verso');   // of a writer one says only “in Homer”
 const BEINGS = list('angel angels devil deity supreme almighty creator maker saviour redeemer baptist evangelist apostle virgin muse muses fates furies griffin turk jew jews greek greeks teufel engel schöpfer diable ange diablo ángel diavolo angelo');
+const ALSO_NAMES = /(?:an|ch|men|ern|ine)$/;   // Duncan, Friedrich, Carmen, Augustine: they are of a people, or a kind, only where “the” or “a” is said of them too
 const OF_A_PEOPLE = /(?:[iecm]ans?|[^aeiou]ites?|ese)$/;
 const HERE = list(`europe asia africa america england scotland wales britain atlantic pacific arctic mediterranean baltic caribbean adriatic aegean thames rhine danube nile seine alps andes himalaya siberia bavaria prussia saxony
   europa asien afrika amerika schottland atlantik pazifik rhein donau themse alpen preußen bayern sachsen pommern angleterre écosse afrique amérique rhin normandie bretagne
@@ -95,7 +96,7 @@ function phrases(chapters) {
     if (NOBODY.has(key) || key.length < 2 || !s.mid || tongues.has(key)) is = '';
     else if (s.one > 1 && s.one / caps > .08) is = '';   // a Quaker, every Englishman
     else if (nouns && (common(key) || /(?:ung|heit|keit|schaft|tum|nis|ion|tät|sucht|ungen|heiten|keiten)$/.test(key) || !(s.said > 1 || s.titled || places.has(key) || (s.from?.size > 1 && s.from.has('nach'))))) is = '';
-    else if (/(?:ish|ese|[iecm]ans?|ch|men|man|atic|onic|ern|ine|polar)$/.test(key) && !places.has(key) && !s.said && (s.adj + s.det) / caps > .5) is = '';   // the Spanish ships
+    else if (/(?:ish|ese|[iecm]ans?|ch|men|man|atic|onic|ern|ine|polar)$/.test(key) && !places.has(key) && !s.said && (s.adj + s.det) / caps > .5 && (s.det / caps > .1 || !ALSO_NAMES.test(key))) is = '';   // the Spanish ships
     else if (share < .72) is = !nouns && s.mid > 3 && s.said > 1 && s.det / s.mid < .25 ? 'risky' : '';
     known.set(key, is); return is;
   };

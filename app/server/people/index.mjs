@@ -8,7 +8,9 @@ import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterKey, hashBytes, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { KINDS, keyOf } from './cast.mjs';
 
-const HOW = 1, LONGEST = 120, MOST = 4000;   // HOW: raised when the finding itself changes, so that everything is counted anew
+const LONGEST = 120, MOST = 4000;
+// When the finding itself changes everything is counted anew: what was counted is kept under the files that found it.
+let how; const HOW = () => (how ||= Promise.all(['cast', 'names', 'threads'].map((f) => fs.readFile(new URL(`./${f}.mjs`, import.meta.url)))).then((l) => hashBytes(Buffer.concat(l))).catch((e) => { how = null; throw e; }));
 const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'people.json'), cachePath = (archiveDir, id) => safeResolve(archiveDir, '.alexandria', 'people', `${id}.json`);
 
 // ---- what the person says ----
@@ -16,7 +18,7 @@ const isText = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <
 const some = (x) => (Array.isArray(x) ? x : typeof x === 'string' ? [x] : []), lineOf = (l) => { const name = l.name.trim(), seen = new Set([keyOf(name)]); return { name, also: some(l.also).filter(isText).map((s) => s.trim()).filter((s) => !seen.has(keyOf(s)) && seen.add(keyOf(s))) }; };
 // A hand may write a single name or a single entry where a list belongs, or each name with what else it is called: { "Reyes": ["the captain"] }.
 // What could be either is taken for an entry, so that no word in it is ever made into somebody's name.
-const listOf = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? 'name' in x || 'also' in x || !Object.values(x).every((v) => v && typeof v === 'object') ? [x] : Object.entries(x).map(([name, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? { name, ...v } : { name, also: v })) : some(x)).map((l) => (typeof l === 'string' ? { name: l } : l)), makesSense = (l) => !!l && isText(l.name), pairsOf = (x) => (isPair(x) ? [x] : some(x));
+const listOf = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? 'name' in x || 'also' in x || !Object.values(x).every((v) => v && typeof v === 'object') ? [x] : Object.entries(x).map(([name, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? { name, ...v, name } : { name, also: v })) : some(x)).map((l) => (typeof l === 'string' ? { name: l } : l)), makesSense = (l) => !!l && isText(l.name), pairsOf = (x) => (isPair(x) ? [x] : some(x));
 // Only what makes sense is read; what does not is left out here and stays in the file.
 function understood(raw) {
   const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}, out = {};
@@ -32,7 +34,8 @@ function written(raw, said) {
   out.not = [...said.not, ...some(raw.not).filter((s) => !isText(s))]; out.apart = [...said.apart, ...pairsOf(raw.apart).filter((p) => !isPair(p))]; return out;
 }
 // Whether something stands where a name belongs that is none: it stays in the file, and is not read.
-const unread = (raw) => KINDS.some((kind) => (raw[kind] ?? null) !== null && (!['string', 'object'].includes(typeof raw[kind]) || listOf(raw[kind]).some((l) => !makesSense(l) || ((l.also ?? null) !== null && !(typeof l.also === 'string' || Array.isArray(l.also)) || !some(l.also).every(isText)))))
+const strange = (x) => (x ?? null) !== null && typeof x !== 'string' && !Array.isArray(x), renamed = (x) => !!x && typeof x === 'object' && !Array.isArray(x) && listOf(x)[0] !== x && Object.values(x).some((v) => v && !Array.isArray(v) && 'name' in v);
+const unread = (raw) => strange(raw.not) || strange(raw.apart) || KINDS.some((kind) => renamed(raw[kind])) || KINDS.some((kind) => (raw[kind] ?? null) !== null && (!['string', 'object'].includes(typeof raw[kind]) || listOf(raw[kind]).some((l) => !makesSense(l) || ((l.also ?? null) !== null && !(typeof l.also === 'string' || Array.isArray(l.also)) || !some(l.also).every(isText)))))
   || !some(raw.not ?? []).every(isText) || !pairsOf(raw.apart ?? []).every(isPair);
 const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x), words = (x) => (x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [...(Array.isArray(x) ? [] : [k]), ...words(v)]) : x === null || x === undefined ? [] : [String(x).trim()]);
 // Everything in the file but the words of its form, where they are that: a note may say "people", and somebody be called Also.
@@ -78,7 +81,7 @@ const nothing = { lines: [], perhaps: [], offered: [] };
 export async function castFor(archiveDir, id, { now = false } = {}) {
   assertManuscriptId(id); const [{ manuscript, texts }, { rev, said, raw, broken }] = await Promise.all([getDraft(archiveDir, id), readSaid(archiveDir, id)]);
   const here = (manuscript.chapters || []).map((c) => { const key = formatChapterKey(c.n), t = texts[key] || { text: '', rev: '' }; return { n: key, text: t.text, rev: t.rev, title: c.title || '', ...(c.part && { part: c.part }) }; });
-  const key = hashBytes(Buffer.from(JSON.stringify([HOW, said, here.map((c) => [c.n, c.rev])]))), chapters = here.map(({ text, rev: _, ...c }) => ({ ...c, size: text.length }));
+  const key = hashBytes(Buffer.from(JSON.stringify([await HOW(), said, here.map((c) => [c.n, c.rev])]))), chapters = here.map(({ text, rev: _, ...c }) => ({ ...c, size: text.length }));
   const at = cachePath(archiveDir, id); let kept = null; try { const c = JSON.parse(await fs.readFile(at, 'utf8')); if (c && typeof c.key === 'string' && Array.isArray(c.cast?.lines)) kept = c; } catch { /* none yet, or no use */ }
   const answer = (cast, fresh) => ({ rev, said, chapters, ...cast, fresh, ...(broken ? { unread: true } : unread(raw) && { unread: 'part' }) });
   if (kept?.key === key) return answer(kept.cast, true); if (!now) return answer(kept?.cast || nothing, false);
