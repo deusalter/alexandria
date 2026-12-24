@@ -179,6 +179,7 @@ try {
     await page.getByRole('button', { name: 'Go on' }).click();
     await page.locator('.ec-acts').getByRole('button', { name: 'Take' }).waitFor();
     equal(await said(), ['The keeper put the lamp out on night 1.', 'The keeper put the lamp out on night 2.', 'The keeper put the lamp out on night 3.', 'It was the smugglers.'], 'The claims');
+    equal(await page.locator('.eo-spoken').textContent(), 'Claude Code answered.', 'What is said when it is there');
     equal((await errandsNow())[0].calls.made, 6, 'Calls: three, and three more');
   });
 
