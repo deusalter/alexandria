@@ -3,7 +3,7 @@
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
-import { blocksOf, draw } from './markdown.js';
+import { blocksOf, draw, fenceIn, shuts } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const PDF = /\.pdf$/i;
@@ -135,6 +135,19 @@ function idMarks(blockId) {
   return { tailRe: new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`), standaloneRe: new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`) };
 }
 
+/** Which of these lines begin an item of the list, and not a line of code in one. */
+function itemLines(lines) {
+  let shut = -1;
+  return lines.map((l, i) => {
+    if (i <= shut) return false;
+    const fence = fenceIn(l);
+    if (fence) shut = lines.findIndex((x, k) => k > i && shuts(x, fence));
+    return ITEM_RE.test(l);
+  });
+}
+/** The items of a drawn list, without those of a list in a quotation in it. */
+const itemsOf = list => [...list.querySelectorAll('li')].filter(x => !list.contains(x.closest('blockquote, .md-embed')));
+
 /** Where the words of a drawn quotation or callout stand. */
 const roomOf = el => el.querySelector(':scope > .md-call-body') || el;
 
@@ -165,7 +178,7 @@ export function placeIn(el, src, at) {
     const lines = src.slice(blocks[i].start, blocks[i].end).split(/\r?\n/),
       k = lines.findIndex(l => marks.tailRe.test(l));
     if (k < 0) continue;
-    if (blocks[i].kind === 'list') return el.children[i].querySelectorAll('li')[lines.slice(0, k + 1).filter(l => ITEM_RE.test(l)).length - 1] || el.children[i];
+    if (blocks[i].kind === 'list') return itemsOf(el.children[i])[itemLines(lines.slice(0, k + 1)).filter(Boolean).length - 1] || el.children[i];
     if (blocks[i].kind === 'quote') {
       // one callout in another: the inner one is meant, also when the mark stands on a line of its own after it
       const inner = quoted(src.slice(blocks[i].start, blocks[i].end)),
@@ -201,8 +214,9 @@ export function extractBlockSlice(src, blockId) {
         const baseIndent = (lines[idx].match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
         const picked = [lines[idx]];
         for (let k = idx + 1; k < lines.length; k++) {
-          if (!lines[k].trim()) break;
-          const ind = (lines[k].match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
+          // An empty line belongs to it when what comes after it does.
+          const next = lines.slice(k).find(l => l.trim()) || '',
+            ind = (next.match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
           if (ind > baseIndent) picked.push(lines[k]);
           else break;
         }

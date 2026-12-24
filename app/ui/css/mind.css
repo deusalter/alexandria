@@ -243,14 +243,17 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet a:not(.wl) { color: inherit; text-decoration-color: var(--ink-soft); text-underline-offset: 3px; }
 .sheet ul, .sheet ol { margin: 0; padding-inline: 1.4em 0; }
 .sheet li { margin: .15em 0; }
+.mind .sheet li > :is(p, pre, blockquote, .md-table, .md-embed) { margin-block: .5em; } .mind .sheet li > .md-box + p { margin-top: 0; }
 .sheet li::marker { color: var(--ink-soft); }
-.md-task { list-style: none; margin-inline-start: -1.4em !important; }
+.md-task { list-style: none; margin-inline-start: -1.4em !important; padding-inline-start: 1.45em; } /* what is under a task is set in under its words */
 .md-box { display: inline-block; width: .95em; height: .95em; border: 1px solid var(--ink-soft); vertical-align: -.1em; margin-inline-end: .5em; }
+.md-task > .md-box { margin-inline-start: -1.45em; }
 .md-box:disabled { cursor: default; }
 .md-task.done > .md-box { background: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--leaf); }
 .md-task.done > span { color: var(--ink-soft); }
 .md-task.cancelled > span { color: var(--ink-soft); text-decoration: line-through; }
 .md-task[data-task="/"] > .md-box { background: linear-gradient(135deg, var(--ink-soft) 50%, transparent 50%); }
+.md-task:not([data-task=" "], [data-task="x"], [data-task="X"], [data-task="/"], [data-task="-"]) > .md-box::after { content: attr(data-task) / ''; display: block; margin-top: -1px; font: 700 .72em/1.32em var(--f-label); text-align: center; color: var(--ink); }
 .md-task[data-task="-"] > .md-box { background: linear-gradient(var(--ink-soft) 0 0) center / 60% 1.5px no-repeat; }
 .sheet blockquote { margin: 0; padding-inline-start: var(--s-4); border-inline-start: 1px solid var(--ink-soft); }
 .sheet > blockquote { margin-top: var(--s-4); }
