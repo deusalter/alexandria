@@ -60,7 +60,7 @@ for (let e = 0; e < E; e++) { src[e] = T.edges[2 * e]; dst[e] = T.edges[2 * e + 
 const byW = Array.from({ length: N }, (_, i) => i).sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || T.nodeDegree[b] - T.nodeDegree[a] || a - b);
 const rank = new Float32Array(N); byW.forEach((i, k) => { rank[i] = k; });
 
-const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toISOString().slice(0, 10));
+const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toLocaleDateString('sv'));
 for (let i = 0; i < N; i++) {
   attr[4 * i] = T.nodeType[i]; attr[4 * i + 1] = T.nodeProvenance[i];
   attr[4 * i + 2] = Math.round(T.nodeWeight[i] * 255);

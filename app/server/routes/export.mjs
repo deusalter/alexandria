@@ -9,7 +9,7 @@ import { Transform } from 'node:stream';
 import { MAX_DRAFT_BYTES, MAX_UPLOAD_BYTES } from '../http.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
-import { safeResolve } from '../fs-atomic.mjs';
+import { safeResolve, todayIso } from '../fs-atomic.mjs';
 import { getExportOptionsForArchive } from '../export/options.mjs';
 import { exportManuscriptDocx } from '../export/docx.mjs';
 import { exportManuscriptEpub } from '../export/epub.mjs';
@@ -532,7 +532,7 @@ export const routes = [
       }
 
       // Stream direct downloads via a temporary file so archives of any size (including > 512 MiB) work without buffering in RAM.
-      const dateStr = new Date().toISOString().slice(0, 10);
+      const dateStr = todayIso();
       const tmpZip = path.join(os.tmpdir(), `alex-backup-dl-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.zip`);
       let cleanupDone = false;
       const cleanup = () => {

@@ -685,7 +685,7 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
   const title = (typeof fm.title === 'string' && fm.title.trim())
     || (headings.length > 0 && headings[0].level === 1 ? headings[0].text : stem);
 
-  const isoFromMtime = new Date(mtimeMs || Date.now()).toISOString().slice(0, 10);
+  const isoFromMtime = todayIso(new Date(mtimeMs || Date.now()));
   const created = (typeof fm.created === 'string' && fm.created) || (typeof fm.date === 'string' && fm.date) || isoFromMtime;
   const updated = (typeof fm.updated === 'string' && fm.updated) || isoFromMtime;
   const words = wordCount(body);
