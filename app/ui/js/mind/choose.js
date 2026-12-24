@@ -202,6 +202,8 @@ export function chooser(page) {
     const [x, y] = [blocks[c.a], blocks[c.z]],
       line = (src.indexOf('\n', end) + 1 || src.length + 1) - 1;
     const part = x !== y && (x.kind === 'quote') !== (y.kind === 'quote') && line < y.end;
+    // The last words of a heading go on in what they are joined to, without the line that stood under them.
+    if (x !== y && y.kind === 'head' && line < y.end) return [shut + (words ? '' : src.slice(a, c.from)), src.slice(c.to, b) + (lost.length ? '' : again) + after + src.slice(end, line), a, y.end, shut.length];
     return [shut + (words ? '' : src.slice(a, c.from)), src.slice(c.to, b) + (lost.length ? '' : again) + after + (part ? src.slice(end, line) + '\n' : ''), a, part ? line : end, shut.length];
   }
 
