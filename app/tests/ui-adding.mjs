@@ -64,6 +64,8 @@ try {
   });
   // Files of another window that take their time: what comes after them waits.
   const send = (title) => fetch(srv.baseUrl + '/api/import/queue?name=' + encodeURIComponent(title + '.md'), { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/octet-stream' }, body: words(title) + Array.from({ length: 60000 }, (_, i) => `Line ${i} of ${title}, which takes its time.\n`).join('\n') });
+  // Afterwards they go from the shelf again: with many books it leaves out what later checks look for.
+  const without = async (rx) => { for (const w of (await works()).filter((w) => rx.test(w.title))) await fetch(srv.baseUrl + '/api/works/' + w.id, { method: 'DELETE', headers: srv.headers }); await waitForCondition(async () => !(await page.locator('.shelf [role=option]').allInnerTexts()).some((t) => /Large/.test(t)) && !(await works()).some((w) => rx.test(w.title)), 'they are still there', 15000); };
   await runner.check('Stop stops, also when the server has let a file go before it answers that it has it', async () => {
     // Others, sent by another window, keep the server busy, so the one from this page waits behind them. First the page hears that it
     // waits, and then that it does not; the second time it hears the queue only after Stop, and knows of the file from the answer alone.
@@ -81,14 +83,15 @@ try {
     }
     // Those that were read before Stop, while the page did not hear, would be told of in the next check.
     for (const x of await queue()) await fetch(srv.baseUrl + '/api/import/' + x.id, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'dismiss' }) }); ok(!(await queue()).length, 'the queue is not empty');
-    ok(!(await works()).some((w) => /^Behind the /.test(w.title)), 'it was added');
+    ok(!(await works()).some((w) => /^Behind the /.test(w.title)), 'it was added'); await without(/^Large /);
   });
   await runner.check('a file you stopped on its way stays out, also when you add another before it is there', async () => {
     let go; const held = new Promise((r) => { go = r; }), holds = async (route) => { if (route.request().url().includes('Stopped')) await held; await route.continue(); };
     await page.route('**/api/import/queue?**', holds); await files.setInputFiles(put('Stopped.md', words('Stopped'))); await reads(/^Adding…\s+Stop$/, 'the line');
     await Promise.all([page.waitForResponse((r) => r.url().endsWith('/api/import/cancel-all')), page.locator('.adding .word', { hasText: 'Stop' }).click()]); await Promise.all([1, 2, 3, 4].map((n) => send(`Large before it ${n}`)));   // behind these it waits, so it is there when it is let go
     await files.setInputFiles(put('After it.md', words('After it'))); await page.waitForTimeout(100); go(); const there = async (title) => (await works()).some((w) => w.title === title);
-    await waitForCondition(() => there('After it'), 'the one after it is not there', 20000); await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on: ' + await line.innerText().catch(() => '')); await page.unroute('**/api/import/queue?**', holds); ok(!await there('Stopped'), 'it was added'); await page.waitForTimeout(400); // what comes later is told of by itself
+    await waitForCondition(() => there('After it'), 'the one after it is not there', 20000); await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on: ' + await line.innerText().catch(() => '')); await page.unroute('**/api/import/queue?**', holds); ok(!await there('Stopped'), 'it was added');
+    await without(/^Large /); await page.waitForTimeout(400);   // what comes later is told of by itself
   });
   await runner.check('elsewhere you are told when it is over, and nothing moves', async () => {
     await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory')); await files.setInputFiles(put('Later.md', words('Later'))); await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.evaluate(() => location.hash.startsWith('#human-memory')), 'it went away');
