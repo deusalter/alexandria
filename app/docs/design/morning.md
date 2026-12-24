@@ -8,7 +8,7 @@ At most four things, and only those there are. Nothing is said about one that is
 
 | Thing | Where it comes from | Opens |
 | --- | --- | --- |
-| **The sentence you stopped writing at** | Your draft, at the caret, which stands where you left it. A sentence you finished stands whole, without a caret | The Studio, there |
+| **The sentence you stopped writing at** | Your draft, or a note or a day of yours if you wrote there last, at the caret, which stands where you left it. A sentence you finished stands whole, without a caret. The words of a note are never sent to an agent for this | The Studio, the note or the day, there |
 | **The page you stopped reading at** | Your book, from the sentence you had reached; the one before it is soft, because you have read it | The Reader, there |
 | **What was found** | The newest discovery you have not answered: both passages, and the thought on a dotted thread between them | Discoveries, at it |
 | **What you marked** | A passage you marked some time ago, as it stands in its book: the words round it soft, your mark on it as the theme draws your marks, and your note in the margin at its height | The Reader, there |
@@ -41,6 +41,7 @@ The date is the title, in the theme's own display face. No thing has a label: a 
 - What led yesterday does not lead today if something else is new.
 - The side the book stands on, which passage is high, and the order under the rule change with the day. Your sentence stands at the head of the page one time and breaks off at its foot the next. On a page narrower than 1100 what leads always comes first, and below 860 the rest stands under it one below the other; the page is scrolled and nothing is left out.
 - Words that stood on yesterday's page do not lead. When you have neither read nor written since, and nothing was found, what you marked leads, and there are as many marks as there is room for. When none comes back, another book of yours stands open at its first page, each once in sixty days. When there is not even that, no page is made and the app opens where you stopped.
+- A place you stopped at stands on three mornings as you left it. Then it rests, so that a draft you have put aside does not look at you every day. It is back the morning after you have been there; `Enter` goes there as before.
 - A question is not asked twice, and a discovery that has led does not lead again.
 - With more than four things to show, what was found, a mark and an old question of yours take turns. What is left out counts as not shown.
 - During one day the page stays as it was made. Only the two places where you stopped move with you.
@@ -53,7 +54,7 @@ You can also ask for a page, on the page itself: "lead with the lake". The agent
 
 An agent's straight quotes are drawn as a book sets them. What is stored stays as the agent wrote it.
 
-The brief gives nothing from beyond the place you stopped reading at, and asks for a question only you can answer: not one that gives the book away, and not one a teacher would ask.
+The brief gives nothing from beyond the place you stopped reading at, and asks for a question only you can answer: not one that gives the book away, and not one a teacher would ask. No passage from beyond that place is set on the page either, made ahead or asked for, unless you marked it.
 
 ## What you marked comes back
 

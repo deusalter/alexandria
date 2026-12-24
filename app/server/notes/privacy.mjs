@@ -3,20 +3,18 @@ import path from 'node:path';
 import {
   safeResolve,
   atomicWriteJson,
-  readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
-import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
+import { readRules, withRules } from '../sync/rules.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 /** The rules for every linked note there is, and every one to come. */
 const SCOPES = ['all:linked-notes', 'all:notes', 'all:memory'];
 
 /** One at a time with everything else that writes the rules (`memory/privacy.mjs`), so that none is lost. */
-const enqueuePrivacy = (archiveDir, fn) => withArchiveLock(archiveDir, 'privacy', fn);
 
 /**
  * Normalize a relative folder path inside `memory/notes/`.
@@ -87,8 +85,7 @@ export function ancestorFolders(relPath, isFolder = false) {
  * the agents area (`items` for exclusions, `allow` for explicit overrides).
  */
 export async function readPrivacyDoc(archiveDir) {
-  const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-  const raw = await readJsonIfExists(filePath, null);
+  const raw = await readRules(archiveDir);
   const items = Array.isArray(raw?.items)
     ? raw.items.filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
     : [];
@@ -284,7 +281,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
     allowAgents: Boolean(e.allowAgents),
   }));
 
-  return enqueuePrivacy(archiveDir, async () => {
+  return withRules(archiveDir, async () => {
     const doc = withoutHidden(await readPrivacyDoc(archiveDir));
     const itemsMap = new Map(doc.items.map((x) => [x.ref.toLowerCase(), x]));
     const allowMap = new Map(doc.allow.map((x) => [x.ref.toLowerCase(), x]));
@@ -329,7 +326,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
  * everything (`note-folder:.`), that is what is opened by name in its place.
  */
 export async function closeNotesToCome(archiveDir, rels) {
-  return enqueuePrivacy(archiveDir, async () => {
+  return withRules(archiveDir, async () => {
     const doc = withoutHidden(await readPrivacyDoc(archiveDir));
     const everything = folderRef('');
     const closed = doc.items.some((x) => x.ref === everything || SCOPES.includes(x.ref));
@@ -381,7 +378,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
   if (list.length === 0) return readPrivacyDoc(archiveDir);
 
-  return enqueuePrivacy(archiveDir, async () => {
+  return withRules(archiveDir, async () => {
     const doc = withoutHidden(await readPrivacyDoc(archiveDir));
     const itemsMap = new Map(doc.items.map((x) => [x.ref.toLowerCase(), x]));
     const allowMap = new Map(doc.allow.map((x) => [x.ref.toLowerCase(), x]));
@@ -486,7 +483,7 @@ export function rulesIn(doc, rel, isFolder) {
 export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
   const known = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []), back = fromRel.toLowerCase() === toRel.toLowerCase();
   if (back && !was) return;
-  return enqueuePrivacy(archiveDir, async () => {
+  return withRules(archiveDir, async () => {
     const doc = await readPrivacyDoc(archiveDir), about = isWithin(toRel, isFolder), now = rulesIn(doc, fromRel, isFolder);
     const then = new Set(back ? known(was.allow).map((x) => x.toLowerCase()) : []), allow = doc.allow.filter((x) => !about(x.ref) || then.has(x.ref.toLowerCase())), items = [...doc.items];
     const close = (ref) => {
@@ -508,7 +505,7 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
  * another name, and ends when it is moved into a folder that is private.
  */
 export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder) {
-  return enqueuePrivacy(archiveDir, async () => {
+  return withRules(archiveDir, async () => {
     const doc = await readPrivacyDoc(archiveDir);
     const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder), fromRel, toRel));
     let changed = moved.items !== doc.items || moved.allow !== doc.allow;
