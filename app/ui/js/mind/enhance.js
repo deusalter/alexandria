@@ -295,7 +295,11 @@ function readThemeTokens(host) {
   const leaf = pick('--leaf', '#f3eddd');
   const fontSize = getComputedStyle(probe).fontSize || '14px';
   const styles = getComputedStyle(root);
-  const fontFamily = styles.getPropertyValue('--f-label').trim() || styles.fontFamily || 'serif';
+  // Mermaid takes a list as long as ours, with a face for each script of the world, for none, and writes in Arial. It is
+  // told the face of the theme to measure with, and the whole list is put back in what it drew (polishDiagramSvg).
+  const letters = styles.getPropertyValue('--f-label').trim() || styles.fontFamily || 'serif';
+  const faces = letters.split(',').map(f => f.trim());
+  const fontFamily = [...new Set([faces.find(f => !/^["']the /.test(f)), faces.at(-1)])].join(', ');
   probe.remove();
 
   // Derive secondary surfaces and group rules strictly from --ink mixed into --leaf
@@ -314,7 +318,7 @@ function readThemeTokens(host) {
   const key = `${document.documentElement.dataset.theme || ''}:${document.documentElement.dataset.light || ''}:${ink}:${leaf}:${accent}:${fontSize}`;
   return {
     key,
-    palette: { ink, inkSoft, accent, leaf, tint, groupRule },
+    palette: { ink, inkSoft, accent, leaf, tint, groupRule, letters },
     themeVariables: {
       darkMode,
       fontFamily,
@@ -576,6 +580,7 @@ function squareBoxFromPath(pathEl) {
 }
 
 function polishDiagramSvg(svg, palette, hostWidth, ownDates) {
+  svg.style.setProperty('--_ff', palette.letters);
   // The app has styles of its own for these names: an arrow of a menu is turned, a label is set in small letters.
   for (const el of svg.querySelectorAll('.arrow, .label, .note')) el.classList.remove('arrow', 'label', 'note');
   // What happened at a time is on white paper otherwise.
