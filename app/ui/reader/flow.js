@@ -316,7 +316,7 @@ export function makeFlow(scroller, o) {
         for (let i = 1; i < parts.length; i++) if (parts[i] > parts[i - 1] && (led || turns(parts[i - 1], parts[i]))) {
           let a = 0, b = el._text.length - 1; while (a < b) { const m = (a + b) >> 1, r = rangeOf(el, m, m + 1); if (leafOf(headOf(r)) >= parts[i]) b = m; else a = m + 1; }   // the first letter after the turn
           const r = rangeOf(el, a, a + 1), n = r.startContainer, at = r.startOffset; if (n.nodeType !== 3 || n.data[at - 1] !== SHY) continue;
-          if (led) { if (String(ends) !== String(el._turns)) found.push([el, ends]); break; }
+          if (led && String(ends) !== String(el._turns)) { found.push([el, ends]); break; } if (!turns(parts[i - 1], parts[i])) continue;   // where no choice of lines keeps it whole, its places are taken out here too
           const start = n.data.slice(0, at).search(/\S+$/); if (n.data.slice(start, at).replaceAll(SHY, '').length <= PIECE) found.push([el, offsetAt(el, n, start)]);
         }
       }
@@ -331,8 +331,10 @@ export function makeFlow(scroller, o) {
     const measure = () => { ends.fill(0); for (const el of P.col.children) { const l = el.getBoundingClientRect().left; if (l > over) break; r.selectNodeContents(el); for (const x of r.getClientRects()) if (x.width && x.left < over) { const i = x.left < from ? 0 : 1; ends[i] = Math.max(ends[i], x.bottom); } } return ends[0] ? (ends[1] - ends[0]) / geo.line : 0; };
     const free = measure(); if (free < .5 || free > 3.5) return; P.page.style.setProperty('--sink', free - .01); if (Math.abs(measure()) > .1) P.page.style.removeProperty('--sink');   // not if anything went over the page for it
   }
+  // The browser may keep pages as they were laid for another size, with a first paragraph that went over whole: another height for a moment, and all are laid anew.
+  function anew(P) { const y = P.col.style, was = y.height, x = P.col.scrollLeft; y.height = geo.pageH - geo.line + 'px'; P.col.getBoundingClientRect(); y.height = was; P.col.getBoundingClientRect(); P.col.scrollLeft = x; }
   function count(P) {
-    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); level(P); keepWhole(P);
+    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); anew(P); level(P); keepWhole(P);
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
     if (geo.spread && n % 2) { P.col.append(h('div', { class: 'blank' })); P.pages = n; return Math.ceil(n / 2); }
     P.pages = n; return geo.spread ? n / 2 : n;

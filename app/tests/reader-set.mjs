@@ -99,7 +99,7 @@ const run = async (o = {}, set = {}, from = 2) => {
   await p.evaluate(async ([cs, set, id]) => {
     const { makeFlow } = await import('/ui/reader/flow.js'); const by = new Map(cs.map((c) => [c.id, c]));
     window.flow = makeFlow(document.querySelector('.page-run'), { chapters: cs.map((c) => ({ id: c.id, title: c.title, chars: JSON.stringify(c.blocks).length })), load: async (id) => by.get(id), type: set, items: (P) => window.items?.(P), onPlace: (x) => { window.told = x; } });
-    await document.fonts.ready; await flow.go(id);
+    await document.fonts.ready; await flow.go(id); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));   // its own letters are here too, and the page is set in them
   }, [o.chapters || whale, set, (o.chapters || whale)[from].id]); return p;
 };
 const rest = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
