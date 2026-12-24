@@ -6,7 +6,7 @@
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
-import { A, agentName } from '../archive.js';
+import { A, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { searchFor, searching } from '../search.js';
@@ -332,23 +332,35 @@ const drawings = () => {
 // While you have chosen something in it or are asking, it stays as it is until you leave: an answer is a change too.
 // Active graph arrangements stay in hand.log and replay automatically when the fresh frame reports ready.
 let old = false;
+let written = null; // whether there is a note of yours: asked when there is nothing else to draw
 function drop() {
   old = false;
+  written = null;
   Object.keys(G.frames).forEach(forget);
 }
 function forget(id) {
   if (G.frames[id]) { G.frames[id].frame.remove(); delete G.frames[id]; }
   if (G.gid === id) { G.frame = null; G.gid = null; G.ready = false; }
 }
-on('archive:changed', () => {
+function changed() {
   const open = G.shown && G.gid;
   if (open && (state.about || askOpen())) { old = true; return; }
   drop();
   if (open) G.show(open);
-});
+}
+/** There is nothing in the archive but, perhaps, notes of yours. */
+const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
+on('archive:changed', changed);
+on('notes:changed', () => { if (onlyNotes()) changed(); });
 
 export function mount(main, route, app) {
-  if (!A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length) {
+  if (onlyNotes() && !written) {
+    if (written === null) {
+      let left = false;
+      api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => false).then(yes => { if (left) return; written = yes; app.again(); }); // what comes after you left is not true of your next visit
+      return { late: true, destroy() { left = true; } };
+    }
+    written = null; // asked again when you come back
     main.append(
       h(
         'div',
