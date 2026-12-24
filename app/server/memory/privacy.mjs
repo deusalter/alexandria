@@ -1279,6 +1279,7 @@ export async function recordOutbound(
     tool = null,
     query = null,
     project = null,
+    folder = null,
     items = [],
     excluded = [],
     promptChars = 0,
@@ -1343,6 +1344,7 @@ export async function recordOutbound(
       ...(tool ? { tool: String(tool) } : {}),
       ...(typeof query === 'string' && query.trim() ? { query: query.trim().slice(0, 240) } : {}),
       ...(typeof project === 'string' && project.trim() ? { project: project.trim().slice(0, 120) } : {}),
+      ...(typeof folder === 'string' && folder ? { folder } : {}),
       items: cleanItems,
       excluded: cleanExcluded,
       promptChars: pChars,
@@ -1373,7 +1375,7 @@ export async function markUnsent(archiveDir, id, why) {
 /**
  * List outbound transmission records, newest first.
  */
-export async function listOutbound(archiveDir, { agent = null, threadId = null, source = null, limit = 100 } = {}) {
+export async function listOutbound(archiveDir, { agent = null, threadId = null, source = null, folder = null, limit = 100 } = {}) {
   const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
   const lines = await readOutboundLines(filePath);
   const records = [];
@@ -1384,6 +1386,7 @@ export async function listOutbound(archiveDir, { agent = null, threadId = null, 
       if (agent && obj.agent !== agent) continue;
       if (threadId && obj.threadId !== threadId) continue;
       if (source && obj.source !== source) continue;
+      if (folder !== null && (obj.folder || '') !== folder) continue;
       records.push(obj);
     } catch {
       // Skip malformed line without breaking ledger inspection.

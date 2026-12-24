@@ -56,7 +56,8 @@ function named(ref, label, vaults) {
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
-export function mayRead(host) {
+/** changed: called when something was made private, or opened. */
+export function mayRead(host, changed = () => {}) {
   const list = h('div', { class: 'see-list' });
   const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
@@ -73,7 +74,7 @@ export function mayRead(host) {
   }).catch(e => { files = null; toast(e.message); return []; }));
 
   let line = Promise.resolve(); // one after the other, in the order you chose them
-  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw)); };
+  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw).then(changed)); };
   async function put({ ref, name }, may) {
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
