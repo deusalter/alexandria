@@ -60,7 +60,7 @@ An agent never says why it made the page as it did, and nothing on the page repe
 - Then it is held against them once more, by an agent that does not know how it came about, for what no comparison finds: that something was done that was only planned, that somebody knows, that the "I" of a story is you.
 - If it does not hold, another is asked for, once. If that does not hold either, the page is the one the app makes.
 - When you have changed the sentence since, the question is not asked, and the rest of the page stands.
-- Words that stand on the page already are not set a second time.
+- Words that stand on the page already are not set a second time. With many words beside the question, the last thing under the rule is left off, so that nothing has to be scrolled.
 - In a conversation an agent can compose the page too, but without a question: nobody has numbered the sentences for it there.
 
 How it was measured: `docs/quality-eval/mornings.md`.
