@@ -516,6 +516,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
       styleXml,
       firstNote: notesBefore + 1,
       notesBefore: options.notesThrough ? notesBefore : null,
+      onlyKnown: true,
       priorClusters,
       allManuscriptCitedIds: allManuscriptCitedIds.size > 0 ? allManuscriptCitedIds : null,
     });
@@ -525,7 +526,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
     }
     for (const m of rendered.missing || []) missingSet.add(m);
 
-    const { ordered, noteCount } = orderClustersInReadingOrder(raw, rendered.citations);
+    const { ordered, noteCount } = orderClustersInReadingOrder(raw, rendered.citations, { prints: (c) => c.items.some((it) => !it.missing) });
     for (const { cluster: c, inFootnote, unread, noteInChapter } of ordered) {
       if (!unread) priorClusters.push({ items: c.items, inText: c.inText, inFootnote, noteNumber: notesBefore + noteInChapter });
     }
