@@ -125,6 +125,20 @@ try {
     must((await size(sure)) > (await size(other)) && (await size(other)) > (await size(guess)), 'the sizes do not follow how sure it is');
   });
 
+  await runner.check('the first few have the page to themselves, and more are smaller again', async () => {
+    const size = () => page.$eval(`.cl[data-id=${sure}] .cl-say`, el => parseFloat(getComputedStyle(el).fontSize)),
+      wide = agent => page.$eval(`.vc[data-agent=${agent}]`, el => el.getBoundingClientRect().width),
+      large = await size();
+    must((await wide('claude')) > 1.5 * (await wide('antigravity')), 'who has said nothing takes as much room');
+    const fifth = await add('codex', 'You read the index first.', 0.6);
+    await at('agent-memory');
+    await page.waitForSelector(`.cl[data-id=${fifth}]`);
+    must((await size()) < 0.7 * large, 'five are as large as four');
+    await sent('DELETE', `/api/agent-memory/${fifth}`);
+    await at('agent-memory');
+    await until(() => document.querySelectorAll('.cl').length === 4);
+  });
+
   await runner.check('one of them comes forward by its name and by [ and ]', async () => {
     const wide = agent => page.$eval(`.vc[data-agent=${agent}]`, el => el.getBoundingClientRect().width);
     await page.click('.vc[data-agent=codex] h2 button');

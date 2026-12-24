@@ -22,6 +22,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 
+const FEW = 4; // of a kind, that stand on the page whole
 const KINDS = { new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' };
 const MODES = { off: 'Off', ask: 'When you ask', daily: 'A few a day' };
 const PAGE = 200;
@@ -663,6 +664,9 @@ function index(page, kind) {
     if (document.activeElement !== document.body) back = null;
     const held = back || (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id);
     body.replaceChildren(...rows.slice(from, to).map((d, k) => row(d, from + k)));
+    const lines = [...body.querySelectorAll('.ix-words')],
+      cut = lines.map(e => e.scrollWidth > e.clientWidth + 2);
+    lines.forEach((e, i) => e.classList.toggle('cut', cut[i]));
     if (held) {
       const again = body.querySelector(`[data-id="${CSS.escape(held)}"]`);
       if (again) again.focus({ preventScroll: true });
@@ -677,7 +681,12 @@ function index(page, kind) {
     ].map(d => row(d, 0));
     for (const r of longest) Object.assign(r.style, { height: 'auto', visibility: 'hidden' });
     view.append(p, ...longest);
-    height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + 8));
+    // A few stand there whole, as long as all of them have room.
+    for (const few of all.length <= FEW && !find.value ? [true, false] : [false]) {
+      ix.classList.toggle('few', few);
+      height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + (few ? 40 : 8)));
+      if (all.length * height <= view.clientHeight) break;
+    }
     for (const x of [p, ...longest]) x.remove();
     draw();
   };
@@ -709,7 +718,8 @@ function index(page, kind) {
       find.dispatchEvent(new Event('input'));
     }
   });
-  page.append(h('div', { class: 'ix' }, h('h1', { class: 'sr-only' }, KINDS[kind]), find, view), foot(kind));
+  const ix = h('div', { class: 'ix' }, h('h1', { class: 'sr-only' }, KINDS[kind]), find, view);
+  page.append(ix, foot(kind));
   measure();
   if (was?.caret) {
     find.focus({ preventScroll: true });

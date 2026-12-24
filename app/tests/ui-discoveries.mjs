@@ -252,6 +252,8 @@ try {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');
     must((await page.locator('.ix-row').count()) === 9, 'not all of them are listed');
+    const lines = await page.$$eval('.ix-words', all => all.map(e => [e.scrollWidth > e.clientWidth + 2, getComputedStyle(e).maskImage !== 'none', getComputedStyle(e).textOverflow].join()));
+    must(lines.every(x => x === 'true,true,clip' || x === 'false,false,clip') && lines.includes('true,true,clip'), 'a line with no room does not fade: ' + lines);
     await page.waitForTimeout(760);
     await page.keyboard.press('/');
     await page.waitForFunction(() => document.activeElement?.className === 'ix-find');

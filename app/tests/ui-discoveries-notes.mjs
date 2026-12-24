@@ -151,7 +151,7 @@ try {
     write('memory/notes/Reading/On keeping a pond.md', POND);
   });
 
-  await runner.check('in the index a note goes by its name, and no title is cut', async () => {
+  await runner.check('in the index a note goes by its name, and no title is cut; one alone stands there whole', async () => {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');
     must((await page.locator('.ix-book').allInnerTexts()).join('|') === 'On keeping a pond|Margins', 'the notes are not named');
@@ -163,8 +163,10 @@ try {
       return t.scrollWidth > t.clientWidth + 1 || r.top < row.top - 1 || r.bottom > row.bottom + 1;
     });
     must(!cut && (await page.innerText('.ix-title')) === LONG, 'the title is cut');
-    await page.fill('.ix-find', 'margins');
-    await page.waitForFunction(() => document.querySelectorAll('.ix-row').length === 1);
+    must(!(await page.isVisible('.ix-find')), 'there is nothing to find among one');
+    must((await page.innerText('.ix-words.l')).replace(/\s+/g, ' ') === 'I used to read this as thrift, and now I think again.', 'its words are not there');
+    const whole = await page.$$eval('.ix-words', all => all.map(e => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1));
+    must(whole.join() === 'true,true', 'its words are cut');
   });
 
   await runner.check('an agent answers what you said against it, when you let it', async () => {

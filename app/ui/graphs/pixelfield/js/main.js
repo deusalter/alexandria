@@ -49,6 +49,15 @@ const FS2 = +(Q.get('s2') || Math.round(40 * (1 + 0.55 * liveK)));
 const FG1 = +(Q.get('g1') || +(0.45 * (1 + 0.45 * (liveDense - 1))).toFixed(3));
 const FG2 = +(Q.get('g2') || +(0.03 * Math.pow(liveDense, 1.85)).toFixed(4));
 const FGF = +(Q.get('gf') || 1);                                          // world units per seed unit
+// A few books lie across the window, which is wider than high, and not one above the other.
+const FEW = C <= 5;
+if (FEW && C > 1) {
+  const all = g.clusters.reduce((n, c) => n + c.size, 0) || 1, mean = (q) => g.clusters.reduce((n, c) => n + c[q] * c.size, 0) / all, mx = mean('x'), my = mean('y');
+  let xx = 0, xy = 0, yy = 0; for (const c of g.clusters) { const x = c.x - mx, y = c.y - my; xx += c.size * x * x; xy += c.size * x * y; yy += c.size * y * y; }
+  const by = 0.5 * Math.atan2(2 * xy, xx - yy), cos = Math.cos(by), sin = Math.sin(by), turned = (x, y) => [x * cos + y * sin, y * cos - x * sin];
+  for (const c of g.clusters) [c.x, c.y] = turned(c.x, c.y);
+  for (let i = 0; i < N; i++) [T.positions[2 * i], T.positions[2 * i + 1]] = turned(T.positions[2 * i], T.positions[2 * i + 1]);
+}
 const X = new Float32Array(N), Y = new Float32Array(N);
 for (let i = 0; i < N; i++) { X[i] = T.positions[2 * i] * WS; Y[i] = -T.positions[2 * i + 1] * WS; }
 const comm = T.nodeCluster, src = new Uint32Array(E), dst = new Uint32Array(E);
@@ -3326,6 +3335,8 @@ mine.place(page({
   lies: (where) => { notesAt = where; },
   eye: () => ({ x: cam.x, y: cam.y, z: zoom(), w: Wc, h: Hc, home: z0 }), ink: pal,
   clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),
+  // Between a few there is a lot of sea: the page may lie anywhere in the window, and not on the way from one to another.
+  sea: () => FEW && { x: home.x, y: home.y - foot() / 2 / z0, w: (Wc - 60) / z0, h: (Hc - foot() - 60) / z0, ways: [...new Set(Array.from(src, (s, e) => [comm[s], comm[dst[e]]].sort((p, q) => p - q)).filter(([p, q]) => p !== q).map(String))].map((way) => way.split(',').map((k) => CL[k])) },
   bring: (own, free, books, unit) => bringPoints([...own, ...books.map((i) => [X[i], Y[i]])], free, 13 / unit),
 }), { after: canvas, sched });
 
