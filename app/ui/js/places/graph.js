@@ -351,7 +351,7 @@ function changed() {
 /** There is nothing in the archive but, perhaps, notes of yours. */
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 on('archive:changed', changed);
-on('notes:changed', () => { if (onlyNotes()) changed(); });
+on('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mended in a note leaves the graph as you left it
 
 export function mount(main, route, app) {
   if (onlyNotes() && !written) {
