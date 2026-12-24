@@ -118,9 +118,14 @@ const condition = () => (made ? +!made.letters.dark : st.userTheme);
 
 // geometry
 const quadBuf = buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
-function stripBuf(seg) { const a = []; for (let i = 0; i <= seg; i++) a.push(i / seg, -1, i / seg, 1); return buffer(gl, new Float32Array(a)); }
-const SEG_E = 8, SEG_B = 48;
-const stripE = stripBuf(SEG_E), stripB = stripBuf(SEG_B), stripL = stripBuf(1);
+// Each arc is made of so many pieces, and so is each figure below. A slow computer takes the second number while the sky moves,
+// as it takes fewer pixels. Both lie in one buffer, one after the other.
+function stripBuf(...pieces) {
+  const a = [], cuts = pieces.map((seg) => { const first = a.length / 2; for (let i = 0; i <= seg; i++) a.push(i / seg, -1, i / seg, 1); return { seg, first, points: (seg + 1) * 2 }; });
+  return { buf: buffer(gl, new Float32Array(a)), cuts };
+}
+const cut = (s) => s.cuts[grain < 1 ? 1 : 0];
+const stripE = stripBuf(8, 4), stripB = stripBuf(48, 16), stripL = stripBuf(1);
 
 // stars VAO
 const vaoStar = gl.createVertexArray(); gl.bindVertexArray(vaoStar); attr(gl, { buf: quadBuf, loc: 0, size: 2 });
@@ -134,10 +139,10 @@ function edgeVAO(list, strip) {
     info.set([T.edgeKind[e], T.edgeProvenance[e], T.edgeConfidence[e], sky.edgeFlags[e]], 4 * k);
   });
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-  attr(gl, { buf: strip, loc: 0, size: 2 });
+  attr(gl, { buf: strip.buf, loc: 0, size: 2 });
   attr(gl, { buf: buffer(gl, ends), loc: 1, size: 2, int: true, divisor: 1 });
   attr(gl, { buf: buffer(gl, info), loc: 2, size: 4, divisor: 1 });
-  return { vao, count: list.length };
+  return { vao, count: list.length, strip };
 }
 // bundles: all real relations between each pair of constellations (drawn as one engraved band at the opera glass)
 const bundles = (() => {
@@ -156,6 +161,7 @@ const listE = [], listB = [];
 for (let e = 0; e < E; e++) (sky.edgeFlags[e] & 2 ? listB : listE).push(e);
 // constellation lines last so they sit on top of nothing (additive is order-free; this is only for clarity)
 const vE = edgeVAO(listE, stripE), vB = edgeVAO(listB, stripB);
+const vC = edgeVAO(listE.filter((e) => sky.edgeFlags[e] & 1), stripE);   // the lines of the constellations alone
 
 // graticule, equator, ecliptic (with its degree ladder)
 const lineSegs = [];
@@ -187,21 +193,24 @@ const lineCount = lineSegs.length / 3;
   const aA = new Float32Array(lineCount * 3), aB = new Float32Array(lineCount * 3), aS = new Float32Array(lineCount * 4);
   for (let k = 0; k < lineCount; k++) { aA.set(lineSegs[3 * k], 3 * k); aB.set(lineSegs[3 * k + 1], 3 * k); aS.set(lineSegs[3 * k + 2], 4 * k); }
   var vaoLine = gl.createVertexArray(); gl.bindVertexArray(vaoLine);
-  attr(gl, { buf: stripL, loc: 0, size: 2 });
+  attr(gl, { buf: stripL.buf, loc: 0, size: 2 });
   attr(gl, { buf: buffer(gl, aA), loc: 1, size: 3, divisor: 1 });
   attr(gl, { buf: buffer(gl, aB), loc: 2, size: 3, divisor: 1 });
   attr(gl, { buf: buffer(gl, aS), loc: 3, size: 4, divisor: 1 });
 }
 
 // figures: one tessellated patch per constellation
-const FG = 28;
-let vaoFig, figInst, figIB;
+let vaoFig, figInst, figIB, figCuts;
 {
   const v = [];
-  for (let j = 0; j < FG; j++) for (let i = 0; i < FG; i++) {
-    const u0 = i / FG * 2 - 1, u1 = (i + 1) / FG * 2 - 1, v0 = j / FG * 2 - 1, v1 = (j + 1) / FG * 2 - 1;
-    v.push(u0, v0, u1, v0, u0, v1, u0, v1, u1, v0, u1, v1);
-  }
+  figCuts = [28, 14].map((FG) => {
+    const first = v.length / 2;
+    for (let j = 0; j < FG; j++) for (let i = 0; i < FG; i++) {
+      const u0 = i / FG * 2 - 1, u1 = (i + 1) / FG * 2 - 1, v0 = j / FG * 2 - 1, v1 = (j + 1) / FG * 2 - 1;
+      v.push(u0, v0, u1, v0, u0, v1, u0, v1, u1, v0, u1, v1);
+    }
+    return { first, points: FG * FG * 6 };
+  });
   const inst = figInst = new Float32Array(C * 14);
   for (let c = 0; c < C; c++) {
     const ext = sky.rho[c] * FIG_EXT;
@@ -2745,11 +2754,12 @@ function render() {
     gl.uniform1f(P.fig.u.uEpochF, st.epochShown); gl.uniform4fv(P.fig.u.uCl, cl48); gl.uniform1i(P.fig.u.uMode, 0);
     gl.uniform3fv(P.fig.u.uAgentInk, flat(AGENT_IDS.map((a) => AGENTS[a].ink[st.theme === 1 ? 1 : 0].map((x) => (st.theme === 1 ? -Math.log(Math.max(x, 0.02)) * 0.9 : x))), 'agentInk'));
     gl.uniform3fv(P.fig.u.uInk, pl.figInk); gl.uniform3fv(P.fig.u.uWash, flat(pl.wash, 'wash'));
-    gl.bindVertexArray(vaoFig); gl.drawArraysInstanced(gl.TRIANGLES, 0, FG * FG * 6, C);
+    const patch = figCuts[grain < 1 && zl < 1.8 ? 1 : 0];   // near, a coarser patch would bend the lines
+    gl.bindVertexArray(vaoFig); gl.drawArraysInstanced(gl.TRIANGLES, patch.first, patch.points, C);
     if (show.figA.some((x) => x > 0.002)) {
       // the agents' figures: the same burin, the agent's own skeleton, ink and stippled double outline
       bindTex(0, agentFieldTex); gl.uniform1i(P.fig.u.uMode, 1);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, FG * FG * 6, C);
+      gl.drawArraysInstanced(gl.TRIANGLES, patch.first, patch.points, C);
       // Antigravity's comet veil: translucent luminous coma + twin tails rendered behind stars and relation lines
       if (!st.pristine) {
         let boundComet = false;
@@ -2794,15 +2804,19 @@ function render() {
   gl.uniform1f(E_.u.uTheme, st.theme); gl.uniform1f(E_.u.uFocusOn, st.focusOn); { const f = focusNode(); const d = f >= 0 ? adjO[f + 1] - adjO[f] : 1; gl.uniform1f(E_.u.uHotGain, st.link >= 0 ? 0 : st.lit ? 0.25 : Math.max(0.22, Math.min(1, 4.5 / Math.sqrt(Math.max(1, d))))); } gl.uniform1f(E_.u.uTime, mt); gl.uniform1f(E_.u.uDeco, deco);
   const lt = st.theme ? 1.0 : 1.0;
   gl.uniform1f(E_.u.uCon, grow * (0.95 - 0.25 * wNear) * lt);
-  gl.uniform1f(E_.u.uAster, (0.0 * wFar + 0.03 * wMid + 0.2 * wNear) * (st.theme ? 0.75 : 1));
-  gl.uniform1f(E_.u.uInfer, 0.0 * wFar + 0.05 * wMid + 0.36 * wNear);
+  const inferA = 0.05 * wMid + 0.36 * wNear;
+  gl.uniform1f(E_.u.uAster, (0.03 * wMid + 0.2 * wNear) * (st.theme ? 0.75 : 1));
+  gl.uniform1f(E_.u.uInfer, inferA);
   gl.uniform1f(E_.u.uThin, Math.min(1, Math.pow(5000 / Math.max(1, n), 0.65)));
   gl.uniform1f(E_.u.uBridge, grow * (0.24 + 0.39 * wMid + 0.5 * wNear));
   gl.uniform1f(E_.u.uKindOn, smooth(1.0, 2.0, zl)); gl.uniform2i(E_.u.uMet, meteor.a, meteor.b); gl.uniform1f(E_.u.uMetT, meteor.t);
   gl.uniform1fv(E_.u.uCG, cg48); gl.uniform1fv(E_.u.uKG, show.kg);
-  gl.uniform1f(E_.u.uSeg, SEG_E); gl.uniform3fv(E_.u.uProvE, flat(pl.provE, 'provE')); gl.uniform3fv(E_.u.uConCol, pl.con); gl.uniform3fv(E_.u.uBridgeCol, pl.bridge);
-  if (!OFF.has('edges') && vE.count > 0) { gl.bindVertexArray(vE.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG_E + 1) * 2, vE.count); }
-  if (!OFF.has('bridges') && vB.count > 0) { gl.uniform1f(E_.u.uSeg, SEG_B); gl.bindVertexArray(vB.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG_B + 1) * 2, vB.count); }
+  gl.uniform3fv(E_.u.uProvE, flat(pl.provE, 'provE')); gl.uniform3fv(E_.u.uConCol, pl.con); gl.uniform3fv(E_.u.uBridgeCol, pl.bridge);
+  const arcs = (v) => { const c = cut(v.strip); gl.uniform1f(E_.u.uSeg, c.seg); gl.bindVertexArray(v.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, c.first, c.points, v.count); };
+  // In the whole sky only the lines of the constellations are seen, unless a star is held or a meteor falls.
+  const seen = inferA > 0 || st.focusOn > 0 || meteor.a >= 0 ? vE : vC;
+  if (!OFF.has('edges') && seen.count > 0) arcs(seen);
+  if (!OFF.has('bridges') && vB.count > 0) arcs(vB);
 
   // stars
   const St = P.star;
