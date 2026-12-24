@@ -1,4 +1,4 @@
-import { askFor, backAsked, besideAsked, drawn, getAsked, goOnAsked, leaveAsked, listAsked, planAsked, seenAsked, stopAsked, takeAsked } from '../team/asked.mjs';
+import { askFor, backAsked, besideAsked, drawn, getAsked, goOnAsked, leaveAsked, listAsked, lookAsked, planAsked, seenAsked, stopAsked, takeAsked } from '../team/asked.mjs';
 import { httpError } from '../http.mjs';
 import { novelOf, novelOfNote, sayNovel } from '../team/novel.mjs';
 import { indexFor } from '../team/theindex.mjs';
@@ -20,6 +20,7 @@ export const routes = [
   { method: 'GET', path: `${at}/:asked`, paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { sendJson(res, 200, { asked: (await drawn(archiveDir, params.id, [await getAsked(archiveDir, params.id, params.asked)]))[0] }); } },
   act('stop', (dir, ms, id) => stopAsked(dir, ms, id), { bare: true }),
   act('go-on', (dir, ms, id) => goOnAsked(dir, ms, id), { status: 202, bare: true }),
+  act('look', (dir, ms, id, body) => lookAsked(dir, ms, id, body?.looks), { status: 202 }),
   act('back', (dir, ms, id, body) => backAsked(dir, ms, id, only(body))),
   act('take', (dir, ms, id, body) => takeAsked(dir, ms, id, only(body))),
   act('leave', (dir, ms, id, body) => leaveAsked(dir, ms, id, some(body))),

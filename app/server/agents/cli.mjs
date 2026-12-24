@@ -555,13 +555,18 @@ export const CODEX_DISABLED_FEATURES = [
    (bridgeMcp). Tried with Codex 0.179.0. */
 const CODEX_WITHOUT_FILES = { CODEX_EXEC_SERVER_URL: 'none' };
 
+/** Who can look something up on the web and do nothing else. Antigravity has no switch that leaves it only that. */
+export const WEB_AGENTS = ['claude', 'codex'];
+
 export function buildAgentInvocation(
   agentId,
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = [], model = null, picture = null, quick = false } = {}
+  { useMcp = true, mcpArgs = [], model = null, picture = null, quick = false, web = false } = {}
 ) {
+  // Whoever may search has nothing of the archive to put into a search.
+  if (web && (useMcp || mcpArgs.length || picture || !WEB_AGENTS.includes(agentId))) throw new Error('A search on the web goes out alone.');
 
   if (agentId === 'claude') {
     const hasMcp = useMcp && mcpArgs.length > 0;
@@ -573,7 +578,9 @@ export function buildAgentInvocation(
       '--include-partial-messages',
       // Always disable all built-in filesystem and shell tools for Claude Code everywhere.
       // Whatever the agent needs comes through the prompt or Alexandria's read-only MCP server.
-      '--tools', '',
+      // The one exception is a question the person sent to the web: that call can search, and has nothing else.
+      '--tools', web ? 'WebSearch' : '',
+      ...(web ? ['--allowedTools', 'WebSearch'] : []),
       '--permission-prompts', 'none',
       '--no-session-persistence',
       '--disable-slash-commands',
@@ -612,7 +619,7 @@ export function buildAgentInvocation(
       ...disableArgs,
       '-c', 'approval_policy="never"',
       // Codex searches the web unless told not to, with words it takes from what it was sent.
-      '-c', 'web_search="disabled"',
+      '-c', `web_search="${web ? 'cached' : 'disabled'}"`,
       // A question to the person would reach nobody.
       '-c', 'tools.experimental_request_user_input.enabled=false',
       // It cannot open them, and their names are the person's own.
@@ -644,7 +651,7 @@ export function buildAgentInvocation(
   throw new Error(`Unsupported agent: ${agentId}`);
 }
 
-export function createStreamParser(agentId, onDelta, onCliError) {
+export function createStreamParser(agentId, onDelta, onCliError, onSeen = null) {
   let sawDelta = false;
   let emittedText = '';
   const streamedItemIds = new Set();
@@ -666,6 +673,8 @@ export function createStreamParser(agentId, onDelta, onCliError) {
       return;
     }
     if (!obj || typeof obj !== 'object') return;
+    // The addresses a search gave, not those an agent writes.
+    if (onSeen && (obj.type === 'user' || obj.item?.type === 'web_search')) for (const m of JSON.stringify(obj).matchAll(/https?:\/\/[^\s"\\<>]+/g)) onSeen(m[0]);
 
     if (agentId === 'claude') {
       if (obj.type === 'stream_event' && obj.event && typeof obj.event === 'object') {
@@ -760,6 +769,8 @@ export function createStreamParser(agentId, onDelta, onCliError) {
  * - Disables all built-in filesystem/shell tools on Claude Code and Codex.
  * - quick: somebody is writing and an answer after a minute is none. Antigravity, which would think for most of that
  *   minute, is told to think less; the others are quick enough as they are.
+ * - web: this one call may search the web, and gets nothing of the archive: no tools, only the prompt. onSeen(url) is
+ *   told every address the search gave.
  * - image: a JPEG (Buffer) the agent is shown with the prompt. It lies in that temporary directory and goes with it.
  */
 export async function streamAgentReply(asked) {
@@ -787,7 +798,10 @@ async function reply({
   image = null,
   typed = '',
   quick = false,
+  web = false,
+  onSeen = null,
 }, run) {
+  if (web) useMcp = false;
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
     // The one way a prompt leaves: what you closed is not named in it.
@@ -815,6 +829,7 @@ async function reply({
         useMcp,
         ...(image ? { image } : {}),
         ...(quick ? { quick } : {}),
+        ...(web ? { web, onSeen } : {}),
       });
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
@@ -909,6 +924,7 @@ async function reply({
         model,
         picture,
         quick,
+        web,
       });
 
       // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.
@@ -981,7 +997,8 @@ async function reply({
         },
         (errMsg) => {
           if (!cliError) cliError = errMsg;
-        }
+        },
+        web ? onSeen : null
       );
 
       const detachChild = () => {

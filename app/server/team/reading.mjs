@@ -70,7 +70,7 @@ const toAnswer = (found, textOf, nonce, fence) => { const said = found.map((f) =
 
 // ---- what they answer ----
 /** Every whole object in it. One that broke off is not among them. */
-function objects(raw) { const out = []; objectsIn((o) => out.push(o))(raw || ''); return out.flatMap((o) => (Array.isArray(o) ? o : [o])); }
+export function objects(raw) { const out = []; objectsIn((o) => out.push(o))(raw || ''); return out.flatMap((o) => (Array.isArray(o) ? o : [o])); }
 /** Where words stand in a text, sign for sign or with other white space: { ...anchor }, or null when they are not there. */
 export function find(text, words, near = 0) {
   words = String(words || '').trim().replace(/^["“”]+|["“”]+$/g, '').trim(); if (words.length < 3 || words.length > 600) return null;

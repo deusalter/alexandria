@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from '../agents/cli.mjs';
+import { AGENT_DISPLAY_NAME, WEB_AGENTS, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from '../agents/cli.mjs';
 import { roomOf } from '../agents/errands.mjs';
 import { notifyArchiveChanged, tellOfFiles } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
@@ -29,6 +29,7 @@ import { tally } from '../../ui/studio/tally.js';
 import { against, asItWas, formFor, layIn, plain, putIn, readAnswer, standsAs, takeOut, tooMuch } from './hand.mjs';
 import { kept as noted, planReading, readAgainst } from './reading.mjs';
 import { gathered, mostCalls, together } from './several.mjs';
+import { answered, cleaned, lookAround, lookPrompt, mostCalls as callsOnWeb, searchersOf, withFound } from './onweb.mjs';
 import { couldBe, everyNote, foldersOf, inFolders, novelOf, placesIn, reachOf, threadOf } from './novel.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, AT_ONCE = 4, TRIES = 4;
@@ -71,7 +72,7 @@ export async function planAsked(archiveDir, ms, body) {
   let p = await prepared(archiveDir, ms, body, true); const could = couldBe(p.reach, p.novel, p.about, typeof body?.near === 'string' ? body.near.slice(0, 20_000) : ''); if (body?.guess && could[0].kind === 'name' && !p.about.name) p = await prepared(archiveDir, ms, { ...body, about: could[0].about }, true);
   const against = body?.against === true && (p.agents || p.agent) ? await planReading(archiveDir, ms, sourcesOf(p.reach, await textsOf(archiveDir, ms, p.reach)), p.agents || [p.agent]) : null;
   const { agent, agents, novel, about, reach, reads } = p, folders = foldersOf(await everyNote(archiveDir));
-  return { agent, ...(agents && { agents }), novel, about, name: reach.name, page: reach.page, reads, could, thread: reach.thread, folders, chapters: reach.chapters.map(({ n, title, open }) => ({ n, title, open })), notes: reach.notes.map(({ path, title, open }) => ({ path, title, open })), calls: against ? against.calls : agents ? mostCalls(agents) : 1, ...(against && { against }), index: !!Object.keys(await noted(archiveDir, ms) || {}).length, closed: { chapters: reach.chapters.filter((c) => !c.open).map((c) => c.n), notes: reach.notes.filter((n) => !n.open).length } };
+  return { agent, ...(agents && { agents }), novel, about, name: reach.name, page: reach.page, reads, could, thread: reach.thread, folders, chapters: reach.chapters.map(({ n, title, open }) => ({ n, title, open })), notes: reach.notes.map(({ path, title, open }) => ({ path, title, open })), searches: WEB_AGENTS, calls: against ? against.calls : body?.web === true ? callsOnWeb() : agents ? mostCalls(agents) : 1, ...(against && { against }), index: !!Object.keys(await noted(archiveDir, ms) || {}).length, closed: { chapters: reach.chapters.filter((c) => !c.open).map((c) => c.n), notes: reach.notes.filter((n) => !n.open).length } };
 }
 
 // ---- what is said to the agent ----
@@ -133,10 +134,11 @@ export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
   const free = () => { const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`); return room; }; free();
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { ...(!body.agent && { agent: prior.agent, agents: prior.agents }), about: prior.about, reads: prior.reads, ...body } : body);
-  const against = body.against === true, all = p.agents || [p.agent], most = against ? (await planReading(archiveDir, ms, sourcesOf(p.reach, await textsOf(archiveDir, ms, p.reach)), all)).calls : p.agents && mostCalls(p.agents);
+  const against = body.against === true, all = p.agents || [p.agent], web = body.web === true && !against, most = web ? callsOnWeb() : against ? (await planReading(archiveDir, ms, sourcesOf(p.reach, await textsOf(archiveDir, ms, p.reach)), all)).calls : p.agents && mostCalls(p.agents);
+  if (web && !searchersOf(all).length) throw httpError(400, `${all.map((a) => AGENT_DISPLAY_NAME[a]).join(', ')} cannot look things up on the web here.`);
   const r = await locked(archiveDir, ms, async () => {
     const last = Math.max(0, ...(await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => Number(/^a-(\d+)\.json$/.exec(f)?.[1]) || 0));
-    return keep(archiveDir, ms, { id: `a-${String(last + 1).padStart(4, '0')}`, agent: p.agent, ...((against || p.agents) && { agents: all }), ...(most && { most }), ...(against && { against: true }), asked: now(), ask, about: against ? { novel: true } : p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), state: 'stopped', calls: 0, changes: [], pages: [], gone: [] });
+    return keep(archiveDir, ms, { id: `a-${String(last + 1).padStart(4, '0')}`, agent: p.agent, ...((against || web || p.agents) && { agents: all }), ...(web && { web }), ...(most && { most }), ...(against && { against: true }), asked: now(), ask, about: against ? { novel: true } : p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), state: 'stopped', calls: 0, changes: [], pages: [], gone: [] });
   });
   await begin(archiveDir, ms, r.id); return getAsked(archiveDir, ms, r.id);
 }
@@ -162,6 +164,12 @@ async function run(archiveDir, ms, id, controller, begun) {
     const out = await recordOutbound(archiveDir, { agent: who, purpose: 'asked', place: 'novel', threadId: `${ms}/${id}`, items: [{ ref: `${id}:request`, kind: 'request', title: 'What you asked', text: r.ask }, ...(text ? [{ ref: ms, manuscriptId: ms, kind: 'manuscript', title: novel.title, text: text.slice(0, text.indexOf('\n\n## ', 200) + 1 || undefined) }] : []), ...items] });
     const raw = await streamAgentReply({ agent: who, prompt, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE }); if (controller.signal.aborted) throw new Error('Stopped.'); return raw || '';
   };
+  if (r.web) {
+    const withForm = (step) => ({ ...step, form: formFor(nonce) });
+    const look = async (who, q) => { await change(archiveDir, ms, id, (x) => { x.calls += 1; }); const seen = new Set(), out = await recordOutbound(archiveDir, { agent: who, purpose: 'asked', place: 'web', threadId: `${ms}/${id}`, items: [{ ref: `${id}:${q.id}`, kind: 'question', title: 'A question for the web', text: q.text }] }); return { seen, raw: await streamAgentReply({ agent: who, prompt: lookPrompt(q.text, nonce), typed: q.yours ? q.text : '', archiveDir, outboundId: out.id, signal: controller.signal, web: true, onSeen: (u) => seen.add(u), timeoutMs: PATIENCE }) || '' }; };
+    const looks = await lookAround({ r, agents, nonce, call, look, signal: controller.signal, save: (fn) => change(archiveDir, ms, id, fn) }); if (!looks) { await change(archiveDir, ms, id, (x) => { x.state = 'asks'; }); return; }
+    return put(archiveDir, ms, id, cleaned(readAnswer(await call(agent, () => withForm(withFound(looks, fenced(nonce)))), nonce), looks, (ref) => was.get(ref)), was);
+  }
   if (!agents) return put(archiveDir, ms, id, readAnswer(await call(agent), nonce), was);
   const may = new Set([...reach.chapters.filter((c) => c.open).map((c) => c.ref), ...reach.notes.filter((n) => n.open).map((n) => `note:${n.path}`)]), low = new Map([...was].filter(([ref]) => may.has(ref)).map(([ref, s]) => [ref.toLowerCase(), s])), textOf = (ref) => (ref === 'request' ? r.ask : low.has(ref.toLowerCase()) ? forAgents(low.get(ref.toLowerCase())) : null);
   if (r.against) {
@@ -310,6 +318,8 @@ export async function seenAsked(archiveDir, ms, id, only = null) { await locked(
 export async function stopAsked(archiveDir, ms, id) {
   const it = ours(archiveDir, ms, id); if (it) { it.controller.abort(); let timer; await Promise.race([it.done, new Promise((ok) => { timer = setTimeout(ok, 5_000); })]); clearTimeout(timer); } return getAsked(archiveDir, ms, id);
 }
+/** Which of the questions may go to the web, in the words you leave them. None: the work is done without. */
+export async function lookAsked(archiveDir, ms, id, looks) { await locked(archiveDir, ms, async () => { const r = await shown(archiveDir, ms, await read(archiveDir, ms, id)); if (r.state !== 'asks') throw httpError(409, 'Nothing waits to be looked up.'); r.looks = answered(r.looks, looks); r.state = 'stopped'; await keep(archiveDir, ms, r); }); await begin(archiveDir, ms, id); return getAsked(archiveDir, ms, id); }
 export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(archiveDir, ms, id); if (r.state !== 'stopped') throw httpError(409, 'There is nothing to go on with.'); await begin(archiveDir, ms, id); return getAsked(archiveDir, ms, id); }
 
 /** When the app closes: the agents' processes end. */
