@@ -1,5 +1,5 @@
 /* The little HTML a note may have. These few tags are drawn, without anything that stands in them; every other one is words. */
-const TAGS = ['u', 'sub', 'sup', 'kbd', 'mark', 'small', 'span'].map(t => t.replace(/./g, c => `[${c}${c.toUpperCase()}]`)).join('|');
+const TAGS = ['u', 'b', 'strong', 'i', 'em', 's', 'del', 'ins', 'sub', 'sup', 'kbd', 'mark', 'small', 'span'].map(t => t.replace(/./g, c => `[${c}${c.toUpperCase()}]`)).join('|');
 /** For the pattern of what stands in a line. */
 export const HTML = [
   /<!--(?<unseen>[\s\S]*?)-->/,
