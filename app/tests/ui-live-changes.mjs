@@ -68,6 +68,16 @@ try {
     await onPage('Spring Tide');
   });
 
+  await check('a book that came while you pressed one is there when the press ends in something else, a drag or a menu', async () => {
+    const b = await page.locator('.shelf [role=option][aria-selected=false]').first().boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
+    await elsewhere(() => importEpubApi(srv.baseUrl, book('Neap Tide'), 'neap.epub'));
+    equal(await page.getByText('Neap Tide').count(), 0, 'The book on the shelf while you press');
+    await page.evaluate(() => document.querySelector('.shelf').dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })));
+    await onPage('Neap Tide');
+    await page.mouse.up();
+  });
+
   await check('the classic you chose stays chosen, with the keyboard on the shelf, when another is added elsewhere', async () => {
     await start('#library/classics');
     await page.waitForSelector('.shelf .offered');
