@@ -388,10 +388,18 @@ function yours(P, m) {
       s.close();
       s.destroy();
     });
-    // What you pressed stays where it is, also below a picture or a diagram that is not drawn again yet.
     const kids = [...still.children],
       pressed = at ? kids.findLastIndex(x => (at.target === still ? x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
       top = kids[pressed]?.getBoundingClientRect().top;
+    // Pictures and diagrams that are drawn already are taken along, and what you pressed stays where it is.
+    const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed[data-kind="image"]')],
+      same = s => s.replace(/\s+/g, ' ').trim(),
+      had = same(k.text) === same(text) ? drawn(still) : [];
+    drawn(s.el).forEach((el, i, all) => {
+      if (had.length !== all.length) return;
+      if (el.parentNode === s.el) Object.assign(had[i], { reads: el.reads }).dataset.i = el.dataset.i;
+      el.replaceWith(had[i]);
+    });
     still.replaceWith(s.el);
     if (box >= 0) {
       const it = s.el.querySelectorAll('.md-box')[box];
