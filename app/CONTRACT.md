@@ -81,6 +81,8 @@ The number of an errand (`e-`), a discovery (`d-`), a conversation (`s-`), a res
 
 When two computers have written `suggestions.json`, `disagreements.json` or `people.json` of a draft apart, everything in both stays: what was settled on one is settled, two under one number get two, and names that are held apart on one are not made one by the other. A source or a project that both changed keeps what either has, and the later where both wrote in one field; two different books under one key are left to you.
 
+The list of chapters in `manuscript.json` keeps every chapter of both whose file is there. A chapter that came on one computer stands behind the one it stood behind, and of two that got one number the second gets the next free one; if one of them was closed to agents, both are. While the file of a chapter has not arrived, the two lists wait.
+
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>-<tail>` (never given twice; older ones are `a-<n>`; an imported highlight is `a-hl-<hash>`, the same on every computer), manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
 
 ## Endpoints
