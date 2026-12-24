@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
+import { patient } from './ui-harness.mjs';
 
 const t = await openStudio(), { check } = t.runner, PANEL = '.desk-panel:not([hidden])', ROW = PANEL + ' .pp-row';
 async function open(chapters, n = '01', { theme = 'mordant', ...how } = {}, fill = null) {
@@ -10,7 +11,7 @@ async function open(chapters, n = '01', { theme = 'mordant', ...how } = {}, fill
   const p = t.watch(await (await t.context(how)).newPage()); await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint#studio/${t.MS}/${n}`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view && document.querySelector('.read-n')?.textContent); await p.evaluate(() => document.fonts.ready); return { a, p };
 }
 const settle = (p) => p.evaluate(() => new Promise((r) => { let n = 6; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); }));
-const within = async (what, name) => { for (let i = 0; i < 160; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+const within = async (what, name) => { let why = ''; for (const end = Date.now() + patient(8000); Date.now() < end;) { try { if (await what()) return; why = ''; } catch (e) { why = ' (' + e.message + ')'; } await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name + why); };
 const until = async (look, fits, name) => { let x; try { await within(async () => fits(x = await look()), name); } catch (e) { throw new Error(`${e.message}, but ${JSON.stringify(x)}`); } };
 const foot = (p, want) => until(() => p.textContent('.read-n'), (x) => want.test(x), `the foot says ${want}`), closed = (p) => until(() => p.evaluate((s) => [document.querySelector(s)?.ariaLabel || '', AX.state.page.view.hasFocus, document.activeElement?.className], PANEL), ([a, b]) => !a && b, 'closed, and the keys are in the text');
 const put = (p, text, whole = true) => p.evaluate(([text, whole]) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + (whole ? text.length : 0); v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, [text, whole]);
