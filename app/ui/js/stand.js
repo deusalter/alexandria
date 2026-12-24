@@ -191,7 +191,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el._update = c => {
     const same = c.all === now.all && c.groups === now.groups; now = c;
     if (!p) return;
-    if (p.mode === 'case' && same && !c.alone) { mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
+    if (p.mode === 'case' && same && !c.alone) { const r = rows.find(x => x.plan.books.some(b => b.id === c.selected)); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
