@@ -252,6 +252,21 @@ try {
       note: 'Compare the tide tables.',
     });
     must(made.status < 300, JSON.stringify(made));
+    // Under what you write today there is as much air as between any two entries, also while it grows.
+    await at();
+    const under = pick => page.evaluate(pick => { const rows = [...document.querySelectorAll('.db-day')], i = rows.findIndex(r => r.matches(pick)), words = [...rows[i].lastElementChild.querySelectorAll('.md-block, .md-edit, .db-text p')].at(-1); return [Math.round(rows[i + 1].getBoundingClientRect().top - rows[i].getBoundingClientRect().bottom), words.getBoundingClientRect().bottom <= rows[i].getBoundingClientRect().bottom + 1]; }, pick);
+    const [any] = await under('[data-id="h-2025-03-05"]');
+    must(await page.locator('.db-day.today + .db-day.today .db-note').count(), 'the note does not follow what you wrote today');
+    await page.locator('.today .sheet-end').first().click();
+    await page.waitForSelector('.today .md-edit:focus');
+    for (const words of ['', 'The lamps were lit at four, and the water stood so low that the old posts could be counted from the wall. '.repeat(4)]) {
+      await page.keyboard.insertText(words);
+      const [air, within] = await under('.today');
+      must(air === any && air > 0 && within, `${air} px under today, ${any} px under another day`);
+    }
+    await page.evaluate(() => document.querySelector('.md-edit').select());
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Escape');
     await at('/notes');
     must((await page.locator('.db-day').count()) === 1, 'more than the notes in books are shown');
     must((await page.textContent('.db-note .mk-you')) === 'Compare the tide tables.', 'the note is not there');
