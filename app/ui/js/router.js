@@ -6,6 +6,7 @@ import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { followed } from './went.js';
 
 export const PLACES = [
   { id: 'library', key: '1', name: 'Library' },
@@ -22,7 +23,7 @@ export function parse(hash) {
   const h = (hash || '').replace(/^#/, '') || 'library';
   const [path, q] = h.split('?');
   const parts = path.split('/');
-  return { surface: parts[0], arg: parts.slice(1).join('/') || null, query: new URLSearchParams(q || ''), hash: '#' + h, state: null };
+  return followed({ surface: parts[0], arg: parts.slice(1).join('/') || null, query: new URLSearchParams(q || ''), hash: '#' + h, state: null });
 }
 export const currentSurface = () => (state.route && state.route.surface) || 'library';
 
@@ -37,7 +38,7 @@ export function bookName(id) {
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
   if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', two: 'Two agents' }[r.surface] || 'Library';
-  let what = '';
+  let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
     const c = A.get(r.arg || lastText('studio'));
@@ -173,8 +174,8 @@ export function startRouter({ fresh = false, first = null } = {}) {
 
 // ---------- the text last open, and where you were in it ----------
 export function lastText(surface) {
-  const saved = store.get('last.' + surface, null);
-  if (canOpen(saved)) return saved;
+  const saved = [surface === 'reader' && store.get('visiting', null)?.textId, store.get('last.' + surface, null)].find(id => id && canOpen(id));
+  if (saved) return saved;
   return surface === 'studio' ? defaultChapter() : defaultText();
 }
 export function savedScroll(r) {

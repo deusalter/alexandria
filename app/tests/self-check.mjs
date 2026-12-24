@@ -7,6 +7,7 @@ import path from 'node:path';
 import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
 import { archiveQueueKey, enqueueWrite } from '../server/writes.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
+import { atomicWriteFile } from '../server/fs-atomic.mjs';
 import { isOnlineOnly, isSyncedFolder } from '../server/check/files.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
@@ -379,6 +380,18 @@ await check('the running app answers for the list, and resolves it', async () =>
   } finally {
     await srv.close();
   }
+});
+
+await check('nothing is written any more once the app has closed', async () => {
+  const dir = await archive('closed');
+  const srv = await startServer({ archiveDir: dir, port: 0 });
+  await atomicWriteFile(path.join(dir, 'memory/notes/idea.md'), 'an idea');
+  await srv.close();
+  const state = path.join(dir, '.alexandria/check.json');
+  assert.ok((await readState(dir)).written['memory/notes/idea.md'], 'what the app wrote is known the next time');
+  await fs.rm(state);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.ok(!(await there(state)));
 });
 
 await fs.rm(root, { recursive: true, force: true }).catch(() => {});
