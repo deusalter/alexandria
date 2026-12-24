@@ -324,7 +324,7 @@ html[data-theme=zwischenraum] .book :is(.text-title, .book-title) { line-height:
 html[data-theme=zwischenraum] .book.scrolled .text-head { --title-room: calc(var(--measure) + var(--gutter) + var(--margin-w)); margin-inline-end: calc(-1 * (var(--gutter) + var(--margin-w))); margin-bottom: calc(var(--line) * 3); }
 html[data-theme=zwischenraum] .book.scrolled.narrow .text-head { --title-room: var(--measure); margin-inline-end: 0; }
 html[data-theme=zwischenraum] .book.scrolled :is(.text-title, .book-title) { color: #efe8d8; }
-html[data-theme=zwischenraum] .book.scrolled .text-head .chap { color: var(--ground-soft); }
+html[data-theme=zwischenraum] .book.scrolled .text-head :is(.chap, .book-rest) { color: var(--ground-soft); } html[data-theme=zwischenraum] .book .book-title { --title-most: calc(176 * var(--u, 1px)); }
 /* In the Studio the black cloth shows between two sheets, from edge to edge, and the name you write is thrown on it as you write it. */
 html[data-theme=zwischenraum] .writing-page .cm-content :is(.ed-opening, .ed-part) { color: #efe8d8; padding-bottom: calc(var(--line) * 1.6); border-image: conic-gradient(#0c0c0b 0 0) fill 0 / / 0 100vw; }
 html[data-theme=zwischenraum] .writing-page { --title-air: 2.4; }
@@ -334,6 +334,6 @@ html[data-theme=zwischenraum] .writing-page .cm-content .ed-opening + .cm-line:n
 html[data-theme=zwischenraum] .ed-opens { z-index: 2; mix-blend-mode: screen; }   /* light falls on what is there */
 html[data-theme=zwischenraum] .writing-page.name-at-head::before, html[data-theme=zwischenraum] .writing-page.name-at-foot::after { opacity: 0 !important; }
 html[data-theme=zwischenraum] .book.turned .text-head { background: #0c0c0b; padding: calc(var(--line) * 1.6) calc(26 * var(--u, 1px)) calc(var(--line) * .8); --title-room: calc(var(--measure) - 52 * var(--u, 1px)); }
-html[data-theme=zwischenraum] .book.turned :is(.text-title, .book-title) { color: #efe8d8; } html[data-theme=zwischenraum] .book.turned .text-head .chap { color: #98958d; }
+html[data-theme=zwischenraum] .book.turned :is(.text-title, .book-title) { color: #efe8d8; } html[data-theme=zwischenraum] .book.turned .text-head :is(.chap, .book-rest) { color: #98958d; }
 html[data-theme=zwischenraum] .book p.drop { --initial: 5; }
 html[data-theme=zwischenraum] .book p.drop::first-letter { margin-inline-end: .3em; } html[data-theme=zwischenraum] .book .mounted ~ p.drop::first-letter { color: transparent; }

@@ -4,7 +4,7 @@ import { scale } from '../../js/theme-kit.js';
 import { rng, sheet } from '../../js/opening.js';
 
 export function opening(el, ctx) {
-  const { lines } = ctx.title, all = (ctx.words?.() || '').slice(0, 14000).split(/\s+/).filter(Boolean); if (!lines.length) return;
+  const { lines } = ctx.title, all = (ctx.words?.() || '').slice(0, 14000).split(/\s+/).filter(Boolean); if (!lines.length || all.length < 140) return;   // too few words to go round it
   const u = scale, night = ctx.light === 'night', r = rng(ctx.seed), ink = night ? '207,200,184' : '27,26,23', red = night ? '#E8735A' : '#9E2813', L = -ctx.room.left + 18 * u, R = ctx.room.right - 18 * u, H = Math.max(ctx.head.h, (ctx.text?.y ?? 0) - 10 * u), g = sheet(el, 'gl-rings', L - 18 * u, 0, R - L + 36 * u, H), family = ctx.title.face.fontFamily;
   const x0 = Math.min(...lines.map((l) => l.x)) - 38 * u, x1 = Math.max(...lines.map((l) => l.x + l.w)) + 38 * u, y0 = (ctx.label?.y ?? lines[0].y) - 22 * u, y1 = lines.at(-1).y + lines.at(-1).h + 6 * u, mid = (x0 + x1) / 2;
   let next = 0; // the word that comes next: what one column has not room for goes on in the other

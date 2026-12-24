@@ -11,15 +11,15 @@ html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--re
 .book .text-head { margin: 0 0 calc(var(--line) * 2); padding-top: calc(var(--line) * var(--title-air, 5)); text-align: var(--opening, start); }
 .book .text-head .chap { display: block; margin: 0 0 var(--s-2); font-size: var(--t-3); line-height: var(--l-3); color: var(--ink-soft); }
 /* A title fills the width of the page, however long it is (--fit: set.js), between what the theme finds too small and too large. */
-html[data-theme] .book :is(.text-title, .book-title) { font-size: clamp(var(--title-least, calc(40 * var(--u, 1px))), calc(var(--title-room, var(--measure)) * var(--fit, .1) / var(--title-face, .46)), var(--title-most, calc(132 * var(--u, 1px)))); line-height: 1; margin: 0; text-wrap: balance; letter-spacing: -.012em; }
+html[data-theme] .book :is(.text-title, .book-title) { font-size: clamp(var(--title-least, calc(40 * var(--u, 1px))), calc((var(--title-room, var(--measure)) - var(--verse, 0px)) * var(--fit, .1) / var(--title-face, .46)), var(--title-most, calc(132 * var(--u, 1px)))); line-height: 1; margin: 0; text-wrap: balance; letter-spacing: -.012em; }
 .book .text-head { position: relative; } .book .column { isolation: isolate; }
 /* What the theme draws behind it. It takes no room, is no word of the book, and is never in the way. */
 .opens { position: absolute; inset: 0 0 auto; height: 0; z-index: -1; pointer-events: none; user-select: none; } .opens > * { position: absolute; }
 /* Capitals stand apart from one another, and smaller: set as close as small letters they are a wall. */
-:is(.text-title, .book-title, .blk-h, .pp-t, .read-name).capitals { letter-spacing: .06em; } html[data-theme] .book :is(.text-title, .book-title).capitals { font-size: clamp(calc(30 * var(--u, 1px)), calc(var(--title-room, var(--measure)) * var(--fit, .1) / var(--title-face, .46) * .88), calc(var(--title-most, calc(132 * var(--u, 1px))) * .7)); line-height: 1.1; letter-spacing: .045em; margin-inline-end: -.045em; } html[data-theme] .scan .text-title.text-title.capitals { font-size: calc(var(--t-5) * .72); }
+:is(.text-title, .book-title, .blk-h, .pp-t, .read-name).capitals { letter-spacing: .06em; } html[data-theme] .book :is(.text-title, .book-title).capitals { font-size: clamp(calc(30 * var(--u, 1px)), calc((var(--title-room, var(--measure)) - var(--verse, 0px)) * var(--fit, .1) / var(--title-face, .46) * .88), calc(var(--title-most, calc(132 * var(--u, 1px))) * .7)); line-height: 1.1; letter-spacing: .045em; margin-inline-end: -.045em; } html[data-theme] .scan .text-title.text-title.capitals { font-size: calc(var(--t-5) * .72); }
 /* The first page of a book: who wrote it, its name, and under that the chapter, smaller. */
-.book .book-rest { margin-top: var(--s-2); font-family: var(--f-text); font-size: var(--t-5); line-height: 1.2; font-style: italic; color: var(--ink-soft); text-wrap: balance; }
-.book .book-title ~ .chap { margin-top: calc(var(--line) * 2.2); } .book .book-title ~ .text-title { margin-top: calc(var(--line) * 2.2); } .book .book-title ~ .chap ~ .text-title { margin-top: 0; }
+.book .book-rest { margin-top: calc(14 * var(--u, 1px)); font-family: var(--f-text); font-size: var(--t-5); line-height: 1.2; font-style: italic; color: var(--ink-soft); text-wrap: balance; }
+html[data-theme] .book .book-title ~ :is(.chap, .text-title) { margin-top: calc(var(--line) * 2.2); } html[data-theme] .book .book-title ~ .chap ~ .text-title { margin-top: 0; }
 html[data-theme] .book .book-title ~ .text-title { font-size: clamp(calc(24 * var(--u, 1px)), calc(var(--measure) * var(--fit, .1) / var(--title-face, .46) * .6), calc(42 * var(--u, 1px))); line-height: 1.12; }
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */

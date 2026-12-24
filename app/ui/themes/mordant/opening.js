@@ -37,8 +37,8 @@ function soak(canvas, picture, night) {
 export function opening(el, ctx) {
   const u = scale, night = ctx.light === 'night', r = G.rng('opens' + ctx.seed), { lines } = ctx.title; if (!lines.length) return;
   const strokes = [], blobs = [], j = (n) => (r() - .5) * 2 * n * u, add = (g) => { strokes.push(...(g.strokes || [g.stroke])); if (g.blobs) blobs.push(...g.blobs); };
-  const left = Math.min(ctx.room.left - 10 * u, 128 * u), right = Math.min(ctx.room.right - 10 * u, ctx.head.w + 60 * u), slim = left < 46 * u;
-  const last = lines.at(-1), foot = last.y + last.h, text = ctx.text?.y ?? ctx.head.h, sill = foot + (text - foot) * .36, wide = Math.max(...lines.map((l) => l.x + l.w));
+  const left = Math.min(ctx.beside - 10 * u, 128 * u), right = Math.min(ctx.room.right - 10 * u, ctx.head.w + 60 * u), slim = left < 46 * u;
+  const last = lines.at(-1), foot = Math.max(last.y + last.h, ctx.rest ? ctx.rest.y + ctx.rest.h : 0), text = Math.max(ctx.text?.y ?? ctx.head.h, foot + 34 * u), sill = foot + (text - foot) * .36, wide = Math.max(...lines.map((l) => l.x + l.w));
   const I = ctx.initial, low = I ? I.y + I.h : text + ctx.line * 2, x0 = slim ? -4 * u : -34 * u;
 
   // The stem: up past the letter, over the corner, and in long waves along the foot of the title.

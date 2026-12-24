@@ -10,14 +10,14 @@ export function opening(el, ctx) {
   const { lines } = ctx.title; if (!lines.length) return;
   const u = scale, night = ctx.light === 'night', r = rng(ctx.seed), inks = INKS[night ? 'night' : 'day'], black = night ? '#D4D1C6' : '#22232A', how = night ? 'screen' : 'multiply', I = ctx.initial;
   const L = -Math.min(ctx.room.left - 8 * u, 90 * u), R = Math.min(ctx.room.right - 8 * u, Math.max(ctx.head.w, ...lines.map((l) => l.x + l.w)) + 90 * u), H = Math.max(ctx.head.h, I ? I.y + I.h + 16 * u : 0), g = sheet(el, 'pf-plates', L, 0, R - L, H);
-  const top = lines[0].y - 14 * u, foot = lines.at(-1).y + lines.at(-1).h + 16 * u, k = Math.min(1, Math.max(.5, lines[0].used / (120 * u))), turn = r() * 6.283, off = [0, 1, 2].map((i) => [Math.cos(turn + i * 2.1) * (9 + 3 * r()) * u * k, Math.sin(turn + i * 2.1) * (8 + 3 * r()) * u * k]);
+  const top = lines[0].y - 14 * u, foot = lines.at(-1).y + lines.at(-1).h + 16 * u, k = Math.min(1, Math.max(.24, (lines[0].used / (112 * u)) ** 1.4)), turn = r() * 6.283, off = [0, 1, 2].map((i) => [Math.cos(turn + i * 2.1) * (9 + 3 * r()) * u * k, Math.sin(turn + i * 2.1) * (8 + 3 * r()) * u * k]);
   /** A plate: dots that grow towards the foot, kept to the shape that cut() leaves. */
   const plate = (i, a, b, step, cut) => {
     const p = spare(L, 0, R - L, H); p.fillStyle = inks[i]; p.beginPath(); const c = Math.cos(ANGLE[i]), s = Math.sin(ANGLE[i]), n = Math.ceil(Math.hypot(R - L, b - a) / step), mx = (L + R) / 2, my = (a + b) / 2;
     for (let q = -n; q <= n; q++) for (let w = -n; w <= n; w++) { const x = mx + (q * c - w * s) * step, y = my + (q * s + w * c) * step; if (x < L || x > R || y < a || y > b) continue; const t = Math.min(1, Math.max(0, (y - a) / (b - a))), size = step * (.34 + .38 * (i === 1 ? 1 - t : t)); p.moveTo(x + size, y); p.arc(x, y, size, 0, 6.283); }
     p.fill(); const m = spare(L, 0, R - L, H); cut(m, ...off[i]); lay(p, m, 'destination-in'); lay(g, p, how);
   };
-  for (const i of [0, 1, 2]) plate(i, top, foot, 4.6 * u, (p, dx, dy) => write(p, ctx, 'fillText', dx, dy));
+  for (const i of [0, 1, 2]) plate(i, top, foot, (3.2 + 1.4 * k) * u, (p, dx, dy) => write(p, ctx, 'fillText', dx, dy));
 
   // The marks: a cross in a ring for every plate, one on the other as well as they could be laid.
   const mark = (x, y) => { [...inks, black].forEach((ink, i) => { const [dx, dy] = off[i] || [0, 0]; g.save(); g.globalCompositeOperation = how; g.strokeStyle = ink; g.lineWidth = .9 * u; g.beginPath(); g.arc(x + dx * .3, y + dy * .3, 6 * u, 0, 6.283); g.moveTo(x + dx * .3 - 11 * u, y + dy * .3); g.lineTo(x + dx * .3 + 11 * u, y + dy * .3); g.moveTo(x + dx * .3, y + dy * .3 - 11 * u); g.lineTo(x + dx * .3, y + dy * .3 + 11 * u); g.stroke(); g.restore(); }); };
