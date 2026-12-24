@@ -932,7 +932,7 @@ html .dk-pile .leaf p { text-decoration: none; }
 .voices[data-front='1'] .vc:not(:nth-of-type(1)), .voices[data-front='2'] .vc:not(:nth-of-type(2)), .voices[data-front='3'] .vc:not(:nth-of-type(3)) { flex-grow: 0; }
 [data-narrow] .vz[data-part=sure] { grid-row: span 2; } [data-narrow] .vz:not([data-part=sure]) { grid-column: 2; } /* what is less sure stands under what is surer, beside the body */
 @media (forced-colors: active) { .vc-ground { display: none; } }
-.voices[data-drawn] .vz[data-part=sure] { --focus: var(--on-mind); }
+.voices[data-drawn] .vz[data-part=sure] { --focus: var(--on-mind); } .voices[data-drawn] .cl[data-status=contested] { --focus: var(--p-you); }
 .voices[data-drawn] .vz[data-part=sure] :is(h2, .cl:not([data-status=contested])) > .voice, .voices[data-drawn] .vz[data-part=sure] h2.voice { color: var(--on-mind); }
 .vc-over path { fill: none; stroke: var(--p-you); stroke-linecap: round; stroke-linejoin: round; }
 /* What you contested is crossed out by your hand, and your own words stand under it, on a scrap of your own paper. */
