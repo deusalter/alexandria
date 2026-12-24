@@ -14,6 +14,7 @@ import {
   reviseMemoryEntry,
   retractMemoryEntry,
   getExclusions,
+  chaptersForRules,
   entriesForRules,
   entriesNow,
   learnEntryRules,
@@ -366,7 +367,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       cachedPrivacy.exSize === exSize &&
       now - cachedPrivacy.ts < 5_000
     ) {
-      return { exclusions, archiveMap: { ...cachedPrivacy.archiveMap, entries: await entriesForRules(resolvedArchiveDir, exclusions) } };
+      return { exclusions, archiveMap: { ...cachedPrivacy.archiveMap, entries: await entriesForRules(resolvedArchiveDir, exclusions), chapters: await chaptersForRules(resolvedArchiveDir, exclusions) } };
     }
 
     let archiveMap;
@@ -408,7 +409,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         }
       }
       const entries = await entriesForRules(resolvedArchiveDir, exclusions);
-      archiveMap = { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries };
+      const chapters = await chaptersForRules(resolvedArchiveDir, exclusions);
+      archiveMap = { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters };
     }
     cachedPrivacy = { exMtime, exSize, archiveMap, hasFootnotes: needFootnotes, ts: now };
     return { exclusions, archiveMap };

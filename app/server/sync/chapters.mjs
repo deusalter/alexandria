@@ -4,9 +4,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, copyToTrash } from '../fs-atomic.mjs';
-import { hashOf } from '../given-ids.mjs';
 import { MAX_CHAPTER_N, formatChapterId, formatChapterKey, hashBytes, lastNumberIn, listDiskChapterNs, manuscriptDir } from '../manuscripts/paths.mjs';
-import { joinShared } from '../manuscripts/shared-numbers.mjs';
+import { joinShared, markOf } from '../manuscripts/shared-numbers.mjs';
 import { listTrashedChapterNs, trashedChapters } from '../manuscripts/trash.mjs';
 
 const PATIENCE_MS = 10 * 60 * 1000;
@@ -93,7 +92,7 @@ export async function bothDrafts(base, id, a, b, { patient = true } = {}) {
       const second = nameOf(c) < nameOf(other) ? other : c;
       if (next > MAX_CHAPTER_N) return null;
       // What you said to agents of either stays said of both.
-      const [was, now] = [Number(second.n), next].map(formatChapterKey), marks = [...(shared[was] || []), `${was}-${hashOf([nameOf(c), nameOf(other)].sort()).slice(0, 6)}`];
+      const [was, now] = [Number(second.n), next].map(formatChapterKey), marks = [...(shared[was] || []), markOf(was, c, other)];
       shared = joinShared(shared, { [was]: marks, [now]: marks });
       Object.assign(second, { n: next, id: formatChapterId(id, next) });
       next += 1;

@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
 import { asPutBack } from '../server/manuscripts/paths.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { getExclusions, isExcluded, listAlike, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { createManuscript } from '../server/writes.mjs';
@@ -104,6 +105,30 @@ try {
     const t = await two(['The Quay']); await t.write(t.a, add('Storm')); const at = path.join(t.a, 'manuscripts', t.id, 'manuscript.json'), old = await fs.readFile(at); await setExclusion(t.a, `${t.id}/02`); await t.write(t.b, add('Harbour')); await t.settled(await t.meet());
     await fs.writeFile(at, asPutBack(`manuscripts/${t.id}/manuscript.json`, old, await fs.readFile(at))); for (const nn of ['02', '03']) assert.equal(await isExcluded(t.a, `${t.id}/${nn}`), true, nn);
     await t.write(t.a, add('After')); for (const nn of ['02', '03']) assert.equal(await isExcluded(t.a, `${t.id}/${nn}`), true, nn + ' after a save');
+  });
+  /** An agent that asks the archive itself, as those outside the app do. `hears()`: whose words it is given. */
+  const agent = (dir, id) => {
+    const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' }), ask = async (name, args) => JSON.stringify(await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }));
+    return { close: () => mcp.close?.(), hears: async (titles) => { const all = [await ask('search_archive', { query: 'came' })]; for (const ref of [id, `${id}/02`, `${id}/03`]) all.push(await ask('read_passage', { ref })); return titles.filter((x) => all.some((said) => said.includes(`${x} came.`))); } };
+  };
+  await check('an agent that asks the archive itself is given neither chapter, also one that had asked before they met', async () => {
+    const t = await two(['The Quay']); await t.write(t.a, add('Storm')); await setExclusion(t.a, `${t.id}/02`); await t.write(t.b, add('Harbour')); await setExclusion(t.b, `${t.id}/02`); const early = agent(t.b, t.id); assert.deepEqual(await early.hears(['Harbour', 'Storm']), []);
+    await t.settled(await t.meet()); assert.deepEqual(await early.hears(['Harbour', 'Storm']), [], 'the one from before'); early.close(); for (const dir of [t.a, t.b]) { const its = agent(dir, t.id); assert.deepEqual(await its.hears(['Harbour', 'Storm']), []); its.close(); }
+    for (const [opened, other] of [['Zebra', 'Alpha'], ['Alpha', 'Zebra']]) {
+      const u = await two(['The Quay'], [], setExclusion); await u.write(u.a, add(opened)); await setAllowance(u.a, `${u.id}/02`); await u.write(u.b, add(other)); await u.settled(await u.meet());
+      const its = agent(u.b, u.id); assert.deepEqual(await its.hears(['Alpha', 'Zebra']), [], opened + ' was opened'); await setAllowance(u.b, await refOf(u, opened)); assert.deepEqual(await its.hears(['Alpha', 'Zebra']), [opened], opened + ' opened again'); its.close();
+    }
+  });
+  await check('what was opened there does not open your chapter of that number here while the two lists are not one yet, or cannot be read', async () => {
+    const t = await two(['The Quay'], [], setExclusion), ref = `${t.id}/02`; await t.write(t.a, add('Zebra')); await setAllowance(t.a, ref); await t.write(t.b, add('Alpha')); const list = path.join('manuscripts', t.id, 'manuscript.json'), rules = path.join('privacy', 'exclusions.json');
+    await fs.copyFile(path.join(t.a, rules), path.join(t.b, rules)); const mine = await fs.readFile(path.join(t.b, list), 'utf8'), theirs = await fs.readFile(path.join(t.a, list), 'utf8'), copy = path.join(t.b, path.dirname(list), COPY(list));
+    const closed = async (what) => { assert.equal(await isExcluded(t.b, ref), true, what); const its = agent(t.b, t.id); assert.deepEqual(await its.hears(['Alpha', 'Zebra']), [], what); its.close(); };
+    await fs.writeFile(copy, theirs); await closed('beside it'); const said = await reconcileSyncArchive(t.b, { autoMerge: true, cleanCache: false }); assert.equal(said.status.incomplete.length, 1, 'its words have not come'); await closed('waiting for the words'); await fs.rm(copy);
+    await fs.writeFile(path.join(t.b, list), `<<<<<<< HEAD\n${mine.trimEnd()}\n=======\n${theirs.trimEnd()}\n>>>>>>> other\n`); await closed('both in one'); await fs.writeFile(path.join(t.b, list), mine.slice(0, mine.length / 2)); await closed('half of it');
+  });
+  await check('a list that git wrote two into, or that cannot be read, opens nothing that was closed by the number it had', async () => {
+    const t = await two(['The Quay']); await t.write(t.a, add('Storm')); await setExclusion(t.a, `${t.id}/02`); await t.write(t.b, add('Harbour')); await t.settled(await t.meet()); const at = path.join(t.a, 'manuscripts', t.id, 'manuscript.json'), now = (await fs.readFile(at, 'utf8')).trimEnd();
+    for (const text of [`<<<<<<< HEAD\n${now}\n=======\n${now.replace('"Salt"', '"Salt and Sand"')}\n>>>>>>> other\n`, now.replace('"title"', '"title')]) { await fs.writeFile(at, text); for (const nn of ['02', '03']) assert.equal(await isExcluded(t.a, `${t.id}/${nn}`), true, nn); }
   });
   await check('another title and nothing else on one, other words elsewhere on the other: the new title stays, whichever list is the later', async () => {
     for (const [renames, writes] of [['a', 'b'], ['b', 'a']]) for (const words of ['Short.\n', 'Reyes came down in the evening, and stood there a long while.\n']) {

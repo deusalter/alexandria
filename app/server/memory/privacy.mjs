@@ -172,9 +172,12 @@ export async function loadArchiveExclusionMap(archiveDir) {
 
   const rules = await getExclusions(archiveDir);
   const entries = await entriesForRules(archiveDir, rules);
-  const chapters = [...rules.items, ...rules.allow].some((x) => isChapterRef(x.ref)) ? await chaptersOfTwo(archiveDir) : null;
+  const chapters = await chaptersForRules(archiveDir, rules);
   return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters };
 }
+
+/** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
+export const chaptersForRules = async (archiveDir, rules) => ([...rules.items, ...rules.allow].some((x) => isChapterRef(x.ref)) ? chaptersOfTwo(archiveDir) : null);
 
 /**
  * What the entries say about their ids, for the `entries` of a map given to `matchExclusion`; null when no rule is
