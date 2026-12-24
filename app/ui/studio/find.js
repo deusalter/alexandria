@@ -36,7 +36,7 @@ export function search(state, q, o = {}) {
 
 // The words of a line from one position to another as the page shows them: without the signs of italics, of a quotation,
 // a heading or a list, and without the stroke before a sign that is meant.
-function asShown({ text, from: base }, from, to) {
+export function asShown({ text, from: base }, from, to) {
   const lead = Object.values(LEAD).map((re) => re.exec(text)?.[0]).find(Boolean) || '', off = [[0, /\d/.test(lead) ? 0 : lead.length]];
   for (const p of pieces(text.slice(lead.length), lead.length)) if (p.kind === 'esc') off.push([p.from, p.from + 1]); else if (p.a) off.push([p.from, p.from + p.a], [p.to - p.b, p.to]);
   let out = '', at = from - base; const end = to - base;

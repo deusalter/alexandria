@@ -3,6 +3,7 @@
 import { EditorState, Prec, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { h, picture } from '../js/dom.js';
+import { asShown } from '../studio/find.js';
 import { pictureIn, turned } from '../studio/picture.js';
 import { lines } from '../studio/setting.js';
 import { bodyOf, indexAt, section, sectionOf } from '../studio/text.js';
@@ -11,6 +12,7 @@ import { nameIt, placeIn, spotFor } from './late.js';
 const TAKEN = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml,image/bmp', isPicture = (f) => /^image\//.test(f.type), addressOf = (id, name) => `/api/manuscripts/${encodeURIComponent(id)}/pictures/${encodeURIComponent(name)}`;
 // The picture whose line this is: its caption stands from a to b in the text.
 const on = (line) => { const p = pictureIn(line.text); return p && { ...p, line, a: line.from + p.a, b: line.from + p.b }; }, at = (st, pos) => on(st.doc.lineAt(pos));
+const LARGE = '.ed-plate img.large';   // there is more of it to see than the page shows, by the rule of a book's pictures (reader/set.js)
 const clamp = (p, pos) => Math.min(Math.max(pos, p.a), p.b), oneLine = (s) => s.replace(/\s*\n\s*/g, ' ');
 
 // ---- what typing and deleting may not break ----
@@ -71,7 +73,7 @@ function under(view, x, y) {
 
 const open = new Map();   // the pictures of the draft that is open, by its id
 
-// room: { id, api, root, view(), say(text, act), toast(text) once the draft is left }
+// room: { id, api, root, view(), scale(), say(text, act), toast(text) once the draft is left }
 export function makePictures(room) {
   const sizes = new Map(), coming = new Set(), work = new Set(); let dead = false, saved = null;
   // How large they are is learned before the page is set, when there are any.
@@ -79,10 +81,19 @@ export function makePictures(room) {
   // The picture as it stands in the page. Its size is known before it is there, so the lines under it do not move.
   function draw(name, view) {
     const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name), keep = ([w, k]) => { img.style.setProperty('--w', w); img.style.setProperty('--h', k); img.classList.add('sized'); }; if (size) keep(size);
-    img.addEventListener('load', () => { const is = [img.naturalWidth, img.naturalHeight]; if (is[0] && is[1]) { sizes.set(name, is); keep(is); } /* as it is seen, also when it was turned */ if (!dead) view.requestMeasure(); });
+    let pressed = false; img.addEventListener('mousedown', (e) => { pressed = !e.button && !e.shiftKey && img.matches(LARGE) && (view.state.readOnly || !!img.closest('.ed-at')); if (pressed) e.preventDefault(); }); img.addEventListener('click', () => { if (pressed) nearer(img, view); });
+    img.addEventListener('load', () => { const is = [img.naturalWidth, img.naturalHeight]; const drawn = /\.svg$/i.test(name); if (drawn) img.dataset.drawn = ''; img.classList.toggle('large', drawn || Math.max(...is) > 640); if (is[0] && is[1]) { sizes.set(name, is); keep(is); } /* as it is seen, also when it was turned */ if (!dead) view.requestMeasure(); });
     img.addEventListener('error', () => { box.classList.add('gone'); box.replaceChildren(name + ' is missing'); if (!dead) view.requestMeasure(); }, { once: true });
     box.append(img); return box;
   }
+  // Looked at closely, as a picture in a book is. Pressed once the caret goes to its caption, as anywhere on the page; pressed again it comes nearer.
+  let plate = null; const drawnNear = async () => { plate ||= import('../reader/plate.js').then((m) => dead ? null : m.makePlate({ host: room.root, scale: room.scale, onClose: (from) => { const v = from.tagName === 'IMG' ? room.view() : EditorView.findFromDOM(from); if (v) v.focus(); else from.focus({ preventScroll: true }); } }), () => null); return plate = await plate; };
+  async function nearer(img, view) {
+    if (!await drawnNear() || !img.isConnected) return; const p = at(view.state, view.posAtDOM(img)); plate.show(img, { said: p ? asShown(p.line, p.a, p.b).replace(/\[\^[^\]\s]+\]|<!--.*?-->/g, '').trim() : '', lang: view.contentDOM.lang });
+  }
+  /** The one whose caption you are in, or else the one in sight. */
+  async function look() { const box = document.activeElement?.closest('.cm-scroller') || room.view().scrollDOM; if (!await drawnNear()) return; const img = plate.inSight(box, '.ed-at ' + LARGE) || plate.inSight(box, LARGE); if (img) nearer(img, EditorView.findFromDOM(box)); }
+  const back = () => { if (plate?.open) { plate.close(true); room.view()?.focus(); } }, key = (e) => !!plate?.open && !e.ctrlKey && !e.metaKey && !e.altKey && plate.key(e);
   // It stands after the paragraph the caret was in when you brought it, or where that one is empty. The caret goes to its caption, unless you have gone on.
   function put(src, place) {
     const view = room.view(), st = view.state, s = section(st, indexAt(st, place.at)); if (s?.kind !== 'chapter') throw new Error('Its place is gone.'); const follow = st.selection.main.head === place.at; let line = st.doc.lineAt(Math.max(s.body, place.at)); const blank = !line.text.trim();
@@ -122,9 +133,9 @@ export function makePictures(room) {
     }))];
   const me = { take }; open.set(room.id, me); const still = () => (work.size ? Promise.all([...work]) : null);
   return {
-    extensions, learn, draw, bring, still, choose: () => field.click(),
+    extensions, learn, draw, bring, still, choose: () => field.click(), look, back, key,
     // before: what is still being saved of the draft. -> what is still being brought in, or null
     leave(before) { if (open.get(room.id) === me) open.delete(room.id); saved = Promise.resolve(before).catch(() => {}); const st = room.view()?.state; if (st && !dead) for (const p of coming) { const s = section(st, indexAt(st, p.at)); p.was = { n: s.n, ...placeIn(bodyOf(st, s), p.at - s.body) }; } dead = true; return still(); },
-    destroy() { this.leave(saved); field.remove(); },
+    destroy() { this.leave(saved); field.remove(); plate?.destroy?.(); },
   };
 }
