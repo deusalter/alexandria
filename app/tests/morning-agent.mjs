@@ -203,6 +203,18 @@ try {
       const said = async (...p) => (await runConversationTurn(dir, { agent: 'claude', prompt: 'Compose my morning page anew', place: 'morning', state: { supportedVerbs: ['morning.compose'] }, runner: async ({ onDelta }) => onDelta(`It is laid.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: page(...p).do })}\n\`\`\``) })).do.length; // in a conversation too
       assert.deepEqual([await said('t-sea-2:3', 'Nobody on board could swim.'), await said('t-sea-2:2', 'They were let down on ropes.')], [0, 1], 'not the same in a conversation');
       at(null); await no('t-sea-2:2', 'They were let down on ropes.'); await yes('t-sea-1:3', 'At the end the ship goes down.');
+      // A chapter that begins with a picture: its first words are where you are.
+      put('books/w-sea/text/002.json', { id: 't-sea-2', workId: 'w-sea', n: 2, title: 'Part 2', blocks: [{ id: 't-sea-2:1', n: 1, kind: 'image', src: 'assets/boat.png' }, ...['The boat was named for a widow.', 'They were let down on ropes.'].map((text, i) => ({ id: `t-sea-2:${i + 2}`, n: i + 2, kind: 'p', text }))] });
+      at({ textId: 't-sea-2', block: null, at: 0 }); await yes('t-sea-2:2', 'The boat was named for a widow.'); await no('t-sea-2:3', 'They were let down on ropes.');
+      // The picture may have words of its own under it, and you may have stopped at it: you are at the paragraph below, and no further.
+      const parts = (...blocks) => put('books/w-sea/text/002.json', { id: 't-sea-2', workId: 'w-sea', n: 2, title: 'Part 2', blocks: blocks.map(([kind, text], i) => ({ id: `t-sea-2:${i + 1}`, n: i + 1, kind, ...(text ? { text } : { src: 'assets/boat.png' }) })) });
+      const first = ['p', 'The boat was named for a widow.'], next = ['p', 'They were let down on ropes.'], picture = ['image', 'The boat, from a photograph.'];
+      for (const [name, blocks, place] of [['opened at a picture with a caption', [picture, first, next], null], ['opened at a heading', [['h', 'The launch'], first, next], null], ['stopped at a bare picture', [['image'], first, next], 't-sea-2:1'], ['stopped at a caption', [picture, first, next], 't-sea-2:1']]) {
+        parts(...blocks); at({ textId: 't-sea-2', block: place, at: 0 }); console.log(`     ${name}`);
+        await yes('t-sea-2:2', first[1]); assert.match(told[0], /\[t-sea-2:2\] The boat was named/); await no('t-sea-2:3', next[1]);
+      }
+      // A picture that ends the chapter: what stands before it you have read.
+      parts(first, next, ['image']); at({ textId: 't-sea-2', block: 't-sea-2:3', at: 0 }); await yes('t-sea-2:2', next[1]); assert.match(told[0], /in \[t-sea-2:2\]/); await no('t-sea-3:1', 'The coffin came up last of all.');
       // What you marked you have read, wherever you stopped last.
       put('notes/w-sea.jsonl', JSON.stringify({ id: 'a-2', textId: 't-sea-3', block: 't-sea-3:1', target: 't-sea-3:1', workId: 'w-sea', kind: 'mark', start: 0, end: 31, quote: 'The coffin came up last of all.', created: '2026-12-12' }) + '\n'); await yes('t-sea-3:1', 'The coffin came up last of all.');
     } finally { resetAgentRunner(); await srv.close(); }
