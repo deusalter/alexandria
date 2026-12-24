@@ -5,15 +5,15 @@ import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
-import { ask, b, fileName, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
+import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
-import { placeIn, renderEmbed } from './embed.js';
+import { linksOf, placeIn, renderEmbed } from './embed.js';
 import { outline } from './outline.js';
 import { sheet } from './sheet.js';
-import { KINDS, offer, useAsTemplate } from './templates.js';
+import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
 import { failed } from './undo.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
@@ -25,8 +25,11 @@ function picture(path, more) {
   return img;
 }
 const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks: [], embeds: [], backlinks: [] };
+/* P.beside, when it stands beside another page (mind/note-beside.js): what is told there and not in the address. */
 export async function note(P, at) {
+  const moves = movesAhead(); // asked before the note is read: it may be moved meanwhile
   let n;
+  const lead = (path, how, at) => (P.beside ? P.beside.to(path, at) : go(toNote(path) + (at ? '?at=' + encodeURIComponent(at) : ''), how));
   // A slow one has its name already.
   const name = P.path && h('h1', { class: 'ns-title' }, stem(P.path)),
     slow = setTimeout(() => name && P.leaf.append(name), 300);
@@ -36,6 +39,7 @@ export async function note(P, at) {
   } catch (e) {
     arrived();
     if (!P.page.isConnected) return;
+    if (P.beside && e.status === 404) return P.beside.none();
     const gone = e.status === 404,
       said = h(
         'div',
@@ -67,43 +71,56 @@ export async function note(P, at) {
       return s; // a % that stands for itself
     }
   };
-  /* [[Beds]], Beds.md#Soil and ./Beds.md are one note, however the link is written. */
-  const named = t => plain(t).split('#')[0].replace(/^\.\//, '').replace(/\.md$/i, '');
-  const found = new Map();
-  const learned = links => links.forEach(l => found.set(named(l.target), l));
-  learned(n.outgoingLinks || []);
-  const resolved = t => found.get(named(t));
+  const { learn: learned, find: resolved } = linksOf(n.outgoingLinks);
+  const spot = target => (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '');
   const link = (target, shown) => {
+    target = target.trim();
     const l = resolved(target),
-      path = l && l.resolvedPath;
+      path = l && l.resolvedPath,
+      at = target.indexOf('#'),
+      here = !at || (at > 0 && !!path && path === P.path); // in this note: it goes there each time, and nothing is read again
     return h(
       'a',
       {
         class: 'wl' + (l && !path ? ' new' : ''),
         'data-to': path ? null : target,
-        href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '') : '#',
-        onclick: path
-          ? null
-          : e => {
+        href: path ? toNote(path) + spot(target) : '#',
+        onclick: here
+          ? e => {
+              if (e.ctrlKey || e.metaKey || e.shiftKey) return;
               e.preventDefault();
-              follow(target, l);
-            },
+              arrive(target.slice(at + 1));
+            }
+          : path
+            ? null
+            : e => {
+                e.preventDefault();
+                follow(target, l);
+              },
       },
       shown,
     );
   };
-  async function follow(target, l, from = P.path) {
-    // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in
-    await save();
+  /** The folder that ./ and ../ lead to from this one, never above the first. */
+  const walk = (home, way) => {
+    const at = home ? home.split('/') : [];
+    for (const step of way.split('/')) if (step === '..') at.pop(); else if (step && step !== '.') at.push(step);
+    return at.join('/');
+  };
+  async function follow(target, l, from) {
+    // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in, when that is shown in this one
+    if (!from && target.startsWith('#')) return arrive(target.slice(1));
+    await save(); // a new note has its place only now
     try {
-      const x = l ? null : await ask('/api/notes/resolve', { target, from });
+      const x = l ? null : await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
       const path = x && x.resolvedPath;
-      if (path) return go(toNote(path));
+      if (path) return lead(path, undefined, target.split('#').slice(1).join('#'));
       const to = target.split('#')[0].replace(/^\/+/, ''),
-        folder = to.includes('/') ? parent(to) : from === P.path ? P.folder : parent(from);
+        home = from ? parent(from) : P.folder,
+        folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
       const made = await api('POST', '/api/notes/file', { folder, title: to.split('/').pop(), content: '' });
       forget();
-      go(toNote(made.note.path));
+      lead(made.note.path);
     } catch (e) {
       failed(e);
     }
@@ -144,7 +161,7 @@ export async function note(P, at) {
     'data-kept': 'yes',
     spellcheck: 'true',
   });
-  title.value = untitled ? '' : stem(P.path);
+  title.value = untitled ? P.called || '' : stem(P.path);
   const heading = h('h1', { class: 'sr-only' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
     title.style.height = '0';
@@ -179,14 +196,25 @@ export async function note(P, at) {
   const names = offer('note', {
     start: !P.path,
     empty: () => !body.text().trim(),
-    vars: () => ({ title: title.value.trim(), folder: P.folder, date: iso() }),
+    vars: () => ({ title: OPEN.title, folder: P.folder, date: iso() }),
     give: (text, at, own) => {
-      if (!P.path) given = text;
-      body.fill(text, at, own); // one that writes itself in leaves you at the name
-      names.sync();
+      begun = { text, at };
+      say(own); // one that writes itself in leaves you at the name
     },
     back: () => body.start(),
   });
+  /* The template that began this note, its name left open. The note's name stands in it as you write it, for as long as
+     nothing else is written on the page. */
+  let begun = null;
+  const say = (own, again) => {
+    const now = withName(begun, title.value.trim().replace(/\s+/g, ' '));
+    if (again && now.text === begun.says) return;
+    begun.says = now.text;
+    if (!P.path) given = now.text;
+    body.fill(now.text, now.at, own, again);
+    names.sync(); // the name may be all that is on the page
+  };
+  const nameIn = () => begun && body.text() === begun.says && say(true, true);
   /** Nothing of yours is on the page. */
   const blank = text => !text.trim() || text === given;
 
@@ -208,8 +236,41 @@ export async function note(P, at) {
     clearTimeout(timer);
     return inTurn(write);
   }
+  /* Its folder, or the note itself, took another name while it was open: from now on it is saved there. */
+  P.shift = () => inTurn(shift);
+  async function shift() {
+    while (moves.any()) {
+      const moved = await moves.next();
+      if (!moved) continue;
+      const path = P.path && newName(P.path, moved),
+        folder = path ? parent(path) : newName(P.folder, moved);
+      if (!path && folder === null) continue;
+      P.folder = folder;
+      let now = null;
+      if (path) {
+        P.path = path;
+        now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
+        // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
+        if (now && (now.content === saved || body.text() === saved)) {
+          if (now.content !== saved) body.set(now.content);
+          saved = now.content;
+          mtime = now.mtimeMs;
+          rev = now.rev || null;
+        }
+      }
+      if (P.beside && path && P.page.isConnected) P.beside.named(P.path); // what it stands beside keeps the new name
+      if (nowOpen() !== P) continue;
+      replace(P.path ? toNote(P.path) : [HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
+      P.redrawColumn(true);
+      if (now) {
+        learn(now); // its links lead where the notes are now
+        aside.say(now);
+      }
+    }
+  }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept. */
   async function write() {
+    if (moves.any()) await shift();
     const text = body.text();
     if (!P.path) return make(text);
     if (text === saved) return;
@@ -236,7 +297,7 @@ export async function note(P, at) {
         saved = text;
         forget();
         toast('This note changed somewhere else. What you wrote is beside it.', 8000);
-        if (nowOpen() === P) go(toNote(mine.path), { replace: true });
+        if (P.beside || nowOpen() === P) lead(mine.path, { replace: true });
       } catch (x) {
         toast('Not saved. Copy your words before you leave.', 12000);
       }
@@ -270,7 +331,7 @@ export async function note(P, at) {
   function learn(now) {
     emit('notes:changed');
     n.embeds = now.embeds || n.embeds;
-    learned(now.outgoingLinks || []);
+    learned(now.outgoingLinks);
     for (const x of body.el.querySelectorAll('a[data-to]')) {
       const l = resolved(x.dataset.to);
       if (l && (l.resolvedPath || !x.classList.contains('new'))) x.replaceWith(link(x.dataset.to, [...x.childNodes]));
@@ -295,7 +356,8 @@ export async function note(P, at) {
   }
   /** The first words of a new note make its file. */
   async function make(text) {
-    let asked = title.value;
+    let asked = title.value,
+      named = true;
     const name = fileName(asked);
     if (blank(text) && !name) return;
     const post = title => api('POST', '/api/notes/file', { folder: P.folder, title, content: text });
@@ -304,8 +366,13 @@ export async function note(P, at) {
       made = await post(name).catch(e => {
         if (e.status !== 409) throw e;
         toast('There is already a note called ' + name + '.');
-        if (title.value === asked) title.value = asked = '';
+        if (title.value === asked) {
+          title.value = asked = '';
+          nameIn();
+          text = body.text();
+        }
         fit();
+        named = false;
         return post('');
       });
     } catch (e) {
@@ -318,11 +385,12 @@ export async function note(P, at) {
     mtime = made.note.mtimeMs;
     rev = made.note.rev || null;
     saved = text;
-    untitled = !fileName(title.value);
+    untitled = !(name && named); // a name you give meanwhile is asked for next
     sayName(asked);
     learn(made.note);
     aside.say(made.note);
     forget(P.folder);
+    if (P.beside) return P.beside.named(P.path);
     if (nowOpen() !== P) return nowOpen()?.redrawColumn?.(true);
     replace(toNote(P.path));
     P.redrawColumn(true);
@@ -348,9 +416,11 @@ export async function note(P, at) {
    *  and so is a name you gave after the one that was asked for: it is next. */
   function sayName(asked = title.value) {
     if (!P.path || document.activeElement === title || title.value !== asked) return;
-    title.value = untitled ? '' : stem(P.path);
+    title.value = called();
     fit();
   }
+  /** The name it has; nothing while that is only what the file had to be called. */
+  const called = () => (P.path && !untitled ? stem(P.path) : '');
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
   async function rename() {
     await write();
@@ -381,23 +451,33 @@ export async function note(P, at) {
       }
       aside.say(now);
     } catch (e) {
-      if (title.value === asked) title.value = stem(P.path);
+      if (title.value === asked) {
+        title.value = called();
+        nameIn();
+        await write();
+      }
       fit();
       failed(e);
       refused = true;
     }
-    if (nowOpen() === P) replace(toNote(P.path));
+    if (P.beside) P.beside.named(P.path);
+    else if (nowOpen() === P) replace(toNote(P.path));
     nowOpen()?.redrawColumn?.(true);
     return !refused;
   }
-  title.addEventListener('input', fit);
+  /** The name it had, before you wrote another. */
+  function unnamed() {
+    title.value = called();
+    nameIn();
+    fit();
+  }
+  title.addEventListener('input', () => (fit(), nameIn()));
   title.addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && title.selectionStart === title.value.length)) {
       e.preventDefault();
       body.start();
     } else if (e.key === 'Escape') {
-      title.value = P.path ? stem(P.path) : '';
-      fit();
+      unnamed();
       title.blur();
     }
   });
@@ -410,7 +490,7 @@ export async function note(P, at) {
       { class: 'ns-head' },
       heading,
       title,
-      h(
+      !P.beside && h(
         'button',
         {
           type: 'button',
@@ -447,12 +527,15 @@ export async function note(P, at) {
   P.leaf.append(scroll);
   fit();
   document.fonts.ready.then(fit);
-  const aside = margin(P, n, scroll, body.el),
+  const aside = margin(P, n, scroll, body.el, body.written),
     heads = outline(P.col, scroll, body);
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
+  P.words = body;
+  P.leave = () => (document.activeElement === title ? unnamed() : body.close()); // Esc, wherever you are in it
   if (!P.path) title.focus({ preventScroll: true });
-  if (at) {
+  /** To a heading or a block of this note. */
+  function arrive(at) {
     const t = placeIn(body.el, body.text(), at);
     for (let c = t; (c = c?.closest('.md-call.is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
     if (t) t.scrollIntoView({ block: at.startsWith('^') ? 'center' : 'start' });
@@ -461,6 +544,7 @@ export async function note(P, at) {
       setTimeout(() => t.classList.remove('arrived'), 1400);
     }
   }
+  if (at) arrive(at);
   P.stop.push(async () => {
     clearTimeout(timer);
     body.close();

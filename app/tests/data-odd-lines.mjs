@@ -147,5 +147,5 @@ try {
   await srv?.close?.();
   await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
 }
-if (failed) console.log(`failed: ${failed}`);
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
