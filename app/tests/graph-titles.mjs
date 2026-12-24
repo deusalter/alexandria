@@ -42,6 +42,14 @@ test('a question stays a question, and no name ends in half a title of a person'
   assert.equal(fitName('Moby-Dick; or, The Whale', 14), 'Moby-Dick');
   assert.equal(fitName('The Strange Case of Dr. Jekyll and Mr. Hyde', 40), 'The Strange Case of Dr. Jekyll and…');
   assert.equal(fitName('Conversations of the late Prof. Dr. Heidenreich', 36), 'Conversations of the late…');
+  assert.equal(fitName('What Is an American? Wait? Letters from a Farmer', 25), 'What Is an American?');
+});
+test('where too little would be left, a name ends in a short word rather than in half a word', () => {
+  assert.equal(fitName('The Philosophy of Prof. Dr. Schopenhauer and His Followers', 38), 'The Philosophy of Prof. Dr…');
+  assert.equal(fitName('The Life of Dr. Livingstone · Chapter 10', 38), 'The Life of Dr… · Chapter 10');
+  assert.equal(fitName('Notes on St. Augustine · Book X: Memory', 38), 'Notes on St… · Book X: Memory');
+  assert.equal(fitName('The Works of J. R. R. Tolkien · On Fairy-Stories', 44), 'The Works of J. R. R… · On Fairy-Stories');
+  assert.equal(fitName('Mr. and Mrs. Bridge · Chapter 1: The House', 38), 'Mr. and Mrs… · Chapter 1: The House');
 });
 test('a place in a text stays, as it tells two of them apart', () => {
   const [a, b] = [12, 13].map(n => fitName(`Rise O Days from Your Fathomless Deeps and Then Some · ¶${n}`, 40));
