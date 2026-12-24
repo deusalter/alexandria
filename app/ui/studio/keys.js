@@ -45,7 +45,7 @@ function nextItem(st, r) {
     const out = above.find((x) => x.deep < it.deep), sign = out ? nextSign(out) : full(line.number - 1) ? '\n' : '', tail = !out && full(line.number + 1) ? '\n' : '';
     return { changes: [{ from: line.from, to: line.to, insert: sign + tail }, ...(out ? countOn(st, line, out) : [])], selection: { anchor: line.from + sign.length } };
   }
-  const last = doc.lineAt(r.to), below = last.number + 2 <= doc.lines && ITEM.exec(doc.line(last.number + 2).text), apart = above.length ? !full(line.number - 1) : !full(last.number + 1) && below?.[1].length === it.deep && !below[2] === !it.m[2];
+  const last = doc.lineAt(r.to), below = last.number + 2 <= doc.lines ? ITEM.exec(doc.line(last.number + 2).text) : null, apart = above.length ? !full(line.number - 1) : !full(last.number + 1) && below?.[1].length === it.deep && !below[2] === !it.m[2];
   let from = r.from, to = r.to; while (from > line.from + it.m[0].length && doc.sliceString(from - 1, from) === ' ') from--; while (doc.sliceString(to, to + 1) === ' ') to++;
   const insert = (apart ? '\n\n' : '\n') + nextSign(it); return { changes: [{ from, to, insert }, ...countOn(st, last, it)], selection: { anchor: from + insert.length } };
 }

@@ -29,12 +29,13 @@ await Promise.all([
     await press(p, 'ArrowLeft'); await press(p, 'Delete'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.Second'), 'Delete joins too'); await press(p, 'Shift+Enter'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.\nSecond'), 'a single break');
   }),
   t.runner.check('Enter in a list goes on with the next item, counts on, and in an empty item comes out of the list', async () => {
-    const goes = async (text, at, keys, want, what) => {
-      const p = await open({ manuscript: { chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }] }, texts: { '01': text, '02': 'After.' } }); await p.evaluate(([at]) => window.at(at, at.length), [at]);
-      for (const k of keys) await (k === 'Enter' ? press(p, k) : p.keyboard.type(k)); equal([await ch(p, 'c1'), await ch(p, 'c2')], [want, 'After.'], what); return p;
+    const goes = async (text, at, keys, want, what, last) => {
+      const p = await open(last ? { manuscript: { chapters: [{ n: 1, title: 'One' }] }, texts: { '01': text } } : { manuscript: { chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }] }, texts: { '01': text, '02': 'After.' } }); await p.evaluate(([at]) => window.at(at, at.length), [at]);
+      for (const k of keys) await (k === 'Enter' ? press(p, k) : p.keyboard.type(k)); equal((await all(p)).map((x) => x[2]), last ? [want] : [want, 'After.'], what); return p;
     };
     await Promise.all([
       goes('He took:', 'He took:', ['Enter', '- bread', 'Enter', 'salt', 'Enter', 'a lamp', 'Enter', 'Enter', 'And no more.'], 'He took:\n\n- bread\n- salt\n- a lamp\n\nAnd no more.', 'a list as you write it'),
+      goes('He took:', 'He took:', ['Enter', '1. bread', 'Enter', 'salt', 'Enter', 'Enter', 'No more.'], 'He took:\n\n1. bread\n2. salt\n\nNo more.', 'also where the manuscript ends', true),
       goes('1. one\n\n2. two\n\n3. three\n\nText.', 'one', ['Enter', 'new'], '1. one\n\n2. new\n\n3. two\n\n4. three\n\nText.', 'as far apart as the others, and those below count on').then(async (p) => { await press(p, 'Control+z', 'Control+z', 'Control+z'); equal(await ch(p, 'c1'), '1. one\n\n2. two\n\n3. three\n\nText.', 'and undone'); }),
       goes('1. one\n   - deep\n2. two', 'deep', ['Enter', 'Enter', 'next'], '1. one\n   - deep\n2. next\n3. two', 'one step out'),
       goes('1. one\n   1. deep\n2. two\n   2. low', 'deep', ['Enter', 'x'], '1. one\n   1. deep\n   2. x\n2. two\n   2. low', 'the numbers of another item stay'),
