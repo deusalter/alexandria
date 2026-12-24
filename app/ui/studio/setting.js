@@ -87,11 +87,22 @@ export function pieces(text, base = 0, out = []) {
   return out;
 }
 export const LEAD = { h: /^#{1,3}\s+/, q: /^>\s?/, li: LI };
+// What of a line the page does not show, as [from, to]: the signs of italics, of a quotation, a heading, a dash, the stroke
+// before a sign that is meant, notes and the numbers of footnotes. name: it is a chapter's, so nothing in front is a sign.
+export function unseen(text, name) {
+  const lead = name ? '' : (DEF.exec(text) || Object.values(LEAD).map((re) => re.exec(text)).find(Boolean))?.[0] || '', off = [[0, LI.exec(text)?.[2] ? 0 : lead.length]];
+  for (const p of pieces(text.slice(lead.length), lead.length)) if (p.kind === 'esc') off.push([p.from, p.from + 1]); else if (p.a) off.push([p.from, p.from + p.a], [p.to - p.b, p.to]); else if (p.kind !== 'cite') off.push([p.from, p.to]);
+  return off.sort((x, y) => x[0] - y[0]);
+}
+export function shown(text, off = unseen(text), from = 0, to = text.length) {
+  let out = '', at = from; for (const [a, b] of off) { if (a > at) out += text.slice(at, Math.min(a, to)); at = Math.max(at, b); if (at >= to) return out; }
+  return out + text.slice(at, to);
+}
+export const shownName = (title) => shown(title, unseen(title, true)).trim();
 // The words of a text without any of its signs: of a picture its caption, of a table its cells, of a link what it is called by.
 export const spoken = (text) => captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')).split('\n').map((l) => {
-  if (/^\s*\|?\s*:?-{3,}[\s|:-]*$/.test(l)) return ''; const row = /^\s*\|/.test(l), lead = /^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/.exec(l)?.[0].length || 0; let out = '', at = lead;
-  const off = pieces(l.slice(lead), lead).flatMap((p) => (p.a ? [[p.from, p.from + p.a], [p.to - p.b, p.to]] : [[p.from, p.kind === 'esc' ? p.from + 1 : p.to]])).sort((a, b) => a[0] - b[0]);
-  for (const [a, b] of off) { out += l.slice(at, Math.max(at, a)); at = Math.max(at, b); } out = (out + l.slice(at)).replace(/!?\[([^\]]*)\]\([^()\s]*\)/g, '$1'); return row ? out.replace(/\|/g, ' ') : out;
+  if (/^\s*\|?\s*:?-{3,}[\s|:-]*$/.test(l)) return ''; const row = /^\s*\|/.test(l), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
+  const out = shown(t, [...unseen(t, true), ...cited].sort((x, y) => x[0] - y[0])).replace(/!?\[([^\]]*)\]\([^()\s]*\)/g, '$1'); return row ? out.replace(/\|/g, ' ') : out;
 }).join(' ').replace(/\s+/g, ' ').trim();
 
 // ---- drawing ----

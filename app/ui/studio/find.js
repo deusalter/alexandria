@@ -5,10 +5,10 @@ import { Decoration, EditorView } from '../vendor/codemirror/view.js';
 import { keyLabel } from '../js/commands.js';
 import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
-import { indexAt, section, sections } from './text.js';
+import { indexAt, places, section, sections } from './text.js';
 import { footnotes } from './sides.js';
 import { hiddenIn, pictureIn } from './picture.js';
-import { LEAD, pieces } from './setting.js';
+import { pieces, shown, unseen } from './setting.js';
 import { lay, mark as only } from './rows.js';
 
 const MOST = 400, HIT = Decoration.mark({ class: 'ed-hit' }), HERE = Decoration.mark({ class: 'ed-hit here' }), tell = StateEffect.define();
@@ -34,19 +34,27 @@ export function search(state, q, o = {}) {
   return out;
 }
 
-// The words of a line from one position to another as the page shows them: without the signs of italics, of a quotation,
-// a heading or a list, and without the stroke before a sign that is meant.
-function asShown({ text, from: base }, from, to) {
-  const lead = Object.values(LEAD).map((re) => re.exec(text)?.[0]).find(Boolean) || '', off = [[0, /\d/.test(lead) ? 0 : lead.length]];
-  for (const p of pieces(text.slice(lead.length), lead.length)) if (p.kind === 'esc') off.push([p.from, p.from + 1]); else if (p.a) off.push([p.from, p.from + p.a], [p.to - p.b, p.to]);
-  let out = '', at = from - base; const end = to - base;
-  for (const [a, b] of off.sort((x, y) => x[0] - y[0])) { if (a > at) out += text.slice(at, Math.min(a, end)); at = Math.max(at, b); if (at >= end) return out; }
-  return out + text.slice(at, end);
+const tidy = (t) => t.replace(/\s*\n\s*/g, ' '), bare = (t) => tidy(t.replace(/<!-- ax-[^\n]*?-->|<!--\s?|\s?-->/g, ''));   // what is left of a note over several lines
+// state, a place found -> the words before and after it, as the page shows them. Each line is read once, as long as the
+// text stays. In a note to yourself its own words are the line.
+export function inLines() {
+  let doc = null, read = new Map();
+  const line = (state, pos) => {
+    if (doc !== state.doc) { doc = state.doc; read = new Map(); } const l = doc.lineAt(pos); let it = read.get(l.from);
+    if (!it) { const by = state.field(places).find((e) => e.pos === l.from)?.len || 0, p = pictureIn(l.text), rest = l.text.slice(by); it = { from: l.from, text: l.text, a: p?.a || by, b: p ? p.b : l.text.length, off: unseen(rest, !!by).map(([a, b]) => [a + by, b + by]), notes: pieces(rest, by).filter((x) => x.kind === 'note') }; read.set(l.from, it); }
+    const note = it.notes.find((x) => pos >= l.from + x.from && pos < l.from + x.to); if (!note) return it;
+    const [, sign, words] = /^(<!--\s*)([\s\S]*?)\s*-->$/.exec(it.text.slice(note.from, note.to)), a = note.from + sign.length; return { ...it, a, b: a + words.length, off: unseen(words, true).map(([x, y]) => [x + a, y + a]) };
+  };
+  return (state, x) => {
+    const one = line(state, x.from), last = line(state, Math.max(x.from, x.to - 1)), start = one.from + one.a, stop = last.from + last.b, a = Math.max(start, x.from - 42), b = Math.min(stop, x.to + 64);
+    let before = shown(one.text, one.off, a - one.from, x.from - one.from), after = shown(last.text, last.off, x.to - last.from, b - last.from);
+    if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (b < stop) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)];
+  };
 }
 
 // o: { host, view, draft, width(), go(pos), back(spot), spot(), nameOf(section), num(n), say(text, act), undo(), onClose(from) }
 export function makeFind(o) {
-  const { view } = o, st = () => view.state; let open = false, replacing = false, found = [], rows = [], on = -1, from = null, was = null, wait = 0, moved = false, exact = false, whole = false; const left = new Set();
+  const { view } = o, st = () => view.state; let open = false, replacing = false, found = [], rows = [], around = inLines(), on = -1, from = null, was = null, wait = 0, moved = false, exact = false, whole = false; const left = new Set();
   const input = (name, more) => h('input', { type: 'text', class: 'pp-find', 'aria-label': name, placeholder: name, autocomplete: 'off', spellcheck: 'false', ...more });
   const field = input('Find', { role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'find-list' }), into = input('Replace with', { 'aria-controls': 'find-list' }), count = h('span', { role: 'status' }), where = h('span', { 'aria-hidden': 'true' });   // a row is read as you come to it, so its number is only for the eye
   const flip = (word, name, get, set) => { const b = h('button', { type: 'button', 'aria-pressed': 'false', title: name, onclick: () => { set(!get()); b.setAttribute('aria-pressed', String(get())); look(); field.focus(); } }, word); return b; };
@@ -56,13 +64,11 @@ export function makeFind(o) {
 
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
   function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) left.clear(); draw(); if (!keep && rows.length) { const at = was ? was.sel.main.head : 0, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); } mark(); }
-  const tidy = (t) => t.replace(/\s*\n\s*/g, ' '), bare = (t) => tidy(t.replace(/<!-- ax-[^\n]*?-->|<!--\s?|\s?-->|\[\^[^\]\s]+\]:?/g, ''));   // without the signs of a note
-  function around(x) { const line = st().doc.lineAt(x.from), last = st().doc.lineAt(x.to), p = pictureIn(line.text), q = pictureIn(last.text), start = line.from + (p?.a || 0), stop = q ? last.from + q.b : last.to, a = Math.max(start, x.from - 42), b = Math.min(stop, x.to + 64); let before = asShown(line, a, x.from), after = asShown(last, x.to, b); if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (/^.*[\uE000-\uE0FF]/.test(before)) before = ''; if (b < stop) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)]; }
   function draw() {
     const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {
       if (x.i !== last) { last = x.i; const s = section(st(), x.i); out.push(h('div', { class: 'pp-head', role: 'presentation' }, s ? o.nameOf(s) : '')); }
-      const [a, b] = around(x), key = x.from, off = left.has(key), now = replacing ? suited(x.was, into.value, exact) : null, r = { x, key };
+      const [a, b] = around(st(), x), key = x.from, off = left.has(key), now = replacing ? suited(x.was, into.value, exact) : null, r = { x, key };
       r.el = h('div', { class: 'pp-row words' + (off ? ' off' : ''), role: 'option', id: 'fd-' + rows.length, 'aria-selected': 'false', 'aria-label': now == null || !into.value ? null : `${tidy(x.was)} becomes ${now}: ${a}${tidy(x.was)}${b}`, 'aria-checked': replacing ? String(!off) : null }, h('span', { class: 'pp-line' }, a, replacing && into.value && !off ? [h('s', null, tidy(x.was)), now ? h('b', null, now) : null] : h('b', null, tidy(x.was)), b), replacing ? h('button', { type: 'button', tabindex: '-1', class: 'pp-leave', onmousedown: (e) => e.preventDefault(), onclick: (e) => { e.stopPropagation(); leave(rows.indexOf(e.currentTarget.closest('.pp-row')._r)); if (!el.contains(document.activeElement)) into.focus({ preventScroll: true }); } }, off ? 'Change' : 'Leave') : null); r.el._r = r; rows.push(r); out.push(r.el);
     }
     if (found.length > MOST) out.push(h('p', { class: 'pp-none', role: 'presentation' }, `and ${o.num(found.length - MOST)} more`));
