@@ -330,7 +330,7 @@ export async function untilKept(work) {
 // What this app itself wrote last of each page and each list of records: how it was on disk then, when that was, and of
 // marks the bytes, and when it last wrote those that are no longer among them. The archive's check tells by it what
 // something else did to a file, a program that stopped while writing perhaps, from what you did here.
-const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/]notes|manuscripts|scholar|summons)[\\/]|[\\/](?:books[\\/][^\\/]+[\\/]meta|state)\.json$/i;
+const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/](?:notes|agents)|manuscripts|scholar|summons|discoveries|privacy|proposals)[\\/]|[\\/](?:books[\\/][^\\/]+[\\/]meta|state)\.json$/i;
 const COPY_RE = /[\\/]\.?trash[\\/]/;
 const MARKS_RE = /[\\/]notes[\\/][^\\/]+\.jsonl$/i;
 const written = new Map();

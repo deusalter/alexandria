@@ -9,7 +9,7 @@ import { deleteConversation } from '../server/agents/threads.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
 import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
-import { atomicWriteFile, copyToTrash, moveToTrash, todayIso } from '../server/fs-atomic.mjs';
+import { atomicWriteFile, copyToTrash, lastWritten, moveToTrash, todayIso } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot, forgetHistoryPaths, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDay } from '../server/history/restore.mjs';
 import { trashWork } from '../server/import/works.mjs';
@@ -232,6 +232,35 @@ await check('what was put back, and then went missing, is gone though it lies in
   await moveToTrash(one, path.join(one, two));
   await restorePageVersion(one, { relPath: two, versionId: `snap:${(await fs.readdir(path.join(one, 'history/days')))[0].replace(/\.json$/, '')}` });
   await gone(one, [two]);
+});
+
+await check('what was put back is known the next time, though the app was stopped at once', async () => {
+  const two = 'manuscripts/ms-door/02-two.md', idea = 'memory/notes/deep/idea.md', found = 'discoveries/d-1.json', rules = 'privacy/exclusions.json';
+  const more = { [found]: '{"id":"d-1"}', [rules]: '{"notes":[]}' };
+  const [turned, one, backed] = await Promise.all(['at-once-day', 'at-once-page', 'at-once-backup'].map((name) => archive(name, more)));
+  const gone = async (dir, files) => {
+    lastWritten().clear();
+    for (const rel of files) await lose(dir, rel);
+    assert.deepEqual((await runCheck(dir, { retryMs: 0, synced: false })).items.map((i) => i.file).sort(), files.sort());
+    await close(dir);
+  };
+  const dayOf = async (dir) => (await fs.readdir(path.join(dir, 'history/days')))[0].replace(/\.json$/, '');
+  for (const rel of [two, idea, found, rules]) await fs.appendFile(path.join(turned, rel), rel.endsWith('.json') ? ' ' : 'More of it.\n');
+  await restoreArchiveToDay(turned, await dayOf(turned));
+  await gone(turned, [two, idea, found, rules]);
+  await moveToTrash(one, path.join(one, two));
+  await restorePageVersion(one, { relPath: two, versionId: `snap:${await dayOf(one)}` });
+  await gone(one, [two]);
+  await restoreArchiveBackup(backed, (await createArchiveBackup(backed)).buffer);
+  await gone(backed, [two, idea, found, rules]);
+});
+
+await check('a file is the same one when its name has other capitals in the record', async () => {
+  const dir = await archive('capitals', { 'templates/daily.md': 'Dear day,\n' });
+  const at = Date.now() + 2000; // written once more after it was thrown away, both after the last reading
+  await put(dir, `trash/templates/${at - 1000}-0a1b2c3d-daily.md`, 'Dear day,\n');
+  await lose(dir, 'templates/daily.md');
+  assert.deepEqual(listed((await look(dir, { own: { 'templates/Daily.md': [10, at, at] } })).items), ['gone templates/daily.md']);
 });
 
 await check('what a restore put away long ago does not hide a later loss', async () => {
