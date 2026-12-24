@@ -317,10 +317,9 @@ export async function recoverPendingChapterRenames(msDir, metaPath, { msId = nul
 
   if (hasUnresolvedCollision) return;
 
-  // Update manuscript.json file pointers ONLY if it was not already updated for this reorgId. A plan that waits for the next
-  // import (below) says so itself: an earlier manuscript.json that you go back to has the earlier files beside it.
+  // Update manuscript.json file pointers ONLY if it was not already updated for this reorgId
   const meta = await readJsonIfExists(metaPath, null).catch(() => null);
-  const metaAlreadyApplied = plan.metaApplied === true || Boolean(reorgId && meta && meta.lastReorgId === reorgId);
+  const metaAlreadyApplied = Boolean(reorgId && meta && meta.lastReorgId === reorgId);
   if (meta && Array.isArray(meta.chapters) && !metaAlreadyApplied) {
     const byOld = new Map(
       plan.renames
@@ -394,9 +393,8 @@ export async function recoverPendingChapterRenames(msDir, metaPath, { msId = nul
     (Boolean(Array.isArray(plan.journalEntries) && plan.journalEntries.length > 0) ||
       plan.renames.some((r) => r && r.relPath));
   if (hasPendingManifestPointers) {
-    const metaApplied = metaAlreadyApplied || Array.isArray(meta?.chapters);
-    if (phase !== 'done' || metaApplied !== (plan.metaApplied === true)) {
-      await atomicWriteJson(planPath, { ...plan, phase: 'done', metaApplied });
+    if (phase !== 'done') {
+      await atomicWriteJson(planPath, { ...plan, phase: 'done' });
     }
     return;
   }

@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso, wordCount } from '../fs-atomic.mjs';
-import { finishRenames } from '../manuscripts/draft.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
 import { captioned, pictureIn } from '../../ui/studio/picture.js';
@@ -1295,7 +1294,6 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     throw err;
   }
 
-  await finishRenames(archiveDir, msId);
   const msDir = safeResolve(archiveDir, 'manuscripts', msId);
   const metaPath = safeResolve(msDir, 'manuscript.json');
   const meta = await readJsonIfExists(metaPath, null);
