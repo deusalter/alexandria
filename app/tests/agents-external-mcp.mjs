@@ -568,7 +568,7 @@ async function run() {
         assert.deepEqual([(await codex()).byHand, (await codex()).scope], [true, 'all']);
         await recordOutbound(archiveDir, { agent: 'codex', source: 'external-mcp', tool: 'list_notes' });
         assert.deepEqual((await codex()).toAdd, [], 'It has worked: the command is not asked for again');
-        assert.deepEqual(calls, [], 'Its CLI was told, though it cannot be');
+        assert.deepEqual(calls.filter((x) => x !== 'get'), [], 'Its CLI was told, though it cannot be');
 
         await disconnectExternalAgent(archiveDir, 'codex');
         now = await codex();
@@ -576,6 +576,10 @@ async function run() {
         assert.equal(evaluateExternalAccess(await getExternalMcpConfig(archiveDir), allowedProject, 'codex').allowed, false);
         await disconnectExternalAgent(archiveDir, 'codex', { byHand: true });
         assert.deepEqual((await getExternalMcpConfig(archiveDir)).agents, {});
+        // Somebody else's entry of the same name: the command would write over it, so it is not shown.
+        setExternalMcpExecHook(async ({ action }) => (action === 'get' ? { code: 0, stdout: 'alexandria\n  command: their-own-program\n', stderr: '' } : { code: 1, stdout: '', stderr: 'No.' }));
+        await assert.rejects(connectExternalAgent(archiveDir, 'codex', { scope: 'all', byHand: true }), /already has another entry/);
+        assert.deepEqual((await codex()).toAdd, []);
       } finally {
         await disconnectExternalAgent(archiveDir, 'codex', { byHand: true });
         await setExternalMcpConfig(archiveDir, { enabled: false });
