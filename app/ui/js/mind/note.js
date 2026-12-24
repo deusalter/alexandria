@@ -521,9 +521,9 @@ export async function note(P, at) {
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
   P.words = body;
+  if (!P.beside && justMade(P.path)) body.start();
   P.leave = () => (document.activeElement === title ? unnamed() : body.close()); // Esc, wherever you are in it
   if (!P.path) title.focus({ preventScroll: true });
-  else if (!P.beside && justMade(P.path)) body.start();
   if (at) {
     const t = placeIn(body.el, body.text(), at);
     for (let c = t; (c = c?.closest('.md-call.is-folded')); c = c.parentElement) c.querySelector('.md-call-toggle').click(); // what you came for is not folded away
