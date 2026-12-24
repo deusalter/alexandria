@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
+import { voices } from './helpers/voices.mjs';
 
 const t = await openStudio(), { check } = t.runner;
 async function open(a, hash = '', c = null, how = {}) {
@@ -191,12 +192,13 @@ const checks = [
     for (const [theme, paper] of [['zwischenraum', '.z-leaf'], ['habitus', '.hb-leaf']]) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((s) => { const l = document.querySelector('.writing-page ' + s)?.getBoundingClientRect(), c = document.querySelector('.writing-page .cm-content').getBoundingClientRect(); return document.querySelector('.writing-page.narrow') && l && l.left < c.left && l.right > c.right - 1; }, paper); }   // the paper of a theme lies under all of the text
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
   }),
-  () => check('with something beside the page the words at the foot keep clear of what a theme draws along the edge, and none is left out', async () => {
-    const a = await t.archive(), p = await open(a, `/${t.MS}/01`, null, { viewport: { width: 1270, height: 800 } }), wrong = []; await here(p); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
+  () => check('with something beside the page the words at the foot keep clear of what a theme draws along the edge, and no more of them step aside than must', async () => {
+    const a = await t.archive(), c = await t.context({ viewport: { width: 1280, height: 800 } }); await c.addInitScript(voices()); const p = await open(a, `/${t.MS}/01`, c), wrong = [], listen = (yes) => p.evaluate((yes) => { [...document.querySelectorAll('.desk-host > .read-foot button')].find((b) => b.textContent === 'Listen').hidden = !yes; }, yes); await here(p); await p.waitForFunction(() => [...document.querySelectorAll('.desk-host > .read-foot button')].some((b) => b.textContent === 'Listen' && b.offsetWidth)); await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside:not([hidden]) .beside-book');
     for (const theme of fs.readdirSync(new URL('../ui/themes/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.desk-host.tight .read-foot button'), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
       wrong.push(...await p.evaluate((theme) => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.desk-host > .read-foot button')); const word = r.getBoundingClientRect(); return [...document.querySelectorAll('#ornament *, .desk-host .furniture *')].filter((el) => { const b = el.getBoundingClientRect(); return !el.ownerSVGElement && b.height > innerHeight / 2 && b.bottom > word.top && b.width && b.width < 70 && b.left < word.left && b.right + 4 > word.left && getComputedStyle(el).visibility === 'visible'; }).map((el) => `${theme}: ${el.getAttribute('class')} ends at ${Math.round(el.getBoundingClientRect().right)}, the words begin at ${Math.round(word.left)}`); }, theme));
-      if (await p.evaluate(() => document.querySelector('.desk-host').classList.contains('few'))) wrong.push(`${theme}: words left out`);
+      const foot = () => p.evaluate(() => { const all = [...document.querySelectorAll('.desk-host > .read-foot .acts button')].filter((b) => !b.hidden), there = all.filter((b) => b.offsetWidth), far = there.findIndex((b) => b.closest('.far')); return { gone: all.filter((b) => !b.offsetWidth).map((b) => b.textContent).join(), room: there[far].getBoundingClientRect().left - there[far - 1].getBoundingClientRect().right }; });
+      const all = await foot(); if (!['', 'Picture', 'Footnote,Picture'].includes(all.gone) || all.room < 0) wrong.push(`${theme}, with Listen: ${JSON.stringify(all)}`); await listen(false); await settle(p); const less = await foot(); if (less.gone || less.room < 0) wrong.push(`${theme}: ${JSON.stringify(less)}`); await listen(true); await settle(p);
     }
     equal(wrong, [], 'What stands on an edge, or is gone');
   }),

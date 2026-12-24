@@ -239,11 +239,11 @@ try {
   await runner.check('Every cross that closes something, and every other sign on a button or a key, is drawn strongly in every theme', async () => {
     const inked = await page.evaluate(async (list) => {
       const card = document.createElement('div'), out = {}, was = document.documentElement.dataset.theme; card.style.fontFamily = 'var(--f-label)';
-      card.innerHTML = [['summon answer', 'ask-close ans-close'], ['dlg', 'dl-close'], ['', 'ev-shut'], ['', 'beside-shut'], ['hand-head', 'x'], ['dial', 'less', '−'], ['dial', 'more', '+'], ['', 'k', '/']].map(([place, cls, sign = '×']) => `<div class="${place}"><button class="${cls}">${sign}</button></div>`).join(''); document.body.append(card);
+      card.innerHTML = [['summon answer', 'ask-close ans-close'], ['dlg', 'dl-close'], ['', 'ev-shut'], ['', 'beside-shut'], ['hand-head', 'x'], ['dial', 'less', '−'], ['dial', 'more', '+'], ['set-sheet', 'or', '/', 'dd']].map(([place, cls, sign = '×', tag = 'button']) => `<div class="${place}"><${tag} class="${cls}">${sign}</${tag}></div>`).join(''); document.body.append(card);
       const x = new OffscreenCanvas(48, 48).getContext('2d', { willReadFrequently: true });
       for (const t of list) {
         window.AX.userSetTheme(t);
-        for (const el of card.querySelectorAll('button')) {
+        for (const el of card.querySelectorAll('button, dd')) {
           const css = getComputedStyle(el), font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
           await document.fonts.load(font, el.textContent); x.clearRect(0, 0, 48, 48); x.font = font; x.fillText(el.textContent, 12, 32);
           out[`${t} .${el.className.split(' ')[0]}`] = Math.max(...x.getImageData(0, 0, 48, 48).data.filter((_, i) => i % 4 === 3).map((a, i, all) => (el.textContent === '−' ? Math.min(255, a + (all[i + 48] || 0)) : a))); // how dark its darkest pixel is; a minus may lie across two rows
