@@ -374,6 +374,8 @@ function yours(P, m) {
   );
   direct(still.children);
   still.append(h('div', { class: 'sheet-end' }));
+  let now = null; // the same day under your hands
+  const boxes = el => [...el.querySelectorAll('.md-box')];
   const open = async (at, box = -1) => {
     let k;
     try {
@@ -382,6 +384,7 @@ function yours(P, m) {
       toast(e.message);
       return;
     }
+    if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
     if (!still.isConnected) return;
     const s = sheet({ text: k.text, ctx: plain, onChange: t => write(m.id, t) });
     P.stop.push(() => {
@@ -400,12 +403,10 @@ function yours(P, m) {
       if (el.parentNode === s.el) Object.assign(had[i], { reads: el.reads }).dataset.i = el.dataset.i;
       el.replaceWith(had[i]);
     });
-    still.replaceWith(s.el);
-    if (box >= 0) {
-      const it = s.el.querySelectorAll('.md-box')[box];
-      it?.focus({ preventScroll: true });
-      return it?.click();
-    }
+    const keyboard = boxes(still).indexOf(document.activeElement);
+    still.replaceWith((now = s.el));
+    boxes(now)[keyboard]?.focus({ preventScroll: true });
+    if (box >= 0) return boxes(now)[box]?.click();
     if (!at) return s.el.lastChild.click();
     if (s.el.children[pressed]) P.leaf.querySelector('.db').scrollTop += s.el.children[pressed].getBoundingClientRect().top - top;
     let under = document.elementFromPoint(at.clientX, at.clientY);
@@ -421,7 +422,7 @@ function yours(P, m) {
       const box = e.target.closest('.md-box');
       if (!box) return;
       e.stopPropagation();
-      open(null, [...still.querySelectorAll('.md-box')].indexOf(box));
+      open(null, boxes(still).indexOf(box));
     },
     true,
   );
