@@ -288,7 +288,7 @@ await t.together(half([
     await p.waitForSelector('[data-block="t-moby-dick-70:9"].flash, [data-block="t-moby-dick-70:9"] .flash'); equal(await hash(), to, 'at once'); await p.waitForTimeout(700); equal(await hash(), to, 'and while you rest there');
   }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
-    const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
+    const p = await t.page(M + '42'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
     await press(p, 'c'); await p.click('.pp-row.chapter >> text=Heads or Tails'); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); equal([(await at(p)).textId, (await at(p)).block], [was.textId, was.block], 'stays'); equal(await p.locator('.way-back').count(), 0, 'nothing to go back to');
     await p.unroute(url); await p.click('.read-status button >> text=Try again'); await active(p, 't-moby-dick-90');
     // The same by an address: it leaves no way back to where you still are.
@@ -404,7 +404,7 @@ await check('it opens where you left it, on the last screen of a chapter too', a
   const q = await t.page(M + '44'); await press(q, 'y'); await q.click('.type-line >> text=Scroll'); await press(q, 'Escape'); for (const n of [43, 45]) await q.waitForSelector(`.book[data-text="t-moby-dick-${n}"]`); const last = await q.evaluate(() => { const P = AX.state.page, end = P.page.getBoundingClientRect().bottom, b = [...P.col.querySelectorAll('.blk')].findLast((x) => end - x.getBoundingClientRect().top > 420), s = document.querySelector('.page-run'); s.scrollTop += b.getBoundingClientRect().top - s.getBoundingClientRect().top + 12; return b.dataset.block; });
   await settle(q); await settle(q); equal((await at(q)).block, last, 'at the end'); await q.evaluate(() => AX.go('#library')); await q.waitForSelector('.page.library'); await q.evaluate(() => AX.go('#reader/w-moby-dick')); await q.waitForSelector('.book[data-text="t-moby-dick-45"]');
   const top = await q.evaluate((id) => document.querySelector(`[data-block="${id}"]`).getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top, last); ok(top > -40 && top < 40, 'its words stand at the head of the page: ' + top); await q.close();
-  const p = await t.page(M + '42?at=t-moby-dick-42:9'), was = await at(p); await kept(p, '"block":"t-moby-dick-42:9"'); await p.goto(t.base + '/ui/index.html#library'); await p.waitForSelector('.page.library'); await p.evaluate(() => AX.go('#reader/w-moby-dick')); await p.waitForSelector('.book .blk'); await settle(p); const x = await at(p); equal([x.textId, x.block, x.at], [was.textId, was.block, was.at], 'place');
+  const p = await t.page(M + '42'); await press(p, 'PageDown'); await settle(p); const was = await at(p); ok(was.textId === 't-moby-dick-42' && was.block !== 't-moby-dick-42:1', 'read on: ' + was.block); await kept(p, `"block":"${was.block}"`); await p.goto(t.base + '/ui/index.html#library'); await p.waitForSelector('.page.library'); await p.evaluate(() => AX.go('#reader/w-moby-dick')); await p.waitForSelector('.book .blk'); await settle(p); const x = await at(p); equal([x.textId, x.block, x.at], [was.textId, was.block, was.at], 'place');
 });
 }
 await t.finish();
