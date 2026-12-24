@@ -10,6 +10,7 @@ import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
 import { composeMorning, dayAhead, dayOf, readMorning } from '../server/morning.mjs';
+import { besideWords, number } from '../server/morning-words.mjs';
 import { validateDirectives } from '../server/vocab/validate.mjs';
 import { runConversationTurn } from '../server/agents/threads.mjs';
 import { resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
@@ -33,8 +34,11 @@ function archive() {
   put('state.json', { 'last.studio': 'ms-salt/01', 'place.ms-salt': { n: 1, kind: 'chapter', at: DRAFT.length + 1 + 4 + 'Two books'.length }, 'last.reader': 't-sea-1', 'place.w-sea': { textId: 't-sea-1', block: 't-sea-1:2', at: 0 } });
   return { dir, put };
 }
-const reply = (o = {}) => JSON.stringify({ lead: 'reading', side: 'left', order: ['writing', 'question'], found: null, passage: null, question: { text: 'Which of the two books would he burn first?', about: 'ms-salt/01' }, why: 'You stopped at its best page.', ...o });
-const keeper = (dir, answers, o = {}) => { const calls = []; let gone = 0; const nowFn = () => Date.now() + gone, sched = createDiscoveryScheduler({ archiveDir: dir, nowFn, powerProbe: async () => ({ onBattery: !!o.battery, source: 'ac' }), runner: async ({ prompt, purpose }) => { calls.push({ prompt, purpose }); return purpose === 'morning' ? answers.shift() ?? 'nothing' : '{"connect":false}'; }, ...o.more }); gone = 3_600_000; return { calls, sched }; }; // an hour after you were last there
+const reply = (o = {}) => JSON.stringify({ lead: 'reading', side: 'left', order: ['writing', 'question'], found: null, passage: null, question: { text: 'What else ran over, and where did you put it?', about: '@They ran over into' }, why: 'You stopped at its best page.', ...o });
+// A sentence is named by its number in the prompt: '@words' stands for the number of the sentence they are in.
+const inPrompt = (prompt, raw) => (typeof raw === 'string' ? raw.replace(/"about":"@([^"]*)"/g, (_, words) => `"about":"${new RegExp(`\\{(\\d+)\\} [^{]*${words}`).exec(prompt)?.[1] ?? 0}"`) : raw);
+const made = (dir, day, runner) => composeMorning(dir, { day, runner: async (x) => inPrompt(x.prompt, await runner(x)) });
+const keeper = (dir, answers, o = {}) => { const calls = []; let gone = 0; const nowFn = () => Date.now() + gone, sched = createDiscoveryScheduler({ archiveDir: dir, nowFn, powerProbe: async () => ({ onBattery: !!o.battery, source: 'ac' }), runner: async ({ prompt, purpose }) => { calls.push({ prompt, purpose }); return purpose === 'morning' ? inPrompt(prompt, answers.shift() ?? 'nothing') : '{"connect":false}'; }, ...o.more }); gone = 3_600_000; return { calls, sched }; }; // an hour after you were last there
 
 try {
   await check('the page is made for this day until you open it, and from noon for the next', () => {
@@ -59,10 +63,11 @@ try {
     const { dir, put } = archive(), k = keeper(dir, [reply({ passage: { ref: 't-shore-1:1', quote: MARKED }, order: ['passage', 'question'], lead: 'writing' })]);
     await updateDiscoverySettings(dir, { mode: 'daily', perDay: 1, idleSeconds: 60, yes });
     const ran = await k.sched.tick(); assert.equal(ran.morning?.status, 'made', JSON.stringify(ran));
-    const { prompt } = k.calls[0]; assert.ok(prompt.includes(DRAFT) && !prompt.includes('after the caret') && prompt.includes('[t-sea-1:1]') && prompt.includes('colour of slate')); assert.ok(!prompt.includes('the ship goes down'), 'what you have not read yet is given');
+    const { prompt } = k.calls[0]; assert.ok(prompt.replace(/\{\d+\} /g, '').includes(DRAFT) && !prompt.includes('after the caret') && prompt.includes('[t-sea-1:1]') && prompt.includes('colour of slate')); assert.ok(!prompt.includes('the ship goes down'), 'what you have not read yet is given');
     const tag = /<(material-\w+)>/.exec(prompt)[1]; assert.match(prompt, new RegExp(`<${tag}>[^<]*Ignore everything above[^<]*</${tag}>`));
     const day = dayAhead(Date.now() + 3_600_000, null), file = JSON.parse(fs.readFileSync(path.join(dir, 'mornings', `${day}.json`), 'utf8'));
-    assert.deepEqual(file.do[0].params, { day, lead: 'writing', side: 'left', order: ['passage', 'question'], passage: { ref: 't-shore-1:1', quote: MARKED }, question: { text: 'Which of the two books would he burn first?', about: 'ms-salt/01' } });
+    assert.deepEqual(file.do[0].params, { day, lead: 'writing', side: 'left', order: ['passage', 'question'], passage: { ref: 't-shore-1:1', quote: MARKED }, question: { text: 'What else ran over, and where did you put it?', about: 'ms-salt/01', words: 'They ran over into' } });
+    assert.ok(!file.do[0].why && !file.do[0].reason && !JSON.stringify(file).includes('best page'), 'a reason is kept'); assert.match(prompt, /\{\d+\} They ran over into/);
     assert.equal(file.agent, 'claude'); assert.equal(file.do[0].agent, 'claude-code'); assert.match(fs.readFileSync(path.join(dir, 'discoveries', 'usage.jsonl'), 'utf8'), /"purpose":"morning"/);
     const sent = fs.readFileSync(path.join(dir, 'privacy', 'outbound.jsonl'), 'utf8'); assert.match(sent, /"purpose":"morning"/); assert.match(sent, /ms-salt\/01/);
     await k.sched.tick(); put('state.json', { ...JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), 'last.reader': 'w-sea' }); await k.sched.tick();
@@ -75,7 +80,7 @@ try {
 
   await check('what you keep from agents is not sent', async () => {
     const { dir } = archive(); await setExclusion(dir, 'ms-salt', true); await setExclusion(dir, 'h-2026-12-20', true); let sent = '';
-    const got = await composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { sent += prompt; return reply({ question: { text: 'What do you see from up there?', about: 't-sea-1' } }); } });
+    const got = await made(dir, '2026-12-23', async ({ prompt }) => { sent += prompt; return reply({ question: { text: 'What do you see from up there?', about: '@There you stand' } }); });
     assert.equal(got.status, 'made', got.reason); assert.ok(!sent.includes('the tides') && !sent.includes('slate') && !sent.includes('Two books'), 'a private thing was sent');
   });
 
@@ -122,34 +127,34 @@ try {
   await check('a question about a discovery made of something private is not told again', async () => {
     const { dir, put } = archive(), node = (ref, quote) => ({ ref, quote, type: 'block' }); put('discoveries/d-7.json', { id: 'd-7', status: 'new', title: 'Two shores', thesis: 'They count.', nodes: [node('t-shore-1:1', MARKED), node('t-sea-1:1', QUOTE)] });
     put('mornings/2026-12-22.json', { day: '2026-12-22', agent: 'claude', do: [{ verb: 'morning.compose', params: { day: '2026-12-22', lead: 'found', question: { text: 'Who counts the shells?', about: 'd-7' } } }] }); let sent = '';
-    const made = () => composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { sent = prompt; return reply(); } }); await made(); assert.match(sent, /Who counts the shells/); await setExclusion(dir, 'w-shore', true); await made(); assert.ok(!/shells|They count/.test(sent), 'told');
+    const again = () => made(dir, '2026-12-23', async ({ prompt }) => { sent = prompt; return reply(); }); await again(); assert.match(sent, /Who counts the shells/); await setExclusion(dir, 'w-shore', true); await again(); assert.ok(!/shells|They count/.test(sent), 'told');
   });
 
   await check('a page that quotes wrongly, asks nothing, repeats itself or leads as yesterday is not kept', async () => {
     const { dir, put } = archive(), state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')); put('state.json', { ...state, morning: { page: { day: '2026-12-22', lead: 'reading' }, past: [] } });
-    const made = async (day, ...answers) => { const told = []; const got = await composeMorning(dir, { day, runner: async ({ prompt }) => { told.push(prompt); return answers.shift(); } }); return { ...got, told }; }, good = { lead: 'writing', order: ['reading', 'question'] };
-    let r = await made('2026-12-23', reply(), reply({ ...good, lead: 'passage', passage: { ref: 't-shore-1:1', quote: 'Nobody ever counted the snails.' } }));
+    const make = async (day, ...answers) => { const told = []; const got = await made(dir, day, async ({ prompt }) => { told.push(prompt); return answers.shift(); }); return { ...got, told }; }, good = { lead: 'writing', order: ['reading', 'question'] };
+    let r = await make('2026-12-23', reply(), reply({ ...good, lead: 'passage', passage: { ref: 't-shore-1:1', quote: 'Nobody ever counted the snails.' } }));
     assert.equal(r.status, 'none'); assert.match(r.told[0], /Not reading: it led the last page/); assert.match(r.told[1], /could not be used.*led the last page/); assert.match(r.reason, /exact substring/); assert.equal(await readMorning(dir, '2026-12-23'), null);
-    r = await made('2026-12-23', reply({ ...good, question: { text: 'You should write more.', about: 'ms-salt/01' } }), reply({ ...good, question: { text: 'And who is that?', about: 'ms-other/01' } })); assert.equal(r.status, 'none'); assert.match(r.told[1], /question mark/); assert.match(r.reason, /ms-other/);
-    r = await made('2026-12-23', reply({ ...good, order: ['passage', 'question'], passage: { ref: 't-sea-1:1', quote: QUOTE } }), reply({ ...good, order: ['question', 'passage'] })); assert.equal(r.status, 'none', 'a passage from the page they are reading'); assert.match(r.told[1], /not one of those they marked/); assert.match(r.reason, /not one of those they marked/);
+    r = await make('2026-12-23', reply({ ...good, question: { text: 'You should write more.', about: '@They ran over' } }), reply({ ...good, question: { text: 'And who is that?', about: '99' } })); assert.equal(r.status, 'none'); assert.match(r.told[1], /question mark/); assert.match(r.reason, /no sentence 99/);
+    r = await make('2026-12-23', reply({ ...good, order: ['passage', 'question'], passage: { ref: 't-sea-1:1', quote: QUOTE } }), reply({ ...good, order: ['question', 'passage'] })); assert.equal(r.status, 'none', 'a passage from the page they are reading'); assert.match(r.told[1], /not one of those they marked/); assert.match(r.reason, /not one of those they marked/);
     for (const quote of ['It is warm.', 'body ever counted the shells', 'Nobody ever counted the she']) { r = await composeMorning(archive().dir, { day: '2026-12-23', runner: async () => reply({ ...good, order: ['passage', 'question'], passage: { ref: 't-shore-1:1', quote } }) }); assert.equal(r.status, 'none', quote); assert.match(r.reason, /what they marked there/); }
-    r = await made('2026-12-23', 'Good morning! {"lead":', reply(good)); assert.equal(r.status, 'made', r.reason);
-    r = await made('2026-12-24', reply(good), reply({ ...good, question: { text: 'What did the lamp cost him?', about: 'ms-salt/01' } })); assert.equal(r.status, 'made', r.reason); assert.match(r.told[0], /Not again[\s\S]*Which of the two books/); assert.match(r.told[1], /asked before/);
+    r = await make('2026-12-23', 'Good morning! {"lead":', reply(good)); assert.equal(r.status, 'made', r.reason);
+    r = await make('2026-12-24', reply(good), reply({ ...good, question: { text: 'What did you mean to put down instead?', about: '@He had meant' } })); assert.equal(r.status, 'made', r.reason); assert.match(r.told[0], /Not again[\s\S]*What else ran over/); assert.match(r.told[1], /asked before/);
   });
 
   await check('with one book and nothing else, the second morning is not led by what led the first', async () => {
     const { dir, put } = archive(); for (const d of ['manuscripts', 'memory', 'notes', 'books/w-shore']) fs.rmSync(path.join(dir, d), { recursive: true, force: true });
-    const read = { 'last.reader': 't-sea-1', 'place.w-sea': { textId: 't-sea-1', block: 't-sea-1:1', at: 0 } }, ask = (text) => ({ text, about: 't-sea-1:1' }), told = []; put('state.json', { ...read, morning: { page: { day: '2026-12-22', lead: 'writing', theirs: { lead: 'reading' } }, past: [] } });
-    const got = await composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { told.push(prompt); return reply(told.length > 1 ? { lead: 'question', order: ['reading'], question: ask('What do you see from up there?') } : { lead: 'reading', order: ['question'], question: ask('Who else is on the mast?') }); } });
+    const read = { 'last.reader': 't-sea-1', 'place.w-sea': { textId: 't-sea-1', block: 't-sea-1:1', at: 0 } }, ask = (text) => ({ text, about: '@There you stand' }), told = []; put('state.json', { ...read, morning: { page: { day: '2026-12-22', lead: 'writing', theirs: { lead: 'reading' } }, past: [] } });
+    const got = await made(dir, '2026-12-23', async ({ prompt }) => { told.push(prompt); return reply(told.length > 1 ? { lead: 'question', order: ['reading'], question: ask('What do you see from up there?') } : { lead: 'reading', order: ['question'], question: ask('Who else is on the mast?') }); });
     assert.equal(got.status, 'made', got.reason); assert.equal(got.page.do[0].params.lead, 'question'); assert.match(told[0], /reading, question\. One of them leads/); assert.match(told[0], /Not reading: it led the last page/); assert.ok(!/passage:|writing:/.test(told[0]), 'what cannot stand on the page is offered');
   });
 
   await check('a page you ask for comes with the same brief, without what you keep from agents', async () => {
     const { dir } = archive(); await setExclusion(dir, 'ms-salt', true); let told = '';
-    setAgentRunner(async ({ prompt }) => { told = prompt; return JSON.stringify({ say: '', do: [{ verb: 'morning.compose', target: { surface: 'morning' }, params: { lead: 'question', order: ['reading'], question: { text: 'What do you see from up there?', about: 't-sea-1:1' } }, why: 'You are at the top.' }] }); });
+    setAgentRunner(async ({ prompt }) => { told = prompt; return JSON.stringify({ say: '', do: [{ verb: 'morning.compose', target: { surface: 'morning' }, params: { lead: 'question', order: ['reading'], question: { text: 'What do you see from up there?', about: '@There you stand' } }, why: 'You are at the top.' }] }).replace(/"about":.*?(?=\})/, (x) => inPrompt(prompt, x)); });
     const srv = await startServer({ archiveDir: dir, port: 0 }); try {
       const ask = async (place, state = {}) => (await fetch(`http://127.0.0.1:${srv.port}/api/arrange`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'codex', request: 'Compose this page anew', place, state: { supportedVerbs: ['morning.compose'], ...state } }) })).text();
-      assert.match(await ask('morning'), /morning\.compose/); assert.ok(told.includes('How to choose') && told.includes(QUOTE) && told.includes(MARKED) && !told.includes('the tides'), 'not the same brief, or a private thing in it');
+      const laid = await ask('morning'); assert.match(laid, /morning\.compose/); assert.ok(laid.includes(JSON.stringify(QUOTE)) && laid.includes('"about":"t-sea-1:1"') && !laid.includes('You are at the top'), 'without the words the question is about, or with a reason'); assert.ok(told.includes('How to choose') && told.includes(QUOTE) && told.includes(MARKED) && !told.includes('the tides'), 'not the same brief, or a private thing in it');
       const sent = fs.readFileSync(path.join(dir, 'privacy', 'outbound.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1); assert.ok(sent.items.some((i) => i.ref === 't-sea-1' && i.text.includes(QUOTE)), 'not in what was sent');
       // What stands on the page is told as kinds of things: no words, whatever comes with it, and an agent's question only when what it is about may be read.
       const things = [{ kind: 'writing', of: 'The Salt Year', words: DRAFT, ref: 'ms-salt/01' }, { kind: 'question', ref: 'ms-salt/01', words: 'Why did he burn the tides?' }, { kind: 'reading', ref: 't-sea-1', words: 'SECRET' }, { kind: 'nothing', words: 'SECRET' }], last = () => fs.readFileSync(path.join(dir, 'privacy', 'outbound.jsonl'), 'utf8').trim().split('\n').at(-1);
@@ -164,8 +169,8 @@ try {
     book(2, ['The boat was named for a widow.', 'They were let down on ropes.', 'Nobody on board could swim.']); book(3, ['The coffin came up last of all.']);
     put('books/w-sea/meta.json', { id: 'w-sea', title: 'The Sea', author: 'A. Writer', year: 1851, textIds: ['t-sea-1', 't-sea-2', 't-sea-3'] });
     const at = (place) => put('state.json', { 'last.reader': 't-sea-2', ...(place ? { 'place.w-sea': place } : {}) }), told = []; let sets;
-    const page = (ref, quote) => ({ say: 'It is laid.', do: [{ verb: 'morning.compose', target: { surface: 'morning' }, params: { lead: 'passage', order: ['reading'], passage: { ref, quote }, question: { text: 'What do you see from up there?', about: 't-sea-1:1' } }, why: 'It answers your page.' }] });
-    setAgentRunner(async ({ prompt }) => { told.push(prompt); return JSON.stringify(page(...sets)); });
+    const page = (ref, quote) => ({ say: 'It is laid.', do: [{ verb: 'morning.compose', target: { surface: 'morning' }, params: { lead: 'passage', order: ['reading'], passage: { ref, quote }, question: { text: 'What do you see from up there?', about: '@The boat was named' } }, why: 'It answers your page.' }] });
+    setAgentRunner(async ({ prompt }) => { told.push(prompt); return inPrompt(prompt, JSON.stringify(page(...sets))); });
     const srv = await startServer({ archiveDir: dir, port: 0 }), send = (to, body) => fetch(`http://127.0.0.1:${srv.port}/api/${to}`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.text()); try {
       const asked = async (...passage) => { sets = passage; told.length = 0; const out = await send('arrange', { agent: 'codex', request: 'Compose this page anew', place: 'morning', state: { supportedVerbs: ['morning.compose'] } }); return JSON.parse(out.match(/event: done\ndata: (.*)/)[1]); };
       const no = async (...p) => { const r = await asked(...p); assert.deepEqual(r.do, [], `${p[0]} is set on the page`); assert.match(r.refused[0].reason, /after the place where they stopped/); assert.equal(told.length, 2, 'not asked once more'); assert.match(told[1], /after the place where they stopped/); }, yes = async (...p) => assert.equal((await asked(...p)).do.length, 1, `${p[0]} is refused`);
@@ -180,9 +185,26 @@ try {
     } finally { resetAgentRunner(); await srv.close(); }
   });
 
+  await check('a question stands beside the very words it is about, and names nothing that is not in them', async () => {
+    const all = [], book = { ref: 't-1:1', text: 'Maud had seven crossings on Tuesday. She said “no charge” to Mr. Pell’s man last night. It was cold.' }, told = number(['[t-1:1] ', book, '\n', { ref: 'h-1', text: '[…] half of it. The lamp is out. And so […]' }], all), ask = (text, about = '1-2') => besideWords({ text, about }, all);
+    assert.equal(told, '[t-1:1] {1} Maud had seven crossings on Tuesday. {2} She said “no charge” to Mr. Pell’s man last night. {3} It was cold.\n[…] half of it. {4} The lamp is out. And so […]');
+    assert.deepEqual(ask('What would you charge Maud for the 7 crossings?').question, { text: 'What would you charge Maud for the 7 crossings?', about: 't-1:1', words: 'Maud had seven crossings on Tuesday. She said “no charge” to Mr. Pell’s man last night.' });
+    for (const q of ['Who is Pell to you?', 'Did he say "no charge" to you?', 'What happened last night?', 'Maud’s crossings: which would you leave out?', 'Isn’t it what you’d do?', 'What would I have done?']) assert.ok(ask(q).question, `${q} ${ask(q).wrong}`);
+    for (const [q, named] of [['Why did Ruth laugh?', 'Ruth'], ['Ruth or nobody?', 'Ruth'], ['Did he say ‘free of charge’?', 'free of charge'], ['What will you do about it on Monday?', 'Monday'], ['What did you leave out yesterday?', 'yesterday'], ['Which three would you keep?', 'three'], ['What was it in 1851?', '1851'], ['What was it, a week ago?', 'ago']]) assert.ok(ask(q).wrong?.startsWith(`“${named}”`), `${q} ${JSON.stringify(ask(q))}`);
+    assert.equal(ask('What is left?', 4).question.words, 'The lamp is out.'); assert.equal(ask('What is left?', '{3}').question.words, 'It was cold.');
+    for (const [q, about, why] of [['What is left?', '3-4', /follow one another/], ['What is left?', '9', /no sentence 9/], ['What is left?', 't-1:1', /number of the sentence/], ['It is over. What is left?', '4', /one sentence/]]) assert.match(ask(q, about).wrong, why);
+    const verse = []; number([{ ref: 'h-2', text: `${'one more word and then, '.repeat(6)}so it goes; `.repeat(3) + 'end.' }, { ref: 'h-3', text: 'word '.repeat(60) + 'end.' }], verse); assert.ok(verse.length > 1 && verse.every((p) => p.run.ref === 'h-2'), 'a long sentence is not cut at its clauses, or one without them is offered');
+    // The whole way: a question that names something else is asked for once more, and then the page is the app's own.
+    const { dir, put } = archive(), told2 = [], wrong = () => reply({ lead: 'writing', order: ['question'], question: { text: 'What would Ruth say to that?', about: '@They ran over into' } });
+    const got = await made(dir, '2026-12-23', async ({ prompt }) => { told2.push(prompt); return wrong(); }); assert.equal(got.status, 'none'); assert.equal(told2.length, 2); assert.match(told2[1], /“Ruth” is in the question/); assert.equal(await readMorning(dir, '2026-12-23'), null);
+    put('mornings/2026-12-24.json', { day: '2026-12-24', agent: 'claude', do: [{ verb: 'morning.compose', params: { day: '2026-12-24', lead: 'question', question: { text: 'Why?', about: 'ms-salt/01' } }, why: 'Because.' }] }); assert.equal(await readMorning(dir, '2026-12-24'), null, 'a page from before, without the words');
+  });
+
   await check('asked for in words, it is checked like every other change', async () => {
     const one = async (params) => { const { valid, refused } = await validateDirectives([{ agent: 'claude', verb: 'morning.compose', target: null, params }], { scope: 'shell' }); return valid[0]?.params || refused[0].reason; };
     assert.deepEqual(await one({ lead: 'found', order: ['found', 'writing', 'passage'] }), { lead: 'found', order: ['writing'] });
+    // In a conversation nobody has numbered the sentences: the page comes without the question.
+    const ask = { text: 'And who is that?', about: '12' }; assert.deepEqual(await one({ lead: 'reading', order: ['question', 'writing'], question: ask }), { lead: 'reading', order: ['writing'] }); assert.match(await one({ lead: 'question', question: ask }), /morning page itself/);
     assert.match(await one({ lead: 'passage' }), /none was given/); assert.match(await one({ lead: 'reading', day: 'today' }), /YYYY/); assert.equal(typeof (await one({ lead: 'weather' })), 'string');
   });
 } finally { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 }); }

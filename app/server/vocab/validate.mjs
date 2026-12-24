@@ -595,7 +595,7 @@ function resolveArchiveIndex(opts) {
   return buildArchiveRefIndex(raw);
 }
 
-function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused, unread = null) {
+function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused, { unread = null, beside = null } = {}) {
   if (verb === 'passages.gather') {
     const passages = Array.isArray(cleanParams.passages) ? cleanParams.passages : [];
     const kept = [];
@@ -704,7 +704,17 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
       if (unread?.(passage)) return refuse('passage', passage, `"${passage.ref}" comes after the place where they stopped reading this book. Set nothing on the page from there.`);
     }
     if (question && !/[?？؟]["”’')»]*$/.test(question.text.trim())) return refuse('question', question.text, 'The question has to be a question: one sentence that ends in a question mark.');
-    if (question && archiveIdx && !archiveIdx.has(question.about)) return refuse('question', question.about, `“${question.about}” is not in this archive, so the question would open nothing.`);
+    if (question && !beside) {
+      // Without the brief nobody has numbered the sentences, and a question never stands without the words it is about: the page is made without one.
+      if (lead === 'question') return refuse('question', question.text, 'A question of yours stands only on a page you are asked for on the morning page itself. Let something else lead.');
+      delete cleanParams.question;
+      if (cleanParams.order) cleanParams.order = cleanParams.order.filter((k) => k !== 'question');
+    } else if (question) {
+      const got = beside(question);
+      if (got.wrong) return refuse('question', question.text, `The question cannot be used: ${got.wrong}`);
+      if (archiveIdx && !archiveIdx.has(got.question.about)) return refuse('question', question.about, 'Those words open nothing in this archive. Ask about others.');
+      cleanParams.question = got.question;
+    }
     if (cleanParams.order) cleanParams.order = [...new Set(cleanParams.order)].filter((k) => k !== lead && (k !== 'passage' || passage));
     return true;
   }
@@ -1315,12 +1325,13 @@ export function validateDirectives(list, options = {}) {
         verb === 'draft.aim' ||
         (verb === 'library.pull' && Array.isArray(cleanParams.ids)))
     ) {
-      const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused, opts.unread);
+      const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused, opts);
       if (!okSemantics) continue;
     }
 
     // 9. Keep clean directive.
-    const reasonText =
+    // Nothing says why on the morning page: what an agent gives as its reason is its own reading of what you wrote.
+    const reasonText = verb === 'morning.compose' ? '' :
       typeof d.why === 'string' && d.why.trim()
         ? d.why.trim()
         : (typeof d.reason === 'string' ? d.reason.trim() : '');

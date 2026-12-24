@@ -1,6 +1,8 @@
 /* What can stand on the morning page, and the page the app makes of it by itself. The page is places/morning.js;
    why it is as it is: docs/design/morning.md. Every word here is yours, a book's or an agent's, as it stands in the archive. */
 import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
+import { sentences } from '../desk/sentences.js';
+import { closed, NOTES, struck } from '../desk/withheld.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
 import { workOf } from './mind/things.js';
@@ -29,18 +31,6 @@ export async function opensHere(now = new Date()) {
 }
 
 // ---------- sentences ----------
-const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
-const SHORT = /(^|[\s(“"])(Mr|Mrs|Ms|Dr|St|Prof|Capt|Col|Gen|Rev|Mme|Mlle|M|No|vs|cf|p|pp|vol|ch|[A-Z])\.\s*$/;
-/** The sentences of a text as [from, to], whole and in order. */
-export function sentences(text) {
-  const out = [];
-  for (const { index, segment } of segmenter.segment(text)) {
-    const last = out.at(-1);
-    if (last && SHORT.test(text.slice(...last))) last[1] = index + segment.length;
-    else out.push([index, index + segment.length]);
-  }
-  return out;
-}
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
 /** How long some words are, in words of a language that puts spaces between them. */
 const count = s => (s.match(/\S+/g) || []).length + Math.round((s.match(UNSPACED) || []).length * .4);
@@ -238,6 +228,26 @@ function question(id, shown) {
   return q ? { kind: 'question', id: q.id, href: hrefFor(q.id), words: q.words, name: q.name || date(q.date), part: q.name ? date(q.date) : '' } : null;
 }
 
+/** Where the words stand that an agent's question is about: { words, name, part, yours }, or null when they are no longer there as they were. */
+async function standsAt({ about: ref, words }) {
+  const x = A.get(ref) || {}, w = workOf(ref), type = A.typeOf(ref), id = chapterOf(ref), body = s => String(s || '').replace(/\r\n?/g, '\n');
+  if (type === 'chapter') return closed(struck(bodyOf(x), NOTES)).includes(words) ? { words, name: w.title, part: partOf(x.title, w.title), yours: true } : null;
+  if (type === 'memory') return body([].concat(x.text || []).join('\n')).includes(words) ? { words, name: date(x.date), part: '', yours: true } : null;
+  if (type === 'annotation') return body(x.note).includes(words) ? { words, name: bookName(x.workId), part: date(x.date || x.created), yours: true } : null;
+  if (!id) return null;
+  const text = await A.loadText(id).catch(() => null), b = text && (text.blocks || []).find(b => b.id === ref);
+  return b && String(b.text || '').includes(words) ? { words, name: bookName(w.id), part: partOf(text.title, w.title, w.short), yours: false } : null;
+}
+/** The page an agent composed, its question with the words it is about beside it. Where they are not in your archive as they were, it stands without the question. */
+async function withWords(by) {
+  const q = by && by.question;
+  if (!q) return by;
+  const beside = q.words && (await standsAt(q));
+  if (beside) return { ...by, question: { ...q, beside } };
+  const [lead, ...order] = [by.lead, ...(by.order || KINDS)].filter(k => k !== 'question');
+  return lead ? { ...by, question: null, lead, order } : null;
+}
+
 // ---------- the page ----------
 const hash = s => { let n = 7; for (const c of s) n = (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0; return n >>> 3; };
 const led = p => p.theirs || p; // what stood there: an agent's page, or the app's
@@ -288,7 +298,7 @@ function outOf(page, things) {
 }
 /** The page as an agent composed it (morning.compose, mind/laid.js), out of the same things. Its question is its own, in its own voice. */
 function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, page, own, shown) {
-  const things = own.filter(t => t.kind !== 'shelf' && t.kind !== 'marked' && !(t.kind === 'found' && id) && !(t.kind === 'question' && q)), about = q && (A.get(q.about) || {}), w = q && workOf(q.about);
+  const things = own.filter(t => t.kind !== 'shelf' && t.kind !== 'marked' && !(t.kind === 'found' && id) && !(t.kind === 'question' && q));
   if (id) things.push(found(id, shown));
   const a = s && A.annotations.find(x => x.target === s.ref && x.quote && (x.quote.includes(s.quote) || s.quote.includes(x.quote)));
   if (a) { // one that did not come back by itself is kept for the day too, with what you do with it, and stands only on this page
@@ -296,7 +306,7 @@ function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, p
     things.push(marked(m));
   }
   else if (s) things.push(Object.assign(open('shelf', workOf(s.ref), chapterOf(s.ref), { block: s.ref, quote: s.quote }), { href: hrefFor(s.ref) }));
-  if (q) things.push({ kind: 'question', agent: by, about: q.about, words: q.text, href: hrefFor(q.about), part: w.short || w.title || about.title || date(about.date) || '' });
+  if (q) things.push({ kind: 'question', agent: by, about: q.about, words: q.text, href: hrefFor(q.about), beside: q.beside });
   const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && (t.kind === k || (k === 'passage' && /^(shelf|marked)$/.test(t.kind))))).filter(Boolean).slice(0, 4);
   return stand.length ? { page: { lead: stand[0].kind, side: side ? side[0] : page.side, ...(id ? { found: id } : {}) }, things: stand } : null;
 }
@@ -310,7 +320,7 @@ export function keepMark(t, change) {
 export let standing = null;
 /** Today's page with every word on it. by: how an agent composed it, if one did. */
 export async function today(now = new Date(), by = null) {
-  const made = plan(now, by, await comingBack(dayOf(now)));
+  const made = plan(now, await withWords(by), await comingBack(dayOf(now)));
   if (made) await Promise.all(made.things.map(t => t.load && t.load()));
   standing = made && { side: made.page.side, things: made.things.map(t => ({ kind: /^(shelf|marked)$/.test(t.kind) ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
   return made && { ...made.page, things: made.things };

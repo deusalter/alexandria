@@ -1172,6 +1172,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           state: cleanState, // what it refuses names the groups there are, and goes back to the agent
           archiveIndex,
           unread: await unreadIn(resolvedArchiveDir, allowedList),
+          beside: morning?.beside, // the words a question on the morning page is about
         })
       : { valid: [], refused: [] };
     return {
