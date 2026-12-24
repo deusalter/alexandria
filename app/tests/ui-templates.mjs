@@ -187,6 +187,13 @@ try {
     await begin();
     await page.keyboard.type('Waders');
     must(/Waders/.test(await first.textContent()), 'the name is not on the page');
+    let go;
+    const held = new Promise(r => (go = r)); // the note is made, and the page does not know yet
+    await page.route('**/api/notes/file', async r => {
+      const res = await r.fetch();
+      if (res.ok()) await held;
+      await r.fulfill({ response: res });
+    }, { times: 2 });
     await page.keyboard.press('Enter');
     await page.locator('#toast', { hasText: 'already a note called Waders' }).waitFor();
     await sees(() => !/Waders/.test(document.querySelector('.ns-body').innerText + (document.querySelector('.ns-body textarea')?.value || '')), 'a name that is taken stays on the page');
@@ -195,6 +202,7 @@ try {
     // You had gone on into the page, and are there still. Asked for again, it leaves the note as nameless as it was.
     await title.fill('Waders');
     await title.press('Enter');
+    go();
     await sees(() => document.querySelector('textarea.ns-title').value === '', 'a name that is taken stays');
     await page.keyboard.type('and the tide');
     await until(() => note('Untitled').includes('and the tide'), 'words written after a name that was taken are lost: ' + JSON.stringify(note('Untitled')));
@@ -337,10 +345,11 @@ try {
     must((await writing()) && (await stands()) === '', 'Up did not come back to the empty line: ' + await stands() + ' | ' + await focused());
     await names.getByRole('button', { name: 'Scene' }).waitFor();
     // A click in the chapter below moves nothing, while the button is down or after: the room stays.
-    const ebb = page.locator('.writing-page .cm-line', { hasText: 'The water went.' }), was = await y(ebb), box = await ebb.boundingBox();
+    const ebb = page.locator('.writing-page .cm-line', { hasText: 'The water went.' }), was = await y(ebb);
+    const box = await ebb.evaluate(e => { const r = document.createRange(); r.selectNodeContents(e); const { x, y, height } = r.getClientRects()[0]; return { x, y, height }; }); // its words, not the air around them
     await page.mouse.move(box.x + 30, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + 32, box.y + box.height / 2 + 1);
+    await page.mouse.move(box.x + 30, box.y + box.height / 2 + 2); // straight down: sideways it may pass half a letter, which chooses it
     const held = await y(ebb);
     await page.mouse.up();
     must(held === was && (await y(ebb)) === was, 'the page moved under the pointer: ' + [was, held, await y(ebb)]);

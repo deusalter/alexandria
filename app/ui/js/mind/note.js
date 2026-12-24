@@ -345,7 +345,8 @@ export async function note(P, at) {
   }
   /** The first words of a new note make its file. */
   async function make(text) {
-    let asked = title.value;
+    let asked = title.value,
+      named = true;
     const name = fileName(asked);
     if (blank(text) && !name) return;
     const post = title => api('POST', '/api/notes/file', { folder: P.folder, title, content: text });
@@ -360,6 +361,7 @@ export async function note(P, at) {
           text = body.text();
         }
         fit();
+        named = false;
         return post('');
       });
     } catch (e) {
@@ -372,7 +374,7 @@ export async function note(P, at) {
     mtime = made.note.mtimeMs;
     rev = made.note.rev || null;
     saved = text;
-    untitled = !fileName(title.value);
+    untitled = !(name && named); // a name you give meanwhile is asked for next
     sayName(asked);
     learn(made.note);
     aside.say(made.note);
