@@ -232,11 +232,48 @@ async function behaves(name) {
       await still();
       must(behind < before && (await books()) === before, `the books behind a note without any: ${behind}, before: ${before}`);
     }
-    if (name === 'pixelfield') must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
+    if (name === 'pixelfield') {
+      must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
+      const over = await page.evaluate(() => graph().__pf.overNotes());
+      must(over?.length === 0, `${over} on the page of your notes`);
+      // What a chapter is tied to beyond the window is named inside the part the app leaves free.
+      await ask({ op: 'go', id: link.source.id });
+      for (let i = 0; i < 8 && !(await page.evaluate(() => graph().__pf.atEdge().length)); i++) {
+        await ask({ op: 'nearer' });
+        await still();
+      }
+      const edge = await page.evaluate(() => graph().__pf.atEdge());
+      must(edge.length, 'what lies beyond the window has no name');
+      const [w, h] = [SIZE.width - ROOM.right, SIZE.height - ROOM.bottom];
+      must(
+        edge.every(([x0, y0, x1, y1]) => x0 > ROOM.left + 8 && y0 > ROOM.top + 8 && x1 < w - 8 && y1 < h - 8),
+        `a name at the edge is not in the free part: ${JSON.stringify(edge)}`,
+      );
+      await ask({ op: 'clear', back: true });
+      await still();
+    }
+    if (name === 'planet') {
+      const [ring, crossed] = await page.evaluate(() => {
+        const ring = graph().__planet.S.ringed;
+        return [
+          ring.length,
+          [...graph().document.querySelectorAll('#labels .lb .nm')]
+            .filter(el => getComputedStyle(el.closest('.lb')).opacity > 0.5 && el.getClientRects().length)
+            .filter(el => {
+              const b = el.getBoundingClientRect();
+              return ring.some(r => r[0] + 5 < b.right && r[2] - 5 > b.left && r[1] + 5 < b.bottom && r[3] - 5 > b.top);
+            })
+            .map(el => el.textContent),
+        ];
+      });
+      must(ring > 0 && !crossed.length, `${ring} letters round the globe, across ${crossed.join(', ')}`);
+    }
     // A link between a note and a book: both are in sight, wherever in the drawing the book lies.
     const across = await page.evaluate(() => {
       const note = i => G.nodes[i].id.startsWith('note:');
-      return G.edges.flatMap((e, id) => (note(e.source) === note(e.target) ? [] : [{ id, ends: [G.nodes[e.source].id, G.nodes[e.target].id] }]));
+      return G.edges.flatMap((e, id) =>
+        note(e.source) === note(e.target) ? [] : [{ id, ends: [G.nodes[e.source].id, G.nodes[e.target].id] }],
+      );
     });
     must(across.length > 1, 'the notes of this archive share nothing with its books');
     for (const { id, ends } of across) {
@@ -376,6 +413,78 @@ async function letsGo() {
   must(told === '[[0],-1,true] [null,1,true] [[1],-1,false] missed 0', told);
 }
 
+/** Pixelfield's page for your notes, given folders of any names: none runs into the next one, or out of the page. */
+async function folderNames() {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(`${srv.baseUrl}/ui/graphs/yours.js?hosted=1`);
+  const wrong = await page.evaluate(async () => {
+    const sheet = (await import('/ui/graphs/pixelfield/js/yours.js')).page;
+    const long = 'Zusammenfassungen der Vorlesungen über die Geschichte der Seefahrt';
+    const sets = {
+      four: ['Navigation', 'Reading', 'Essays', 'Fieldnotes'],
+      long: ['Navigation and Dead Reckoning', 'Reading', long, 'Fieldnotes from the Salt Marsh, 1908'],
+      unbroken: ['x'.repeat(90), 'Reading', '航海日誌'.repeat(9)],
+      one: ['Notes'],
+      many: Array.from({ length: 34 }, (_, i) => ['Letters', 'Commonplace books', 'Harbours of the northern coast'][i % 3] + ' ' + i),
+    };
+    const wrong = [];
+    for (const [which, names] of Object.entries(sets))
+      for (const [w, h] of [
+        [1280, 800],
+        [1920, 1080],
+        [900, 560],
+      ]) {
+        const list = names.map((name, f) => ({ name, notes: Array.from({ length: 1 + ((f * 7) % 5) }, (_, q) => f * 5 + q) })),
+          count = names.length * 5,
+          many = () => new Float32Array(count),
+          size = { x: 0, y: 0, z: 1, w, h, home: 1 };
+        const clouds = Array.from({ length: 9 }, (_, i) => ({
+          x: Math.cos(i * 0.698) * w * 0.4,
+          y: Math.sin(i * 0.698) * h * 0.4,
+          r: h * 0.1,
+        }));
+        const painter = sheet({ eye: () => size, clouds: () => clouds, ink: () => ({ id: 1, ink: '#123', paper: '#fff' }), bring() {} })({
+          count,
+          folders: list,
+          weight: many(),
+          x: many(),
+          y: many(),
+          r: many(),
+          seen: many(),
+          begun: names.map(() => 1),
+          title: k => `A note, the ${k}th of them`,
+        });
+        await document.fonts.load('20px "La Belle Aurore"');
+        // as it is, and in a window that has become smaller
+        for (const z of [1, 0.9, 0.5]) {
+          Object.assign(size, { z, home: z, w: w * z, h: h * z });
+          painter.step(0, 0, size);
+          const at = [];
+          let f = 0,
+            paper = null;
+          const pen = {
+            fillRect: (x, y, w, h) => (paper = [x, y, x + w, y + h]),
+            drawImage: (c, x, y, w, h) => at.push([f, x, y + h * 0.27, x + w, y + h * 0.73]),
+          };
+          painter.under(pen);
+          painter.names(pen, k => ((f = k), 1));
+          const say = what => wrong.push(`${which} ${w}x${h} at ${z}: ${what}`);
+          if (new Set(at.map(a => a[0])).size < names.length) say('a folder has no name');
+          for (const [i, a] of at.entries()) {
+            if (a[1] < paper[0] || a[2] < paper[1] || a[3] > paper[2] || a[4] > paper[3])
+              say(`${names[a[0]].slice(0, 12)} leaves the page`);
+            for (const b of at.slice(0, i))
+              if (a[0] !== b[0] && a[1] < b[3] && b[1] < a[3] && a[2] < b[4] && b[2] < a[4])
+                say(`${names[a[0]].slice(0, 12)} lies on ${names[b[0]].slice(0, 12)}`);
+          }
+        }
+      }
+    return wrong;
+  });
+  await page.close();
+  must(!wrong.length, `${wrong.length}: ${wrong.slice(0, 6).join('; ')}`);
+}
+
 export async function hostedSuite(graphs) {
   try {
     srv = await startRealServer();
@@ -413,6 +522,7 @@ export async function hostedSuite(graphs) {
       if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
     }
     await runner.check('what a note lights among the books goes out with it', letsGo);
+    if (graphs.includes('pixelfield')) await runner.check('the name of a folder stands over its own notes alone', folderNames);
     // One at a time where the processor draws: two would only keep each other waiting.
     const queue = [...graphs];
     const lane = async () => {
