@@ -26,6 +26,7 @@ import {
 import { createActionStreamSplitter } from '../server/agents/stream-splitter.mjs';
 import { buildAgentInvocation, streamAgentReply } from '../server/agents/cli.mjs';
 import { runIsolatedAgentPrompt } from '../server/connections/judge.mjs';
+import { prepareIsolatedMcpInvocation } from '../server/mcp/index.mjs';
 import { startServer } from '../server/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -182,9 +183,10 @@ async function main() {
       assert.ok(r3.prose.includes('Before.') && r3.prose.includes('{not valid json'));
     });
 
-    await check('CLI invocation builders: pass valid MCP flags for Claude/Codex and omit unsupported --settings for Antigravity', () => {
+    await check('CLI invocation builders: pass valid MCP flags for Claude/Codex and omit unsupported --settings for Antigravity', async () => {
       const bin = { executable: 'fake-cli', prefixArgs: [] };
-      const claudeInv = buildAgentInvocation('claude', bin, archiveDir, 'hello', { useMcp: true });
+      const mcpArgs = async (agent) => { const made = await prepareIsolatedMcpInvocation(agent, archiveDir); await made.cleanup(); return made.args; };
+      const claudeInv = buildAgentInvocation('claude', bin, archiveDir, 'hello', { useMcp: true, mcpArgs: await mcpArgs('claude') });
       assert.ok(claudeInv.args.includes('--strict-mcp-config'));
       assert.ok(claudeInv.args.includes('--mcp-config'));
       assert.ok(claudeInv.args.includes('--allowedTools'));
@@ -192,7 +194,7 @@ async function main() {
       assert.ok(claudeInv.args[allowedIdx + 1].includes('mcp__alexandria__search_archive'));
       assert.ok(claudeInv.args[allowedIdx + 1].includes('mcp__alexandria__revise_own_memory'));
 
-      const codexInv = buildAgentInvocation('codex', bin, archiveDir, 'hello', { useMcp: true });
+      const codexInv = buildAgentInvocation('codex', bin, archiveDir, 'hello', { useMcp: true, mcpArgs: await mcpArgs('codex') });
       assert.ok(codexInv.args.some((a) => a.includes('mcp_servers.alexandria.default_tools_approval_mode="approve"')));
 
       const agyInv = buildAgentInvocation('antigravity', bin, archiveDir, 'hello', { useMcp: true });

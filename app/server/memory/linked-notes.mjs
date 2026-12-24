@@ -18,6 +18,7 @@ import {
   readPrivacyDoc,
   evaluateAgentAccess,
 } from '../notes/privacy.mjs';
+import { filesOf } from '../notes/moved-outside.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
 import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
@@ -351,6 +352,8 @@ export async function listAllowedLinkedNotes(
     limit: 5000,
   });
 
+  // The index may still have a note under the name it had a moment ago, and the rule for it has gone along to the new one.
+  const there = new Set((await filesOf(archiveDir)).names);
   const allowed = [];
   const excluded = [];
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
@@ -358,6 +361,7 @@ export async function listAllowedLinkedNotes(
 
   for (const n of res.notes || []) {
     if (textOnly && !TEXT_NOTE_KINDS.has(n.kind)) continue;
+    if (!there.has(n.path)) continue;
     const exHit = checkNoteExcluded(exclusions, privacyDoc, archiveMap, n.path, { isFolder: false });
     if (exHit || n.allowAgents === false) {
       excluded.push({
