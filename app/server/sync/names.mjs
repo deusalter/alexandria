@@ -369,7 +369,7 @@ export function detectGitConflictMarkers(text) {
   if (typeof text !== 'string' || !text.includes('<<<<<<<') || !text.includes('>>>>>>>')) {
     return null;
   }
-  const normalized = text.replace(/\r\n/g, '\n');
+  const normalized = text.replace(/^\uFEFF(?=<{7})/, '').replace(/\r\n/g, '\n');
   const lines = normalized.split('\n');
   const oursOut = [];
   const theirsOut = [];
