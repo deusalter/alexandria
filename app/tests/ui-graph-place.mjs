@@ -90,6 +90,33 @@ try {
     await ready();
   });
 
+  await runner.check('a long word stands whole in the card, and a year before Christ is said as one', async () => {
+    const said = await page.evaluate(async () => {
+      const { graphHost } = await import('/ui/js/places/graph.js');
+      const told = data => dispatchEvent(new MessageEvent('message', { data, source: graphHost.win() }));
+      const n = title => ({ id: 'nowhere', title, kind: 'passage', by: 'book', year: -370, tied: 0, ties: [] });
+      const card = document.querySelector('.gc');
+      const outside = () =>
+        [...card.querySelectorAll('h2, .gc-name')].filter(t => t.scrollWidth > t.clientWidth).length || card.scrollWidth > card.clientWidth;
+      const size = () => parseFloat(getComputedStyle(card.querySelector('h2, .gc-name')).fontSize);
+      const seen = [];
+      for (const title of ['The Sea', 'INTRODUCTION', 'INCOMPREHENSIBILITIES', 'x'.repeat(90)]) {
+        told({ type: 'graph.select', node: n('Phaedrus · ' + title) });
+        seen.push({ title, outside: outside(), size: size(), above: card.querySelector('.gc-kind').textContent });
+        told({
+          type: 'graph.link',
+          link: { id: 'l', kind: 'echoes', by: 'book', why: '', source: n('A · ' + title), target: { ...n('B · I'), id: 'elsewhere' } },
+        });
+        seen.push({ title, outside: outside(), size: size() });
+      }
+      told({ type: 'graph.select', node: null });
+      return seen;
+    });
+    must(!said.some(s => s.outside), `runs out of the card: ${JSON.stringify(said.filter(s => s.outside))}`);
+    must(said[0].size > said.at(-2).size && said[1].size > said.at(-1).size, 'a short title is as small as a long one');
+    must(said[0].above === 'Phaedrus · 370 BC', `the year: ${said[0].above}`);
+  });
+
   await runner.check('a link shows both ends and why; an end goes to it; Esc closes', async () => {
     await page.evaluate(async id => {
       const { graphHost } = await import('/ui/js/places/graph.js');
@@ -162,6 +189,77 @@ try {
     await page.waitForFunction(() => !document.getElementById('places').getClientRects().length);
     await key('f');
     await page.waitForFunction(() => document.getElementById('places').getClientRects().length);
+  });
+
+  await runner.check('L says what the marks mean, above the line at the foot, and Esc closes it', async () => {
+    const opens = open => page.waitForFunction(o => document.querySelector('#graph-host iframe').contentWindow.graph.legend() === o, open);
+    await key('l');
+    await opens(true);
+    const was = page.viewportSize();
+    for (const size of [{ width: 1920, height: 1080 }, was]) {
+      await page.setViewportSize(size);
+      await page.waitForFunction(w => innerWidth === w, size.width);
+      await page.waitForTimeout(400); // the graph is told
+      const [ends, foot] = await page.evaluate(() => {
+        const frame = document.querySelector('#graph-host iframe'),
+          l = frame.contentDocument.getElementById('legend');
+        return [
+          frame.getBoundingClientRect().top + l.getBoundingClientRect().bottom,
+          document.querySelector('.gfoot').getBoundingClientRect().top,
+        ];
+      });
+      must(ends <= foot, `at ${size.width} it ends ${Math.round(ends - foot)} px below the top of the line at the foot`);
+    }
+    await key('Escape');
+    await opens(false);
+    await key('l');
+    await opens(true);
+    await key('l');
+    await opens(false);
+    // A screen reader hears it while it is open, and nothing else of the graph's page; the keyboard goes back to where it was.
+    const heard = () =>
+      page.evaluate(() => {
+        const frame = document.querySelector('#graph-host iframe'),
+          l = frame.contentDocument.getElementById('legend');
+        return {
+          hidden: [frame.parentElement, frame].map(e => e.getAttribute('aria-hidden')).join(),
+          called: `${l.role} ${l.ariaLabel}`,
+          others: [...frame.contentDocument.body.children].filter(e => e !== l && e.ariaHidden !== 'true' && e.tagName !== 'SCRIPT').length,
+          at: document.activeElement.className,
+        };
+      });
+    await page.focus('.gfoot-which');
+    const closed = await heard();
+    await key('l');
+    await opens(true);
+    const open = await heard();
+    must(closed.hidden === 'true,true' && open.hidden === 'false,false', `hidden: ${closed.hidden}, then ${open.hidden}`);
+    must(open.called === 'dialog What the marks mean' && !open.others, JSON.stringify(open));
+    await key('Escape');
+    await opens(false);
+    await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
+    must((await heard()).hidden === 'true,true', 'the closed legend is still heard');
+    // Left open, it is closed when you come back.
+    await key('l');
+    await opens(true);
+    await page.click('#places a[href^="#library"]');
+    await page.waitForFunction(() => location.hash.startsWith('#library'));
+    await page.click('#places a[href^="#graph"]');
+    await ready();
+    await opens(false);
+  });
+
+  await runner.check('the key names only what is in the graph', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Pixelfield');
+    await ready();
+    const names = await page.evaluate(() =>
+      [...document.querySelector('#graph-host iframe').contentDocument.querySelectorAll('#legend li')].map(l => l.textContent),
+    );
+    must(names.includes('book') && !names.some(n => /agent|discover|your notes/.test(n)), `a book and nothing else has: ${names}`);
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Uranographia');
+    await ready();
   });
 
   await runner.check('Ask is a question to a real agent, and nothing is offered in an agent’s name', async () => {
@@ -328,6 +426,25 @@ try {
     await tie.click();
     await page.waitForFunction(n => document.querySelector('.gc:not([hidden]) h2')?.textContent === n, name);
     await key('Escape');
+    // The key stays open, and the keyboard in it.
+    const reads = drawn =>
+      page.waitForFunction(old => {
+        const frame = document.querySelector('#graph-host iframe');
+        return (
+          frame !== old &&
+          document.activeElement === frame &&
+          frame.contentDocument.activeElement?.id === 'legend' &&
+          frame.contentWindow.graph.legend()
+        );
+      }, drawn);
+    await key('l');
+    await reads(null);
+    const drawn = await page.evaluateHandle(() => document.querySelector('#graph-host iframe'));
+    await key('Alt+d');
+    await reads(drawn);
+    must((await page.getAttribute('#graph-host', 'aria-hidden')) === 'false', 'the key is open and not heard');
+    await key('Escape');
+    await page.waitForFunction(() => !document.querySelector('#graph-host iframe').contentWindow.graph.legend());
   });
 
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));

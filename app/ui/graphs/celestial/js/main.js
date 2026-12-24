@@ -6,6 +6,8 @@ import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
+import { thread, writeKey } from '../../key.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
 
@@ -774,7 +776,6 @@ function designation(i) {
 }
 const SPECTRAL = ['A', 'G', 'K', 'B', 'M'];
 // the engraved line of each relation kind, as an SVG sample (the same language as EDGE_FS)
-const KIND_GLOSS = { contains: 'contains: a heavy rule', wrote: 'wrote: a beaded rule', annotates: 'annotates: ticked, like a ruled margin', echoes: 'echoes: a double hairline', cites: 'cites: chevrons towards what is cited', recalls: 'recalls: long dashes', drafts: 'drafts: dash and dot', inferred: 'inferred: dotted by confidence', bridges: 'bridges: a meteor, thin at the source', links: 'links: a direct tie between notes' };
 function kindSVG(kind, conf = 1, w = 44, col = 'var(--ink2)', h = 10) {
   const y = h / 2; let s = '';
   const L = (sw, extra = '') => `<line x1="1" y1="${y}" x2="${w - 1}" y2="${y}" stroke="${col}" stroke-width="${sw}" ${extra}/>`;
@@ -1057,28 +1058,17 @@ function goCluster(c, opts = {}) {
 }
 
 // ------------------------------------------------------------------------------------------ legend & honesty
-const HONESTY = 'Every line drawn from star to star is a real relation of the archive, engraved in the hand of its kind; nothing else is ever drawn between two stars. The engraved figures and their washes, twinkle, diffraction spikes, the dust in the band, the glints and the turning of the sky are decoration, drawn in another ink and removed by D.';
-$('honesty').textContent = HONESTY;
-{
-  const lg = $('legend');
-  const desc = lg.querySelector('.lg-desc');
-  if (desc) {
-    const yr = g.stats && g.stats.yearRange;
-    const span = (n > 0 && yr && yr[0] !== yr[1]) ? `, ${fmtYear(yr[0])} – ${fmtYear(yr[1])},` : '';
-    desc.textContent = `Your Alexandria archive${span} set as the fixed stars of a celestial sphere; projected upon the plane of the pole.`;
-  }
-  const sphereH = [...lg.querySelectorAll('h3')].find((h) => /The sphere/i.test(h.textContent));
-  if (sphereH && sphereH.nextElementSibling) {
-    const poleStr = sky.pole >= 0 ? `${clusterName[sky.pole]}, the largest constellation, is at the pole.` : 'The largest constellation sits at the pole.';
-    sphereH.nextElementSibling.textContent = `${poleStr} The others lie along the ecliptic in chronological order; within a constellation, nearness follows relation. The grid is reference, not data.`;
-  }
-  const cmTgt = $('cm-target');
-  if (cmTgt) cmTgt.textContent = (sky.pole >= 0 && clusterName[sky.pole]) ? clusterName[sky.pole] : '—';
-}
-{
-  const KS = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
-  $('lg-kinds').innerHTML = KS.map((k) => `<div class="lg-row">${kindSVG(k, k === 'inferred' ? 0.7 : 1, 120, 'var(--ink)', 14)}<span>${KIND_GLOSS[k]}${k === 'inferred' ? '; the fainter and sparser, the less sure the agent was' : ''}</span></div>`).join('');
-}
+const cmTgt = $('cm-target');
+if (cmTgt) cmTgt.textContent = (sky.pole >= 0 && clusterName[sky.pole]) ? clusterName[sky.pole] : '—';
+const sign = (k, j = 0) => `<canvas class="lg-c" data-k="${k}" data-j="${j}"></canvas>`;
+writeKey(mine.whole || g, {
+  name: 'Uranographia', notes: sign('river'), strand: thread('#ffeecb', 'rgb(5, 8, 18)'),
+  things: [[sign('mag'), 'more ties, brighter']],
+  thing: (t) => sign('types', TYPES.indexOf(t)),
+  hand: (p) => sign('spec', PROVS.indexOf(p)),
+  ties: [[sign('con'), 'holds a book together'], [sign('bundle'), 'many ties together']],
+  tie: (k) => kindSVG(k, k === 'inferred' ? 0.7 : 1, 64, 'var(--ink)', 14),
+});
 const legendBtn = $('legend-btn');
 function toggleLegend(on = !st.legend) {
   st.legend = on; $('legend').hidden = !on;
@@ -1087,51 +1077,40 @@ function toggleLegend(on = !st.legend) {
   if (on) drawLegend();
 }
 if (legendBtn) legendBtn.addEventListener('click', () => { noteInput(); toggleLegend(); });
-const lgClose = $('legend').querySelector('.lg-close');
-if (lgClose) lgClose.addEventListener('click', () => toggleLegend(false));
+$('legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
 function drawLegend() {
   const night = st.theme === 0;
   const inkC = night ? '#d8ccb0' : '#2a2118';
   const provC = night ? ['#d9e2ff', '#ffd58e', '#ffa46e', '#86b4ff', '#ff7a6a'] : ['#22201e', '#a52a2a', '#b8731c', '#1f4e8c', '#2f7d6a'];
   for (const cv of document.querySelectorAll('.lg-c')) {
-    const r = Math.min(window.devicePixelRatio || 1, 2); cv.width = 120 * r; cv.height = 26 * r;
-    const c = cv.getContext('2d'); c.scale(r, r); c.clearRect(0, 0, 120, 26);
+    const r = 3; cv.width = 64 * r; cv.height = 22 * r;   // as large as the key can be
+    const c = cv.getContext('2d'); c.scale(r, r); c.clearRect(0, 0, 64, 22);
     const k = cv.dataset.k;
     const disc = (x, y, rad, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, rad, 0, 7); c.fill(); };
-    if (k === 'mag') [5, 4, 3.1, 2.3, 1.7, 1.2].forEach((rad, j) => disc(10 + j * 19, 13, rad, inkC));
-    if (k === 'spec') provC.forEach((col, j) => disc(12 + j * 24, 13, 4.2, col));
+    const j = +cv.dataset.j, x = 32, y = 11;
+    c.strokeStyle = inkC; c.fillStyle = inkC; c.lineWidth = 1;
+    if (k === 'mag') [1.4, 2.4, 3.6, 5].forEach((rad, i) => disc(8 + i * 15 + i * i * 0.6, y, rad, inkC));
+    if (k === 'river') {   // the stars of the Milky Way
+      const glow = c.createRadialGradient(x, y * 2, 0, x, y * 2, 30); glow.addColorStop(0, 'rgba(236, 222, 214, .34)'); glow.addColorStop(1, 'rgba(190, 186, 226, 0)');
+      c.save(); c.scale(1, 0.5); c.fillStyle = glow; c.fillRect(0, 0, 64, 44); c.restore();
+      [[7, 13, 1], [15, 8, 1.5], [21, 14, 1], [28, 10, 2.1], [35, 15, 1.2], [40, 7, 1.2], [47, 12, 1.7], [56, 9, 1]].forEach(([a, b, rad], i) => { if (!night) disc(a, b, rad + 0.7, inkC); disc(a, b, rad, i % 3 ? '#fffaf0' : '#ffe3b8'); });
+    }
+    if (k === 'spec') disc(x, y, 4.6, provC[j]);
     if (k === 'types') {
-      c.strokeStyle = inkC; c.fillStyle = inkC; c.lineWidth = 1;
-      const xs = [6, 18, 30, 42, 54, 66, 78, 90, 102, 114];
-      xs.forEach((x, j) => {
-        const y = 13; c.beginPath();
-        if (j === 0) { c.arc(x, y, 2.2, 0, 7); c.fill(); c.beginPath(); c.arc(x, y, 4.5, 0, 7); c.stroke(); }
-        if (j === 1) { c.moveTo(x, y - 4); c.lineTo(x + 4, y); c.lineTo(x, y + 4); c.lineTo(x - 4, y); c.fill(); }
-        if (j === 2) { c.arc(x, y, 3, 0, 7); c.fill(); }
-        if (j === 3) { c.arc(x, y, 2.4, 0, 7); c.fill(); c.fillRect(x - 5.5, y - 0.5, 11, 1); }
-        if (j === 4) { c.arc(x, y, 3.6, 0, 7); c.stroke(); c.beginPath(); c.arc(x, y, 1.2, 0, 7); c.fill(); }
-        if (j === 5) { c.fillRect(x - 2.6, y - 2.6, 5.2, 5.2); }
-        if (j === 6) { c.moveTo(x, y - 3.5); c.lineTo(x + 3.4, y + 2.4); c.lineTo(x - 3.4, y + 2.4); c.fill(); }
-        if (j === 7) { c.arc(x, y, 2, 0, 7); c.fill(); c.beginPath(); c.arc(x, y, 3.7, 0, 7); c.stroke(); c.beginPath(); c.arc(x, y, 5.3, 0, 7); c.stroke(); }
-        if (j === 8) { c.setLineDash([1.2, 1.8]); c.arc(x, y, 3.6, 0, 7); c.stroke(); c.setLineDash([]); }
-        if (j === 9) { c.arc(x, y, 3.2, 0, 7); c.stroke(); c.fillRect(x - 0.5, y - 6, 1, 2); c.fillRect(x - 0.5, y + 4, 1, 2); c.fillRect(x - 6, y - 0.5, 2, 1); c.fillRect(x + 4, y - 0.5, 2, 1); }
-      });
+      c.beginPath();
+      if (j === 0) { c.arc(x, y, 2.2, 0, 7); c.fill(); c.beginPath(); c.arc(x, y, 4.5, 0, 7); c.stroke(); }
+      if (j === 1) { c.moveTo(x, y - 4); c.lineTo(x + 4, y); c.lineTo(x, y + 4); c.lineTo(x - 4, y); c.fill(); }
+      if (j === 2) { c.arc(x, y, 3, 0, 7); c.fill(); }
+      if (j === 3) { c.arc(x, y, 2.4, 0, 7); c.fill(); c.fillRect(x - 5.5, y - 0.5, 11, 1); }
+      if (j === 4) { c.arc(x, y, 3.6, 0, 7); c.stroke(); c.beginPath(); c.arc(x, y, 1.2, 0, 7); c.fill(); }
+      if (j === 5) c.fillRect(x - 2.6, y - 2.6, 5.2, 5.2);
+      if (j === 6) { c.moveTo(x, y - 3.5); c.lineTo(x + 3.4, y + 2.4); c.lineTo(x - 3.4, y + 2.4); c.fill(); }
+      if (j === 7) { c.arc(x, y, 2, 0, 7); c.fill(); c.beginPath(); c.arc(x, y, 3.7, 0, 7); c.stroke(); c.beginPath(); c.arc(x, y, 5.3, 0, 7); c.stroke(); }
+      if (j === 8) { c.setLineDash([1.2, 1.8]); c.arc(x, y, 3.6, 0, 7); c.stroke(); c.setLineDash([]); }
+      if (j === 9) { c.arc(x, y, 3.2, 0, 7); c.stroke(); c.fillRect(x - 0.5, y - 6, 1, 2); c.fillRect(x - 0.5, y + 4, 1, 2); c.fillRect(x - 6, y - 0.5, 2, 1); c.fillRect(x + 4, y - 0.5, 2, 1); }
     }
-    if (k === 'con') { disc(8, 13, 3.4, inkC); disc(112, 13, 2.4, inkC); c.strokeStyle = night ? '#9e957f' : '#2a2118'; c.lineWidth = 1.3; c.beginPath(); c.moveTo(15, 13); c.lineTo(106, 13); c.stroke(); }
-    if (k === 'bundle') { c.strokeStyle = inkC; c.lineWidth = 0.8; c.beginPath(); c.moveTo(4, 9); c.lineTo(116, 9); c.moveTo(4, 17); c.lineTo(116, 17); c.stroke(); c.lineWidth = 0.6; c.beginPath(); for (let x = 6; x < 116; x += 3.4) { c.moveTo(x, 9); c.lineTo(x - 2.5, 17); } c.stroke(); }
-    if (k === 'ast') { disc(8, 13, 2.4, inkC); disc(112, 13, 2.4, inkC); c.strokeStyle = night ? 'rgba(220,200,150,0.55)' : 'rgba(40,30,20,0.55)'; c.lineWidth = 0.8; c.beginPath(); c.moveTo(14, 13); c.lineTo(106, 13); c.stroke(); }
-    if (k === 'inf') {
-      [[0.95, 6], [0.6, 13], [0.25, 20]].forEach(([cf, y]) => {
-        c.strokeStyle = provC[2]; c.lineWidth = 1.6; c.lineCap = 'round';
-        const per = 9 - 4.5 * cf, duty = (0.16 + 0.46 * cf * cf) * per;
-        c.setLineDash([duty, per - duty]); c.beginPath(); c.moveTo(6, y); c.lineTo(114, y); c.stroke(); c.setLineDash([]);
-      });
-    }
-    if (k === 'bridge') {
-      const col = night ? '#bba6ff' : '#6c3a8a';
-      for (let x = 6; x < 112; x += 1) { const t = (x - 6) / 106; c.fillStyle = col; c.globalAlpha = 0.25 + 0.75 * t; c.fillRect(x, 13 - (0.3 + 1.2 * t), 1, 2 * (0.3 + 1.2 * t)); }
-      c.globalAlpha = 1; disc(115, 13, 2.6, col);
-    }
+    if (k === 'con') { disc(6, y, 3.4, inkC); disc(58, y, 2.4, inkC); c.strokeStyle = night ? '#9e957f' : '#2a2118'; c.lineWidth = 1.3; c.beginPath(); c.moveTo(12, y); c.lineTo(53, y); c.stroke(); }
+    if (k === 'bundle') { c.lineWidth = 0.8; c.beginPath(); c.moveTo(2, 7); c.lineTo(62, 7); c.moveTo(2, 15); c.lineTo(62, 15); c.stroke(); c.lineWidth = 0.6; c.beginPath(); for (let i = 5; i < 62; i += 3.4) { c.moveTo(i, 7); c.lineTo(i - 2.5, 15); } c.stroke(); }
   }
 }
 
@@ -1166,12 +1145,14 @@ let down = null;
 const wheelGesture = { lastT: -1e9, startLogS: 0 };
 canvas.addEventListener('pointerleave', () => { pointer.near = false; });
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   noteInput(); clearHover(); canvas.setPointerCapture(e.pointerId);
   basis();
   down = { x: e.clientX, y: e.clientY, w: unproject(e.clientX, e.clientY), t: performance.now(), moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now() };
   cam.fly = null; cam.anchor = null; cam.omega = null; cam.dragging = true; canvas.classList.add('dragging');
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!down) {
     if (st.ambient && (Math.abs(e.movementX) + Math.abs(e.movementY)) > 2) noteInput();
     hoverAt(e.clientX, e.clientY); return;
@@ -1188,6 +1169,7 @@ canvas.addEventListener('pointermove', (e) => {
   down.lt = now;
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.dragging = false; canvas.classList.remove('dragging');
   if (down && !down.moved) {
     cam.omega = null;
@@ -1199,7 +1181,7 @@ canvas.addEventListener('pointerup', (e) => {
       if (c >= 0 && zl < 2.2) goCluster(c);
       else if (st.sel >= 0) backOut();
     }
-  } else if (cam.omega && performance.now() - down.lt > 80) cam.omega = null;
+  } else if (down && cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
 });
 // A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
@@ -2456,7 +2438,7 @@ function drawOverlay() {
   const hitsLink = (x0, y0, x1, y1) => { if (!linkPts) return false; for (const p of linkPts) if (p.x > x0 - 4 && p.x < x1 + 4 && p.y > y0 - 4 && p.y < y1 + 4) return true; return false; };
   const tryName = (i, force) => {
     if (!inView(i) || next.has(i)) return false;
-    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = g.nodes[i].ref ? fontName : fontIt, txt = short(nodeLabel(i), zl > 3.8 || st.link >= 0 ? 44 : 32);
+    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = g.nodes[i].ref ? fontName : fontIt, txt = fitName((alone() ? nodeLabel(i) : ownName(nodeLabel(i), clusterName[comm[i]])).replace(/\*/g, ''), st.link >= 0 ? 60 : zl > 3.8 || st.lit ? 48 : 38);
     const w = measure(font, txt), h = Math.ceil(fsName * 1.12), padX = 5, padY = 4;
     const base = [[sx[i] + r, sy[i] + h * 0.32, 1], [sx[i] - r - w, sy[i] + h * 0.32, -1], [sx[i] + r * 0.6, sy[i] - r - 3, 1], [sx[i] - w - r * 0.6, sy[i] - r - 3, -1], [sx[i] + r * 0.6, sy[i] + r + h * 0.9, 1], [sx[i] - w - r * 0.6, sy[i] + r + h * 0.9, -1]];
     const cands = st.link >= 0 ? [[sx[i] - w / 2, sy[i] - r - 5, 0], [sx[i] - w / 2, sy[i] + r + h * 1.05, 0], ...base.slice(2), ...base.slice(0, 2)] : base;
@@ -2917,8 +2899,6 @@ if (st.legend) toggleLegend(true);
 if (st.hud) hud.hidden = false;
 st.userTheme = st.theme;
 applyThemeNow(st.theme);
-$('f-stars').textContent = n.toLocaleString();
-$('f-cons').textContent = String(C);
 if (st.ambient) { st.ambient = false; setAmbient(true); }
 
 // ------------------------------------------------------------------------------------------ loop
@@ -3990,7 +3970,7 @@ if (Q.get('arrange')) {
   setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); if (sched) sched.wake(); }, reduceMotion ? 50 : 2600);
 }
 window.__atlas = { names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
-let lastErr = 0, lastCm = 0, lastEpochTxt = '', lastInstTxt = '', lastZoomedCls = null, lastErrataCls = null;
+let lastErr = 0, lastCm = 0, lastZoomedCls = null, lastErrataCls = null;
 let lastScopeT = 0, lastOffT0 = 0, lastOffT1 = 0, lastFT = 0, lastFcT = 0;
 function frame(now, dt, wind) {
   const t0w = performance.now();
@@ -4008,12 +3988,6 @@ function frame(now, dt, wind) {
   st.epochShown += (epochT - st.epochShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.12));
   if (st.growT < 2.4) st.epochShown = epochT;
   else if (Math.abs(epochT - st.epochShown) < 0.002) st.epochShown = epochT;
-  if (st.legend) {
-    const epTxt = st.epochShown >= TODAY_EPOCH - 0.01 ? liveTodayLabel() : (st.growT < 2.4 ? fmtYear(Math.floor(st.epochShown)) : 'end of ' + fmtYear(Math.floor(st.epochShown)));
-    if (epTxt !== lastEpochTxt) { $('f-epoch').textContent = epTxt; lastEpochTxt = epTxt; }
-    const inTxt = instrument();
-    if (inTxt !== lastInstTxt) { $('f-inst').textContent = inTxt; lastInstTxt = inTxt; }
-  }
   if (st.growT > 1.2) { const ld = $('loading'); if (!ld.hidden) { ld.classList.add('gone'); if (st.growT > 2.6 || EMBED || reduceMotion) ld.hidden = true; } }
 
   applyHover();
