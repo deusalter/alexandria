@@ -6,10 +6,10 @@ import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
-import { blocksOf, draw, sourceOffset } from './markdown.js';
+import { blocksOf, draw, headOf, linksByName, sourceOffset } from './markdown.js';
 import { samePlace } from './same-place.js';
 
-const calls = d => [d, ...d.querySelectorAll('.md-call')].filter(c => c.dataset.fold);
+const calls = d => [d, ...d.querySelectorAll('[data-fold]')].filter(c => c.dataset.fold);
 const nameOf = c => c.dataset.fold + c.querySelector('.md-call-name').textContent;
 /** Which callouts stand open in what is taken off the page. A field remembers those of the block it stands for. */
 const foldsOf = d => d.folds || calls(d).map(c => ({ name: nameOf(c), shut: c.classList.contains('is-folded') }));
@@ -77,6 +77,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     stale = false;
     painted = src;
     blocks = blocksOf(src);
+    const links = linksByName(src),
+      led = JSON.stringify([...links]);
     // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn.
     const had = new Map();
     for (const d of el.children) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
@@ -86,10 +88,11 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     blocks.forEach((b, i) => {
       if (open && b.end > open.start && b.start < open.end) return void (mine.dataset.i = i); // under your hands
       if (open && b.start >= open.end && !want.includes(mine)) want.push(mine);
-      const reads = b.kind + src.slice(b.start, b.end);
+      const words = src.slice(b.start, b.end),
+        reads = b.kind + words + (links.size && words.includes(']') ? led : ''); // where a link by a name leads stands in another block
       let d = had.has(reads) && had.get(reads).shift();
       if (!d) {
-        d = draw({ ...b, start: 0, end: b.end - b.start }, src.slice(b.start, b.end), { ...ctx, tick: (at, on) => tick(d, at, on) });
+        d = draw({ ...b, start: 0, end: b.end - b.start }, words, { ...ctx, links, tick: (at, on) => tick(d, at, on) });
         d.classList.add('md-block');
         d.reads = reads;
         fresh.push(d);
@@ -222,7 +225,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     } else el.focus({ preventScroll: true });
     back();
   }
-  const CODE = new Set(['code', 'math', 'front']);
+  const CODE = new Set(['code', 'math', 'front', 'indented']);
   /** The way what stands above it runs. */
   const over = box => {
     let x = box.previousElementSibling;
@@ -233,7 +236,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   /* Opens a stretch of the source for editing in place of `at`, or one cell of the table there (see cells.js). */
   function edit(b, caret, at, cell) {
     const box = h('textarea', {
-      class: 'md-edit is-' + (cell ? 'cell' : b.kind) + (b.kind === 'head' ? ' n' + (/^#+/.exec(src.slice(b.start)) || ['#'])[0].length : ''),
+      class: 'md-edit is-' + (cell ? 'cell' : b.kind) + (b.kind === 'head' ? ' n' + headOf(b, src).level : ''),
       rows: 1,
       spellcheck: 'true',
       'aria-label': 'Your words',
