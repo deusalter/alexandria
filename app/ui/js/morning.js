@@ -159,8 +159,11 @@ const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.la
 // ---------- the page you stopped reading at ----------
 /** The sentences of a book: a line of verse is not the end of one. */
 const said = text => sentences(text).reduce((all, s) => { const last = all.at(-1); if (last && !ENDED.test(text.slice(...last).trimEnd())) last[1] = s[1]; else all.push(s); return all; }, []);
+/** Where words that are too long may end all the same, if that leaves enough of them: with a line of verse, or at a semicolon. 0: nowhere. */
+const pause = (s, most) => [...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + (m[0] !== '\n')).findLast(i => count(s.slice(0, i)) <= most * 1.3 && count(s.slice(0, i)) > most / 3) || 0;
 /** From a place in a chapter: { before, next }. next is what comes from there on, as paragraphs, some fifty words long, to the end of a sentence;
-    before is what you have read of the same sentence, or the end of the one before it. */
+    before is what you have read of the same sentence, or the end of the one before it. A sentence there is no room for, and that can end
+    nowhere sooner, is passed over, and the next one stands there. */
 export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
   const say = b => (b && b.kind !== 'h' && b.text) || '';
   let i = Math.max(0, blocks.findIndex(b => b.id === blockId));
@@ -174,31 +177,39 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
   // A sentence that is as good as read: from the next one on. With nothing after it, it stands whole.
   if (k >= 0 && from > all[k][0] && count(here.slice(from, all[k][1])) < 4) from = all[k++][1];
   if (from >= here.length) { if (say(blocks[i + 1])) return readOn(blocks, blocks[i + 1].id, 0, { least, most }); k = all.length - 1; from = all[k][0]; }
-  const start = all[k][0], before = from > start ? here.slice(start, from) : k > 0 ? here.slice(...all[k - 1]) : '', next = [];
-  let n = 0, whole = false;
+  const start = all[k][0], next = [], [i0, from0] = [i, from];
+  let before = from > start ? here.slice(start, from) : k > 0 ? here.slice(...all[k - 1]) : '', n = 0, whole = false;
+  const read = before;
   for (; i < blocks.length && !whole; i++, from = 0) {
     const text = say(blocks[i]);
     if (!text) continue;
+    if (!n && i > i0) before = '';
     let end = from;
-    for (const [, to] of said(text).filter(([, to]) => to > from)) {
-      const more = count(text.slice(end, to));
+    for (const [a, to] of said(text).filter(([, to]) => to > from)) {
+      const s = text.slice(end, to), more = count(s);
+      if (!n && more > most * 1.5) {
+        const cut = pause(s, most);
+        if (cut) { end += cut; n = count(s.slice(0, cut)); whole = true; break; }
+        before = text.slice(a, to); from = end = to;
+        continue;
+      }
       if (n && n + more > most) { whole = true; break; }
       n += more; end = to;
       if (n >= least) { whole = true; break; }
     }
-    if (end > from) next.push(clause(text.slice(from, end).trimEnd(), most));
+    if (n && end > from) next.push(text.slice(from, end).trimEnd());
   }
+  if (!next.length) return { before: tail(read, least, 4), next: [clause(here.slice(from0).trimEnd(), most)] }; // nothing in the rest of the chapter is short enough
   // All of it where there is room, or else its end.
-  return next.length ? { before: count(before) + n <= most * 1.3 ? before : tail(before, least, 4), next } : null;
+  return { before: count(before) + n <= most * 1.3 ? before : tail(before, least, 4), next };
 }
-/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a pause, at a clause, or at a word. Nothing is put in the place of the rest. */
+/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a semicolon, at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
   if (count(s) <= most * 1.3) return s;
   const whole = said(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
   if (whole && count(whole) > most / 2) return whole;
   const [clauses, words, letters] = CUTS, last = (cuts, room, more) => cuts(s).map(([i]) => i + more).findLast(i => i && count(s.slice(0, i)) <= room);
-  const pause = last(s => [...s.matchAll(/\n|[;:—；：؛]\s*(?=\S)/g)].map(m => [m.index + (m[0] !== '\n')]), most * 1.3, 0);
-  return s.slice(0, (count(s.slice(0, pause)) > most / 2 && pause) || last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
+  return s.slice(0, pause(s, most) || last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
 }
 /** A book, open at a chapter: its words come when they are asked for (load). */
 function open(kind, w, id, at = {}) {
