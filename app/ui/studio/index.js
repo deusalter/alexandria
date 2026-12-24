@@ -9,6 +9,7 @@ import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
 import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
 import { makeEditor } from './editor.js';
+import { enter } from './keys.js';
 import { opened as begun } from './caret.js';
 import { openDraft } from './draft.js';
 import { makeSides, numberOf } from './sides.js';
@@ -58,8 +59,10 @@ export function mount(host, route, ctx) {
     for (const more of ['tight', 'closer', 'few']) { const css = getComputedStyle(foot); if (wide(near) + wide(far) + (root.classList.contains('tight') ? 12 : 120) * geo.scale <= foot.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)) return; root.classList.add(more); }
   }
   const full = new ResizeObserver(() => { if (!dead) roomy(); }); full.observe(foot.children[0]); full.observe(far);
-  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const { from, off } = where || stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
-    requestAnimationFrame(() => { if (dead) return; dressing = false; if (!aimed) { view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; } sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
+  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(() => fits(foot, status)); if (aimed) return again(); const { from, off } = where?.from <= st().doc.length ? where : stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+    // At once, not only with the next frame: a press in between would find the words of another place under it.
+    const rest = () => { view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; }; if (shown()) { view.coordsAtPos(from); rest(); }
+    requestAnimationFrame(() => { if (dead) return; dressing = false; if (!aimed) rest(); sides.dress(); sides.soon(); panelWidth(); paint(); days?.draw(); }); }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
   let aimed = null, aiming = 0;
   function aim(a) { aimed = a; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
@@ -214,7 +217,7 @@ export function mount(host, route, ctx) {
   // ---- keys ----
   const doing = {
     'alt+c': () => toggle('contents'), 'alt+o': () => toggle('people'), 'alt+v': () => toggle('versions'), 'alt+j': () => toggle('days'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => onPage(() => sides.note()), 'mod+alt+f': () => onPage(() => sides.foot()), 'mod+alt+p': () => onPage(() => desk?.pictures.choose()), 'alt+w': () => { onlyPage(false); desk?.near.open(); }, 'alt+a': () => ctx.ask?.(), ...(ctx.voice && { 'alt+r': () => aloud?.press() }),
-    'mod+g': () => onPage(() => find.next(1)), 'f3': () => onPage(() => find.next(1)), 'mod+s': () => { const bad = draft.trouble; draft.save().then((kept) => kept && !bad && !dead && ctx.announce?.('Saved.')); }, 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) { view.dispatch(s); view.focus(); contents.started(n); } }, 'alt+pageup': () => contents.leap(-1) || onPage(() => step(-1)), 'alt+pagedown': () => contents.leap(1) || onPage(() => step(1)),
+    'mod+g': () => onPage(() => find.next(1)), 'f3': () => onPage(() => find.next(1)), 'mod+s': () => { const bad = draft.trouble; draft.save().then((kept) => kept && !bad && !dead && ctx.announce?.('Saved.')); }, 'mod+enter': () => { const n = draft.newN(), s = split(st(), n); if (s) view.dispatch(s); else enter(view); view.focus(); if (s) contents.started(n); }, 'alt+pageup': () => contents.leap(-1) || onPage(() => step(-1)), 'alt+pagedown': () => contents.leap(1) || onPage(() => step(1)),
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) { go(s.kind === 'chapter' ? s.body : s.name); if (!naming()) ctx.announce?.(nameOf(s)); } };
   // In a panel Tab goes round, as it does in Search: past the end of the window the keyboard would be nowhere. What the foot offers just now, like Undo, belongs to it.
@@ -254,7 +257,7 @@ export function mount(host, route, ctx) {
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
     draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) tell();
     if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo'))) { wrote(); voicePage?.wrote(); } }
-    if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('select'))) requestAnimationFrame(() => !dead && !find.open && hold());
+    if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || (t.isUserEvent('select') && !t.isUserEvent('select.pointer')))) requestAnimationFrame(() => !dead && !find.open && hold());
   }
   // Words are kept chapter by chapter, so there is always one: the first is not yours to undo.
   const chapterless = () => !sections(st()).some((s) => s.kind === 'chapter');
@@ -284,7 +287,7 @@ export function mount(host, route, ctx) {
   function landing(r, focus = true) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');
     if (words && s) { const i = bodyOf(st(), s).indexOf(words); if (i >= 0) return go(s.body + i, { focus, to: s.body + i + words.length }); }
-    if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const f = sections(st()).find((x) => x.kind === 'chapter'); pos = f.title.trim() || !f.i ? (f.title.trim() ? f.body : f.name) : f.name; }
+    if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else pos = sections(st()).find((x) => x.kind === 'chapter').body;   // you begin in the text, and its chapter is named when you name it
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air() : geo.H * .42 });
   }
   const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && view) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);

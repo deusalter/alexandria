@@ -2,7 +2,7 @@
 // UI test: templates. Made from an ordinary page, used from the names under an empty one, with the files as the judge.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -74,6 +74,28 @@ try {
     await until(() => read(notes, made).includes('the tide') && read(notes, made).includes('## Heard'), 'the words are not in the file');
     // The page takes the note's address when the save has answered. The next check goes to /new, where it still is until then.
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
+  });
+
+  await runner.check('the links of a template lead on from the folder of the new note, before you write', async () => {
+    const sub = path.join(notes, 'Sub'), links = path.join(tpl, 'note', 'With links.md');
+    fs.mkdirSync(sub);
+    fs.mkdirSync(path.dirname(links), { recursive: true });
+    fs.writeFileSync(path.join(notes, 'Near.md'), 'At the top.\n');
+    fs.writeFileSync(path.join(sub, 'Near.md'), 'In the folder.\n');
+    fs.writeFileSync(links, '[near](./Near.md) [below](#Heard)\n' + '\nA line.\n'.repeat(60) + '\n## Heard\n');
+    await at('/f/Sub');
+    await page.locator('.fp').waitFor();
+    await pressShortcut(page, 'n');
+    await name('With links').click();
+    await page.keyboard.press('Escape');
+    await page.locator('.ns-body a.wl', { hasText: 'below' }).click();
+    await page.waitForFunction(() => { const r = [...document.querySelectorAll('.ns-body h3')].find(x => x.textContent === 'Heard')?.getBoundingClientRect(); return r && r.top >= 0 && r.bottom <= innerHeight; });
+    await page.locator('.ns-body a.wl', { hasText: 'near' }).click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Sub/Near.md');
+    must(list(sub).join() === 'Near.md', 'a note was made: ' + list(sub));
+    fs.rmSync(sub, { recursive: true });
+    fs.rmSync(path.join(notes, 'Near.md'));
+    fs.rmSync(links);
   });
 
   await runner.check('an empty page works without the names: Tab reaches the writing first, and they go with the first letter', async () => {
@@ -288,7 +310,8 @@ try {
     await page.keyboard.type('YY');
     await until(() => chapter('04').includes('YY'), 'Enter went to another chapter');
     must(chapter('04').replaceAll('\r', '').startsWith('Where: Pier\nYY'), 'Enter went elsewhere: ' + JSON.stringify(chapter('04')));
-    await heading.click();
+    // On the name itself: the air above and under it is empty page, and a click there is in the words.
+    await heading.click({ position: await heading.evaluate((e) => { const css = getComputedStyle(e); return { x: e.clientWidth / 2, y: (parseFloat(css.paddingTop) + e.clientHeight - parseFloat(css.paddingBottom)) / 2 }; }) });
     await page.keyboard.press('End');
     await page.keyboard.type('s');
     await until(() => JSON.parse(read(ms, 'manuscript.json')).chapters.some(c => c.title === 'Piers'), 'the name was not kept');

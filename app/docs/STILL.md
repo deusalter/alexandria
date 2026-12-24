@@ -1,7 +1,8 @@
 # When you do nothing, the app does nothing
 
-What begins again by itself, and what ends it. Whoever adds a timer, a watcher or a stream adds it here. Four checks hold it:
-`ui-still` (every place left alone), `ui-graph-rest-a` and `-b` (the graphs), `server-still` (two whole days of the server)
+What begins again by itself, and what ends it. Whoever adds a timer, a watcher or a stream adds it here. These checks hold it:
+`ui-still` (every place left alone), `ui-still-themes` (the other themes), `ui-still-waiting` (something left open or half
+done), `ui-graph-rest-a` and `-b` (the graphs), `server-still` (two whole days of the server)
 and `ui-comes-back-a` and `-b` (round all places again and again: nothing is left behind).
 
 ## The window
@@ -13,6 +14,10 @@ and `ui-comes-back-a` and `-b` (round all places again and again: nothing is lef
 | The name on the veil of the Graph | every picture | when the drawing is there |
 | What another program wrote, while your hands are on something (`live.js`) | not at all | it waits for you to do something, and looks when you have been still for a second |
 | A file that needs a look, while you write (`check.js`) | not at all | the same, after two seconds |
+| A note changed elsewhere while words in it are selected (`mind/note.js`), a menu left open when a book you are adding has come (`adding.js`) | not at all | the same |
+| A question beside your paragraph that you have not seen yet (`desk/near.js`) | not at all | it waits until you are back in the window, or move the page |
+| The next passage, while you have one open (`desk/near.js`) | not at all | it waits until you close the one that is open |
+| The cursor where you write (`caret.js`) | twice a second | five seconds after you last did something: then it stands |
 | Marks of work under way (Ask, a backup, an export, a draft or a source being read) | every picture | when the work is done |
 | The stream of changes (`live.js`) | open all day, silent | when the window closes |
 | A second stream while an archive is read for the first time (`archive.js`) | with every book read | with the first change after the reading is done |
