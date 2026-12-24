@@ -19,6 +19,7 @@ export function makePanel(o) {
   function draw() {
     rows = []; on = -1; coming = ''; const q = drawn = field.value.trim(), here = o.here(); list.replaceChildren(); count.textContent = '';
     const kinds = ['contents', ...(o.bookmarks().length ? ['bookmarks'] : []), ...(o.notes().length ? ['notes'] : [])]; if (!kinds.includes(tab)) tab = 'contents';
+    list.setAttribute('aria-label', q ? 'Found' : tab === 'contents' ? 'Chapters' : NAMES[tab]);
     tabs.hidden = !!q || kinds.length < 2;
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; draw(); field.focus(); } }, NAMES[k])));
     if (q) find(q);
@@ -31,12 +32,12 @@ export function makePanel(o) {
 
   // "37%" and "page 214" are places. A page is one only in a book that knows its printed pages.
   function places(q) {
-    const share = /^(\d{1,3}(?:[.,]\d+)?)\s*%$/.exec(q), n = share && parseFloat(share[1].replace(',', '.')), page = /^(?:(?:pages?|pp?)(?:\s+|\.\s*|(?=\d)))?(\d{1,5}|[ivxlc]+)$/i.exec(q);
+    const share = /^(\d{1,3}(?:[.,]\d+)?)\s*%$/.exec(q), n = share && parseFloat(share[1].replace(',', '.')), page = /^(?:(?:pages?|pp?)(?:\s+|\.\s*|(?=[\d[])))?(\[?(?:\d{1,5}|[ivxlc]+)\]?)$/i.exec(q);
     if (share) { if (n > 100) return []; const p = o.book.share(n / 100); return p && [p]; } return page ? o.book.page(page[1]) : [];
   }
   const foundLine = (x) => { const own = x.before + x.hit + x.after, line = printed(own, o.book.lang), at = x.before.length, to = at + x.hit.length; return h('span', { class: 'pp-line', ...runs(own) }, line.slice(0, at), h('b', null, line.slice(at, to)), line.slice(to)); };
   function find(q) {
-    const low = q.toLowerCase(), names = o.book.chapters.filter((c) => (c.label + ' ' + c.title).toLowerCase().includes(low)).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [], named = places(q);
+    const names = o.book.named(q).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [], named = places(q);
     coming = !named ? 'place' : !hits ? 'words' : ''; if (coming) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
     for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('span', { class: 'pp-q', ...runs(x.quote || q) }, printed(x.quote || q, o.book.lang))));
     list.append(...names.map(chapterRow));
@@ -52,7 +53,7 @@ export function makePanel(o) {
   function choose(i) { clearTimeout(wait); select(i); moved = true; shown = rows[on]; return going = Promise.resolve(o.go(shown._place)); }
   const later = (i) => { select(i); clearTimeout(wait); wait = setTimeout(() => choose(on), 90); };
   const arrived = (yes) => { if (yes !== false) stay(); };   // the place could be brought
-  function stay() { clearTimeout(wait); if (moved) o.stay(); moved = false; close(); }
+  function stay() { clearTimeout(wait); const to = moved ? shown._place : null; if (moved) o.stay(); moved = false; close(to); }
 
   // Enter means what you typed, also when the list has not caught up with it. A place stands before the chapters whose
   // name has the same number, so it is waited for.
@@ -74,7 +75,7 @@ export function makePanel(o) {
 
   let from = null;
   function show(what, focus) { from = focus || document.activeElement; const w = o.width(); el.style.width = w + 'px'; el.hidden = false; open = true; moved = false; if (what === 'search') { field.select(); } else field.value = ''; draw(); field.focus({ preventScroll: true }); }
-  function close() { if (!open) return; open = false; el.hidden = true; o.highlight(''); o.onClose(from); }
+  function close(to = moved ? shown._place : null) { if (!open) return; open = false; el.hidden = true; o.highlight(''); o.onClose(from, to); }   // to: the place chosen in it
   return { el, show, close, draw, get open() { return open; }, get moved() { return moved; }, resize() { if (open) el.style.width = o.width() + 'px'; },
     again() { if (!open) return; el.style.width = o.width() + 'px'; rows[on]?.scrollIntoView({ block: 'center' }); },   // drawn again: a list that was taken off the page stands at its top
     destroy() { clearTimeout(wait); el.remove(); } };
