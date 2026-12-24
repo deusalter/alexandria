@@ -65,7 +65,7 @@ async function one(P, path, naming) {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
   };
-  const body = sheet({ text: t.page, ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, 700))) });
+  const body = sheet({ text: t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, 700))) });
   const inTurn = act => (turn = turn.then(act).catch(failed));
   const save = () => (clearTimeout(timer), inTurn(write));
   const put = more => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }).then(r => (t = r.template));
