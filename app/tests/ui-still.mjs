@@ -5,28 +5,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launchBrowser, createRunner, startRealServer } from './ui-harness.mjs';
-import { makeArchive, openWatched } from './helpers/still.mjs';
+import { makeArchive, openWatched, still } from './helpers/still.mjs';
 
 const runner = createRunner();
 let srv = null, browser = null, dir = null;
 
-const SOON = 5000; // what comes within five seconds is waited for
-const ONCE = /^setTimeout 6000 js\/main\.js/; // asks once, soon after the start, what the check of your files found
-const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
-
-/** Goes there and leaves it alone. What is still to come may come once: it is waited for, and must not be set again. */
-async function still(app, name, hash) {
-  await app.go(hash);
-  let left = (await app.quiet(name)).armed;
-  const long = left.filter((t) => (t.what !== 'setTimeout' || t.ms > SOON) && !ONCE.test(name1(t))).map(name1);
-  assert.deepEqual(long, [], `${name} goes on: ${long.join('; ')}`);
-  const soon = left.filter((t) => t.ms <= SOON);
-  if (soon.length) {
-    await new Promise((r) => setTimeout(r, Math.max(...soon.map((t) => t.ms))));
-    left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
-    assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
-  }
-}
 
 try {
   dir = await makeArchive();
@@ -94,6 +77,30 @@ try {
       key(); window.__later(key, 900); window.__later(() => document.querySelector('#main > textarea').remove(), 1200);
     });
     await shows(app, 'The ebb began early');
+    await app.context.close();
+  });
+
+  await runner.check('what came while you began something is read once when you are done', async () => {
+    const app = await openWatched(browser, srv, { address: '#human-memory' });
+    await app.page.route('**/api/agents', (r) => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } }));
+    await app.quiet('Notes');
+    let reads = 0, go;
+    const held = new Promise((r) => { go = r; });
+    await app.page.route('**/api/corpus.js*', async (r) => { if (++reads === 1) await held; await r.continue(); });
+    const asked = app.page.waitForRequest('**/api/corpus.js*');
+    await elsewhere(app, 'The first of two');
+    await asked; // it is being read, and you begin a question
+    await app.page.keyboard.press('@');
+    await app.page.locator('.dl-line').fill('What was the tide');
+    await elsewhere(app, 'The second of two');
+    await new Promise((r) => setTimeout(r, 600));
+    go();
+    await app.quiet('Notes with Ask open, after two things came');
+    reads = 0;
+    await app.page.keyboard.press('Escape');
+    await shows(app, 'The second of two');
+    await app.quiet('Notes, after both were shown');
+    assert.equal(reads, 1, 'times it was read');
     await app.context.close();
   });
 
