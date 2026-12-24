@@ -15,7 +15,7 @@ function drawn(p, i, of, wide) {
   return g;
 }
 /** Two hands that do not agree: their threads cross once and part. */
-export const crossing = (by, other) => shape('svg', { class: 'ply-cross', width: 26, height: 40, viewBox: '0 0 26 40', 'aria-hidden': 'true' }, line('ply-own', by, 'M6 0C6 16 20 18 20 40'), line('ply-over', other, 'M20 0C20 18 6 20 6 40'));
+export function crossing(by, other) { const g = shape('svg', { class: 'ply-cross', width: 26, height: 44, 'aria-hidden': 'true' }); g.append(line('ply-own', by, 'M6 0C6 17 20 21 20 44'), line('ply-gap', other, 'M20 0C20 21 6 17 6 44'), line('ply-over', other, 'M20 0C20 21 6 17 6 44')); return g; }
 /** asked: your words, past which the plies run down. agentName(id), wide: how wide it may be. */
 export function plies(r, asked, agentName, wide) {
   const { parts } = r, of = parts.length, pass = (from) => parts.slice(from).map((p, k) => h('i', { class: 'ply-past', 'data-agent': p.by, style: { left: first(from + k) + 'px' } })), named = (a) => h('b', { class: 'mk-name', 'data-agent': a }, agentName(a));
