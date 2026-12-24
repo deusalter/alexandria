@@ -100,6 +100,10 @@ try {
   await runner.check('an agent that is brought forward is in sight', async () => {
     await size(1280, 800); await open('agent-memory/antigravity'); await p.waitForFunction(() => { const r = document.querySelector('.vc[data-agent=antigravity] h2').getBoundingClientRect(); return r.top >= 0 && r.bottom < innerHeight * .7; });
   });
+  await add('claude', 'You looked up floccinaucinihilipilification twice.', .97); await add('codex', 'You underline antidisestablishmentarianism.', .73); await add('antigravity', 'You skip pneumonoultramicroscopicsilicovolcanoconiosis and Donaudampfschifffahrtsgesellschaft.', .73);
+  await runner.check('a word longer than its part is wide pushes nothing aside, and lies over nothing', async () => {
+    for (const w of [1280, 600]) { await size(w, 800); await open(); const bad = [...amiss(await seen(p)), ...await p.evaluate(() => [...document.querySelectorAll('.cl')].filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => 'too long: ' + c.textContent.slice(0, 40)))]; must(!bad.length, `at ${w}: ${bad.slice(0, 6).join('; ')}`); }
+  });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally { if (browser) await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

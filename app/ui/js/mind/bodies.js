@@ -30,6 +30,7 @@ export function bodies(page) {
   const parts = minds.map((m) => [...m.querySelectorAll('.vz')].map((z) => ({ z, name: z.dataset.part, words: z.firstElementChild, said: [...z.querySelectorAll('.cl')].map((c) => c.textContent.length) })));
   const front = minds[page.dataset.front - 1], none = page.classList.contains('none');
   const narrow = () => page.clientWidth < 860 * unit(); // there what is less sure stands under what is surer, beside the body
+  const claims = [...page.querySelectorAll('.cl')], cut = () => claims.filter((c) => !('long' in c.dataset) && c.scrollWidth > c.clientWidth + 1); // a word is longer than its part is wide
   const tight = () => page.scrollHeight > page.clientHeight + 1;
   /** Each part has a share of the width, and of what is left as much as its words want. Many guesses may be given more (CROWD). */
   function wide(crowds = []) {
@@ -38,11 +39,13 @@ export function bodies(page) {
       const want = p.map((x) => x.said.reduce((n, long) => n + 40 + long * WANTS[x.name], 0)), all = want.reduce((x, y) => x + y);
       const share = p.map((x) => (none ? { sure: .6, guess: .4 }[x.name] : x.name === 'sure' && !x.said.length ? .14 : SHARE[x.name])), left = 1 - share.reduce((x, y) => x + y), crowd = CROWD[crowds[i]];
       const parts = narrow() ? [none ? .6 : .55, none ? .4 : .45] : crowd ? p.map((x, k) => (x.name === 'guess' ? crowd : (1 - crowd) * share[k] / (1 - left - SHARE.guess))) : share.map((x, k) => x + (all ? left * want[k] / all : k === share.length - 1 ? left : 0));
-      minds[i].style.setProperty('--parts', parts.map((x, k) => `minmax(${(k && p[k].said.length) || narrow() ? 0 : 'min-content'}, ${x.toFixed(3)}fr)`).join(' '));
+      minds[i].style.setProperty('--parts', parts.map((x, k) => `minmax(${p[k].said.length || narrow() ? 0 : 'min-content'}, ${x.toFixed(3)}fr)`).join(' '));
     });
   }
   /** How large the words are. The mind you brought forward takes all the room there is; the other two keep to what they need. */
   let k = 1; const of = (mind) => (front && mind !== front ? Math.min(k, 1) : k), size = (to) => { k = to; for (const m of minds) m.style.setProperty('--k', of(m).toFixed(3)); };
+  /** A claim with a word that is longer than its part is wide is smaller than the others; only when that is not enough is the word broken. */
+  const long = () => { for (const c of cut()) { c.dataset.long = ''; if (![.9, .8, .7].some((k) => { c.style.setProperty('--k', k); return c.scrollWidth <= c.clientWidth + 1; })) { c.dataset.long = 'broken'; c.style.setProperty('--k', LEAST); } } };
   /** The words of a part grow until they fill the height their mind has, whichever part has made it so high. */
   function fill() {
     const grow = parts.flatMap((p, i) => p.filter((x) => x.said.length && x.name !== 'guess').map((x) => ({ x, lo: of(minds[i]), hi: Math.min(MOST, of(minds[i]) * (x.name === 'sure' ? 2 : 1.5)) }))), put = (g, v) => g.x.z.style.setProperty('--k', v.toFixed(3));
@@ -59,14 +62,15 @@ export function bodies(page) {
     if (!page.isConnected) return;
     ground.replaceChildren(); over.replaceChildren(); ground.style.height = over.style.height = '0';
     for (const x of parts.flat()) x.z.style.removeProperty('--k');
-    let lo = LEAST, hi = MOST; wide(); size(hi);
-    if (tight()) { for (let i = 0; i < 6; i++) { const at = (lo + hi) / 2; size(at); if (tight()) hi = at; else lo = at; } size(lo); }
+    for (const c of claims) { delete c.dataset.long; c.style.removeProperty('--k'); }
+    wide(); size(1); long(); let lo = LEAST, hi = MOST; const large = () => tight() || cut().length; size(hi);
+    if (large()) { for (let i = 0; i < 6; i++) { const at = (lo + hi) / 2; size(at); if (large()) hi = at; else lo = at; } size(lo); }
     if (tight()) { // they will not all fit: each mind takes the widths with which it is least high
       const best = parts.map(() => [Infinity, 0]);
       CROWD.forEach((_, n) => { wide(parts.map((p) => (p.at(-1).said.length > MANY ? n : 0))); parts.forEach((p, i) => { const high = Math.max(...p.map((x) => x.words.offsetHeight)); if (high < best[i][0]) best[i] = [high, n]; }); });
       wide(best.map((x) => x[1]));
     }
-    fill(); draw(); was = room();
+    long(); fill(); draw(); was = room();
   }
   function draw() {
     const o = page.getBoundingClientRect(), up = page.scrollTop, box = (r) => [r.left - o.left, r.top - o.top + up, r.right - o.left, r.bottom - o.top + up], w = page.clientWidth, h = page.scrollHeight;

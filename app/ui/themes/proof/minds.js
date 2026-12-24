@@ -6,7 +6,7 @@ export function minds(ground, { minds, add, defs, u }) {
   for (const m of minds) {
     const g = add(ground, 'g', { class: 'pm', 'data-agent': m.agent }), { sure, fair } = m.parts, x0 = sure[0], x1 = sure[2] - 10 * u, y0 = m.box[1] - 2 * u, y1 = m.box[3] + 2 * u, end = (fair ? fair[2] : x1 + 30 * u) - 6 * u;
     const mask = add(defs, 'mask', { id: 'pm-' + m.agent, maskUnits: 'userSpaceOnUse', x: x0, y: y0, width: end - x0, height: y1 - y0 }); add(mask, 'rect', { x: x0, y: y0, width: end - x0, height: y1 - y0, fill: '#fff' });
-    for (const c of m.claims) if (c.part === 'fair') for (const l of c.lines) add(mask, 'rect', { x: l[0] - 9 * u, y: l[1] - 1 * u, width: l[2] - l[0] + 18 * u, height: l[3] - l[1] + 2 * u, fill: '#000', opacity: .97, filter: 'url(#pm-soft)' });
+    for (const c of m.claims) if (c.part === 'fair') for (const l of c.lines) add(mask, 'rect', { x: l[0] - 12 * u, y: l[1] - 3 * u, width: l[2] - l[0] + 24 * u, height: l[3] - l[1] + 6 * u, fill: '#000', opacity: .98, filter: 'url(#pm-soft)' });
     const pitch = 9 * u; let d = '';
     for (let x = x1 - pitch, i = 0; x < end; x += pitch / 2, i++) for (let y = m.reach[0] + (i % 2 ? pitch / 2 : 0) + u; y < m.reach[1]; y += pitch) {
       const t = Math.max(0, (x - x1) / (end - x1)), s = pitch * .5 * (1 - t) ** .7; if (s < .5 * u) continue; const X = x.toFixed(1), Y = y.toFixed(1), f = (n) => n.toFixed(1);
