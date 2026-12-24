@@ -134,11 +134,10 @@ try {
     });
     await page.locator('.db-day[data-id="h-2025-03-04"] .sheet p', { hasText: 'The ferry did not run.' }).click();
     await page.waitForSelector('.md-edit:focus');
-    await page.keyboard.press('Control+a');
-    await page.keyboard.type('The ferry did not run. Ghost.');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Ghost.');
     await there;
-    await page.keyboard.press('Control+a');
-    await page.keyboard.type('The ferry did not run.');
+    for (let i = 0; i < 7; i++) await page.keyboard.press('Backspace');
     await page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
     for (let i = 0; i < 40 && sent.length < 2; i++) await new Promise(r => setTimeout(r, 50));
     must(sent.length === 2 && sent[0].includes('Ghost') && !sent[1].includes('Ghost'), 'it closes, and the words you took back are in the file: ' + JSON.stringify(sent));

@@ -343,7 +343,8 @@ try {
       return on;
     };
     const write = async words => {
-      await page.locator('.ns-body .md-block').first().click();
+      if (!(await page.locator('.ns-body .md-edit').count())) await page.locator('.ns-body .md-block').first().click();
+      await page.waitForSelector('.ns-body .md-edit:focus');
       await page.keyboard.press('Control+a');
       await page.keyboard.type(words);
     };

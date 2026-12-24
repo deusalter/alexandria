@@ -542,10 +542,15 @@ try {
     put('Reeds/Dry.md', 'Dry.\n');
     put('Reeds/Untitled.md', '');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    const there = async file => {
+      await open(file).catch(async () => {
+        throw new Error(`${file} did not open: ${await page.evaluate(() => decodeURIComponent(location.hash) + ' ' + document.querySelector('.nc-list')?.innerText)}, ${fs.readdirSync(root, { recursive: true })}`);
+      });
+      await page.waitForSelector('.sheet .sheet-end');
+    };
     const to = async (name, file) => {
       await row('.nc-note', name).click();
-      await open(file);
-      await page.waitForSelector('.sheet .sheet-end');
+      await there(file);
     };
     const says = words =>
       page.waitForFunction(w => [...document.querySelectorAll('.sheet .md-block')].map(e => e.textContent.trim()).join('|') === w, words).catch(async () => {
@@ -574,7 +579,7 @@ try {
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Rushes');
     await page.keyboard.press('Enter');
-    await open('Rushes/Dry.md');
+    await there('Rushes/Dry.md');
     await to('Moved', 'Rushes/Moved.md');
     await says('Start. Unsaved. Extra.');
     await write(' Again.');
@@ -623,6 +628,7 @@ try {
     await page.unroute('**/api/notes/file');
     await full();
     refuse = true;
+    await page.keyboard.press('Escape');
     await write(' Precious.');
     await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
     await row('.nc-note', 'Ashore').click();
