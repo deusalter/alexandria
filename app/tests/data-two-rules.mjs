@@ -9,6 +9,7 @@ import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { idsOfEntries } from '../server/sync/pages.mjs';
 import { matchExclusion } from '../server/memory/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { evaluateAgentAccess } from '../server/notes/privacy.mjs';
@@ -41,7 +42,7 @@ async function made(name, rules, run) {
   for (const n of NOTES) await put(`memory/notes/${n}.md`, `# ${n}\n\nThe quince of ${n.split('/').pop()} stood by the wall for a very long time.\n`);
   await put('books/w-pilots/meta.json', JSON.stringify({ id: 'w-pilots', title: 'The Pilots', author: 'A. Pell', year: 1900, textIds: ['t-pilots-1'] }));
   await put('books/w-pilots/text/001.json', JSON.stringify({ id: 't-pilots-1', workId: 'w-pilots', title: 'One', blocks: [{ id: 't-pilots-1:1', n: 1, kind: 'p', text: 'The quince of Pilots stood in the harbour, and it was a long winter.' }] }));
-  await put('privacy/exclusions.json', rules);
+  if (rules) await put('privacy/exclusions.json', rules);
   let srv = null;
   const start = async () => (srv = await startServer({ archiveDir: dir, port: 0 }));
   const ask = async (method, url, body) => {
@@ -106,6 +107,68 @@ try {
       assert.equal(await reads(), 'Beryl Onyx Tallow');
     }));
 
+  await check('the other computer\'s file is here before this one\'s: it holds, and becomes the file', () =>
+    Promise.all(['exclusions.sync-conflict-20260502-101010-ABCDEFG.json', 'exclusions 2.json'].map((name, i) => made(`alone-${i}`, null, async ({ put, start, ask, reads, settled }) => {
+      await put(`privacy/${name}`, THERE);
+      assert.equal(await reads(), 'Beryl Onyx Opal Tallow', 'the app is closed');
+      await start();
+      await ask('GET', '/api/sync/conflicts');
+      assert.equal(await reads(), 'Beryl Onyx Opal Tallow');
+      if (i) return; // a name that anybody may have given stays as it is until you change a rule
+      await settled();
+      assert.equal(await reads(), 'Beryl Onyx Opal Tallow');
+    }))));
+
+  await check('what you open while the other file still lies there is open, and stays so', () =>
+    made('meanwhile', HERE, async ({ put, start, ask, reads, files }) => {
+      await start();
+      await put('privacy/exclusions.sync-conflict-20260502-101010-ABCDEFG.json', THERE);
+      await ask('DELETE', '/api/privacy/exclusions?ref=w-pilots');
+      await ask('PUT', '/api/notes/privacy', { folder: 'There', allowAgents: true });
+      assert.equal(await reads(), 'Beryl Onyx Pearl Pilots Tallow');
+      assert.deepEqual(await files(), ['exclusions.json']);
+    }));
+
+  await check('the app is open and git writes two into the file, or a Mac puts its own beside it: one comes of them without a question', () =>
+    Promise.all([
+      ['exclusions.json', `<<<<<<< HEAD\n${HERE}\n=======\n${THERE}\n>>>>>>> other\n`],
+      ['exclusions-iMac.json', THERE],
+    ].map(([name, words], i) => made(`seen-${i}`, HERE, async ({ put, start, reads, settled }) => {
+      await start();
+      await put(`privacy/${name}`, words);
+      await settled();
+      assert.equal(await reads(), 'Beryl Onyx Tallow');
+    }))));
+
+  await check('two entries that had one id on two computers: each stays private by itself when you open the other', () =>
+    made('entries', null, async ({ at, put, start, ask }) => {
+      const day = 'h-2026-05-01';
+      await put('memory/yours/2026-05-01-aardvark.md', `---\nid: ${day}\ndate: 2026-05-01\n---\n\nThe sorrel of Aardvark.\n`);
+      await put('memory/yours/2026-05-01-zebra.md', '---\ndate: 2026-05-01\n---\n\nThe sorrel of Zebra.\n');
+      const rule = (more) => JSON.stringify({ version: 1, items: [{ ref: day, kind: 'memory', label: '', added: '2026-05-01', ...more }], allow: [] });
+      await put('privacy/exclusions.json', rule({ files: ['2026-05-01-zebra.md'] }));
+      await put('privacy/exclusions.sync-conflict-20260502-101010-ABCDEFG.json', rule({}));
+      const read = async () => {
+        const mcp = createMcpDispatcher({ archiveDir: path.dirname(at('x')), agent: 'claude' });
+        const said = JSON.stringify(await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_archive', arguments: { query: 'sorrel' } } }));
+        await mcp.close?.();
+        return [...new Set([...said.matchAll(/sorrel of (\w+)/g)].map((m) => m[1]))].sort().join(' ');
+      };
+      assert.equal(await read(), '', 'both are private');
+      await start();
+      const { given } = await idsOfEntries(at('memory/yours'));
+      const zebra = [...given].find(([, x]) => x.file.includes('zebra'))[0];
+      const open = async (ref) => { // as Settings does it
+        await ask('DELETE', `/api/privacy/exclusions?ref=${ref}`);
+        await ask('POST', '/api/privacy/exclusions', { ref, allow: true });
+      };
+      await open(zebra);
+      assert.equal(await read(), 'Zebra');
+      await ask('POST', '/api/privacy/exclusions', { ref: zebra });
+      await open(day);
+      assert.equal(await read(), 'Aardvark');
+    }));
+
   await check('opened on one computer only: private until you open it again, and then it stays open', () =>
     made('opened', written(['note-folder:Both'], ['note-folder:Both/Deep']), async ({ put, start, ask, reads, settled }) => {
       await start();
@@ -137,7 +200,7 @@ try {
     const others = ['w-one', 'ms-one', 'h-2026-05-01', 'h-ferry'];
     const refs = [...folders.map((f) => `note-folder:${f}`), ...names.map((n) => `note:${n}`), ...others];
     const some = (from, most) => [...new Set(Array.from({ length: any([...Array(most + 1).keys()]) }, () => any(from)))]
-      .map((ref) => ({ ref, kind: 'item', label: any(['', 'One']), added: any(['2026-05-01', '2026-05-02']), ...(ref === 'h-ferry' && any([0, 1]) ? { files: [any(['ferry.md', 'boat.md'])] } : {}) }));
+      .map((ref) => ({ ref, kind: 'item', label: any(['', 'One']), added: any(['2026-05-01', '2026-05-02']), ...(ref.startsWith('h-') && any([0, 1]) ? { files: [any(['ferry.md', 'boat.md'])], ...any([{}, { id: 'h-own' }, { id: 'h-other' }]) } : {}) }));
     const doc = () => ({ version: 1, updated: any(['2026-05-01T10:00:00.000Z', '2026-05-02T10:00:00.000Z']), items: some([...refs, 'all:linked-notes', 'all:memory'], 4), allow: some(refs, 5), allowedUnisolatedAgents: some(['claude', 'codex'], 2).map((x) => x.ref) });
     const open = (rules, ref) => !matchExclusion(rules, ref) && (!ref.startsWith('note:') || evaluateAgentAccess(rules, ref.slice(5)).allowed);
     let kept = 0;
@@ -155,6 +218,10 @@ try {
       }
       const files = [...a.items, ...b.items].filter((x) => x.files).flatMap((x) => x.files);
       for (const f of files) assert.ok(both.items.some((x) => x.files?.includes(f)), 'a rule keeps the names of its files');
+      for (const x of [...a.items, ...b.items].filter((x) => x.ref.startsWith('h-'))) {
+        assert.ok(x.files || both.items.some((y) => y.ref === x.ref && !y.files), `${x.ref} is about the one that has the id: ${JSON.stringify([a, b])}`);
+        assert.ok(!x.id || both.items.some((y) => y.id === x.id && y.files.includes(x.files[0])), 'and the id that is written in the file');
+      }
     }
     assert.ok(kept > 5000, `only ${kept} were open`);
   });

@@ -39,7 +39,7 @@ import {
   splitMark,
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
-import { RULES_REL, readRules } from './rules.mjs';
+import { RULES_REL, settleRules } from './rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 
@@ -732,7 +732,7 @@ export async function reconcileSyncArchive(
 
         // What you closed to agents on either computer is closed (`rules.mjs`): never a choice between the two.
         if (primaryRel === RULES_REL && autoMerge && conflictInfo.status === 'ok' && conflictInfo.json) {
-          if (await writeJoinedRules(base, fullPath)) {
+          if ((await writeJoinedRules(base)) && !(await safeStat(fullPath))) {
             autoMerged += 1;
             mergedRelPaths.push(primaryRel);
           } else {
@@ -1164,20 +1164,13 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
 /** What you save here takes its turn to write a book's marks, and so does a sync: neither writes over the other. */
 const inTurn = (base, relPath, work) => (classifyArchiveFile(relPath).domain === 'annotations' ? enqueueWrite(archiveQueueKey(base, 'notes'), work) : work());
 
-/** Writes down the rules of both computers as one, and puts the other's file away. False when that cannot be done now. */
-async function writeJoinedRules(base, otherPath = null) {
-  const file = safeResolve(base, ...RULES_REL.split('/'));
+/** Writes down the rules of both computers as one, and puts the others away. False when that cannot be done now. */
+async function writeJoinedRules(base) {
   try {
-    await withArchiveLock(base, 'privacy', async () => {
-      const joined = await readRules(base);
-      await copyToTrash(base, file).catch(() => {});
-      await atomicWriteJson(file, joined);
-      if (otherPath) await moveToTrash(base, otherPath);
-    });
+    if (await withArchiveLock(base, 'privacy', () => settleRules(base))) rulesChanged.emit('change', base);
   } catch {
     return false;
   }
-  rulesChanged.emit('change', base);
   return true;
 }
 

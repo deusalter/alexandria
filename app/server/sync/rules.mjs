@@ -3,7 +3,8 @@
 // moment the other file is here, whoever asks; the sync then makes one file of the two.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve, slugify } from '../fs-atomic.mjs';
+import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
 import { detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
 
@@ -15,13 +16,31 @@ const isFiled = (ref) => ref.startsWith('note:') || ref.startsWith('note-folder:
 const keyOf = (ref) => (isFiled(ref) ? ref.toLowerCase() : ref);
 const listOf = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.ref === 'string' && x.ref.trim()).map((x) => ({ ...x, ref: x.ref.trim() }));
 const filesOf = (x) => (Array.isArray(x.files) && x.files.length ? x.files : null);
+const textOf = (x) => JSON.stringify(x);
 
 /** One rule out of two about the same thing, the same whichever comes first. */
 function oneOf(a, b, files) {
-  const [first, second] = [a, b].sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1));
+  if (textOf(a) === textOf(b)) return a;
+  const [first, second] = [a, b].sort((x, y) => (textOf(x) < textOf(y) ? -1 : 1));
   const { files: _, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
   return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}) };
+}
+
+/** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
+function isOne(a, b) {
+  const [mine, theirs] = [filesOf(a), filesOf(b)];
+  if (!mine && !theirs) return true;
+  return Boolean(mine && theirs && mine.some((f) => theirs.includes(f))) && ['was', 'id'].every((key) => !a[key] || !b[key] || a[key] === b[key]);
+}
+
+/** A rule about an entry whose id another one has on the other computer: it waits for its file (`learnFiles`). */
+function waiting(rule, items) {
+  const own = `h-file-${slugify(rule.files[0].replace(/\.md$/i, ''), 'entry')}`;
+  const moved = { ...rule, was: rule.was || rule.ref };
+  let ref = own;
+  for (let n = 2; items.has(ref) && !isOne(items.get(ref), moved); n += 1) ref = `${own}-${n}`;
+  return { ...moved, ref };
 }
 
 /**
@@ -31,11 +50,17 @@ function oneOf(a, b, files) {
 export function joinRules(one, other) {
   const docs = [one, other].map((doc) => ({ ...doc, items: listOf(doc?.items), allow: listOf(doc?.allow) }));
   const items = new Map();
-  for (const x of docs.flatMap((doc) => doc.items)) {
+  const add = (x) => {
     const was = items.get(keyOf(x.ref));
-    const files = was && [...new Set([...(filesOf(was) || []), ...(filesOf(x) || [])])].sort();
-    items.set(keyOf(x.ref), was ? oneOf(was, x, files) : x);
+    items.set(keyOf(x.ref), was ? oneOf(was, x, [...new Set([...(filesOf(was) || []), ...(filesOf(x) || [])])].sort()) : x);
+  };
+  const moving = [];
+  for (const x of docs.flatMap((doc) => doc.items).sort((a, b) => Boolean(filesOf(a)) - Boolean(filesOf(b)) || (textOf(a) < textOf(b) ? -1 : 1))) {
+    const was = items.get(keyOf(x.ref));
+    if (was && !isOne(was, x) && filesOf(x)) moving.push(x);
+    else add(x);
   }
+  for (const x of moving) add(waiting(x, items));
 
   const allow = new Map();
   docs.forEach((doc, i) => {
@@ -53,10 +78,7 @@ export function joinRules(one, other) {
         }
         allow.set(keyOf(x.ref), its ? oneOf(x, its) : x);
       } else if (its) {
-        // A permission that names files is for these alone.
-        const [mine, theirs] = [filesOf(x), filesOf(its)];
-        const files = mine && theirs ? mine.filter((f) => theirs.includes(f)).sort() : mine || theirs;
-        if (!files || files.length) allow.set(x.ref, oneOf(x, its, files));
+        if (isOne(x, its)) allow.set(x.ref, oneOf(x, its, filesOf(x)?.filter((f) => its.files.includes(f)).sort()));
       }
     }
   });
@@ -70,7 +92,7 @@ export function joinRules(one, other) {
     updated: docs.map((doc) => doc.updated).filter((d) => typeof d === 'string').sort().at(-1) || null,
     items: joined.items.sort(byRef),
     allow: joined.allow.sort(byRef),
-    allowedUnisolatedAgents: agents[0].filter((id) => agents[1].includes(id)).sort(),
+    allowedUnisolatedAgents: [...new Set(agents[0])].filter((id) => agents[1].includes(id)).sort(),
   };
 }
 
@@ -85,26 +107,64 @@ function ofBothSides(text) {
   }
 }
 
-/** The rules as they are written, joined with those of every other computer that lie beside them. Null when there are none. */
-export async function readRules(archiveDir) {
+const parsed = (text) => JSON.parse(text.replace(/^\uFEFF/, ''));
+
+/** What is written: the `rules` of every computer as one, or null, and the `copies` that lie beside the file; `two` when it is two in one. */
+async function readAll(archiveDir) {
   const file = safeResolve(archiveDir, ...RULES_REL.split('/'));
-  let rules;
-  try {
-    rules = await readJsonIfExists(file, null);
-  } catch (err) {
-    rules = ofBothSides(await fs.readFile(file, 'utf8').catch(() => ''));
-    if (!rules) throw err;
-  }
-  const names = await fs.readdir(path.dirname(file)).catch(() => []);
-  for (const name of names.length > 1 ? names : []) {
-    if (name === NAME || !name.endsWith('.json') || parseConflictFilename(name, names, { allowAmbiguous: true })?.originalName !== NAME) continue;
-    const text = await fs.readFile(path.join(path.dirname(file), name), 'utf8').catch(() => '');
+  const dir = path.dirname(file);
+  let rules = null;
+  let two = false;
+  const text = await fs.readFile(file, 'utf8').catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  if (text !== null) {
     try {
-      const other = JSON.parse(text.replace(/^\uFEFF/, ''));
-      if (isObject(other)) rules = joinRules(rules || {}, other);
+      rules = parsed(text);
+    } catch (err) {
+      rules = ofBothSides(text.replace(/^\uFEFF/, ''));
+      if (!rules) throw err;
+      two = true;
+    }
+  }
+  const copies = [];
+  const names = await fs.readdir(dir).catch(() => []);
+  // The copy is one also when the file it was made from is away.
+  const beside = [...names, NAME];
+  for (const name of names) {
+    if (name === NAME || !name.endsWith('.json') || parseConflictFilename(name, beside, { allowAmbiguous: true })?.originalName !== NAME) continue;
+    try {
+      const other = parsed(await fs.readFile(path.join(dir, name), 'utf8'));
+      if (!isObject(other)) continue;
+      rules = joinRules(rules || {}, other);
+      copies.push(path.join(dir, name));
     } catch {
       // It has not come whole yet; the sync says so.
     }
   }
-  return rules;
+  return { file, rules, copies, two };
 }
+
+/** The rules as they are written, joined with those of every other computer that lie beside them. Null when there are none. */
+export async function readRules(archiveDir) {
+  return (await readAll(archiveDir)).rules;
+}
+
+/** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */
+export async function settleRules(archiveDir) {
+  const { file, rules, copies, two } = await readAll(archiveDir);
+  if (!copies.length && !two) return false;
+  await copyToTrash(archiveDir, file).catch(() => {});
+  await atomicWriteJson(file, rules);
+  for (const copy of copies) await moveToTrash(archiveDir, copy);
+  return true;
+}
+
+/** Does `work`, which changes the rules, with one file of them: else what you open would be closed again by the other one. */
+export const withRules = (archiveDir, work) =>
+  withArchiveLock(archiveDir, 'privacy', async () => {
+    // A copy that cannot be put away now still counts at reading.
+    await settleRules(archiveDir).catch(() => {});
+    return work();
+  });

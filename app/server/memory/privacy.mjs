@@ -19,7 +19,7 @@ import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
 import { parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
-import { readRules } from '../sync/rules.mjs';
+import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
@@ -473,7 +473,7 @@ export async function takenEntryIds(archiveDir) {
 export async function learnEntryRules(archiveDir) {
   const about = (rules) => [...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'));
   if (!about(await getExclusions(archiveDir))) return;
-  await withArchiveLock(archiveDir, 'privacy', async () => {
+  await withRules(archiveDir, async () => {
     const current = await getExclusions(archiveDir);
     const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
     const ids = await idsOfEntries(dirAbs);
@@ -579,7 +579,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     throw httpError(400, 'Invalid ref.');
   }
 
-  const done = await withArchiveLock(archiveDir, 'privacy', async () => {
+  const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, excluded);
     const { items } = beside;
@@ -627,7 +627,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     throw httpError(400, 'Invalid ref.');
   }
 
-  const done = await withArchiveLock(archiveDir, 'privacy', async () => {
+  const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, false);
     const { allow } = beside;
@@ -669,7 +669,7 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
   if (!VALID_AGENT_IDS.includes(agent)) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
   }
-  return withArchiveLock(archiveDir, 'privacy', async () => {
+  return withRules(archiveDir, async () => {
     const current = await getExclusions(archiveDir);
     const set = new Set(current.allowedUnisolatedAgents || []);
     if (allowed) set.add(agent);
