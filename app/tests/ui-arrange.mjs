@@ -485,7 +485,7 @@ try {
     });
 
     try {
-      for (const [i, say] of ['What is cut into stone here?', 'The quiet in this chapter frightens me', 'How many words a day should I write?'].entries()) {
+      for (const [i, say] of ['What is cut into stone here?', 'The quiet in this chapter frightens me', 'Can you give me more background on the author?'].entries()) {
         await page.goto('about:blank');
         await page.goto(readerUrl, { waitUntil: 'load' });
         await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
@@ -511,7 +511,7 @@ try {
   await runner.check('the page knows an order from a question, and its themes by their names', async () => {
     const got = await page.evaluate(async () => {
       const { shouldArrange } = await import('/ui/js/arrange.js');
-      return ['Switch to Glossa', 'Switch to the present tense', '@claude make it darker', '@claude which theme does he return to'].map(x => shouldArrange(x, 'reader'));
+      return ['Switch to Fair Sheet', 'Switch to the present tense', '@claude make it darker', '@claude which theme does he return to'].map(x => shouldArrange(x, 'reader'));
     });
     if (JSON.stringify(got) !== '[true,false,true,false]') throw new Error('taken for the other: ' + got);
   });

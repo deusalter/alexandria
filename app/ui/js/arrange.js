@@ -24,7 +24,7 @@ const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'li
 export const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
 
 /** True when a request is an order to show things otherwise, not something to be answered in words. */
-export const shouldArrange = (request, place) => isOrder(withoutHandle(request), place, themeOrder);
+export const shouldArrange = (request, place) => isOrder(withoutHandle(request), place, themeOrder.flatMap(id => [id, themes[id].name.toLowerCase()]));
 
 // ---------- what the agent is told ----------
 function extractMotifNames(list) {
