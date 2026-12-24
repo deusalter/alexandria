@@ -1,9 +1,8 @@
 /* Markdown as a page. The source is never rewritten here: it is cut into blocks that remember where they came
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
-import { address as webAddress, detailsEnd, entity, HTML } from './html.js';
+import { address as webAddress, detailsEnd, entity, HTML, itemsOf, wholeLists } from './html.js';
 import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
-import { itemsOf, wholeLists } from './lists.js';
 
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
   HEAD = /^#{1,6}(\s|$)/,

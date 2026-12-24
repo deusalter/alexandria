@@ -9,7 +9,7 @@
  *   callouts, footnotes, tables, comments, custom plugin blocks, and trailing bytes.
  */
 
-import { itemsOf, wholeLists } from '../../ui/js/mind/lists.js';
+import { itemsOf, wholeLists } from '../../ui/js/mind/html.js';
 
 const KNOWN_CODE_LANGS = new Set([
   '', 'text', 'txt', 'plain', 'markdown', 'md',
