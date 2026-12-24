@@ -155,10 +155,12 @@ function pageOf(it, id) {
   if (P) P.lay ||= () => flow.settle(P);
   return P;
 }
+// Back to where you were in the chapter that is open: a passage of it you looked at in between is left again.
+const returns = (r, to) => !!(to.restored && to.state?.block && r.flow.active?.id === to.arg && r.flow.place()?.block !== to.state.block);
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
-  else if (now?.reader?.flow && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
+  else if (now?.reader?.flow && !returns(now.reader, route) && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };
