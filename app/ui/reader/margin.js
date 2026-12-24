@@ -14,7 +14,7 @@ const topOf = (it) => {
 };
 
 // What is folded can be opened by keyboard too.
-export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { it.el.tabIndex = 0; it.el.setAttribute('aria-expanded', 'false'); } else { it.el.tabIndex = -1; it.el.removeAttribute('aria-expanded'); } };
+export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { if (it._role === undefined) it._role = it.el.getAttribute('role'); it.el.tabIndex = 0; it.el.setAttribute('role', 'group'); it.el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : it.el.querySelector('.who')?.textContent || 'A note') + ', folded'); } else { it.el.tabIndex = -1; if (it._role) it.el.setAttribute('role', it._role); else it.el.removeAttribute('role'); it.el.removeAttribute('aria-label'); } };
 
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true } = {}) {
@@ -56,7 +56,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
   }
   if (!view) {
     const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 40;
-    P.body.style.minHeight = need > col.height ? need + 'px' : '';
+    P.body.style.minHeight = need + 'px'; // not only when the text is shorter: grown, its column is as tall as this, and would seem to need nothing
   } else P.body.style.minHeight = '';
   P._drawn = () => drawTethers(P, body, col, view, grown([...P.items.left, ...P.items.right].filter((it) => !it.el.classList.contains('under'))));
   if (tethers) P._drawn();
@@ -68,7 +68,11 @@ function drawTethers(P, body, col, view, z) {
   const line = (x1, y1, x2, y2, cls) => { const p = document.createElementNS(NS, 'path'), mx = (x1 + x2) / 2; p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
   const page = view ? { left: view.left, right: view.right } : col, from = new Map([...P.items.left, ...P.items.right].filter((it) => it._shown).map((it) => [it, it.el.getBoundingClientRect()]));   // read before anything is drawn
   // The number of what stands across the other page, before the paragraph it is about.
-  const number = (it, left, no, cls) => { it.anchor?.closest?.('.blk')?.classList.add('told'); const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no ' + cls); t.setAttribute('x', left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); };
+  const number = (it, box, no, cls) => {
+    const block = it.anchor?.closest?.('.blk') || P.blocks.get(it.block)?.el, back = !!block?.matches(':dir(rtl)'); block?.classList.add('told');
+    const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no ' + cls + (back ? ' back' : '')); t.setAttribute('x', back ? box.right - body.left + 10 : box.left - body.left - 10);   // where the paragraph begins
+    t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t);
+  };
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   // In a margin that scrolls a line leads to what can be seen of it.
   const edge = Object.fromEntries(['left', 'right'].map((s) => [s, P[s].classList.contains('brim') && P[s].getBoundingClientRect()])), high = (it, s) => (edge[s] ? from.get(it).top - body.top : it._top), away = (it, s) => edge[s] && (from.get(it).top < edge[s].top - 6 || from.get(it).top + 20 * z > edge[s].bottom);
@@ -76,13 +80,13 @@ function drawTethers(P, body, col, view, z) {
     if (!it._shown || !/^(yours|back)$/.test(it.kind) || (!view && !it.open && it._top - it._y > FAR * z)) continue;   // so far from its words, among so many, a line leads nowhere
     // On a spread a line from the left page would cross the right one: that note answers to a number instead. Yours have it
     // at your mark; what comes back has no mark in this book, so it stands before the line.
-    if (view?.spread && it._ar.left < view.middle) { if (it.kind === 'back') { const blk = P.blocks.get(it.block)?.el, r = blk && [...blk.getClientRects()].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left); number(it, (r || it._ar).left, it.el.dataset.no, 'you'); blk?.classList.add('told'); } continue; }
+    if (view?.spread && it._ar.left < view.middle) { if (it.kind === 'back') { const blk = P.blocks.get(it.block)?.el, r = blk && [...blk.getClientRects()].find((x) => x.left <= it._ar.left + 1 && x.right >= it._ar.left); number(it, r || it._ar, it.el.dataset.no, 'you'); } continue; }
     if (!away(it, 'right')) line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, from.get(it).left - body.left - 6, high(it, 'right') + 11 * z, it.kind === 'back' ? 'back' : 'you');
   }
   // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
-    if (far) { number(it, it._ar.left, no, 'a-' + (it.agent || '')); continue; }
+    if (far) { number(it, it._ar, no, 'a-' + (it.agent || '')); continue; }
     if (!away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }

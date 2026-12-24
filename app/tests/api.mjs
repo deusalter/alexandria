@@ -242,6 +242,16 @@ async function run() {
       }
     });
 
+    await check('an option that does not exist is named, and nothing starts', async () => {
+      for (const given of [['--halp'], ['--help=1'], ['--prot', '0'], ['4181']]) {
+        const run = promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', ...given], { timeout: 20000 });
+        const err = await run.then(() => assert.fail(`${given[0]} was taken`), (e) => e);
+        assert.equal(err.code, 1, given[0]);
+        assert.ok(err.stderr.includes(`There is no option ${given[0]}.`), err.stderr);
+        assert.doesNotMatch(err.stdout, /listening/);
+      }
+    });
+
     // 1. GET /api/health on fresh archive
     await check('GET /api/health on fresh archive', async () => {
       const { status, json } = await apiJson(srv, 'GET', '/api/health');
@@ -434,7 +444,7 @@ async function run() {
       const torn = '{"id":"a-941","note":"half of a ';
       await fs.writeFile(jsonlPath, `${before.trimEnd()}\n${torn}\n`);
       const made = await apiJson(srv, 'POST', '/api/annotations', { textId: importedTextId, block: 1, start: 0, end: blockQuote.length, quote: blockQuote, kind: 'mark', note: 'After the torn line.' });
-      assert.equal(made.json?.annotation?.id, 'a-942');
+      assert.match(made.json?.annotation?.id, /^a-942-[0-9a-f]{8}$/);
       assert.ok((await fs.readFile(jsonlPath, 'utf8')).includes(torn), 'the torn line is still there');
       await fs.writeFile(jsonlPath, before);
     });
