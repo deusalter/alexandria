@@ -390,7 +390,7 @@ function hideIn(text, names, { within = false } = {}) {
     .replace(PROPERTY, (raw, key, value) => {
       // A path, or a list of them; one within a sentence is a word of yours.
       const sent = sweep(value, { paths: true });
-      return sent !== value && (/^\[/.test(value) || /^[\s…"'\\]*$/.test(sent)) ? key + sent : raw;
+      return sent !== value && (/^\[[^\]\n]*\]?$/.test(value) || /^[\s…"'\\]*$/.test(sent)) ? key + sent : raw;
     });
   return text
     .replace(WIKI, (raw, bang, inner) => {
