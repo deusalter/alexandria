@@ -173,8 +173,22 @@ export function formula(said) {
   };
   const got = tree(0);
   if (i < words.length) unknown(src);
+  checked(got);
   known.set(src, got);
   return got;
+}
+/** What is not known is told also where it would not be reached, or where a file has nothing it could be asked of. */
+function checked(it) {
+  if (!it || typeof it !== 'object') return;
+  if (it.is === 'call') {
+    const { what } = it;
+    if (what.is === 'name' && what.name !== 'if' && !Object.hasOwn(ALONE, what.name)) unknown(what.name + '()');
+    if (what.is === 'part' && !['filter', 'map'].includes(what.name) && ![ANY, ...Object.values(OF)].some(can => Object.hasOwn(can, what.name))) unknown(what.name + '()');
+    checked(what.is === 'part' ? what.of : what.is === 'name' ? null : what);
+    return it.args.forEach(checked);
+  }
+  if (it.is === 'part' && (it.of.is === 'name' ? it.of.name === 'file' : it.of.is === 'part' && it.of.name === 'file' && it.of.of.name === 'this') && !Object.hasOwn(FILE, it.name)) unknown('file.' + it.name);
+  for (const x of [it.a, it.b, it.of, it.at]) Array.isArray(x) ? x.forEach(checked) : checked(x);
 }
 const NAMED = { true: true, false: false, null: null };
 
@@ -403,13 +417,32 @@ function call({ what, args }, at) {
 export function passes(filter, at) {
   if (filter == null) return true;
   if (typeof filter === 'string') return truth(work(formula(filter), at));
-  if (typeof filter !== 'object' || Array.isArray(filter)) return truth(filter);
+  if (typeof filter !== 'object' || Array.isArray(filter)) return unknown('filters: ' + wordsOf(valueOf(filter)));
   return Object.entries(filter).every(([how, some]) => {
     const all = (Array.isArray(some) ? some : [some]).filter(x => x != null);
     if (how === 'and') return all.every(f => passes(f, at));
     if (how === 'or') return !all.length || all.some(f => passes(f, at));
     return how === 'not' ? !all.some(f => passes(f, at)) : unknown(how);
   });
+}
+const readable = filter => {
+  if (typeof filter === 'string') formula(filter);
+  else if (filter && typeof filter === 'object') Object.values(filter).flat().forEach(readable);
+};
+const DONE = { base: ['filters', 'formulas', 'properties', 'views'], view: ['type', 'name', 'filters', 'order', 'sort', 'groupBy', 'limit', 'image'] },
+  // How wide or how high something is asks for nothing of the notes.
+  LOOKS = ['columnSize', 'cardSize', 'imageFit', 'imageAspectRatio', 'rowHeight', 'markers', 'separator', 'indentProperties'];
+/** What a base or its view asks for that is not done here, by name. */
+export function leftOut(base, view) {
+  const said = (v, name) => (empty(v) ? [] : [`${name}: ${wordsOf(valueOf(v))}`]);
+  return [
+    ...Object.keys(base).filter(k => !DONE.base.includes(k) && !empty(base[k])),
+    ...Object.keys(view).filter(k => !DONE.view.includes(k) && !LOOKS.includes(k) && !empty(view[k])),
+    ...(Array.isArray(view.order) ? [] : said(view.order, 'order')),
+    ...(Array.isArray(view.sort) ? view.sort.filter(s => typeof s !== 'string' && !(s?.property ?? s?.column)) : [view.sort]).flatMap(s => said(s, 'sort')),
+    ...(typeof view.groupBy === 'string' || view.groupBy?.property ? [] : said(view.groupBy, 'groupBy')),
+    ...(Number(view.limit ?? 0) >= 0 ? [] : said(view.limit, 'limit')),
+  ];
 }
 /** The value of a column: `file.name`, `note.height`, `height` or `formula.twice`. */
 export function columnOf(id, at) {
@@ -423,6 +456,8 @@ export function columnOf(id, at) {
 export function shownBy(base, view, rows, self) {
   const mine = rows.find(r => r.path === self) || null,
     here = row => ({ row, rows, formulas: base.formulas || {}, self: mine });
+  readable(base.filters);
+  readable(view.filters);
   let got = rows.filter(row => passes(base.filters, here(row)) && passes(view.filters, here(row)));
   const by = (Array.isArray(view.sort) ? view.sort : []).map(s => (typeof s === 'string' ? { property: s } : { property: s?.property ?? s?.column, direction: s?.direction })).filter(s => s.property);
   const group = view.groupBy && (typeof view.groupBy === 'string' ? { property: view.groupBy } : view.groupBy),

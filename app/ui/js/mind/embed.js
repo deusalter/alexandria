@@ -2,7 +2,7 @@
    Transcluded notes are read-only and never rewrite their source file. */
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
+import { ask, called, isNote, ofNotes, stem, toNote } from './folders.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { blocksOf, CALL, draw, fenceIn, headOf, linksByName, shuts } from './markdown.js';
 
@@ -518,7 +518,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
     return wrap;
   }
 
-  const named = body => h('div', { class: 'md-embed', 'data-kind': 'shown' }, h('a', { class: 'md-embed-from wl', href: toNote(resolvedPath) }, parsed.alt || stem(resolvedPath)), body);
+  const named = body => h('div', { class: 'md-embed', 'data-kind': 'shown' }, h('a', { class: 'md-embed-from wl', href: toNote(resolvedPath) }, parsed.alt || called(resolvedPath)), body);
   if (SOUND.test(resolvedPath) || FILM.test(resolvedPath)) return named(player(rawUrl(resolvedPath), resolvedPath, P?.stop));
 
   // A list of values, and a canvas. Both are read again when their file changes.
@@ -558,6 +558,6 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   return h(
     'span',
     { class: 'md-embed', 'data-kind': 'file' },
-    h('a', { class: 'md-embed-from wl embed', href: toNote(resolvedPath) }, parsed.alt || stem(resolvedPath)),
+    h('a', { class: 'md-embed-from wl embed', href: toNote(resolvedPath) }, parsed.alt || called(resolvedPath)),
   );
 }

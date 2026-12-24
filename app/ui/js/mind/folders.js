@@ -26,6 +26,8 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
       .split('/')
       .pop()
       .replace(/\.(md|markdown|txt)$/i, ''),
+  /** The name of a file as you say it: a canvas and a base go without their kind. */
+  called = p => stem(p).replace(/\.(canvas|base)$/i, ''),
   isNote = p => /\.(md|markdown|txt)$/i.test(p);
 
 /* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. */
@@ -256,11 +258,11 @@ export function column(P) {
           h(
             'a',
             {
-              class: 'nc-note' + (/\.canvas$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : ''),
+              class: 'nc-note' + (/\.(canvas|base)$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : ''),
               href: toNote(f.path),
               'data-id': f.path,
             },
-            f.name.replace(/\.canvas$/i, ''),
+            called(f.name),
           ),
         ),
       ].filter(Boolean),

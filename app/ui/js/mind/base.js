@@ -1,6 +1,6 @@
 /* A base among your notes: the notes it asks for as a table, a list or cards. It only reads. */
 import { h } from '../dom.js';
-import { columnOf, isDay, isFile, isLink, sameNote, shownBy, Unknown, wordsOf, yamlOf } from './base-read.js';
+import { columnOf, isDay, isFile, isLink, leftOut, sameNote, shownBy, Unknown, wordsOf, yamlOf } from './base-read.js';
 import { ask, toNote } from './folders.js';
 import { inline } from './markdown.js';
 
@@ -40,7 +40,7 @@ export function base(text, { view = null, self = null, ctx }) {
       if (tabs) [...tabs.children].forEach((x, k) => x.setAttribute('aria-pressed', String(k === i)));
       body.replaceChildren(...drawn(all, one || views[i], rows, self, ctx));
     };
-    el.replaceChildren(...[tabs, body].filter(Boolean));
+    el.replaceChildren(...[view && !one ? h('p', { class: 'md-embed-lost' }, 'No view is called ', h('code', null, view)) : null, tabs, body].filter(Boolean));
     show(Math.min(at, views.length - 1));
   };
   el.again();
@@ -58,6 +58,7 @@ function drawn(all, view, rows, self, ctx) {
   const kind = ['cards', 'list'].includes(view.type) ? view.type : 'table',
     order = (Array.isArray(view.order) ? view.order : []).map(String),
     ids = order.length ? order : ['file.name'],
+    own = id => /^file\.(base)?name$/.test(id),
     lost = new Map(), // column → what could not be worked out in it
     value = (id, row) => {
       try {
@@ -74,11 +75,12 @@ function drawn(all, view, rows, self, ctx) {
     return String(own || (of === 'file' && NAMES[name]) || name);
   };
   const noteAt = to => rows.find(r => sameNote(r.path, to));
+  let away = false; // a picture that is not here
   const shown = (v, id) => {
     if (v == null || v === '') return '';
     if (Array.isArray(v)) return v.flatMap((x, i) => [i && !/tags$/.test(id) ? ', ' : i ? ' ' : null, shown(x, id)]);
     if (/(^|\.)tags$/.test(id) && typeof v === 'string') return ctx.tag(v.replace(/^#/, ''));
-    if (isFile(v)) return h('a', { class: 'wl', href: toNote(v.row.path) }, wordsOf(v));
+    if (isFile(v)) return h('a', { class: own(id) ? 'wl md-base-own' : 'wl', href: toNote(v.row.path) }, wordsOf(v));
     if (isLink(v)) {
       const row = noteAt(v.to);
       return row ? h('a', { class: 'wl', href: toNote(row.path) }, wordsOf(v)) : wordsOf(v);
@@ -90,9 +92,9 @@ function drawn(all, view, rows, self, ctx) {
   const table = part => {
     const cells = part.map(r => ids.map(id => value(id, r))),
       num = ids.map((_, i) => cells.some(c => typeof c[i] === 'number') && cells.every(c => c[i] == null || c[i] === '' || typeof c[i] === 'number'));
-    const row = c => h('tr', null, c.map((v, i) => h('td', { class: num[i] ? 'num' : null }, shown(v, ids[i]))));
+    const row = c => h('tr', null, c.map((v, i) => h('td', { class: num[i] ? 'num' : own(ids[i]) ? 'own' : null }, shown(v, ids[i]))));
     const body = h('tbody', null, cells.slice(0, MANY).map(row));
-    return [h('div', { class: 'md-table' }, h('table', null, h('thead', null, h('tr', null, ids.map((id, i) => h('th', { class: num[i] ? 'num' : null }, called(id))))), body)), rest(cells.slice(MANY), more => body.append(...more.map(row)))];
+    return [sideways(h('div', { class: 'md-table' }, h('table', null, h('thead', null, h('tr', null, ids.map((id, i) => h('th', { class: num[i] ? 'num' : own(id) ? 'own' : null }, called(id))))), body)), String(view.name || 'Table')), rest(cells.slice(MANY), more => body.append(...more.map(row)))];
   };
   const list = part => {
     const item = r => {
@@ -106,7 +108,9 @@ function drawn(all, view, rows, self, ctx) {
     const [name, ...others] = ids;
     const card = r => {
         const cover = view.image && value(String(view.image), r),
-          to = [cover].flat().map(v => (isLink(v) ? v.to : isFile(v) ? v.row.path : typeof v === 'string' ? v : '')).find(p => PICTURE.test(p) && !/^\w+:/.test(p));
+          all = [cover].flat().map(v => (isLink(v) ? v.to : isFile(v) ? v.row.path : typeof v === 'string' ? v : '')),
+          to = all.find(p => PICTURE.test(p) && !/^\w+:/.test(p));
+        if (!to && all.some(p => /^(https?|data):/i.test(p))) away = true;
         return h(
           'div',
           { class: 'md-base-card' },
@@ -116,12 +120,37 @@ function drawn(all, view, rows, self, ctx) {
         );
       },
       el = h('div', { class: 'md-base-cards' }, part.slice(0, MANY).map(card));
-    return [el, rest(part.slice(MANY), more => el.append(...more.map(card)))];
+    return [stacked(el), rest(part.slice(MANY), more => (el.append(...more.map(card)), stacked(el)))];
   };
   const out = got.groups.flatMap(g => [got.groups.length > 1 || g.value != null ? h('p', { class: 'md-base-group' }, g.value == null || g.value === '' ? '–' : shown(g.value, '')) : null, ...{ table, list, cards }[kind](g.rows)]);
   if (!got.rows.length) out.splice(0, out.length, h('p', { class: 'md-embed-lost' }, 'Nothing here.'));
   if (!['table', 'cards', 'list', undefined, null].includes(view.type)) out.unshift(cannot(String(view.type)));
+  for (const what of leftOut(all, view)) out.push(cannot(what));
+  if (away) out.push(h('p', { class: 'md-embed-lost' }, 'Pictures from the web are not shown.'));
   for (const [id, what] of lost) out.push(h('p', { class: 'md-embed-lost' }, called(id), ' cannot be worked out here: ', h('code', null, what)));
   return out.filter(Boolean);
+}
+/** A table wider than the page moves sideways by itself, and the names stay. */
+function sideways(el, name) {
+  new ResizeObserver(() => {
+    const wide = el.scrollWidth > el.clientWidth + 1;
+    el.classList.toggle('wide', wide);
+    for (const [k, v] of [['tabindex', '0'], ['role', 'region'], ['aria-label', name]]) wide ? el.setAttribute(k, v) : el.removeAttribute(k);
+  }).observe(el);
+  return el;
+}
+/** Cards of which some have a picture: each as high as it is, and the next one under the shortest. */
+const ROW = 4;
+const heights = new ResizeObserver(all => {
+  for (const { target: card } of all) {
+    const gap = parseFloat(getComputedStyle(card.parentElement || card).columnGap) || 0;
+    if (card.isConnected) card.style.gridRowEnd = 'span ' + Math.ceil((card.offsetHeight + gap) / ROW);
+  }
+});
+function stacked(el) {
+  if (!el.querySelector('.md-base-pic')) return el;
+  el.classList.add('stacked');
+  for (const x of el.children) heights.observe(x);
+  return el;
 }
 const rest = (more, put) => more.length > 0 && h('button', { type: 'button', class: 'md-more', onclick: e => (put(more), e.currentTarget.remove()) }, `${more.length} more`);
