@@ -484,7 +484,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
 
   const remaining = new Set(candidates);
 
-  const testRawChunks = (ref, hit, rawChunks) => {
+  // open: gives words that may be sent, normalized; what a turn has in common with them is nothing private.
+  const testRawChunks = (ref, hit, rawChunks, open = () => '') => {
     if (remaining.size === 0 || !rawChunks || rawChunks.length === 0) return remaining.size === 0;
     const chunks = [];
     for (const c of rawChunks) {
@@ -498,18 +499,18 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       let matched = false;
       if (cand.quotes.length > 0) {
         for (const q of cand.quotes) {
-          if (fullText.includes(q)) { matched = true; break; }
+          if (fullText.includes(q) && !open().includes(q)) { matched = true; break; }
         }
       }
       if (!matched) {
         for (const chunk of chunks) {
-          if (chunk.length >= 20 && cand.normTurn.includes(chunk)) {
+          if (chunk.length >= 20 && cand.normTurn.includes(chunk) && !open().includes(chunk)) {
             matched = true;
             break;
           }
           if (chunk.length > 80) {
             for (const sent of chunk.split(/(?<=[.!?])\s+/)) {
-              if (sent.length >= 24 && cand.normTurn.includes(sent)) {
+              if (sent.length >= 24 && cand.normTurn.includes(sent) && !open().includes(sent)) {
                 matched = true;
                 break;
               }
@@ -526,6 +527,26 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     return remaining.size === 0;
   };
 
+  // The words you marked are the book's. With all your notes closed and nothing else, they are as open as the rest of the book, and
+  // only what you wrote beside them is held back. Closing the paragraph, the chapter, the book or this very mark closes them too.
+  const otherRules = { ...exclusions, items: (exclusions?.items || []).filter((x) => x.ref !== 'all:notes') };
+  const openWords = (row, ref, workId, textId) => {
+    if (typeof row?.quote !== 'string' || !row.quote.trim() || matchExclusion(otherRules, ref, { workId, textId, kind: 'note' }, archiveMap)) return '';
+    const inPart = typeof row.target === 'string' && row.target.includes(':');
+    // A mark on a whole chapter does not say which paragraph its words are from.
+    const shut = inPart ? matchExclusion(otherRules, row.target, { workId, textId }, archiveMap) : otherRules.items.some((x) => /^[tp]-/.test(x.ref));
+    return shut ? '' : normalizeMatchText(row.quote);
+  };
+  const marks = new Map(); // book → what you marked in it, by its id
+  const markOf = async (id, workId) => {
+    if (!marks.has(workId)) {
+      const raw = await fs.readFile(safeResolve(archiveDir, 'notes', `${workId}.jsonl`), 'utf8').catch(() => ''), byId = new Map();
+      for (const line of raw.split(/\r?\n/)) { try { const row = JSON.parse(line); if (typeof row?.id === 'string') byId.set(row.id, row); } catch {} }
+      marks.set(workId, byId);
+    }
+    return marks.get(workId).get(id) || null;
+  };
+
   // 1. Check texts from any prior outbound items that are now excluded.
   for (const rec of outboundRecords) {
     if (remaining.size === 0) return;
@@ -534,7 +555,9 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       if (!it || it.kind === 'conversation-turn' || it.kind === 'conversation-question' || it.kind === 'archive-context') continue;
       const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
       if (hit && typeof it.text === 'string' && it.text.trim()) {
-        if (testRawChunks(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/))) return;
+        const book = hit.ref === 'all:notes' && archiveMap?.annotationToWork?.get(it.ref)?.workId;
+        const row = book ? await markOf(it.ref, book).catch(() => null) : null;
+        if (testRawChunks(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/), row ? () => openWords(row, it.ref, book, row.textId || null) : undefined)) return;
       }
     }
   }
@@ -563,11 +586,11 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     const rootDir = folderRel && folderRel !== '.'
       ? safeResolve(archiveDir, 'memory', 'notes', folderRel)
       : notesRoot;
-    const queue = [rootDir];
+    const queue = [rootDir], kept = [];
+    const look = () => inTurn(kept.splice(0), (x, text) => testRawChunks(x.noteRef, x.hit, stripFrontMatter(text).split(/\n+/)));
     while (queue.length > 0 && remaining.size > 0) {
       const cur = queue.shift();
       const entries = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
-      const kept = [];
       for (const ent of entries) {
         const full = path.join(cur, ent.name);
         if (ent.isDirectory()) {
@@ -579,8 +602,9 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
           if (hit) kept.push({ full, noteRef, hit });
         }
       }
-      await inTurn(kept, (x, text) => testRawChunks(x.noteRef, x.hit, stripFrontMatter(text).split(/\n+/)));
+      if (kept.length >= 64) await look();
     }
+    await look();
     return remaining.size === 0;
   };
 
@@ -612,10 +636,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         const annRef = row.id || workId;
         const hit = matchExclusion(exclusions, annRef, { workId, textId: rowTextId, kind: 'note' }, archiveMap);
         if (!hit) continue;
-        // The words you marked are the book's: they are held back with the book, or with this very mark, not with your notes.
-        const bookHit = targetAnnotationId || matchExclusion(exclusions, rowTextId || workId, { workId, textId: rowTextId, kind: 'text' }, archiveMap);
-        const parts = [row.note, bookHit ? row.quote : null].filter((s) => typeof s === 'string' && s.trim());
-        if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)))) return true;
+        const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
+        if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)), () => openWords(row, annRef, workId, rowTextId))) return true;
       }
     }
     return remaining.size === 0;

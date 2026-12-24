@@ -8,6 +8,7 @@ import { createAnnotation, createManuscript, saveManuscriptChapter } from '../se
 import {
   setExclusion,
   listOutbound,
+  recordOutbound,
   listAgentMemory,
 } from '../server/memory/index.mjs';
 import {
@@ -985,18 +986,30 @@ async function main() {
           await setExclusion(deepDir, annScope, false);
         }
         // The words you marked are the book's own: with your notes closed and the book open, they can be asked about again.
-        const bookLine = createdAnn.annotation.quote;
-        for (const [scope, open] of [['all:notes', true], [createdAnn.annotation.id, false], ['w-sea-log', false]]) {
+        // So too when the mark was sent once, with what you had written beside it then.
+        const bookLine = createdAnn.annotation.quote, before = 'She never forgave the pilot for that crossing.';
+        await recordOutbound(deepDir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: createdAnn.annotation.id, workId: 'w-sea-log', kind: 'note', title: 'Note', text: `Quote: "${bookLine}"\nNote: ${before}` }] });
+        const { annotation: closed } = await createAnnotation(deepDir, { textId: 't-sea-log-1', block: 3, quote: 'noon the barometric pressure', note: '', kind: 'highlight' });
+        const quoting = `What does he mean by "${bookLine}"?`, among = `Why does ${closed.quote} matter in the log?`;
+        for (const [scope, question, open] of [
+          ['all:notes', quoting, true],
+          ['all:notes', among, true],
+          ['all:notes', `Why would I write "${before}"?`, false],
+          [createdAnn.annotation.id, quoting, false],
+          ['t-sea-log-1:3', among, false],
+          [['all:notes', 't-sea-log-1:3'], among, false],
+          ['w-sea-log', quoting, false],
+        ]) {
           const sBook = await runConversationTurn(deepDir, {
-            agent: 'claude', prompt: `What does he mean by "${bookLine}"?`, place: 'library',
+            agent: 'claude', prompt: question, place: 'library',
             runner: async ({ onDelta }) => { onDelta('The weather, first of all.'); },
           });
-          await setExclusion(deepDir, scope, true, { label: scope });
+          for (const ref of [scope].flat()) await setExclusion(deepDir, ref, true, { label: ref });
           let asked = '';
           const again = runConversationTurn(deepDir, { threadId: sBook.thread.id, agent: 'codex', prompt: '', blind: true, place: 'library', runner: async ({ prompt, onDelta }) => { asked = prompt; onDelta('The harbor.'); } });
-          if (open) { await again; assert.ok(asked.includes(bookLine) && !asked.includes(marginLine), `${scope}: the sentence of an open book is not sent`); }
-          else { await assert.rejects(() => again, (err) => err && err.statusCode === 403); assert.equal(asked, '', scope); }
-          await setExclusion(deepDir, scope, false);
+          if (open) { await again; assert.ok(asked.includes(question) && !asked.includes(marginLine), `${scope}: ${question} is not sent`); }
+          else { await assert.rejects(() => again, (err) => err && err.statusCode === 403, `${scope}: ${question}`); assert.equal(asked, '', `${scope}: ${question}`); }
+          for (const ref of [scope].flat()) await setExclusion(deepDir, ref, false);
         }
       } finally {
         await fs.rm(deepDir, { recursive: true, force: true }).catch(() => {});
