@@ -334,31 +334,17 @@ async function run() {
         assert.equal(Boolean(injRead.result.isError), false);
         assert.ok(injRead.result.content[0].text.includes('<\\/archive-material>'), 'Unescaped closing material fence');
 
-        // Signed proposal write marks external-mcp + untrustedData and never touches person's notes
-        const prop = await allowed.request('tools/call', {
-          name: 'propose_note',
-          arguments: {
-            target: 't-harbor-1:1',
-            quote: 'brass benchmark',
-            note: 'Cross-reference with spring tide note.',
-          },
-        });
-        assert.equal(Boolean(prop.result.isError), false);
-        const proposals = await listProposedNotes(archiveDir, { agent: 'codex' });
-        assert.equal(proposals.length, 1);
-        assert.equal(proposals[0].source, 'external-mcp');
-        assert.equal(proposals[0].untrustedData, true);
-        assert.equal(proposals[0].agent, 'codex');
-
-        // Undo/delete proposal via HTTP API moves it to trash
-        const delProp = await authedFetch(srv, `${base}/api/proposals/${proposals[0].id}`, { method: 'DELETE' });
-        assert.equal(delProp.status, 200);
-        assert.equal((await listProposedNotes(archiveDir, { agent: 'codex' })).length, 0);
+        // A note it would propose is shown on no screen, so it is neither offered nor taken.
+        const offered = (await allowed.request('tools/list')).result.tools.map((x) => x.name);
+        assert.ok(offered.includes('search_archive') && !offered.includes('propose_note'), offered.join(', '));
+        const prop = await allowed.request('tools/call', { name: 'propose_note', arguments: { target: 't-harbor-1:1', note: 'Cross-reference with spring tide note.' } });
+        assert.match(prop.result.content[0].text, /Unknown tool/);
+        assert.equal(prop.result.isError, true);
+        assert.deepEqual(await listProposedNotes(archiveDir, { agent: 'codex' }), []);
 
         // Outbound log shows external-mcp source, tool, and query
         const extLogs = await listOutbound(archiveDir, { source: 'external-mcp', agent: 'codex' });
         assert.ok(extLogs.some((r) => r.tool === 'search_archive' && r.query === 'benchmark'));
-        assert.ok(extLogs.some((r) => r.tool === 'propose_note'));
       } finally {
         await allowed.close();
       }
