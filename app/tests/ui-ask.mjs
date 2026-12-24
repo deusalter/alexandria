@@ -18,7 +18,7 @@ const must = (ok, what) => {
 };
 
 /* The server's own conversations, on a second port (hence bypassCSP), with recorded words in place of the agents': `next` says what comes.
-   next.after is waited for first, next.hold keeps an answer open, next.fail ends it. */
+   next.after is waited for first, next.hold keeps an answer open, next.mute keeps it from its first word, next.fail ends it. */
 const asked = [];
 let next = {},
   slow = 0; // how often a conversation is still taken by the answer you have just stopped
@@ -26,6 +26,7 @@ const words = async ({ prompt, onDelta, signal }) => {
   if (prompt.includes('Compare their two answers')) return JSON.stringify({ crux: next.crux || null });
   const text = next.text || 'An answer.';
   await next.after;
+  if (next.mute) await new Promise((done, no) => signal.addEventListener('abort', () => no(new Error('stopped'))));
   if (next.fail) throw new Error(next.fail);
   onDelta(text.slice(0, text.length / 2));
   if (next.hold) await new Promise(done => signal.addEventListener('abort', done));
@@ -376,6 +377,44 @@ try {
     await slip.waitFor({ state: 'detached' });
   });
 
+  await runner.check('a reply that was refused stays to be tried again when you ask something else, and closing gives its words back', async () => {
+    const said = () => page.locator('.dl-said').innerText();
+    await card();
+    slow = 1;
+    await ask('Is the bell his?');
+    await page.waitForSelector('.dl-failed');
+    next = { text: 'He walked along the quay.' };
+    await ask('Where did he walk?');
+    await comes('along the quay');
+    await rests();
+    must(/Is the bell his\?[^]*Where did he walk\?/.test(await said()), 'what was refused is gone: ' + (await said()));
+    must((await page.locator('.dl-failed').count()) === 1, 'it does not say why');
+    next = { text: 'It belongs to the harbour.' };
+    await page.click('.dl-again button');
+    await comes('belongs to the harbour');
+    await rests();
+    must(asked.at(-1).prompt === 'Is the bell his?' && !asked.at(-1).retry, 'it asked ' + JSON.stringify(asked.at(-1)));
+    must((await page.locator('.dl-q').last().innerText()) === 'Is the bell his?', 'it does not stand last');
+    must(!(await page.locator('.dl-again').count()), 'it can still be tried again');
+
+    slow = 1;
+    await ask('And the lamp?');
+    await page.waitForSelector('.dl-failed');
+    next = { text: 'The rope is new.' };
+    await ask('And the rope?');
+    await comes('The rope is new.');
+    await rests();
+    await line.fill('Half a thought');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await card();
+    must((await line.inputValue()) === 'And the lamp?\nHalf a thought', 'your words are gone: ' + (await line.inputValue()));
+    must(!/the lamp/.test(await said()), 'it stands there as if it had been asked');
+    await line.fill('');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
   await runner.check('a reply refused because an answer is coming in another window is yours again once that has come, though the server failed for a moment', async () => {
     const id = asked.at(-1).threadId;
     let end, release, failing = 2;
@@ -556,6 +595,67 @@ try {
     await gloss.waitFor();
     const [top, words] = await Promise.all([gloss, page.locator(`p[data-block="${block}"]`)].map(async l => (await l.boundingBox()).y));
     must(top > words - 40, `it stands ${Math.round(words - top)} px above its paragraph`);
+  });
+
+  /** What the server is asked waits until go() says so; answered with json, it is refused. */
+  const held = async () => {
+    const url = `http://127.0.0.1:${port}/`;
+    let go;
+    const wait = new Promise(done => (go = done));
+    const hold = async r => { const no = await wait; await (no ? r.fulfill({ status: 409, headers: { 'Access-Control-Allow-Origin': '*' }, json: no }) : r.continue()); };
+    await page.route(url, hold);
+    return { go, off: () => page.unroute(url, hold) };
+  };
+  const anew = async () => {
+    await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+    await page.keyboard.press('@');
+    await slip.waitFor();
+  };
+  const close = async () => {
+    await page.click('.dlg > .dl-close');
+    await slip.waitFor({ state: 'detached' });
+  };
+  const inMargin = (words, what) => page.locator('.margin.left .gloss', { hasText: words }).waitFor().catch(() => must(false, what));
+  await runner.check('a question that never got a word of an answer stays in the margin, stopped or failed', async () => {
+    await anew();
+    next = { mute: true };
+    const begun = page.waitForResponse(r => r.url().endsWith(`:${port}/`) && r.request().method() === 'POST');
+    await ask('Which boat?');
+    await begun;
+    await page.waitForTimeout(100); // and the page has read its first line
+    await page.click('.dl-foot >> text=Stop');
+    await rests();
+    await close();
+    await inMargin('Which boat?', 'the one you stopped is gone');
+
+    const summon = await held();
+    await anew();
+    next = { fail: 'It is signed out.' };
+    await ask('Which rope?');
+    await close();
+    summon.go();
+    await inMargin('Which rope?', 'the one that failed after you had closed it is gone');
+    await summon.off();
+  });
+
+  await runner.check('refused after you had closed it, with another question begun: the words of both are kept', async () => {
+    const summon = await held();
+    await anew();
+    await ask('Who lit it?');
+    await close();
+    await anew();
+    await line.fill('Something else');
+    const no = page.waitForResponse(r => r.status() === 409);
+    summon.go({ error: 'Not now.' });
+    await (await no).finished();
+    await page.waitForTimeout(100); // and the page has seen it
+    await close();
+    await summon.off();
+    await anew();
+    const words = await line.inputValue();
+    must(/Who lit it\?/.test(words) && /Something else/.test(words), 'only this is left: ' + words);
+    await line.fill('');
+    await close();
   });
 
   await runner.check('closed, it gives the keyboard back to where it was, however it was opened and closed', async () => {

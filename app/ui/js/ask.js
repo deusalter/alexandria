@@ -21,7 +21,9 @@ import { askServer } from './stream.js';
    (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for,
    from where the keyboard was. */
 let open = null;
-let draft = ''; // words you wrote and did not send
+let draft = ''; // words you wrote and did not send, until a line has them
+const draftFor = () => { const words = draft; draft = ''; return words; };
+const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
 
 // ---------- which agents are installed ----------
 let known = null; // { at, map: { id: { installed, version } } }
@@ -162,15 +164,25 @@ function takeBack(o) {
   o.turns = o.turns.filter(t => !t.unsent);
   return words;
 }
-const keepWords = o => { draft = [takeBack(o), draft].filter(Boolean).join('\n'); };
+const keepWords = o => unsaid(takeBack(o));
+/** The server's turns, and among them, where you asked them, your questions that nobody took: they can still be tried again. */
+function amongRefused(o, turns) {
+  const all = [...turns];
+  let after = 0;
+  for (const { asked, answers } of exchanges(o.turns).reverse()) {
+    const mine = [asked, ...answers].filter(Boolean);
+    if (asked?.unsent) all.splice(Math.max(0, all.length - after), 0, ...mine);
+    after += mine.length;
+  }
+  return all;
+}
 /** Takes it off the page. What was answered stays in the margin, in a few words. */
 function leave(o) {
   keepWords(o);
   if (o.out) o.out.remove();
   o.out = null;
-  document.body.classList.remove('asking');
-  // What the archive has stays, also when no word of an answer has come yet, or ever came.
-  const stays = o.turns.some(t => t.by !== 'you' && t.text) || (o.id && (o.run || o.kept)), { P, item } = o.at;
+  if (!open) document.body.classList.remove('asking');
+  const stays = !!o.id, { P, item } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
   if (!stays) o.mark = unmark(o.mark);
   if (stays && P && P.col.isConnected) {
     if (!P.items.left.includes(item)) P.items.left.push(item);
@@ -192,12 +204,14 @@ export function closeAsk() {
   closeArrange();
   if (!open) return;
   const o = open; open = null;
-  draft = o.view.words.trim();
+  unsaid(o.view.words.trim());
   const here = o.view.el.contains(document.activeElement);
   leave(o);
   if (!here) return;
   giveBack((o.own && o.at.item?.el.querySelector('.gloss-toggle')) || o.from);
 }
+/** Closes it when what stands in its line has been sent some other way. */
+const closeSent = o => { o.view.words = ''; closeAsk(); };
 /** Esc, wherever the keyboard is: opened out it goes back beside what it is about, else it closes. */
 export const backOutOfAsk = () => (open?.out ? open.back() : closeAsk());
 let drawing = 0; // which drawing of a place this is
@@ -213,15 +227,14 @@ export function askOnRedraw(stays) {
   open = null;
   document.body.classList.remove('asking');
   // A Reader keeps its page and only moves it: what is let go of has to be taken off it.
-  const letGo = () => { draft = words.trim(); leave(o); };
+  const letGo = () => { unsaid(words.trim()); leave(o); };
   if (o.hash !== whereOf(o.about)) { letGo(); return; }
   if (o.out) o.out.remove();
   o.out = null;
   o.mark = unmark(o.mark);
   if (o.at.item && o.id) o.at.item.summons = o.id;
   requestAnimationFrame(() => {
-    if (open) { leave(o); return; }
-    if (mine !== drawing) { letGo(); return; }
+    if (open || mine !== drawing) { letGo(); return; }
     const P = (o.about.P && state.place.pageOf && state.place.pageOf(o.about.textId)) || marginPage(), block = P && blockOf(P, o.about.blockId, o.about);
     if (o.about.P && !block) { letGo(); return; }
     Object.assign(o.about, { P: o.about.P && P, block });
@@ -242,7 +255,7 @@ on('address', () => { if (open) open.hash = whereOf(open.about); });
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
 function begin(about, { id = null, turns = [], crux = null } = {}) {
   uncover(about);
-  const o = { about, id, turns, crux, kept: !!id, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
+  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
   o.view = dialogue({
     two: true,
     send: words => send(o, words),
@@ -289,7 +302,7 @@ async function findWho(o) {
 /** The question goes off with an agent that reads for it: this book, a shelf, or books you choose on the errands' page. */
 function errand(o, yes) {
   const { about } = o, id = about.textId || about.ref, x = A.get(id), book = x && (A.typeOf(id) === 'work' ? x : A.typeOf(x.workId) === 'work' ? A.get(x.workId) : null);
-  const gone = () => { if (open !== o) return; closeAsk(); draft = ''; };
+  const gone = () => { if (open === o) closeSent(o); };
   if (yes && !(book && (book.anchorTexts || []).length)) {
     Object.assign(carried, { question: o.view.words.trim(), works: [], agent: o.view.agent });
     gone(); go('#errands/new'); return;
@@ -307,7 +320,7 @@ export function openAsk() {
   closeAsk();
   const o = begin(about);
   findWho(o);
-  o.view.focus(draft);
+  o.view.focus(draftFor());
   requestAnimationFrame(() => { if (open === o && !o.out) keepInView(o); }); // asked at the foot of the window
 }
 
@@ -322,13 +335,12 @@ function send(o, words) {
   }
   const have = installed(knownAgents() || {});
   if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not installed on this computer.'); return false; }
-  draft = '';
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
-    closeAsk(); draft = ''; // it has been sent
-    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => { draft = draft || words.trim(); } });
+    closeSent(o);
+    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => unsaid(words.trim()) });
   } else ask(o, { agent, prompt: say });
   return true;
 }
@@ -340,8 +352,7 @@ async function askTwo(o, prompt) {
   draw(o, '');
   try {
     const { conversation: c } = await api('POST', '/api/two', { agents: o.view.two, prompt, anchor: anchorOf(o.about), place: o.about.place });
-    if (open === o) closeAsk();
-    draft = '';
+    if (open === o) closeSent(o); else draft = draft.replace(prompt, '').trim(); // closed meanwhile
     go('#two/' + c.id);
   } catch (e) {
     o.off = false;
@@ -364,7 +375,9 @@ const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockI
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const { about } = o, ctrl = new AbortController();
-  let turn = retry, question = retry && o.turns.slice(0, o.turns.indexOf(retry)).reverse().find(t => t.by === 'you');
+  const refused = retry?.unsent && exchanges(o.turns).find(x => x.answers.includes(retry));
+  if (refused?.asked?.unsent) o.turns = [...o.turns.filter(t => t !== refused.asked && t !== retry), refused.asked, retry]; // it is asked now, after all the others
+  let turn = retry, question = (retry ? o.turns.slice(0, o.turns.indexOf(retry)) : o.turns).findLast(t => t.by === 'you');
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
   if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null });
@@ -392,7 +405,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     remember(o);
     refresh().catch(e => console.error(e)); // it is in the archive now
     if (open === o) { if (status === 'failed' && o.id && turn.unsent) whole(o); return; } // an answer may be coming in another window
-    if (o.at.P && o.at.P.col.isConnected && (turn.text || turn.unsent)) leave(o); else keepWords(o);
+    if (o.at.P && o.at.P.col.isConnected) leave(o); else keepWords(o);
     if (status === 'done') toast(agentName(agent) + ' answered.');
   };
   const heard = () => { const words = o.view.aloud(turn); return words ? `${agentName(agent)}: ${words}` : `${agentName(agent)} has answered.`; };
@@ -408,7 +421,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
       if (kind === 'done') {
         const s = (data && (data.thread || data.summon)) || (data && typeof data === 'object' ? data : {});
         o.id = s.id || o.id;
-        if (Array.isArray(s.turns) && s.turns.length) { o.turns = s.turns; o.crux = s.crux || null; turn = o.turns.find(t => data.turn && t.id === data.turn.id) || o.turns.at(-1); }
+        if (Array.isArray(s.turns) && s.turns.length) { o.turns = amongRefused(o, s.turns); o.crux = s.crux || null; turn = s.turns.find(t => data.turn && t.id === data.turn.id) || s.turns.at(-1); }
         else turn.text = turn.text || answerOf(s);
         const asked = Array.isArray(data && data.do) ? data.do : [];
         if (asked.length) turn.directives = asked;
@@ -499,7 +512,7 @@ function openThread(s, el) {
   const o = live || begin(about, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   o.own = !!el?.contains(o.from); // opened from its few words in the margin: once it is closed they stand there anew
   findWho(o);
-  o.view.focus(draft);
+  o.view.focus(draftFor());
   if (!live && (!saved.turns || saved !== listed)) whole(o); // it may have gone on somewhere else
   return o;
 }
@@ -558,7 +571,7 @@ function summaryOf(o, s) {
 function remember(o) {
   const last = [...o.turns].reverse().find(t => t.by !== 'you'), { surface, arg, hash } = state.route, { about } = o;
   if (!last || !last.text) return;
-  store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns[0].text, gloss: firstWords(last.text, 28), quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
+  store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns.find(t => !t.unsent).text, gloss: firstWords(last.text, 28), quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
     hash: about.P ? '#' + about.place + '/' + about.textId : open === o ? hash.split('?')[0] : '#' + about.place });
 }
 /** Opens the last conversation again, beside the words it was about if they can be found. */
