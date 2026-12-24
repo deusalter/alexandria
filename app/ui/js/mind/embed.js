@@ -3,7 +3,7 @@
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
-import { blocksOf, draw } from './markdown.js';
+import { blocksOf, draw, fenceIn, shuts } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const PDF = /\.pdf$/i;
@@ -69,19 +69,20 @@ function headsOf(src, blocks, above = []) {
 
 /** The heading that a path means (`Section` or `Parent#Child`). Headings in between can be left out, and a # may be part of a name. */
 function headingAt(heads, query) {
-  const parts = String(query || '')
-    .split('#')
-    .filter(p => normalizeHeading(p));
+  const all = String(query || '').split('#'),
+    parts = all.filter(p => normalizeHeading(p));
   if (!parts.length) return null;
+  // Two # together, or one at the end, stand first of all for a name that ends in one: C#.
+  const ends = all.reduce((to, p) => (normalizeHeading(p) ? [...to, p] : to.length ? [...to.slice(0, -1), to.at(-1) + '#'] : to), []);
 
   const same = (a, b) => normalizeHeading(a) === normalizeHeading(b);
   const alike = (a, b) => withoutHash(a) === withoutHash(b);
   // The last name takes the last part, or several when it has a # itself; what is left is for the names above it.
-  const leads = eq => {
+  const leads = (eq, parts) => {
     const to = (path, rest) => rest.some((_, k) => eq(path.at(-1), rest.slice(k).join('#')) && (!k || path.some((_, i) => i && to(path.slice(0, i), rest.slice(0, k)))));
     return head => to(head.path, parts);
   };
-  return heads.find(head => same(head.name, query)) || heads.find(leads(same)) || heads.find(leads(alike)) || null;
+  return heads.find(head => same(head.name, query)) || heads.find(leads(same, ends)) || heads.find(leads(same, parts)) || heads.find(leads(alike, parts)) || null;
 }
 
 /** What stands in a quotation or a callout, without its marks and its title. */
@@ -135,6 +136,19 @@ function idMarks(blockId) {
   return { tailRe: new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`), standaloneRe: new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`) };
 }
 
+/** Which of these lines begin an item of the list, and not a line of code in one. */
+function itemLines(lines) {
+  let shut = -1;
+  return lines.map((l, i) => {
+    if (i <= shut) return false;
+    const fence = fenceIn(l);
+    if (fence) shut = lines.findIndex((x, k) => k > i && shuts(x, fence));
+    return ITEM_RE.test(l);
+  });
+}
+/** The items of a drawn list, without those of a list in a quotation in it. */
+const itemsOf = list => [...list.querySelectorAll('li')].filter(x => !list.contains(x.closest('blockquote, .md-embed')));
+
 /** Where the words of a drawn quotation or callout stand. */
 const roomOf = el => el.querySelector(':scope > .md-call-body') || el;
 
@@ -165,7 +179,7 @@ export function placeIn(el, src, at) {
     const lines = src.slice(blocks[i].start, blocks[i].end).split(/\r?\n/),
       k = lines.findIndex(l => marks.tailRe.test(l));
     if (k < 0) continue;
-    if (blocks[i].kind === 'list') return el.children[i].querySelectorAll('li')[lines.slice(0, k + 1).filter(l => ITEM_RE.test(l)).length - 1] || el.children[i];
+    if (blocks[i].kind === 'list') return itemsOf(el.children[i])[itemLines(lines.slice(0, k + 1)).filter(Boolean).length - 1] || el.children[i];
     if (blocks[i].kind === 'quote') {
       // one callout in another: the inner one is meant, also when the mark stands on a line of its own after it
       const inner = quoted(src.slice(blocks[i].start, blocks[i].end)),
@@ -201,8 +215,9 @@ export function extractBlockSlice(src, blockId) {
         const baseIndent = (lines[idx].match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
         const picked = [lines[idx]];
         for (let k = idx + 1; k < lines.length; k++) {
-          if (!lines[k].trim()) break;
-          const ind = (lines[k].match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
+          // An empty line belongs to it when what comes after it does.
+          const next = lines.slice(k).find(l => l.trim()) || '',
+            ind = (next.match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
           if (ind > baseIndent) picked.push(lines[k]);
           else break;
         }
@@ -269,19 +284,13 @@ const plain = s => {
   }
 };
 
-/** The links of a note. [[Beds]], Beds.md#Soil and ./Beds.md are one note, however the link is written, unless ./Beds.md and Beds lead to two. */
+/** The links of a note. [[Beds]] and Beds.md#Soil are one note, however the link is written; ./Beds.md is the one in the same folder, and can be another. */
 export function linksOf(links) {
   const found = new Map(),
-    written = t => plain(t).split('#')[0].replace(/\.md$/i, ''),
-    named = t => written(t).replace(/^\.\//, '');
-  const learn = all => {
-    for (const l of all || []) {
-      found.set(written(l.target), l);
-      if (!found.get(named(l.target))?.resolvedPath) found.set(named(l.target), l);
-    }
-  };
+    written = t => plain(t).split('#')[0].replace(/\.md$/i, '');
+  const learn = all => (all || []).forEach(l => found.set(written(l.target), l));
   learn(links);
-  return { learn, find: t => found.get(written(t)) || found.get(named(t)) };
+  return { learn, find: t => found.get(written(t)) };
 }
 
 /** Render a block list read-only inside an embed container. */

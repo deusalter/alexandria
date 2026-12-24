@@ -126,7 +126,7 @@ export function makeCiting(room) {
     // Inside a citation there is nothing to choose: only how it prints.
     options.hidden = at.inside && list.length === 1 && list[0].key === at.query; if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; choose(on); place(view);   // seen once it is in its place
   }
-  const surname = (a) => { const l = a.split(', ').filter(Boolean).map((x) => x.trim().split(/\s+/).at(-1)); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+  const surname = (a) => { const l = a.split(', ').filter(Boolean).map((x) => x.trim().split(/\s+/).at(-1)); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
   function choose(i) {
     on = (i + list.length) % list.length; mark([...options.children].map((el) => ({ el })), on); options.children[on].scrollIntoView({ block: 'nearest' }); point(); preview();
   }
@@ -146,8 +146,8 @@ export function makeCiting(room) {
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.
   function side(view) { const c = view.coordsAtPos(at.from), r = room.root.getBoundingClientRect(), row = 44 * (room.scale?.() || 1); if (!c) return; const below = r.bottom - c.bottom - 60, over = c.top - r.top; above = below < 240 && over > below; options.style.maxHeight = `calc(var(--row-h) * ${Math.max(2, Math.min(6, Math.floor(((above ? over : below) - 76) / row)))})`; }
   function place(view) {
-    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(at?.end ?? at?.to ?? 0), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), w: box.offsetWidth }), write: ({ c, e, r, s, w }) => {
-      if (box.hidden) return; box.style.visibility = c && c.top > r.top - 4 && c.bottom < r.bottom - 40 ? '' : 'hidden'; if (!c) return; box.style.left = Math.max(12, Math.min(Math.max(s.right, s.left + w) - w, c.left - 13) - r.left) + 'px';
+    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(at?.end ?? at?.to ?? 0), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect() }), write: ({ c, e, r, s }) => {
+      if (box.hidden) return; box.style.visibility = c && c.top > r.top - 4 && c.bottom < r.bottom - 40 ? '' : 'hidden'; if (!c) return; const left = Math.max(12, s.left - r.left - 7); box.style.left = left + 'px'; box.style.width = Math.min(s.width + 14, r.width - left - 12) + 'px';
       box.style.top = above ? 'auto' : Math.max(c.bottom, e?.bottom || 0) - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto'; point();
     } });
   }
