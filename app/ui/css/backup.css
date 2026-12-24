@@ -10,5 +10,5 @@
 .back-list li.on { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); } .back-open { padding: var(--s-1) var(--s-3) var(--s-4); font-size: var(--t-3); line-height: var(--l-3); } .back-holds { display: block; min-height: var(--l-3); overflow-wrap: anywhere; } .back-warn { margin: var(--s-1) 0 0; } .back-acts { display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-3); }
 .busy .back-do::after { content: ""; position: absolute; inset: auto 0 calc(var(--s-2) * -1); height: 2px; background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / 35% 100%; animation: back-run 1.4s linear infinite; } @keyframes back-run { from { background-position: -60% 0; } to { background-position: 160% 0; } }
 @media (prefers-reduced-motion: reduce) { .busy .back-do::after { animation: none; background-size: 100% 100%; } }
-@media (max-width: 1099px) { .back-say { padding-left: calc(120 * var(--u)); } }
+@media (max-width: 1099px) { .back-say { padding-left: calc(120 * var(--u) + var(--s-3)); } } @media (max-width: 899px) { .back-say { padding-left: calc(144 * var(--u) + var(--s-3)); } }
 .settings .scroller:has(> .set-backup) { margin-right: calc(var(--s-3) * -1); padding-right: var(--s-3); } /* room for the edge of an open row */
