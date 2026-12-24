@@ -21,6 +21,7 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
+import { withTemplateLock } from './templates.mjs';
 import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
@@ -57,6 +58,9 @@ import {
   classifyFileAgainstArchive,
   pickConflictSiblingPath,
   toArchiveRelPosix,
+  templatesOfVault,
+  templatePlaces,
+  hasTemplaterCommands,
   dryRunObsidianVault,
 } from './obsidian-scan.mjs';
 
@@ -919,6 +923,7 @@ export async function importObsidianVault(
     let attachments = 0;
     const notesBrought = new Set();
     let daybookEntries = 0;
+    let templates = 0;
     let totalWords = 0;
     const manuscriptsOut = [];
     const sourcesOut = [];
@@ -938,6 +943,7 @@ export async function importObsidianVault(
     const daybookBucket = [];
     const manuscriptGroups = new Map(); // ownerFolder -> { ownerFolder, config, allowAgents, chapters: [], extras: [] }
     const sourcesBucket = [];
+    const templatesBucket = [];
 
     for (const file of discoveredFiles) {
       if (isStopping()) break;
@@ -981,6 +987,10 @@ export async function importObsidianVault(
         } else {
           notesBucket.push({ file, allowAgents: choice.allowAgents });
         }
+      } else if (choice.action === 'templates') {
+        // A picture beside the templates is a file among the notes, as everywhere.
+        if (file.isMarkdown) templatesBucket.push(file);
+        else notesBucket.push({ file, allowAgents: choice.allowAgents });
       }
     }
 
@@ -2782,7 +2792,57 @@ export async function importObsidianVault(
       }
     }
 
-    // ----- 5. Privacy summary (exclusions were already applied fail-closed before content writes) -----
+    // ----- 5. Process `templates` bucket (byte for byte; agents are never given templates) -----
+    if (templatesBucket.length > 0) {
+      const { day } = await templatesOfVault(resolvedVault, []);
+      const places = templatePlaces(templatesBucket, { day, vaultFiles: vaultEntry.files });
+      for (const file of templatesBucket) {
+        if (isStopping()) break;
+        try {
+          const buf = await fsp.readFile(file.absPath);
+          const srcHash = sha256(buf);
+          const decoded = decodeStrictUtf8(buf);
+          if (!decoded.ok) {
+            notUnderstood.push({ path: file.relPath, kind: 'non-utf8', detail: 'File is not valid UTF-8; copied verbatim as raw bytes.' });
+          } else if (hasTemplaterCommands(decoded.text)) {
+            notUnderstood.push({ path: file.relPath, kind: 'templater', detail: 'Commands of Templater stay as they are written.' });
+          }
+          const destRelPath = places.get(file.relPath);
+          const destAbs = safeResolve(archiveDir, ...destRelPath.split('/'));
+          // Nobody can save a template between the look at what stands there and the write.
+          await withTemplateLock(archiveDir, async () => {
+            const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'templates', destRelPath);
+            const entry = { action: 'templates', sourceSha256: srcHash, destRelPath, destSha256: srcHash, importedAt: new Date().toISOString() };
+            if (cls.status === 'same') {
+              unchanged += 1;
+              if (!cls.prev) await journalFile(file.relPath, entry);
+              return;
+            }
+            templates += 1;
+            if (cls.status === 'conflict') {
+              const siblingAbs = await pickConflictSiblingPath(destAbs, today);
+              const kept = toArchiveRelPosix(archiveDir, siblingAbs);
+              await atomicWriteFile(siblingAbs, buf);
+              conflicts.push({ path: file.relPath, kept, reason: cls.conflictReason || 'edited-in-both' });
+              const there = cls.prev ? cls.prev.destSha256 : await hashFileIfExists(destAbs);
+              await journalFile(file.relPath, { ...entry, destSha256: there === NON_FILE_HASH_SENTINEL ? null : there, lastConflictCopy: kept });
+              return;
+            }
+            await atomicWriteFile(destAbs, buf);
+            if (cls.status === 'changed') updated += 1;
+            else copied += 1;
+            await journalFile(file.relPath, entry);
+          });
+        } catch (err) {
+          errors.push({ path: file.relPath, error: err?.message || String(err) });
+        } finally {
+          doneCount += 1;
+          emitProgress(file.folder);
+        }
+      }
+    }
+
+    // ----- 6. Privacy summary (exclusions were already applied fail-closed before content writes) -----
     const privacySummary = {
       defaultAllowAgents: false,
       excludedFolders: notesPrivacyEntries.filter((e) => !e.allowAgents).map((e) => e.folder),
@@ -2790,7 +2850,7 @@ export async function importObsidianVault(
       excludedRefs: [...new Set(entityPrivacyEntries.filter((e) => !e.allowAgents).map((e) => e.ref))],
     };
 
-    // ----- 6. Single final index sync + archive change notification -----
+    // ----- 7. Single final index sync + archive change notification -----
     const syncRes = await syncNoteIndex(archiveDir);
     safeNotifyArchive(archiveDir);
 
@@ -2889,6 +2949,7 @@ export async function importObsidianVault(
       manuscripts: manuscriptsOut,
       daybookEntries,
       sources: sourcesOut,
+      templates,
       words: totalWords,
       linksKept,
       unresolved,
