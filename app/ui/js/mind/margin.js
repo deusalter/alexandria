@@ -93,8 +93,9 @@ export function margin(P, n, scroll, body) {
     if (!was) return;
     const items = [...box.querySelectorAll('a, button')],
       same = items.filter(x => called(x) === was[0]);
-    redrawn = true;
-    (same.find(x => x.textContent === was[1]) || same[0] || items[at])?.focus({ preventScroll: true });
+    const kept = same.find(x => x.textContent === was[1]) || same[0];
+    redrawn = !!kept; // the same thing where you left it: nothing moves for it. Another in its place is brought into sight
+    (kept || items[Math.min(at, items.length - 1)])?.focus({ preventScroll: true });
     redrawn = false;
   }
   const called = x => [x.classList[0], x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent].join();
