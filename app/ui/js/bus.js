@@ -29,15 +29,16 @@ export function emit(name, detail = {}) {
 
 // A press that is not over. The browser's own :active may stay behind when something was dragged, or a menu came up.
 let pressed = null;
+const OVER = ['pointerup', 'pointercancel', 'dragend', 'contextmenu'];
 if (typeof document !== 'undefined') {
   addEventListener('pointerdown', e => { pressed = e.button ? null : e.target; }, true);
-  for (const what of ['pointerup', 'pointercancel', 'dragend', 'contextmenu']) addEventListener(what, () => { pressed = null; }, true);
+  for (const what of OVER) addEventListener(what, () => { pressed = null; }, true);
   addEventListener('blur', () => { pressed = null; }); // the window's own
 }
 /** Whether you are pressing something there: drawn again now, it would lose the press. */
 export const pressing = where => !!pressed?.closest?.(where);
 
-const DOING = ['pointerup', 'keyup', 'focusin', 'focusout', 'selectionchange'];
+const DOING = [...OVER, 'blur', 'keyup', 'focusin', 'focusout', 'selectionchange'];
 /** Calls fn once, when you have done something, or gone somewhere, and then nothing for so many ms. For what must wait until
     you are done with something: looking again every second whether you are would keep the computer busy while you do nothing. */
 export function afterYou(ms, fn) {
