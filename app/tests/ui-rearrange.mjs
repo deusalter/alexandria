@@ -204,15 +204,22 @@ try {
       const said = [], hear = m => m.type() === 'error' && /path|stops/.test(m.text()) && said.push(m.text());
       page.on('console', hear);
       await quiet();
+      await direct('tokens.tune', { size: 21 });
       await page.keyboard.down('u'); // laid while you look at the page without what agents changed
-      const [r] = await direct('thread.follow', { title: 'What is written down', stops });
-      must(r.status === 'applied', r.why);
+      await page.waitForSelector('body.holding');
+      await direct('thread.follow', { title: 'What is written down', stops });
       await is('#reader/' + book('The Salt Road').texts[0].id);
       await page.waitForSelector('.reader-place [data-block]');
       await quiet(); // the Reader has written where you are into the address
       await page.keyboard.up('u');
       page.off('console', hear);
       must(!said.length, said.join(' | '));
+      await page.evaluate(() => window.alexandria.revert());
+      await is(start);
+      await quiet();
+      const [r] = await direct('thread.follow', { title: 'What is written down', stops });
+      must(r.status === 'applied', r.why);
+      await is('#reader/' + book('The Salt Road').texts[0].id);
       const why = words => page.waitForFunction(w => document.querySelector('.path .pa-why')?.textContent.includes(w), words);
       await why(stops[0].why);
       must((await page.locator('.pa-bead').count()) === 3, 'three pages, three beads');
