@@ -246,17 +246,18 @@ const asks = (folder, kinds = KINDS) => {
 const one = asks(false), many = asks(true);
 export const chooseFiles = () => one.click();
 
-/** Where books and highlights come from, besides files: a word with a menu. "A web page" stands after the others: onUrl(word) opens its line. */
+let ask = null; // one for each kind of file a reader gives out
+const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
+/** Where books and highlights come from, besides files. */
+export const SOURCES = [
+  { label: 'A folder', act: () => many.click() },
+  { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
+  marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'),
+];
+/** A word with a menu of them. "A web page" stands after the others: onUrl(word) opens its line. */
 export function addFrom(onUrl) {
-  let ask = null; // one for each kind of file a reader gives out
-  const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
   const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
-  const open = () => openMenu(word, [
-    { label: 'A folder', act: () => many.click() },
-    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
-    marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'), null,
-    { label: 'A web page', act: () => onUrl(word) },
-  ], { label: 'Add from' });
+  const open = () => openMenu(word, [...SOURCES, null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
   word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
