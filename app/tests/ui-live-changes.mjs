@@ -691,6 +691,21 @@ try {
     await onPage('While it was away');
   });
 
+  await check('Settings follows what is closed to agents elsewhere, and what you look for there stays', async () => {
+    await start('#settings/agents');
+    const row = name => page.locator('.see-row').filter({ hasText: name }), find = page.locator('.see-find');
+    await find.waitFor();
+    equal(await row('The Northern Soundings').count(), 0, 'At first');
+    const { id: work } = await page.evaluate(() => ({ id: window.ALEXANDRIA.works.find(w => w.title === 'The Northern Soundings').id }));
+    await send('POST', '/api/privacy/exclusions', { ref: work });
+    await row('The Northern Soundings').waitFor();
+    equal(await row('The Northern Soundings').locator('[aria-checked=true]').textContent(), 'Private', 'Closed elsewhere');
+    await find.fill('north'); await row('The Northern Soundings').waitFor();
+    await elsewhere(() => send('DELETE', '/api/privacy/exclusions?ref=' + work));
+    equal(await row('The Northern Soundings').locator('[aria-checked=true]').textContent(), 'Agents may read', 'Opened elsewhere');
+    equal([await find.inputValue(), await page.evaluate(() => document.activeElement?.className)], ['north', 'see-find'], 'What you look for');
+  });
+
   await check('no script failed', () => equal(errors.join(' | '), '', 'Errors'));
 } catch (e) {
   console.error(e);

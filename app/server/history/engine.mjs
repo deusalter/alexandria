@@ -2321,7 +2321,9 @@ async function assignFreshMemoryFrontmatterId(archiveDir, buf, dayTag) {
  * NEVER overwrites what is there now without keeping it (in `.trash/`, manuscript versions, and a checkpoint).
  */
 export async function restorePageVersion(archiveDir, opts = {}) {
-  return withHistoryLock(archiveDir, () => restorePageVersionUnlocked(archiveDir, opts));
+  const done = await withHistoryLock(archiveDir, () => restorePageVersionUnlocked(archiveDir, opts));
+  await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(archiveDir)).catch(() => {});
+  return done;
 }
 
 /**
