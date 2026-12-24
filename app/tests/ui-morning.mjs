@@ -314,7 +314,7 @@ try {
     const onDisk = (words) => waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/draft`, { headers: srv.headers })).text()).includes(words), `not saved: ${words}`);
     // The archive is read now, and what was read comes when it is let go; so does what is sent to be saved.
     const gate = () => { let open; const shut = new Promise((r) => { open = r; }); return { open, shut, met: 0 }; }; let read = null, save = null;
-    await p.route('**/api/corpus.js*', async (r) => { const g = read; if (!g) return r.continue(); const response = await r.fetch(); g.met++; await g.shut; await r.fulfill({ response }); });
+    await p.route('**/api/corpus.js*', async (r) => { const g = read; if (!g) return r.continue(); const response = await r.fetch({ headers: { ...r.request().headers(), ...srv.headers } }); g.met++; await g.shut; await r.fulfill({ response }); });
     await p.route('**/api/manuscripts/*/draft', async (r) => { const g = save; if (!g || r.request().method() !== 'PUT') return r.continue(); g.met++; await g.shut; await r.continue(); });
     await p.evaluate(async () => { const { on } = await import('/ui/js/bus.js'); window.times = 0; on('archive:changed', () => { window.times++; }); });
     const known = () => p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words; });
