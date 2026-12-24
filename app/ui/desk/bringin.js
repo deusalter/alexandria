@@ -32,7 +32,7 @@ export function makeBringIn(o) {
   const PLAIN = 'zzdraft', plain = (name) => /^[\x20-\x7e]+$/.test(name) ? name : PLAIN + (/(\.scriv)?\.[a-z]+$/i.exec(name)?.[0] || '');
   // given: a file, or { name, file() } for one that has to be made first
   async function read(given) {
-    let f = given; if (busy) return; busy = true; said.textContent = ''; root.classList.add('reading'); const slow = setTimeout(() => { said.textContent = 'Reading ' + f.name; }, 1500);
+    let f = given; if (busy) return; busy = true; said.textContent = ''; root.classList.add('reading'); const slow = setTimeout(() => { said.textContent = 'Reading ' + given.name; }, 1500);
     try {
       if (isProjectFile(f.name)) throw new Error('Its words are in the folder around it.'); if (typeof f.file === 'function') f = await f.file();
       const r = await fetch('/api/drafts/preview', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-filename': plain(f.name) }, body: f }), j = await r.json(); if (!r.ok) throw new Error(j.error); if (dead) return;
@@ -52,7 +52,7 @@ export function makeBringIn(o) {
   function draw() {
     if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, h('h1', null, 'Your draft'), h('div', { class: 'bring-ways' }, h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), h('button', { type: 'button', class: 'word', onclick: chooseProject }, 'Choose a Scrivener project')), said), file); return; }
     root.className = 'page bringin even'; title.value = d.title; by.value = d.byline || ''; kind();
-    root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e) => o.menu(e.currentTarget, [{ label: 'A file', act: choose }, { label: 'A Scrivener project', act: chooseProject }]) }, 'Another draft'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces(); if (at) show(at);
+    root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.click(); } }, onclick: (e) => o.menu(e.currentTarget, [{ label: 'A file', act: choose }, { label: 'A Scrivener project', act: chooseProject }]) }, 'Another draft'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces(); if (at) show(at);
   }
   function pieces(focus) {
     const all = d.pieces, most = Math.max(1, ...all.map(words)), top = text.scrollTop; at = Math.max(0, Math.min(all.length - 1, at)); let n = 0; const parts = d.parts.length > 1 ? new Map(d.parts.map((p) => [p.n, p.title])) : new Map(); let part = null; const out = [];
@@ -71,7 +71,7 @@ export function makeBringIn(o) {
     el.querySelector('h2').textContent = p.title || (no ? 'Chapter ' + no : ''); el.classList.toggle('out', !!p.out); return el;
   }
   const change = (next, to = at, scroll = false) => { back.push({ pieces: d.pieces, at }); d.pieces = next; at = to; hide(); pieces(true); if (scroll) show(to); };
-  function step() { const was = back.pop(); if (!was) return; d.pieces = was.pieces; at = was.at; hide(); pieces(true); show(at); }
+  function step() { if (busy) return; const was = back.pop(); if (!was) return; d.pieces = was.pieces; at = was.at; hide(); pieces(true); show(at); }
   const to = (y) => { text.scrollTop = y; put = text.scrollTop; };
   function show(i) { const el = text.children[i]; if (el) to(el.offsetTop + (i ? 2 : 0)); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
   function choose_(i, scroll = true) { if (i !== at) { at = i; list.querySelectorAll('.bring-row').forEach((r) => r.classList.toggle('on', +r.dataset.i === i)); show(i); } else if (scroll) show(i); }

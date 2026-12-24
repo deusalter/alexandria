@@ -13,6 +13,8 @@ const bare = (s) => s.replace(/\.(md|markdown)$/, '');
 /** The last step of a path, without what says which kind of file it is: the name as you would say it. */
 const FILE = /\.(?:md|markdown|txt|csv|tsv|canvas|base|excalidraw|pdf|epub|docx?|html?|png|jpe?g|gif|webp|svg|avif|bmp|ico|mp3|wav|ogg|m4a|flac|aac|mp4|webm|mov|mkv)$/;
 const spoken = (s) => bare(s.replace(/\/$/, '').split('/').pop()).replace(FILE, '');
+/** Any other ending, for what is known to be a file: a book, a folder or a page may be called "Node.js". */
+const ENDING = /(?<=[^/])(?:\.tar)?\.[a-z0-9]{1,10}$/;
 
 // Every way to write a link: what it points at, and the words for it. A text may also come as it stands in JSON, with
 // \" for a quotation mark and \n for a new line.
@@ -27,10 +29,13 @@ const SAID = String.raw`(?:\\[\s\S]|[^[\]\\])`;
 const INLINE = new RegExp(String.raw`(!?\[(?:${SAID}|\[(?:${SAID}|\[${SAID}*\])*\]){0,600}\])\(\s*${TARGET}`, 'g');
 /** An address whose link words were cut off before it. */
 const ADDRESS = new RegExp(String.raw`\]\(\s*${TARGET}`, 'g');
-/** [label]: address "title", also in a quotation or a list, or after other words: "Note: [label]: address". */
+/**
+ * [label]: address "title", also in a quotation or a list, or after other words: "Note: [label]: address". The beginning and
+ * the end of a line are `(…)|` and not `(…)?`, which would not say that it was there when it is empty.
+ */
 const DEFINITION = new RegExp(
-  String.raw`((?:^\uFEFF?|\\n|")(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)]|\[[ xX]\])(?=[ \t])))*[ \t]*)?(?<!\])\[((?:\\.|[^[\]\n\\]){1,600})(\]:[ \t]*(?:\r?\n[ \t>]*|\\n[ \t>]*)?)`
-  + String.raw`(<[^<>\n]*>|(?!\S*:)(?:(?!\\n)[^\n"<>])+?\.(?:md|markdown)(?=[ \t\r\n\\"]|$)|(?:(?!\\n|\\?")\S)+)(${GAP}${TITLE}(?=[ \t]*(?:\r?\n|\\n|"|$)))?([ \t]*(?=\r?\n|\\n|"|$))?`,
+  String.raw`(?:((?:^\uFEFF?|\\n|")(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)]|\[[ xX]\])(?=[ \t])))*[ \t]*)|)(?<!\])\[((?:\\.|[^[\]\n\\]){1,600})(\]:[ \t]*(?:\r?\n[ \t>]*|\\n[ \t>]*)?)`
+  + String.raw`(<[^<>\n]*>|(?!\S*:)(?:(?!\\n)[^\n"<>])+?\.(?:(?:md|markdown)(?=[ \t\r\n\\"]|$)|[a-zA-Z0-9]{1,10}(?=[ \t]*(?:\r?\n|\\n|"|$)))|(?:(?!\\n|\\?")\S)+)(${GAP}${TITLE}(?=[ \t]*(?:\r?\n|\\n|"|$)))?(?:([ \t]*(?=\r?\n|\\n|$))|)`,
   'gm',
 );
 /** [words][label], [label][] and [label], which stand for what the definition of the label points at. */
@@ -329,9 +334,9 @@ function longNames(names) {
 /** Whether `target` names something closed. `names` is what `closedNames` answered. */
 export const namesClosed = (names, target) => Boolean(closedTarget(names, target));
 
-/** Whether it is a definition: words after [label]: are words, unless they are a path. */
-const isDefinition = ([, start, label, after, url, title, end]) => /[/%]|\.md\b/i.test(url)
-  || !(start === undefined || label.startsWith('^') || /\n/.test(after) || (title === undefined && end === undefined));
+/** Whether it is a definition: words after [label]: are words, unless they are a path or the one word on a line of its own. */
+const isDefinition = ([, start, label, , url, title, end]) => /[/%]|\.md\b/i.test(url)
+  || !(start === undefined || start.startsWith('"') || label.startsWith('^') || (title === undefined && end === undefined));
 
 /** What the definitions in a text say, for another that stands over it or beside it: only them, as a text of their own. */
 export const definitionsIn = (text) => (/\]:/.test(text) ? [...text.matchAll(DEFINITION)].filter(isDefinition).map((match) => match[0]).join('\n') : '');
@@ -352,7 +357,8 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
   const target = (url, title) => address(url) || (title?.startsWith('(') ? address(`${url} ${title}`) : null);
   /** Whether your words for a hidden link say the name of anything closed, or a shorter one that the link points at. */
   const tells = (words, found) => {
-    const files = found.names.map(spoken).filter(Boolean);
+    // What lies in a closed folder and is not known by its name is a file too.
+    const files = found.names.map((name) => (names.file(name) || !names.is(name) ? bare(name).replace(ENDING, '') : name)).map(spoken).filter(Boolean);
     // As it stands, and without what makes a part of it bold.
     const some = [words, words.replace(/<[^<>]*>/g, '')].flatMap((said) => [said, said.replace(/[*~=`]/g, ''), said.replace(/[*~=`_]/g, '')]);
     return [...new Set(some)].flatMap((one) => readings(one)).some((one) => says(one) || files.some((name) => fold(one).includes(name)));
@@ -468,15 +474,17 @@ export async function closedNames(archiveDir) {
   const names = new Set();
   const open = new Set();
   const pages = new Map(); // the whole path of every page → 'closed' or 'open'
+  const files = new Set(); // what is no page
   const folders = [];
   const add = (name) => { if (typeof name === 'string' && fold(name)) names.add(fold(name)); };
   /** The whole path and every tail of it: a link may give as little as the file's name. */
-  const addPath = (rel, into = names) => {
+  const addPath = (rel, into = names, file = true) => {
     const parts = fold(rel).split('/');
     for (let i = 0; i < parts.length; i++) {
       const tail = parts.slice(i).join('/');
       into.add(tail);
       into.add(bare(tail));
+      if (file && into === names && bare(tail) === tail) files.add(tail);
     }
   };
   /** A book or a manuscript goes by its titles. */
@@ -493,7 +501,7 @@ export async function closedNames(archiveDir) {
       notes = true;
       const folder = ref.slice('note-folder:'.length);
       if (folder !== '.') {
-        addPath(folder);
+        addPath(folder, names, false);
         // A link may give only the nearest folders.
         const parts = fold(folder).split('/');
         parts.forEach((_, i) => folders.push(parts.slice(i).join('/')));
@@ -529,12 +537,15 @@ export async function closedNames(archiveDir) {
     }
   }
 
-  for (const name of [...names]) if (FILE.test(name) && !open.has(name.replace(FILE, ''))) names.add(name.replace(FILE, ''));
+  // You may name a file without its ending.
+  for (const file of files) if (!open.has(file.replace(ENDING, ''))) names.add(file.replace(ENDING, ''));
 
   const inside = (name) => folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`));
   // Also a note that is not written yet, when the link says it is in a closed folder.
   return {
     is: (name) => names.has(name),
+    /** Whether it is a file and no page. */
+    file: (name) => files.has(name),
     /** For a path as it stands or as the last part of an open page's path. */
     open: (name) => open.has(name),
     /** 'closed' or 'open' for the whole path of a page that is there. */
