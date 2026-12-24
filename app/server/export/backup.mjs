@@ -351,6 +351,16 @@ async function pathExists(p) {
   }
 }
 
+/** The folder backups go to, made if it can be. One on a disk that is not plugged in cannot. */
+async function ensureBackupFolder(folder) {
+  try {
+    await ensureDir(folder);
+  } catch (err) {
+    if (await pathExists(folder)) throw err;
+    throw httpError(409, 'The folder is not there.');
+  }
+}
+
 async function renameWithRetry(src, dest) {
   let lastErr = null;
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -1718,7 +1728,7 @@ export async function createArchiveBackup(archiveDir, options = {}) {
             writtenPath = path.resolve(options.destPath);
           } else {
             const resolvedDir = path.resolve(options.destDir);
-            await ensureDir(resolvedDir);
+            await ensureBackupFolder(resolvedDir);
             archiveId = await resolveBackupTag(base, options.archiveId);
             const dateStr = formatUtcDate(now);
             const timeStr = formatUtcTimeCompact(now);
@@ -2284,7 +2294,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
   try {
     const inspected = await inspectBackupSource(source, { maxEntries, maxBytes });
 
-    return await withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
+    const done = await withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
       await ensureDir(base);
 
       const trashRoot = safeResolve(base, '.trash');
@@ -2555,7 +2565,6 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       }
 
       await rememberMoved([...stagedShaMap.keys()].map((rel) => safeResolve(base, ...rel.split('/')))).catch(() => {});
-      await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base, { anew: true })).catch(() => {});
 
       // 5. Remove temporary staging directory and crash marker; preservedAt stays intact under .trash/.
       try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
@@ -2572,6 +2581,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       }
       return result;
     }));
+    await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base, { anew: true })).catch(() => {});
+    return done;
   } finally {
     await source.close();
   }
@@ -2764,7 +2775,7 @@ export async function listBackups(folder, options = {}) {
   try {
     dirEntries = await fs.readdir(absFolder, { withFileTypes: true });
   } catch (err) {
-    if (err && err.code === 'ENOENT') return [];
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
     throw err;
   }
 
@@ -2973,7 +2984,7 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
   }
 
   const archiveId = await resolveBackupTag(base);
-  await ensureDir(settings.folder);
+  await ensureBackupFolder(settings.folder);
   const today = formatUtcDate(nowDate);
   const existing = await listBackups(settings.folder, { archiveId });
   const todaysBackup = existing.find((b) => b.date === today);
@@ -3042,16 +3053,19 @@ export function startBackupScheduler(
   const ms = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : 60 * 60 * 1000;
   let stopped = false;
   let running = false;
+  let failed = null;
 
   const tick = async () => {
     if (stopped || running) return;
     running = true;
     try {
       const result = await runScheduledBackupIfDue(archiveDir);
+      failed = null;
       if (result.ran && typeof onBackup === 'function') {
         onBackup(result);
       }
     } catch (err) {
+      failed = { at: new Date().toISOString(), error: err.message };
       if (typeof onError === 'function') {
         onError(err);
       }
@@ -3069,6 +3083,10 @@ export function startBackupScheduler(
   }
 
   return {
+    /** The last daily backup that was due and could not be made, or null. */
+    get failed() {
+      return failed;
+    },
     stop() {
       stopped = true;
       clearInterval(timer);
