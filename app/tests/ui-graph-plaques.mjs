@@ -30,7 +30,13 @@ try {
         const page = await ctx.newPage();
         page.setDefaultTimeout(90000);
         await page.goto(`${srv.baseUrl}/ui/graphs/cloisonne/index.html?embed=1&hosted=1`);
-        await page.waitForFunction(() => window.graph?.resting?.());
+        // It is still, and the plaques have stood where they are for a while.
+        await page.waitForFunction(() => {
+          if (!window.graph?.resting?.()) return false;
+          const at = [...document.querySelectorAll('.bname')].map(e => e.style.transform + e.style.opacity).join();
+          if (at !== window.stood?.at) window.stood = { at, since: performance.now() };
+          return performance.now() - window.stood.since > 1200;
+        });
         const { blooms, plaques } = await page.evaluate(() => ({
           blooms: window.__cloisonne.W.C,
           plaques: [...document.querySelectorAll('.bname')]
