@@ -16,6 +16,7 @@ import { go, hrefFor, lastText } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { askServer } from './stream.js';
+import { headOf, offsetAt, rangeOf as spanOf, runs } from '../reader/offsets.js';
 
 /* The open dialogue, or null: { about, at, mark, view, id, turns, crux, run, out, from }. about is what it asks about
    (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for,
@@ -50,10 +51,14 @@ function usualAgent(map) {
 // ---------- what the question is about ----------
 /** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
 const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
-/** The words in el as a range, if they lie in one run of text. */
-function rangeOf(el, words) {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+/** What a paragraph of the Reader shows, each letter at the place where it is counted in the book; else ''. */
+const shownIn = el => (el?._text && el.dataset.shy !== 'own' ? runs(el).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + written(node.data), '') : '');
+/** The words in el as a range. from: where in the paragraph, when they may stand there more than once. */
+function rangeOf(el, words, from = 0) {
   words = written(words || '');
+  const text = words && shownIn(el), start = text && (text.startsWith(words, from) ? from : text.indexOf(words));
+  if (text && start >= 0) return spanOf(el, start, start + words.length);
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   while (words && walk.nextNode()) {
     const n = walk.currentNode, at = written(n.data).indexOf(words);
     if (at < 0) continue;
@@ -65,27 +70,26 @@ function rangeOf(el, words) {
   return null;
 }
 /** Where pages are turned, a paragraph may have begun on the one before: a few of its words from the first on that stands on
-    the open page. Empty when it begins there. page: the edges of the open page. */
-function phraseHere(el, page) {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, n => (n.parentElement.closest('.pn') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)), words = [];
-  while (walk.nextNode()) { const n = walk.currentNode; for (const m of n.data.matchAll(/\S+/g)) words.push({ n, from: m.index, to: m.index + m[0].length }); }
-  const back = getComputedStyle(el).direction === 'rtl', range = document.createRange();
-  const before = ({ n, from, to }) => {
-    range.setStart(n, from);
-    range.setEnd(n, to);
-    const r = range.getClientRects()[0];
-    return !!r && (back ? r.left >= page.right - 1 : r.right <= page.left + 1);
+    the open page, as { quote, from }. Null when it begins there. */
+function phraseHere(el, col) {
+  const text = shownIn(el), words = [...text.matchAll(/\S+/g)], page = col.getBoundingClientRect(), back = getComputedStyle(col).direction === 'rtl';
+  const before = w => {
+    const r = headOf(spanOf(el, w.index, w.index + w[0].length));
+    return r.height > 0 && (back ? r.left >= page.right - 1 : r.right <= page.left + 1);
   };
-  if (!words.length || !before(words[0])) return '';
+  if (!words.length || !before(words[0])) return null;
   let low = 0, high = words.length;
   while (low < high) {
     const mid = (low + high) >> 1;
     if (before(words[mid])) low = mid + 1;
     else high = mid;
   }
-  const rest = words[low] ? words[low].n.data.slice(words[low].from) : '';
-  // To the end of the sentence, or twelve words; more than a word or two, so that they are found again.
-  return (/^(?:\S+\s+){3,11}?\S*[.;:!?](?=\s|$)|^(?:\S+\s+){0,11}\S+/.exec(rest) || [''])[0].replace(/,$/, '');
+  if (low === words.length) return null;
+  // To the end of the sentence, or twelve words; and on from there while the same words stand before them in the paragraph.
+  const from = words[low].index, cut = n => text.slice(from, words[n].index + words[n][0].length);
+  let quote = /^(?:\S+\s+){3,11}?\S*[.;:!?][”’"']?(?=\s|$)|^(?:\S+\s+){0,11}\S+/.exec(text.slice(from))[0].replace(/,$/, '');
+  for (let n = low; n < words.length && text.indexOf(quote) < from; n++) if (cut(n).length > quote.length) quote = cut(n);
+  return { quote, from };
 }
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {
@@ -98,7 +102,7 @@ function openingPhrase(el) {
 /** The block a conversation stands beside. An editor has none, and says itself which of its lines it is. */
 const blockOf = (P, id, anchor) => blockIn(P.col, id) || (P.lineOf ? P.lineOf(anchor) : null);
 /** Its words there, to be marked. Nothing is put into an editor's text. */
-const wordsIn = (P, block, quote) => (block && !P.lineOf ? rangeOf(block, quote) : null);
+const wordsIn = (P, block, { quote, from }) => (block && !P.lineOf ? rangeOf(block, quote, from) : null);
 const openTextId = blockId => state.route.arg || lastText(state.route.surface) || (blockId ? blockId.split(/[:#]/)[0] : null);
 
 /** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
@@ -110,8 +114,8 @@ function thing() {
 /** Read on from chapter to chapter, several stand on the page at once: the one these words are in. */
 const pageAt = node => (node && state.place && state.place.pageAt && state.place.pageAt(node.nodeType === 1 ? node : node.parentElement)) || null;
 
-/** The passage a question is about: { P, range, quote, block, blockId, textId, place }. P is null where
-    there is no margin to answer in. */
+/** The passage a question is about: { P, range, quote, from, block, blockId, textId, place }. P is null where
+    there is no margin to answer in; from says where in its paragraph the quote begins. */
 function passage() {
   const place = state.route.surface, s = getSelection(), P = (!s.isCollapsed && pageAt(s.anchorNode)) || marginPage();
   if (!P) return { P: null, range: null, quote: '', block: null, blockId: null, textId: null, place, ...thing() };
@@ -124,7 +128,10 @@ function passage() {
     const el = from.nodeType === 1 ? from : from.parentElement;
     const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && getComputedStyle(number).userSelect !== 'none' && range.intersectsNode(number); // the paragraph's number is not its words, where it can be selected with them
     const quote = written(counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
-    if (quote && !el.closest('textarea, input')) return { ...about(el, quote, range), chosen: true };
+    if (quote && !el.closest('textarea, input')) {
+      const it = about(el, quote, range), text = shownIn(it.block), at = text ? text.indexOf(quote, offsetAt(it.block, from, range.startOffset)) : -1;
+      return { ...it, chosen: true, ...(at >= 0 ? { from: at } : {}) };
+    }
   }
   // An editor says itself what is selected in it: { el, quote, block, textId }. near: nothing is, and it is the sentence you are in.
   const sel = P.getEditorSelection && P.getEditorSelection();
@@ -135,26 +142,40 @@ function passage() {
   // Nothing selected: the paragraph at the top of the window, on the pages that are open. One that an agent folded to a line
   // has no words to see: it is asked about only if nothing else is in sight.
   const scroller = P.col.closest('.scroller'), box = (scroller || document.documentElement).getBoundingClientRect(), top = scroller ? box.top : 60, side = P.col.getBoundingClientRect();
-  const inSight = b => [...b.getClientRects()].some(r => r.bottom > top + 64 && r.top < (scroller ? box.bottom : innerHeight) - 24 && r.right > side.left + 1 && r.left < side.right - 1);
+  const inSight = b => [...b.getClientRects()].some(r => (r.bottom > top + 64 || r.top >= top) && r.top < (scroller ? box.bottom : innerHeight) - 24 && r.right > side.left + 1 && r.left < side.right - 1);
   const blocks = [...P.col.querySelectorAll('[data-block]')], says = b => b.textContent.trim().length, long = blocks.filter(b => says(b) > 20);
   const pool = long.length ? long : blocks, seen = blocks.filter(inSight), open = seen.filter(b => !b.matches('.shut') && says(b));
   const el = open.find(b => says(b) > 20) || open[0] || seen.find(b => pool.includes(b)) || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
   if (!el) return about(P.col.querySelector('.text-head') || P.col, '', null);
-  const phrase = phraseHere(el, side) || openingPhrase(el);
-  return about(el, phrase, rangeOf(el, phrase));
+  const { quote, from } = phraseHere(el, P.col) || { quote: openingPhrase(el) };
+  return { ...about(el, quote, rangeOf(el, quote, from)), from };
 }
 
-/** Marks the words a card is about, so the eye finds them. Null if they run over more than one element. */
+/** Marks the words a card is about, so the eye finds them. In the Reader they may run on through italics, a dash or a second
+    paragraph: every piece is marked, and the first stands for them all. Null where nothing can be marked. */
 function markWords(range, agent) {
   if (!range) return null;
-  const mark = h('span', { class: 'asked', 'data-agent': agent });
-  try { range.surroundContents(mark); return mark; } catch (e) { return null; }
+  const mark = r => { const m = h('span', { class: 'asked', 'data-agent': agent }); r.surroundContents(m); return m; };
+  try { return mark(range); } catch (e) { /* they go through more than one element */ }
+  const walk = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT), pieces = [];
+  while (walk.nextNode()) {
+    const n = walk.currentNode, el = n.parentElement;
+    if (!range.intersectsNode(n) || !el.closest('[data-block]')?._text || el.closest('[data-x], .pn')) continue;
+    const r = document.createRange();
+    r.setStart(n, n === range.startContainer ? range.startOffset : 0);
+    r.setEnd(n, n === range.endContainer ? range.endOffset : n.length);
+    if (r.toString().trim()) pieces.push(r);
+  }
+  const [first = null, ...rest] = pieces.map(mark);
+  return first && Object.assign(first, { rest });
 }
 function unmark(mark) {
-  if (!mark || !mark.parentNode) return null;
-  const parent = mark.parentNode;
-  mark.replaceWith(...mark.childNodes);
-  parent.normalize();
+  for (const m of mark ? [mark, ...(mark.rest || [])] : []) {
+    const parent = m.parentNode;
+    if (!parent) continue;
+    m.replaceWith(...m.childNodes);
+    parent.normalize();
+  }
   return null;
 }
 
@@ -216,12 +237,14 @@ function leave(o) {
   const stays = !!o.id, { P, item } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
   if (!stays) o.mark = unmark(o.mark);
   if (stays && P && P.col.isConnected) {
+    o.mark ||= markWords(wordsIn(P, o.about.block, o.about), o.view.agent); // closed before its first word came, it had given them back
     if (!P.items.left.includes(item)) P.items.left.push(item);
     item.summons = o.id;
     item.answering = () => !!o.run; // what the archive has of it is behind until then
     item.whole = () => wholeGloss(o.id);
     item.el.remove();
     item.anchor = o.mark || o.about.block;
+    item.start = o.about.from;
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
     P.left.append(item.el);
   } else takeCardAway(o.at);
@@ -269,7 +292,7 @@ export function askOnRedraw(stays) {
     const P = (o.about.P && state.place.pageOf && state.place.pageOf(o.about.textId)) || marginPage(), block = P && blockOf(P, o.about.blockId, o.about);
     if (o.about.P && !block) { letGo(); return; }
     Object.assign(o.about, { P: o.about.P && P, block });
-    o.mark = markWords(P && wordsIn(P, block, o.about.quote), o.view.agent);
+    o.mark = markWords(P && wordsIn(P, block, o.about), o.view.agent);
     open = o;
     stand(o);
     draw(o);
@@ -553,7 +576,7 @@ function openThread(s, el) {
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
-  const about = { P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+  const from = item?.start, about = { P: block ? P : null, block, blockId, quote, from, range: wordsIn(P, block, { quote, from }), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : [a.ref, ...(a.refs || [])].filter(ref => A.get(ref) || /^t-.+:/.test(ref || '')).map(A.label).join(', ') };
   const live = [...coming].find(o => o.id === s.id); // its answer is still coming: it goes on where it was
   if (live) { uncover(about); show(Object.assign(live, { about, hash: whereOf(about), from: cameFrom() })); }

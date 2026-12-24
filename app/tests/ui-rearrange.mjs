@@ -960,31 +960,37 @@ try {
     await page.evaluate(() => window.alexandria.revert());
     const long = n => Array.from({ length: 14 }, (_, i) => `Sentence ${i + 1} of paragraph ${n} says how far the water had come up the sand that morning.`).join(' ');
     const chapter = { title: 'Low Water', body: [...[1, 2, 3, 4, 5, 6, 7].map(long), 'Not yet.', ...[8, 9, 10, 11].map(long)] };
-    const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Long-Shore.epub' }, body: createSampleEpub({ title: 'The Long Shore', author: 'Ada Wick', chapters: [chapter] }) });
+    const again = { title: 'High Water', body: ['The water came up the sand—slowly, as it does—and stood by the <em>third</em> post. '.repeat(60).trim()] }; // one paragraph for several pages, and all it says it has said before
+    const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Long-Shore.epub' }, body: createSampleEpub({ title: 'The Long Shore', author: 'Ada Wick', chapters: [chapter, again] }) });
     must(res.ok, 'the book did not come');
     await at('library');
     await page.waitForFunction(() => window.ALEXANDRIA?.works.some(w => w.title === 'The Long Shore'));
     const text = await page.evaluate(async () => {
       const { api } = await import('/ui/js/archive.js'), w = ALEXANDRIA.works.find(w => w.title === 'The Long Shore'), got = await api('GET', `/api/works/${w.id}/texts?include=blocks`);
-      const t = (got.texts || got).find(t => t.blocks.some(b => b.text === 'Not yet.'));
-      return { id: t.id, ids: t.blocks.map(b => b.id), short: t.blocks.find(b => b.text === 'Not yet.').id };
+      const all = got.texts || got, t = all.find(t => t.blocks.some(b => b.text === 'Not yet.'));
+      return { again: all.find(t => t.blocks.some(b => b.text.startsWith('The water came up'))).id, id: t.id, ids: t.blocks.map(b => b.id), short: t.blocks.find(b => b.text === 'Not yet.').id };
     });
     const { ids, short } = text, fold = async (...keep) => must((await direct('page.fold', { text: text.id, keep }))[0].status === 'applied', 'not folded');
     const until = (what, fn, arg) => page.waitForFunction(fn, arg, { timeout: 8000 }).catch(() => { throw new Error('in vain: ' + what); });
     const open = async () => { await at('reader/' + text.id); await page.waitForSelector('[data-block]'); };
     const leave = async () => { await page.click('.dlg > .dl-close'); await page.locator('.dlg').waitFor({ state: 'detached' }); };
-    let answer = null;
+    let answer = null, sent = null, nth = 0;
     await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
     await page.route('**/api/summon', async r => {
       await new Promise(done => (answer = done));
-      const q = r.request().postDataJSON(), turns = [{ id: 'turn-1', by: 'you', text: q.prompt, status: 'done' }, { id: 'turn-2', by: 'claude', text: 'As far as the third post.', status: 'done' }];
-      await r.fulfill({ contentType: 'text/event-stream', body: `event: done\ndata: ${JSON.stringify({ thread: { id: 's-shore', agent: 'claude', turns }, turn: turns[1] })}\n\n` });
+      const q = (sent = r.request().postDataJSON()), turns = [{ id: 'turn-1', by: 'you', text: q.prompt, status: 'done' }, { id: 'turn-2', by: 'claude', text: 'As far as the third post.', status: 'done' }];
+      await r.fulfill({ contentType: 'text/event-stream', body: `event: done\ndata: ${JSON.stringify({ thread: { id: 's-shore-' + ++nth, agent: 'claude', turns }, turn: turns[1] })}\n\n` });
     });
     const send = async words => { answer = null; await page.fill('.dl-line', words); await page.press('.dl-line', 'Enter'); await page.waitForSelector('.dlg .ans-pulse'); while (!answer) await page.waitForTimeout(20); };
     // The only open paragraph in sight is a short one: it is still the one you see.
     await open();
     await fold(short);
     await page.locator('.shut').first().waitFor();
+    await page.evaluate(id => { // it stands right under the bar, whole
+      const el = document.querySelector(`[data-block="${id}"]`), s = el.closest('.scroller');
+      s.scrollTop += el.getBoundingClientRect().top - s.getBoundingClientRect().top - 8;
+    }, short);
+    await quiet();
     await page.keyboard.press('@');
     await page.locator('.dlg').waitFor();
     must((await page.evaluate(() => document.querySelector('.book .asked')?.closest('[data-block]').dataset.block)) === short, 'it passed over the words in sight');
@@ -1019,7 +1025,7 @@ try {
     await page.getByRole('radio', { name: 'Turn' }).or(page.getByRole('button', { name: 'Turn' })).first().click();
     await page.keyboard.press('Escape');
     await page.waitForSelector('.reading-host.turning');
-    const over = await page.evaluate(async () => {
+    const turnOver = () => page.evaluate(async () => {
       const { flow } = AX.state.page, wait = () => new Promise(d => requestAnimationFrame(() => requestAnimationFrame(d)));
       for (let i = 0; i < 8; i++) {
         flow.turn(1);
@@ -1029,12 +1035,12 @@ try {
       }
       return false;
     });
-    must(over, 'no paragraph goes over the page');
+    must(await turnOver(), 'no paragraph goes over the page');
     await quiet();
     await page.keyboard.press('@');
     await page.locator('.dlg').waitFor();
     const here = what => page.evaluate(what => {
-      const c = AX.state.page.flow.active.col.getBoundingClientRect(), words = document.querySelector('.book .asked')?.getClientRects()[0], card = [...document.querySelectorAll(what)].at(-1);
+      const c = AX.state.page.flow.active.col.getBoundingClientRect(), words = document.querySelector('.book .asked:not([data-old])')?.getClientRects()[0], card = [...document.querySelectorAll(what)].at(-1);
       return { words: !!words && words.left >= c.left - 2 && words.left < c.right, card: !card.hidden && card.checkVisibility() && Math.abs(card.getBoundingClientRect().top - words?.top) < 60 };
     }, what);
     await until('the question beside its words', () => !document.querySelector('.dlg').hidden && document.querySelector('.dlg').style.top);
@@ -1046,6 +1052,41 @@ try {
     await leave();
     const left = await here('.margin.left .gloss');
     must(left.words && left.card, 'the answer is on another page: ' + JSON.stringify(left));
+    // The same words stand on the page before, with a dash and italics among them; and it is closed before the first word comes.
+    const said = () => page.evaluate(() => [...document.querySelectorAll('.margin.left .gloss')].filter(g => g.textContent.includes('third post')).length);
+    const askedHere = async what => {
+      await page.evaluate(() => document.querySelectorAll('.book .asked').forEach(m => (m.dataset.old = '')));
+      await quiet();
+      await page.keyboard.press('@');
+      await page.locator('.dlg').waitFor();
+      await until('the question beside ' + what, () => !document.querySelector('.dlg').hidden && document.querySelector('.dlg').style.top);
+      let at = await here('.dlg');
+      must(at.words && at.card, `${what}: asked on another page: ${JSON.stringify(at)}`);
+      await send('And here?');
+      await leave();
+      const had = await said();
+      answer();
+      await until('the answer beside ' + what, n => [...document.querySelectorAll('.margin.left .gloss')].filter(g => g.textContent.includes('third post')).length > n, had);
+      await quiet();
+      at = await here('.margin.left .gloss');
+      must(at.words && at.card, `${what}: the answer is on another page: ${JSON.stringify(at)}`);
+      return page.evaluate(() => [...document.querySelectorAll('.book .asked:not([data-old])')].map(m => m.textContent).join('').replaceAll('\u00AD', '').replaceAll('\u00A0', ' '));
+    };
+    await page.evaluate(id => (location.hash = '#reader/' + id), text.again);
+    await until('the next chapter', id => AX.state.page.flow?.active?.id === id, text.again);
+    must(await turnOver(), 'the long paragraph does not go over the page');
+    let words = await askedHere('words said before');
+    must(words === sent.anchor.quote && again.body[0].replace(/<\/?em>/g, '').split(/\s+/).includes(words.split(/\s+/)[0]), `half a word: ${words} / ${sent.anchor.quote}`);
+    // Words you chose yourself, from the text into the italics, on the next page.
+    await page.evaluate(async () => {
+      const { flow } = AX.state.page, two = () => new Promise(d => requestAnimationFrame(() => requestAnimationFrame(d)));
+      flow.turn(1);
+      await two();
+      const c = flow.active.col.getBoundingClientRect(), em = [...flow.active.col.querySelectorAll('em')].filter(e => { const r = e.getClientRects()[0]; return r.left >= c.left && r.right <= c.right; })[2];
+      getSelection().setBaseAndExtent(em.previousSibling, em.previousSibling.length - 7, em.firstChild, em.firstChild.length);
+    });
+    words = await askedHere('words you chose');
+    must(words === 'by the third' && sent.anchor.quote === words, `other words: ${words} / ${sent.anchor.quote}`);
     await page.unroute('**/api/summon');
     await page.unroute('**/api/agents');
   });
