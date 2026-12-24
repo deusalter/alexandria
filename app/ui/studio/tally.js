@@ -6,6 +6,7 @@ export const PHRASE = 5;               // so many words in a row that stand in b
 const MOST = 4_000_000;         // comparisons of single words for one sitting; beyond it only moved phrases are looked for
 const PAIRS = 10_000;           // paragraphs against paragraphs; a sitting that changed more is looked at phrase by phrase
 const OPENING = 16;
+const SHORT = 40;
 const ROOM = 300_000;            // so many phrases that went are remembered
 
 const wordsOf = (line) => (line.match(WORD) || []).map((w) => w.toLowerCase());
@@ -81,9 +82,13 @@ export const sum = (runs) => runs.reduce((n, r) => n + r.length, 0);
 export function tally(before, after) {
   const [gone, come] = apart(before, after), goneRuns = [], comeRuns = [], made = pairs(gone, come), room = { left: MOST };
   const usedG = new Set(made.map((p) => p.g)), usedC = new Set(made.map((p) => p.c));
-  for (const { g, c } of made) { const [x, y] = runsApart(gone[g], come[c], room); goneRuns.push(...x); comeRuns.push(...y); }
-  gone.forEach((w, g) => { if (!usedG.has(g)) goneRuns.push(w); });
-  come.forEach((w, c) => { if (!usedC.has(c)) comeRuns.push(w); });
+  const parts = made.map(({ g, c }) => runsApart(gone[g], come[c], room)), alone = (list, used) => list.filter((_, i) => !used.has(i));
+  // A line joined to a longer one, or parted from it: what is left of the longer one is where it went.
+  const joined = (runs, side) => runs.filter((w) => {
+    if (w.length > SHORT || parts.length > PAIRS / 10) return true; const p = parts.find((x) => { const have = x[side].flat(); return w.every((y) => { const i = have.indexOf(y); return i >= 0 && have.splice(i, 1); }); }); if (!p) return true;
+    const [x, y] = runsApart(w, p[side].flat(), room); if (x.length) return true; p[side] = y; return false;
+  });
+  goneRuns.push(...joined(alone(gone, usedG), 1)); comeRuns.push(...joined(alone(come, usedC), 0)); for (const [x, y] of parts) { goneRuns.push(...x); comeRuns.push(...y); }
   const same = moved(goneRuns, comeRuns);
   const added = sum(comeRuns) - same;
   return { added, out: sum(goneRuns) - same, size: sum(gone) + sum(come), began: added ? opening(come, made, gone) : null, gone: goneRuns, come: comeRuns };

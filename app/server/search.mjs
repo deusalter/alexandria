@@ -1532,14 +1532,12 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     const rowsOf = (book) => (some) => (some.length === words.length ? ranked : rankedFor(some)).filter((id) => wanted(id, book));
     const rows = new Map(); // a chapter or an entry is read once, as it leaves
 
-    const contentOf = idx.db.prepare('SELECT content FROM search_docs WHERE doc_id = ?');
     /** A chapter's paragraphs and footnotes. A footnote is as private as the paragraph it stands under. */
-    const partsOf = (body, defined = '') => [
+    const partsOf = (body) => [
       ...(body?.blocks || []).map((b) => ({ id: b.id, text: blockPlainText(b) })),
       ...(body?.footnotes || []).map((f) => ({ id: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', under: typeof f.block === 'string' ? f.block : null })),
-    ].map((part) => ({ ...part, text: asSent ? asSent(part.text, defined) : part.text, raw: part.text, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
-    const bodies = new Map();
-    const defined = new Map(); // what the definitions in a chapter say, which hold in all its paragraphs
+    ].map((part) => ({ ...part, raw: part.text, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
+    const read = new Map(); // the parts of a chapter that was looked into, as they leave
     const chapters = (await rowsAsSeen(asked, {
       most: mostChapters,
       rowsFor: rowsOf(true),
@@ -1547,16 +1545,19 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
         if (!rows.has(id)) {
           const r = row.get(id);
           let text = r?.text_id && mayRead(r) ? { key: id, row: r, same: true } : null;
-          const whole = text && asSent ? contentOf.get(id)?.content || '' : '';
-          const sent = text && asSent ? { ...r, title: asSent(r.title || '', whole), subtitle: asSent(r.subtitle || '', whole) } : r;
-          const named = sent.title !== r?.title || sent.subtitle !== r?.subtitle;
-          if (text && (isPrivate || named || (asSent && asSent(whole) !== whole))) {
-            const body = (await readChaptersParallel(idx, [r.text_id])).get(r.text_id);
-            bodies.set(r.text_id, body);
-            defined.set(r.text_id, definitionsIn(whole));
-            const parts = partsOf(body, defined.get(r.text_id));
+          if (text && (isPrivate || asSent)) {
+            const parts = partsOf((await readChaptersParallel(idx, [r.text_id])).get(r.text_id));
+            read.set(r.text_id, parts);
+            let sent = r;
+            if (asSent) {
+              const defined = definitionsIn(parts.map((p) => p.raw).join('\n\n')); // they hold in all its paragraphs
+              for (const p of parts) p.text = asSent(p.raw, defined);
+              sent = { ...r, title: asSent(r.title || '', defined), subtitle: asSent(r.subtitle || '', defined) };
+            }
             const all = (x, some) => [x.title, x.subtitle, x.author, ...some].join(' ');
-            if (named || parts.some((p) => p.shut || p.text !== p.raw)) text = { key: id, row: sent, raw: all(r, parts.map((p) => p.raw)), sent: all(sent, parts.filter((p) => !p.shut).map((p) => p.text)) };
+            const raw = all(r, parts.map((p) => p.raw));
+            const seen = all(sent, parts.filter((p) => !p.shut).map((p) => p.text));
+            if (seen !== raw) text = { key: id, row: sent, raw, sent: seen };
           }
           rows.set(id, text);
         }
@@ -1583,7 +1584,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       },
     })).map((id) => rows.get(id).entry);
 
-    for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id).filter((id) => !bodies.has(id)))) bodies.set(id, body);
+    for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id).filter((id) => !read.has(id)))) read.set(id, partsOf(body));
     const pieces = [];
     const names = new Map();
     const add = (r, ref, text, more = {}) => {
@@ -1597,9 +1598,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       return names.get(r);
     };
     for (const r of chapters) {
-      const body = bodies.get(r.text_id);
       const from = pieces.length;
-      const all = partsOf(body, defined.get(r.text_id));
+      const all = read.get(r.text_id) || [];
       for (const p of all) if (p.shut && patterns.some((pattern) => pattern.test(normalizeSimple(p.text)))) keptBack(p.id);
       const parts = all.filter((p) => !p.shut);
       for (const p of parts) add(r, p.id, p.text, { under: p.under || null });
