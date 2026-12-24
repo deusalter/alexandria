@@ -44,6 +44,11 @@ async function archive() {
   const shut = [await mark('t-open-1:2', `hid ${word('paragraph')}`, `The lantern again, ${word('note on a paragraph')}.`),
     await mark('t-open-2:1', word('chapter'), `The lantern, ${word('note on a chapter')}.`),
     await mark('t-shut-1:1', word('book'), `The lantern, ${word('note on a book page')}.`)].map((x) => x.annotation.id);
+  // What you wrote beside a footnote goes with the paragraph that the footnote stands under.
+  for (const [id, target, about] of [['a-beside-1', 't-open-1:fn1', 'footnote of a paragraph'], ['a-beside-2', 't-open-1#fn2', 'second footnote']]) {
+    fs.appendFileSync(path.join(dir, 'notes', 'w-open.jsonl'), `${JSON.stringify({ id, workId: 'w-open', textId: 't-open-1', target, kind: 'note', quote: `lantern note ${word(about)}`, note: `The lantern, ${word(`note on the ${about}`)}.`, by: 'you', date: '2026-03-01' })}\n`);
+    shut.push(id);
+  }
 
   put(`${NOTES}/Open/Lamp.md`, `---\naliases: [lampion]\ntags: [light]\n---\nA lantern of mine. See [[Shut/${word('note name')}]] and ![[${word('sealed name')}]] and [the page](../Shut/${word('note name')}.md) and [[${word('alias')}]].\n`);
   put(`${NOTES}/Open/${word('sealed name')}.md`, `The lantern ${word('sealed note')}.\n`);

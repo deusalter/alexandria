@@ -22,6 +22,7 @@ export {
   inferKindFromRef,
   resolveAnchorRef,
   entriesForRules,
+  footnotesBesideRules,
   entriesNow,
   learnEntryRules,
   entriesAsked,
