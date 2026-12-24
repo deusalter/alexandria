@@ -422,6 +422,83 @@ try {
     );
   });
 
+  // 3c. Second-review regressions: standalone picture-only elements in blockquotes (no recursion crash),
+  //     tables inside figures with text before pictures, and label-before-picture inside figures
+  await check('Standalone pictures in blockquotes do not crash and figure tables with text before pictures keep every picture', async () => {
+    const dir = path.join(tmpRoot, 't3c');
+    const epub = buildMiniEpub({
+      title: 'Standalone Quote Pics And Labelled Figure Tables',
+      images: [
+        { href: 'a.png', buffer: TINY_PNG },
+        { href: 'b.png', buffer: TINY_PNG },
+        { href: 'g.png', buffer: TINY_PNG },
+      ],
+      bodyHtml: `
+        <blockquote><p><img src="a.png" alt="Alone"/></p></blockquote>
+        <blockquote><p>Words.</p><p><img src="a.png" alt="Mid"/></p><p>More.</p></blockquote>
+        <blockquote><p><a href="http://x.example"><img src="a.png" alt="Linked"/></a></p></blockquote>
+        <blockquote><p><span><img src="a.png" alt="Spanned"/></span><br/></p></blockquote>
+        <blockquote><div><p><img src="a.png" alt="InDiv"/></p></div></blockquote>
+        <blockquote><ul><li><p><img src="a.png" alt="InList"/></p></li></ul></blockquote>
+        <blockquote><table><tr><td><img src="a.png" alt="InTable"/></td></tr></table></blockquote>
+        <blockquote><figure><p>The letter <img src="g.png" alt="s"/> is rare.</p></figure></blockquote>
+        <figure><table><tr><td>(a) <img src="a.png" alt="A"/></td><td>(b) <img src="b.png" alt="B"/></td></tr></table></figure>
+        <figure><table><tr><td>Left <img src="a.png" alt="L"/></td><td><img src="b.png" alt="R"/></td></tr></table></figure>
+        <figure><p>Plate I. <img src="a.png" alt="P1"/></p><figcaption>Cap.</figcaption></figure>
+        <figure><div>Left <img src="a.png" alt="D1"/></div></figure>
+      `,
+    });
+
+    const res = await importEpubBuffer(dir, epub, 'standalone-quote-pics.epub');
+    const ch = await readFirstChapter(dir, res.work.id);
+
+    // Every standalone picture in a blockquote imports cleanly without stack overflow
+    const imgBlocks = ch.blocks.filter((b) => b.kind === 'image');
+    assert.ok(imgBlocks.length >= 13, `Expected at least 13 image blocks across all cases, got ${imgBlocks.length}`);
+
+    // Standalone blockquote with Words. / image / More. keeps order
+    const wordsIdx = ch.blocks.findIndex((b) => b.kind === 'quote' && b.text === 'Words.');
+    assert.ok(wordsIdx >= 0);
+    assert.equal(ch.blocks[wordsIdx + 1].kind, 'image');
+    assert.equal(ch.blocks[wordsIdx + 2].kind, 'quote');
+    assert.equal(ch.blocks[wordsIdx + 2].text, 'More.');
+
+    // Blockquote figure with inline mid-sentence image stays whole without infinite recursion
+    assert.ok(
+      ch.blocks.some((b) => b.kind === 'quote' && b.text === 'The letter is rare.'),
+      'Inline image inside blockquote figure must stay whole without recursion'
+    );
+
+    // Table inside figure with `(a) <img>` and `(b) <img>`: keeps both pictures and does not attach `(b)` to the first
+    const aLabelIdx = ch.blocks.findIndex((b) => b.kind === 'p' && b.text === '(a)');
+    assert.ok(aLabelIdx >= 0, 'Expected (a) label before first picture');
+    assert.equal(ch.blocks[aLabelIdx + 1].kind, 'image');
+    assert.equal(ch.blocks[aLabelIdx + 1].caption || '', '', '(b) must not become caption of first picture');
+    assert.equal(ch.blocks[aLabelIdx + 2].kind, 'p');
+    assert.equal(ch.blocks[aLabelIdx + 2].text, '(b)');
+    assert.equal(ch.blocks[aLabelIdx + 3].kind, 'image');
+
+    // `Plate I. <img/>` followed by `<figcaption>Cap.</figcaption>`: Cap. captions the picture
+    const plateIdx = ch.blocks.findIndex((b) => b.kind === 'p' && b.text === 'Plate I.');
+    assert.ok(plateIdx >= 0);
+    assert.equal(ch.blocks[plateIdx + 1].kind, 'image');
+    assert.equal(ch.blocks[plateIdx + 1].caption, 'Cap.');
+
+    // `<figure><div>Left <img/></div></figure>`: Left comes BEFORE the picture
+    const leftDivIdx = ch.blocks.findLastIndex((b) => b.kind === 'p' && b.text === 'Left');
+    assert.ok(leftDivIdx >= 0);
+    assert.equal(ch.blocks[leftDivIdx + 1].kind, 'image');
+
+    // Also verify dropped HTML (resolveImage is null) with `<blockquote><p><img/></p></blockquote>` does not crash
+    const htmlRes = await importHtmlBuffer(
+      path.join(tmpRoot, 't3c-html'),
+      Buffer.from('<!doctype html><html><body><blockquote><p><img src="a.png" alt="Alone"/></p></blockquote><p>After.</p></body></html>', 'utf8'),
+      'quote-pic.html'
+    );
+    const htmlCh = await readFirstChapter(path.join(tmpRoot, 't3c-html'), htmlRes.work.id);
+    assert.ok(htmlCh.blocks.some((b) => b.text === 'After.'));
+  });
+
   // 4. Saved web page dropped as a single HTML file (no bundled images -> resolveImage is null) keeps every caption & formatting
   await check('Dropped saved HTML web page preserves figcaption, wp-caption, and unmarked picture captions', async () => {
     const dir = path.join(tmpRoot, 't4');

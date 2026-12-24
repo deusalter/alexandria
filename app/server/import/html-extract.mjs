@@ -2066,35 +2066,51 @@ export function extractHtmlDocument(html, {
     return true;
   }
 
-  function hasTextBeforeFirstImage(node) {
-    let sawText = false;
-    let foundImg = false;
+  function hasInlineImageInProse(node) {
+    let textSinceBreak = false;
+    let imgAfterText = false;
+    let foundMidLine = false;
     const scan = (n) => {
-      if (!n || foundImg) return;
+      if (!n || foundMidLine) return;
       if (n.type === 'text') {
-        if (n.data && n.data.trim()) sawText = true;
+        if (n.data && n.data.trim()) {
+          if (imgAfterText) {
+            foundMidLine = true;
+            return;
+          }
+          textSinceBreak = true;
+        }
         return;
       }
       if (!isElement(n)) return;
       const t = tagName(n);
       if (FORBIDDEN_TAGS.has(t) || isPgBoilerplateNode(n) || footnoteNodeSet.has(n)) return;
+      if (t === 'br' || BLOCK_DESCENDANT_TAGS.has(t) || t === 'tr' || t === 'td' || t === 'th' || t === 'caption') {
+        textSinceBreak = false;
+        imgAfterText = false;
+        if (t !== 'br') {
+          for (const ch of n.children || []) scan(ch);
+          textSinceBreak = false;
+          imgAfterText = false;
+        }
+        return;
+      }
       if (t === 'img' || t === 'svg') {
         const info = getImageSrcFromNode(n, mergedCss);
-        if (info && !info.isDropcap) {
-          foundImg = true;
-          return;
+        if (info && !info.isDropcap && textSinceBreak) {
+          imgAfterText = true;
         }
         return;
       }
       for (const ch of n.children || []) scan(ch);
     };
     scan(node);
-    return foundImg && sawText;
+    return foundMidLine;
   }
 
-  function tryEmitFigureOrImage(node, curDir, curLang, { inQuote = false, emitFallbackNode = null, extraIds = null } = {}) {
+  function tryEmitFigureOrImage(node, curDir, curLang, { inQuote = false, emitFallbackNode = null, extraIds = null, forceContainer = false } = {}) {
     const tag = tagName(node);
-    const isFigContainer = isFigureContainerNode(node);
+    const isFigContainer = forceContainer || isFigureContainerNode(node);
 
     if (!isFigContainer && tag !== 'img' && tag !== 'svg') return false;
 
@@ -2152,22 +2168,31 @@ export function extractHtmlDocument(html, {
           entries.push({ kind: 'caption', node: ch });
           continue;
         }
-        if (ct === 'tbody' || ct === 'thead' || ct === 'tfoot' || ct === 'tr') {
+        if (ct === 'table' || ct === 'tbody' || ct === 'thead' || ct === 'tfoot' || ct === 'tr') {
           flushLoose();
-          collectFigEntries(ch);
+          if (containsNonDropcapImage(ch)) {
+            entries.push({ kind: 'barrier' });
+            collectFigEntries(ch);
+          } else if (ct === 'table') {
+            entries.push({ kind: 'block', node: ch });
+          } else {
+            collectFigEntries(ch);
+          }
           continue;
         }
         if (ct === 'td' || ct === 'th' || ct === 'caption') {
           flushLoose();
-          if (containsNonDropcapImage(ch) && (hasBlockDescendant(ch, footnoteNodeSet) || !hasTextBeforeFirstImage(ch))) {
+          if (containsNonDropcapImage(ch)) {
+            entries.push({ kind: 'barrier' });
             collectFigEntries(ch);
           } else {
             entries.push({ kind: 'block', node: ch });
           }
           continue;
         }
-        if (containsNonDropcapImage(ch) && (hasBlockDescendant(ch, footnoteNodeSet) || !hasTextBeforeFirstImage(ch))) {
+        if (containsNonDropcapImage(ch) && (hasBlockDescendant(ch, footnoteNodeSet) || !hasInlineImageInProse(ch))) {
           flushLoose();
+          entries.push({ kind: 'barrier' });
           collectFigEntries(ch);
           continue;
         }
@@ -2227,7 +2252,7 @@ export function extractHtmlDocument(html, {
       const trailingIndices = [];
       for (let j = startIdx; j < entries.length; j++) {
         const ej = entries[j];
-        if (ej.kind === 'img' || ej.kind === 'caption') break;
+        if (ej.kind === 'img' || ej.kind === 'caption' || ej.kind === 'barrier') break;
         if (ej.kind === 'fn-inline') continue;
         if (!entryHasVisibleText(ej)) continue;
         trailingIndices.push(j);
@@ -2328,6 +2353,7 @@ export function extractHtmlDocument(html, {
     let leadingExplicitCaps = [];
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
+      if (entry.kind === 'barrier') continue;
       if (entry.kind === 'caption') {
         // Explicit `<figcaption>` / `.caption` immediately preceding an image attaches to that image.
         const hasUpcomingImg = entries.slice(i + 1).some((e) => e.kind === 'img');
@@ -2667,7 +2693,7 @@ export function extractHtmlDocument(html, {
             }
             continue;
           }
-          if ((ct === 'img' || ct === 'svg') && containsNonDropcapImage(ch) && loose.length === 0) {
+          if (containsNonDropcapImage(ch) && !collapseProseWhitespace(extractPlainTextSimple(ch)) && loose.length === 0) {
             const hasSiblingText = (n.children || []).some(
               (s) => s !== ch && (s.type === 'text' ? Boolean(s.data && s.data.trim()) : isElement(s) && !BLOCK_DESCENDANT_TAGS.has(tagName(s)) && Boolean(collapseProseWhitespace(extractPlainTextSimple(s))))
             );
@@ -2722,6 +2748,8 @@ export function extractHtmlDocument(html, {
           gather(ch);
         } else if (hasBlockDescendant(ch, footnoteNodeSet)) {
           gather(ch);
+        } else if (containsNonDropcapImage(ch) && !collapseProseWhitespace(extractPlainTextSimple(ch))) {
+          childBlocks.push({ type: 'figure', node: ch });
         } else {
           childBlocks.push({ type: 'quote', node: ch });
         }
@@ -2756,6 +2784,17 @@ export function extractHtmlDocument(html, {
         for (const sb of subBlocks) emitOneChild(sb);
       };
 
+      const emitQuotedChildren = (parentNode) => {
+        const subBlocks = [];
+        const saved = childBlocks.slice();
+        childBlocks.length = 0;
+        gather(parentNode);
+        subBlocks.push(...childBlocks);
+        childBlocks.length = 0;
+        childBlocks.push(...saved);
+        for (const sb of subBlocks) emitOneChild(sb);
+      };
+
       const emitOneChild = (cb) => {
         if (cb.type === 'break') {
           const ids = takeFirstIds(cb);
@@ -2773,10 +2812,15 @@ export function extractHtmlDocument(html, {
             inQuote: true,
             emitFallbackNode: emitQuotedSubnode,
             extraIds: first,
+            forceContainer: true,
           });
           if (!handled) {
             if (first) pendingOwnIds = first;
-            emitQuotedSubnode(cb.node);
+            if (hasBlockDescendant(cb.node, footnoteNodeSet)) {
+              emitQuotedChildren(cb.node);
+            } else {
+              emitOneChild({ type: 'quote', node: cb.node });
+            }
           } else if (items.length > beforeLen) {
             lastEmitted = items[items.length - 1];
           }
