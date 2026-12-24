@@ -180,6 +180,7 @@ export function mount(host, route, ctx) {
       const { held, panel, book } = only; only = null; root.classList.remove('only', 'aside'); ctx.only?.(false); wake(); if (book) stand(true); shut(null); if (panel) toggle(panel);
       const there = held?.isConnected && root.contains(held) && held.getClientRects().length ? held : null; if (panel && there) there.focus({ preventScroll: true }); else view.focus(); heard.textContent = 'Everything is back.';
     }
+    desk?.seat();   // what can be done with a citation stands where it can be seen now
   }
   // What is out of sight takes no focus, and a note needs it before the first letter: the margins are there while you write in one.
   const aside = () => { if (only) root.classList.add('aside'); }, clear = EditorView.scrollMargins.of(() => (only ? { top: EDGE, bottom: EDGE } : null)); /* the line you write is never in the soft edge */ page.addEventListener('focusin', (e) => { if (view?.contentDOM.contains(e.target)) root.classList.remove('aside'); });
