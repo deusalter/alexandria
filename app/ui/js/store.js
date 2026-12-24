@@ -209,11 +209,8 @@ export const store = {
   },
   /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
   settled() {
-    for (const key of unsent) {
-      clearTimeout(timers[key]);
-      sending = sending.then(() => send(key)).catch(() => {});
-    }
-    return sending;
+    for (const key of unsent) clearTimeout(timers[key]);
+    return (sending = sending.then(() => Promise.all([...unsent].map(key => send(key, {}).catch(() => {}))))); // all at once: they do not wait for each other
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
