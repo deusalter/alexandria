@@ -19,6 +19,7 @@ import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
 import { parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
+import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
@@ -482,7 +483,7 @@ export async function takenEntryIds(archiveDir) {
 export async function learnEntryRules(archiveDir) {
   const about = (rules) => [...rules.items, ...rules.allow].some((x) => x.ref.startsWith('h-'));
   if (!about(await getExclusions(archiveDir))) return;
-  await withArchiveLock(archiveDir, 'privacy', async () => {
+  await withRules(archiveDir, async () => {
     const current = await getExclusions(archiveDir);
     const dirAbs = safeResolve(archiveDir, 'memory', 'yours');
     const ids = await idsOfEntries(dirAbs);
@@ -565,8 +566,7 @@ function normalizeAllowedAgents(list) {
  * and any unisolated agents explicitly allowed by the person on this archive.
  */
 export async function getExclusions(archiveDir) {
-  const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-  const raw = await readJsonIfExists(filePath, null);
+  const raw = await readRules(archiveDir);
   return {
     version: 1,
     updated: typeof raw?.updated === 'string' ? raw.updated : null,
@@ -589,7 +589,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     throw httpError(400, 'Invalid ref.');
   }
 
-  const done = await withArchiveLock(archiveDir, 'privacy', async () => {
+  const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, excluded);
     const { items } = beside;
@@ -637,7 +637,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     throw httpError(400, 'Invalid ref.');
   }
 
-  const done = await withArchiveLock(archiveDir, 'privacy', async () => {
+  const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, false);
     const { allow } = beside;
@@ -679,7 +679,7 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
   if (!VALID_AGENT_IDS.includes(agent)) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
   }
-  return withArchiveLock(archiveDir, 'privacy', async () => {
+  return withRules(archiveDir, async () => {
     const current = await getExclusions(archiveDir);
     const set = new Set(current.allowedUnisolatedAgents || []);
     if (allowed) set.add(agent);
@@ -891,8 +891,8 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     if (byAllowed.has(candidate)) {
       const rule = byAllowed.get(candidate);
       // An entry without an `id` may have come by the id of the one that was opened.
-      const now = rule.files && fileOf(candidate);
-      if (!now || rule.files.includes(now)) return rule;
+      const now = (rule.files || rule.id) && fileOf(candidate);
+      if (!now || (rule.files ? rule.files.includes(now) : archiveMap.entries.wrote.get(now) === rule.id)) return rule;
     }
     if (candidate.startsWith('h-')) return naming(exclusionsData.allow, candidate);
     if (caseInsensitiveAllow && (candidate.startsWith('note:') || candidate.startsWith('note-folder:'))) {
@@ -982,7 +982,7 @@ export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
   // One with an `id` in its file has always had that, unless this one got its own when it had it already.
   const own = carried.has(id);
   const ofDay = (x) => x === day || x.startsWith(`${day}-`);
-  let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files : !carried.has(x.ref))) || null;
+  let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files || x.was : !carried.has(x.ref))) || null;
   for (const [at, { file, long, date }] of given) {
     if (other) break;
     if (at === id || (own && !long) || !(ofDay(at) || date === day.slice(2) || file.startsWith(day.slice(2)))) continue;
