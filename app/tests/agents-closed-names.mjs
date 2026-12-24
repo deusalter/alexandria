@@ -130,6 +130,42 @@ await check('a base, a query, tasks, dataview and a drawing of links name nothin
   assert.ok(performance.now() - since < 4000, `long texts take ${Math.round(performance.now() - since)} ms`);
 });
 
+await check('a name of several words, with signs in it, or longer than another goes whole, and an open one stays', async () => {
+  for (const file of ["Dad's ledger (old).md", 'Mom.md', 'Mom medical notes.md', 'Journal 2025.md', 'Done list.md', "Dad's scan.png"]) await note(`vault/quiet/${file}`, 'x');
+  await note('vault/open/Journal.md', 'x'); closeAllNoteIndexes();
+  const names = await closedNames(dir), block = (kind, words) => '```' + kind + '\n' + words + '\n```', drawn = (words) => block('mermaid', 'graph LR\n  ' + words), top = (words) => '---\n' + words + '\n---\nBody';
+  for (const [text, want] of [
+    [block('tasks', 'path includes vault/quiet/Marigold ledger'), block('tasks', 'path includes …')],
+    [block('tasks', 'path includes vault/quiet/Sub folder/Secret therapy notes'), block('tasks', 'path includes …')],
+    [block('tasks', 'filename includes Mom medical notes\nnot done'), block('tasks', 'filename includes …\nnot done')],
+    [block('tasks', "filename includes Dad's ledger (old)"), block('tasks', 'filename includes …')],
+    [block('base', 'views:\n  - name: vault/quiet/Marigold ledger'), block('base', 'views:\n  - name: …')],
+    [block('base', "views:\n  - name: Dad's ledger (old)"), block('base', 'views:\n  - name: …')],
+    [block('base', 'views:\n  - name: Été, 50% (C# & co)'), block('base', 'views:\n  - name: …')],
+    [block('base', "file.hasLink('Dad\'s ledger (old)')".replace("\\'", "'")), block('base', "file.hasLink('…')")],
+    [block('query', 'path:(vault/quiet) OR path:vault/quiet/Tallow'), block('query', 'path:(…) OR path:…')],
+    [block('dataviewjs', 'dv.page(`Marigold ledger`)'), block('dataviewjs', 'dv.page(`…`)')],
+    [drawn('A["Dad\'s ledger (old)"] --> B[End]\n  class A internal-link;'), drawn('A["…"] --> B[End]\n  class A internal-link;')],
+    [drawn('A["Été, 50% (C# & co)"]:::internal-link'), drawn('A["…"]:::internal-link')],
+    [drawn('Mom[Lighthouse log] --> B[Moment]\n  class Mom internal-link;'), drawn('…[Lighthouse log] --> B[Moment]\n  class … internal-link;')],
+    [top("cover: Dad's scan.png"), top('cover: …')],
+    [top('cover: "vault/quiet/Dad\'s ledger (old).md"'), top('cover: "…"')],
+    [top('folder: vault/quiet/\nother: "vault/quiet/"'), top('folder: …\nother: "…"')],
+    [top('files: ["vault/quiet/Marigold ledger.md", "vault/open/Lighthouse log.md"]'), top('files: ["…", "vault/open/Lighthouse log.md"]')],
+    [top('files: [vault/quiet/Marigold ledger.md, vault/open/Lighthouse log.md]'), top('files: […, vault/open/Lighthouse log.md]')],
+  ]) {
+    assert.equal(withoutNames(names, text), want);
+    assert.deepEqual(JSON.parse(withoutNames(names, JSON.stringify({ text, next: 'keep' }))), { text: want, next: 'keep' });
+  }
+  for (const text of [block('base', 'filters:\n  - file.hasLink("Journal")\n  - file.inFolder("vault")\n  - status == "done"\nviews:\n  - type: table\n    name: Journal'), drawn('A[Journal] --> B[vault/open/Journal]\n  class A,B internal-link;'), top('up: vault/open/Journal.md\nstate: quiet\nsite: https://example.org/quiet/page'), block('base', '# Author\'s view\nfilters:\n  - file.hasLink("Lighthouse log")')]) {
+    assert.equal(withoutNames(names, text), text);
+    assert.equal(withoutNames(names, JSON.stringify({ text })), JSON.stringify({ text }));
+  }
+  const canvas = { nodes: [{ id: 'c1', type: 'text', text: block('base', '# Author\'s view\nfilters:\n  - file.inFolder("vault/quiet")\n  - file.hasLink("Lighthouse log")') }] };
+  assert.equal(JSON.parse(withoutNames(names, JSON.stringify(canvas))).nodes[0].text, canvas.nodes[0].text.replace('vault/quiet', '…'));
+  for (const text of ["file.inFolder('vault/quiet", "```base\n# Author's note\nfile.inFolder('vault/quiet"]) assert.equal(JSON.parse(withoutNames(names, JSON.stringify({ text, next: 'keep' }))).next, 'keep');
+});
+
 await check('a private book is not named by a link, and the words of an open note are not otherwise touched', async () => {
   const text = 'From [[The Salt Road]] I copied: salt, "the salt road", and [[Lighthouse log]].';
   assert.equal(await hideClosedNames(dir, text), text);

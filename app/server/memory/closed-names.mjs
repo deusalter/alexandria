@@ -22,9 +22,9 @@ const HTML = /\b((?:href|src)\s*=\s*)(\\?"[^"\n]*"|'[^'\n]*'|[^\s"'<>]+)/gi;
 
 // What is left of a link when a text is cut short inside it. Snippets and excerpts are cut in many places, before
 // they reach the gate.
-const CUT = String.raw`(?:(?!\\n|…|\.\.\.)`;
+const CUT = String.raw`(?:(?!\\n|\\"|…|\.\.\.)`;
 const EDGE = String.raw`(?:^|\n|\\n|…|\.\.\.|"|>)`;
-const STOP = String.raw`(?=\\n|\n|…|\.\.\.|"|<|$)`;
+const STOP = String.raw`(?=\\n|\\"|\n|…|\.\.\.|"|<|$)`;
 /** `[[Na` with its end cut off. */
 const CUT_END = new RegExp(String.raw`\[\[(?![^[\]\n]{0,600}\]\])(${CUT}[^[\]\n"<]){1,600})`, 'g');
 /** `me]]` with its beginning cut off. */
@@ -41,15 +41,19 @@ const CUT_ADDRESS_START = new RegExp(String.raw`(${EDGE}\]?\(?<?)(${CUT}[^()[\]\
 // There a folder or a page is named without a link, in quotation marks or after a word like path:.
 // In JSON a new line is \n, and the first word after it begins there.
 /** Such a block to its end, or as far as it goes. */
-const ASKED = /(```+|~~~+)[ \t]*(base|dataview(?:js)?|query|tasks|mermaid)\b([\s\S]*?)(?=(?:\n|\\n)[ \t>]*\1|$)/gi;
+const ASKED = /(?<![`~])(`{3,}|~{3,})[ \t]*(base|dataview(?:js)?|query|tasks|mermaid)\b([\s\S]*?)(?=(?:\n|\\n)[ \t>]*\1|$)/gi;
 /** What one asks of a file, in a line of writing or where the rest of the block was cut off. */
-const ASKS = /(?:\b|(?<=\\n))(?:(?:inFolder|hasLink|link|file|image|pages?)\(\s*|file\.(?:path|name|basename|folder|link|links|embeds)\b[^"'\n]{0,40}|FROM\s+-?\(?)(?:\\?"(?:(?!\\?")[^\n]){1,600}(?:\\?")?|'[^'\n]{1,600}'?)/g;
-const QUOTED = /(\\?")((?:(?!\\?")[^\n]){1,600})(\\?"|$)|(')([^'\n]{1,600})('|$)/g;
-/** The same without quotation marks: path:Diary, "path includes Diary", the name of a view. */
-const AFTER = /((?:\b|(?<=\\n))(?:(?:path|file|filename|folder|root|section|heading|content|line|block|name|displayName):[ \t]*|(?:path|filename|folder|root|heading|description)[ \t]+(?:does not include|includes?|regex (?:matches|does not match))[ \t]+))([^\s"'(\\](?:(?!\\n|\\?")[^\n"'()]){0,300})/gi;
-/** The words in a box of a drawing, and the names of the boxes that are links. */
-const BOX = /([[({|>]\s*\\?"?)((?:(?!\\n|\\?")[^\n[\](){}|"]){1,600})(?=\\?"?\s*(?:[\])}|]|$))/g;
+const ASKS = /(?<![\p{L}\p{N}_]|\\(?!n))(?:n(?<=\\n))?(?:(?:inFolder|hasLink|link|file|image|pages?)\(\s*|file\.(?:path|name|basename|folder|link|links|embeds)\b[^"'`\n\\]{0,40}|FROM\s+-?\(?)(?:\\?"(?:(?!\\?")[^\n]){1,600}(?:\\?")?|'(?:[^'\n"\\]|'(?=\p{L})){1,600}'?|`[^`\n"\\]{1,600}`?)/gu;
+/** What stands before the name of a file without quotation marks: path:Diary, "path includes Diary", the name of a view. */
+const KEYED = /(?:(?:path|file|filename|folder|root|section|heading|content|line|block|name|displayName):[ \t]*|(?:path|filename|folder|root|heading|description)[ \t]+(?:does not include|includes?|regex (?:matches|does not match))[ \t]+)\\?["'(]?$/i;
+/** Where even a part of a file's name can only be meant as one. */
+const OF_A_FILE = /(?:(?:path|file|filename):[ \t]*|(?:path|filename)[ \t]+(?:does not include|includes?)[ \t]+|file\.(?:path|name|basename)\b[^"'\n]{0,40}|hasLink\(\s*)\\?["'(]?$/i;
+/** The names of the boxes of a drawing that are links. */
 const LINKED = /(?:\b|(?<=\\n))class[ \t]+((?:(?!\\n)[^\n;]){1,300}?)[ \t]+internal-link\b|([^\s;&[\](){}|"]{1,300})(?:[[({][^\n]{0,600}?[\])}])?:::internal-link\b/g;
+/** The properties at the head of a note, or of one in JSON. */
+const FRONT = /(?<=^|")---[ \t]*(?:\r?\n|\\r|\\n)[\s\S]*?(?=(?:\n|\\n)---|$)/g;
+/** Where a value ends in any case: with its line, or with the quotation. In JSON both are written with a \. */
+const VALUE_END = /\n|\\[nrt"]|"/g;
 /** A property, or one of its list, that is a path or a file. */
 const PROPERTY = /((?:^|\n|\\n|")[ \t]*(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+)(?:\\?"|')?)((?:(?!\\n)[^\n"'\\[\]:]){0,300}(?:\/(?:(?!\\n)[^\n"'\\[\]:/]){1,300}|\.[a-z][a-z0-9]{1,9}))(?=\\?"|'|[ \t]*(?:\\n|\r?\n|$))/gi;
 
@@ -244,6 +248,23 @@ function closedTarget(names, target) {
 /** Whether `target` names something closed. `names` is what `closedNames` answered. */
 export const namesClosed = (names, target) => Boolean(closedTarget(names, target));
 
+/** The words that closed and open names begin with, and how long a name may be as it is written. */
+const known = new WeakMap();
+function beginnings(names) {
+  let got = known.get(names);
+  if (!got) {
+    got = { first: new Set(), longest: 0 };
+    names.each((name) => {
+      const word = /^[^\p{L}\p{N}]*[\p{L}\p{N}]+/u.exec(name)?.[0];
+      if (word) got.first.add(word);
+      if (name.length > got.longest) got.longest = name.length;
+    });
+    got.longest = Math.min(600, got.longest + 20);
+    known.set(names, got);
+  }
+  return got;
+}
+
 /** The text with every link to a closed name hidden. `names` is what `closedNames` answered. */
 function hideIn(text, names, { within = false } = {}) {
   const closed = (target) => namesClosed(names, target);
@@ -280,28 +301,88 @@ function hideIn(text, names, { within = false } = {}) {
     return [...w.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu)]
       .some(({ index }) => w.length - index >= 4 && names.some((name) => name.startsWith(w.slice(index))));
   };
-  /** Whether something asked for says a closed name, or begins one. */
-  const asksFor = (said) => {
-    const w = said.replace(/^[\s"'\\/-]+|[\s"'\\]+$/g, '');
-    return closed(w) || says(w) || (fold(w).length >= 4 && begins(w));
+  /**
+   * A text that asks for files, with every closed name in it hidden: the longest name that begins at a word is the one that
+   * is meant, so an open "Journal 2025" stays where a "Journal" is closed. paths: only what is written as a path or a file.
+   * boxes: the names of the boxes of a drawing that are links. cut: it may have gone on.
+   */
+  const sweep = (all, { from = 0, paths = false, boxes = null, cut = false } = {}) => {
+    const { first, longest } = beginnings(names);
+    const letter = (c) => c !== undefined && /[\p{L}\p{N}\p{M}_]/u.test(c);
+    let out = all.slice(0, from), done = from, stop = -1;
+    const starts = /[^\s"'`\\,:;=!&|<>]/gu;
+    starts.lastIndex = from;
+    for (let m; (m = starts.exec(all));) {
+      const i = m.index, was = all[i - 1];
+      if (letter(was) && letter(all[i])) { const rest = /[^\p{L}\p{N}\p{M}_]|$/gu; rest.lastIndex = i; starts.lastIndex = rest.exec(all).index; if (starts.lastIndex >= all.length) break; continue; }
+      if (was === '\\' && /[nrt]/.test(all[i])) { if (letter(all[i + 1])) { starts.lastIndex = i + 1; tryAt(i + 1); } continue; }
+      tryAt(i);
+    }
+    return out + all.slice(done);
+
+    function tryAt(i) {
+      const web = /^(?!obsidian|file)[a-z][a-z0-9+.-]*:\/\/[^\s"<>]*/i.exec(all.slice(i, i + 600));
+      if (web) return void (starts.lastIndex = i + web[0].length);
+      if (stop < i) { VALUE_END.lastIndex = i; stop = VALUE_END.exec(all)?.index ?? all.length; }
+      const before = all.slice(Math.max(done, i - 80), i), mark = /['`]$/.exec(before)?.[0];
+      let end = stop;
+      if (mark) for (let k = i; k < Math.min(stop, i + longest); k += 1) if (all[k] === mark && !letter(all[k + 1])) { end = k; break; }
+      const word = /^[^\p{L}\p{N}]*[\p{L}\p{N}]+/u.exec(fold(all.slice(i, i + 80)))?.[0];
+      const known = word && first.has(word), goesOn = cut && end === all.length && end - i <= longest;
+      if (!known && !goesOn) return;
+      let found = null, lies = false;
+      for (let j = i + 1; known && j <= Math.min(end, i + longest); j += 1) {
+        if ((j < end && letter(all[j - 1]) && letter(all[j])) || /\s/.test(all[j - 1])) continue;
+        const said = all.slice(i, j), t = asPath(said);
+        if (!t) continue;
+        if (names.is(t) || names.is(bare(t))) found = { to: j, shut: !(names.open(t) && names.page(said) === 'open') };
+        else if (names.open(t)) found = { to: j, shut: false };
+        else if (names.inside(t)) lies = true;
+      }
+      // In a closed folder the rest of the path is told by nothing but the end of the value.
+      if (lies && !(found && !found.shut)) found = { to: valueEnd(i, end), shut: true };
+      if (goesOn && !found?.shut) {
+        const t = asPath(all.slice(i, end));
+        if (t.length >= 3 && names.some((name) => name.startsWith(t))) found = { to: end, shut: true };
+      }
+      const said = found && all.slice(i, found.to);
+      const one = said && !/[\s/\\]|\.[a-z0-9]{2,10}$/i.test(said);
+      const quoted = /["'`]$/.test(before);
+      if (!found && !paths && OF_A_FILE.test(before)) {
+        // "Marigold" says which file is meant, unless an open one is called so.
+        const to = quoted ? end : i + /^\S*/.exec(all.slice(i, end))[0].length, t = asPath(all.slice(i, to));
+        if (t.length >= 4 && names.some((name) => name.startsWith(t) && /^[^\p{L}\p{N}/]/u.test(name.slice(t.length)))) found = { to, shut: true };
+      } else if (found?.shut && !goesOn) {
+        if (paths ? !/[/\\]|\.[a-z0-9]{2,10}$/i.test(said) : one && !(quoted || KEYED.test(before) || (boxes && (/[[({|>]$/.test(before) || boxes.has(said))))) found = null;
+      }
+      if (!found) return;
+      if (found.shut) (out += all.slice(done, i) + '…'), (done = found.to);
+      starts.lastIndex = found.to;
+      if (found.to >= all.length) starts.lastIndex = all.length;
+    }
+    function valueEnd(i, end) {
+      let deep = 0;
+      const quoted = /["'`]/.test(all[i - 1] || '');
+      for (let j = i; j < end && !quoted; j += 1) {
+        if ('[({'.includes(all[j])) deep += 1;
+        else if ('])}'.includes(all[j]) && (deep -= 1) < 0) return j;
+        else if (all[j] === ',' && paths) return j;
+      }
+      return end;
+    }
   };
-  const unquoted = (asked) => asked.replace(QUOTED, (raw, a, one, b, c, two, d) => (asksFor(one ?? two) ? `${a ?? c}…${b ?? d}` : raw));
-  /** What stands after path: goes as far as the name does. The rest of the line is asked of something else. */
-  const unnamed = (asked) => asked.replace(AFTER, (raw, key, said) => {
-    const ends = [...said.matchAll(/(?=\s|$)/g)].map((m) => m.index).filter(Boolean).slice(0, 24);
-    const end = ends.find((i) => closed(said.slice(0, i))) ?? ends.find((i) => asksFor(said.slice(0, i)));
-    return end === undefined ? raw : `${key}…${said.slice(end)}`;
-  });
-  const undrawn = (drawing, cut) => {
+  const drawing = (raw, from, cut) => {
     // Cut short, it may have gone on to say which boxes are links.
-    if (!cut && !drawing.includes('internal-link')) return drawing;
-    const links = [...drawing.matchAll(LINKED)].flatMap(([, some, one]) => (some ?? one).split(',')).map((one) => one.trim()).filter((one) => one && asksFor(one));
-    const boxes = drawing.replace(BOX, (raw, open, said) => (asksFor(said) ? `${open}…` : raw));
-    return links.reduce((all, one) => all.replaceAll(one, '…'), boxes);
+    if (!cut && !raw.includes('internal-link')) return raw;
+    return sweep(raw, { from, cut, boxes: new Set([...raw.matchAll(LINKED)].flatMap(([, some, one]) => (some ?? one).split(',')).map((one) => one.trim())) });
   };
   text = text
-    .replace(ASKED, (raw, fence, kind, asked, at, all) => (/mermaid/i.test(kind) ? undrawn(raw, at + raw.length === all.length) : unnamed(unquoted(raw))))
-    .replace(ASKS, unquoted)
+    .replace(ASKED, (raw, fence, kind, asked, at, all) => {
+      const from = raw.length - asked.length, cut = at + raw.length === all.length;
+      return /mermaid/i.test(kind) ? drawing(raw, from, cut) : sweep(raw, { from, cut });
+    })
+    .replace(FRONT, (raw, at, all) => sweep(raw, { paths: true, cut: at + raw.length === all.length }))
+    .replace(ASKS, (raw, at, all) => sweep(raw, { cut: at + raw.length === all.length }))
     .replace(PROPERTY, (raw, key, to) => (closed(to) ? `${key}…` : raw));
   return text
     .replace(WIKI, (raw, bang, inner) => {
@@ -438,6 +519,8 @@ export async function closedNames(archiveDir) {
     has: (name) => names.has(name) || (!open.has(name) && inside(name)),
     /** Whether it lies in a closed folder, by its path alone. */
     inside,
+    /** Every name, the open ones too. */
+    each(tell) { names.forEach(tell); open.forEach(tell); },
     /** For what is left of a cut link, where only part of a name is there to compare. */
     some(test) {
       for (const name of names) if (test(name)) return true;
