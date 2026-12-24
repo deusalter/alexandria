@@ -20,6 +20,15 @@ const contents = async (p) => { await p.keyboard.press('Alt+c'); await p.waitFor
 const SCENES = 'The gull came first.\n\n***\n\nThe tide came second.\n\n***\n\nThe boat came third.\n';
 
 const checks = [
+  () => check('stars between two scenes do not change how high the rest is taken to be, and a chapter pressed in Contents stands where it should', async () => {
+    const P = 'The mole was built twice, the second time by people who had watched the first one go, and out of worse stone. '.repeat(3), { p } = await open(['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((n) => ['The ' + n, Array.from({ length: 5 }, () => P).join('\n\n***\n\n')]), '01', { theme: 'legenda' });
+    const high = () => p.evaluate(() => { const v = AX.state.page.view; return [Math.round(v.defaultLineHeight), Math.round(parseFloat(getComputedStyle(document.querySelector('.writing-page')).getPropertyValue('--line')))]; }), same = async (when) => { const [a, b] = await high(); equal(a, b, when); }, drawn = () => p.$$eval('.writing-page .ed-break', (l) => l.length);
+    await same('as it opens'); await contents(p); for (const n of ['Five', 'Two', 'Six', 'Three']) {
+      await p.locator(ROW + '.chapter', { hasText: 'The ' + n }).click(); await until(() => p.evaluate((n) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf('The ' + n), r = v.coordsAtPos(at), b = document.querySelector('.writing-page').getBoundingClientRect(); return r && Math.round((r.top - b.top) / b.height * 100); }, n), (x) => x > 2 && x < 30, 'The ' + n + ' at the head of the page');
+      await settle(p); await same('at ' + n);
+    }
+    await p.evaluate(() => { const s = AX.state.page.view.scrollDOM; s.scrollTop += 260; }); await until(drawn, (n) => n > 0, 'stars are in sight'); await settle(p); await same('with stars in sight');
+  }),
   () => check('Contents: a scene is called by what is read in it: a caption, the cells of a table, the words of a link, and signs that belong to a word', async () => {
     const { p } = await open([['One', '![A *lamp* room](pictures/lamp.png)\n\nIt burned.\n\n***\n\n[The almanac](https://example.org/tide) says **so**.\n\n***\n\n| Place | Depth |\n| --- | --- |\n| Bar | two |\n\n***\n\n> - Snake_case and C# \\*stay\\*[^1].\n\n***\n\n![](pictures/lamp.png)\n\n[^1]: Here.\n']]);
     await contents(p); equal(await names(p), ['One', 'A lamp room', 'The almanac says so.', 'Place Depth Bar two', 'Snake_case and C# *stay*.', 'Scene 5']);
