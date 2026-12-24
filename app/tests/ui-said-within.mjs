@@ -66,6 +66,12 @@ try {
     await page.fill('.ns-title', 'Ebb'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.nt-leaf').ariaLabel === 'Notes · Ebb');
   });
 
+  await runner.check('A task in the Daybook leaves you on its box the first time too, and Back puts you in the note', async () => {
+    const made = await page.evaluate(async (token) => (await fetch('/api/memory', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': token }, body: JSON.stringify({ body: '- [ ] morning tide\n' }) })).status, srv.token); ok(made < 300, 'the entry: ' + made);
+    await go('#library', '.page.library'); await go('#human-memory', '.db .md-box'); await page.focus('.db .md-box'); await page.keyboard.press('Space'); await page.waitForFunction(() => document.activeElement.matches('.md-box[aria-checked=true]'));
+    await go('#human-memory/n/Slack.md', 'textarea.ns-title'); await page.keyboard.press('1'); await page.waitForSelector('.page.library'); await page.keyboard.press('Alt+ArrowLeft'); await page.waitForFunction(() => document.activeElement.matches('.nt-leaf'));
+  });
+
   await runner.check('A picture has its name, and a card says what it is and what it is tied to', async () => {
     await go('#human-memory/n/lamp.png', '.ns-file img'); equal(await page.$$eval('h1', (all) => all.map((e) => e.textContent)), ['lamp.png'], 'heading');
     await go('#human-memory/n/Board.canvas', '.cv-node'); equal(await page.$$eval('.cv-node', (all) => all.map((e) => [e.ariaLabel, e.ariaDescription])), [['Card First thought', 'Leads to File Whitby, “begins at”.'], ['File Whitby', 'Comes from Card First thought, “begins at”.'], ['Card Alone', null]], 'cards');

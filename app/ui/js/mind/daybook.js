@@ -350,7 +350,11 @@ function yours(P, m) {
       s.destroy();
     });
     still.replaceWith(s.el);
-    if (box >= 0) return s.el.querySelectorAll('.md-box')[box]?.click();
+    if (box >= 0) {
+      const it = s.el.querySelectorAll('.md-box')[box];
+      it?.focus({ preventScroll: true });
+      return it?.click();
+    }
     if (!at) return s.el.lastChild.click();
     let under = document.elementFromPoint(at.clientX, at.clientY);
     if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= at.clientY); // between two paragraphs

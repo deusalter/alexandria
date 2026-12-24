@@ -15,7 +15,7 @@ import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf 
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { announce, toast, unread } from '../pieces.js';
+import { announce, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -132,12 +132,19 @@ async function answer(d, verdict, reason) {
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   // The button you pressed is gone: the keyboard goes to what stands in its place.
-  let held = !!document.querySelector('.thought')?.contains(document.activeElement);
+  // One you have gone to since stays yours when this is drawn again.
+  const said = x => (x.getAttribute('aria-label') || x.textContent).trim();
+  let page = '';
   const drawn = () => {
-    const at = document.activeElement;
-    held ||= !!document.querySelector('.thought')?.contains(at);
+    const shows = JSON.stringify([d.status, d.response?.text, d.answers]);
+    if (shows === page) return;
+    page = shows;
+    const at = document.querySelector('.page')?.contains(document.activeElement) && document.activeElement,
+      name = at && said(at);
     redraw();
-    if (held && !(document.activeElement && document.activeElement !== document.body)) document.querySelector('.thought .th-acts button')?.focus({ preventScroll: true });
+    if (!at || !nowhere()) return;
+    const same = [...document.querySelectorAll('.page :is(a, button)')].find(x => x.localName === at.localName && said(x) === name);
+    (same || document.querySelector('.thought .th-acts button'))?.focus({ preventScroll: true });
   };
   drawn();
   announce(KINDS[verdict]);

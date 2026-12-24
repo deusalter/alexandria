@@ -42,6 +42,12 @@ try {
     }
   });
 
+  await runner.check('What you have gone to since is not taken from you when your answer to a discovery is kept', async () => {
+    await go('#discovery/d-001', '.thought .th-acts'); await page.route('**/verdict', async (r) => { await new Promise((then) => setTimeout(then, 500)); await r.continue(); });
+    const kept = page.waitForResponse('**/verdict'); await press('.thought', (await page.locator('.thought .th-acts button').first().textContent()).trim()); await page.keyboard.press('Tab'); const next = await on(); ok(next !== '', 'there is something next'); await kept; await page.waitForTimeout(200); equal(await on(), next, 'once it is kept');
+    await page.unroute('**/verdict');
+  });
+
   await runner.check('Two agents answer: your question is read out once, each point says whose it is, and what you take is said', async () => {
     const { conversation } = await (await fetch(srv.baseUrl + '/api/two', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': raw.token }, body: JSON.stringify({ prompt: 'Who put the lamp out?', agents: ['claude', 'codex'], anchor: { ref: t + ':2' } }) })).json();
     await go('#two/' + conversation.id, '.du-point'); await page.waitForFunction(() => !document.querySelector('.ans-pulse'));
@@ -52,10 +58,17 @@ try {
     ok(asked >= 1 && asked <= 3, `the question ${asked} times: ${JSON.stringify(l)}`); equal(await on(), 'And why?', 'where you are');
   });
 
+  await runner.check('Taking back the move of a note, and a move that cannot be made, leave you at the list', async () => {
+    for (const name of ['Cancel', 'Put it here']) {
+      await go('#human-memory/n/Tides.md', '.ns-title, .nt-leaf h1'); await page.getByRole('button', { name: 'This note' }).focus(); await page.keyboard.press('Enter'); await page.locator('[role=menu] button', { hasText: 'Move' }).first().focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.nc-moving');
+      await press('.nc-top', name); await page.waitForFunction(() => document.activeElement.matches('.nc-find')); ok(!(await page.$('.nc-moving')), name);
+    }
+  });
+
   await runner.check('A note you move says so, and here is the first place you may put it', async () => {
     await go('#human-memory/n/Tides.md', '.ns-title, .nt-leaf h1'); await page.getByRole('button', { name: 'This note' }).focus(); await page.keyboard.press('Enter'); await page.locator('[role=menu] button', { hasText: 'Move' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForSelector('.nc-moving');
     const l = await heard(); ok(l.some((x) => /Move Tides, group › Put it here, button$/.test(x)) && !twice(l).length, JSON.stringify(l));
-    await page.locator('.nc-list a, .nc a', { hasText: 'Harbours' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash.endsWith('/Harbours')); const there = await heard(); ok(there.some((x) => /Put it here, button$/.test(x)), JSON.stringify(there));
+    await page.locator('.nc-list a, .nc a', { hasText: 'Harbours' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash.endsWith('/Harbours')); const there = await heard(); ok(there.some((x) => /Move Tides to Harbours, group › Put it here, button$/.test(x)), JSON.stringify(there));
     await page.keyboard.press('Enter'); await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('Harbours/Tides.md')); ok((await fs.readFile(path.join(dir, 'memory/notes/Harbours/Tides.md'), 'utf8')) === 'One hour.\n', 'the note as it was');
   });
 

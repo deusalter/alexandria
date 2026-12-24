@@ -148,7 +148,7 @@ function one(page, id, chosenId, note) {
     head.querySelector('h1').focus({ preventScroll: true });
   }
 
-  const decide = (p, said, state) => (follows = false, ask('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r), (spoken.textContent = DONE[state]), takenAgain()), sorry));
+  const decide = (p, said, state) => (follows = false, ask('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r), (spoken.textContent = ''), setTimeout(() => (spoken.textContent = DONE[state]), 20), takenAgain()), sorry));
   const decideOn = state => chosen?.claim.evidence.length && !whole && chosen.claim.state !== state && decide(chosen, false, state);
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
