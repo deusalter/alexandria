@@ -322,6 +322,7 @@ void main(){
   float madeRim = length(H.zw), madeTurn = clamp(gEdge, 0.0, 1.0), madeSize = 1.0, madeLight = 0.0, madeSeen = 1.0;
   vec3 madeColour = vec3(0.75, 0.0, 0.0);
   MADE_BIRD
+  if (kind == 0) madeSeen = max(madeSeen, 0.25);   // a thing can be faint, and is never gone
   ink = f_light(madeColour); bird *= madeSize; node *= mix(1.0, madeSize, 0.5); a *= madeSeen; if (kind == 1) a = min(1.0, a * 2.1);
   p += madeMove * clu(c, 0).z * (1.0 - s); glow = 0.0; gild = 0.0; vLight = madeLight;
 #endif

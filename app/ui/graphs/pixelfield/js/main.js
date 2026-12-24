@@ -5,6 +5,7 @@ import { createRest } from '../../rest.js';
 import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
+import { composeFor, facts, lettering, moments, hexOf } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { page } from './yours.js';
@@ -390,15 +391,16 @@ function handleResize() {
 
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
+const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   z0 = EMBED
-    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24) / (h * 1.06))
+    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24 - foot()) / (h * 1.06))
     : Math.min((Wc - 40) / (w * 1.04), (Hc - 52) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0), z: z0 };
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + foot() / 2 / z0, z: z0 };
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -529,7 +531,28 @@ function stepDust(t, dt) {
 // ------------------------------------------------------------------ overlay: pixel type at buffer resolution
 const ov = $('#ov'), octx = ov.getContext('2d');
 const bmpCache = new Map();
-function pal() { return (!state.original && ARR.st.ink) || PALETTES[palI]; }
+function pal() { return made || (!state.original && ARR.st.ink) || PALETTES[palI]; }
+/* What an agent composed (../../composed.js), worn instead of the inks: the palette all names are printed in. */
+let made = null, wears = 0;
+async function wear(composition) {
+  const on = (thing) => composeFor('pixelfield', composition, { plate: { colour: 'printed ? #6d7f99 : #1a2130' }, thing: { colour: thing } });
+  let c = composition && on('#ece6d6');
+  let look = null, lines = null;
+  if (c) {
+    const spots = [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.8, -0.4, 0, 0.4, 0.8].map((y) => [x, y]));
+    const plate = (land) => moments(c.parts.plate, REDUCED).flatMap((time) => spots.map(([x, y], k) => c.parts.plate.value('colour', { x, y, wx: x, wy: y, time, land, shore: 0, dither: (k * 0.618) % 1, printed: +(land > (k * 0.618) % 1), age: 0.5, ties: 0.5, read: 0.5, crowd: 0.5, group: k % 9, yours: 0, book: 1, agent: 0, one: (k * 0.37) % 1 })));
+    const l = lettering(plate(0));
+    if (!l.dark) c = on('#2a2218');   // on a light plate the things it says nothing about are dark
+    const dim = l.dark ? [0.62, 0.6, 0.55] : [0.07, 0.06, 0.06];
+    const tie = (strength, agent) => [...(c.parts.ties?.value('colour', { strength, agent }) || dim), c.parts.ties?.value('seen', { strength, agent }) ?? 0.8];
+    const ties = [tie(0.3, 0), tie(0.3, 1), tie(1, 0)], middle = (list) => hexOf([0, 1, 2].map((q) => list.reduce((s, v) => s + v[q], 0) / list.length)), readable = (light) => hexOf(light.map((v) => (l.dark ? Math.max(v, 0.3) : Math.min(v, 0.16))));
+    look = { id: 'made' + ++wears, name: c.title, note: '', paper: l.halo, ink: l.ink, field: middle(plate(0.7)), agent: readable(ties[1]), red: readable(ties[2]), dust: l.soft, dark: l.dark };
+    lines = { ties: new Float32Array(ties.flat()), yours: l.dark ? [1, 1, 1] : [0, 0, 0] };
+  }
+  if (!await R.wear(c, c && facts(g, A.works, { kept: c.groups }))) return false;
+  made = look; if (c) Object.assign(R.made, lines);
+  applyPalette(); return true;
+}
 function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' */, color, weight = 400) {
   const p = pal();
   const key = `${text}|${font}|${px}|${mode}|${color}|${p.id}|${weight}`;
@@ -2058,7 +2081,7 @@ function frame(now, dt, wind) {
     for (const ni of mNodes) { const s = sizeOf(ni, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[ni], Y[ni]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
   const flowGF = flowGain();
-  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
+  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
@@ -2159,9 +2182,9 @@ function plateFit(inset = pressInset()) {
   const wb = (ARR.st && ARR.st.sort && ARR.world) ? ARR.world : world;
   const w = Math.max(1, wb.fx1 - wb.fx0), h = Math.max(1, wb.fy1 - wb.fy0);
   const availW = Math.max(280, Wc - inset - (EMBED ? 20 : 40));
-  const availH = EMBED ? Hc : (Hc - 120);
+  const availH = EMBED ? Hc - foot() : (Hc - 120);
   const z = Math.min(availW / (w * 1.06), availH / (h * 1.06));
-  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2, z };
+  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2 + foot() / 2 / z, z };
 }
 function adjustForPress(open) {
   if (!state.loaded) return;
@@ -3099,6 +3122,7 @@ function handKey(e) {
   return false;
 }
 window.graph = {
+  wear: async (composition) => { if (!state.loaded) await loadedPromise; const worn = await wear(composition); sched.wake(); return worn; },
   direct: (list, opts) => { sched.wake(); return direct(list, opts); },
   plan: (agent, req, target) => plan(agent, req, target ? resolveTarget(target) : (ARR.lockedTarget || currentTarget())),
   request: (id, agent) => { sched.wake(); return request(id, agent); },

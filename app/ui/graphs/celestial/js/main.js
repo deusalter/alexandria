@@ -1,12 +1,14 @@
 // main.js — Uranographia: a celestial atlas of one mind.
 import { buildSky, GREEK, TYPES, KINDS, PROVS, FIG_EXT, FIG_RES, FIG_COLS, eclToEq, eqToEcl } from './layout.js';
 import { gl, programs } from './early.js';
+import * as SH from './shaders.js';
 import { FIRST_YEAR } from '../../years.js';
 import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
+import { composeFor, wardrobe, dress, facts, lettering, moments, spots } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
@@ -90,7 +92,29 @@ const focusTex = dataTex(gl, gl.R8, gl.RED, gl.UNSIGNED_BYTE, texW, texW, focusD
 const fieldTex = dataTex(gl, gl.R16F, gl.RED, gl.FLOAT, sky.fig.W, sky.fig.H, sky.fig.data, gl.LINEAR);
 
 // programs
-const P = await programs.ready();
+const plain = await programs.ready();
+/* What an agent composed (../../composed.js), worn instead of the night sky or the chart. */
+let P = plain, made = null;
+const change = wardrobe(gl, programs, { star: [SH.STAR_VS, SH.STAR_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], line: [SH.LINE_VS, SH.LINE_FS], fig: [SH.FIG_VS, SH.FIG_FS], comp: [SH.FS_VS, SH.COMP_FS] });
+async function wear(composition) {
+  const on = (star) => composeFor('celestial', composition, { star: { colour: star }, sky: { colour: '#161b28' } });
+  let c = composition && on('#e8e2d2'), look = c ? letter(c.parts) : null;
+  if (look && !look.letters.dark) look = letter((c = on('#2a2218')).parts);   // on a light sky the stars it says nothing about are dark
+  const next = await change(c, c && facts(g, A.works, { kept: c.groups })); if (next === undefined) return false;
+  made = look; P = next ? { ...plain, ...next } : plain; setTheme(condition(), true); return true;
+}
+/** Names that can be read on this sky, now and whenever it changes, and the other lines, which keep to its light. */
+function letter(parts) {
+  const sky = parts.sky, under = (from, to) => moments(sky, reduceMotion).flatMap((time) => spots(120, 1.2).filter(([x, y]) => Math.hypot(x, y) >= from && Math.hypot(x, y) < to).map(([x, y], k) => {
+     const edge = Math.hypot(x, y) / 0.88, th = Math.min(edge * THETA_CHART, Math.PI), s = Math.sin(th) / (edge * 0.88 || 1);
+    return sky.value('colour', { x, y, time, gx: x * s, gy: y * s, gz: Math.cos(th), edge: Math.min(4, edge), outside: +(edge > 1), starry: +(k % 4 === 3) }); }));
+  const l = lettering(under(0, 0.88)), rim = lettering(under(0.89, 1.1)), rgb = (h) => `rgba(${[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)).join(',')},`, own = COL[l.dark ? 0 : 1];
+  const col = { name: rgb(l.ink), star: own.star, greek: rgb(l.soft), grid: rgb(l.soft), ecl: rgb(l.soft), halo: rgb(l.halo) };
+  const line = (part, truths, seen) => [...(part?.value('colour', truths) || (l.dark ? [0.55, 0.52, 0.45] : [0.06, 0.05, 0.05])), part?.value('seen', truths) ?? seen];
+  const ties = new Float32Array([0, 1].flatMap((agent) => [1, 0.6, 0.3].flatMap((strength) => line(parts.ties, { strength, agent }, 0.8))));
+  return { parts, letters: l, col, rim: { ink: rgb(rim.soft) + '1)', halo: rgb(rim.halo) + (rim.firm ? '1)' : '0.88)') }, chart: line(parts.chart, {}, 0.4), ties };
+}
+const condition = () => (made ? +!made.letters.dark : st.userTheme);
 
 // geometry
 const quadBuf = buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
@@ -1552,7 +1576,7 @@ function measure(font, s) { const key = font + '|' + s; let w = widthCache.get(k
 const charSpriteCache = new Map();
 const labelSpriteCache = new Map();
 function getCharSprite(ch, canonFont, canonFs, fgFull, haloFull, haloW) {
-  const key = `${canonFont}|${fgFull}|${haloFull || ''}|${ch}`;
+  const key = `${canonFont}|${fgFull}|${haloFull || ''}|${haloW}|${ch}`;
   let sp = charSpriteCache.get(key);
   if (sp) return sp;
   if (charSpriteCache.size > 900) charSpriteCache.clear();
@@ -1581,9 +1605,11 @@ function getCharSprite(ch, canonFont, canonFs, fgFull, haloFull, haloW) {
   charSpriteCache.set(key, sp);
   return sp;
 }
+const RIM = 6;   // so wide is the halo of the hours, which stand on the ground outside the chart and have their own
 function drawLabelSprite(txt, x, y, font, fs, fgFull, haloFull, alpha, haloW = 3.2) {
   if (alpha < 0.015) return;
-  const key = `${font}|${fgFull}|${haloFull || ''}|${txt}`;
+  if (haloFull && haloW < RIM && made?.letters.firm) { haloW += 2.5; haloFull = made.col.halo + '1)'; }
+  const key = `${font}|${fgFull}|${haloFull || ''}|${haloW}|${txt}`;
   let sp = labelSpriteCache.get(key);
   if (!sp) {
     if (labelSpriteCache.size > 600) {
@@ -1673,15 +1699,18 @@ function arcGlyphBoxes(L, fs, pad = 3, bridge = true) {
   return boxes;
 }
 // Draw an arc of text using pre-rendered canonical-size glyph sprites (zero per-frame DirectWrite rasterization)
-function arcDraw(L, haloFull = null, fgFull = null, alpha = 1) {
-  if (alpha < 0.015) return;
+const CLEAR = 'rgba(0,0,0,0)';
+/** On a composed sky that would not let a name be read: a firm halo behind all of its letters first, then the letters. */
+function firmly(draw, L, halo, ink, alpha) { if (!halo || !made?.letters.firm) return false; draw(L, made.col.halo + '1)', CLEAR, alpha, 6); draw(L, null, ink, alpha); return true; }
+function arcDraw(L, haloFull = null, fgFull = null, alpha = 1, wide = 0) {
+  if (alpha < 0.015 || (!wide && firmly(arcDraw, L, haloFull, fgFull || ctx.fillStyle, alpha))) return;
   const isItalic = L.font.startsWith('italic');
   const canonFs = isItalic ? 18 : 28;
   const family = L.font.slice(L.font.indexOf('px ') + 3);
   const canonFont = `${isItalic ? 'italic ' : ''}${canonFs}px ${family}`;
   const sc = L.fs / canonFs;
   const fg = fgFull || ctx.fillStyle;
-  const haloW = isItalic ? 3.2 : 4.2;
+  const haloW = wide ? Math.round(wide / sc) : isItalic ? 3.2 : 4.2;
   ctx.globalAlpha = Math.min(1, alpha);
   for (const [ch, x, y, rot, w] of L.out) {
     if (ch === ' ') continue;
@@ -1717,8 +1746,8 @@ function pathTextLayout(text, pts, at, font, track) {
   }
   return { out, font, fs };
 }
-function pathTextDraw(L, fgFull = null, haloFull = null, alpha = 1) {
-  if (!L || alpha < 0.015) return;
+function pathTextDraw(L, fgFull = null, haloFull = null, alpha = 1, wide = 0) {
+  if (!L || alpha < 0.015 || (!wide && firmly((l, h, f, a, w) => pathTextDraw(l, f, h, a, w), L, haloFull, fgFull || ctx.fillStyle, alpha))) return;
   const canonFs = 16;
   const family = L.font.slice(L.font.indexOf('px ') + 3);
   const canonFont = `${canonFs}px ${family}`;
@@ -1727,7 +1756,7 @@ function pathTextDraw(L, fgFull = null, haloFull = null, alpha = 1) {
   ctx.globalAlpha = Math.min(1, alpha);
   for (const [ch, x, y, ang] of L.out) {
     if (ch === ' ') continue;
-    const sp = getCharSprite(ch, canonFont, canonFs, fg, haloFull, haloFull ? 3.2 : 0);
+    const sp = getCharSprite(ch, canonFont, canonFs, fg, haloFull, wide ? Math.round(wide / sc) : haloFull ? 3.2 : 0);
     ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
     ctx.drawImage(sp.cv, (-sp.w * 0.5 - sp.pad) * sc, -sp.asc * sc, sp.cw * sc, sp.chH * sc);
     ctx.restore();
@@ -1743,6 +1772,7 @@ const COL_LOOK = {
   boreal: { name: 'rgba(226,244,236,', star: COL[0].star, greek: 'rgba(196,236,230,', grid: 'rgba(136,206,204,', ecl: 'rgba(194,218,164,', halo: 'rgba(8,36,46,' },
 };
 function overlayColors() {
+  if (made) return made.col;
   const tn = arrNow().ink && arrNow().ink.tint;
   if (tn === 'vellum' && st.theme === 1) return COL_LOOK.vellum;
   if (tn === 'boreal' && st.theme === 0) return COL_LOOK.boreal;
@@ -2050,7 +2080,7 @@ function drawOverlay() {
   // ---- rim: hour numerals, in the sky's own direction
   if (plateA > 0.01 && poleness > 0.01) {
     const isVellum = st.theme === 1 && arrNow().ink && arrNow().ink.tint === 'vellum';
-    const fgRim = st.theme === 1 && !isVellum ? 'rgba(40,30,22,0.9)' : cl.grid + '0.92)';
+    const fgRim = made ? made.rim.ink : st.theme === 1 && !isVellum ? 'rgba(40,30,22,0.9)' : cl.grid + '0.92)';
     const rimAl = plateA * poleness * grow;
     const rFs = Math.round(13 * us);
     const font = `${rFs}px "Old Standard TT"`;
@@ -2060,7 +2090,7 @@ function drawOverlay() {
       const R = plateR + 34 * us, x = cx0 + dx * R, y = cy0 + dy * R;
       const s = ROMAN[h];
       ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx) + (dy > 0.2 ? -Math.PI / 2 : Math.PI / 2));
-      drawLabelSprite(s, -measure(font, s) / 2, 4, font, rFs, fgRim, null, rimAl, 0);
+      drawLabelSprite(s, -measure(font, s) / 2, 4, font, rFs, fgRim, made && made.rim.halo, rimAl, made ? RIM : 0);
       ctx.restore();
     }
   }
@@ -2587,7 +2617,7 @@ function drawOverlay() {
   if (yearLabs.length && !arrNow().order && orderBy === null) {
     const yFs = Math.round(12 * us), fY = `italic ${yFs}px "Old Standard TT"`;
     const yAl = 0.85 * grow * (1 - 0.6 * wNear);
-    for (const [s, x, y, bx] of yearLabs) if (occFree(bx[0], bx[1], bx[2], bx[3]) && !discHits(bx[0], bx[1], bx[2], bx[3])) { drawLabelSprite(s, x, y, fY, yFs, cl.ecl + '1)', null, yAl, 0); occClaim(bx[0], bx[1], bx[2], bx[3]); }
+    for (const [s, x, y, bx] of yearLabs) if (occFree(bx[0], bx[1], bx[2], bx[3]) && !discHits(bx[0], bx[1], bx[2], bx[3])) { drawLabelSprite(s, x, y, fY, yFs, cl.ecl + '1)', made && cl.halo + '0.88)', yAl, made ? 3.2 : 0); occClaim(bx[0], bx[1], bx[2], bx[3]); }
   }
   const gridA = (0.55 + 0.3 * wFar) * grow * (1 - 0.6 * wNear);
   if (gridA > 0.02) {
@@ -2600,7 +2630,7 @@ function drawOverlay() {
       const w = measure(fDecl, s);
       if (!occFree(p.x + 1, p.y - 13, p.x + w + 5, p.y)) continue;
       occClaim(p.x + 1, p.y - 13, p.x + w + 5, p.y);
-      drawLabelSprite(s, p.x + 3, p.y - 3, fDecl, dFs, cl.grid + '1)', null, 0.82 * gridA, 0);
+      drawLabelSprite(s, p.x + 3, p.y - 3, fDecl, dFs, cl.grid + '1)', made && cl.halo + '0.88)', 0.82 * gridA, made ? 3.2 : 0);
     }
   }
   if (bundleCounts.length) {
@@ -2654,7 +2684,7 @@ const pal = () => {
 const _projM = new Float32Array(9);
 const _viewT = new Float32Array(9);
 const _lineAlpha = new Float32Array(8);
-const _flatBufs = new Map();
+const _flatBufs = new Map(), ONES = new Float32Array(12).fill(1);
 function setProj(p) {
   const u = p.u;
   _projM[0] = B.R[0]; _projM[1] = B.U[0]; _projM[2] = B.F[0];
@@ -2693,12 +2723,12 @@ function render() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
   gl.viewport(0, 0, scene.w, scene.h);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.enable(gl.BLEND); const over = () => gl.blendFunc(gl.ONE, made ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE); over();
 
   // graticule
-  gl.useProgram(P.line.p); setProj(P.line);
+  gl.useProgram(P.line.p); setProj(P.line); if (made) gl.uniform4fv(P.line.u.uChart, made.chart);
   gl.uniform1f(P.line.u.uDpr, dpr);
-  gl.uniform3fv(P.line.u.uLineCol, flat(pl.lines, 'lines'));
+  gl.uniform3fv(P.line.u.uLineCol, made ? ONES : flat(pl.lines, 'lines'));
   const ga = grow * (0.45 + 0.4 * wFar) * (1 - 0.5 * wNear);
   for (let k = 0; k < pl.lineA.length; k++) _lineAlpha[k] = pl.lineA[k] * ga * (k >= 2 ? 1 : 0.9);
   gl.uniform1fv(P.line.u.uLineAlpha, _lineAlpha.subarray(0, pl.lineA.length));
@@ -2706,7 +2736,7 @@ function render() {
 
   // engraved figures
   if (C > 0 && figA > 0.001 && !OFF.has('fig')) {
-    gl.useProgram(P.fig.p); setProj(P.fig);
+    gl.useProgram(P.fig.p); setProj(P.fig); if (made) dress(gl, P, P.fig, mt, reduceMotion, 5);
     bindTex(0, fieldTex); gl.uniform1i(P.fig.u.uField, 0);
     gl.uniform2f(P.fig.u.uFieldTexel, 1 / sky.fig.W, 1 / sky.fig.H);
     gl.uniform1f(P.fig.u.uFig, figA); gl.uniform1f(P.fig.u.uTheme, st.theme);
@@ -2734,7 +2764,7 @@ function render() {
           const F = cometFrame(c, arrNow().fig[c] || sk);
           if (!F) continue;
           if (!boundComet) {
-            gl.useProgram(P.comet.p); setProj(P.comet);
+            gl.useProgram(P.comet.p); setProj(P.comet); if (made) gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
             gl.uniform1f(P.comet.u.uTheme, st.theme);
             gl.bindVertexArray(vaoComet);
             boundComet = true;
@@ -2756,8 +2786,8 @@ function render() {
   }
 
   // relations
-  const E_ = P.edge;
-  gl.useProgram(E_.p); setProj(E_);
+  const E_ = P.edge; over();
+  gl.useProgram(E_.p); setProj(E_); if (made) gl.uniform4fv(E_.u.uTie, made.ties);
   bindTex(0, posTex); bindTex(1, attrTex); bindTex(2, focusTex);
   gl.uniform1i(E_.u.uPos, 0); gl.uniform1i(E_.u.uAttr, 1); gl.uniform1i(E_.u.uFocus, 2); gl.uniform1i(E_.u.uTexW, texW);
   gl.uniform1f(E_.u.uZoomF, zoomF); gl.uniform1f(E_.u.uZoomL, zl); gl.uniform1f(E_.u.uDpr, dpr); gl.uniform1f(E_.u.uEpoch, st.epochShown);
@@ -2776,7 +2806,7 @@ function render() {
 
   // stars
   const St = P.star;
-  gl.useProgram(St.p); setProj(St);
+  gl.useProgram(St.p); setProj(St); if (made) dress(gl, P, St, mt, reduceMotion, 5);
   gl.uniform1i(St.u.uPos, 0); gl.uniform1i(St.u.uAttr, 1); gl.uniform1i(St.u.uFocus, 2); gl.uniform1i(St.u.uTexW, texW);
   gl.uniform1f(St.u.uTime, mt); gl.uniform1fv(St.u.uCG, cg48); gl.uniform1f(St.u.uDeco, deco); gl.uniform1f(St.u.uEpoch, st.epochShown);
   gl.uniform1f(St.u.uZoomF, zoomF); gl.uniform1f(St.u.uGain, gain); gl.uniform1f(St.u.uTheme, st.theme);
@@ -2789,7 +2819,7 @@ function render() {
   // ---- density of the catalogue (quarter resolution)
   const milky = deco * grow * (0.9 * wFar + 0.55 * wMid + 0.12 * wNear);
   gl.bindFramebuffer(gl.FRAMEBUFFER, dens.fbo); gl.viewport(0, 0, dens.w, dens.h);
-  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.clear(gl.COLOR_BUFFER_BIT); gl.blendFunc(gl.ONE, gl.ONE);
   if (milky > 0.001 && n > 0) {
     gl.useProgram(P.splat.p); setProj(P.splat);
     gl.uniform1i(P.splat.u.uPos, 0); gl.uniform1i(P.splat.u.uTexW, texW);
@@ -2798,7 +2828,7 @@ function render() {
   }
 
   // ---- bloom (night only, decoration)
-  const bloomOn = st.theme === 0 && deco > 0;
+  const bloomOn = (made || st.theme === 0) && deco > 0;
   gl.bindVertexArray(vaoFS);
   if (bloomOn) {
     gl.disable(gl.BLEND);
@@ -2824,7 +2854,7 @@ function render() {
   // ---- composite
   gl.disable(gl.BLEND);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
-  const Cp = P.comp; gl.useProgram(Cp.p);
+  const Cp = P.comp; gl.useProgram(Cp.p); if (made) { dress(gl, P, Cp, mt, reduceMotion, 5); gl.uniform4fv(Cp.u.uChart, made.chart); gl.uniform1f(Cp.u.uStereo ?? null, stereoShown); }
   bindTex(0, scene.tex); bindTex(1, mips[0].tex); bindTex(2, dens.tex);
   gl.uniform1i(Cp.u.uScene, 0); gl.uniform1i(Cp.u.uBloom, 1); gl.uniform1i(Cp.u.uDens, 2);
   gl.uniform2f(Cp.u.uVP, canvas.width, canvas.height); gl.uniform2f(Cp.u.uOff, cam.off[0] * dpr, cam.off[1] * dpr);
@@ -2990,7 +3020,7 @@ function updateArrangement(dt, instant = false) {
   show.stereo = step(show.stereo, stereoT);
   if (Math.abs(stereoT - show.stereo) < 1e-4) show.stereo = stereoT;
   stereoShown = show.stereo;
-  const th = a.ink && a.ink.condition != null ? a.ink.condition : st.userTheme;
+  const th = !made && a.ink && a.ink.condition != null ? a.ink.condition : condition();
   if (th !== st.theme) setTheme(th, instant);
   const by = a.order ? a.order.by : null;
   if (by !== orderBy) { orderBy = by; ordTarget = orderTargets(by); }
@@ -3895,6 +3925,7 @@ function showProposal(p) {
   amb.propAge = 0;
 }
 window.graph = {
+  wear: async (composition) => { const worn = await wear(composition); if (sched) sched.wake(); return worn; },
   direct: (list, opts) => { const r = hand.direct(list, opts); if (sched) sched.wake(); return r; },
   plan: (agent, request, target) => hand.request(agent, request, target ?? viewCentreCluster()),
   ask: (agent, request, target) => { const r = hand.direct(hand.request(agent, request, target ?? viewCentreCluster())); if (sched) sched.wake(); return r; },
@@ -4195,6 +4226,7 @@ const joinApp = () => mine.join({
 });
 basis(); projectAll();
 mine.place(milkyWay({
+  light: () => (made && !made.letters.dark ? made.letters : null),
   sky, project, edge: thetaMax, bring: bringPoints,
   view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, ''].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
 }), { after: canvas, sched });
