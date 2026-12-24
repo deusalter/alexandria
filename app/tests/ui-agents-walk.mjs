@@ -104,6 +104,16 @@ try {
     await waitForCondition(() => !fs.existsSync(launchers), 'the small program is still there');
   });
 
+  await check('an entry of the same name that is not from here stays as it is, and no other way is offered', async () => {
+    const theirs = { user: { alexandria: ['their-own-program', '--custom'] }, folders: {} };
+    await page.reload(); await stands('claude', 'Off');
+    for (const id of Object.keys(NAMES)) {
+      fs.writeFileSync(path.join(home, id + '.json'), JSON.stringify(theirs));
+      await press(id, 'Everywhere'); await own(id).getByRole('alert').getByText(`${NAMES[id]} already has another entry named "alexandria"`).waitFor(); await stands(id, 'Off');
+      equal([await own(id).getByRole('button', { name: 'Connect it yourself' }).count(), await commands(id)], [0, []], `What ${id} offers`); equal(entriesOf(home, id), theirs, `What ${id} has`);
+    }
+  });
+
   await check('no script failed', () => equal(errors, [], 'Errors'));
 } finally { for (const window of open) await window.close().catch(() => {}); await browser.close(); await srv.stop(false); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 process.exit(finish() ? 1 : 0);

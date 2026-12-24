@@ -793,6 +793,9 @@ async function entryNow(agent, place, deadline) {
   const res = await execAgentMcpCli(agent, 'get', agent === 'antigravity' ? ['mcp', 'list'] : ['mcp', 'get', SERVER_NAME], cwdOf(place), deadline).catch((err) => err);
   if (res.code !== 0) return /no mcp server/i.test(saidByCli(res)) ? { code: 0, entry: '' } : res;
   const said = String(res.stdout || '');
+  // Claude Code tells of the nearest one. One that stands in another of its lists is not in the way here.
+  const scope = agent === 'claude' && /^\s*scope:\s*(local|user|project)\b/im.exec(said)?.[1].toLowerCase();
+  if (scope && scope !== (place === EVERYWHERE ? 'user' : 'local')) return { code: 0, entry: '' };
   return { code: 0, entry: agent === 'antigravity' ? said.split(/\r?\n/).find((line) => line.split(/\s/)[0] === SERVER_NAME) || '' : /^\s*(command|url):/im.test(said) ? said.trim() : '' };
 }
 /** One of ours: from Settings, or made with the command Settings once offered to copy. */
@@ -915,17 +918,21 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
   // What the first one is given is what the next is offered.
   const offered = others ? {} : { scope: nextScope, projects: nextProjects };
   const deadline = until(CLI_BUDGET_MS, places.length);
-  const another = { code: 1, stderr: `${name} already has another entry named "${SERVER_NAME}". Remove it there, then connect again.` };
+  // By hand it would not go either: so this is no failure of the program (502), after which that way is offered.
+  const another = Object.assign(httpError(409, `${name} already has another entry named "${SERVER_NAME}". Remove it there, then connect again.`), { code: 1 });
+  const isAnothers = (now) => Boolean(now.code === 0 && now.entry && !isOurs(now.entry));
   /** Claude Code refuses a second entry of the same name; the other two would write over it without a word. */
   const inTheWay = async (place) => {
     if (agent === 'claude') return null;
     const now = await entryNow(agent, place, deadline);
     if (now.code !== 0) return now;
-    return now.entry && !isOurs(now.entry) ? another : null;
+    return isAnothers(now) ? another : null;
   };
   if (hand) {
-    // The command is not shown where it would write over somebody else's entry, if its CLI can say so.
-    if (!own?.connected && await inTheWay(places[0]) === another) throw httpError(409, another.stderr);
+    // The command is not shown where somebody else's entry stands, if its CLI can say so.
+    for (const place of places) {
+      if (!(own?.connected && own.places.includes(place)) && isAnothers(await entryNow(agent, place, deadline))) throw another;
+    }
     // An entry that is no longer needed stays written down: only the person can take it out.
     const all = [...places, ...(own?.places || []).filter((p) => !places.includes(p))];
     // What the CLI took before stands in it already, and so does what the person entered, once it has worked.
@@ -955,9 +962,7 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
         if (isOurs((await entryNow(agent, place, deadline)).entry || '')) {
           const gone = await cli('remove', place);
           res = gone.code === 0 ? await cli('add', place) : gone;
-        } else {
-          res = another;
-        }
+        } else res = another;
       }
       if (res.code === 0) continue;
       // One that was cut off may have written its entry all the same; one that refused has not.
@@ -1043,10 +1048,16 @@ async function takeOut(archiveDir, agent, places, deadline, { byHand = false, kn
   for (const place of places) {
     // Claude Code only removes the entry of a folder from inside that folder.
     if (place !== EVERYWHERE && !fsSync.existsSync(place)) { gone.push(place); continue; }
-    // Somebody else's entry of the same name is not ours to take out. Claude Code starts what it is asked about, so it is only asked where nothing of ours is written down.
-    if (agent !== 'claude' || !known) {
+    // Somebody else's entry of the same name is not ours to take out. Claude Code starts what it is asked about, so it is
+    // only asked where it did not take ours itself: nothing is written down, or the person was to enter it.
+    if (agent !== 'claude' || !known || byHand) {
       const now = await entryNow(agent, place, deadline);
       if (now.entry && !isOurs(now.entry)) continue;
+      if (byHand && now.code !== 0) {
+        left.push(place);
+        said.push(now.statusCode === 503 ? `Its entry is still in ${name}.` : saidByCli(now) || `${name} did not let go of the archive.`);
+        continue;
+      }
     }
     const args = buildExternalCliArgs({ agent, action: 'remove', launcherPath: getStableLauncherPath(), archiveDir, scope: place === EVERYWHERE ? 'all' : 'projects' });
     const res = await execAgentMcpCli(agent, 'remove', args, cwdOf(place), deadline).catch((err) => err);

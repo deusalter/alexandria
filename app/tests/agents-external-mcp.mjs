@@ -587,6 +587,54 @@ async function run() {
       }
     });
 
+    await check('somebody else\'s entry in Claude Code is never taken out, whether a press or the person was to enter ours', async () => {
+      const [a, b] = ['theirs-a', 'theirs-b'].map((name) => path.join(rootTmp, name));
+      for (const dir of [a, b]) await fs.mkdir(dir, { recursive: true });
+      const theirs = 'alexandria:\n  Scope: SCOPE config\n  Command: their-own-program\n';
+      let shelf, dumb = false; // what stands where; and a program that does not answer
+      const removed = [];
+      setExternalMcpExecHook(async ({ action, args, cwd }) => {
+        if (dumb) return { code: 1, stdout: '', stderr: 'Its settings are locked.' };
+        const all = args.includes('user'), at = all ? 'user' : cwd;
+        if (action === 'get') { const here = shelf[cwd] ? 'Local' : shelf.user ? 'User' : null; return here ? { code: 0, stdout: (shelf[cwd] || shelf.user).replace('SCOPE', here), stderr: '' } : { code: 1, stdout: '', stderr: 'No MCP server found with name: alexandria' }; }
+        if (action === 'add') { if (shelf[at]) return { code: 1, stdout: '', stderr: 'MCP server alexandria already exists' }; shelf[at] = 'alexandria:\n  Scope: SCOPE config\n  Command: alexandria-mcp\n'; return { code: 0, stdout: '', stderr: '' }; }
+        removed.push(at); if (!shelf[at]) return { code: 1, stdout: '', stderr: 'No MCP server named "alexandria" found' };
+        delete shelf[at]; return { code: 0, stdout: '', stderr: '' };
+      });
+      const to = (projects, byHand) => connectExternalAgent(archiveDir, 'claude', { scope: projects.length ? 'projects' : 'all', projects, byHand });
+      const refused = { statusCode: 409, message: /already has another entry/ };
+      const claude = async () => (await getExternalMcpStatus(archiveDir)).agents.find((x) => x.id === 'claude');
+      try {
+        // Everywhere: neither way, and Off has nothing to take out.
+        shelf = { user: theirs };
+        await assert.rejects(to([]), refused); await assert.rejects(to([], true), refused);
+        await disconnectExternalAgent(archiveDir, 'claude');
+        assert.deepEqual([shelf.user, (await claude()).connected, (await claude()).toAdd], [theirs, false, []]);
+
+        // In a second folder: the first goes on, the second is not taken, and Off takes out the first alone.
+        shelf = { [b]: theirs };
+        await to([a]); await assert.rejects(to([a, b]), refused); await assert.rejects(to([a, b], true), refused);
+        assert.deepEqual([(await claude()).connected, (await claude()).projects], [true, [a]]);
+        await disconnectExternalAgent(archiveDir, 'claude');
+        assert.deepEqual(shelf, { [b]: theirs });
+
+        // One for all folders is not in the way of one for this folder.
+        shelf = { user: theirs };
+        await to([a], true); assert.equal((await claude()).toAdd.length, 1);
+        await disconnectExternalAgent(archiveDir, 'claude'); assert.deepEqual([shelf, (await claude()).toRemove], [{ user: theirs }, []]);
+
+        // It could not be asked when the person chose to enter it: then it is asked before anything is taken out.
+        dumb = true; await to([], true);
+        await disconnectExternalAgent(archiveDir, 'claude'); assert.equal((await claude()).toRemove.length, 1, 'What is not known is left to the person');
+        dumb = false; removed.length = 0;
+        await disconnectExternalAgent(archiveDir, 'claude'); assert.deepEqual([shelf, removed, (await claude()).toRemove], [{ user: theirs }, [], []]);
+      } finally {
+        await disconnectExternalAgent(archiveDir, 'claude', { byHand: true });
+        await setExternalMcpConfig(archiveDir, { enabled: false });
+        resetExternalMcpExecHook();
+      }
+    });
+
     await check('entered by hand, each folder keeps its command until it has worked, whatever changes meanwhile', async () => {
       const [a, b] = ['by-hand-a', 'by-hand-b'].map((name) => path.join(rootTmp, name)), deep = path.join(a, 'by-hand-b');
       for (const dir of [b, deep]) await fs.mkdir(dir, { recursive: true });
