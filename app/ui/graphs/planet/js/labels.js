@@ -176,7 +176,7 @@ export function createLabels(host, S) {
     const hit = (r, id) => { for (const o of occ) if (o.of !== id && r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]) return true; return false; };
     // a name lies on nobody else's mark either
     for (const it of list) if (it.kind === 'massif' && it.alpha > 0.2) { const [sx, sy] = it.sx !== undefined ? [it.sx, it.sy] : toScreen(it.x, it.y, it.e); occ.push(Object.assign([sx - 7, sy - 7, sx + 7, sy + 7], { of: it.id })); }
-    for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; const b = e.getBoundingClientRect(); if (b.width && b.height && getComputedStyle(e).opacity !== '0') occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
+    for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; let b = e.getBoundingClientRect(); if (e.matches('#legend, #errata')) b = { left: e.offsetLeft, top: e.offsetTop, right: e.offsetLeft + b.width, bottom: e.offsetTop + b.height, width: b.width, height: b.height }; /* a leaf still coming in has its place already */ else if (getComputedStyle(e).opacity === '0') continue; if (b.width && b.height) occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
     for (const it of list) if (((it.kind === 'summit' && it.peak) || it.isSummit) && it.alpha > 0.2) { const [sx, sy] = toScreen(it.x, it.y, it.e); occ.push([sx - 8, sy - 8, sx + 8, sy + 8]); }
     const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (shown.has(b.id) ? 1.25 : 1)) - (a.pri * (shown.has(a.id) ? 1.25 : 1)));
     const accepted = new Map();
