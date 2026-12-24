@@ -7,7 +7,7 @@
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
 import { A, agentName, api } from '../archive.js';
-import { on } from '../bus.js';
+import { on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
@@ -39,9 +39,12 @@ for (const id of ['pixelfield', 'murmuration'])
     told: () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, id),
   });
 
-/** The graph of the picture you wear (mind/compositions.js), the one you chose with this theme, or the theme's own. */
+/** The picture the graph has on: the one an agent put there, or yours; or null. */
+const on = () => hand.layout.laid.worn || worn();
+export const dressed = () => (on()?.id ? on() : null);
+/** The graph of that picture (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
-  if (worn()) return worn().graph;
+  if (on()?.graph) return on().graph;
   const t = currentTheme(), chosen = store.get('graph.' + t.id, null);
   return GRAPHS[chosen] ? chosen : GRAPHS[t.graph] ? t.graph : 'celestial';
 }
@@ -192,8 +195,8 @@ window.addEventListener('message', ev => {
   }
 });
 // ---------- the picture it wears ----------
-/** The one you wear, if it is of this graph. */
-const due = gid => (worn()?.graph === gid ? worn() : null);
+/** The one that is on, if it is of this graph. */
+const due = gid => (dressed()?.graph === gid ? dressed() : null);
 /** Puts it on the graph, or takes it off, before you see it: what there is to wait for, or null when it wears what it should. */
 function dress(gid) {
   const rec = G.frames[gid], c = due(gid), id = c && pictureOf(c);
@@ -207,10 +210,10 @@ async function putOn(rec, c) {
   try {
     const made = c && (await all()).find(x => x.id === c.id);
     await rec.frame.contentWindow.graph.wear(made || null);
-    if (c && !made) wear(null); // its file has gone
+    if (c && !made) takesOff(); // its file has gone
   } catch (e) {
     toast(e.message, 6000);
-    wear(null);
+    takesOff();
   }
 }
 /** Until the graph stands there, its picture does, or its name if it wears none. */
@@ -228,9 +231,14 @@ function shows(c, src) {
   if (pic) veil.append(pic);
   return pic;
 }
-/** You put a picture on: that comes before what agents did to its graph, and before the graph one of them chose. */
+function takesOff() {
+  hand.graphChosen();
+  wear(null);
+}
+/** You put a picture on: that comes before what agents did to its graph, and before what one of them put there. */
 function puts(c, img) {
-  hand.userSuperseded('layout.arrange', 'graph', { noRender: true });
+  hand.graphChosen();
+  wear(c);
   if (hand.graphHeld(c.graph)) {
     hand.userSuperseded('graph.direct', null, { graph: c.graph, noRender: true });
     forget(c.graph);
@@ -352,8 +360,8 @@ const drawings = () => {
     on: g.id === cur,
     act: () => {
       store.set('graph.' + state.theme, g.id);
+      hand.graphChosen();
       if (worn()) wear(null);
-      hand.userSuperseded('layout.arrange', 'graph', { noRender: true }); // your choice comes before an agent's
       redraw({ keepScroll: false });
     },
   }));
@@ -381,8 +389,8 @@ function changed() {
 }
 /** There is nothing in the archive but, perhaps, notes of yours. */
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
-on('archive:changed', changed);
-on('notes:changed', () => { if (onlyNotes()) changed(); });
+heed('archive:changed', changed);
+heed('notes:changed', () => { if (onlyNotes()) changed(); });
 
 export function mount(main, route, app) {
   if (onlyNotes() && !written) {
@@ -403,25 +411,25 @@ export function mount(main, route, app) {
   }
   if (state.route.arg === 'pictures') {
     G.hide();
-    if (pictures) return pictures.picturesPlace(main, puts);
+    if (pictures) return pictures.picturesPlace(main, { dressed, puts, takesOff, fly });
     let left = false;
     picturesHere().then(() => left || app.again(), e => { console.error(e); if (!left) main.append(h('p', { class: 'err', role: 'alert' }, 'This place failed to draw: ' + e.message)); });
     return { late: true, destroy() { left = true; } };
   }
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
   const wanted = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph()); // an agent may have laid out another
-  const gid = wanted(),
-    made = worn()?.graph === gid ? worn() : null;
+  const gid = wanted(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
     h('span', { class: 'gn' }, made ? made.title : GRAPHS[gid].name),
-    made && h('span', { class: 'gn-by mk-name', 'data-agent': made.agent }, agentName(made.agent)),
+    made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
     arrow(),
   );
   const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures')),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over
   main.append(h('div', { class: 'page mind graph' }, stage, h('h1', { class: 'sr-only' }, 'Graph')));
+  all().catch(() => {}); // an agent may be asked to put one of them on
   card = graphCard(stage, tell, {
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),

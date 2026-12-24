@@ -43,10 +43,11 @@ import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
+const WHEN_SUPPORTED = new Set([...ARCHIVE_REF_VERBS, 'graph.compose', 'graph.wear']); // as in ../arrange.mjs
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
   'library.group', 'list.arrange', 'passages.gather', 'thread.follow', 'page.fold',
-  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'view.keep', 'view.revert',
+  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'graph.compose', 'graph.wear', 'view.keep', 'view.revert',
 ]);
 const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
@@ -1442,6 +1443,7 @@ export async function runConversationTurn(
     if (exclusionsForState.items.length > 0) {
       const exclMap = await loadArchiveExclusionMap(resolvedArchiveDir);
       const nextState = { ...state };
+      delete nextState.pictures; // a painting can have its title from something that is private now
       if (nextState.openText?.id && matchExclusion(exclusionsForState, nextState.openText.id, { textId: nextState.openText.id, workId: nextState.openText.workId, kind: 'text' }, exclMap)) {
         delete nextState.openText;
       }
@@ -1729,7 +1731,7 @@ export async function runConversationTurn(
           scope === 'shell' &&
           d &&
           typeof d.verb === 'string' &&
-          ARCHIVE_REF_VERBS.has(d.verb.trim()) &&
+          WHEN_SUPPORTED.has(d.verb.trim()) &&
           !(supportedSet && supportedSet.has(d.verb.trim()))
         ) {
           unsupportedRefused.push({
