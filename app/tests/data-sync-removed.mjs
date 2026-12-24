@@ -285,4 +285,5 @@ try {
   await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 }
 
+console.log(`failed: ${failed}`);
 if (failed) process.exit(1);
