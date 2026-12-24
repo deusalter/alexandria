@@ -35,10 +35,10 @@ export async function words(P, ctx) {
     const all = Math.round((run.scrollWidth + gap) / (wide() / n)), leaves = Math.ceil(all / n); if (all % n) run.append(blank);
     return Math.max(0, leaves - 1);
   }
-  /** Brings a leaf, and says above it which words it goes from and to. */
+  /** Brings a leaf, and says above it which words it goes from and to: where none begins, the one that goes on there. */
   function to(n) {
-    const end = last(); at = Math.min(end, Math.max(0, n)); run.scrollLeft = at * wide();
-    const here = [...run.querySelectorAll('.wd-word')].filter(b => leafOf(b) === at);
+    if (!page.isConnected) return; const end = last(); at = Math.min(end, Math.max(0, n)); run.scrollLeft = at * wide();
+    const upTo = [...run.querySelectorAll('.wd-word')].filter(b => leafOf(b) <= at), begin = upTo.filter(b => leafOf(b) === at), here = begin.length ? begin : upTo.slice(-1);
     guide.forEach((el, i) => { el.textContent = here.at(i ? -1 : 0)?.textContent || ''; });
     turn.forEach((b, i) => { const no = i ? at === end : !at; if (no && b === document.activeElement) turn[1 - i].focus(); b.disabled = no; b.hidden = !end; });
   }
@@ -59,7 +59,7 @@ export async function words(P, ctx) {
       if (!el.isConnected) return;
       const ipa = entries.flatMap(e => e.groups || []).flatMap(g => g.ipa || [])[0]?.value, means = h('div', { class: 'wd-means' }, entries.length ? entries.map(e => meaning(e, true)) : h('p', { class: 'lw-none' }, 'Not in the dictionary.'));
       el.querySelector('h3').after(ipa ? h('span', { class: 'lw-ipa wd-ipa' }, `/${ipa}/`) : '', means); el.classList.add('open'); b.setAttribute('aria-expanded', 'true');
-      for (const one of means.querySelectorAll('.lw-entry')) fold(one);
+      for (const one of means.querySelectorAll('.lw-entry')) fold(one, () => { whole(); to(leafOf(one)); });
       whole(); to(leafOf(b));
     } catch (e) { toast(e.message, 6000); } finally { b.ariaBusy = null; }
   }

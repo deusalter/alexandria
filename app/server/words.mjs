@@ -18,7 +18,7 @@ const read = (file) => fs.readFile(file, 'utf8').catch((e) => { if (e.code === '
 /** Every line, also one that cannot be read, which is kept as it is. */
 const linesOf = (raw) => (raw || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim()).map((line) => { let it = null; try { it = JSON.parse(line); } catch { /* it stays in the file */ } return { line, it: it && typeof it === 'object' ? it : null }; });
 const write = (file, raw, lines) => atomicWriteFile(file, lines.length ? lines.join('\n') + '\n' : '', 'utf8', { beforeRename: () => stillHolds(file, raw) });
-const change = (archiveDir, work) => enqueueWrite(archiveQueueKey(archiveDir, 'memory::words'), () => untilKept(async () => { const file = fileOf(archiveDir), raw = await read(file); return work(file, raw, linesOf(raw)); }));
+const change = (archiveDir, work) => enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), () => untilKept(async () => { const file = fileOf(archiveDir), raw = await read(file); return work(file, raw, linesOf(raw)); }));
 
 /** The sentence these letters stand in. Of a very long one the part about them, with … where it was cut. */
 export function sentenceAround(words, start, end, language = 'en') {
@@ -30,7 +30,7 @@ export function sentenceAround(words, start, end, language = 'en') {
   }
   from = first; while (/\s/.test(flat[from])) from++; while (to > end && /\s/.test(flat[to - 1])) to--;
   if (to - from <= LONGEST) return words.slice(from, to);
-  const room = Math.floor((LONGEST - (end - start)) / 2), space = (i, by) => { while (i > from && i < to && !/\s/.test(flat[i])) i += by; return i; };
+  const room = Math.floor((LONGEST - (end - start)) / 2), space = (i, by) => { let at = i; while (at > from && at < to && !/\s/.test(flat[at])) at += by; return Math.abs(at - i) < 40 ? at : /[\uDC00-\uDFFF]/.test(flat[i]) ? i + by : i; }; // or between two letters, in a script that has no spaces
   let a = start - room, z = end + room; if (a < from) { z += from - a; a = from; } if (z > to) { a = Math.max(from, a - (z - to)); z = to; }
   a = a > from ? space(a, 1) : from; z = z < to ? space(z, -1) : to;
   return (a > from ? '… ' : '') + words.slice(a, z).trim() + (z < to ? ' …' : '');
@@ -60,7 +60,7 @@ export async function keepWord(archiveDir, { workId, textId, block, start, end }
   const { code } = await passageLanguage(archiveDir, { workId, textId, blockId: block }), book = await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), {}).catch(() => ({}));
   const word = { id: 'word-' + crypto.randomBytes(5).toString('hex'), word: head, met: met.replace(/\s+/g, ' ').trim(), quote: sentenceAround(words, start, end, code || 'en'), workId, textId, target: block, start, end, title: book.title || '', date: new Date().toISOString() };
   return change(archiveDir, async (file, raw, lines) => {
-    const same = lines.find(({ it }) => it?.target === block && it.start === start)?.it; if (same) return { word: same };
+    const same = lines.find(({ it }) => it?.target === block && it.start === start && it.end === end)?.it; if (same) return { word: same };
     await write(file, raw, [...lines.map((l) => l.line), JSON.stringify(word)]); return { word };
   });
 }

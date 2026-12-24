@@ -29,6 +29,8 @@ await check('a word is kept with its sentence and its place, once for each place
   const dir = await archive(), book = path.join(dir, 'books', WORK, 'text', '001.json'), was = await fs.readFile(book, 'utf8'), { word } = await keepWord(dir, at('mizzen '));
   assert.deepEqual({ ...word, id: 0, date: 0 }, { id: 0, word: 'mizzen', met: 'mizzen', quote: '“The mizzen is gone, sir!”', workId: WORK, textId: TEXT, target: TEXT + ':2', start: SAID.indexOf('mizzen'), end: SAID.indexOf('mizzen') + 6, title: 'The Watch', date: 0 }); assert.ok(Date.now() - Date.parse(word.date) < 60000);
   assert.equal((await keepWord(dir, at('“The mizzen'.slice(5)))).word.id, word.id, 'the same place again');
+  const two = await archive(), text = path.join(two, 'books', WORK, 'text', '001.json'); await fs.writeFile(text, was.replace('They went below', 'They go over it')); const over = async (words) => (await keepWord(two, at(words, 3, 'They go over it'))).word;
+  const go = await over('go'), phrase = await over('go over'); assert.deepEqual([go.word, phrase.word], ['go', 'go over'], 'a word, and a phrase that begins with it'); assert.equal((await listWords(two)).length, 2);
   const more = (await keepWord(dir, at('mizzens'))).word; assert.deepEqual([more.word, more.met, more.quote], ['mizzen', 'mizzens', 'Nobody answered him; the zzyzx went over the mizzens and into the sea.']);
   const went = (await keepWord(dir, { ...at('went', 3, 'They went below') })).word; assert.deepEqual([went.word, went.quote], ['go', 'They went below\nat the second bell.'], 'a verse keeps its lines');
   assert.equal((await keepWord(dir, { ...at('bell', 'fn1', 'A bell is half an hour.') })).word.quote, 'A bell is half an hour.', 'in a printed note');
@@ -44,6 +46,7 @@ await check('what no dictionary knows is not kept, and neither is what is not in
 await check('a sentence is whole: “Mr.” does not end one, and of a very long one the part about the word is kept', async () => {
   const said = (word, text = SAID) => sentenceAround(text, text.indexOf(word), text.indexOf(word) + word.length); assert.equal(said('Starbuck'), 'It was Mr. Starbuck who had the watch.'); assert.equal(said('It'), 'It was Mr. Starbuck who had the watch.');
   const long = `${'over the sea and '.repeat(40)}mizzen${' under the sky and'.repeat(40)}`, part = said('mizzen', long); assert.ok(part.length < 330 && /^… \w.* mizzen .*\w …$/.test(part), part); assert.ok(long.includes(part.slice(2, -2)), 'word for word');
+  for (const sea of ['海', '𠮷']) { const dense = said('鯨', sea.repeat(400) + '鯨' + sea.repeat(400)); assert.ok(dense.length > 300 && dense.length < 330 && dense.isWellFormed() && new RegExp(`^… ${sea}+鯨${sea}+ …$`, 'u').test(dense), 'in a script without spaces: ' + dense); }
 });
 
 await check('one is taken out and comes back as it was; a line that cannot be read stays', async () => {

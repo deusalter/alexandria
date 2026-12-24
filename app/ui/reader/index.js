@@ -276,9 +276,9 @@ export function mount(host, route, ctx) {
   function lookUp(sel) {
     if (!look || !flow.active) return;
     panel.close(); line.close(); notes.hide();
-    const block = sel ? sel.parts[0].block : flow.place()?.block, word = sel && !sel.other && sel.quote.trim().length <= 80 ? sel.quote : '';
-    getSelection().removeAllRanges(); lookedUp = word && sel.parts.length === 1 ? { workId: book.work.id, textId: flow.active.id, block, start: sel.parts[0].start, end: sel.parts[0].end } : null;
-    look.show(word, { workId: book.work.id, textId: flow.active.id, blockId: block }, flow.active.col);
+    const block = sel ? sel.parts[0].block : flow.place()?.block, textId = sel?.parts[0].el.closest('.book')?.dataset.text || flow.active.id, word = sel && !sel.other && sel.quote.trim().length <= 80 ? sel.quote : '';
+    getSelection().removeAllRanges(); lookedUp = word && sel.parts.length === 1 ? { workId: book.work.id, textId, block, start: sel.parts[0].start, end: sel.parts[0].end } : null;
+    look.show(word, { workId: book.work.id, textId, blockId: block }, flow.active.col);
   }
 
   // ---- the number of a printed page brings that page ----
