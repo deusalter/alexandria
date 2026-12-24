@@ -98,7 +98,7 @@ async function change(archiveDir, id, fn, { inRequest = false } = {}) {
   }
 }
 
-/** The moment, and three digits by chance: two computers that are apart never give the same one. */
+/** The moment, and three digits by chance: so that two computers that are apart do not give the same one. */
 async function nextId(archiveDir) {
   for (;;) {
     const id = `e-${new Date().toISOString().replace(/\D/g, '').slice(2, 14)}${String(crypto.randomInt(1000)).padStart(3, '0')}`;
