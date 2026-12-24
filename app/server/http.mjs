@@ -26,6 +26,20 @@ export function sendJson(res, statusCode, payload, extraHeaders = {}) {
 }
 
 /**
+ * Aborts when whoever asked goes away before the answer is finished, also when they had already gone. Take it before
+ * the first thing you wait for: 'close' is said once, and what is asked of an agent after it is asked for nobody.
+ */
+export function untilGone(res) {
+  const controller = new AbortController();
+  const gone = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.on('close', gone);
+  if (res.destroyed) gone();
+  return controller;
+}
+
+/**
  * The whole body, when it had all arrived before the sender went and nobody has read any of it: a save made as
  * the window closes is still a save, however late it is read.
  */
