@@ -65,5 +65,5 @@ export function small(a, b, { slot, coming }) {
     for (const [x, from, n] of [[l, y + lean, a], [r, y - lean, b]]) { const down = (n ? 36 : 14) * u, at = 19 * u; cord(slot, g, { x, y: from, angle: 90, long: down, knots: n ? [[at, Math.min(6.4, .8 + 1.35 * Math.pow(n, .8)), 4.6 + Math.min(n, 6) * .25]] : [], seed: x, u, hits: Array.from({ length: Math.min(n, 5) }, (_, i, k = Math.min(n, 5)) => at + (i - (k - 1) / 2) * 4.2 * u) }); }
     el.replaceChildren(g);
   };
-  el._draw = () => ready({ slot, coming }, paint); return el;
+  el._draw = () => ready({ slot, coming }, paint); new ResizeObserver(el._draw).observe(el); return el;
 }

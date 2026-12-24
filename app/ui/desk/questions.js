@@ -213,7 +213,6 @@ export async function makeQuestions(o) {
   let beam = null, weighed = null;
   function weigh(parent) {
     beam?.stop(); beam = null; const el = main.querySelector('.ask-both'), id = parent.id; if (el) { const a = kept(parent.supports).length, b = kept(parent.contradicts).length; beam = hang(el, { slot: o.slot, coming: o.coming, for: a, against: b, was: weighed?.id === id ? weighed.lean : null }); weighed = { id, lean: beam.lean }; } else weighed = null;
-    for (const x of main.querySelectorAll('.ask-small')) x._draw();
   }
   side.addEventListener('keydown', (e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by || !e.target.matches('.ask-q, .ask-c')) return; e.preventDefault(); const all = [...side.querySelectorAll('.ask-q, .ask-c')], to = all[all.indexOf(e.target) + by]; to?.click(); });
   // As the archive has it now: [the project of these questions, the others, its notes].
