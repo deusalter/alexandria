@@ -98,6 +98,61 @@ async function look(srv, [width, height], least, arranged) {
       must(a[0] >= b[2] || b[0] >= a[2] || a[1] >= b[3] || b[1] >= a[3], `${name} and ${other} lie on each other`);
 }
 
+// The app says how much its card covers when the graph is ready, before anything is chosen, and again only when the window's size
+// changes. The card is there as long as something is chosen.
+const CARD = 380;
+const NAMES = {
+  pixelfield: () => window.__pf.titles().map(t => [t.name, t.box[2]]),
+  planet: () =>
+    [...document.querySelectorAll('#labels .lb .nm')]
+      .filter(el => getComputedStyle(el.closest('.lb')).opacity > 0.5 && el.getClientRects().length)
+      .map(el => [el.textContent, el.getBoundingClientRect().right]),
+};
+async function besideCard(srv, graph) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  await ctx.addInitScript(`
+    window.namesNow = ${NAMES[graph]};
+    window.underCard = () => namesNow().filter(([, right]) => right > innerWidth - ${CARD} + 1).map(([name]) => name);`);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(90000);
+  await page.goto(`${srv.baseUrl}/ui/graphs/${graph}/index.html?embed=1&hosted=1`);
+  await page.waitForFunction(() => window.graph?.resting?.() && window.namesNow().length > 5);
+  const ask = m => page.evaluate(m => window.postMessage({ type: 'graph.control', ...m }, '*'), m);
+  await ask({ op: 'room', right: CARD, bottom: 64 });
+  await page.waitForFunction(() => window.graph.resting() && window.underCard().length); // with nothing chosen the whole window is the graph's
+  const clear = async when => {
+    await page.waitForTimeout(400); // it was clear a moment ago as well: let what was asked for begin
+    await page
+      .waitForFunction(() => window.graph.resting() && window.namesNow().length && !window.underCard().length, null, { timeout: 10000 })
+      .catch(() => {});
+    const left = await page.evaluate(() => window.underCard());
+    must(!left.length, `${when}, under the card: ${left.join(', ')}`);
+  };
+  // on the globe the first click goes down to a mountain, and the next one chooses
+  const chosen = () => page.evaluate(() => window.graph.lit().length);
+  for (let i = 0; i < 20 && !(await chosen()); i++) {
+    await page.waitForFunction(() => window.graph.resting());
+    const places = await page.evaluate(
+      card =>
+        Array.from({ length: 200 }, (_, i) => window.graph.at(i)).filter(
+          p => p && p[0] > 60 && p[0] < innerWidth - card && p[1] > 60 && p[1] < 700,
+        ),
+      CARD,
+    );
+    must(places.length, 'nothing is in sight');
+    await page.mouse.click(...places[i % places.length]);
+  }
+  must(await chosen(), 'nothing could be chosen');
+  await clear('chosen with a click');
+  await ask({ op: 'whole' });
+  await clear('the whole graph again');
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.waitForFunction(() => innerWidth === 1100);
+  await clear('1100 wide');
+  await ctx.close();
+}
+
 try {
   browser = await launchBrowser();
   for (const [shelf, { books, sizes }] of Object.entries(SHELVES)) {
@@ -112,6 +167,9 @@ try {
         );
       if (!books)
         await runner.check(`${shelf}, two of them pushed together by an agent: no title on another`, () => look(srv, SMALL, 8, TOGETHER));
+      if (!books)
+        for (const graph of Object.keys(NAMES))
+          await runner.check(`${shelf} in ${graph}, with one chosen: no title stands under the card`, () => besideCard(srv, graph));
     } finally {
       await srv.stop(true);
     }
