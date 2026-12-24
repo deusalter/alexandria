@@ -7,7 +7,7 @@ import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
 import { COMMON, fold, holds, marked, seek, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
-import { asRead, fileName, forget, isNote, lastNotes, stem, toNote, wasIn } from './mind/folders.js';
+import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
 import { capitals, languageOf, runs } from './script.js';
 import { choice, toast } from './pieces.js';
@@ -173,7 +173,7 @@ function toNamed() { const name = newName(); if (name) open(called() || { run: (
 /** A note of the name you typed, made and opened. One that is there already is opened. */
 async function makeNote(name) {
   let path = name + '.md';
-  try { path = (await api('POST', '/api/notes/file', { title: name, content: '' })).note.path; }
+  try { path = (await api('POST', '/api/notes/file', { title: name, content: '' })).note.path; nowMade(path); }
   catch (e) { if (e.status !== 409) return toast('The note was not made. ' + e.message); }
   forget(); emit('notes:changed'); go(toNote(path));
 }
