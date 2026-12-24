@@ -987,8 +987,10 @@ try {
     await fold(short);
     await page.locator('.shut').first().waitFor();
     await page.evaluate(id => { // it stands right under the bar, whole
-      const el = document.querySelector(`[data-block="${id}"]`), s = el.closest('.scroller');
-      s.scrollTop += el.getBoundingClientRect().top - s.getBoundingClientRect().top - 8;
+      const el = document.querySelector(`[data-block="${id}"]`);
+      let s = el.parentElement;
+      while (s.parentElement && !/auto|scroll/.test(getComputedStyle(s).overflowY)) s = s.parentElement;
+      s.scrollTop += el.getBoundingClientRect().top - 70;
     }, short);
     await quiet();
     await page.keyboard.press('@');
