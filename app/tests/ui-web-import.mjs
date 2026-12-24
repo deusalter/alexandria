@@ -138,6 +138,16 @@ try {
     await waitForCondition(async () => !(await page.locator('.adding').isVisible()), 'failed URL not dismissed');
   });
 
+  await runner.check('an address the archive answers late is followed to its end, and one it did not take stays in the list', async () => {
+    const says = (what, why) => waitForCondition(async () => new RegExp(`^${what}$`).test(await page.locator('.adding').innerText().catch(() => '')), why).catch(async (e) => { throw new Error(e.message + ': ' + await page.locator('.adding').innerText()); });
+    const give = async (url) => { await page.locator('.lib-from').focus(); await page.keyboard.press('ArrowDown'); await page.waitForSelector('.menu-list'); await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.waitForSelector('.adding-url-in'); await page.keyboard.type(url); await page.keyboard.press('Enter'); };
+    const late = async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.continue(); }, refused = (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Not now.' }) });
+    await page.route('**/api/import/url', refused); await give('https://first.invalid/page'); await says('1 not added', 'it is not said'); await page.unroute('**/api/import/url', refused);
+    await page.route('**/api/import/url', late); await give('https://second.invalid/page'); await says('2 not added', 'the late one is not followed'); await page.unroute('**/api/import/url', late);
+    await page.locator('.adding > .word').first().click(); for (let n = 2; n; n--) { await waitForCondition(async () => await page.locator('.adding-row').count() === n, 'not ' + n + ' in the list'); await page.locator('.adding-row button', { hasText: 'Leave it' }).first().click(); }
+    await waitForCondition(async () => !(await page.locator('.adding').isVisible()), 'the line stays');
+  });
+
   await runner.check('changed web page shows its title, "Changed since. Take the new one?" with Yes and No; No keeps old, Yes replaces keeping marks', async () => {
     // Stage a newer copy of the saved web page, write a paused state:'same', sameReason:'changed' item,
     // and restart the real server so it loads the persisted queue item cleanly.
