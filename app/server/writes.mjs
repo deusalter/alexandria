@@ -9,6 +9,7 @@ import {
   areSameFile,
   copyToTrash,
   moveToTrash,
+  trashNameStart,
   renameWithRetry,
   annotationRevision,
   contentRevision,
@@ -95,10 +96,8 @@ function annotationConflictError(currentObj, currentRev, message = 'This note ch
 
 async function trashAnnotationLine(archiveDir, workId, id, rawLine, { removed = false } = {}) {
   const trashDir = safeResolve(archiveDir, '.trash');
-  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
-  const unique = crypto.randomBytes(4).toString('hex');
   const { start, end } = removedMarkName(workId, id);
-  const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-${start}${removed ? end : end.replace('__removed', '')}`);
+  const trashPath = safeResolve(trashDir, `${trashNameStart(!removed)}${start}${removed ? end : end.replace('__removed', '')}`);
   await atomicWriteFile(trashPath, `${rawLine}\n`, 'utf8');
   return trashPath;
 }
