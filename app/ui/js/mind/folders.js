@@ -556,6 +556,8 @@ export const asRead = s =>
     .replace(/[*_=~]{2}|`/g, '');
 const PART = 200, // so many notes of a folder at a time
   come = new Map(); // folder → how many of them you had come to
+let back = 0; // where you were in the page that Back has brought you to
+on('route', o => (back = o?.restore || 0));
 /** The folder on the page: its notes, the last one written on first. */
 export async function contents(P) {
   P.redrawFolder = async () => {
@@ -649,6 +651,8 @@ export async function contents(P) {
       some.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
+  if (back && P.leaf.children.length === 1) P.leaf.firstElementChild.scrollTop = back;
+  back = 0;
 }
 
 // ---------- the trash ----------
