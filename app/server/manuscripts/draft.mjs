@@ -25,6 +25,7 @@ import {
   formatChapterId,
   formatChapterKey,
   hashBytes,
+  isManuscriptId,
   isSameFileName,
   listDirSafe,
   lastNumberIn,
@@ -373,15 +374,16 @@ async function shownBeside(archiveDir, msId, meta, besides = null) {
 /**
  * `shown` are files of yours that the draft shows so far without their being in `manuscript.json`, `chapters` those that stand
  * there now. When one of these has the number of such a file, or the one its name begins with, the file would be taken for what
- * an interrupted save left, and not be shown any more. Then all of them are listed, each with its number, or the next free one.
+ * an interrupted save left, and not be shown any more. Then all of them are listed, each with its number, or the next free one;
+ * with `always` also when none has.
  * What the app itself kept from Obsidian is not yours to list, nor another computer's version of a chapter that is there again:
  * both are shown beside their chapter, and the first as a chapter while that is gone.
  */
-function listYours(msId, shown, chapters, nextN) {
+function listYours(msId, shown, chapters, nextN, always = false) {
   const taken = new Set(chapters.map((c) => Number(c?.n)).filter(Number.isInteger));
   const files = chapters.map((c) => c?.file).filter((f) => typeof f === 'string' && f), names = [...files, ...shown.map((u) => u.file)];
   const rest = shown.filter((u) => !files.some((f) => isSameFileName(f, u.file)) && !isKeptFromObsidian(u.file) && copyOfChapter(u.file, names) === null);
-  if (!rest.some((u) => taken.has(u.n) || taken.has(Number(/^\d+/.exec(u.file)?.[0])))) return { yours: [], nextN };
+  if (!always && !rest.some((u) => taken.has(u.n) || taken.has(Number(/^\d+/.exec(u.file)?.[0])))) return { yours: [], nextN };
   let next = Math.max(nextN, ...rest.map((u) => (taken.has(u.n) ? 0 : u.n + 1)));
   const yours = rest.map((u) => {
     const n = taken.has(u.n) ? next++ : u.n;
@@ -427,6 +429,27 @@ export function bringChapterBack(archiveDir, msId, { was, order, names, file }) 
     chapters.push(...yours);
     await atomicWriteJson(metaPath, { ...meta, words: chapters.reduce((sum, c) => sum + (Number(c?.words) || 0), 0), nextN, chapters });
     return true;
+  });
+}
+
+/**
+ * Before a rule is made for the chapter `ref` (`<draft>/<number>`): the number of a file of yours goes by the names beside
+ * it until the draft is saved, and the rule would pass to another file with the next one that you add. So the numbers that
+ * you see are written down.
+ */
+export async function keepNumbersFor(archiveDir, ref) {
+  const [, msId, n] = /^([^/]+)\/(\d+)$/.exec(ref) || [];
+  if (!isManuscriptId(msId)) return;
+  await withManuscriptLock(archiveDir, msId, async () => {
+    const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null);
+    if (!meta || typeof meta !== 'object') return;
+    const chapters = Array.isArray(meta.chapters) ? meta.chapters : [];
+    const shown = await shownBeside(archiveDir, msId, meta);
+    if (!shown.some((u) => u.n === Number(n))) return;
+    const { yours, nextN } = listYours(msId, shown, chapters, await computeNextN(archiveDir, msId, meta), true);
+    if (!yours.length) return;
+    const words = yours.reduce((sum, c) => sum + c.words, Number(meta.words) || 0);
+    await atomicWriteJson(manuscriptMetaPath(archiveDir, msId), { ...meta, words, nextN, chapters: [...chapters, ...yours] });
   });
 }
 

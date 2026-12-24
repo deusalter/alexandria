@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { filterPriorTurnsForPrivacy } from '../server/agents/threads.mjs';
+import { startServer } from '../server/index.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
 import { createManuscript } from '../server/writes.mjs';
@@ -59,6 +60,32 @@ try {
     await fs.writeFile(path.join(at, 'epilogue.md'), 'It is written anew, and shorter.\n');
     await setExclusion(dir, chapter.id, true);
     assert.deepEqual(await sentAgain(dir), ['two']);
+  });
+  await check('and it stays that chapter when another file of yours comes before it', async () => {
+    const { dir, chapter } = await draftWith('epilogue.md');
+    const id = chapter.id.split('/')[0];
+    const at = path.join(dir, 'manuscripts', id);
+    const server = await startServer({ archiveDir: dir, port: 0 });
+    const say = async (body) => {
+      const res = await fetch(`http://127.0.0.1:${server.port}/api/privacy/exclusions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': server.token }, body: JSON.stringify(body) });
+      assert.equal(res.status, 200, await res.text());
+    };
+    const shown = async () => Object.fromEntries((await getDraft(dir, id)).manuscript.chapters.map((c) => [c.file, c.id]));
+    try {
+      await say({ ref: chapter.id });
+      await fs.writeFile(path.join(at, 'aardvark.md'), 'Nobody minds this one.\n');
+      assert.equal((await shown())['epilogue.md'], chapter.id, 'the number');
+      assert.deepEqual(await sentAgain(dir), ['two']);
+
+      // The other way about: the draft is closed, and one chapter of it open.
+      const open = (await shown())['aardvark.md'];
+      await say({ ref: id });
+      await say({ ref: open, allow: true });
+      await fs.writeFile(path.join(at, 'aaa.md'), `${OPEN}\n`);
+      assert.equal((await shown())['aardvark.md'], open, 'the number of the open one');
+    } finally {
+      await server.close();
+    }
   });
 } finally {
   await fs.rm(root, { recursive: true, force: true });

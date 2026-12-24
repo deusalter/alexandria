@@ -37,6 +37,7 @@ import {
   deleteProposedNote,
 } from '../memory/index.mjs';
 import { loadArchive } from '../archive.mjs';
+import { keepNumbersFor } from '../manuscripts/draft.mjs';
 import {
   getExternalMcpStatus,
   changeExternalLimits,
@@ -450,6 +451,7 @@ export const routes = [
       }
       const ref = typeof body.ref === 'string' ? body.ref.trim() : '';
       if (!ref) throw httpError(400, 'ref is required.');
+      await keepNumbersFor(archiveDir, ref);
       let exclusions;
       if (body.allow === true) {
         exclusions = await setAllowance(archiveDir, ref, true, {
