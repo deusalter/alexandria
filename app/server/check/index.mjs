@@ -201,28 +201,25 @@ function inItsTurn(dir, rel, work) {
 
 /** Rules that keep notes from agents follow a note when it moves. One that comes back to an old place may need its own. */
 async function keepPrivate(dir, items) {
-  const days = new Map();
-  const packed = new Map(); // from a backup: how private it was that day, the backup says itself
-  for (const item of items) {
-    if (item.code !== 'gone' || !item.file.startsWith('memory/notes/')) continue;
-    if (item.fix.backup) packed.set(item.fix.backup, [...(packed.get(item.fix.backup) || []), item.file]);
-    else if (item.fix.versionId?.startsWith('snap:')) days.set(item.fix.versionId, [...(days.get(item.fix.versionId) || []), item]);
+  const days = new Map(); // the days and the backups they come from, each with its notes
+  for (const { file, fix } of items) {
+    if (fix.kind !== 'restore' || !file.startsWith('memory/notes/')) continue;
+    const from = fix.backup || fix.versionId;
+    days.set(from, [...(days.get(from) || []), file]);
   }
-  if (!days.size && !packed.size) return [];
+  if (!days.size) return [];
   const { loadPageVersionBytes, readAllSnapshotManifests } = await import('../history/engine.mjs');
   const { keepNotesPrivate, notesToKeepPrivate } = await import('../history/restore-privacy.mjs');
   const kept = [];
-  for (const record of await readAllSnapshotManifests(dir)) {
-    const back = [];
-    for (const item of days.get(`snap:${record.id}`) || []) {
-      const was = await loadPageVersionBytes(dir, item.file, item.fix.versionId).catch(() => null);
-      if (was) back.push({ path: item.file, existedBefore: false, buf: was.buf });
-    }
-    if (back.length) kept.push(...await notesToKeepPrivate(dir, record, back));
-  }
-  for (const [file, rels] of packed) {
-    const { record, notes } = await dayOfBackup(file, rels).catch(() => ({ notes: [] })); // it gives nothing any more
-    if (notes.length) kept.push(...await notesToKeepPrivate(dir, record, notes.map((n) => ({ ...n, existedBefore: false }))));
+  const records = new Map((await readAllSnapshotManifests(dir)).map((r) => [`snap:${r.id}`, r]));
+  for (const [from, rels] of days) {
+    let record = records.get(from);
+    let notes = [];
+    if (record) notes = await Promise.all(rels.map(async (rel) => ({ path: rel, buf: (await loadPageVersionBytes(dir, rel, from).catch(() => null))?.buf })));
+    else ({ record, notes } = await dayOfBackup(from, rels).catch(() => ({ notes: [] }))); // how private it was that day, the backup says itself
+    // One that is still there has none of its words any more: it comes back as if it had been gone. What cannot be read here may be read a moment later, so it is in the list too.
+    const back = rels.map((rel) => ({ path: rel, existedBefore: false, buf: record && notes.find((n) => n.path === rel)?.buf }));
+    kept.push(...await notesToKeepPrivate(dir, record || { files: [] }, back));
   }
   if (kept.length) await keepNotesPrivate(dir, kept);
   return kept;

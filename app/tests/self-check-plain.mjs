@@ -163,6 +163,74 @@ await check('what counts for a note from a backup is what the backup itself let 
   await close(dir);
 });
 
+const allows = async (dir, note) => evaluateAgentAccess(await readPrivacyDoc(dir), note).allowed;
+const HARBOUR = 'memory/notes/harbour.md';
+
+await check('the day in the name of a backup is the day in Greenwich, wherever you are', async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/Los_Angeles';
+  try {
+    const dir = await archive('west');
+    await setEntityAgentAccess(dir, [{ ref: 'note-folder:secret', kind: 'note-folder', label: 'secret', allowAgents: false }]);
+    await updateBackupSettings(dir, { enabled: true, folder: path.join(root, 'west-backups') });
+    const day = Date.parse(`${new Date(Date.now() - 2 * DAY).toISOString().slice(0, 10)}T00:00:00Z`);
+    const at = (hour) => new Date(day + hour * 3600000);
+    await runScheduledBackupIfDue(dir, { now: at(2) });
+    await put(dir, 'memory/notes/secret/harbour.md', FILES[HARBOUR]); // it was private for two hours
+    await captureArchiveSnapshot(dir, { auto: true, now: at(4).getTime(), day: todayIso(at(4)) });
+    await lose(dir, 'memory/notes/secret/harbour.md');
+    await run(dir);
+    await spoilCopy(dir, FILES[HARBOUR]);
+    await lose(dir, HARBOUR);
+    const item = (await run(dir)).find((i) => i.file === HARBOUR);
+    assert.equal(item.fix.kind, 'restore');
+    await resolveCheck(dir, { id: item.id });
+    assert.equal(await read(dir, HARBOUR), FILES[HARBOUR]);
+    assert.equal(await allows(dir, 'harbour.md'), false);
+    await close(dir);
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
+});
+
+await check('a backup that cannot say how private its notes were gives them back private', async () => {
+  for (const broken of ['privacy/exclusions.json', 'memory/notes/open.md']) {
+    const name = `mute-${path.basename(broken, path.extname(broken))}`;
+    const dir = await archive(name, { backup: true, hidden: 'harbour' });
+    const [zip] = (await fs.readdir(path.join(root, `${name}-backups`))).filter((f) => f.endsWith('.zip'));
+    const file = path.join(root, `${name}-backups`, zip), bytes = await fs.readFile(file);
+    bytes.fill(0, bytes.lastIndexOf('PK\u0003\u0004', bytes.indexOf(broken)), bytes.indexOf(broken) - 26); // where the entry begins
+    await fs.writeFile(file, bytes);
+    await hide(dir, 'harbour', true); // so that only the backup knows it was private
+    await spoilCopy(dir, FILES[HARBOUR]);
+    await lose(dir, HARBOUR);
+    const [item] = await run(dir);
+    assert.equal(item.fix.kind, 'restore', broken);
+    await resolveCheck(dir, { id: item.id });
+    assert.equal(await read(dir, HARBOUR), FILES[HARBOUR]);
+    assert.equal(await allows(dir, 'harbour.md'), false, broken);
+    await close(dir);
+  }
+});
+
+await check('a note that is still there without its words comes back as private as one that was gone', async () => {
+  for (const [name, backup] of [['blank-packed', true], ['blank-day', false]]) {
+    const dir = await archive(name, { backup });
+    await hide(dir, 'open');
+    if (backup) await spoilDays(dir);
+    const nothing = '\0'.repeat(64);
+    await put(dir, HARBOUR, nothing);
+    const [item] = await run(dir);
+    assert.deepEqual([item.file, item.fix.kind], [HARBOUR, 'restore']);
+    const { undo } = await resolveCheck(dir, { id: item.id });
+    assert.equal(await read(dir, HARBOUR), FILES[HARBOUR]);
+    assert.equal(await allows(dir, 'harbour.md'), false, name);
+    await resolveCheck(dir, { undo });
+    assert.deepEqual([await read(dir, HARBOUR), await allows(dir, 'harbour.md')], [nothing, true], 'Undo takes the rule away again');
+    await close(dir);
+  }
+});
+
 await check('what a day of the history gave the last time, and gives no more, is looked for in the backups', async () => {
   const dir = await archive('turns', { backup: true });
   await spoilCopy(dir, FILES['memory/notes/open.md']);

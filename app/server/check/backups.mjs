@@ -112,19 +112,19 @@ export async function findFilesInBackups(rels, { backups, sound, until = Infinit
 
 /**
  * Notes as a backup has them, and the backup as a day of the history: which notes there were, and which of them agents
- * could read. A copy of it may be newer than what is in it, so the day in its name counts.
+ * could read. A copy of it may be newer than what is in it, so the day in its name counts: that is the day in Greenwich.
  */
 export async function dayOfBackup(file, rels) {
   const { openBackup } = await import('../export/backup.mjs');
   const RULES = 'privacy/exclusions.json';
-  const day = Date.parse(`${/\d{4}-\d\d-\d\d/.exec(path.basename(file))?.[0]}T00:00:00`);
+  const day = Date.parse(`${/\d{4}-\d\d-\d\d/.exec(path.basename(file))?.[0]}T00:00:00Z`);
   const backup = await openBackup(file, (rel) => rel === RULES || rel.startsWith('memory/notes/'));
   try {
     const read = (rel) => backup.read(rel).catch(() => null);
     const files = await Promise.all([...backup.files.keys()].map(async (rel) => ({ path: rel, ...(rel === RULES ? { buf: await read(rel) } : {}) })));
     const notes = [];
     for (const rel of rels) if (backup.files.has(rel)) notes.push({ path: rel, buf: await read(rel) });
-    return { record: { at: new Date(day || 0).toISOString(), files }, notes: notes.filter((n) => n.buf) };
+    return { record: { at: new Date(day || 0).toISOString(), files }, notes };
   } finally {
     await backup.close();
   }
