@@ -47,6 +47,8 @@ export async function makeQuestions(o) {
   // One after another, so that what you write is kept in the order you wrote it, also when the page is drawn anew meanwhile.
   const run = (what) => { const next = (queues.get(scopeId) || Promise.resolve()).then(what); queues.set(scopeId, next.catch(() => {})); return next.then((x) => { hush(); return x; }, (e) => { if (!dead) tell('It could not be kept. ' + e.message); throw e; }); };
   // Undo stands beside whatever is said, until you write something new. While you press it, it stays, and does what it says.
+  // What was taken away before it waits behind it, the last first.
+  const behind = (x) => { let b = x?.before; while (b?.done) b = b.before; return b || null; };
   let said = 0; const hush = () => { const at = said, now = () => { if (!dead && at === said) tell(); }; if (down) down.then(now); else now(); };
   const tell = (text = '') => { said++; const back = gone; say.replaceChildren((text || (gone ? 'Taken away' : '')) + (gone ? ' ' : ''), gone ? h('button', { type: 'button', class: 'word', onclick: () => undo(back) }, 'Undo') : ''); };
   // The name of a book that is not in the Library is asked for once, when a passage of it stands here.
@@ -59,12 +61,12 @@ export async function makeQuestions(o) {
   async function remove(n) {
     const was = { ...open }, taken = []; let failed = '';
     try { await run(async () => { for (const { id } of [n, ...under(n.id)].reverse()) { const x = notes.find((y) => y.id === id); /* as it is now: you may have written in it on the way to Remove */ if (!x) continue; await o.api('DELETE', url(id)); notes = notes.filter((y) => y.id !== id); noting.delete(id); taken.unshift(x); } }); } catch (e) { failed = 'Not all of it could be taken away. ' + e.message; if (!dead && !taken.length) tell('It could not be taken away. ' + e.message); }
-    if (dead || !taken.length) return; gone = { all: taken, was }; draw(); offer(failed);
+    if (dead || !taken.length) return; gone = { all: taken, was, before: gone }; draw(); offer(failed);
   }
   async function undo(back) {
     if (back.busy || back.done) return; gone ||= back; /* leaving a line to press it may have taken away something else */ back.busy = true; let failed = '';
     try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } while (back.all?.length) { const { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds } = back.all[0]; notes.push((await o.api('POST', url(), { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds })).note); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
-    back.busy = false; if (dead) return; if (failed) { gone = back; draw(); offer(failed); return; } back.done = true; if (gone === back) gone = null; tell(); open = back.was; draw(); if (back.note && document.activeElement === document.body) root.querySelector(`[data-key="evidence:${CSS.escape(back.note.id)}"]`)?.focus();
+    back.busy = false; if (dead) return; if (failed) { gone = back; draw(); offer(failed); return; } back.done = true; if (gone === back) gone = behind(back); tell(); open = back.was; draw(); if (document.activeElement === document.body) (back.note ? root.querySelector(`[data-key="evidence:${CSS.escape(back.note.id)}"]`) : list.querySelector('.on'))?.focus();
   }
 
   // Words that could not be kept wait for their line to be on the page again.
@@ -83,12 +85,12 @@ export async function makeQuestions(o) {
     const line = () => root.querySelector(`textarea[data-key="${CSS.escape(k)}"]`), settle = () => { writing.delete(n.id); const l = line(); if (l) { const v = l.value; l.defaultValue = was(); l.value = v; } };
     const keep = () => {
       const v = t.value.replace(/\s*\n\s*/g, ' ').trim(), old = was(); if (v === old || !n.id) return; if (!v && !quote) { t.value = old; return; }
-      const there = { ...open }, key = mine(k), nth = (tries.get(key) || 0) + 1, last = () => tries.get(key) === nth; tries.set(key, nth); writing.set(n.id, v || quote); refused.delete(key); lost.delete(k); going.add(t); after?.(v);
+      const before = v ? null : gone, there = { ...open }, key = mine(k), nth = (tries.get(key) || 0) + 1, last = () => tries.get(key) === nth; tries.set(key, nth); writing.set(n.id, v || quote); refused.delete(key); lost.delete(k); going.add(t); after?.(v);
       // What comes back for words you have changed again since says nothing any more.
       change(n, { title: v || quote }).finally(() => going.delete(t)).then(() => {
         if (lost.get(k) === v) lost.delete(k); if (!last()) return; settle(); after?.(v); if (v) return;
-        noting[line() === document.activeElement ? 'add' : 'delete'](n.id); /* you may be in it again, writing another */ gone = { note: { id: n.id, title: old }, was: there }; const nowhere = document.activeElement === document.body; again('', () => false).then(() => { if (dead) return; tell(); if (nowhere) say.querySelector('button')?.focus(); });
-      }, () => { if (!last()) return; settle(); if (v) { refused.add(key); if (dead || !line()) lost.set(k, v); } if (dead) return; after?.(was()); if (v) return; const l = line(); if (!l) return; /* a note that could not go is there as it was */ if (!l.value.trim()) l.value = was(); if (document.activeElement === document.body) { l.focus(); l.setSelectionRange(l.value.length, l.value.length); } });
+        noting[line() === document.activeElement ? 'add' : 'delete'](n.id); /* you may be in it again, writing another */ gone = { note: { id: n.id, title: old }, was: there, before: gone || before }; const nowhere = document.activeElement === document.body; again('', () => false).then(() => { if (dead) return; tell(); if (nowhere) say.querySelector('button')?.focus(); });
+      }, (e) => { if (!last()) return; settle(); if (v) { refused.add(key); if (dead || !line()) lost.set(k, v); } if (dead) return; after?.(was()); if (v) return; if (lost.get(k) === '') lost.delete(k); if (before && !gone) { gone = before; tell('It could not be kept. ' + e.message); } const l = line(); if (!l) return; /* a note that could not go is there as it was */ if (!l.value.trim()) l.value = was(); if (document.activeElement === document.body) { l.focus(); l.setSelectionRange(l.value.length, l.value.length); } });
     };
     t.addEventListener('blur', () => { if (!drawing) keep(); }); t.readOnly = !n.id;
     // Enter goes on to the next line, Esc puts the words back as they were, and pressed again goes to their place in the list. A note left empty goes away, and says itself where you are then.
