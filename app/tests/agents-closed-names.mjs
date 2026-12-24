@@ -352,10 +352,13 @@ await check('whatever way a link is written, neither its target nor its words sa
           // Each in its plain place, and in one of the others.
           for (const place of [places[0], places[1 + (turn % (places.length - 1))]]) {
             const text = place(form(t, word(name)));
-            const sent = withoutNames(all, text);
             tried += 1;
-            if (says.test(plain(sent))) wrong.push(`${text}  →  ${sent}`);
-            else if (withoutNames(all, sent) !== sent) wrong.push(`twice: ${text}  →  ${sent}  →  ${withoutNames(all, sent)}`);
+            // As a text that may be cut short, and as one that is whole.
+            for (const whole of [false, true]) {
+              const sent = withoutNames(all, text, { whole });
+              if (says.test(plain(sent))) wrong.push(`${whole ? 'whole: ' : ''}${text}  →  ${sent}`);
+              else if (withoutNames(all, sent) !== sent) wrong.push(`twice: ${text}  →  ${sent}  →  ${withoutNames(all, sent)}`);
+            }
           }
           turn += 1;
         }
