@@ -2724,6 +2724,7 @@ export async function importObsidianVault(
               subjects: [],
               motifs: [],
               acquired: today,
+              addedAt: new Date().toISOString(), // `acquired` is only a day: this keeps the order in which the books of one day came
               lastOpened: null,
               status: 'unread',
               progress: 0,
@@ -2744,6 +2745,7 @@ export async function importObsidianVault(
               sourcePath: file.relPath,
               textIds: [textId],
             };
+            if (existingWorkMeta && !existingWorkMeta.addedAt) delete workMeta.addedAt; // it came before moments were kept, and has only its day
             await atomicWriteJson(safeResolve(bookDir, 'meta.json'), workMeta);
 
             if (cls.status === 'changed') updated += 1;
