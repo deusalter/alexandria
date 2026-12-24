@@ -57,7 +57,7 @@ function withoutSavedPageFrames(files) {
 const queue = new Map();  // id → { id, filename, state, same, error }, as the server says
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
-let added = [], stopped = false, events = null, closing = 0, fresh = 0, told = Promise.resolve();
+let added = [], stopped = false, events = null, closing = 0, fresh = 0, told = Promise.resolve(), drawing = Promise.resolve();
 const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, names: 0, named: 0, noted: 0, removed: 0, works: new Set() });
 let hlSummary = noHighlights();
 let hlDirty = false;
@@ -118,10 +118,9 @@ function soon() { if (!fresh) fresh = setTimeout(show, added.length > 1 ? 2500 :
 let shown = 0, newly = true; // newly: the next that comes is taken in hand, the first of what you just added
 async function show() {
   clearTimeout(fresh); fresh = 0;
-  if (shown === added.length && !hlDirty) return;
+  if (shown === added.length && !hlDirty) return drawing; // what is being drawn may not be done
   const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
-  try { await refresh(); } catch (e) { toast(e.message); return; }
-  await bring(first);
+  return (drawing = Promise.all([drawing, refresh().then(() => bring(first), e => toast(e.message))]));
 }
 /** Draws the shelf with what has come. first: the book that is taken in hand, if one is. */
 export async function bring(first) {
