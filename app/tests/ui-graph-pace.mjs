@@ -5,6 +5,9 @@
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
 
 const SIZE = { width: 420, height: 280 };
+// The points of the finest thing in a picture, with every point and at most while a slow computer moves:
+// a tie of Murmuration, a figure of Uranographia (whose arcs have 18 points and at most 10).
+const FINEST = { murmuration: [98, 34], celestial: [4704, 1176] };
 const runner = createRunner();
 const must = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -28,15 +31,22 @@ async function paces(name, strong) {
         clock = performance.now();
       window.requestAnimationFrame = f =>
         raf(t => {
-          if (t !== seen) [seen, clock, window.points, window.drawing] = [t, clock + Math.max(8, full * share() ** 2), window.drawing, 0];
+          if (t !== seen)
+            [seen, clock, window.points, window.kinds, window.drawing] = [
+              t,
+              clock + Math.max(8, full * share() ** 2),
+              Math.max(...window.drawing),
+              window.drawing,
+              [0],
+            ];
           f(clock);
         });
       addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true));
-      // The points of one curve in the last picture: the ties of Murmuration are curves.
-      window.drawing = 0;
+      // How many points one thing in the last picture has: a curve, a figure.
+      window.drawing = [0];
       const curves = WebGL2RenderingContext.prototype.drawArraysInstanced;
       WebGL2RenderingContext.prototype.drawArraysInstanced = function (kind, first, points, many) {
-        window.drawing = Math.max(window.drawing, points);
+        window.drawing.push(points);
         return curves.call(this, kind, first, points, many);
       };
       const get = HTMLCanvasElement.prototype.getContext;
@@ -59,17 +69,20 @@ async function paces(name, strong) {
     if (name === 'murmuration') {
       await page.waitForFunction(() => window.points === 4); // all the birds fly: no tie is drawn
       for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -240);
-      await page.waitForFunction(() => window.points === 98); // they have landed, and each tie has all its points
     }
+    const [every, few] = FINEST[name] || [];
+    if (every) await page.waitForFunction(every => window.points === every, every); // the birds have landed, and each tie has all its points
     await page.mouse.down();
     for (let i = 0; i < 400 && least > all / 1.5 && !(strong && i > 80); i++) {
       await page.mouse.move(210 + Math.sin(i / 5) * 60, 140 + Math.cos(i / 5) * 30);
       least = Math.min(least, await wide());
     }
-    if (name === 'murmuration') {
+    if (every) {
       await page.mouse.move(214, 143); // one more picture of the journey
-      const ties = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.points)))));
-      must(strong ? ties === 98 : ties > 4 && ties <= 34, `while it travels a tie has ${ties} points`);
+      const kinds = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.kinds))))),
+        points = Math.max(...kinds);
+      must(strong ? points === every : points > 4 && points <= few, `while it travels it has ${points} points`);
+      must(name !== 'celestial' || kinds.includes(strong ? 18 : 10), `while it travels its arcs have not the points they should: ${kinds}`);
     }
     const names = await page.evaluate(() =>
       [...document.querySelectorAll('canvas')].filter(c => c !== window.picture && c.width >= 420).map(c => c.width),
@@ -81,7 +94,7 @@ async function paces(name, strong) {
       `what lies over it is ${names} wide`,
     );
     await page.waitForFunction(() => window.picture.width === window.whole);
-    if (name === 'murmuration') await page.waitForFunction(() => window.points === 98); // and its ties have all their points
+    if (every) await page.waitForFunction(every => window.points === every, every); // and every point
     // A click is no journey: nothing is drawn more coarsely while the pointer is held where it is.
     await page.mouse.down();
     const held = await page.evaluate(
@@ -112,7 +125,8 @@ try {
   browser = await launchBrowser();
   for (const name of ['celestial', 'cloisonne', 'murmuration', 'planet'])
     await runner.check(`${name}: fewer pixels while it travels, all of them at rest`, () => paces(name, false));
-  await runner.check('a strong computer draws every pixel and every point all the time', () => paces('murmuration', true));
+  for (const name of Object.keys(FINEST))
+    await runner.check(`${name}: a strong computer draws every pixel and every point all the time`, () => paces(name, true));
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();
