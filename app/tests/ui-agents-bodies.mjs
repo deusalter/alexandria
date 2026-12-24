@@ -77,7 +77,7 @@ try {
   await runner.check('in every theme, by day and by night, the words can be read on what they lie on, and none lies over another', async () => {
     const themes = await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder.slice()), bad = []; must(themes.length >= 11, 'themes: ' + themes);
     for (const theme of themes) for (const light of ['day', 'night']) {
-      await p.evaluate(([t, l]) => { AX.userSetTheme(t); AX.setLight(l); }, [theme, light]); await p.waitForFunction(([t, l]) => document.documentElement.dataset.theme === t && document.documentElement.dataset.light === l, [theme, light]); await drawn();
+      await p.evaluate(([t, l]) => { AX.userSetTheme(t, { quiet: true }); AX.setLight(l); }, [theme, light]); await p.waitForFunction(([t, l]) => document.documentElement.dataset.theme === t && document.documentElement.dataset.light === l, [theme, light]); await drawn();
       const s = await seen(p); bad.push(...[...amiss(s), ...await pale(s.lines), ...(s.scrolls > 1 ? ['it scrolls'] : [])].map((x) => `${theme} ${light}: ${x}`));
     }
     must(!bad.length, bad.join('; '));
