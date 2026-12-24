@@ -26,6 +26,8 @@ try {
   fs.mkdirSync(days, { recursive: true });
   fs.writeFileSync(path.join(days, '2026-12-20-20-december-2026.md'), day('Fog until noon.'));
   fs.writeFileSync(path.join(days, `2026-12-20-20-december-2026.${COPY}.md`), day('Fog until three.'));
+  const half = path.join(days, '2026-12-18-18-december-2026.md'), come = day('Rain.').replaceAll('12-20', '12-18').replace('20 Dec', '18 Dec');
+  fs.writeFileSync(half, Buffer.concat([Buffer.from(come), Buffer.from([0xc3])]));
 
   // A chapter that changed here and in Obsidian, as the move leaves it.
   const novel = path.join(srv.archiveDir, 'manuscripts', 'ms-bar');
@@ -73,7 +75,11 @@ try {
     must((await page.textContent('.tw-head h1')) === '20 December 2026', await page.textContent('.tw-head h1'));
     await page.locator('.tw-keep').nth(1).press('Enter');
     await page.waitForFunction(() => /Fog until three/.test(document.querySelector('.db-day[data-id="h-2026-12-20"]')?.textContent || ''));
-    must((await page.locator('.db-two').count()) === 0, 'the day still says two');
+    must((await page.locator('a.db-two').count()) === 0, 'the day still says two');
+    // One that has come only in part says so, until the rest is here.
+    const late = page.locator('.db-day[data-id="h-2026-12-18"] .db-two');
+    must((await late.textContent()) === 'Still arriving', await late.textContent());
+    fs.writeFileSync(half, come); await page.evaluate(() => dispatchEvent(new Event('focus'))); await late.waitFor({ state: 'detached' });
   });
   await runner.check('a chapter kept from Obsidian stands beside yours, and says where it is from', async () => {
     await goTo('#studio/ms-bar/02'); await page.waitForSelector('a#two');
