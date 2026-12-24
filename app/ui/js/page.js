@@ -4,7 +4,7 @@ import { A, agentName } from './archive.js';
 import { glossOf } from './ask.js';
 import { h, md } from './dom.js';
 import { state } from './state.js';
-import { slot } from './themes.js';
+import { coming, slot } from './themes.js';
 
 /** Lays the margins out again: what stands in them has grown or shrunk. */
 export const layoutMargins = P => P.lay?.();
@@ -14,6 +14,31 @@ export function drawFurniture(P) {
   P.furniture.innerHTML = ''; P.onProgress = null;   // the last theme's marks went with it
   slot('furniture', P.furniture, { surface: state.route.surface, page: P, items: P.items, progress: P.progress, title: P.title, light: state.light });
 }
+
+/** Asks the theme to draw the opening of a chapter, behind its title and its first letter. Nothing in it takes room, so nothing moves:
+    it is drawn once the page is set, and again only when what it was drawn around is another. All places are from the head's corner. */
+let pencil = null;
+export function drawOpening(P, work = null) {
+  const head = P.col.querySelector(':scope > .text-head'), el = head?.querySelector(':scope > .opens'); if (!el) return;
+  const at = head.getBoundingClientRect(), from = r => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }), css = getComputedStyle(P.page), px = name => parseFloat(css.getPropertyValue(name)) || 0;
+  const title = head.querySelector('.text-title'), first = P.col.querySelector('.first'), r = document.createRange(), name = title.firstChild, lines = [];
+  for (const { 0: word, index } of (name?.data || '').matchAll(/\S+/g)) { r.setStart(name, index); r.setEnd(name, index + word.length); const l = from(r.getClientRects()[0]), last = lines.at(-1); if (last && Math.abs(last.y - l.y) < l.h / 2) { last.w = l.x + l.w - last.x; last.text += ' ' + word; } else lines.push({ ...l, text: word }); }
+  // What a canvas needs to set the same words over them: the size they are drawn in (font-size-adjust changes it) and where they stand.
+  const face = getComputedStyle(title), pen = pencil ??= document.createElement('canvas').getContext('2d'); pen.font = `${face.fontStyle} ${face.fontWeight} 100px ${face.fontFamily}`; pen.letterSpacing = (parseFloat(face.letterSpacing) / parseFloat(face.fontSize) * 100 || 0) + 'px';
+  for (const l of lines) { const m = pen.measureText(l.text); l.used = l.w / m.width * 100; l.base = l.y + l.h * m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent); }
+  // The large letter, as wide as it keeps the lines beside it away. On another page than its title it is no longer the title's.
+  let initial = null;
+  if (first?.matches('.drop')) { const b = first.getClientRects()[0], n = Math.round(parseFloat(getComputedStyle(first, '::first-letter').initialLetter)) || 0, i = first._text?.search(/\p{L}/u) ?? 0, s = second(first); if (b && n && s && Math.abs(b.left - at.left) < 9) initial = { ...from(b), w: s.left - b.left, h: n * px('--line'), n, letter: first._text[i] }; }
+  const page = P.page.getBoundingClientRect(), turned = P.page.classList.contains('turned'), body = first?.getClientRects()[0];
+  const ctx = { surface: state.route.surface, light: state.light, seed: P.id, title: { lines, text: title.textContent, size: parseFloat(getComputedStyle(title).fontSize) }, head: { w: at.width, h: at.height }, initial,
+    text: body && Math.abs(body.left - at.left) < 9 ? from(body) : null, line: px('--line'), measure: px('--measure'), turned, narrow: P.page.classList.contains('narrow'),
+    // How far it may reach to either side: to the edge of the window, but on a turned page not out of the page.
+    room: turned ? { left: 0, right: at.width } : { left: at.left - page.left, right: page.right - at.left } };
+  const key = JSON.stringify([document.documentElement.dataset.theme, ctx]); if (el._key === key) return; el._key = key; el.replaceChildren();
+  slot('opening', el, { ...ctx, work });
+  coming('opening')?.then(() => { if (el._key === key && el.isConnected) { el._key = null; drawOpening(P, work); } });
+}
+const second = el => { const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let seen = false; for (let n; (n = walk.nextNode());) { if (n.parentElement.closest('[data-x]')) continue; for (let i = 0; i < n.length; i++) { if (!/[\p{L}\p{N}]/u.test(n.data[i])) continue; if (seen) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getClientRects()[0]; } seen = true; } } };
 
 /** All that a card in the margin says, also what it shows only once it is opened: two that say the same are the same. */
 export const said = (...words) => words.map(x => String(x ?? '').replace(/\s+/g, ' ').trim()).join('\n');

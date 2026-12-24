@@ -291,7 +291,7 @@ export function makeFlow(scroller, o) {
     for (const it of P.items.right) if (geo.narrow || it.el.classList.contains('under')) { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; }   // under its line it needs no number
     for (const it of P.items.left) if (geo.narrow || it.el.classList.contains('under')) it.el.querySelector('.who-no')?.remove();
     if (!geo.narrow) layoutMargins(P, { view: view(P) }); else P.tethers.replaceChildren();
-    P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P);
+    P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P); o.opens?.(P);
     // What a theme fixes to the window's edge is there for one chapter at a time: the one you read.
     for (const e of P.furniture.children) e.classList.toggle('at-edge', getComputedStyle(e).position === 'fixed');
   }

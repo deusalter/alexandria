@@ -997,3 +997,10 @@ html[data-theme=selvedge] .today .db-date b { font-size: calc(var(--t-6) * 1.2);
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
+
+/* Where a chapter begins (opening.js). Its letters are drawn in stitches; the words themselves lie over them, unseen and as they were. */
+html[data-theme=selvedge] { --title-face: .45; --title-most: calc(196 * var(--u, 1px)); --title-least: calc(52 * var(--u, 1px)); }
+html[data-theme=selvedge] .book .text-title { letter-spacing: 0; font-kerning: none; font-variant-ligatures: none; }
+html[data-theme=selvedge] .book p.drop { --initial: 5; }
+html[data-theme=selvedge] .book .stitched .text-title { color: transparent; }
+html[data-theme=selvedge] .book .stitched ~ p.drop::first-letter { color: transparent; }
