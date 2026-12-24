@@ -1480,8 +1480,8 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
 /**
  * Passages for an agent, which asks in sentences: any of the words is enough, the rarer ones count for
  * more, and a chapter gives as many of its passages as answer. `mayRead(row)` is asked for every chapter
- * and entry before anything of it is read, and what you wrote is searched as `asSent(text)` gives it: what
- * is hidden from the agent finds nothing either (left out when nothing is). `isPrivate(id)` says it of a paragraph or a footnote of a chapter
+ * and entry before anything of it is read, and it is searched as `asSent(text, { beside, cut })` gives it: what
+ * is hidden from the agent finds nothing either. It is left out when nothing is hidden. `isPrivate(id)` says it of a paragraph or a footnote of a chapter
  * that may be read; it is left out when there are none. `keptBack(id)` is told of one that would have answered.
  * Returns the best first.
  */
@@ -1551,8 +1551,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
             let sent = r;
             if (asSent) {
               const defined = definitionsIn(parts.map((p) => p.raw).join('\n\n')); // they hold in all its paragraphs
-              for (const p of parts) p.text = asSent(p.raw, defined);
-              sent = { ...r, title: asSent(r.title || '', defined), subtitle: asSent(r.subtitle || '', defined) };
+              for (const p of parts) p.text = asSent(p.raw, { beside: defined });
+              sent = { ...r, title: asSent(r.title || '', { beside: defined }), subtitle: asSent(r.subtitle || '', { beside: defined }) };
             }
             const all = (x, some) => [x.title, x.subtitle, x.author, ...some].join(' ');
             const raw = all(r, parts.map((p) => p.raw));
@@ -1575,7 +1575,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
           else {
             // Agents ask here: a note to yourself in a draft is not among what they find, nor does it find the draft.
             const text = r.kind === 'manuscript' ? closed(struck(r.content || '', NOTES)) : r.content || '';
-            const sent = asSent ? { ...r, title: asSent(r.title || '', text), subtitle: asSent(r.subtitle || '', text), content: asSent(text) } : { ...r, content: text };
+            const sent = asSent ? { ...r, title: asSent(r.title || '', { beside: text }), subtitle: asSent(r.subtitle || '', { beside: text }), content: asSent(text, { cut: r.kind === 'note' }) } : { ...r, content: text };
             const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
             rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
           }

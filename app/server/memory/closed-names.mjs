@@ -54,7 +54,7 @@ const CUT_END = new RegExp(String.raw`\[\[(?![^[\]\n]{0,600}\]\])(${CUT}[^[\]\n"
 const CUT_START = new RegExp(String.raw`(${EDGE}\[?)(${CUT}[^[\]\n"<>]){1,600})(?=\]\])`, 'g');
 /** `[Na` cut inside the words of a link, or right behind them. Words in brackets that are closed again are words: [March 1851]. */
 const CLOSED = String.raw`(?:(?!\\n\\n|\n[ \t]*(?:\n|[-*] )|<\/archive-material)[^[\]]){0,600}\](?!\()`;
-const CUT_WORDS = new RegExp(String.raw`(?<!\[)\[(?!\[)(${CUT}[^[\]\n"<]){4,600}?)(\]\((?!<[^<>\n]*>)<?[./]*)?${STOP}(?:(?="\s*[,}\]])|(?!${CLOSED}))`, 'g');
+const CUT_WORDS = new RegExp(String.raw`(?<!\[)\[(?!\[)(${CUT}[^[\]\n"<]){4,600}?)(\]\((?!<[^<>\n]*>|…|\.\.\.\w)<?[./]*)?${STOP}(?:(?="\s*[,}\]])|(?!${CLOSED}))`, 'g');
 /** The words of a link whose address was hidden, with their `[` or cut off before it. */
 const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]\((?:<?(?:obsidian|file):\/*)?…)`, 'gi');
 /** `](path/Na` and `th/Name.md)`. */
@@ -338,9 +338,10 @@ export const definitionsIn = (text) => (/\]:/.test(text) ? [...text.matchAll(DEF
 
 /**
  * The text with every link to a closed name hidden. `names` is what `closedNames` answered, `beside` a text whose definitions
- * hold here too, and `said` gets the names that were hidden.
+ * hold here too, and `said` gets the names that were hidden. In a text that is `whole` nothing was cut: an open bracket
+ * there is yours, as in [start, end) or in a list over several lines, and no rest of a link.
  */
-function hideIn(text, names, { within = false, beside = '', said = null } = {}) {
+function hideIn(text, names, { within = false, beside = '', said = null, whole = false } = {}) {
   const closed = (target) => namesClosed(names, target);
   const address = (url) => {
     const found = closedTarget(names, url.replace(/^\\?["'<]|\\?["'>]$/g, ''));
@@ -431,12 +432,12 @@ function hideIn(text, names, { within = false, beside = '', said = null } = {}) 
       if (!to) return raw;
       return `${(to.told && !label) || tells(words, to.found) ? '[…]' : first}${label && to.told ? '[…]' : second || ''}`;
     })
-    .replace(PAGE_ADDRESS, (raw, at, all) => hideAddress(raw, names, /^(?:\n|"|<|$)/.test(all.slice(at + raw.length)), said))
+    .replace(PAGE_ADDRESS, (raw, at, all) => hideAddress(raw, names, !whole && /^(?:\n|"|<|$)/.test(all.slice(at + raw.length)), said))
     .replace(CUT_PAGE_START, (raw, dots, rest) => {
-      if (within) return raw; // a part of an address, not a text that begins in one
-      const whole = `obsidian://x?${rest}`;
-      const sent = hideAddress(whole, names);
-      if (sent !== whole) return `…${sent.slice('obsidian://…'.length)}`;
+      if (within || whole) return raw; // a part of an address, not a text that begins in one
+      const there = `obsidian://x?${rest}`;
+      const sent = hideAddress(there, names);
+      if (sent !== there) return `…${sent.slice('obsidian://…'.length)}`;
       const first = rest.split(/[?&](?=[\w-]+=)/)[0];
       const word = (t) => t.replace(/[^\p{L}\p{N}]+$/u, '');
       return [first, first.replace(/^(?:2?f|5?c|2?0)/i, '')].flatMap((some) => partReadings(some)).map((reading) => word(asPath(reading)))
@@ -444,17 +445,17 @@ function hideIn(text, names, { within = false, beside = '', said = null } = {}) 
     })
     .replace(CUT_END, (raw, inner) => {
       const [target, words] = inner.split(/\\?\|/);
-      return (words === undefined ? begins(target) : closed(target)) ? '[[…' : raw;
+      return (words === undefined && !whole ? begins(target) : closed(target)) ? '[[…' : raw;
     })
     .replace(CUT_START, (raw, edge, inner, at, all) => {
-      if (insideLink(all, at + edge.length)) return raw;
+      if (whole || insideLink(all, at + edge.length)) return raw;
       const bar = inner.search(/\\?\|/);
       const target = bar < 0 ? inner : inner.slice(0, bar);
       return ends(target) || says(bar < 0 || target.trim() ? target : inner.slice(bar).replace(/^\\?\|/, '')) ? `${edge}…` : raw;
     })
-    .replace(CUT_ADDRESS_END, (raw, url) => (begins(url) ? '](…' : raw))
-    .replace(CUT_ADDRESS_START, (raw, edge, url) => (/[/%]|\.md/i.test(url) && ends(url) ? `${edge}…` : raw))
-    .replace(CUT_WORDS, (raw, words, rest = '') => (says(words) || (!rest && (begins(words) || breaksOff(words))) ? '[…' : raw))
+    .replace(CUT_ADDRESS_END, (raw, url) => ((whole ? closed(url) : begins(url)) ? '](…' : raw))
+    .replace(CUT_ADDRESS_START, (raw, edge, url) => (!whole && /[/%]|\.md/i.test(url) && ends(url) ? `${edge}…` : raw))
+    .replace(CUT_WORDS, (raw, words, rest = '') => ((rest || !whole) && (says(words) || (!rest && (begins(words) || breaksOff(words)))) ? '[…' : raw))
     // Where the address was hidden, your words for it stay only if they do not say the name.
     .replace(WORDS, (raw, edge, words) => (says(words) || (edge !== '[' && ends(words)) ? `${edge}…` : raw));
 }
@@ -556,15 +557,15 @@ export const mayName = (text) => MAY_NAME.test(text) || /<[a-z][^<>]*$/i.test(te
 
 /**
  * `text` with the names in `names` (what `closedNames` answered) hidden: for what is searched, before it is searched. A title
- * goes with the text it stands over as `beside`: that says what a [label] in it points at.
+ * goes with the text it stands over as `beside`: that says what a [label] in it points at. `whole`: nothing was cut from it.
  */
-export const withoutNames = (names, text, { beside = '' } = {}) => (names && typeof text === 'string' && MAY_NAME.test(text) ? hideIn(text, names, { beside }) : text);
+export const withoutNames = (names, text, { beside = '', whole = false } = {}) => (names && typeof text === 'string' && MAY_NAME.test(text) ? hideIn(text, names, { beside, whole }) : text);
 
 /**
  * `text` as it may leave for an agent. `typed` is what you typed to the agent in this very question: it goes as you
  * typed it, since you chose to say it.
  */
-export async function hideClosedNames(archiveDir, text, { typed = '' } = {}) {
+export async function hideClosedNames(archiveDir, text, { typed = '', whole = false } = {}) {
   if (typeof text !== 'string' || !MAY_NAME.test(text)) return text;
   const names = await closedNames(archiveDir);
   if (!names) return text;
@@ -575,6 +576,6 @@ export async function hideClosedNames(archiveDir, text, { typed = '' } = {}) {
     return open >= 0 && open > text.lastIndexOf(to, i - 1) && open > text.lastIndexOf('\n', i - 1);
   });
   while (at >= 0 && inLink(at)) at = at > 0 ? text.lastIndexOf(typed, at - 1) : -1;
-  if (at < 0) return hideIn(text, names);
+  if (at < 0) return hideIn(text, names, { whole });
   return hideIn(text.slice(0, at), names) + typed + hideIn(text.slice(at + typed.length), names);
 }

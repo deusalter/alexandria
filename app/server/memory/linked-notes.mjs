@@ -222,7 +222,7 @@ async function scrubCanvasContent(
   const sharedLookup = lookupCtx || { lookup: null };
   const names = await namesFor(archiveDir, sharedLookup);
   /** A text of its own, as it may leave: by name first, for what a definition in it says. */
-  const sent = (text) => scrubLinksInText(archiveDir, withoutNames(names, text), sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
+  const sent = (text) => scrubLinksInText(archiveDir, withoutNames(names, text, { whole: true }), sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
   const hasBom = rawContent.startsWith('\uFEFF');
   const clean = hasBom ? rawContent.slice(1) : rawContent;
   let parsed;
@@ -485,7 +485,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       sharedLookup
     );
   } else if (loaded.kind === 'markdown') {
-    safeContent = scrubExcludedLinksInText(withoutNames(names, loaded.content), allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
+    safeContent = scrubExcludedLinksInText(withoutNames(names, loaded.content, { whole: true }), allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
     // Also scrub any wrapped multi-line wiki/Markdown links in the body (parseMarkdown only matches single-line links).
     if (safeContent.includes('](') && /[\r\n]/.test(safeContent)) {
       safeContent = await scrubLinksInText(
@@ -519,7 +519,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     // `.txt`, `.csv`, `.tsv`
     safeContent = await scrubLinksInText(
       archiveDir,
-      withoutNames(names, loaded.content),
+      withoutNames(names, loaded.content, { whole: true }),
       loaded.path,
       allOutgoing,
       exclusions,
@@ -530,23 +530,23 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
   }
 
   // The gate hides what is left of a closed name when the answer leaves. Hidden here already, a search does not find it.
-  safeContent = withoutNames(names, safeContent);
+  safeContent = withoutNames(names, safeContent, { whole: true });
 
   // Derive opening AFTER scrubbing links from the full content so a link cut off at 140 chars can never leak.
   const safeOpening = loaded.kind === 'markdown'
     ? (parseMarkdown(safeContent).opening || '')
     : safeContent.replace(/\s+/g, ' ').trim().slice(0, 140);
-  const safeTags = (Array.isArray(loaded.tags) ? loaded.tags : []).map((tag) => withoutNames(names, tag, { beside: loaded.content }));
+  const safeTags = (Array.isArray(loaded.tags) ? loaded.tags : []).map((tag) => withoutNames(names, tag, { beside: loaded.content, whole: true }));
   const safeTitle = withoutNames(names, await scrubLinksInText(
     archiveDir,
-    withoutNames(names, loaded.title || loaded.name, { beside: loaded.content }),
+    withoutNames(names, loaded.title || loaded.name, { beside: loaded.content, whole: true }),
     loaded.path,
     allOutgoing,
     exclusions,
     privacyDoc,
     archiveMap,
     sharedLookup
-  ));
+  ), { whole: true });
 
   const displayTitle = loaded.folder
     ? `${loaded.folder} · ${safeTitle}`

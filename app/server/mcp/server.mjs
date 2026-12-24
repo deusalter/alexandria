@@ -293,11 +293,12 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
 
   /**
    * What stands in the archive, as it may leave: each piece by itself, before words of ours come before it and before it is
-   * wrapped. `beside`: what else says what a [label] in it points at.
+   * wrapped. `beside`: what else says what a [label] in it points at. A quotation may be cut in the middle of a link.
    */
   async function sayer() {
     const names = await closedNames(resolvedArchiveDir);
-    const say = (text, beside = '') => withoutNames(names, String(text ?? ''), { beside });
+    const say = (text, beside = '', whole = true) => withoutNames(names, String(text ?? ''), { beside, whole });
+    say.quote = (text) => say(text, '', false);
     say.wrapped = (ref, provenance, title, text, beside = '') => wrapMaterial(ref, provenance, say(title, `${text}\n${beside}`), say(text, beside));
     return say;
   }
@@ -482,7 +483,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const found = await findPassages(resolvedArchiveDir, {
         q: query, kinds: ftsKinds.join(','), workId: workFilter, limit, mayRead, keptBack,
         isPrivate: shutParts.size > 0 ? (id) => shutParts.has(id) : null,
-        asSent: names ? (text, beside) => withoutNames(names, text, { beside }) : undefined,
+        asSent: names ? (text, { beside = '', cut = false } = {}) => withoutNames(names, text, { beside, whole: !cut }) : undefined,
       });
       for (const f of found) {
         if (hits.length >= limit) break;
@@ -800,7 +801,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         matchExclusion(exclusions, ann.id, { workId: ann.workId, textId: ann.textId, kind: 'note' }, archiveMap) ||
         (ann.target ? matchExclusion(exclusions, ann.target, { workId: ann.workId, textId: ann.textId }, archiveMap) : null);
       if (ex) return await blockAndLog(ann.id, ex, 'This note is marked private and will not be sent to agents.');
-      const body = [ann.quote ? `Quote: "${say(ann.quote)}"` : null, ann.note ? `Note: ${say(ann.note)}` : null].filter(Boolean).join('\n');
+      const body = [ann.quote ? `Quote: "${say.quote(ann.quote)}"` : null, ann.note ? `Note: ${say(ann.note)}` : null].filter(Boolean).join('\n');
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:read_passage',
@@ -861,7 +862,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
           excluded.push({ ref: a.id, matchedExclusion: ex.ref, reason: ex.reason || 'Marked never to be sent.' });
           continue;
         }
-        const body = [a.quote ? `Quote: "${say(a.quote)}"` : null, a.note ? `Note: ${say(a.note)}` : null].filter(Boolean).join('\n');
+        const body = [a.quote ? `Quote: "${say.quote(a.quote)}"` : null, a.note ? `Note: ${say(a.note)}` : null].filter(Boolean).join('\n');
         entries.push({
           ref: a.id,
           workId: a.workId,
@@ -1306,8 +1307,9 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const toolName = typeof msg.params?.name === 'string' ? msg.params.name : '';
       const toolArgs = (msg.params?.arguments && typeof msg.params.arguments === 'object') ? msg.params.arguments : {};
       const result = await dispatchTool(toolName, toolArgs);
-      // The one way an answer leaves: what you closed is not named in it.
-      for (const part of result.content) part.text = await hideClosedNames(resolvedArchiveDir, part.text);
+      // The one way an answer leaves: what you closed is not named in it. What is read is sent whole, the others hold excerpts.
+      const whole = toolName === 'read_passage' || toolName === 'propose_note';
+      for (const part of result.content) part.text = await hideClosedNames(resolvedArchiveDir, part.text, { whole });
       return { jsonrpc: '2.0', id, result };
     }
 
