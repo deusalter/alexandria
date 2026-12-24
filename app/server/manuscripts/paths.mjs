@@ -40,9 +40,9 @@ export function assertValidUnicode(str, label = 'Text') {
   }
 }
 
-/** The highest chapter number that a `manuscript.json` knows to have been given out. */
+/** The highest chapter number that a `manuscript.json` knows to have been given out. A count that no chapter can have was once taken from a date. */
 export function lastNumberIn(meta) {
-  let last = Number.isInteger(meta?.nextN) && meta.nextN >= 1 ? meta.nextN - 1 : 0;
+  let last = Number.isInteger(meta?.nextN) && meta.nextN >= 1 && meta.nextN <= MAX_CHAPTER_N ? meta.nextN - 1 : 0;
   for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
     if (ch && Number.isInteger(Number(ch.n)) && Number(ch.n) > last) last = Number(ch.n);
   }
@@ -354,15 +354,16 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
   const ns = new Set();
   for (const d of entries) {
     if (!d.isFile() || !d.name.toLowerCase().endsWith('.md')) continue;
-    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(d.name);
-    if (m) {
-      const num = parseInt(m[1], 10);
-      if (Number.isInteger(num) && num >= 1 && num <= MAX_CHAPTER_N) {
-        ns.add(num);
-      }
-    }
+    const n = numberInName(d.name);
+    if (n !== null) ns.add(n);
   }
   return ns;
+}
+
+/** The number at the front of a chapter's file, as the app writes it there, or null. More than three digits are a year or a date. */
+export function numberInName(fileName) {
+  const m = /^(\d{1,3})(?:-.*)?\.md$/i.exec(fileName);
+  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
 }
 
 /** What the name of a file added by hand says: its number, if it begins with one, and the title in the rest. */
@@ -409,8 +410,7 @@ export async function discoverUnlistedChapters(
     if (/^readme\.md$/i.test(fileName)) continue;
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName)) continue;
     if (copyOfChapter(fileName, mdFiles) !== null) continue;
-    const ours = /^(\d+)(?:-.*)?\.md$/i.exec(fileName);
-    if (ours && declaredNs.has(parseInt(ours[1], 10)) && !isKeptFromObsidian(fileName)) {
+    if (declaredNs.has(numberInName(fileName)) && !isKeptFromObsidian(fileName)) {
       // Leftover from an interrupted rename: this chapter number is already listed under another file.
       continue;
     }
@@ -429,7 +429,7 @@ export async function discoverUnlistedChapters(
     usedNums.add(c.n);
     nOf.set(c.fileName, c.n);
   }
-  let nextFree = Math.max(nextNHint, 1, ...[...usedNums, ...(await listTrashedChapterNs(archiveDir, msId))].map((n) => n + 1));
+  let nextFree = Math.max(nextNHint <= MAX_CHAPTER_N ? nextNHint : 1, 1, ...[...usedNums, ...(await listTrashedChapterNs(archiveDir, msId))].map((n) => n + 1));
   const discovered = [];
 
   for (const { fileName, title: named } of candidates) {
@@ -502,4 +502,25 @@ export async function trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile
     throw err;
   }
   return moveToTrash(archiveDir, targetPath);
+}
+
+/**
+ * The chapters of a draft as the Studio shows them, in the order of the book: `[{ id, n, file }]`. First those that
+ * `manuscript.json` names (`file` is null when it is missing), then the files that you put there yourself.
+ */
+export async function chapterFilesOf(archiveDir, msId, meta) {
+  const msDir = safeResolve(archiveDir, 'manuscripts', msId);
+  const entries = await listDirSafe(msDir);
+  const mdFiles = entries.filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md')).map((d) => d.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  const used = new Set();
+  const chapters = [];
+  for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
+    if (!ch || typeof ch !== 'object') continue;
+    const found = await findChapterFileOnDisk(msDir, ch, entries);
+    if (found) used.add(found.file);
+    chapters.push({ id: ch.id || null, n: ch.n != null ? Number(ch.n) : null, file: found?.file || null });
+  }
+  const own = await discoverUnlistedChapters(archiveDir, msId, msDir, chapters, used, mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1);
+  return [...chapters, ...own.map(({ id, n, file }) => ({ id, n, file }))];
 }
