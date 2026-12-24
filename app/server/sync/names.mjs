@@ -145,7 +145,9 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'discoveries' ||
     top === 'proposals' ||
     top === 'privacy' ||
-    top === 'summons'
+    top === 'summons' ||
+    top === 'errands' ||
+    top === 'mornings'
   );
 }
 
@@ -533,6 +535,9 @@ export function classifyArchiveFile(relPath) {
   }
   if (top === 'scholar') {
     return { domain: 'scholar', isAppendOnlyJsonl: rel.toLowerCase().endsWith('.jsonl'), openRoute: '#sources' };
+  }
+  if (top === 'errands') {
+    return { domain: 'errand', isAppendOnlyJsonl: false, openRoute: '#errands' };
   }
   if (top === 'summons') {
     return { domain: 'summon', isAppendOnlyJsonl: false, openRoute: '#human-memory' };

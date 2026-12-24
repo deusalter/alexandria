@@ -98,15 +98,13 @@ async function change(archiveDir, id, fn, { inRequest = false } = {}) {
   }
 }
 
+/** The moment, and three digits by chance: two computers that are apart never give the same one. */
 async function nextId(archiveDir) {
-  let max = 0;
-  for (const dir of [safeResolve(archiveDir, 'errands'), safeResolve(archiveDir, 'trash', 'errands')]) {
-    for (const name of await fs.readdir(dir).catch(() => [])) {
-      const m = /(?:^|-)e-(\d+)\.json$/.exec(name);
-      if (m) max = Math.max(max, Number(m[1]));
-    }
+  for (;;) {
+    const id = `e-${new Date().toISOString().replace(/\D/g, '').slice(2, 14)}${String(crypto.randomInt(1000)).padStart(3, '0')}`;
+    const there = await Promise.all([['errands'], ['trash', 'errands']].map((dir) => fs.stat(safeResolve(archiveDir, ...dir, `${id}.json`)).catch(() => null)));
+    if (!there.some(Boolean)) return id;
   }
-  return `e-${String(max + 1).padStart(3, '0')}`;
 }
 
 // ---------- the passages ----------
