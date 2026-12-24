@@ -49,7 +49,7 @@ try {
           html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
           const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), pad = (e) => parseFloat(getComputedStyle(e).paddingRight);
           const places = [...head.querySelectorAll('.place')], tools = [...head.querySelectorAll('.tool:not([hidden])')], mark = head.querySelector('.wordmark');
-          if (places.length !== 7 || tools.length !== 3) out.push(`${t}: ${places.length} places, ${tools.length} tools`);
+          if (places.length !== 6 || tools.length !== 3) out.push(`${t}: ${places.length} places, ${tools.length} tools`);
           for (const line of [[mark, ...tools], places]) line.forEach((e, i) => {
             const r = box(e), n = line[i + 1] && box(line[i + 1]), inset = e === mark ? 0 : pad(e);
             if (r.height < 20 || r.top < -1 || r.bottom > 65 || r.left + inset < left - 1 || r.right - inset > right + 1 || (n && n.left < r.right - 1)) out.push(`${t}: ${e.textContent.trim()} ${Math.round(r.left)} to ${Math.round(r.right)}, ${Math.round(r.top)} to ${Math.round(r.bottom)}`);
@@ -269,7 +269,7 @@ try {
         });
       }, { words, picture, at: `${place} ${width} at ${text}` })); await p.close();
     }
-    ok(told.length === 60, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < (w.at.endsWith('1280 at 100%') ? 5 : 6.2)); // on one line the veil thins behind the words, as it always did
+    ok(told.length === 54, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < (w.at.endsWith('1280 at 100%') ? 5 : 6.2)); // on one line the veil thins behind the words, as it always did
     ok(!faint.length, faint.map((w) => `${w.word} (${w.at}): ${w.least}`).join(', '));
   });
 
