@@ -82,7 +82,7 @@ await check('the same file is still known, whether it was there before or comes 
 });
 
 await check('a file or a web page that you add, what you write and a book you remove ask for nothing but themselves', async () => {
-  const srv = await startServer({ archiveDir: archive, port: 0, watch: false });
+  const srv = await startServer({ archiveDir: archive, port: 0 });
   const page = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!doctype html><title>The harbour light</title><article><h1>The harbour light</h1>${'<p>The keeper went up at dusk, trimmed the wick, and wrote the weather in the book as it was, and nothing more than it was.</p>'.repeat(8)}</article>`);
@@ -96,6 +96,9 @@ await check('a file or a web page that you add, what you write and a book you re
     };
     const send = (method, url, body) => call(method, url, JSON.stringify(body), { 'Content-Type': 'application/json' });
     const index = retainArchiveIndex(archive, { watch: false });
+    // A server looks through all the books once by itself, and hears of changes in the folder. Here only what is told counts.
+    clearTimeout(index._warmBgTimer);
+    index.stopWatching();
     await index.sync();
     const comes = async (what, table, column, value, n) => {
       const end = Date.now() + 5000, count = () => index.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`).get(value).n;
