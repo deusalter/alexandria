@@ -49,11 +49,24 @@ try {
   await check('And where it is an introduction', async () => {
     const [first] = await book('On the Weather of the Hill', [`<h1>ON THE WEATHER OF THE HILL</h1><h3>INTRODUCTION.</h3>${p}`, `<h2>CHAPTER I. THE GATE</h2>${p}`]);
     assert.deepEqual(first, ['', 'INTRODUCTION', ROAD]);
+    const twice = await book('On the Weather of the Hill by Means of Long Walks', [`<h1>On the Weather of the Hill</h1><p>by A. Maker</p>`, `<h2>ON THE WEATHER OF THE HILL.</h2><h2>INTRODUCTION.</h2>${p}`, `<h2>CHAPTER I. THE GATE</h2>${p}`, `<h2>CHAPTER II. THE DOOR</h2>${p}`]);
+    assert.ok(twice.some((c) => c[1] === 'INTRODUCTION') && twice.filter((c) => /WEATHER/i.test(c[1])).length <= 1, 'where the book calls itself so on a leaf of its own: ' + JSON.stringify(twice.map((c) => c.slice(0, 2))));
   });
   await check('And where the name of a part stands over a chapter that says it once more', async () => {
     const cantos = (name) => [`<h2>${name.toUpperCase()}</h2><h3>${name}: Canto I</h3>${p}`, `<h3>${name}: Canto II</h3>${p}`], said = (name) => [['', `${name}: Canto I`, ROAD], ['', `${name}: Canto II`, ROAD]];
     assert.deepEqual(await book('The Two Hills', [...cantos('Winter'), ...cantos('Summer')]), [...said('Winter'), ...said('Summer')]);
     assert.deepEqual(await book('Of Gates', [`<h2>Hope</h2><h3>Hope of the valley</h3>${p}`]), [['', 'Hope', '#Hope of the valley', ROAD]], 'a line that only begins with the same word is a second line');
+  });
+  const long = p.repeat(5), more = (names, sub = '') => names.map((n) => `<h2>${n}</h2>${sub}${long}`);
+  await check('Who made it and what it is, under the title of the book, is never the name of the first chapter', async () => {
+    const staves = await book('A Hill in Winter', [`<h1>A HILL IN WINTER</h1><h2>Being a Story of the Road</h2><hr/><h2>STAVE ONE</h2><h3>THE GATE</h3>${long}`, ...more(['STAVE TWO', 'STAVE THREE', 'STAVE FOUR'], '<h3>THE DOOR</h3>')]); assert.deepEqual(staves[0], ['', 'STAVE ONE', '#THE GATE', ...LONG]);
+    const chapters = await book('The Long Hill', [`<h1>THE LONG HILL</h1><h2>By A. Maker</h2><h2>CHAPTER I</h2><h3>THE GATE</h3>${long}`, ...more(['CHAPTER II', 'CHAPTER III', 'CHAPTER IV'], '<h3>THE DOOR</h3>')]); assert.deepEqual(chapters.map((c) => c.slice(0, 2)), [['Chapter 1', 'THE GATE'], ['Chapter 2', 'THE DOOR'], ['Chapter 3', 'THE DOOR'], ['Chapter 4', 'THE DOOR']]);
+    const tales = await book("Makers' Winter Tales", [`<h1>MAKERS’ WINTER TALES</h1><h2>By the Brothers Maker</h2><h2>THE GOLDEN GATE</h2>${long}`, ...more(['THE DOOR', 'THE WALL', 'THE ROAD'])]); assert.deepEqual(tales[0], ['', 'THE GOLDEN GATE', ...LONG]);
+  });
+  await check('A chapter that has its name from the title of the book does not lose it to its first part', async () => {
+    const poems = await book('The Raven and Other Poems', [...more(['ANNABEL LEE']), `<h2>THE RAVEN</h2><h3>I.</h3>${long}`, ...more(['ELDORADO', 'ULALUME'])]); assert.ok(poems[1].join(' ').includes('THE RAVEN'), JSON.stringify(poems[1].slice(0, 3)));
+    const essays = await book('Essays in Philosophy and Literature', [...more(['HISTORY']), `<h2>PHILOSOPHY</h2><h3>Introduction</h3>${long}`, `<h2>LITERATURE</h2><h3>Part I</h3>${long}`, ...more(['SCIENCE'])]); assert.ok(essays[1].join(' ').includes('PHILOSOPHY') && essays[2].join(' ').includes('LITERATURE'), JSON.stringify(essays.map((c) => c.slice(0, 3))));
+    const work = (name) => [`<h1>${name}</h1><h2>CHAPTER I</h2><h3>THE GATE</h3>${long}`, ...more(['CHAPTER II', 'CHAPTER III'], '<h3>THE DOOR</h3>')], two = await book('The Time Machine and The Invisible Man', [...work('THE TIME MACHINE'), ...work('THE INVISIBLE MAN')]), all = JSON.stringify(two.map((c) => c.slice(0, 4))); assert.ok(all.includes('THE TIME MACHINE') && all.includes('THE INVISIBLE MAN'), 'two works in one volume: ' + all);
   });
   await check('A second line under the name of a chapter stays on its page', async () => {
     assert.deepEqual(await book('Of the Hill', [`<h2>MEMB. I</h2><h3>Against the Hill itself.</h3>${p}`, `<h2>HIS SECOND BOOK</h2><h3>concerning the ROAD:</h3><h4>To whom it belongs</h4>${p}`]), [['', 'MEMB. I', '#Against the Hill itself.', ROAD], ['', 'HIS SECOND BOOK', '#concerning the ROAD:', '#To whom it belongs', ROAD]]);
@@ -65,6 +78,7 @@ try {
     const call = `<p>${ROAD}<a id="FNanchor_1" href="2.xhtml#Footnote_1" class="fnanchor">[1]</a></p>`, note = '<div class="footnote"><p><a id="Footnote_1" href="1.xhtml#FNanchor_1"><span class="label">[1]</span></a> The spring is meant.</p></div>';
     const [, second] = await book('Of Gates', [`<h2 id="c1">CHAPTER I. THE GATE</h2>${call}`, `${note}<hr/><h2 id="c2">CHAPTER II. THE DOOR</h2>${p}`], [['CHAPTER I. THE GATE', '1.xhtml#c1'], ['CHAPTER II. THE DOOR', '2.xhtml#c2']]);
     assert.deepEqual(second, ['Chapter 2', 'THE DOOR', ROAD]);
+    const [, first] = await book('The Long Hill', [`<h2>PREFACE</h2>${call}`, `${note}<h1>THE LONG HILL</h1><hr/><h2>CHAPTER I</h2><h3>THE GATE</h3>${p}`, `<h2>CHAPTER II</h2><h3>THE DOOR</h3>${p}`]); assert.deepEqual(first, ['Chapter 1', 'THE GATE', ROAD], 'and over it the title of the book');
   });
   await check('A book that begins with its title and no chapter keeps it, and a chapter that has the name of its book', async () => {
     assert.deepEqual(await book('The Tale', [`<h1>THE TALE</h1><h3>by A. Maker</h3>${p}`]), [['', 'THE TALE', '#by A. Maker', ROAD]]);

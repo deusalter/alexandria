@@ -1138,17 +1138,30 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
  * So also a part's name over a chapter that says it once more: "INFERNO", and under it "Inferno: Canto I".
  */
 const FIRST_RE = /^(?:(?:chapter|stave|canto|book|part|letter|act|section)\s+(?:the\s+)?(?:1|i|one|first)\b|(?:1|i)\.?$|(?:(?:the|[\p{L}]+[’']s?) )?(?:preface|foreword|introduction|prologue)\.?$)/iu;
-function withoutHalfTitle(sec, isOwn, usual) {   // usual: how large most headings are, or 0
+function withoutHalfTitle(sec, own, usual, first) {   // own: whether its first heading is the title of the book; usual: how large the headings of most chapters are
   if (!sec.heads?.length) return;
-  const own = isOwn(sec.heads[0].text), part = `${lettersApart(sec.heads[0].text)} `;
-  const end = sec.bodyItems.findIndex((it) => it.kind !== 'h' && it.kind !== 'break'), over = [...sec.heads, ...sec.bodyItems.slice(0, end < 0 ? undefined : end)];
-  const next = over[1]?.kind === 'h' ? lettersApart(over[1].text) : '', inPart = next.startsWith(part) && FIRST_RE.test(next.slice(part.length));
-  const from = inPart ? 1 : !own ? -1 : over.findIndex((it, i) => i > 0 && it.kind === 'h' && (FIRST_RE.test(cleanHeadingTitle(it.text)) || (it.level === usual && (sec.heads[0].level < usual || own === 'whole'))));
+  const [head] = sec.heads, notes = Math.max(0, sec.bodyItems.findIndex((it) => it.kind !== 'fn-inline')), items = sec.bodyItems.slice(notes), end = items.findIndex((it) => it.kind !== 'h' && it.kind !== 'break'), over = [...sec.heads, ...items.slice(0, end < 0 ? undefined : end)];
+  const part = `${lettersApart(head.text)} `, next = over[1]?.kind === 'h' ? lettersApart(over[1].text) : '', under = (is) => over.findIndex((it, i) => i > 0 && it.kind === 'h' && is(it));
+  let from = next.startsWith(part) && FIRST_RE.test(next.slice(part.length)) ? 1 : -1;
+  // Among headings of its own size it may be the name of this chapter, and what stands under it a part of it: "THE RAVEN", and under it "I."
+  if (from < 0 && own) from = under((it) => FIRST_RE.test(cleanHeadingTitle(it.text)) && (!usual || head.level < usual || it.level <= usual));
+  if (from < 0 && own && first) from = under((it) => it.level === usual && (head.level < usual || own === 'whole') && !LEAF_RE.test(it.text.trim()));
   if (from < 0) return;
   let to = from; while (over[to]?.kind === 'h') to++;
   sec.heads = over.slice(from, to); sec.leadingHeadings = sec.heads.map((h) => h.text);
-  sec.bodyItems = [...over.slice(to), ...(end < 0 ? [] : sec.bodyItems.slice(end))];
-  if (isOwn(sec.tocTitle) || lettersOf(sec.tocTitle) === lettersOf(over[0].text)) sec.tocTitle = '';
+  sec.bodyItems = [...sec.bodyItems.slice(0, notes), ...over.slice(to), ...(end < 0 ? [] : items.slice(end))];
+  if (own || lettersOf(sec.tocTitle) === lettersOf(head.text)) sec.tocTitle = '';
+}
+/** What a leaf says under the title of the book, of who made it and what it is: no chapter is called so. */
+const LEAF_RE = /^(?:(?:by|translated|rendered|edited|illustrated|written|selected|retold|with|being)\b|in (?:prose|verse)\b|an? (?:\p{L}+ ){0,2}(?:tale|story|novel|romance|history|comedy|tragedy|play|poem|memoir)\b)/iu;
+/** Whether the first heading of a chapter is the title of the book. A part of the title is that where the book calls itself so on a leaf of its own, or where nothing else in it is as large: "THE INVISIBLE MAN" may be one of the works in it. */
+function halfTitles(sections, isOwn) {
+  const starts = sections.filter((s) => s.heads?.length).map((s) => s.heads[0]);
+  return (sec) => {
+    const head = sec.heads?.[0], own = head ? isOwn(head.text) : ''; if (own !== 'part') return own;
+    const same = (h) => lettersOf(h.text) === lettersOf(head.text); if (starts.some((h) => h.level < head.level && same(h))) return 'whole';
+    return starts.some((h) => h.level <= head.level && isOwn(h.text) !== 'whole' && !same(h)) ? '' : own;
+  };
 }
 const lettersApart = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** Whether a heading is the title of the book, or as much of it as a half title gives: "THE BROTHERS GRIMM FAIRY TALES" of "Grimms' Fairy Tales". */
@@ -1715,9 +1728,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   }
 
   // 6. Derive chapter headings & build unique IDs while strictly preserving reading order in filenames (001.json, 002.json, ...)
-  const levels = orderedSections.map((s) => s.heads?.[0]?.level).filter(Boolean), usual = [...new Set(levels)].find((l) => levels.filter((x) => x === l).length * 2 > levels.length);
+  const isOwn = ownTitle(title), own = halfTitles(orderedSections, isOwn), levels = orderedSections.filter((s) => s.heads?.length && !isOwn(s.heads[0].text)).map((s) => s.heads[0].level), usual = [...new Set(levels)].find((l) => levels.filter((x) => x === l).length * 2 > levels.length);
   const first = orderedSections.find((s) => s.matter !== 'back' && wordsIn(s.bodyItems) >= 100);
-  for (const sec of orderedSections) withoutHalfTitle(sec, ownTitle(title), sec === first ? usual : 0);
+  for (const [sec, is] of orderedSections.map((s) => [s, own(s)])) withoutHalfTitle(sec, is, usual, sec === first);
   const headingsInfo = orderedSections.map((sec, idx) => deriveChapterHeading(sec, idx + 1));
   orderedSections.forEach((sec, i) => { const more = unsaidHeadings(sec, headingsInfo[i]); if (more.length) sec.bodyItems = [...more, ...sec.bodyItems]; });
 
