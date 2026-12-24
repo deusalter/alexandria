@@ -310,7 +310,8 @@ try {
     await page.keyboard.type('YY');
     await until(() => chapter('04').includes('YY'), 'Enter went to another chapter');
     must(chapter('04').replaceAll('\r', '').startsWith('Where: Pier\nYY'), 'Enter went elsewhere: ' + JSON.stringify(chapter('04')));
-    await heading.click();
+    // On the name itself: the air above and under it is empty page, and a click there is in the words.
+    await heading.click({ position: await heading.evaluate((e) => { const css = getComputedStyle(e); return { x: e.clientWidth / 2, y: (parseFloat(css.paddingTop) + e.clientHeight - parseFloat(css.paddingBottom)) / 2 }; }) });
     await page.keyboard.press('End');
     await page.keyboard.type('s');
     await until(() => JSON.parse(read(ms, 'manuscript.json')).chapters.some(c => c.title === 'Piers'), 'the name was not kept');
