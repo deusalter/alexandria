@@ -411,6 +411,22 @@ One with a number[^1], one with a name[^tide], one twice[^1], and one in the lin
 
     It has a second paragraph.
 `,
+  'Marks/Bases.md': `# Bases
+
+All of its views:
+
+![[Shelf.base]]
+
+Cards:
+
+![[Shelf.base#Cards]]
+
+A list with groups:
+
+![[Shelf.base#By place]]
+
+![[Shelf.base#Long ones]]
+`,
   'Marks/Asked.md': `# Asked
 
 ${F}base
