@@ -7,10 +7,10 @@ import { Worker } from 'node:worker_threads';
 
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { atomicWriteFile, copyToTrash, lastWritten, moveToTrash, renameWithRetry, todayIso } from '../fs-atomic.mjs';
+import { atomicWriteFile, lastWritten, moveToTrash, renameWithRetry, todayIso, writeOver } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
-import { readFromBackup } from './backups.mjs';
+import { dayOfBackup, readFromBackup } from './backups.mjs';
 import { partsStand } from './books.mjs';
 import { isFull, statOrNull } from './files.mjs';
 import { mend } from './mend.mjs';
@@ -202,10 +202,10 @@ function inItsTurn(dir, rel, work) {
 /** Rules that keep notes from agents follow a note when it moves. One that comes back to an old place may need its own. */
 async function keepPrivate(dir, items) {
   const days = new Map();
-  const packed = new Set(); // from a backup: the last day that knew the note says how private it was
+  const packed = new Map(); // from a backup: how private it was that day, the backup says itself
   for (const item of items) {
     if (item.code !== 'gone' || !item.file.startsWith('memory/notes/')) continue;
-    if (item.fix.backup) packed.add(item);
+    if (item.fix.backup) packed.set(item.fix.backup, [...(packed.get(item.fix.backup) || []), item.file]);
     else if (item.fix.versionId?.startsWith('snap:')) days.set(item.fix.versionId, [...(days.get(item.fix.versionId) || []), item]);
   }
   if (!days.size && !packed.size) return [];
@@ -218,15 +218,12 @@ async function keepPrivate(dir, items) {
       const was = await loadPageVersionBytes(dir, item.file, item.fix.versionId).catch(() => null);
       if (was) back.push({ path: item.file, existedBefore: false, buf: was.buf });
     }
-    for (const item of packed) {
-      if (!record.files.some((f) => f.path === item.file)) continue;
-      packed.delete(item);
-      const buf = await readFromBackup(item.fix.backup, item.file);
-      if (buf) back.push({ path: item.file, existedBefore: false, buf });
-    }
     if (back.length) kept.push(...await notesToKeepPrivate(dir, record, back));
   }
-  for (const item of packed) kept.push(item.file); // no day knows it any more: to be safe
+  for (const [file, rels] of packed) {
+    const { record, notes } = await dayOfBackup(file, rels).catch(() => ({ notes: [] })); // it gives nothing any more
+    if (notes.length) kept.push(...await notesToKeepPrivate(dir, record, notes.map((n) => ({ ...n, existedBefore: false }))));
+  }
   if (kept.length) await keepNotesPrivate(dir, kept);
   return kept;
 }
@@ -242,8 +239,7 @@ async function makeWhole(a, item, made) {
       try {
         let kept = null;
         if (item.parts.find((p) => p.rel === rel)?.stamp) {
-          kept = await copyToTrash(a.dir, to);
-          await renameWithRetry(file, to);
+          kept = await writeOver(a.dir, to, () => renameWithRetry(file, to));
         } else {
           await fs.mkdir(path.dirname(to), { recursive: true });
           await moveBeside(file, to);
@@ -335,8 +331,7 @@ async function act(a, item, made) {
         if (!mended) return null;
         left += letGo;
       } else if (!unchanged(await statOrNull(from), item.stamp)) return null;
-      const kept = await copyToTrash(a.dir, from);
-      await atomicWriteFile(from, next);
+      const kept = await writeOver(a.dir, from, () => atomicWriteFile(from, next));
       return { item, from, kept, put: sha(next), left };
     });
   }
@@ -495,6 +490,8 @@ export async function resolveCheck(archiveDir, body) {
       }
     }
     if (books.length) await clearStaging(a.dir);
+    const without = [...madePrivate].filter((rel) => !done.some((d) => d.item.file === rel));
+    if (without.length) await (await import('../history/restore-privacy.mjs')).forgetRestoreRules(a.dir, without).catch(() => {});
     // A backup or a file that no longer gives what it gave is looked at anew, and passed over.
     const failed = items.filter((i) => (i.fix.kind === 'book' || i.fix.backup) && !done.some((d) => d.item === i));
     for (const item of failed) item.untried = true;
@@ -509,8 +506,18 @@ export async function resolveCheck(archiveDir, body) {
     await keepState(a, state);
     await tell(a, done);
     if (done.some((d) => d.left) || failed.length) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
-    return { items: state.items.map(shown), done: said(done, items.length), undo: token };
+    return { items: state.items.map(shown), done: `${said(done, items.length)}${isFull(failure) ? ' The disk is full.' : ''}`, undo: token };
   });
+}
+
+/** A page and its unfinished save, to be read side by side. Null once the unfinished save has changed or gone. */
+export async function unfinishedPair(archiveDir, id) {
+  const a = of(archiveDir);
+  const item = (await stateOf(a)).items.find((i) => i.id === id && i.code === 'differs' && i.fix.kind === 'open');
+  if (!item) return null;
+  const [saved, other] = await Promise.all([statOrNull(path.join(a.dir, item.target)), statOrNull(path.join(a.dir, item.file))]);
+  if (!saved || !other || other.size !== item.stamp[0] || other.mtimeMs !== item.stamp[1]) return null;
+  return { item, saved, other };
 }
 
 /** What the worker made for a book, or the reason why it made nothing. */
