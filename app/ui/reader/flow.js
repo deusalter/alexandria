@@ -535,13 +535,7 @@ export function makeFlow(scroller, o) {
   // A face that arrives late changes every line: set the page again on the same words.
   const faces = (e) => {
     if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return;
-<<<<<<< 5f0dcb068d910236c57e7b2a200ebe8da9548664
-    came++; if (!dead && geo && active) {
-      const k = scroller.clientWidth * 1e5 + scroller.clientHeight;
-      if (k !== size) { size = k; reflow(heldForActive()); return; }
-=======
-    if (!dead && geo && active && !resized()) {
->>>>>>> page/what-you-did-last
+    came++; if (!dead && geo && active && !resized()) {
       reflow(carrying ? heldForActive() : (strayed() ? null : held || (sliding || known?.textId !== active.id ? null : known)));
     }
   }; document.fonts.addEventListener('loadingdone', faces);
