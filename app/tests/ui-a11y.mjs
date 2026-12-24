@@ -244,13 +244,17 @@ try {
     }
     ok(!plain.length, 'words in --accent, which is for lines, and not in --accent-ink: ' + plain.join('; '));
     const faint = await page.evaluate(async (list) => {
-      const { wear } = await import('/ui/js/themes.js'), html = document.documentElement, was = [html.dataset.theme, html.dataset.light], card = document.createElement('div'), out = [];
-      card.innerHTML = '<p style="background: var(--leaf); color: var(--ink)"><b style="color: var(--accent-ink)">a</b></p><p style="background: var(--ground); color: var(--ground-ink)"><b style="color: var(--accent-ink)">a</b></p>'; document.body.append(card);
+      const { wear } = await import('/ui/js/themes.js'), html = document.documentElement, was = [html.dataset.theme, html.dataset.light], card = document.createElement('div'), out = [], words = '<b style="color: var(--accent-ink)">a</b>';
+      const SAMPLES = { 'words on the leaf': ['leaf', words], 'words on the ground': ['ground', words], 'the small words of a chosen row': ['leaf', '<div class="pp-row" aria-selected="true"><b class="pp-leave">a</b></div>'], 'the author of a chosen book': ['ground', '<div class="beside-choose"><div class="beside-book" aria-selected="true"><b class="begin-n">a</b></div></div>'], 'the found word you are at': ['leaf', '<div class="writing-page"><b class="ed-hit here">a</b></div>'] };
+      for (const [where, inside] of Object.values(SAMPLES)) { const p = document.createElement('section'); p.style.cssText = where === 'leaf' ? 'background: var(--leaf); color: var(--ink)' : 'background: var(--ground); color: var(--ground-ink)'; p.innerHTML = inside; card.append(p); } document.body.append(card);
       const x = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
-      const light = (c) => { x.fillStyle = c; x.fillRect(0, 0, 1, 1); const [r, g, b] = [...x.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= .04045 ? v / 3294.6 : ((v / 255 + .055) / 1.055) ** 2.4)); return .2126 * r + .7152 * g + .0722 * b; };
+      const over = (c) => { x.fillStyle = c; x.fillRect(0, 0, 1, 1); const [r, g, b] = [...x.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= .04045 ? v / 3294.6 : ((v / 255 + .055) / 1.055) ** 2.4)); return .2126 * r + .7152 * g + .0722 * b; };
       for (const t of list) for (const l of ['day', 'night']) {
         wear(t, l);
-        for (const [i, p] of [...card.children].entries()) { const [a, b] = [light(getComputedStyle(p.firstChild).color), light(getComputedStyle(p).backgroundColor)], r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05); if (r < 4.5) out.push(`${t} by ${l} on its ${i ? 'ground' : 'leaf'}: ${r.toFixed(1)}`); }
+        for (const [i, name] of Object.keys(SAMPLES).entries()) {
+          const b = card.children[i].querySelector('b'), under = []; for (let e = b; e !== card; e = e.parentElement) under.unshift(getComputedStyle(e).backgroundColor);
+          const back = under.map(over).at(-1), ink = over(getComputedStyle(b).color), r = (Math.max(back, ink) + .05) / (Math.min(back, ink) + .05); if (r < 4.5) out.push(`${name} in ${t} by ${l}: ${r.toFixed(1)}`);
+        }
       }
       card.remove(); wear(...was); return out;
     }, ALL_THEMES);
