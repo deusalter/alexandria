@@ -301,6 +301,27 @@ try {
     must((await chosen()) === '' && (await place()) !== still, 'and for the card again after Esc');
   });
 
+  await runner.check('in a small window its name is whole, and every tool beside or below it is in the window', async () => {
+    fs.writeFileSync(path.join(root, 'Correspondences of the harbour.canvas'), boardRaw, 'utf8');
+    for (const width of [600, 760, 900, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Correspondences%20of%20the%20harbour.canvas`);
+      await page.waitForFunction(() => /^Correspondences/.test(document.querySelector('.is-canvas .ns-title')?.textContent) && document.querySelector('.cv-node'));
+      const cut = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const { setTheme, themeOrder } = await import('/ui/js/themes.js'), cut = [], word = document.createRange(), title = document.querySelector('.is-canvas .ns-title');
+        for (const theme of themeOrder) {
+          setTheme(theme); await new Promise(r => setTimeout(r, 60)); await document.fonts.ready; word.setStart(title.firstChild, 0); word.setEnd(title.firstChild, 'Correspondences'.length);
+          if (title.scrollWidth > title.clientWidth || word.getClientRects().length > 1) cut.push(theme + ', its name');
+          for (const b of document.querySelectorAll('.is-canvas .ns-head button')) { const r = b.getBoundingClientRect(); if (!r.width || r.left < 0 || r.right > innerWidth) cut.push(theme + ', ' + (b.textContent || 'its menu')); }
+        }
+        return cut;
+      });
+      must(!cut.length, `${width}: ${cut.join(', ')} cut`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await runner.check('corrupt .canvas JSON falls back gracefully without crashing or altering the file', async () => {
     const before = fs.readFileSync(brokenFile, 'utf8');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Broken.canvas`);
@@ -357,6 +378,85 @@ try {
     await page.waitForSelector('.sheet p');
     const bodyText = await page.locator('.sheet').textContent();
     must(bodyText.includes('Inside a subfolder.'), 'wiki-link inside canvas text card did not open Sub/NestedNote.md: ' + bodyText);
+  });
+
+  await runner.check('an open canvas follows its file: what another program wrote and the cards you moved are both there, where you were looking', async () => {
+    const file = path.join(root, 'Shared.canvas');
+    const card = (id, x, text, more = {}) => ({ id, type: 'text', text, x, y: 0, width: 200, height: 100, ...more });
+    const put = (...nodes) => fs.writeFileSync(file, JSON.stringify({ nodes, edges: [] }, null, 2) + '\n');
+    const on = () => new Map(JSON.parse(fs.readFileSync(file, 'utf8')).nodes.map(n => [n.id, n]));
+    const says = (id, text) => page.locator(`.cv-node[data-node-id="${id}"]`, { hasText: text }).waitFor();
+    const left = id => page.locator(`.cv-node[data-node-id="${id}"]`).evaluate(el => parseInt(el.style.left, 10));
+    const open = async name => { await page.evaluate(n => { location.hash = '#human-memory/n/' + n; }, name); await page.waitForSelector(name.endsWith('.canvas') ? '.cv-node' : '.sheet p'); };
+    put(card('a', 0, 'Ebb.'), card('b', 300, 'Flood.'));
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await open('Shared.canvas');
+    await says('a', 'Ebb.');
+    // Nothing of yours is unsaved: it is simply there, at the size you had, with the focus on its card.
+    await page.locator('.cv').focus();
+    for (const k of ['-', '-']) await page.keyboard.press(k);
+    await page.locator('.cv-node[data-node-id="b"]').focus();
+    const view = await page.locator('.cv-stage').evaluate(el => el.style.transform);
+    put(card('a', 0, 'Ebb, they said.'), card('b', 300, 'Flood.'), card('c', 600, 'New.'));
+    await says('a', 'they said');
+    await says('c', 'New.');
+    must((await page.locator('.cv-stage').evaluate(el => el.style.transform)) === view, 'the view moved');
+    must(await page.evaluate(() => document.activeElement.dataset.nodeId === 'b'), 'the card lost the focus');
+    must((await page.locator('.ns.is-canvas').count()) === 1 && (await page.locator('.mg').count()) === 1, 'the canvas stands there twice');
+    // A move on its way meets what was written meanwhile: both are kept, and a card that is gone stays gone.
+    let hold = true;
+    await page.route('**/api/notes/file', async r => {
+      while (hold && r.request().method() === 'PUT') await new Promise(done => setTimeout(done, 40));
+      await r.continue().catch(() => {});
+    });
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.waitForTimeout(700);
+    put(card('a', 50, 'Ebb again.'), card('b', 300, 'Flood, they said.'));
+    hold = false;
+    await waitForCondition(() => on().get('b').x === 340, 'your move is not in the file');
+    must(on().get('b').text === 'Flood, they said.' && on().get('a').x === 50 && on().size === 2, 'the other changes are gone: ' + fs.readFileSync(file, 'utf8'));
+    await says('b', 'they said');
+    must((await left('b')) === 340 && (await left('a')) === 50, 'the page shows other places');
+    await page.evaluate(() => dispatchEvent(new Event('alexandria:keep')));
+    await page.waitForFunction(() => !document.documentElement.dataset.keeping);
+    // Left while it could not be saved, and opened again: your move is still there, and is saved once it can be.
+    let fail = true;
+    await page.unroute('**/api/notes/file');
+    await page.route('**/api/notes/file', r => (fail && r.request().method() === 'PUT' ? r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"File locked."}' }) : r.continue()));
+    await page.locator('.cv-node[data-node-id="b"]').focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await open('Plain.md');
+    await open('Shared.canvas');
+    await says('b', 'they said');
+    must((await left('b')) === 380, 'your move is not on the page: ' + (await left('b')));
+    fail = false;
+    await waitForCondition(() => on().get('b').x === 380, 'your move was not saved', 9000);
+    await page.unroute('**/api/notes/file');
+    // A read that began before the save is not what is shown.
+    const old = await (await fetch(`${srv.baseUrl}/api/notes/file?path=Shared.canvas`, { headers: srv.headers })).text();
+    await page.locator('.cv-node[data-node-id="b"]').focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await waitForCondition(() => on().get('b').x === 420, 'the move was not saved');
+    await open('Plain.md');
+    await page.route('**/api/notes/file?path=Shared.canvas', r => r.fulfill({ contentType: 'application/json', body: old }), { times: 1 });
+    await open('Shared.canvas');
+    must((await left('b')) === 420, 'the place before the save is shown: ' + (await left('b')));
+    // Moved and put back at once: nothing of yours is left to keep, and what another program moves afterwards stays there.
+    await page.locator('.cv-node[data-node-id="b"]').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(700);
+    fs.writeFileSync(path.join(root, 'Buoy.md'), 'It rings.\n');
+    put(card('a', 50, 'Ebb again.'), card('b', 90, 'Flood, they said.'), { id: 'd', type: 'file', file: 'Buoy.md', x: 700, y: 0, width: 200, height: 100 });
+    await says('d', 'It rings.');
+    must((await left('b')) === 90, 'the page puts it back: ' + (await left('b')));
+    await page.locator('.cv-node[data-node-id="a"]').focus();
+    await page.keyboard.press('ArrowRight');
+    await waitForCondition(() => on().get('a').x === 60, 'the move was not saved');
+    must(on().get('b').x === 90, 'the other move is undone');
+    // A card of a note does not keep the words of one that is gone.
+    fs.unlinkSync(path.join(root, 'Buoy.md'));
+    await page.waitForFunction(() => !document.querySelector('.cv-node[data-node-id="d"]').textContent.includes('It rings.'));
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));

@@ -9,6 +9,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { linePrint } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import {
   getExclusions,
@@ -329,12 +330,30 @@ function hydrateEvidenceItem(ev) {
   };
 }
 
+const isRecord = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
+const listOf = (x) => (Array.isArray(x) ? x : x == null || x === '' ? [] : [x]);
+/** The steps of an entry as its line has them. They stand under one name or the other. */
+const stepsOf = (rawEntry) => (listOf(rawEntry.history).length ? listOf(rawEntry.history) : listOf(rawEntry.revisions));
+
 function hydrateHistory(rawEntry, fallbackSure) {
-  const rawList = Array.isArray(rawEntry.history)
-    ? rawEntry.history
-    : (Array.isArray(rawEntry.revisions) ? rawEntry.revisions : []);
-  return rawList
-    .filter((h) => h && typeof h === 'object')
+  return hydrateSteps(rawEntry, stepsOf(rawEntry).filter(isRecord), fallbackSure);
+}
+
+/**
+ * `history` and `revisions` of an entry with one more step. An agent or a person may have written the ones before by hand:
+ * what is no record of a step stays as it is, and so do two lists that say different things.
+ */
+function withStep(rawEntry, kind, fallbackSure, step) {
+  const grown = (list) => [...list.map((h) => (isRecord(h) ? hydrateSteps(rawEntry, [h], fallbackSure)[0] : h)), step];
+  const steps = stepsOf(rawEntry);
+  const others = listOf(rawEntry.revisions);
+  const history = grown(steps);
+  if (others.length && JSON.stringify(others) !== JSON.stringify(steps)) return { history, revisions: grown(others) };
+  return { history, ...(rawEntry.revisions != null || kind !== 'hypothesis' ? { revisions: history } : {}) };
+}
+
+function hydrateSteps(rawEntry, steps, fallbackSure) {
+  return steps
     .map((h) => {
       const sure = typeof h.sure === 'number' && Number.isFinite(h.sure)
         ? h.sure
@@ -845,7 +864,6 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       if (patch.sources !== undefined) next.sources = normalizeSources(patch.sources);
     }
 
-    const existingHistory = hydrateHistory(raw, prevHydrated.sure);
     const historyItem = {
       date: today,
       sure: nextSure,
@@ -853,10 +871,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       note: revisionNote,
       ...(prevHydrated.claim !== (next.claim || prevHydrated.claim) ? { previousClaim: prevHydrated.claim } : {}),
     };
-    next.history = [...existingHistory, historyItem];
-    if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {
-      next.revisions = next.history;
-    }
+    Object.assign(next, withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem));
     next.updated = today;
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
@@ -893,7 +908,6 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
       ? reason.trim()
       : 'Withdrawn by agent.';
 
-    const existingHistory = hydrateHistory(raw, prevHydrated.sure);
     const historyItem = {
       date: today,
       sure: 0,
@@ -919,11 +933,8 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
       updated: today,
       withdrawnAt: today,
       withdrawnReason: note,
-      history: [...existingHistory, historyItem],
+      ...withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem),
     };
-    if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {
-      next.revisions = next.history;
-    }
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
     await writeJsonlRows(found.filePath, found.rows);
@@ -999,7 +1010,6 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
       ? (nextNormalized === 'contested' ? 'Contested by reader.' : 'Reader replied.')
       : (nextNormalized === 'contested' ? 'Marked contested by reader.' : 'Confirmed by reader.');
 
-    const existingHistory = hydrateHistory(raw, prevHydrated.sure);
     const historyItem = {
       date: today,
       sure: prevHydrated.sure,
@@ -1019,14 +1029,11 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
       human: reply
         ? { date: reply.date, stance: canonicalStance || nextNormalized, text: reply.text }
         : (raw.human || { date: today, stance: canonicalStance || nextNormalized, text: '' }),
-      history: [...existingHistory, historyItem],
+      ...withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem),
     };
     delete next.statusBeforeWithdraw;
     delete next.withdrawnAt;
     delete next.withdrawnReason;
-    if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {
-      next.revisions = next.history;
-    }
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
     await writeJsonlRows(found.filePath, found.rows);
@@ -1078,7 +1085,6 @@ async function restoreFromTrashUnlocked(archiveDir, id, note) {
     const rows = await readJsonlRows(targetFile);
     const today = todayIso();
     const restoredSure = typeof snap.entry.sure === 'number' ? snap.entry.sure : 0.6;
-    const existingHistory = hydrateHistory(snap.entry, restoredSure);
     const historyItem = {
       date: today,
       sure: restoredSure,
@@ -1093,12 +1099,9 @@ async function restoreFromTrashUnlocked(archiveDir, id, note) {
       agent: agentId,
       status: typeof snap.entry.rawStatus === 'string' && snap.entry.rawStatus ? snap.entry.rawStatus : snap.entry.status,
       updated: today,
-      history: [...existingHistory, historyItem],
+      ...withStep(snap.entry, kind, restoredSure, historyItem),
     };
     delete next.rawStatus;
-    if (Array.isArray(snap.entry.revisions) || kind !== 'hypothesis') {
-      next.revisions = next.history;
-    }
     rows.push({ raw: JSON.stringify(next), obj: next });
     await writeJsonlRows(targetFile, rows);
     await fs.unlink(filePath).catch(() => {});
@@ -1188,7 +1191,7 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       updated: today,
       reply: clearReply ? null : prevHydrated.reply,
       replies: nextReplies,
-      history: [...existingHistory, historyItem],
+      ...withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem),
     };
     delete next.statusBeforeWithdraw;
     if (clearReply) {
@@ -1205,9 +1208,6 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
     }
     delete next.withdrawnAt;
     delete next.withdrawnReason;
-    if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {
-      next.revisions = next.history;
-    }
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
     await writeJsonlRows(found.filePath, found.rows);
@@ -1217,10 +1217,21 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
   });
 }
 
+/** What could not be taken out of its file was not removed, and must not count as removed. */
+async function writeOrTakeBack(filePath, rows, trashed) {
+  try {
+    await writeJsonlRows(filePath, rows);
+  } catch (err) {
+    for (const p of trashed) await fs.unlink(p).catch(() => {});
+    throw err;
+  }
+}
+
 // The line goes there as it was written: it is the only copy, and what is brought back.
 async function moveEntryToTrash(archiveDir, { entry: shown, rawEntry }) {
   const { id, agent, kind, sure, confidence, rawStatus } = shown;
-  const entry = { ...shown, ...rawEntry, id, agent, kind, sure, confidence, rawStatus };
+  const { history, revisions } = rawEntry;
+  const entry = { ...shown, ...rawEntry, history, revisions, id, agent, kind, sure, confidence, rawStatus };
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const trashPath = safeResolve(
     archiveDir,
@@ -1231,6 +1242,7 @@ async function moveEntryToTrash(archiveDir, { entry: shown, rawEntry }) {
   await atomicWriteJson(trashPath, {
     deletedAt: new Date().toISOString(),
     entry,
+    was: linePrint(rawEntry), // so that a sync with another computer does not bring it back
   });
   return trashPath;
 }
@@ -1248,7 +1260,7 @@ export async function deleteMemoryEntry(archiveDir, id) {
     const found = await locateEntry(archiveDir, id);
     const trashPath = await moveEntryToTrash(archiveDir, found);
     found.rows.splice(found.index, 1);
-    await writeJsonlRows(found.filePath, found.rows);
+    await writeOrTakeBack(found.filePath, found.rows, [trashPath]);
     return { ok: true, id: found.entry.id, agent: found.agent, trashPath };
   });
 }
@@ -1269,16 +1281,13 @@ export async function clearAgentMemory(archiveDir, rawAgent = null) {
 
     for (const agentId of agents) {
       const scanned = await scanAgentEntries(archiveDir, agentId);
-      const byFile = new Map();
-      for (const item of scanned) {
-        await moveEntryToTrash(archiveDir, item);
-        deletedCount += 1;
-        deletedIds.push(item.id);
-        byFile.set(item.filePath, item.rows);
-      }
-      for (const [filePath, rows] of byFile.entries()) {
-        const kept = rows.filter((r) => !r.obj);
-        await writeJsonlRows(filePath, kept);
+      for (const filePath of new Set(scanned.map((item) => item.filePath))) {
+        const items = scanned.filter((item) => item.filePath === filePath);
+        const trashed = [];
+        for (const item of items) trashed.push(await moveEntryToTrash(archiveDir, item));
+        await writeOrTakeBack(filePath, items[0].rows.filter((r) => !r.obj), trashed);
+        deletedCount += items.length;
+        deletedIds.push(...items.map((item) => item.id));
       }
     }
 

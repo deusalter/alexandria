@@ -27,6 +27,8 @@ import {
   withHistoryLock,
 } from './engine.mjs';
 import { forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { bringingBack } from '../sync/removed.mjs';
+import { asPutBack } from '../manuscripts/paths.mjs';
 
 const JOURNAL_RE = /^\.history-restore-in-progress-[0-9a-f]{12}\.json$/;
 export const HISTORY_RESTORE_REPORT_REL = '.alexandria/last-history-restore.json';
@@ -335,14 +337,15 @@ export async function restoreArchiveToDay(
           }
           return;
         }
-        const buf = await readHistoryObject(base, f.obj, f.sha256);
-        if (!buf) {
+        const then = await readHistoryObject(base, f.obj, f.sha256);
+        if (!then) {
           throw httpError(
             409,
             `Cannot restore day "${snapshotId}": historical content for "${rel}" is missing or damaged.`
           );
         }
         const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
+        const buf = asPutBack(rel, then, curBuf);
         if (curBuf && curBuf.equals(buf)) {
           unchangedFiles += 1;
           return;
@@ -539,6 +542,7 @@ export async function restoreArchiveToDay(
 
         // No note is written before the rule that keeps it private.
         await keepNotesPrivate(base, madePrivate);
+        await bringingBack(base);
 
         journal.phase = 'swapping';
         await atomicWriteJson(jPath, journal);
