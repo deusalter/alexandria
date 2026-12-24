@@ -902,14 +902,14 @@ html .dk-pile .leaf p { text-decoration: none; }
 .voice[data-agent=claude] { font-family: var(--f-claude); color: var(--v-claude, var(--p-claude)); }
 .voice[data-agent=codex] { font-family: var(--f-codex); color: var(--v-codex, var(--p-codex)); }
 .voice[data-agent=antigravity] { font-family: var(--f-antigravity); color: var(--v-antigravity, var(--p-antigravity)); }
-.voices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: var(--s-6) max(var(--edge), calc((100% - 1500 * var(--u)) / 2)) var(--s-7); overflow-y: auto; }
-/* One of them forward. */
-.voices[data-front="1"] { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
-.voices[data-front="2"] { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); }
-.voices[data-front="3"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
-.vc { padding: 0 var(--s-5); border-left: 1px solid var(--rule); min-width: 0; }
+/* Beside each other, and under each other where the window is too narrow for the size of your letters. */
+.voices { display: flex; flex-wrap: wrap; row-gap: var(--s-6); padding: var(--s-6) max(var(--edge), calc((100% - 1500 * var(--u)) / 2)) var(--s-7); }
+.page.voices { overflow: hidden auto; }
+.vc { flex: 1 1 calc(180 * var(--u)); box-sizing: border-box; padding: 0 var(--s-5); border-left: 1px solid var(--rule); min-width: 0; }
 .vc:first-child { border: 0; padding-left: 0; }
 .vc:last-child { padding-right: 0; }
+/* One of them forward. */
+:is([data-front="1"] > :nth-of-type(1), [data-front="2"] > :nth-of-type(2), [data-front="3"] > :nth-of-type(3)).vc { flex: 2 1 calc(360 * var(--u)); }
 .mind .vc h2 { font-size: var(--t-3); font-weight: 400; line-height: 1.3; margin-bottom: var(--s-5); }
 .vc h2 button { font: inherit; color: inherit; padding: 0; min-height: var(--control-h); }
 .vc h2 button:hover, .vc h2 button[aria-pressed=true] { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .28em; }
@@ -941,19 +941,19 @@ html .dk-pile .leaf p { text-decoration: none; }
 .mind .vc-ask p { flex: 1 0 100%; margin: 0; font: var(--t-3)/1.45 var(--f-label); color: var(--ground-ink); text-wrap: pretty; }
 .vc-away { font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
 /* Nothing said yet: the three names, and the one thing to do. */
-.voices.none { align-content: center; padding-bottom: var(--s-6); }
+.voices.none { align-content: safe center; padding-bottom: var(--s-6); }
 .voices.none .vc { text-align: center; padding: 0 var(--s-4); border: 0; }
 .mind.voices.none .vc h2 { font-size: var(--t-6); line-height: 1.1; }
 .voices.none .mbt.big { justify-content: center; box-sizing: border-box; max-width: 100%; height: auto; min-height: var(--action-h); padding-block: var(--s-2); line-height: 1.25; white-space: normal; text-wrap: balance; }
-@media (max-width: 859px) { .voices.none { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); } .mind.voices.none .vc h2 { margin-bottom: var(--s-3); } }
-/* one claim */
-.claimed { display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
+@media (max-width: 859px) { .voices.none { gap: var(--s-6); } .voices.none .vc { flex-basis: 100%; } .mind.voices.none .vc h2 { margin-bottom: var(--s-3); } }
+/* One claim. How much room it has is measured in its own letters (em), which grow with a large window as well. */
+.claimed { container: claimed / inline-size; font-size: calc(16 * var(--u)); display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
 .claimed .fd-foot > a { justify-self: start; margin-left: calc(-1 * var(--s-3)); }
-.claim { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) calc(400 * var(--u)) minmax(0, 1fr); gap: 0 var(--s-6); align-items: center; width: 100%; max-width: calc(1560 * var(--u)); margin: 0 auto; padding: 0 var(--edge); min-height: 0; }
-.cm-side { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); max-height: 100%; padding: var(--s-5) 0; }
+.claim { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) min(calc(400 * var(--u)), 50%) minmax(0, 1fr); gap: 0 var(--s-6); align-items: center; width: 100%; max-width: calc(1560 * var(--u)); margin: 0 auto; padding: 0 var(--edge); min-height: 0; }
+.cm-side { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); max-height: 100%; padding: var(--s-5) 0; overflow-wrap: anywhere; }
 .mind .cm-side h3 { font: var(--t-2)/1.3 var(--f-label); color: var(--ground-soft); margin: 0 var(--s-3) var(--s-4); }
 .cm-side.l { text-align: right; }
-.ev { overflow-y: auto; scrollbar-width: none; padding: 0 var(--s-3); display: grid; gap: var(--s-5); align-content: start; }
+.ev { overflow-y: auto; scrollbar-width: none; padding: 0 var(--s-3); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); align-content: start; }
 .ev-of { text-decoration: none; display: grid; gap: var(--s-1); color: inherit; text-align: inherit; justify-items: end; width: 100%; }
 .r > .ev > .ev-of { justify-items: start; }
 .ev-of q { quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ground-ink); text-wrap: pretty; max-width: calc(380 * var(--u)); }
@@ -961,7 +961,7 @@ html .dk-pile .leaf p { text-decoration: none; }
 .ev-of .ev-title { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
 .ev-of[href]:hover .ev-words { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 /* With nothing against it the claim stands nearer the middle of what is there. */
-.claim.unopposed { grid-template-columns: minmax(0, 1fr) calc(440 * var(--u)) minmax(0, .3fr); }
+.claim.unopposed { grid-template-columns: minmax(0, 1fr) min(calc(440 * var(--u)), 50%) minmax(0, .3fr); }
 /* A note as Search shows it: on the ground, and what is drawn in it stands on that too. */
 .fi-note { --leaf: var(--ground); --ink: var(--ground-ink); --ink-soft: var(--ground-soft); max-width: 62ch; font: 400 var(--t-4)/1.56 var(--f-you); }
 
@@ -988,14 +988,16 @@ html .dk-pile .leaf p { text-decoration: none; }
 .cm-slip textarea:focus { outline: none; }
 .th-acts .on { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 6px; }
 
-/* In a wide window the claim is the one large thing, and what speaks for it can be read from where you sit. */
+/* In a window that is wide for the size of the letters the claim is the one large thing, and what speaks for it can be read from where you sit. */
 @media (min-width: 1500px) and (min-height: 760px) {
-  .claim { grid-template-columns: minmax(0, 1fr) calc(500 * var(--u)) minmax(0, 1fr); }
-  .claim.unopposed { grid-template-columns: minmax(0, 1fr) calc(600 * var(--u)) minmax(0, .16fr); }
+@container claimed (min-width: 92em) {
+  .claim { grid-template-columns: minmax(0, 1fr) min(calc(500 * var(--u)), 50%) minmax(0, 1fr); }
+  .claim.unopposed { grid-template-columns: minmax(0, 1fr) min(calc(600 * var(--u)), 50%) minmax(0, .16fr); }
   .claim[data-brief] .th-say p { font-size: var(--t-6); line-height: 1.22; }
   .ev-of q, .mind .ev-note { font-size: var(--t-4); line-height: 1.42; max-width: calc(440 * var(--u)); }
   .ev-of .ev-title { font-size: var(--t-2); }
   .cm-side .ev { gap: var(--s-6); }
+}
 }
 
 /* ---------- a narrow window ---------- */
@@ -1008,6 +1010,14 @@ html .dk-pile .leaf p { text-decoration: none; }
   html[data-theme] .dk > .dk-by.mk-name { margin-bottom: var(--s-2); }
   .dk-pile { flex-direction: row; overflow: auto; scroll-snap-type: x proximity; padding-right: 0; }
   .dk-pile > .leaf, .dk-pile > .leaf.on { flex: 1 0 min(78%, 340 * var(--u)); min-height: 0; scroll-snap-align: start; }
+  /* The reason you are on a page stands over the names of the pages before and after it. */
+  .path { grid-template: auto auto auto / minmax(0, 1fr) minmax(0, 1fr); row-gap: var(--s-2); }
+  .path > .pa-why { grid-area: 2 / 1 / 3 / 3; }
+  .path > .pa-turn { grid-row: 3; }
+  .path > .pa-turn.on { grid-column: 2; }
+}
+/* In a window that is narrow for the size of the letters: with large ones that is a wide one too. 62 of them are 992 at the usual size. */
+@container claimed (max-width: 62em) {
   /* A claim stands over what speaks for it and against it, and the threads go round by the margins. */
   .claim, .claim.unopposed { grid-template: max-content max-content / minmax(0, 1fr) minmax(0, 1fr); align-content: safe center; align-items: start; gap: var(--s-3) var(--s-5); overflow: hidden auto; scrollbar-width: none; padding-block: var(--s-3); }
   .cm-mid { grid-area: 1 / 1 / 2 / 3; max-height: none; overflow: visible; }
@@ -1019,11 +1029,6 @@ html .dk-pile .leaf p { text-decoration: none; }
   .cm-side.r .ev-of { justify-items: end; }
   .claim.unopposed > .cm-side.l { grid-column: 1 / 3; }
   .claim.unopposed > .cm-side.r { display: none; }
-  /* The reason you are on a page stands over the names of the pages before and after it. */
-  .path { grid-template: auto auto auto / minmax(0, 1fr) minmax(0, 1fr); row-gap: var(--s-2); }
-  .path > .pa-why { grid-area: 2 / 1 / 3 / 3; }
-  .path > .pa-turn { grid-row: 3; }
-  .path > .pa-turn.on { grid-column: 2; }
 }
 .pp-card .tp-names { margin-top: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
 .det-names { grid-column: 2; }
