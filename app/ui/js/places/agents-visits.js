@@ -32,8 +32,9 @@ export function steps(calls) {
 export function about(calls, called) {
   const said = [...new Set(calls.map(r => r.query).filter(Boolean))].map(q => `“${q}”`), no = calls.filter(r => (r.excluded || []).some(x => r.tool && x.ref === r.tool)).length;
   const read = said.length ? [] : names(calls.filter(r => !/_own_memory$/.test(r.tool || '')).flatMap(r => r.items || []), called), what = [...said, ...read], did = calls.find(r => (r.items || []).length || r.tool === 'propose_note');
-  return [no && no === calls.length ? 'Refused' : '', ...(what.length || no ? what : [DID[did?.tool] || 'Nothing sent']), no && no < calls.length ? `${no} refused` : ''].filter(Boolean).join(' · ');
+  return [no && no === calls.length ? 'Refused' : '', ...(what.length || no ? what : [DID[did?.tool] || 'Nothing sent']), no && no < calls.length ? `${no} refused` : ''].filter(Boolean).join(DOT);
 }
+export const DOT = '\u00a0· '; // no line begins with it
 
 const PLACE = / · ¶([\w-]+)$/, MOST = 4;
 /** Names for a row: each book and each note once, and no more than a few. What stands alone there says its chapter or its folder too. */

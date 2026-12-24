@@ -6,7 +6,7 @@ import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
 import * as looks from '../discoveries-yes.js';
 import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
-import { about, names, steps, together, visits } from './agents-visits.js';
+import { DOT, about, names, steps, together, visits } from './agents-visits.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
@@ -219,7 +219,7 @@ export function sent(host) {
     const no = (r.excluded || []).filter(x => r.tool && x.ref === r.tool), kept = (r.excluded || []).filter(x => !no.includes(x)); // a call that was refused holds nothing back: it was never let in
     const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...names(items.filter(x => !said(x)), called)].filter(Boolean);
     const sent = kind => items.some(x => x.kind === kind), rest = sent('archive-context') ? 'From your archive' : sent('conversation-turn') ? 'Only what was said' : /^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages';
-    return row(id, [r], what.join(' · ') || rest, '', () =>
+    return row(id, [r], what.join(DOT) || rest, '', () =>
       [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...passages(items), ...held(kept)]);
   }
   const under = text => h('p', { class: 'see-under' }, text);

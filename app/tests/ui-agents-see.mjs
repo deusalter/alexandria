@@ -140,7 +140,7 @@ try {
     await markUnsent(dir, never.id, 'Codex is not installed on this computer.');
     await recordOutbound(dir, { agent: 'claude', source: 'external-mcp', tool: 'search_archive', query: 'lamps', excluded: [{ ref: 'search_archive', matchedExclusion: 'off', reason: 'Access is off.' }] });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
-    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => x.children[1].textContent)), ['Refused · “lamps”', 'Not sent · The Northern Soundings'], 'Sent');
+    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => x.children[1].textContent.replaceAll('\u00a0', ' '))), ['Refused · “lamps”', 'Not sent · The Northern Soundings'], 'Sent');
     await sent.nth(0).click(); equal(await page.locator('.see-sent:visible > *').allTextContents(), ['Looked for “lamps”', 'Access is off.'], 'Refused'); await sent.nth(0).click();
     await sent.nth(1).click(); ok(/^Codex is not installed on this computer\./.test(await page.locator('.see-sent:visible').innerText()), 'it does not say why it did not leave');
     const air = await page.locator('.see-sent:visible').evaluate(x => x.children[1].getBoundingClientRect().top - x.children[0].getBoundingClientRect().bottom);
@@ -184,7 +184,7 @@ try {
     await from('list_notes', { items: [] }, 'Letters', 'codex'); // another agent, in another folder, meanwhile
     await from('search_archive', { query: 'shingle', items: [] }); await from('add_own_memory', { items: [{ ref: 'cl-u-9', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'You sail in winter.' }] });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
-    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => [...x.children].slice(0, 3).map(y => y.textContent))), [['Claude Code', '“how deep is the bay” · “shingle”', 'Thesis'], ['Codex', 'Nothing sent', 'Letters']], 'Sent');
+    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => [...x.children].slice(0, 3).map(y => y.textContent.replaceAll('\u00a0', ' ')))), [['Claude Code', '“how deep is the bay” · “shingle”', 'Thesis'], ['Codex', 'Nothing sent', 'Letters']], 'Sent');
     await sent.nth(0).click();
     equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Kept from it: Beds', 'Read', 'Soundings · ¶1–2 | Twelve fathoms, over shingle. | Nine, over sand.', 'Kept from it: Beds', 'Looked for “shingle”', 'Nothing found', 'Kept in its memory', 'You sail in winter.'], 'Step by step');
     await sent.nth(0).click();
@@ -201,7 +201,7 @@ try {
       excluded: [{ ref: 't-y:1', matchedExclusion: work.id }, { ref: 's-1:turn-3', matchedExclusion: 'w-other' }, { ref: 't-z-9:4', matchedExclusion: 't-z-9:4' }] });
     await recordOutbound(dir, { agent: 'codex', purpose: 'conversation', items: [{ ref: 's-1:turn-1', kind: 'conversation-turn', title: 'Reader (turn-1)', text: 'How deep is it?' }] });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
-    equal(await sent.evaluateAll(all => all.slice(0, 3).map(x => x.children[1].textContent)), ['Only what was said', 'The Northern Soundings · Your note in The Northern Soundings · Bench', 'The Northern Soundings · The Lead · 1 refused'], 'The rows');
+    equal(await sent.evaluateAll(all => all.slice(0, 3).map(x => x.children[1].textContent.replaceAll('\u00a0', ' '))), ['Only what was said', 'The Northern Soundings · Your note in The Northern Soundings · Bench', 'The Northern Soundings · The Lead · 1 refused'], 'The rows');
     await sent.nth(1).click(); const opened = () => page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | ')));
     equal(await opened(), ['The Northern Soundings · The Lead · ¶1–2 | Paragraph 1 | Paragraph 2', 'Your note in The Northern Soundings | Why sand here?', 'Workshop · Bench | Words.', 'From your archive | One book.', 'You | How deep is it?', 'Claude Code | Twelve fathoms.', 'Kept from it: The Northern Soundings, What was said before, A passage'], 'Opened');
     await sent.nth(1).click();
