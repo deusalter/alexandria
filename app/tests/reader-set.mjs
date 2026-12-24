@@ -186,6 +186,32 @@ await Promise.all([
     await q.evaluate((id) => { flow.setType({ edge: 'even', turned: true, size: 20 }); return flow.go(id); }, whale[5].id); await rest(q); const one = await q.evaluate(() => { const el = flow.active.col.querySelector('p.first.drop'); return [el._held.length, el.style.getPropertyValue('--open-by')]; }); ok(one[0] > 0, 'the opening paragraph too: ' + one);
     await q.evaluate(() => { const el = flow.active.col.querySelector('p.first.drop'); flow.replaceBlock(flow.active, el.dataset.block); }); equal(await q.evaluate(() => { const el = flow.active.col.querySelector('p.first.drop'); return [el._held.length, el.style.getPropertyValue('--open-by')]; }), one, 'also when it is marked');
   }),
+  t.runner.check('every line ends where it was chosen to end, or the paragraph is chosen again or left to the browser; a paragraph with breaks of its own spoils no other', async () => {
+    const q = await run({ w: 1920, h: 1080 }, { turned: true }); await rest(q);
+    const got = await q.evaluate(async () => {
+      const { makeLines } = await import('/ui/reader/lines.js'), L = makeLines(), real = Range.prototype.getClientRects, col = flow.active.col, els = [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk:not(.first)') && el._held);
+      const r = document.createRange(), top = (n, at) => { if (at < 0 || at >= n.length) return null; r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1)?.top; }, out = { all: els.length, led: 0, off: [] };
+      const look = (why) => els.forEach((el, i) => { if (!el._held) return; out.led++; el._ends.forEach(([n, at, skip], k) => { const a = top(n, at - 1), b = top(n, at + skip); if (a != null && b != null && Math.abs(a - b) < 4) out.off.push([why, i, k]); }); });
+      for (let nth = 23; nth < 60; nth += 2) {   // one word in so many is nine points wider than it says
+        Range.prototype.getClientRects = function () {
+          const all = [...real.call(this)], node = this.commonAncestorContainer, box = node.parentElement?.closest('[data-x]'); if (!box) return all; const y = box.getBoundingClientRect().top, list = node.data.split('\n');
+          return all.map((x) => { const i = Math.floor((x.top + x.height / 2 - y) / 80); return { top: x.top, height: x.height, width: x.width - (i % nth || !/\p{L}{4}/u.test(list[i]) ? 0 : 9) }; });
+        };
+        L.set(col, els, 'one in ' + nth); Range.prototype.getClientRects = real; look(nth); L.free(els);
+      }
+      const lines = () => els.map((el) => el._held && el._ends.map(([, at]) => at).join()); L.set(col, els, 'by itself'); const own = lines(); L.free(els);
+      const odd = els[0].cloneNode(true); odd.append('and then\n\n', 'a verse\nof two lines and more'); col.prepend(odd); L.set(col, [odd, ...els], 'beside one with breaks'); out.same = String(lines()) === String(own); out.odd = !!odd._held; L.free(els); odd.remove();
+      return out; });
+    ok(got.all > 20 && got.led > 200, 'lines were led: ' + JSON.stringify(got)); equal([got.off, got.same, got.odd], [[], true, false], 'as chosen');
+  }),
+  t.runner.check('a paragraph folded to a line keeps every letter through other sizes, and is set like the others when it is opened', async () => {
+    const q = await run({ w: 1280, h: 800 }, { turned: false }); await rest(q);
+    const said = (type) => q.evaluate(async (type) => { if (type) { flow.setType(type); await new Promise((r) => setTimeout(r, 60)); } const all = [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk')); return { words: all.map((el) => el.textContent.replaceAll('\u00AD', '').replaceAll('\u00A0', ' ')), raw: all.map((el) => el.textContent), held: all.map((el) => el._held?.length ?? -1), first: all[0].style.getPropertyValue('--open-by') }; }, type);
+    const shut = (on) => q.evaluate((on) => { [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk')).forEach((el, i) => { if (i % 3 === 2) return; el.classList.toggle('shut', on); el.style.fontSize = el.style.lineHeight = on ? '0' : ''; }); }, on);
+    const as = await said(), bigger = await said({ size: 22 }); equal((await said({ size: 20 })).raw, as.raw, 'the same as before'); ok(as.held.filter((n) => n > 0).length > 5, 'lines were led');
+    await shut(true); equal((await said({ size: 20 })).raw, as.raw, 'nothing moves for being folded'); const then = await said({ size: 22 }); equal(then.words, as.words, 'every letter is there'); ok(then.raw.some((s, i) => s !== as.raw[i]) && then.raw.every((s, i) => i % 3 === 2 || s === as.raw[i]), 'the folded ones wait');
+    await shut(false); await q.evaluate(() => flow.unfold(flow.active)); equal([(await said()).raw, (await said()).first], [bigger.raw, bigger.first], 'set like the others'); equal((await said({ size: 20 })).raw, as.raw, 'and back');
+  }),
   t.runner.check('words that are marked while their paragraph is set again, and no longer marked when it is set once more, change nothing in it', async () => {
     const q = await run({ w: 1280, h: 800 }, { turned: true }); await rest(q);
     const raw = () => q.evaluate(() => [...flow.active.blocks.values()].filter((b) => b.el.matches('p.blk')).map((b) => b.el.textContent)), size = async (type) => { await q.evaluate((t) => flow.setType(t), type); await rest(q); };

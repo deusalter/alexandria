@@ -59,11 +59,12 @@ export function makeFlow(scroller, o) {
   }
 
   // Every paragraph is set as a whole (lines.js): those that are new, or all when the setting has changed. What
-  // keepWhole() took out comes back first, and what lines.js did lies over it.
+  // keepWhole() took out comes back first, and what lines.js did lies over it. One that is folded to a line waits until it is opened.
+  const folded = (el) => el.classList.contains('shut');
   function compose(P) {
     const all = [...P.blocks.values()].map((x) => x.el).filter((el) => el.matches('p.blk, .blk-quote')), split = new Set((P.kept || []).map((k) => k.el)); lines.free(split); divide(P);
-    const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.letters + geo.measure, todo = P.setting === setting ? all.filter((el) => el._held === undefined || split.has(el)) : all; P.setting = setting;
-    if (setting) set(P, todo); else lines.free(all);
+    const setting = type.edge === 'ragged' || rtl(P) ? '' : geo.letters + geo.measure, other = P.setting !== setting, todo = all.filter((el) => (el._late = other || el._late || el._held === undefined || split.has(el)) && !folded(el)); P.setting = setting;
+    if (setting) set(P, todo); else lines.free(all); for (const el of todo) el._late = false;
   }
   const set = (P, els) => lines.set(P.col, els.filter((el) => el._text && el.dataset.shy !== 'own' && el.dir !== 'rtl'), geo.letters);
 
@@ -71,7 +72,7 @@ export function makeFlow(scroller, o) {
   // As a compositor would, let the letters out or in by a hair until the line is full by itself.
   const HAIRS = [0, .01, -.01, .02, -.02, .03, .04, -.03];
   function fill(P) {
-    const el = P.col.querySelector('p.first'); if (!el) return; lines.free([el]); el._held = undefined; el.style.removeProperty('--open-by'); if (type.edge === 'ragged' || rtl(P)) return;
+    const el = P.col.querySelector('p.first'); if (!el || folded(el)) return; lines.free([el]); el._held = undefined; el.style.removeProperty('--open-by'); if (type.edge === 'ragged' || rtl(P)) return;
     const all = document.createRange(); all.selectNodeContents(el); el.style.textAlign = 'start'; let best = 0, least = Infinity;
     for (const by of HAIRS) {
       el.style.setProperty('--open-by', by + 'em'); const b = el.getClientRects()[0], y = b.top + geo.line / 2;   // the first of several, when it runs over two pages
@@ -461,6 +462,8 @@ export function makeFlow(scroller, o) {
     P.page.querySelectorAll('.margin > *').forEach((e) => { e.hidden = true; }); P.tethers.replaceChildren(); step(t0);
   }
 
+  /** A paragraph was opened that had been folded to a line: it is set like the others. */
+  function unfold(P) { fill(P); compose(P); settle(P); }
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given) {
     arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()); geo = geometry();   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
@@ -524,6 +527,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(heldForActive()); } });
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
-  return { go, turn, edge, place, rejoin, settle, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }

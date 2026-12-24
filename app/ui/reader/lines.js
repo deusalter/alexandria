@@ -8,6 +8,7 @@ import { offsetAt, rangeOf, runs } from './offsets.js';
 import { h } from './set.js';
 
 const HELD = '\u00A0', DASH = /[\u2013\u2014]/, HARD = /[-\u2010\u2012\u2013\u2014/\u2026]/;   // after these the browser may end a line, and cannot be kept from it
+const ODD = /[\0-\x1F\x7F-\x9F\u200B\u2028-\u202E\u2E80-\uFFFF]/;   // breaks of its own, and scripts that end a line anywhere
 const STUB = /(?:^|[^\p{L}\p{M}\u00AD])\p{L}{1,2}$/u;   // two letters alone at the end of a line
 const STRETCH = .17;                                     // in ems: how much a space between two words may grow and still be handsome
 
@@ -17,7 +18,7 @@ function placesIn(el, wide) {
   const out = [], chain = [el]; let x = 0, spaces = 0, fine = true, key = `${el.tagName}.${el.className.replace(/ (?:quoted|one|first|drop)\b/g, '')} ${el.lang}`, words = false;
   const place = (kind, node, at, more) => out.push({ kind, node, at, x, spaces, after: x, gone: spaces, ...more });
   function text(n) {
-    const s = n.data, whole = chain.find((e) => e.classList.contains('dash')); let from = 0, last = '', end = whole; while (end?.lastChild) end = end.lastChild;
+    if (ODD.test(n.data)) return void (fine = false); const s = n.data, whole = chain.find((e) => e.classList.contains('dash')); let from = 0, last = '', end = whole; while (end?.lastChild) end = end.lastChild;
     // Letters stand closer beside some than beside others, and to a space too: what two of them take away from each other.
     const w = (t) => t ? wide(key, chain, t) : 0, near = (a, by, b) => w(a + by + b) - w(a) - w(b), next = (i) => /[ \u00A0\u00AD]/.test(s[i] || ' ') ? '' : s[i];
     const piece = (to) => { if (to > from) { x += w(s.slice(from, to)) + (last ? near(last, '', s[from]) : 0); last = s[to - 1]; words = true; } from = to; };
@@ -27,7 +28,6 @@ function placesIn(el, wide) {
       else if (c === SHY) { piece(i); if (!whole) place(SHY, n, i, { x: x + near(last, '-', ''), stub: STUB.test(s.slice(Math.max(0, i - 4), i)) }); from = i + 1; }
       else if (end === n && i === s.length - 1 && DASH.test(c)) { piece(i + 1); place('-', n, i + 1); }   // a dash that holds on to the word before it: behind it a line may end
       else if (HARD.test(c) && !whole) { if (DASH.test(c) && i > from) { piece(i); place('-', n, i); } piece(i + 1); place('-', n, i + 1, { drawn: c === '-' }); }
-      else if (c < ' ' || c > '\u2E7F') fine = false;
     }
     piece(s.length);
   }
@@ -108,20 +108,20 @@ export function makeLines() {
       }
       for (const b of boxes) b[1].remove(); all = els.map((el) => placesIn(el, ask));
     }
-    const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), ...(el.classList.contains('first') ? behind(el, all[i]) : { P: all[i], less: [parseFloat(c.textIndent) || 0] }) }; }).filter((x) => x?.P && x.W > 0);
+    const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), ...(el.classList.contains('first') ? behind(el, all[i]) : { P: all[i], less: [parseFloat(c.textIndent) || 0] }) }; }).filter((x) => x?.P && x.W > 0 && x.em > 0);
     const r = document.createRange(), letter = (n, at) => { if (at < 0 || at >= n.length) return null; r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1); };
     const lead = (jobs, hair) => {
       const done = [];
       for (const job of jobs) {
         const { el, P, em, W, less } = job, dear = [], one = el.classList.contains('first') ? 1 : 0; for (const [n, cost] of el._turns || []) dear[n - one] = cost; while (less.length < dear.length) less.push(0);
-        const ends = choose(P, W, less, em, dear, hair), take = []; if (!ends) continue; el._lines = ends.length + one; let a = 0, n = 0;
-        for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
+        const ends = choose(P, W, less, em, dear, hair), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
+        for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = Math.max(j, last) + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; last = k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
         el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
         for (const g of el._held) g.long = g.node.length;
-        const z = P[ends.at(-2)]; if (z) done.push([job, z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]);
+        el._lines = ends.length + one; el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; }); done.push(job);
       }
-      // Did it come out as it was reckoned? The last line says so, since each begins where the one before it ends.
-      const odd = done.filter(([, n, at, skip]) => { const a = letter(n, at - 1), b = letter(n, at + skip); return a && b && b.left > a.left && Math.abs(b.top - a.top) < a.height / 2; }).map(([job]) => job); free(odd.map((x) => x.el)); return odd;
+      // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
+      const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(n, at - 1), b = letter(n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el)); return odd;
     };
     // A word is a hair wider or narrower than its pieces where two letters join. Those are chosen once more, with nothing so close
     // that it matters; and what does not come out even then keeps the browser's own lines, which are better than half of each.
