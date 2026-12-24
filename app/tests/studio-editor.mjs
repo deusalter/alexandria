@@ -47,7 +47,7 @@ await Promise.all([
     const some = ['He has read all of *Walden*, and *Moby-Dick*; most of it.', 'She said “*No*,” and he said “*never*.” Then (*sic*) it went on.', 'An un*believ*able thing, **bold**, and *half*way home.', 'What *a very long evening it was[^1]*. After it, *nothing*—nothing at all, in _Ulysses_.', 'A star\\* and *the* **last *word***.'];
     const p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': some.map((x) => `${x} ${x} ${x}`).join('\n\n') + '\n\n[^1]: Long.' } }); await p.addStyleTag({ url: '/ui/css/desk.css' });
     await p.evaluate(() => { const d = document.getElementById('d'), w = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'writing-page' })); w.style.cssText = '--write:20px;--line:32px;--f-you:serif;--f-label:sans-serif;width:900px'; d.style.width = '900px'; w.append(d); });
-    const [, bad] = await signsApart(p, { from: 260, step: 3 }); ok(!bad.length, bad.length + ', such as ' + bad.slice(0, 6).join(', ')); equal(await p.evaluate(() => [...document.querySelectorAll('.ed-em')].map((x) => x.textContent).join('').startsWith('WaldenMoby-Dick')), true, 'and it is still in italics');
+    const [, bad] = await signsApart(p, { from: 260, step: 3, words: true }); ok(!bad.length, bad.length + ', such as ' + bad.slice(0, 6).join(', ')); equal(await p.evaluate(() => [...document.querySelectorAll('.ed-em')].map((x) => x.textContent).join('').startsWith('WaldenMoby-Dick')), true, 'and it is still in italics');
   }),
   t.runner.check('typing cannot break a chapter’s opening', async () => {
     const p = await open(); await p.evaluate(() => at('First')); await press(p, 'Backspace', 'Backspace'); equal(await all(p), WAS, 'Backspace at the beginning');
