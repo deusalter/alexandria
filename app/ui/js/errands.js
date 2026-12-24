@@ -5,7 +5,7 @@ import { emit, on } from './bus.js';
 import { h } from './dom.js';
 import { arrow, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
-import { go } from './router.js';
+import { go, hrefFor } from './router.js';
 
 export const errands = { list: null, failed: false };
 let loading = null;
@@ -69,7 +69,7 @@ export function whereItIs(e) {
 
 const CEILINGS = [5, 10, 20, 40, 80, 160, 320, 640, 1000];
 /* What sending it means, in one line, before it goes: the calls, whose they are, and how many at most.
-   ask(): { agent, works }. ready(plan or null) says whether it can go. */
+   ask(): { agent, works, anchor }. ready(plan or null) says whether it can go. */
 export function terms({ ask, ready }) {
   let ceiling = 40,
     turn = 0,
@@ -97,10 +97,10 @@ export function terms({ ask, ready }) {
       arrow(),
     );
   async function read(mine) {
-    const { agent, works } = ask();
+    const { agent, works, anchor } = ask();
     let plan;
     try {
-      plan = await api('POST', '/api/errands/plan', { agent, works, ceiling });
+      plan = await api('POST', '/api/errands/plan', { agent, works, ceiling, anchor });
     } catch (e) {
       if (mine === turn) say(e.message || 'The server cannot be reached.');
       return;
@@ -116,7 +116,7 @@ export function terms({ ask, ready }) {
         .filter(Boolean)
         .flatMap((x, i) => (i ? [' ', x] : [x])),
     );
-    ready({ agent, works, ceiling });
+    ready({ agent, works, ceiling, anchor });
   }
   function say(words) {
     line.replaceChildren(words);
@@ -134,17 +134,22 @@ export function terms({ ask, ready }) {
 }
 export const few = (all, n = 3) => (all.length > n ? [...all.slice(0, n - 1), `${all.length - n + 1} more`] : all).join('; ');
 
-/** A question and books, carried from where you were to the page where you choose them. */
-export const carried = { question: '', works: [], agent: null };
-export async function sendOff({ agent, works, ceiling, question }) {
-  const { errand } = await api('POST', '/api/errands', { agent, works, ceiling, question });
+/** A question, the words it is about and books, carried from where you were to the page where you choose them. */
+export const carried = { question: '', works: [], agent: null, anchor: null };
+/** The words it is asked about, in the letters of whoever wrote them. */
+export function aboutWords({ ref, block, textId, quote }) {
+  const at = ref || block || textId;
+  return h('a', { class: 'eo-about ' + (/^t-/.test(at) ? 'mk-book' : 'mk-you'), href: (at && hrefFor(at)) || (textId && hrefFor(textId)) }, `“${quote.replace(/\u00ad/g, '')}”`); // without the places where a line may break
+}
+export async function sendOff({ agent, works, ceiling, question, anchor }) {
+  const { errand } = await api('POST', '/api/errands', { agent, works, ceiling, question, anchor });
   loadErrands();
   return errand;
 }
 
 /** Beside a question: what an agent sent off with it would read, what that means, and Send off.
-    book: the one the question is about. agent(), question(): as they are when it goes. gone(): it is on its way. */
-export function slip({ book, agent, question, cancel, gone }) {
+    book: the one the question is about; anchor: the words you chose in it, or null. agent(), question(): as they are when it goes; no agent, and it cannot. gone(): it is on its way. */
+export function slip({ book, anchor, agent, question, cancel, gone }) {
   const mine = A.get(book),
     sets = shelves();
   let reads = { name: nameOf(mine), works: [book] },
@@ -157,13 +162,13 @@ export function slip({ book, agent, question, cancel, gone }) {
       at,
       [
         ...[{ name: nameOf(mine), works: [book] }, ...sets.map(x => ({ name: x.name, works: x.ids }))].map(x => ({ label: x.name, on: x.name === reads.name, act: put(x) })),
-        { label: 'Some books…', act: elsewhere },
-      ],
+        agent() && { label: 'Some books…', act: elsewhere }, // while nobody can go there is nothing to take there
+      ].filter(Boolean),
       { label: 'What to read' },
     );
   }, 'sl-what', { 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
   const send = b('Send off', off, 'main'),
-    line = terms({ ask: () => ({ agent: agent(), works: reads.works }), ready: p => ((plan = p), ready()) });
+    line = terms({ ask: () => ({ agent: agent(), works: reads.works, anchor }), ready: p => ((plan = p), ready()) });
   const el = h('div', { class: 'dl-slip' }, h('p', { class: 'sl-reads' }, 'Reads ', what), line, h('div', { class: 'sl-acts' }, send, b('Cancel', cancel)));
   const draw = () => {
     what.replaceChildren(reads.name, ' ', arrow());
@@ -173,7 +178,7 @@ export function slip({ book, agent, question, cancel, gone }) {
     send.disabled = !plan || !question().trim();
   };
   function elsewhere() {
-    Object.assign(carried, { question: question().trim(), works: [...reads.works], agent: agent() });
+    Object.assign(carried, { question: question().trim(), works: [...reads.works], agent: agent(), anchor });
     gone();
     go('#errands/new');
   }
