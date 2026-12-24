@@ -28,10 +28,17 @@ async function paces(name, strong) {
         clock = performance.now();
       window.requestAnimationFrame = f =>
         raf(t => {
-          if (t !== seen) [seen, clock] = [t, clock + Math.max(8, full * share() ** 2)];
+          if (t !== seen) [seen, clock, window.points, window.drawing] = [t, clock + Math.max(8, full * share() ** 2), window.drawing, 0];
           f(clock);
         });
       addEventListener('message', e => e.data?.type === 'graph.ready' && (window.isReady = true));
+      // The points of one curve in the last picture: the ties of Murmuration are curves.
+      window.drawing = 0;
+      const curves = WebGL2RenderingContext.prototype.drawArraysInstanced;
+      WebGL2RenderingContext.prototype.drawArraysInstanced = function (kind, first, points, many) {
+        window.drawing = Math.max(window.drawing, points);
+        return curves.call(this, kind, first, points, many);
+      };
       const get = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (kind, options) {
         if (kind === 'webgl2') window.picture ||= this;
@@ -49,10 +56,20 @@ async function paces(name, strong) {
     must(all === 840 || (all === 420 && name === 'planet'), `at first it is ${all} wide`);
     let least = all;
     await page.mouse.move(210, 140);
+    if (name === 'murmuration') {
+      await page.waitForFunction(() => window.points === 4); // all the birds fly: no tie is drawn
+      for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -240);
+      await page.waitForFunction(() => window.points === 98); // they have landed, and each tie has all its points
+    }
     await page.mouse.down();
     for (let i = 0; i < 400 && least > all / 1.5 && !(strong && i > 80); i++) {
       await page.mouse.move(210 + Math.sin(i / 5) * 60, 140 + Math.cos(i / 5) * 30);
       least = Math.min(least, await wide());
+    }
+    if (name === 'murmuration') {
+      await page.mouse.move(214, 143); // one more picture of the journey
+      const ties = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.points)))));
+      must(strong ? ties === 98 : ties > 4 && ties <= 34, `while it travels a tie has ${ties} points`);
     }
     const names = await page.evaluate(() =>
       [...document.querySelectorAll('canvas')].filter(c => c !== window.picture && c.width >= 420).map(c => c.width),
@@ -64,6 +81,7 @@ async function paces(name, strong) {
       `what lies over it is ${names} wide`,
     );
     await page.waitForFunction(() => window.picture.width === window.whole);
+    if (name === 'murmuration') await page.waitForFunction(() => window.points === 98); // and its ties have all their points
     // A click is no journey: nothing is drawn more coarsely while the pointer is held where it is.
     await page.mouse.down();
     const held = await page.evaluate(
@@ -94,7 +112,7 @@ try {
   browser = await launchBrowser();
   for (const name of ['celestial', 'cloisonne', 'murmuration', 'planet'])
     await runner.check(`${name}: fewer pixels while it travels, all of them at rest`, () => paces(name, false));
-  await runner.check('a strong computer draws every pixel all the time', () => paces('cloisonne', true));
+  await runner.check('a strong computer draws every pixel and every point all the time', () => paces('murmuration', true));
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();
