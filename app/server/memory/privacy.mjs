@@ -20,6 +20,7 @@ import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agen
 import { parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
+import { withoutHidden } from '../notes/privacy.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
@@ -579,7 +580,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
   }
 
   const done = await withArchiveLock(archiveDir, 'privacy', async () => {
-    const current = await getExclusions(archiveDir);
+    const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, excluded);
     const { items } = beside;
     const allow = excluded ? beside.allow : current.allow;
@@ -600,8 +601,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     const next = {
       version: 1,
       updated: new Date().toISOString(),
-      items,
-      allow,
+      ...withoutHidden({ items, allow }),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
@@ -628,7 +628,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
   }
 
   const done = await withArchiveLock(archiveDir, 'privacy', async () => {
-    const current = await getExclusions(archiveDir);
+    const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, false);
     const { allow } = beside;
     const items = allowed ? beside.items : current.items;
@@ -646,8 +646,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
     const next = {
       version: 1,
       updated: new Date().toISOString(),
-      items,
-      allow,
+      ...withoutHidden({ items, allow }),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);

@@ -109,7 +109,7 @@ export function makeNotes(o) {
     return m.chain;
   }
   const isEmptied = (page, m) => { const w = safe.find(m.id, null, spotOf(page, m))?.entry; return !!w && !w.note && !w.conflict; };
-  const emptied = (page, m) => { m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: '', ...(m.rev ? { rev: m.rev } : {}), ...(m.draft ? { sent: m.sent } : {}) }, m._keepKey); };   // that it is empty is kept too, until the archive knows
+  const emptied = (page, m) => { m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: '', ...(m.rev ? { rev: m.rev } : {}) }, m._keepKey); };   // that it is empty is kept too, until the archive knows
   const BOTH = 'This note changed elsewhere. Both versions are kept here.';
   function clearConflict(m) { m.conflict = false; m._words?.parentElement?.querySelector('.note-conflict')?.remove(); }
   // Changed elsewhere: keep the person's own words untouched and show the newer text beside them, never choosing for them.
@@ -165,10 +165,11 @@ export function makeNotes(o) {
   const text = (m) => ({ textId: m.block.slice(0, m.block.lastIndexOf(':')) || P()?.id, block: m.block, start: m.start, end: m.end, quote: m.quote });
   const post = (page, m, note) => safe.fly(ctx.api('POST', '/api/annotations', { ...text(m), textId: page.id, kind: note ? 'note' : 'mark', ...(note ? { note } : {}), ...(m.motifs?.length ? { motifs: m.motifs } : {}), ...(m.links?.length ? { links: m.links } : {}), key: safe.name(m.id) }));
   async function create(page, m, note) {
-    const was = m.sent; m.sent = note || ''; let { annotation } = await post(page, m, note).catch((e) => { if (e.status) m.sent = was; throw e; });   // without an answer the archive may have it all the same
+    const key = safe.name(m.id), was = m.sent; safe.sends(m.id, note);
+    m.sent = note || ''; let { annotation } = await post(page, m, note).catch((e) => { if (e.status) m.sent = was; throw e; });   // without an answer the archive may have it all the same
     // It was there already: sent before, and only the answer was lost. It has the words of that time.
     if ((annotation.note || '') !== (note || '')) {
-      const patched = await safe.fly(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note, kind: note ? 'note' : 'mark', ...(annotation.rev ? { rev: annotation.rev } : {}) }));
+      const patched = await safe.fly(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note, kind: note ? 'note' : 'mark', key, ...(annotation.rev ? { rev: annotation.rev } : {}) }));
       annotation = patched.annotation || { ...annotation, note, kind: note ? 'note' : 'mark' };
     }
     rename(page, m, annotation.id); m.draft = false; m.note = note || ''; m.date = annotation.date; m.rev = annotation.rev || null;
@@ -392,7 +393,7 @@ export function makeNotes(o) {
     const x = right ? c.right - 6 : c.left + 6, left = right && g.spread ? c.left + g.measure + g.fold : c.left;
     let p = document.caretPositionFromPoint(right ? Math.min(x, left + g.measure - 6) : x, e.clientY); let b = p && blockAt(p.offsetNode);
     if (!b) { p = document.caretPositionFromPoint(left + g.measure / 3, e.clientY); b = p && blockAt(p.offsetNode); }
-    if (!b || !b._text || !page.col.contains(b)) return null;
+    if (!b || !b._text || !page.col.contains(b) || b.matches('.shut')) return null;   // no note on words you cannot see
     const s = sentenceAt(b._text, Math.min(offsetAt(b, p.offsetNode, p.offset), b._text.length - 1)); if (s.end <= s.start) return null;
     return { page, right, part: { block: b.dataset.block, el: b, ...s, quote: b._text.slice(s.start, s.end) } };
   }
