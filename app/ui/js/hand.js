@@ -167,6 +167,7 @@ function saveState(drawn = true) {
       at: e.at || '',
       ...(e.graph ? { graph: e.graph } : {}),
       ...(e.from ? { from: e.from } : {}),
+      ...(e.light ? { light: e.light } : {}),
       ...(e.applied != null ? { applied: e.applied } : {}),
       ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
       ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
@@ -313,7 +314,7 @@ function derive(upto) {
   for (const e of hand.log.slice(0, upto == null ? hand.log.length : upto)) {
     if (e.status !== 'applied') continue;
     const d = e.d, p = d.params || {}, t = d.target || {}, a = AGENT_ALIAS[d.agent];
-    if (d.verb === 'theme.switch') { st.theme = p.theme; if (p.light) st.light = p.light; else if (!themes[p.theme].conditions.includes(st.light)) st.light = themes[p.theme].conditions[0]; st.by.theme = a; }
+    if (d.verb === 'theme.switch') { st.theme = p.theme; const has = themes[p.theme].conditions; st.light = [e.light, p.light, st.light].find(x => has.includes(x)) || has[0]; st.by.theme = a; }
     if (d.verb === 'tokens.tune') { Object.assign(st.tune, p); st.by.page = a; }
     if (d.verb === 'layout.arrange') { const reg = t.region; const v = p.place || p.state || p.graph; st[reg] = v; st.by[reg] = a; }
     if (LAID[d.verb] && !isOver(e)) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
@@ -458,8 +459,9 @@ function sentence(d) {
 hand.sentence = sentence;
 
 // ---------- the executor ----------
-/** stay: what is laid out elsewhere waits there, and you are not taken to it. */
-hand.direct = function (list, { stay = false } = {}) {
+/** light: the one you chose in a view you kept, whatever the agent had asked for. stay: what is laid out elsewhere waits
+    there, and you are not taken to it. */
+hand.direct = function (list, { light, stay = false } = {}) {
   if (!Array.isArray(list)) list = [list];
   if (!hand.base) hand.base = { theme: state.theme, light: state.light };
   const batchId = nextBatch++;
@@ -468,9 +470,10 @@ hand.direct = function (list, { stay = false } = {}) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
     const c = check(d);
     const e = { n: nextN++, batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
+    if (light && d.verb === 'theme.switch') e.light = light;
     if (c.ok && d.verb === 'view.keep') {
       e.status = 'applied';
-      const v = { name: d.params.name, by: AGENT_ALIAS[d.agent], directives: effectiveActive().map(x => x.d) };
+      const v = { name: d.params.name, by: AGENT_ALIAS[d.agent], ...yourLight(effectiveActive()), directives: effectiveActive().map(x => x.d) };
       hand.views = hand.views.filter(x => x.name !== v.name).concat(v);
       store.set('views', hand.views);
     }
@@ -584,19 +587,21 @@ hand.revertAll = function (show = now) {
   });
 };
 
+/** The light you chose over the one an agent asked for: a kept view keeps it beside what the agents did. */
+const yourLight = act => { const light = act.findLast(x => x.d.verb === 'theme.switch' && (x.light || x.d.params.light))?.light; return light ? { light } : {}; };
 /** Keeps what the agents have done, under its own name: Search offers it from then on. */
 hand.keep = function () {
   const act = effectiveActive().filter(e => !LAID[e.d.verb]?.over), last = act.at(-1);
   if (!last) return;
   const { title, lookName } = last.d.params, name = title || lookName || brief(last.d), by = AGENT_ALIAS[last.d.agent];
-  hand.views = hand.views.filter(x => x.name !== name).concat({ name, by, directives: act.map(x => structuredClone(x.d)) });
+  hand.views = hand.views.filter(x => x.name !== name).concat({ name, by, ...yourLight(act), directives: act.map(x => structuredClone(x.d)) });
   store.set('views', hand.views);
   offerViews();
   drawStamp();
   if (!document.getElementById('hand').hidden) draw();
   toast('Kept as “' + name + '”.');
 };
-const isKept = act => hand.views.some(v => v.directives.length === act.length && JSON.stringify(v.directives) === JSON.stringify(act.map(x => x.d)));
+const isKept = act => hand.views.some(v => v.directives.length === act.length && v.light === yourLight(act).light && JSON.stringify(v.directives) === JSON.stringify(act.map(x => x.d)));
 const offerViews = () => hand.views.forEach(v => command({ id: 'view.' + v.name, name: v.name, group: 'Kept', run: () => travel(() => hand.applyView(v.name)) }));
 
 const graphActiveAll = () => hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb === 'graph.direct');
@@ -723,6 +728,7 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
     if (e.status !== 'applied') return;
     if (verb && e.d.verb !== verb) return;
     if (opts.of && !opts.of(e.d.params || {})) return;
+    if (opts.graph && e.graph !== opts.graph) return;
     if (normSurf) {
       const t = e.d.target || {};
       const tSurf = t.surface ? normListSurface(t.surface) : null;
@@ -737,7 +743,7 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
 hand.applyView = function (name) {
   const v = hand.views.find(x => x.name === name); if (!v) return;
   effectiveActive().forEach(x => { x.status = 'stepped-back'; });
-  hand.direct(structuredClone(v.directives));
+  hand.direct(structuredClone(v.directives), { light: v.light });
   toast('View “' + name + '” restored.');
 };
 
@@ -867,6 +873,7 @@ hand.start = function () {
         at: e.at || '',
         ...(e.graph ? { graph: e.graph } : {}),
         ...(e.from ? { from: e.from } : {}),
+        ...(e.light ? { light: e.light } : {}),
         ...(e.applied != null ? { applied: e.applied } : {}),
         ...(e.shellRefused ? { shellRefused: e.shellRefused } : {}),
         ...(e.graphRefused ? { graphRefused: e.graphRefused } : {}),
@@ -890,17 +897,11 @@ hand.start = function () {
   on('theme', ({ id, light, chosen }) => {
     if (chosen) hand.userChangedTheme(id);
     else if (hand.base && light) {
-      // Light toggled (D / Settings / OS appearance): keep any active agent theme and update only the light,
-      // cloning directive params so kept views retain their original light and Step back matches reload.
+      // Light toggled (D / Settings / OS appearance): the agent's theme stays, in your light. What the agent asked for
+      // stays as it was in the log and in a kept view, and Step back matches reload.
       if (themes[hand.base.theme]) hand.base.light = lightFor(hand.base.theme);
       hand.log.forEach(e => {
-        if (e.status === 'applied' && e.d.verb === 'theme.switch' && e.d.params) {
-          if (e.d.params.theme === id) e.d = { ...e.d, params: { ...e.d.params, light } };
-          else if (e.d.params.light) {
-            const { light: _drop, ...rest } = e.d.params;
-            e.d = { ...e.d, params: rest };
-          }
-        }
+        if (e.status === 'applied' && e.d.verb === 'theme.switch') e.light = e.d.params.light === light ? undefined : light;
       });
       saveState();
     }
@@ -909,7 +910,7 @@ hand.start = function () {
     if (hand.anyActive()) apply(derive(), { noRender: true });
   });
   window.alexandria = {
-    direct: hand.direct, describe: hand.describe,
+    direct: list => hand.direct(list), describe: hand.describe,
     get log() { return hand.log.map(e => ({ n: e.n, batch: e.batch, status: e.status, said: sentence(e.d), reason: e.d.reason, refused: e.why, shellRefused: e.shellRefused, graphRefused: e.graphRefused })); },
     stepBack: () => hand.stepBack(), stepBackBatch: id => hand.stepBackBatch(id), revert: () => hand.revertAll(), views: () => hand.views, bounds: BOUNDS,
     theme: id => userSetTheme(id), themes: () => themeOrder.slice(),

@@ -26,6 +26,7 @@ import {
   hashBytes,
   isSameFileName,
   listDirSafe,
+  lastNumberIn,
   listDiskChapterNs,
   manuscriptDir,
   manuscriptMetaPath,
@@ -234,30 +235,19 @@ function validateOrder(rawOrder, existingParts = []) {
   return { normalizedOrder, chapterItems, seenNs: seenChapterNs, parts };
 }
 
+/**
+ * The number the next new chapter gets: one that no chapter ever had, for its marks and earlier versions are found by it.
+ * The trash is asked too, as an older `manuscript.json` may have been copied into the draft's folder, and knows nothing of
+ * the chapters that came after it.
+ */
 async function computeNextN(archiveDir, msId, meta, extraNs = [], dirEntries = null) {
-  let maxN = 0;
-  const hasRecordedNextN =
-    typeof meta.nextN === 'number' && Number.isInteger(meta.nextN) && meta.nextN >= 1;
-  if (hasRecordedNextN) {
-    maxN = Math.max(maxN, meta.nextN - 1);
-  }
-  for (const ch of Array.isArray(meta.chapters) ? meta.chapters : []) {
-    if (ch && Number.isInteger(Number(ch.n)) && Number(ch.n) > maxN) {
-      maxN = Number(ch.n);
-    }
-  }
-  for (const n of extraNs) {
+  let maxN = lastNumberIn(meta);
+  for (const n of [
+    ...extraNs,
+    ...(await listDiskChapterNs(manuscriptDir(archiveDir, msId), dirEntries)),
+    ...(await listTrashedChapterNs(archiveDir, msId)),
+  ]) {
     if (Number.isInteger(n) && n > maxN) maxN = n;
-  }
-  const diskNs = await listDiskChapterNs(manuscriptDir(archiveDir, msId), dirEntries);
-  for (const n of diskNs) {
-    if (n > maxN) maxN = n;
-  }
-  if (!hasRecordedNextN) {
-    const trashedNs = await listTrashedChapterNs(archiveDir, msId);
-    for (const n of trashedNs) {
-      if (n > maxN) maxN = n;
-    }
   }
   return maxN + 1;
 }

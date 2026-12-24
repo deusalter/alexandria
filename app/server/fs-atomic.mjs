@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { UNFINISHED_AGE_MS, UNFINISHED_RE, isSyncedFolder, processIsGone, weighUnfinished } from './check/files.mjs';
-import { wrote, wroteNot } from './writers.mjs';
+import { wrote, wroteAs, wroteNot } from './writers.mjs';
 
 const DEFAULT_MAX_RENAME_ATTEMPTS = 8;
 const DEFAULT_RETRY_BASE_MS = 15;
@@ -256,7 +257,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     fh = null;
     await ops.close(handleToClose);
 
-    wrote(filePath);
+    wroteAs(filePath, await fs.stat(tmpPath).catch(() => null));
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
@@ -297,6 +298,31 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
       try { await ops.unlink(tmpPath); } catch {}
     }
     throw translateWriteError(err);
+  }
+}
+
+/** At one go, so that nothing comes between this last look and the rename. */
+const readNow = (filePath) => { try { return readFileSync(filePath, 'utf8'); } catch (err) { if (err.code === 'ENOENT') return null; throw err; } };
+const ANEW = Symbol('written by another program meanwhile');
+
+/** Whether the file holds `raw` still, or is still not there when that is null. Else `untilKept` begins anew. */
+export async function stillHolds(filePath, raw) {
+  if (readNow(filePath) === raw) return;
+  throw Object.assign(new Error('Another program is writing this file. Your changes were not saved; try again.'), { statusCode: 503, [ANEW]: true });
+}
+
+/**
+ * For a file that is read, changed and written back whole: `work` does all of that, and writes with `stillHolds` as its
+ * beforeRename. When another program wrote the file meanwhile, it is done anew with what is there now, so that no line is lost.
+ */
+export async function untilKept(work) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await work();
+    } catch (err) {
+      if (!err?.[ANEW] || tries === 6) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 20 * tries));
+    }
   }
 }
 

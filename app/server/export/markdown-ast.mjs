@@ -408,7 +408,7 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
     }
 
     // Strong **...** or __...__
-    if ((ch === '*' && s[i + 1] === '*') || (ch === '_' && s[i + 1] === '_' && !isWordChar(s[i - 1]))) {
+    if ((ch === '*' && s[i + 1] === '*') || (ch === '_' && s[i + 1] === '_' && !wordBefore(s, i))) {
       const delim = ch + ch;
       const close = findClosingDelim(s, i + 2, delim, ch === '_');
       if (close !== -1) {
@@ -437,7 +437,7 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
     }
 
     // Emphasis *...* or _..._
-    if ((ch === '*' && s[i + 1] !== '*' && s[i + 1] !== ' ') || (ch === '_' && s[i + 1] !== '_' && s[i + 1] !== ' ' && !isWordChar(s[i - 1]))) {
+    if ((ch === '*' && s[i + 1] !== '*' && s[i + 1] !== ' ') || (ch === '_' && s[i + 1] !== '_' && s[i + 1] !== ' ' && !wordBefore(s, i))) {
       const close = findClosingSingleDelim(s, i + 1, ch);
       if (close !== -1) {
         flush();
@@ -458,9 +458,9 @@ function parseInlinesRaw(raw, { disableCitations = false } = {}) {
   return nodes;
 }
 
-function isWordChar(ch) {
-  return Boolean(ch && /[A-Za-z0-9\u00C0-\u024F]/.test(ch));
-}
+// A letter or a figure of any script, as in the Studio: the `_` in `α_1` belongs to the word.
+const wordBefore = (s, i) => /[\p{L}\p{N}]$/u.test(s.slice(Math.max(0, i - 2), i));
+const wordAfter = (s, i) => /^[\p{L}\p{N}]/u.test(s.slice(i, i + 2));
 
 function findMatchingBracket(s, openIdx) {
   let depth = 0;
@@ -506,7 +506,7 @@ function findClosingDelim(s, start, delim, requireWordBoundary = false) {
       idx = pos + 1;
       continue;
     }
-    if (requireWordBoundary && isWordChar(s[pos + delim.length])) {
+    if (requireWordBoundary && wordAfter(s, pos + delim.length)) {
       idx = pos + 1;
       continue;
     }
@@ -523,7 +523,7 @@ function findClosingSingleDelim(s, start, ch) {
       // Skip doubled delimiters
       if (s[i + 1] === ch) { i++; continue; }
       if (s[i - 1] === ' ') continue;
-      if (ch === '_' && isWordChar(s[i + 1])) continue;
+      if (ch === '_' && wordAfter(s, i + 1)) continue;
       if (i > start) return i;
     }
   }

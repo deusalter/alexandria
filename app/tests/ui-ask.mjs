@@ -392,7 +392,78 @@ try {
     await page.waitForFunction(() => /Wait for this\?/.test(document.querySelector('.margin.left .dl-said')?.innerText || ''));
     await page.waitForSelector('.dl-foot >> text=Stop');
     finishLive();
-    await page.waitForTimeout(200);
+    const says = (words, does = true) =>
+      page.waitForFunction(([w, does]) => document.querySelector('.margin.left .dl-said')?.innerText.includes(w) === does, [words, does]).catch(async () => {
+        must(false, `“${words}” ${does ? 'does not come' : 'is still there'}: ${await page.locator('.dlg').allInnerTexts()} ${JSON.stringify(asked.at(-1)).slice(0, 300)}`);
+      });
+    await says('Still coming from the server.'); // it comes where you opened it again
+    await rests();
+
+    // 3. Opened again while it answers, it can be stopped, and it stays stopped while the archive does not know it yet.
+    //    One that was refused before it stands here and not in the archive.
+    slow = 1;
+    await ask('This is refused.');
+    await page.waitForSelector('.dl-failed');
+    next = { text: 'It begins once more at the harbour, and would go on for a long while from there.', hold: true };
+    await ask('And this one?');
+    await says('It begins once more');
+    await page.click('.dlg .dl-close');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    await page.click('.dl-foot >> text=Stop');
+    await rests();
+    await page.waitForSelector('.dl-again');
+    await page.click('.dlg .dl-close');
+    const c = kept(asked.at(-1).threadId);
+    let turns = c.turns.map((t, i) => (i === c.turns.length - 1 ? { ...t, status: 'streaming' } : t)),
+      reads = 0;
+    await page.route('**/api/conversations/*', r => (reads++, r.fulfill({ json: { conversation: { ...c, turns } } })));
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(100);
+    must(reads > 1, 'it is not looked at again');
+    must((await page.locator('.dl-again').count()) === 1, 'an answer you stopped is said to be coming');
+    await page.click('.dlg .dl-close');
+    // Nor when you have been somewhere else, and the margin has only what the archive says of it.
+    await page.click('#places a[href="#library"]');
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    await page.click('#places a[href="#reader"]');
+    reads = 0;
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    for (const end = Date.now() + 20000; reads < 2 && Date.now() < end; ) await page.waitForTimeout(100);
+    must((await page.locator('.dl-again').count()) === 1, 'come back to, an answer you stopped is said to be coming');
+    must(/It begins once more/.test(await page.locator('.dl-said').innerText()), 'the words that had come are gone');
+    await page.click('.dlg .dl-close');
+
+    // 4. One that was asked for in another window comes while you look.
+    turns = [...c.turns, { id: 'turn-90', by: 'you', text: 'Asked elsewhere?', status: 'done' }, { id: 'turn-91', by: 'codex', text: '', status: 'streaming' }];
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    await page.waitForSelector('.margin.left .ans-pulse');
+    turns = [...turns.slice(0, -1), { ...turns.at(-1), text: 'It came from there.', status: 'done' }];
+    await says('It came from there.');
+    await rests();
+    await page.click('.dlg .dl-close');
+
+    // 5. It failed there, and failed again for another reason: what is said is why it failed last.
+    for (const error of ['Codex is signed out.', 'Codex has reached its limit.']) {
+      turns = [...turns.slice(0, -1), { ...turns.at(-1), text: '', status: 'failed', error }];
+      await page.locator('.margin.left .gloss button').click();
+      await slip.waitFor();
+      await page.locator('.margin.left .dl-failed', { hasText: error }).waitFor();
+      await page.click('.dlg .dl-close');
+    }
+    await page.unroute('**/api/conversations/*');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+
+    // 6. What you stopped can be asked for again, once the archive has said what was asked in it.
+    await says('Asked elsewhere?', false);
+    next = { text: 'This time it comes to its end.' };
+    await page.click('.dl-again button');
+    await says('This time it comes to its end.');
+    await rests();
     await page.click('.dlg .dl-close');
   });
 
@@ -462,6 +533,15 @@ try {
   await runner.check('opened out, Esc puts it back beside its words from wherever the keyboard is', async () => {
     await page.locator('.margin.left .gloss button').first().click();
     await slip.waitFor();
+    // It hangs down below the last words of its chapter. The next one leaves it room, however often the margin is laid out.
+    for (let i = 0; i < 2; i++) {
+      const over = await page.evaluate(async () => {
+        const { state } = await import('/ui/js/state.js'), el = document.querySelector('.margin.left .dlg');
+        (await import('/ui/js/page.js')).layoutMargins(state.place.pageAt(el));
+        return el.getBoundingClientRect().bottom - el.closest('.page').getBoundingClientRect().bottom;
+      });
+      must(over <= 0, `the next chapter lies over the last ${Math.round(over)} px of it`);
+    }
     await page.click('.dl-foot >> text=Open out');
     await page.locator('.dl-out').waitFor();
     await page.evaluate(() => document.getElementById('main').focus());
