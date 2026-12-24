@@ -2,7 +2,7 @@
 // UI test: templates. Made from an ordinary page, used from the names under an empty one, with the files as the judge.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -74,6 +74,28 @@ try {
     await until(() => read(notes, made).includes('the tide') && read(notes, made).includes('## Heard'), 'the words are not in the file');
     // The page takes the note's address when the save has answered. The next check goes to /new, where it still is until then.
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
+  });
+
+  await runner.check('the links of a template lead on from the folder of the new note, before you write', async () => {
+    const sub = path.join(notes, 'Sub'), links = path.join(tpl, 'note', 'With links.md');
+    fs.mkdirSync(sub);
+    fs.mkdirSync(path.dirname(links), { recursive: true });
+    fs.writeFileSync(path.join(notes, 'Near.md'), 'At the top.\n');
+    fs.writeFileSync(path.join(sub, 'Near.md'), 'In the folder.\n');
+    fs.writeFileSync(links, '[near](./Near.md) [below](#Heard)\n' + '\nA line.\n'.repeat(60) + '\n## Heard\n');
+    await at('/f/Sub');
+    await page.locator('.fp').waitFor();
+    await pressShortcut(page, 'n');
+    await name('With links').click();
+    await page.keyboard.press('Escape');
+    await page.locator('.ns-body a.wl', { hasText: 'below' }).click();
+    await page.waitForFunction(() => { const r = [...document.querySelectorAll('.ns-body h3')].find(x => x.textContent === 'Heard')?.getBoundingClientRect(); return r && r.top >= 0 && r.bottom <= innerHeight; });
+    await page.locator('.ns-body a.wl', { hasText: 'near' }).click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Sub/Near.md');
+    must(list(sub).join() === 'Near.md', 'a note was made: ' + list(sub));
+    fs.rmSync(sub, { recursive: true });
+    fs.rmSync(path.join(notes, 'Near.md'));
+    fs.rmSync(links);
   });
 
   await runner.check('an empty page works without the names: Tab reaches the writing first, and they go with the first letter', async () => {
@@ -158,11 +180,12 @@ try {
   });
 
   await runner.check('the name you give a note stands where its template asks for it, until you have written on the page', async () => {
+    const sees = (fn, what) => page.waitForFunction(fn).catch(async () => { throw new Error(what + ': ' + JSON.stringify(await page.evaluate(() => [location.hash, document.querySelector('textarea.ns-title')?.value, document.querySelector('.ns-body')?.innerText, document.activeElement.className]))); });
     const says = () => page.evaluate(() => document.querySelector('.ns-body')?.innerText || ''), first = page.locator('.ns-body .md-block').first();
     const note = n => (list(notes).includes(n + '.md') ? read(notes, n + '.md').replaceAll('\r', '') : null), title = page.locator('textarea.ns-title');
     const begin = async () => {
       await at('/new');
-      await page.waitForFunction(() => /Seen on/.test(document.querySelector('.ns-body')?.innerText || ''));
+      await sees(() => /Seen on/.test(document.querySelector('.ns-body')?.innerText || ''), 'the template is not on a new note');
       await title.focus();
     };
     fs.writeFileSync(path.join(tpl, 'note', 'Field walk.md'), '---\ndefault: true\n---\n\n# {{title}}\r\n\r\nSeen on the walk\r\n\r\n{{cursor}}\r\n');
@@ -177,7 +200,7 @@ try {
     const file = list(notes).find(f => f.startsWith('Terns')).slice(0, -3);
     must(note(file).startsWith('# Terns $& all\n\nSeen on the walk\n\nsix of them'), 'the file does not have the name: ' + JSON.stringify(note(file)));
     // Your words are on it now: a new name is the file's, and the page stays as it is.
-    await page.waitForFunction(() => location.hash.startsWith('#human-memory/n/'));
+    await sees(() => location.hash.startsWith('#human-memory/n/'), 'the address is not the note’s');
     await title.fill('Waders');
     await title.press('Enter');
     await until(() => note('Waders')?.includes('six of them'), 'not renamed');
@@ -186,15 +209,23 @@ try {
     await begin();
     await page.keyboard.type('Waders');
     must(/Waders/.test(await first.textContent()), 'the name is not on the page');
+    let go;
+    const held = new Promise(r => (go = r)); // the note is made, and the page does not know yet
+    await page.route('**/api/notes/file', async r => {
+      const res = await r.fetch();
+      if (res.ok()) await held;
+      await r.fulfill({ response: res });
+    }, { times: 2 });
     await page.keyboard.press('Enter');
     await page.locator('#toast', { hasText: 'already a note called Waders' }).waitFor();
-    await page.waitForFunction(() => !/Waders/.test(document.querySelector('.ns-body').innerText + (document.querySelector('.ns-body textarea')?.value || '')));
+    await sees(() => !/Waders/.test(document.querySelector('.ns-body').innerText + (document.querySelector('.ns-body textarea')?.value || '')), 'a name that is taken stays on the page');
     await until(() => note('Untitled') != null && !note('Untitled').includes('Waders'), 'the file has a name that is another note’s: ' + JSON.stringify(note('Untitled')));
     must((await title.inputValue()) === '', 'the name that is taken is still there');
     // You had gone on into the page, and are there still. Asked for again, it leaves the note as nameless as it was.
     await title.fill('Waders');
     await title.press('Enter');
-    await page.waitForFunction(() => document.querySelector('textarea.ns-title').value === '');
+    go();
+    await sees(() => document.querySelector('textarea.ns-title').value === '', 'a name that is taken stays');
     await page.keyboard.type('and the tide');
     await until(() => note('Untitled').includes('and the tide'), 'words written after a name that was taken are lost: ' + JSON.stringify(note('Untitled')));
     must(note('Untitled').replace(/\s+/g, ' ').startsWith('# Seen on the walk and the tide'), 'the page was changed: ' + JSON.stringify(note('Untitled')));
@@ -206,11 +237,12 @@ try {
     await page.keyboard.press('Control+z');
     await name('Field walk').waitFor();
     must(!/Knots|Seen/.test(await says()), 'one Ctrl+Z did not take it back: ' + JSON.stringify(await says()));
+    await sees(() => location.hash.startsWith('#human-memory/n/'), 'the note was not made'); // or the next page is this note, once it is made
     // Where the name is all a template asks for, the templates lie under an empty page and go with the name's first letter.
     fs.writeFileSync(path.join(tpl, 'note', 'Field walk.md'), '---\ndefault: true\n---\n\n{{title}}\n\n{{cursor}}\n');
     await at('/new');
     await title.fill('S');
-    await page.waitForFunction(() => /S/.test(document.querySelector('.ns-body .md-block')?.textContent || ''));
+    await sees(() => /S/.test(document.querySelector('.ns-body .md-block')?.textContent || ''), 'the name is not on the page');
     await title.fill('');
     await name('Field walk').waitFor();
     await title.fill('Solo');
@@ -335,10 +367,11 @@ try {
     must((await writing()) && (await stands()) === '', 'Up did not come back to the empty line: ' + await stands() + ' | ' + await focused());
     await names.getByRole('button', { name: 'Scene' }).waitFor();
     // A click in the chapter below moves nothing, while the button is down or after: the room stays.
-    const ebb = page.locator('.writing-page .cm-line', { hasText: 'The water went.' }), was = await y(ebb), box = await ebb.boundingBox();
+    const ebb = page.locator('.writing-page .cm-line', { hasText: 'The water went.' }), was = await y(ebb);
+    const box = await ebb.evaluate(e => { const r = document.createRange(); r.selectNodeContents(e); const { x, y, height } = r.getClientRects()[0]; return { x, y, height }; }); // its words, not the air around them
     await page.mouse.move(box.x + 30, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + 32, box.y + box.height / 2 + 1);
+    await page.mouse.move(box.x + 30, box.y + box.height / 2 + 2); // straight down: sideways it may pass half a letter, which chooses it
     const held = await y(ebb);
     await page.mouse.up();
     must(held === was && (await y(ebb)) === was, 'the page moved under the pointer: ' + [was, held, await y(ebb)]);

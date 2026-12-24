@@ -115,7 +115,7 @@ async function ebook(archiveDir, msId, options, night) {
 ${read('styles/book.css').replace(/(^|\n)(html|body)(?=[\s.{])/g, '$1.none').replace(/html(?=\[dir)/g, '.own')}
 .own { font-family: ${around('Literata, Georgia, serif')}; }
 ${facesFor('Literata, Georgia, serif')}
-.doc { width: 384px; height: 620px; columns: 384px; column-gap: 40px; column-fill: auto; font: 17px/1.5 Literata, Georgia, serif; color: #1d1a16; font-variant-numeric: oldstyle-nums proportional-nums; widows: 2; orphans: 2; } .doc a { color: inherit; } .doc * { max-width: 100%; }
+.doc { overflow-wrap: break-word; width: 384px; height: 620px; columns: 384px; column-gap: 40px; column-fill: auto; font: 17px/1.5 Literata, Georgia, serif; color: #1d1a16; font-variant-numeric: oldstyle-nums proportional-nums; widows: 2; orphans: 2; } .doc a { color: inherit; } .doc * { max-width: 100%; }
 .doc figure.picture img { max-height: 500px; } .screen { position: relative; width: 480px; height: 720px; overflow: hidden; direction: ltr; } .screen > .doc { position: absolute; left: 48px; top: 50px; } .screen > img { width: 100%; height: 100%; object-fit: cover; display: block; }`;
   const script = `async function lay() {
   const hold = document.getElementById('hold'), pages = [], starts = [];
