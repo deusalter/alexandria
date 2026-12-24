@@ -48,6 +48,9 @@ export function openBook(ctx, id) {
   const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
+  // The chapters whose name has these words. "Chapter 4" finds the one that is printed "CHAPTER IV", though only that is shown.
+  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ').toLowerCase()])), named = (q) => chapters.filter((c) => names.get(c.id).includes(q.toLowerCase()));
+
   function shapeChapter(textId, t) {
     const blocks = t.blocks || [], notes = t.footnotes || [];
     // Older imports leave the printed mark in the words. It is then the link itself, and still counts as text.
@@ -57,7 +60,7 @@ export function openBook(ctx, id) {
       const b = blocks.find((x) => x.id === f.block), at = b && f.mark ? linesOf(b).indexOf(f.mark, own.get(b.id)?.at(-1)?.end || 0) : -1;
       if (at >= 0) (own.get(b.id) || own.set(b.id, []).get(b.id)).push({ start: at, end: at + f.mark.length, id: f.id });
     }
-    const language = t.lang || work.lang || lang(work.language), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
+    const language = written(t.lang || work.lang || lang(work.language)), dir = t.dir || direction(blocks.map(linesOf), work.dir, language);
     const machineReading = Boolean(t.machineReading || work.machineReading);
     return { id: textId, title: t.title, label: label(t), lang: language, dir, scan: !!work.scanned && !machineReading, machineReading, ocr: t.ocr || work.ocr || null, blocks: blocks.map((b) => own.has(b.id) ? { ...b, own: own.get(b.id) } : b), footnotes: notes, marks: marks(textId, blocks) };
   }
@@ -140,7 +143,9 @@ export function openBook(ctx, id) {
     } }); }
     return out;
   }
-  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
+  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, named, find, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
+// AR, ar and iw_IL, he-IL are the same languages.
+const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).replaceAll('_', '-'))[0]; } catch { return code; } };
 const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi', japanese: 'ja', chinese: 'zh', korean: 'ko', russian: 'ru', ukrainian: 'uk', bulgarian: 'bg', serbian: 'sr', hindi: 'hi', sanskrit: 'sa', thai: 'th', portuguese: 'pt', dutch: 'nl', polish: 'pl', czech: 'cs', turkish: 'tr', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', hungarian: 'hu' })[String(name || '').toLowerCase()] || name || 'en';
 export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';

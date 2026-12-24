@@ -37,7 +37,7 @@ document.addEventListener(
 
 const same = (a, b) => !!a && !!b && JSON.stringify([a.title, a.stops]) === JSON.stringify([b.title, b.stops]);
 // The page above ends where the path begins, however many lines the reason takes.
-const tall = new ResizeObserver(([line]) => document.getElementById('main').style.setProperty('--path-h', line.target.offsetHeight + 'px'));
+const tall = new ResizeObserver(([line]) => document.body.style.setProperty('--path-h', line.target.offsetHeight + 'px'));
 
 /** Draws the path you are on, or takes it away. */
 export function walk(laid) {
@@ -45,7 +45,7 @@ export function walk(laid) {
   tall.disconnect();
   const on = !!laid && HERE.includes(state.route.surface);
   document.body.classList.toggle('on-path', on);
-  if (!on) document.getElementById('main').style.removeProperty('--path-h');
+  if (!on) document.body.style.removeProperty('--path-h');
   // While you hold U the path is only out of sight: your place on it is kept.
   if (!document.body.classList.contains('holding')) {
     if (!same(path, laid)) at = 0;
@@ -98,7 +98,7 @@ export function walk(laid) {
       turn(at + 1, 'on'),
     ),
   );
-  main.style.setProperty('--path-h', line.offsetHeight + 'px');
+  document.body.style.setProperty('--path-h', line.offsetHeight + 'px');
   tall.observe(line);
   step = way => to(at + way);
   // The arrows too, where they do not turn the pages of a book.

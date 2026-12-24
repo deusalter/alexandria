@@ -218,6 +218,7 @@ html[data-theme=habitus] .reader .text-head + p.first::first-line {
   font-size: 0.84em;
   letter-spacing: calc(.07em + var(--open-by, 0em));
 }
+html[data-theme=habitus] .reader .text-head + p.first :is(.led, .says) { font-variant-caps: inherit; }   /* its first line is in capitals already, small ones */
 html[data-theme=habitus] .text-head {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--ink);
@@ -1188,5 +1189,7 @@ html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
 /* The leaf runs on under your margin: what stands there keeps off its edge. */
 html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16px; }
 
+/* People: the leaf is as wide as the lines on it */
+html[data-theme=habitus] .writing-page.names .hb-leaf { top: calc(10 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(12 * var(--u)) !important; right: calc(12 * var(--u)); width: auto !important; }
 /* the slip is narrow: its three words keep to one line */
 html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }
