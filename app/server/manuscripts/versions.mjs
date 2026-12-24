@@ -6,9 +6,9 @@ import {
   ensureDir,
   readJsonIfExists,
   safeResolve,
-  wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 import {
   assertManuscriptId,
   assertPlainObject,
@@ -242,7 +242,7 @@ export async function createVersionSnapshot(
       if (read.exists && read.file) usedMdFiles.add(read.file);
     }
     const { textFile, rev } = await storeVersionText(archiveDir, msId, n, buf);
-    const words = wordCount(buf.toString('utf8'));
+    const words = wordsIn(buf.toString('utf8'));
     totalWords += words;
 
     entries.push({
@@ -280,7 +280,7 @@ export async function createVersionSnapshot(
   for (const u of unlisted) {
     const buf = chapterBuffers && chapterBuffers.has(u.n) ? chapterBuffers.get(u.n) : u.buf;
     const { textFile, rev } = await storeVersionText(archiveDir, msId, u.n, buf);
-    const words = wordCount(buf.toString('utf8'));
+    const words = wordsIn(buf.toString('utf8'));
     totalWords += words;
 
     entries.push({
