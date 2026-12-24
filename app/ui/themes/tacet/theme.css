@@ -304,7 +304,7 @@ html[data-theme=tacet] .pn {
   display: none;
 }
 
-html[data-theme=tacet] .blk {
+html[data-theme=tacet] .blk:where(:not(.letter, .blk-quote)) {
   margin-bottom: 0.35em;
 }
 
@@ -573,7 +573,7 @@ html[data-theme=tacet] .mk-agent.mk-inferred .who {
 }
 
 html[data-theme=tacet] .mk-agent .mk-name,
-html[data-theme=tacet] .mk-name[data-agent=claude] { color: var(--t-claude-t); }
+html[data-theme=tacet] :is(.mk-name[data-agent=claude], .desk-sides .said-spot:not([data-agent=codex], [data-agent=antigravity])) { color: var(--t-claude-t); }
 html[data-theme=tacet] .mk-name[data-agent=codex] { color: var(--t-codex-t); }
 html[data-theme=tacet] .mk-name[data-agent=antigravity] { color: var(--t-ag-t); }
 html[data-theme=tacet] .mk-agent .mk-name { color: var(--at); font-weight: 600; }

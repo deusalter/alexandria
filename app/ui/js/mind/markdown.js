@@ -8,7 +8,7 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/,
   RULE = /^ {0,3}([-*_])( *\1){2,} *$/,
   QUOTE = /^ {0,3}>/;
 export const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)/;
-const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
+export const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
   NOTE_DEF = /^\[\^([^\]]+)\]:[ \t]?/;
 
 const CALLOUT_ALIASES = {

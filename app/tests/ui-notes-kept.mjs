@@ -360,6 +360,129 @@ try {
     await page.unroute('**/api/notes/**');
   });
 
+  await runner.check('a note you open while its folder is being renamed is saved under the new name, and Undo leaves you where you are', async () => {
+    fs.mkdirSync(path.join(root, 'Loft'));
+    put('Loft/One.md', 'One.\n');
+    put('Loft/Two.md', 'Two.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Loft/One.md');
+    await page.waitForSelector('.sheet .md-block');
+    // the move is held before it reaches the server, and its answer after
+    let asked, send, moved, answer;
+    const there = new Promise(r => (asked = r)),
+      sent = new Promise(r => (send = r)),
+      done = new Promise(r => (moved = r)),
+      answered = new Promise(r => (answer = r));
+    await page.route('**/api/notes/move', async r => {
+      asked();
+      await sent;
+      const res = await r.fetch();
+      moved();
+      await answered;
+      await r.fulfill({ response: res });
+    }, { times: 1 });
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Rename');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Attic');
+    await page.keyboard.press('Enter');
+    await there;
+    await row('.nc-list .nc-note', 'Two').click();
+    await open('Loft/Two.md');
+    await page.click('.sheet .md-block');
+    await page.waitForSelector('.md-edit:focus');
+    send();
+    await done;
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' Three.');
+    await page.waitForTimeout(1200); // longer than a save waits: nothing may go to the old name
+    answer();
+    await waitForCondition(() => has('Attic/Two.md') && read('Attic/Two.md').includes('Two. Three.'), 'the words are not in the renamed folder');
+    await open('Attic/Two.md');
+    must(!has('Loft'), 'the old folder came back');
+    must(fs.readdirSync(path.join(root, 'Attic')).length === 2, 'a copy was made: ' + fs.readdirSync(path.join(root, 'Attic')));
+    // Undo of the trash, pressed from elsewhere
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    await page.evaluate(() => (location.hash = '#library'));
+    await page.waitForFunction(() => !document.querySelector('.nc-here'));
+    await page.click('#toast >> text=Undo');
+    await waitForCondition(() => has('Attic/Two.md'), 'it did not come back');
+    await page.waitForTimeout(500);
+    must((await page.evaluate(() => location.hash)) === '#library', 'you were taken back to your notes');
+  });
+
+  // The server has moved it; the answer is held until you say.
+  const slowMove = async () => {
+    let moved, answer;
+    const done = new Promise(r => (moved = r)),
+      answered = new Promise(r => (answer = r));
+    await page.route('**/api/notes/move', async r => {
+      const res = await r.fetch();
+      moved();
+      await answered;
+      await r.fulfill({ response: res });
+    }, { times: 1 });
+    return { done, answer };
+  };
+  const write = async words => {
+    await page.click('.sheet .md-block');
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(words);
+  };
+
+  await runner.check('words typed in the open note just before its folder has its new name go into the renamed folder', async () => {
+    fs.mkdirSync(path.join(root, 'Cellar'));
+    put('Cellar/One.md', 'One.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Cellar/One.md');
+    await page.waitForSelector('.sheet .md-block');
+    const move = await slowMove();
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Rename');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Vault');
+    await page.keyboard.press('Enter');
+    await move.done;
+    await write(' Extra.');
+    move.answer(); // before a save by itself is due
+    await waitForCondition(() => has('Vault/One.md') && read('Vault/One.md').includes('One. Extra.'), 'the words are not in the renamed folder');
+    await page.waitForTimeout(1200);
+    must(!has('Cellar'), 'the old folder came back');
+    must(fs.readdirSync(path.join(root, 'Vault')).length === 1, 'a copy was made: ' + fs.readdirSync(path.join(root, 'Vault')));
+  });
+
+  await runner.check('a note opened while it is moved to another folder stays there, also when you rename it', async () => {
+    fs.mkdirSync(path.join(root, 'Porch'));
+    fs.mkdirSync(path.join(root, 'Yard'));
+    put('Porch/Step.md', 'Step.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Porch/Step.md');
+    await page.waitForSelector('.sheet .md-block');
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=/^Move$/');
+    await page.waitForSelector('.nc-moving');
+    await row('.nc-up a', 'Notes').click();
+    await row('.nc-dir', 'Yard').click();
+    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Yard'));
+    let asked, send;
+    const there = new Promise(r => (asked = r)),
+      sent = new Promise(r => (send = r));
+    await page.route('**/api/notes/move', async r => (asked(), await sent, r.continue()), { times: 1 });
+    await page.click('text=Put it here');
+    await there;
+    await page.evaluate(() => (location.hash = '#human-memory/n/Porch/Step.md')); // the note is read where it still is
+    await page.waitForSelector('.ns-head .nc-more');
+    send();
+    await open('Yard/Step.md');
+    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Yard'));
+    await page.fill('textarea.ns-title', 'Stair');
+    await page.keyboard.press('Enter');
+    await waitForCondition(() => has('Yard/Stair.md'), 'it did not stay in Yard: ' + fs.readdirSync(path.join(root, 'Porch')));
+  });
+
   await runner.check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {
     const keep = () => page.evaluate(async () => {
       dispatchEvent(new CustomEvent('alexandria:keep'));
