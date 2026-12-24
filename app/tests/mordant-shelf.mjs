@@ -44,6 +44,7 @@ await runner.check('a shelf or a grid that scrolls has whole rows in its window,
       const to = standAt(p, i, s); if (to != null) s = to; const first = s ? (s - p.over) / p.rowH : 0;
       ok(Math.abs(first - Math.round(first)) < .001, `${at}: stands at row ${first}`); ok(i >= first - .001 && i < first + p.shown, `${at}: row ${i} is not in sight`); ok(standAt(p, i, s) === null, `${at}: moves again for the same book`);
     }
+    const last = p.rows.length - 1; ok(standAt(p, last, standAt(p, last, 0) - 1.9) === null, `${at}: a window of whole pixels stops short of the last row, and that counts as out of sight`);
   }
 });
 await runner.check('the last of several rows does not stand on the line below it, while there is room', () => {

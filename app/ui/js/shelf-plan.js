@@ -116,10 +116,11 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
 }
 
 /** Where a shelf that scrolls has to stand so that row i is seen, with every row in the window whole; null when it stands
-    so already. s: where it stands, first: row i goes to the top. p.shown: how many rows go into the window. */
+    so already. s: where it stands, first: row i goes to the top. p.shown: how many rows go into the window. A window is
+    whole pixels high and a row is not: at the end the browser stops up to two of them short of the last row's place. */
 export function standAt(p, i, s, first) {
   const at = (m) => (m > 0 ? p.over + m * p.rowH : 0), top = at(i), low = at(i - p.shown + 1);
-  return !first && s <= top + 1 && s >= low - 1 ? null : first || s > top ? top : low;
+  return !first && s <= top + 1 && s >= low - 2 ? null : first || s > top ? top : low;
 }
 
 /** The width of the longest word of a title. */
