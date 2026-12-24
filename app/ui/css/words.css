@@ -9,15 +9,16 @@
 .wd-run { min-height: 0; margin-top: var(--s-4); columns: 2; column-gap: var(--s-6); column-fill: auto; column-rule: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); overflow: hidden; orphans: 3; widows: 3; font-family: var(--f-text); hyphens: auto; }
 .mind .wd-run h2 { margin: var(--s-5) 0 var(--s-3); font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); break-after: avoid; }
 .mind .wd-run h2:first-child { margin-top: 0; }
-.wd.over { hyphens: manual; }
+.wd.over { hyphens: manual; } .wd.few { break-inside: avoid; }
 /* As in a dictionary: the word stands out at the left, and what belongs to it goes on under it. */
 .wd { padding-left: var(--s-4); margin-bottom: var(--s-4); font-size: var(--t-3); line-height: var(--l-prose); }
 .mind .wd h3 { display: inline; margin: 0; font: inherit; }
 .wd-word { display: inline; margin-left: calc(-1 * var(--s-4)); padding: 0; border: 0; background: none; color: var(--ink); font: 700 1.12em/1 var(--f-text); text-align: start; cursor: pointer; overflow-wrap: anywhere; }
 .wd-word:hover, .wd-word[aria-expanded=true] { color: var(--accent); }
 .wd .wd-said { display: inline; margin: 0 0 0 .6em; overflow-wrap: anywhere; } .wd-said b { font-weight: inherit; font-style: italic; } .wd-line { color: var(--ink-soft); }
-.wd.open .wd-said { display: block; margin: var(--s-1) 0 0; }
-.wd .wd-from { display: flex; align-items: baseline; gap: var(--s-3); margin: 2px 0 0; font: var(--t-2)/1.45 var(--f-text); color: var(--ink-soft); break-before: avoid; }
+.wd.open .wd-said { display: block; margin: var(--s-1) 0 0; break-inside: avoid; }
+/* The book is the last line of the same paragraph, so that the lines left at the end of a column are counted with it: three at least before the turn, and after it two of the sentence and the book. */
+.wd .wd-from { display: inline-flex; width: 100%; vertical-align: top; align-items: baseline; gap: var(--s-3); margin: 0; font: var(--t-2)/1.45 var(--f-text); color: var(--ink-soft); } .wd.open .wd-from { display: flex; break-before: avoid; }
 .wd-from a { color: inherit; text-decoration: none; min-width: 0; } .wd-from a:hover { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
 .wd-by { font-variant-caps: small-caps; }
 .wd-out { margin-left: auto; flex: none; padding: 0; border: 0; background: none; color: inherit; font: var(--t-1)/1.5 var(--f-label); opacity: 0; cursor: pointer; }
