@@ -5,7 +5,7 @@ import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
-import { comeBack, keeps, leaves } from './keeping.js';
+import { comeBack, keeps, leaves, renamed } from './keeping.js';
 import { nowOpen } from './folders.js';
 import { sheet } from './sheet.js';
 import { KINDS, TEMPLATES, toTemplate } from './templates.js';
@@ -60,6 +60,7 @@ async function one(P, path, naming) {
     timer = null,
     left = false, // you went to another page
     back = null,
+    sent = null, // the words that are on their way to the file
     under = 0,
     turn = Promise.resolve();
   const title = h('textarea', { class: 'ns-title', rows: 1, 'aria-label': 'Name of the template', placeholder: t.name, 'data-kept': 'yes' });
@@ -76,7 +77,8 @@ async function one(P, path, naming) {
     const page = body.text();
     if (page === saved) return;
     try {
-      await put({ page });
+      sent = page;
+      await put({ page }).finally(() => (sent = null));
       saved = page;
       if (left && safe()) finish();
     } catch (e) {
@@ -114,6 +116,7 @@ async function one(P, path, naming) {
         }
         toast(e.status === 409 ? `There is already a template called ${name}.` : e.message);
       }
+      renamed(place => (place === file(was) ? file(t.id) : null));
       title.value = t.name;
       fit();
       if (t.id !== was && nowOpen() === P) replace(toTemplate(t.id));
@@ -178,7 +181,7 @@ async function one(P, path, naming) {
   }
   const done = keeps(() => save().then(safe));
   const leaving = e => {
-    if (safe()) return;
+    if (safe() && (sent === null || sent === body.text())) return; // words you took back while they were on their way would be there again
     save();
     e.preventDefault();
   };

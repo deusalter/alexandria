@@ -13,7 +13,18 @@ const behind = new Map();
     null }. Returns a way to take it back. */
 export function leaves(place, page) {
   behind.set(place, page);
-  return () => behind.get(place) === page && behind.delete(place);
+  return () => {
+    for (const [at, x] of behind) if (x === page) behind.delete(at);
+  };
+}
+/** Files took other names, and the pages you left go by them. by: the new place of one, or null. */
+export function renamed(by) {
+  for (const [place, page] of [...behind]) {
+    const to = by(place);
+    if (!to || to === place) continue;
+    behind.delete(place);
+    behind.set(to, page);
+  }
 }
 /** What `get` reads of `place`, once no words of yours are on their way there, and those that could not be saved: they are
     the new page's to save, unless it is gone already. */

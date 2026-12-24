@@ -30,7 +30,7 @@ const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 /* id → { id, was: what its file has, text: what you have written, timer, busy, late }. Outlives the page. */
 const kept = new Map();
 const place = id => '/api/memory/' + encodeURIComponent(id);
-const unsaved = k => k.text !== k.was;
+const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
 
 async function opened(id) {
   const busy = () => kept.has(id) && (unsaved(kept.get(id)) || kept.get(id).busy);

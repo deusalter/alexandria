@@ -118,6 +118,39 @@ try {
     await at();
   });
 
+  await runner.check('what you take back on a day while it is on its way goes after it when the window closes', async () => {
+    let written, answer;
+    const there = new Promise(r => (written = r)),
+      answered = new Promise(r => (answer = r)),
+      sent = [];
+    await page.route('**/api/memory/h-2025-03-04', async r => {
+      if (r.request().method() !== 'PUT') return r.continue();
+      sent.push(r.request().postDataJSON().body);
+      if (sent.length > 1) return r.continue();
+      const res = await r.fetch();
+      written();
+      await answered;
+      await r.fulfill({ response: res });
+    });
+    await page.locator('.db-day[data-id="h-2025-03-04"] .sheet p', { hasText: 'The ferry did not run.' }).click();
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('The ferry did not run. Ghost.');
+    await there;
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('The ferry did not run.');
+    await page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    for (let i = 0; i < 40 && sent.length < 2; i++) await new Promise(r => setTimeout(r, 50));
+    must(sent.length === 2 && sent[0].includes('Ghost') && !sent[1].includes('Ghost'), 'it closes, and the words you took back are in the file: ' + JSON.stringify(sent));
+    await file('2025-03-04-the-estuary.md', t => t === HEAD + BODY);
+    answer();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.unroute('**/api/memory/h-2025-03-04');
+    await file('2025-03-04-the-estuary.md', t => t === HEAD + BODY);
+    await at();
+  });
+
   await runner.check('the first words of today make its file, and it goes on in the same one', async () => {
     let fail = 1;
     await page.route('**/api/memory', r => (r.request().method() === 'POST' && fail-- > 0 ? r.abort() : r.continue()));

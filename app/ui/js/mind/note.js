@@ -6,7 +6,7 @@ import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
 import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
-import { comeBack, keeps, leaves } from './keeping.js';
+import { comeBack, keeps, leaves, renamed } from './keeping.js';
 import { margin } from './margin.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
@@ -198,7 +198,10 @@ export async function note(P, at) {
 
   // One thing at a time: a save waits for a rename that is under way, and the other way round.
   let under = 0, // how many are under way
-    left = false; // you went to another page
+    sent = null, // the words that are on their way to the file
+    late = false, // they could not be saved, and it goes on trying
+    away = false, // you went to another page,
+    left = false; // and its last words were sent
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
   const inTurn = act => {
     under++;
@@ -253,12 +256,14 @@ export async function note(P, at) {
     if (!P.path) return make(text);
     if (text === saved) return;
     try {
+      sent = text;
       const s = await api('PUT', '/api/notes/file', {
         path: P.path,
         content: text,
         expectedMtimeMs: mtime,
         ...(rev ? { expectedRev: rev } : {}),
-      });
+      }).finally(() => (sent = null));
+      late = false;
       mtime = s.note.mtimeMs;
       rev = s.note.rev || null;
       saved = text;
@@ -267,12 +272,14 @@ export async function note(P, at) {
     } catch (e) {
       if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
+        late = true;
         timer = setTimeout(save, 4000);
         return;
       }
       try {
         const { note: mine } = await beside(text);
         saved = text;
+        late = false;
         forget();
         toast('This note changed somewhere else. What you wrote is beside it.', 8000);
         if (P.beside || nowOpen() === P) lead(mine.path, { replace: true });
@@ -340,19 +347,23 @@ export async function note(P, at) {
     const post = title => api('POST', '/api/notes/file', { folder: P.folder, title, content: text });
     let made;
     try {
-      made = await post(name).catch(e => {
-        if (e.status !== 409) throw e;
-        toast('There is already a note called ' + name + '.');
-        if (title.value === asked) title.value = asked = '';
-        fit();
-        return post('');
-      });
+      sent = text;
+      made = await post(name)
+        .catch(e => {
+          if (e.status !== 409) throw e;
+          toast('There is already a note called ' + name + '.');
+          if (title.value === asked) title.value = asked = '';
+          fit();
+          return post('');
+        })
+        .finally(() => (sent = null));
     } catch (e) {
       toast('Not saved yet. Trying again.');
       timer = setTimeout(save, 4000);
       return;
     }
     P.path = made.note.path;
+    if (away) back = leaves(P.path, page);
     wasIn(P.path);
     mtime = made.note.mtimeMs;
     rev = made.note.rev || null;
@@ -404,6 +415,7 @@ export async function note(P, at) {
     try {
       const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
       wasIn(to, P.path);
+      renamed(place => newName(place, { from: P.path, to }));
       P.path = to;
       untitled = false;
       sayName(asked);
@@ -518,31 +530,34 @@ export async function note(P, at) {
       left = true;
       if (safe()) finish(); // or it goes on trying, and the window waits for it
     };
-    const kept = last();
-    if (P.path)
-      back = leaves(P.path, {
-        still: () => kept.then(() => busy),
-        busy: () => under > 0,
-        give() {
-          clearTimeout(timer);
-          const over = safe() ? null : { text: body.text(), saved, mtime, rev, untitled };
-          saved = body.text();
-          finish();
-          return over;
-        },
-      });
+    away = true;
+    kept = last();
+    if (P.path) back = leaves(P.path, page);
     return kept;
   });
+  let kept = null; // settled when its last words were sent, once you have left
+  /** What the page is to one that is opened in its place (keeping.js). */
+  const page = {
+    still: () => kept.then(() => busy),
+    busy: () => under > 0,
+    give() {
+      clearTimeout(timer);
+      const over = safe() ? null : { text: body.text(), saved, mtime, rev, untitled };
+      saved = body.text();
+      finish();
+      return over;
+    },
+  };
   if (mine) save();
   const safe = () => (P.path ? body.text() === saved : blank(body.text()) && !fileName(title.value));
   const done = keeps(() => inTurn(rename).then(named => named !== false && safe()));
   /* The window closes: the last words go with it, or it waits for them. */
   const leaving = e => {
-    if (safe()) return;
     const text = body.text();
+    if (safe() && (sent === null || sent === text)) return; // words you took back while they were on their way would be there again
     const older = under; // what is on its way holds fewer words than this, so these cannot follow it blindly
     save();
-    if (older || text.length > 15000 || !P.path) return e.preventDefault();
+    if (older || late || text.length > 15000 || !P.path) return e.preventDefault();
     const last = JSON.stringify({
       path: P.path,
       content: text,
