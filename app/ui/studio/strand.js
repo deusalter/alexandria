@@ -1,7 +1,6 @@
 // How one name runs through a book: a line from where it enters to where it is last seen, thick where it is much on the page.
 // This is the plain one, a spun yarn. A theme may draw its own in the slot `strand(g, ctx)`; docs/THEMES.md says what it is given.
-const NS = 'http://www.w3.org/2000/svg';
-export const shape = (tag, attrs = {}) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+import { shape, wander } from '../js/dom.js';
 
 // How much of a name there is around each point: hits are places along the line, wide is how far one of them is felt.
 export function thickness(hits, wide) {
@@ -15,8 +14,6 @@ export function stops(hits, dens, apart) {
   const near = (x) => { let best = 0; for (let i = 1; i < hits.length; i++) if (Math.abs(hits[i] - x) < Math.abs(hits[best] - x)) best = i; return best; };
   return [...new Set([0, ...kept.map(near), hits.length - 1])].sort((a, b) => a - b);
 }
-// A slow wander, the same every time for the same seed.
-export const wander = (seed) => { const r = (n) => { const q = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453; return q - Math.floor(q); }; return (x) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return (r(i) * (1 - u) + r(i + 1) * u) * 2 - 1; }; };
 
 // g: an svg group whose zero is the middle of the line; ctx: { from, to, half(x): how thick to either side, seed, unit, kind }. Its ink is currentColor.
 export function yarn(g, { from, to, half, seed, unit: u }) {

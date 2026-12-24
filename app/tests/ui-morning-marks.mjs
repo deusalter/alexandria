@@ -9,7 +9,7 @@ import { authenticateContext, startRealServer, launchBrowser, createRunner, crea
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-marks-')), runner = createRunner(), browser = await launchBrowser(), errors = [], srv = await startRealServer({ archiveDir: dir, keepArchive: true });
 const start = async (day, hash = '#morning', none = false) => { // none: no mark comes back that day
   const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', timezoneId: 'Europe/London' }); await authenticateContext(c, srv); await c.clock.install({ time: new Date(day) }); if (none) await c.route('**/api/scholar/returns?*', (r) => r.fulfill({ json: { items: [] } }));
-  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`, { waitUntil: 'load' }); return p;
+  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`, { waitUntil: 'load' }); await p.waitForSelector('.page'); return p;
 };
 const quote = 'to keep a chair that nobody sat in', BOOK = [
   { title: 'Chapter I. On Benchmarks', body: ['Every coast begins with a mark cut into stone above the highest tide, where salt cannot blur the line.', 'The first of them came in a wet spring. It was the custom of that house to keep a chair that nobody sat in, and to set a cup before it. He asked once whose it was, and was given the salt.', 'When fog settled over the outer skerries, the chart held nothing but white paper and a date in pencil.'] },

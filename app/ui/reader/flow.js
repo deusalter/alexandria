@@ -1,7 +1,7 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
 import { h, setBlock, setOpening, setNote, markOpening, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
-import { hyphenatorFor } from './hyphenate.js';
+import { hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move } from './margin.js';
 import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
@@ -89,8 +89,9 @@ export function makeFlow(scroller, o) {
   }
 
   // ---- a chapter as a page ----
+  const ownOf = (chapter) => ({ lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' });
   function makePage(chapter, soften) {
-    const own = { lang: chapter.lang || 'en', dir: chapter.dir || 'ltr' }, page = h('section', { class: 'page reading reader book even', 'data-text': chapter.id, ...own });
+    const own = ownOf(chapter), page = h('section', { class: 'page reading reader book even', 'data-text': chapter.id, ...own });
     const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }), left = h('div', { class: 'margin left' }), right = h('div', { class: 'margin right' }), col = h('article', { class: 'column', tabindex: '-1' });
     const tethers = document.createElementNS(SVG, 'svg'); tethers.setAttribute('class', 'tethers'); tethers.setAttribute('aria-hidden', 'true');
     const body = h('div', { class: 'reading-body' }, tethers, left, col, right);
@@ -117,12 +118,15 @@ export function makeFlow(scroller, o) {
       const b = chapter.blocks[i], bn = b.n ?? i + 1;
       if (i === 0 && skipFirstHead) continue;
       const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
-      const el = setBlock(b, { soften: ways[i].lang ? plain : soften, way: ways[i], marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
+      const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
     markOpening(els); col.append(...els);
     syncColophon(P);
     fillNotes(P); above.observe(page); return P;
   }
+
+  // Words are broken by the rules of their own language: the paragraph's, where the book names it.
+  const softenOf = (P, b, way) => b.lang && keyOf(b.lang) !== keyOf(P.own.lang) ? hyphenatorHere(b.lang).soften : way?.lang ? plain : P.soften;
 
   function sameBlock(old, b, leaves) {
     if (!old || old.b.kind !== b.kind || old.b.type !== b.type || old.b.page !== b.page) return false;
@@ -140,8 +144,10 @@ export function makeFlow(scroller, o) {
   // or jumping the reader's position.
   function updateChapter(P, nextChapter, { fromScan = false } = {}) {
     if (!P || dead) return;
+    const own = ownOf(nextChapter), mirrored = own.dir !== P.own.dir;   // a scan says which way its book runs only when its words are read
+    if (mirrored && P === active) arrive();
     const apply = () => {
-      P.chapter = nextChapter;
+      P.chapter = nextChapter; P.own = own; P.page.lang = own.lang; P.page.dir = own.dir;
       const marks = Map.groupBy(nextChapter.marks || [], (m) => m.target || m.block);
       const titleNorm = normHead(P.title);
       const first = nextChapter.blocks[0];
@@ -162,7 +168,7 @@ export function makeFlow(scroller, o) {
           P.blocks.delete(id);
         }
       }
-      const head = P.col.querySelector(':scope > .text-head');
+      const head = P.col.querySelector(':scope > .text-head'); if (head) turnBlock(head, {}, differing([P.title], own)[0]);
       let anchor = head;
       const nextMap = new Map();
       const els = [];
@@ -178,7 +184,7 @@ export function makeFlow(scroller, o) {
             if (pn) pn.textContent = String(bn);
           }
         } else {
-          el = setBlock(b, { soften: way.lang ? plain : P.soften, way, marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves });
+          el = setBlock(b, { soften: softenOf(P, b, way), way, marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves });
           if (old) old.el.replaceWith(el);
         }
         if (anchor && el.previousElementSibling !== anchor) {
@@ -204,14 +210,15 @@ export function makeFlow(scroller, o) {
         before.length = 0; total = 0;
         for (const c of o.chapters) { before.push(total); total += c.chars || 1; }
       }
-      if (type.turned && P === active) P.sheets = count(P);
+      if (mirrored && P.page.isConnected) fill(P);
+      if (type.turned && P === active) { P.sheets = count(P); if (mirrored) { sheet = clamp(sheet, 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); } }   // the same sheet, on the other side
       settle(P);
     };
     if (fromScan) {
       apply();
       if (!type.turned && P === active) { scroller.scrollTop = P.page.offsetTop; know(); }
     } else {
-      stay(apply);
+      stay(apply); if (mirrored && type.turned && P === active) know();   // a page caught in its slide has arrived
     }
   }
   function fillNotes(P) {
@@ -240,10 +247,10 @@ export function makeFlow(scroller, o) {
 
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
-    const el = setBlock(x.b, { soften: x.way?.lang ? plain : P.soften, way: x.way, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, n: x.n, leaves: x.leaves });
+    const el = setBlock(x.b, { soften: softenOf(P, x.b, x.way), way: x.way, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, n: x.n, leaves: x.leaves });
     const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     const had = x.el === document.activeElement; x.el.replaceWith(el); x.el = el; if (had) P.land(id);
-    for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
+    for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
   }
 
   // ---- placing ----
@@ -302,7 +309,7 @@ export function makeFlow(scroller, o) {
 
   async function open(id) {
     if (pages.has(id)) return pages.get(id);
-    const job = (async () => { const c = await o.load(id); const hy = await hyphenatorFor(c.lang); return makePage(c, hy.soften); })();
+    const job = (async () => { const c = await o.load(id); const [hy] = await Promise.all([c.lang, ...(c.blocks || []).map((b) => b.lang).filter(Boolean)].map(hyphenatorFor)); return makePage(c, hy.soften); })();
     pages.set(id, job); try { const P = await job; pages.set(id, P); return P; } catch (e) { pages.delete(id); throw e; }   // asked for again the next time
   }
   const near = (id, d) => order[order.indexOf(id) + d];

@@ -32,6 +32,12 @@ await check('a book that says its language by name is broken by the rules of tha
   return whole;
 }, []);
 
+await check('a language is the same however its code is written', async () => {
+  const { openBook } = await import('/ui/reader/book.js'), out = [];
+  for (const lang of ['AR', 'ar-eg', 'EN_us', 'zh-hant', 'iw', 'no such code', undefined]) { const work = { id: 'w' }, text = { id: 't', workId: 'w', title: 'One', lang }, A = { get: (id) => ({ w: work, t: text })[id], isWorkTextsLoaded: () => true, texts: [text], annotationsOn: () => [] }; const c = await openBook({ A, chapter: async () => ({ ...text, blocks: [{ id: 'b', kind: 'p', text: '12.' }] }) }, 't').load('t'); out.push([c.lang || null, c.dir]); }
+  return out;
+}, [['ar', 'rtl'], ['ar-EG', 'rtl'], ['en-US', null], ['zh-Hant', null], ['he', 'rtl'], ['no such code', null], ['en', null]]);
+
 await check('words in small capitals are left whole', async () => {
   const { setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'), el = setBlock({ kind: 'p', text: 'An extraordinary President considered the hyphenation there.', sc: [[17, 37]] }, { soften: (await hyphenatorFor('en')).soften });
   const letter = setBlock({ kind: 'letter', text: 'Administration Buildings, Wednesday afternoon\nGentlemen,\nAn extraordinary consideration there.\nPresident Extraordinary Representative', dateline: 'Administration Buildings, Wednesday afternoon', salutation: 'Gentlemen,', signature: 'President Extraordinary Representative' }, { soften: (await hyphenatorFor('en')).soften });
@@ -168,6 +174,27 @@ await Promise.all([
     equal(await p.evaluate(async () => { await flow.turn(1); document.fonts.dispatchEvent(new Event('loadingdone')); return flow.place().sheet; }), 4, 'a letter that comes as the page rests'); await p.evaluate(() => flow.turn(-1)); await rest(p);
     equal(await p.evaluate(() => { const l = [...flow.active.blocks.values()].at(-1).el; flow.reveal(flow.active, l); const s = flow.place().sheet; document.fonts.dispatchEvent(new Event('loadingdone')); return [s > 3, flow.place().sheet === s]; }), [true, true], 'and as something is shown'); await p.evaluate(() => { flow.turn(-1); }); await rest(p);
     const b = await block(p); await p.evaluate(async (b) => { await flow.go('x-9'); await flow.go('x-9', { block: b, at: flow.place().at }); }, b); ok(await p.evaluate(() => flow.place().sheet >= 2), 'gone back to');
+  }),
+  t.runner.check('a paragraph the book names as French is broken as French is, in an English chapter and after a mark is made in it; a footnote whose mark has gone does no harm', async () => {
+    const FR = 'L’homme s’entretenait aujourd’hui d’appartements. Et puis', c = { id: 'x-7', title: 'Two tongues', lang: 'en', blocks: [{ id: 'x-7:0', kind: 'p', text: 'The first line of a chapter is left whole.' }, { id: 'x-7:1', kind: 'p', text: FR, lang: 'FR' }, { id: 'x-7:2', kind: 'p', text: FR }, { id: 'x-7:3', kind: 'p', text: 'An extraordinary consideration there, said again.', refs: [{ id: 'n1', at: 10, mark: '1' }] }], footnotes: [{ id: 'n1', mark: '1', block: 'x-7:3', paragraphs: ['A note.'] }] };
+    const p = await run({ chapters: [c] }, {}, 0), set = (n) => p.evaluate((n) => { const e = flow.active.blocks.get('x-7:' + n).el.cloneNode(true); e.querySelectorAll('[data-x]').forEach((x) => x.remove()); return e.textContent.replaceAll('\u00AD', '-'); }, n), french = 'L’homme s’en-tre-te-nait au-jour-d’hui d’ap-par-te-ments. Et puis';
+    equal(await set(1), french, 'French'); ok(await set(2) !== french, 'not named: as the page is'); ok((await set(3)).includes('ex-tra-or-di-nary'), 'English: ' + await set(3));
+    await p.evaluate(() => flow.replaceBlock(flow.active, 'x-7:1')); equal(await set(1), french, 'set again');
+    equal(await p.evaluate(() => { const P = flow.active, b = P.blocks.get('x-7:3'); b.b = { ...b.b, refs: [] }; flow.replaceBlock(P, 'x-7:3'); flow.replaceBlock(P, 'x-7:3'); flow.settle(P); return [P.items.right.length, P.items.right[0].anchor, P.col.querySelectorAll('.fnref').length]; }), [1, null, 0], 'a mark that has gone');
+  }),
+  t.runner.check('a scan whose words turn out to run from the right turns from the right at once, at the words you are at, as when it is opened again', async () => {
+    const words = (n) => ({ id: 'x-8:' + n, kind: 'p', n: n + 1, text: ('שלום עולם ' + n + ' ').repeat(60) }), was = { id: 'x-8', title: 'Scan', lang: 'en', dir: null, blocks: Array.from({ length: 30 }, (_, i) => words(i)) }, now = { ...was, dir: 'rtl', blocks: [...was.blocks, words(30)] };
+    for (const [w, h] of [[1280, 800], [1920, 1080]]) {
+      const p = await run({ w, h, chapters: [was] }, { turned: true }, 0), look = (p) => p.evaluate(() => { const P = flow.active, c = P.col.getBoundingClientRect(), b = [...P.blocks.values()].map((x) => [x.b.id, [...x.el.getClientRects()].filter((r) => r.right > c.left + 1 && r.left < c.right - 1).map((r) => [r.left, r.top].map(Math.round))]).filter((x) => x[1].length), s = getComputedStyle(P.col.querySelector('.text-head')); return { rtl: flow.rtl, sheet: flow.place().sheet, sheets: P.sheets, dir: P.page.dir, title: s.direction, b }; });
+      await p.evaluate(async () => { await flow.turn(1); await flow.turn(1); }); await rest(p); const before = await look(p); equal([before.rtl, before.sheet], [false, 3], 'before');
+      await p.evaluate((c) => flow.updateChapter(flow.active, c), now); await rest(p); const after = await look(p);
+      equal([after.rtl, after.dir, after.title, after.sheet, after.b.map((x) => x[0])], [true, 'rtl', 'ltr', 3, before.b.map((x) => x[0])], 'after ' + w);
+      const q = await run({ w, h, chapters: [now] }, { turned: true }, 0); await q.evaluate(async () => { await flow.turn(1); await flow.turn(1); }); await rest(q); equal(after, await look(q), 'as opened again ' + w);
+      equal(await p.evaluate(async () => { await flow.turn(1); return [flow.place().sheet, flow.active.col.scrollLeft < -100]; }), [4, true], 'the next page lies to the left');
+    }
+    // While the page still slides, and while you scroll.
+    const p = await run({ reduced: false, chapters: [was] }, { turned: true }, 0); await p.evaluate(async (c) => { await flow.turn(1); await flow.turn(1); flow.updateChapter(flow.active, c); }, now); await rest(p); equal(await p.evaluate(() => [flow.place().sheet, flow.active.col.scrollLeft < -100, flow.active.sheets > 3]), [3, true, true], 'as it slides');
+    await p.evaluate(async (c) => { flow.setType({ turned: false }); flow.updateChapter(flow.active, c); await flow.go('x-8', { block: 'x-8:9' }); }, was); await rest(p); const top = () => p.evaluate(() => Math.round(flow.active.blocks.get('x-8:9').el.getBoundingClientRect().top)), stood = await top(); await p.evaluate((c) => flow.updateChapter(flow.active, c), now); await rest(p); ok(Math.abs(await top() - stood) <= 2, 'scrolled: ' + stood + ', ' + await top());
   }),
   t.runner.check('margins: beside the line, never over each other; many fold and keep their first words; under the line when narrow', async () => {
     const q = await run({}, {}, 0);
