@@ -6,6 +6,7 @@ export const PHRASE = 5;               // so many words in a row that stand in b
 const MOST = 4_000_000;         // comparisons of single words for one sitting; beyond it only moved phrases are looked for
 const PAIRS = 10_000;           // paragraphs against paragraphs; a sitting that changed more is looked at phrase by phrase
 const OPENING = 16;
+const SHORT = 40;
 const ROOM = 300_000;            // so many phrases that went are remembered
 
 const wordsOf = (line) => (line.match(WORD) || []).map((w) => w.toLowerCase());
@@ -25,12 +26,44 @@ function apart(before, after) {
 
 // The paragraph each new one was made from: the one it shares most of its words with, if that is half of the shorter.
 function pairs(gone, come) {
-  if (gone.length * come.length > PAIRS) return [];
-  const bags = gone.map((w) => { const m = new Map(); for (const x of w) m.set(x, (m.get(x) || 0) + 1); return m; });
+  const bagOf = (w) => { const m = new Map(); for (const x of w) m.set(x, (m.get(x) || 0) + 1); return m; };
+  const shared = (a, b) => { let n = 0; for (const [x, k] of a) n += Math.min(k, b.get(x) || 0); return n; };
+  if (gone.length * come.length > PAIRS) {
+    // Above the quadratic cap, pair paragraphs in linear time: first at the same position by common ends, then by sample phrases.
+    const usedG = new Set(), usedC = new Set(), out = [];
+    const ends = (a, b) => { let f = 0, ea = a.length, eb = b.length; while (f < ea && f < eb && a[f] === b[f]) f++; while (ea > f && eb > f && a[ea - 1] === b[eb - 1]) { ea--; eb--; } return f + (a.length - ea); };
+    for (let i = 0; i < gone.length && i < come.length; i++) {
+      const same = ends(gone[i], come[i]);
+      if (same && same * 2 >= Math.max(gone[i].length, come[i].length)) { usedG.add(i); usedC.add(i); out.push({ g: i, c: i, same }); }
+    }
+    if (usedC.size === come.length || usedG.size === gone.length) return out;
+    const keys = (w) => {
+      if (w.length < PHRASE) return [...new Set(w)];
+      const mid = (w.length - PHRASE) >> 1, at = mid ? [0, mid, w.length - PHRASE] : [0, w.length - PHRASE];
+      return [...new Set(at.map((i) => w.slice(i, i + PHRASE).join(' ')))];
+    };
+    const byKey = new Map();
+    gone.forEach((w, g) => {
+      if (usedG.has(g)) return;
+      for (const k of keys(w)) { const l = byKey.get(k); if (l === null) continue; if (!l) byKey.set(k, [g]); else if (l.length >= 8) byKey.set(k, null); else l.push(g); }
+    });
+    const bags = new Map(), bag = (g) => { let m = bags.get(g); if (!m) bags.set(g, m = bagOf(gone[g])); return m; };
+    come.forEach((w, c) => {
+      if (usedC.has(c)) return;
+      const seen = new Set(); if (c < gone.length && !usedG.has(c)) seen.add(c);
+      for (const k of keys(w)) for (const g of byKey.get(k) || []) if (!usedG.has(g)) seen.add(g);
+      if (!seen.size) return;
+      const mine = bagOf(w); let best = -1, bestSame = 0;
+      for (const g of seen) { const same = shared(mine, bag(g)); if (same > bestSame && same * 2 >= Math.min(w.length, gone[g].length)) { bestSame = same; best = g; } }
+      if (best >= 0) { usedG.add(best); usedC.add(c); out.push({ g: best, c, same: bestSame }); }
+    });
+    return out;
+  }
+  const bags = gone.map(bagOf);
   const found = [];
   come.forEach((w, c) => {
-    const mine = new Map(); for (const x of w) mine.set(x, (mine.get(x) || 0) + 1);
-    bags.forEach((bag, g) => { let same = 0; for (const [x, n] of mine) same += Math.min(n, bag.get(x) || 0); if (same && same * 2 >= Math.min(w.length, gone[g].length)) found.push({ g, c, same }); });
+    const mine = bagOf(w);
+    bags.forEach((bag, g) => { const same = shared(mine, bag); if (same && same * 2 >= Math.min(w.length, gone[g].length)) found.push({ g, c, same }); });
   });
   found.sort((a, b) => b.same - a.same);
   const usedG = new Set(), usedC = new Set();
@@ -81,9 +114,13 @@ export const sum = (runs) => runs.reduce((n, r) => n + r.length, 0);
 export function tally(before, after) {
   const [gone, come] = apart(before, after), goneRuns = [], comeRuns = [], made = pairs(gone, come), room = { left: MOST };
   const usedG = new Set(made.map((p) => p.g)), usedC = new Set(made.map((p) => p.c));
-  for (const { g, c } of made) { const [x, y] = runsApart(gone[g], come[c], room); goneRuns.push(...x); comeRuns.push(...y); }
-  gone.forEach((w, g) => { if (!usedG.has(g)) goneRuns.push(w); });
-  come.forEach((w, c) => { if (!usedC.has(c)) comeRuns.push(w); });
+  const parts = made.map(({ g, c }) => runsApart(gone[g], come[c], room)), alone = (list, used) => list.filter((_, i) => !used.has(i));
+  // A line joined to a longer one, or parted from it: what is left of the longer one is where it went.
+  const joined = (runs, side) => runs.filter((w) => {
+    if (w.length > SHORT || parts.length > PAIRS / 10) return true; const p = parts.find((x) => { const have = x[side].flat(); return w.every((y) => { const i = have.indexOf(y); return i >= 0 && have.splice(i, 1); }); }); if (!p) return true;
+    const [x, y] = runsApart(w, p[side].flat(), room); if (x.length) return true; p[side] = y; return false;
+  });
+  goneRuns.push(...joined(alone(gone, usedG), 1)); comeRuns.push(...joined(alone(come, usedC), 0)); for (const [x, y] of parts) { goneRuns.push(...x); comeRuns.push(...y); }
   const same = moved(goneRuns, comeRuns);
   const added = sum(comeRuns) - same;
   return { added, out: sum(goneRuns) - same, size: sum(gone) + sum(come), began: added ? opening(come, made, gone) : null, gone: goneRuns, come: comeRuns };

@@ -1,6 +1,7 @@
 /* The join: two open leaves and the thought between them. Discoveries, the reason behind a link in the graph,
    and two agents who disagree are all drawn with it. docs/design/mind.md says why it looks as it does. */
 import { A, agentName } from '../archive.js';
+import { called } from '../byline.js';
 import { h } from '../dom.js';
 import { hrefFor } from '../router.js';
 import { isNote, noteAsPage, noteWords, readNotes } from './note-leaf.js';
@@ -24,7 +25,7 @@ export async function readFor(nodes) {
   const notes = readNotes(nodes.map(n => n.ref));
   if (typeof A.loadText !== 'function') return notes;
   const read = id => (A.get(id)?.blocks || []).length > 0;
-  const chapters = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(id => id.startsWith('t-'));
+  const chapters = [...new Set(nodes.map(n => String(n.ref || '').split(/[:#]/)[0]))].filter(id => id.startsWith('t-'));
   // The archive may be read again meanwhile, as it is after every answer. Then what was here and what came is gone, and is asked for once more.
   let came = false;
   for (let from = null; from !== A.loadText;) {
@@ -38,7 +39,7 @@ export async function readFor(nodes) {
 
 /** The book or the draft some words are in. A chapter that was not read yet goes by an id made from its book's. */
 export function wholeOf(ref) {
-  const [id] = String(ref || '').split(':'),
+  const [id] = String(ref || '').split(/[:#]/),
     t = A.get(id);
   if (t) return A.get(t.workId || t.manuscriptId) || null;
   const books = A.works.filter(w => id.startsWith('t-' + w.id.slice(2) + '-'));
@@ -49,7 +50,7 @@ export function wholeOf(ref) {
    When the words are no longer where they were, they are looked for again; if they are gone, they stand alone. */
 function pageOf(n) {
   if (isNote(n.ref)) return { ...noteAsPage(n), href: hrefFor(n.ref) };
-  const [textId] = String(n.ref || '').split(':');
+  const [textId] = String(n.ref || '').split(/[:#]/);
   const chapter = A.get(textId);
   // A chapter of your own has its paragraphs as plain text.
   const blocks =
@@ -67,7 +68,7 @@ function pageOf(n) {
     end = start + n.quote.length;
   }
   const found = own && start >= 0 && end > start;
-  const name = (work && (work.short || work.title)) || n.title || '';
+  const name = (work && called(work)) || n.title || '';
   return {
     name,
     chapter: chapter && chapter.title !== name ? chapter.title || '' : '',

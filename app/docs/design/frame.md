@@ -115,7 +115,7 @@ What the frame itself draws, and what holds for anyone who adds to it.
 Alexandria, the seven places, and at the right Search, Ask and Settings. The same ten words in the same order, in every theme, on every screen, from 900 wide up.
 
 - The names never change and never carry what is open. Where you left off is kept by the place itself: Reader opens the page you were on.
-- It is one line, 64 high. When there is less room it closes up in steps (`fitHead`, `bar.css`); nobody else sets a size in it.
+- It is one line, 64 high. When there is less room it closes up in steps (`fitHead`, `bar.css`); under 800 wide it is two lines in the same 64, the name and the tools over the places. Nobody else sets a size in it.
 - An agent's change is said here and nowhere else: the agent's name in its ink, how many changes, *Step back*. The name opens the list. The latest agent stands first.
 - While you read down a page or write, the bar goes. It is back when you scroll up or reach for it.
 - A place does not add to the bar. What belongs to a place stands in the place, on the line under the bar: at the left what you are looking at, at the right what you can add.
@@ -129,7 +129,7 @@ Everything that can be done from anywhere is one entry in `commands.js`: an id, 
 
 ## Search
 
-One field over the whole window. It finds things by name and by the words in them, goes to places and runs commands. The hits stand at the left in groups, the chosen one at the right in its place, and Enter opens exactly that.
+One field over the whole window. It finds things by name and by the words in them, goes to places and runs commands. The hits stand at the left in groups, the chosen one at the right in its place, and Enter opens exactly that. A long paragraph begins a sentence or two before the words. Under a passage of a book stand the other places in its chapter that say it, and each opens there.
 
 - A new kind of thing is one line in `gather()`: its group, name, where it leads, its text. Whose words they are is always said.
 - Names come before words. A hit is one line and says where it is from. Every hit can be reached, however many.
@@ -139,7 +139,7 @@ One field over the whole window. It finds things by name and by the words in the
 
 The shelf fills the window with however many books there are, and stands above one strip that holds the chosen book: whose it is, its title in full, its length, your note, and one action.
 
-- **3** books face you. **10** stand in a row, some facing. **80** stand in a case that fits. **500** scroll, with letters or years beside them. Between those the shelf decides by what fits (`shelf-plan.js`), never by a fixed number.
+- **3** books face you. **10** stand in a row, some facing. **80** stand in a case that fits. **500** scroll, with letters or years beside them. Between those the shelf decides by what fits (`shelf-plan.js`), never by a fixed number. In a low window ten stand in a case as well, because the strip below a case is smaller and the books can be taller. A book without a picture faces you only where every word of its title and its author has room.
 - The line above says what is on the shelf and in what order, and is how both are changed. A choice that would show nothing is not offered.
 - A shelf that scrolls shows whole rows, never half a name at its edge: as many as can be read, sharing the height between them, and it comes to rest on them after the wheel too. A bent shelf is seen through a window with the same bend.
 - Choosing never moves the page. The strip keeps its height, so the action is always in the same spot.
@@ -159,12 +159,31 @@ An empty archive opens on the Library with ten classics in outline. *Add your ow
 
 ## Adding books
 
-*Add books*, or drop them anywhere on the Library. Several at once, or a folder.
+*Add books*, or drop them anywhere on the Library. Several at once. *Add from* is for what comes from elsewhere: a folder, a Calibre library, the highlights of a Kindle, a Kobo or Readwise.
 
 - You can go on reading while they are added. A book stands on the shelf as soon as it is ready.
 - What is being added is one line above the shelf: how many are left, and *Stop*. It opens to a list, a row for each: its file, and *Waiting*, *Reading*, or one sentence saying why it could not be added, with what can be done.
 - A book you have already is not added twice. Its row says so, with *Replace* and *Keep both*.
 - Nothing is asked before it is added. What the file got wrong is put right in Details, afterwards, or never.
+
+## A Calibre library
+
+Its books stand on your shelf as they will once they are here, in the cloth or the colour each will have, before anything is copied. The same shelf, the same strip, the same keys as the Library.
+
+- *To bring in*, *On their way*, *Here already* and *Cannot be read* are the choice of the first picker, and only those with a book in them are offered. A book is on its way while it waits in the queue or is being read, and cannot be taken twice. One that cannot be read says why in the strip.
+- All are taken until you say otherwise, and *All* and *None* stand beside the pickers. *Leave it out*, Space or Enter makes a book an outline, and *Bring it in* fills it again; by series or by tag, a whole group at once.
+- *Bring in 43 books* is the only main act, and its number is the shelf's. Then you are in the Library, and they come as any others do: the line above the shelf counts down, *Stop* stops it, and it goes on by itself after a restart.
+- It stays as you left it until you ask for a Calibre library again. Calibre's own files are never touched.
+
+## Highlights that wait for their book
+
+What you marked in another reader, in a book you do not have, waits on a page of its own: *Waiting for their book*, among the choices of the Library while any wait, and nowhere otherwise. At the left the books, in outline; at the right what you marked in the one in hand, in the book's face, with your own note under it in yours.
+
+- *Add the book* is the main act. When it comes, what waited for it is in its place, and you are in the Library with the book in hand.
+- *Match a book* is for one that has another name here; the likeliest come first, then a line, then all the others by title. If none of the words are in it, nothing changes.
+- A book you have, but in another edition, is drawn as yours.
+- *Leave out* asks nothing and can be undone. It shows under the pointer, and all of them show as soon as Tab comes to one. The last one out takes you back to the Library.
+- One that has its place looks like any mark of yours, and says *From Kindle* where its other words are: over the mark, or under your note.
 
 ## A book's details
 

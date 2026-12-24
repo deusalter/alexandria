@@ -70,7 +70,7 @@ export async function makeTable(o) {
   }
   // As far up as it needs to stand in the window.
   function fit(el) {
-    const room = root.getBoundingClientRect(), most = room.height - table.tHead.offsetHeight - 12; el.style.top = el.style.maxHeight = el.style.overflowY = ''; if (el.offsetHeight > most) { el.style.maxHeight = most + 'px'; el.style.overflowY = 'auto'; } const box = el.getBoundingClientRect(); if (box.bottom > room.bottom - 8) el.style.top = Math.max(room.top + table.tHead.offsetHeight + 4 - box.top, room.bottom - 8 - box.bottom) + el.offsetTop + 'px';
+    const top = root.getBoundingClientRect().top + root.clientTop, room = { top, bottom: top + root.clientHeight }, /* without the scrollbar under it */ most = root.clientHeight - table.tHead.offsetHeight - 12; el.style.top = el.style.maxHeight = el.style.overflowY = ''; if (el.offsetHeight > most) { el.style.maxHeight = most + 'px'; el.style.overflowY = 'auto'; } const box = el.getBoundingClientRect(); if (box.bottom > room.bottom - 8) el.style.top = Math.max(room.top + table.tHead.offsetHeight + 4 - box.top, room.bottom - 8 - box.bottom) + el.offsetTop + 'px';
   }
   const open = (e) => { if (e?.textId) { o.keep(at); o.go(link(e)); } };
 
