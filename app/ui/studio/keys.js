@@ -17,8 +17,41 @@ function around(st, pos) {
 }
 const start = (x) => x.line.from + (x.e?.len || 0);
 
+// ---- in a list ----
+// How an item begins: how far in it stands, its dash or its number, and the room before its words.
+const ITEM = /^(\s*)(?:([-*+])|(\d{1,9})([.)]))(\s+)/, itemIn = (x) => { const m = ITEM.exec(x.line.text); return { x, m, deep: m[1].length, n: m[3] && +m[3] }; };
+const nextSign = ({ m, n }) => m[1] + (m[2] || n + 1 + m[4]) + m[5];
+// The item the caret is in, and those above it, the nearest first. "1986. That was the year." is no item: a number is one
+// when it is 1, or follows the one above.
+function inList(st, pos) {
+  const all = lines(st, pos, pos); if (!all.at(-1).li) return null; const [it, ...above] = all.filter((x) => x.kind === 'li').map(itemIn).reverse();
+  return !it || pos < it.x.line.from + it.m[0].length || (it.n > 1 && above.find((x) => x.deep <= it.deep)?.n !== it.n - 1) ? null : { it, above };
+}
+// The numbers below go up by one, as far as they follow each other.
+function countOn({ doc }, line, { deep, n }) {
+  const out = []; let gap = 0;
+  for (let k = line.number + 1; n && k <= doc.lines; k++) {
+    const l = doc.line(k), m = ITEM.exec(l.text); if (!l.text.trim()) { if (++gap > 1) break; continue; }
+    if (m && m[1].length < deep) break; if (m && m[1].length === deep) { if (+m[3] !== n + 1) break; n++; out.push({ from: l.from + deep, to: l.from + deep + m[3].length, insert: String(n + 1) }); } else if (gap && !/^\s/.test(l.text)) break;
+    gap = 0;
+  }
+  return out;
+}
+// Enter goes on with the next item, close under this one or an empty line below, as the list has it. In an item without
+// words it comes one step out, and at last out of the list.
+function nextItem(st, r) {
+  const list = inList(st, r.from); if (!list) return null; const { it, above } = list, { doc } = st, line = it.x.line, full = (n) => n >= 1 && n <= doc.lines && !!doc.line(n).text.trim() && doc.line(n).text.charCodeAt(0) !== 0xE000;
+  if (r.empty && r.from <= line.to && !line.text.slice(it.m[0].length).trim()) {
+    const out = above.find((x) => x.deep < it.deep), sign = out ? nextSign(out) : full(line.number - 1) ? '\n' : '', tail = !out && full(line.number + 1) ? '\n' : '';
+    return { changes: [{ from: line.from, to: line.to, insert: sign + tail }, ...(out ? countOn(st, line, out) : [])], selection: { anchor: line.from + sign.length } };
+  }
+  const last = doc.lineAt(r.to), below = last.number + 2 <= doc.lines && ITEM.exec(doc.line(last.number + 2).text), apart = above.length ? !full(line.number - 1) : !full(last.number + 1) && below?.[1].length === it.deep && !below[2] === !it.m[2];
+  let from = r.from, to = r.to; while (from > line.from + it.m[0].length && doc.sliceString(from - 1, from) === ' ') from--; while (doc.sliceString(to, to + 1) === ' ') to++;
+  const insert = (apart ? '\n\n' : '\n') + nextSign(it); return { changes: [{ from, to, insert }, ...countOn(st, last, it)], selection: { anchor: from + insert.length } };
+}
+
 function enter({ state: st, dispatch }) {
-  const r = st.selection.main, { here, lead } = around(st, r.from);
+  const r = st.selection.main, { here, lead } = around(st, r.from), item = here.li && nextItem(st, r); if (item) { dispatch(st.update({ ...item, userEvent: 'input', scrollIntoView: true })); return true; }
   if (here.e) {
     const s = section(st, indexAt(st, r.from)), l = st.field(places)[s.i + 1], { at, gap } = s.kind === 'chapter' ? opened(st, s) : { at: l ? l.pos + l.len : s.head };
     dispatch(st.update(gap ? { changes: { from: at, insert: gap }, ...caret(at), userEvent: 'input' } : caret(at))); return true;

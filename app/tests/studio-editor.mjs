@@ -28,6 +28,22 @@ await Promise.all([
     await press(p, 'Home', 'Backspace'); equal((await ch(p, 'c1')).slice(0, 26), 'First paragraphNowhere.\n\nS', 'joined'); await press(p, 'End', 'ArrowRight'); equal(await p.evaluate(() => v.state.sliceDoc(v.state.selection.main.head, v.state.selection.main.head + 6)), 'Second', 'one step to the next paragraph');
     await press(p, 'ArrowLeft'); await press(p, 'Delete'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.Second'), 'Delete joins too'); await press(p, 'Shift+Enter'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.\nSecond'), 'a single break');
   }),
+  t.runner.check('Enter in a list goes on with the next item, counts on, and in an empty item comes out of the list', async () => {
+    const goes = async (text, at, keys, want, what) => {
+      const p = await open({ manuscript: { chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }] }, texts: { '01': text, '02': 'After.' } }); await p.evaluate(([at]) => window.at(at, at.length), [at]);
+      for (const k of keys) await (/^(Enter|Shift\+Enter)$/.test(k) ? press(p, k) : p.keyboard.type(k)); equal([await ch(p, 'c1'), await ch(p, 'c2')], [want, 'After.'], what); return p;
+    };
+    await Promise.all([
+      goes('He took:', 'He took:', ['Enter', '- bread', 'Enter', 'salt', 'Enter', 'a lamp', 'Enter', 'Enter', 'And no more.'], 'He took:\n\n- bread\n- salt\n- a lamp\n\nAnd no more.', 'a list as you write it'),
+      goes('1. one\n\n2. two\n\n3. three\n\nText.', 'one', ['Enter', 'new'], '1. one\n\n2. new\n\n3. two\n\n4. three\n\nText.', 'as far apart as the others, and those below count on').then(async (p) => { await press(p, 'Control+z', 'Control+z', 'Control+z'); equal(await ch(p, 'c1'), '1. one\n\n2. two\n\n3. three\n\nText.', 'and undone'); }),
+      goes('1. one\n   - deep\n2. two', 'deep', ['Enter', 'Enter', 'next'], '1. one\n   - deep\n2. next\n3. two', 'one step out'),
+      goes('1. one\n   1. deep\n2. two\n   2. low', 'deep', ['Enter', 'x'], '1. one\n   1. deep\n   2. x\n2. two\n   2. low', 'the numbers of another item stay'),
+      goes('- one two\n- three', 'one', ['Enter'], '- one\n- two\n- three', 'the words after the caret go along'),
+      goes('- one\n- three', 'one', ['Enter', 'Enter', 'Between.'], '- one\n\nBetween.\n\n- three', 'words between two items'),
+      goes('- one', 'one', ['Shift+Enter', 'more', 'Enter', 'two'], '- one\nmore\n- two', 'after a line broken inside an item'),
+      goes('1986. That was the year.', 'year.', ['Enter', 'Now'], '1986. That was the year.\n\nNow', 'a year begins no list'),
+    ]);
+  }),
   t.runner.check('typing cannot break a chapter’s opening', async () => {
     const p = await open(); await p.evaluate(() => at('First')); await press(p, 'Backspace', 'Backspace'); equal(await all(p), WAS, 'Backspace at the beginning');
     await p.evaluate(() => at('Salt')); await press(p, 'Backspace', 'Delete'); await press(p, 'End', 'Delete'); equal((await all(p))[2].slice(0, 2), ['c1', 'alt'], 'only the letter'); await p.keyboard.type('!'); await press(p, 'Enter'); await p.keyboard.type('X'); equal((await all(p))[2][2].slice(0, 6), 'XFirst', 'Enter goes on to the words');
