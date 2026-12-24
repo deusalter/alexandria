@@ -17,7 +17,8 @@ import {
 import { httpError } from '../http.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { asPutBack, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
@@ -117,6 +118,31 @@ const chaptersOf = (meta) => (Array.isArray(meta?.chapters) ? meta.chapters : []
   (c) => c && typeof c.file === 'string' && Number.isFinite(Number(c.n))
 );
 
+/** What `manuscript.json` says. Broken, or without its list, it says nothing of the chapters: null. */
+function manuscriptIn(raw) {
+  try {
+    const meta = JSON.parse(raw);
+    return Array.isArray(meta?.chapters) ? meta : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The draft as it is now. While its `manuscript.json` is broken or gone, what the newest day says that has it whole. */
+async function manuscriptNow(archiveDir, msId, days, there) {
+  const raw = await fs.readFile(manuscriptMetaPath(archiveDir, msId), 'utf8').catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  const meta = raw === null ? null : manuscriptIn(raw);
+  if (meta || (raw === null && !there)) return meta;
+  for (const m of days) {
+    const then = await manuscriptOnDay(archiveDir, m, msId);
+    if (then) return then;
+  }
+  return null;
+}
+
 const namesOf = (ch) => [...formerFilesOf(ch), normalizePosix(ch.file)];
 const chapterInfo = (msId, ch, now, manifests) => ({ msId, chNum: Number(ch.n), file: normalizePosix(ch.file), formerFiles: formerFilesOf(ch), now, manifests });
 
@@ -134,8 +160,8 @@ async function pageOf(archiveDir, relPath, manifests = null) {
   const key = pageKey(clean);
   const isIt = (file) => lower(file) === lower(name); // the Studio changes capitals, and says nothing of it
   const days = manifests || (await readAllSnapshotManifests(archiveDir)); // newest first
-  const live = chaptersOf(await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null)).map((c) => ({ c, info: chapterInfo(msId, c, true, days) }));
   const there = await safeStat(safeResolve(archiveDir, ...clean.split('/')));
+  const live = chaptersOf(await manuscriptNow(archiveDir, msId, days, there)).map((c) => ({ c, info: chapterInfo(msId, c, true, days) }));
   const now = live.find(({ c }) => pageKey(chapterPath(msId, c.file)) === key) || (!there && live.find(({ c }) => isIt(c.file)));
   if (now) return { ...page, chapter: now.info };
 
@@ -187,11 +213,7 @@ async function manuscriptOnDay(archiveDir, manifest, msId) {
     const metaRel = chapterPath(msId, 'manuscript.json');
     const entry = manifest.files.find((f) => normalizePosix(f.path) === metaRel);
     const raw = entry?.obj ? tryDecodeUtf8(await readHistoryObject(archiveDir, entry.obj, entry.sha256)) : null;
-    let meta = null;
-    try {
-      meta = raw ? JSON.parse(raw) : null;
-    } catch {}
-    known.set(msId, meta);
+    known.set(msId, manuscriptIn(raw));
   }
   return known.get(msId);
 }
@@ -1145,6 +1167,7 @@ export async function captureArchiveSnapshotUnlocked(
     };
   });
   const files = found.filter(Boolean);
+  await noteFirstDays(base, files, prevManifests, dayStr);
 
   const { counts, totalBytes } = computeSnapshotCounts(files);
 
@@ -1174,6 +1197,19 @@ export async function captureArchiveSnapshotUnlocked(
     ...summarizeSnapshot(record),
     captureStats: { filesReused, filesHashed, bytesRead, tookMs },
   };
+}
+
+/** Every file of a new copy says since when it is there, so that thinning out the older copies loses no day. */
+async function noteFirstDays(archiveDir, files, manifests, day) {
+  const days = daysOfCopies(await draftsFromObsidian(archiveDir));
+  const copies = [...manifests.map((m) => [m._fileName, m]), ...manifests._unreadable.map((name) => [name, null])];
+  for (const [name, rec] of copies.sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    days.copy(name, rec);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const former = await namesWithoutNumber(archiveDir, new Set(files.map((f) => normalizePosix(f.path))));
+  const since = days.now(new Map(files.map((f) => [normalizePosix(f.path), printOf(f)])), { day, former });
+  for (const f of files) f.since = since.get(normalizePosix(f.path));
 }
 
 function isoWeekKey(dayStr) {
@@ -1772,11 +1808,8 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
   if (r.startsWith('ms-') && r.includes('/')) {
     const [msId, chStr] = r.split('/');
     const chNum = parseInt(chStr, 10);
-    const meta = await readJsonIfExists(manuscriptMetaPath(base, msId), null);
-    if (meta && Array.isArray(meta.chapters)) {
-      const ch = chaptersOf(meta).find((c) => Number(c.n) === chNum);
-      if (ch) return chapterPath(msId, ch.file);
-    }
+    const ch = chaptersOf(await manuscriptNow(base, msId, [], false)).find((c) => Number(c.n) === chNum);
+    if (ch) return chapterPath(msId, ch.file);
     const msDir = safeResolve(base, 'manuscripts', msId);
     const entries = await safeReadDir(msDir);
     const match = entries.find((e) => e.isFile() && new RegExp(`^0*${chNum}(?:-.*)?\\.md$`, 'i').test(e.name));
@@ -2348,7 +2381,8 @@ async function restorePageVersionUnlocked(
   const page = await pageOf(base, resolvedPath, manifests);
   await ensureDir(path.dirname(targetAbs));
   if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
-  await atomicWriteFile(targetAbs, loaded.buf);
+  const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
+  await atomicWriteFile(targetAbs, back);
   if (page.chapter && !page.chapter.now) {
     try {
       await relist(base, manifests, page, versionId);
@@ -2365,7 +2399,7 @@ async function restorePageVersionUnlocked(
     versionId,
     checkpointId,
     trashedPath,
-    newRev: contentRevision(loaded.buf),
+    newRev: contentRevision(back),
   };
 }
 

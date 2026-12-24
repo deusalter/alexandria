@@ -6,6 +6,7 @@ import { on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
+import { tellAll } from '../read.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { shelfSaid } from '../shelf-said.js';
@@ -163,6 +164,7 @@ function later(page, load) {
 }
 
 export function mount(main, r, app) {
+  tellAll();
   const page = h('div', { class: 'page library even' });
   main.append(page);
   takeDrops(page);
