@@ -51,6 +51,9 @@ function show() {
   if (same) same.focus({ preventScroll: true });
 }
 
+/** What the open place shows is not so any more, and nobody else will tell it: a title the archive did not take, after you had left the Studio. */
+export function drawn() { if (busy()) setTimeout(drawn, 1000); else show(); }
+
 async function read() {
   timer = null;
   if (!busy()) {
