@@ -107,7 +107,9 @@ One JSON object:
 { "graph": "${name}", "title": "two to six words, as a painter would name it", "colours": { "yourname": "#rrggbb", … up to 16 }, "names": { "yourname": "formula", … up to 24 },
   ${Object.keys(PARTS[name])
     .map(p => `"${p}": { … }`)
-    .join(', ')}, "reason": "one short sentence to the person: what they see and what it shows about their things" }
+    .join(
+      ', ',
+    )}, "reason": "one or two short sentences to the person, 200 characters at most: what they see, and what it shows about their things" }
 Each part holds formulas, one for each thing it gives. Leave out a part, or a thing it gives, and the app draws it as it does now.
 
 ${WRITING}
@@ -120,7 +122,8 @@ ${things(graph, how)}
 
 HOW TO MAKE IT GOOD
 Begin with something seen in the world: an hour, a weather, a material, a place, a craft. Not with a palette, and not with “glowing neon on black”.
-Few colours that belong together, and one that does not. Large calm areas, and one place the eye goes to first. Darks that have a colour of their own.
+Be quiet: most of a good picture is ground, large and calm, where nothing asks to be looked at. One thing leads the eye, and all the rest gives way to it.
+Few colours that belong together, and one that does not. Darks that have a colour of their own.
 Let something true decide what stands out: age, ties, how large its group is, whose it is. Somebody who looks for a while should be able to find out what.
 Surfaces have texture close by and stay quiet from far away. Movement is slow, like weather: time * 0.02 to time * 0.2.
 
@@ -133,7 +136,7 @@ Answer with the JSON object alone.`;
 }
 
 /** After it was drawn: the picture goes back to the agent that made it. */
-export function again(name, graph, made, { round, rounds, refused = null, notes = [], ...how }) {
+export function again(name, graph, made, { round, rounds, refused = null, ...how }) {
   return `${ask(name, graph, { ...how, picture: refused ? PLAIN : MADE }).replace(/\n\nAnswer with the JSON object alone\.$/, '')}
 
 WHAT YOU HAVE MADE
@@ -142,9 +145,7 @@ ${JSON.stringify(made)}
 ${
   refused
     ? `The app could not draw it: ${refused}\nThe picture attached is the graph without it. Mend that and send the whole object again.`
-    : `Look at the picture as the person will: large, for a long time, for its beauty first. Compare it with what you meant. Is there one place the eye goes to? Is anything flat, muddy, garish, noisy, too dark to see, or like a default? Do the parts belong to one picture? Can every name be read?${
-        notes.length ? `\nMeasured by the app: ${notes.join(' ')}` : ''
-      }\nThis is look ${round} of ${rounds}. Change what is not beautiful yet, boldly where that is needed, and keep what is. Send the whole object again. If it cannot be made better, send {"done": true}.`
+    : `Look at the picture as the person will: large, for a long time, for its beauty first. Compare it with what you meant. Is there one place the eye goes to? Is anything flat, muddy, garish, noisy, too dark to see, or like a default? Do the parts belong to one picture? Can every name be read?\nThis is look ${round} of ${rounds}. Change what is not beautiful yet, boldly where that is needed, and keep what is. Send the whole object again. If it cannot be made better, send {"done": true}.`
 }
 Answer with the JSON object alone.`;
 }
