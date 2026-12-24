@@ -146,4 +146,5 @@ try {
   await srv.close();
   await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
 }
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
