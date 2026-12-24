@@ -10,9 +10,10 @@ export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
   const { count, folders, x, y, r, seen } = notes;
   const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
   const X = new Float32Array(count), Y = new Float32Array(count), L = new Float32Array(count);
-  let sheet = null, heads = [], unit = 0, last = '', view = null, laid = 1; // laid: pixels to a unit when the page was laid out
-  // The largest page that fits between the clouds, as near the middle as there is room for one.
+  let sheet = null, heads = [], unit = 0, last = '', view = null, laid = 1, mid = null; // laid: pixels to a unit when the page was laid out; mid: where it stands when it is alone
+  // The largest page that fits between the clouds, as near the middle as there is room for one. Without a cloud it is all there is.
   function room(all, z) {
+    if (!all.length) { const v = eye(), h = Math.min(v.h * 0.74, 330 + Math.sqrt(count) * 16) / z; mid ||= { x: v.x, y: v.y }; return { ...mid, w: Math.min(h * 1.35, v.w * 0.86 / z), h }; }
     const x0 = Math.min(...all.map((c) => c.x)), x1 = Math.max(...all.map((c) => c.x)), y0 = Math.min(...all.map((c) => c.y)), y1 = Math.max(...all.map((c) => c.y)), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
     let best = null; const want = Math.min(560, 290 + Math.sqrt(count) * 7) / z;
     for (let i = -6; i <= 6; i++) for (let j = -5; j <= 5; j++) for (const wide of [0.8, 1.05, 1.35, 1.7]) {
@@ -55,10 +56,15 @@ export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
     for (cols = 1; cols <= most; cols++) {
       if (cols > 1 && names.filter((n) => wideAt(n, 21) > across(cols) * z).length > names.length / 4) break;
       heading(names.every((n) => wideAt(n, 25) <= across(cols) * z) ? 25 : 21); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
-      let lo = 0.2 / z, hi = 11 / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
+      let lo = 0.2 / z, hi = (all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
       const tall = set(lo); if (!best || lo > best.u * 1.02 || (lo > best.u * 0.98 && tall < best.tall)) best = { u: lo, cols, px, tall };
     }
     cols = best.cols; heading(best.px); unit = best.u; heads = []; sheet.h = best.tall; set(unit, true);
+    if (all.length) return;
+    // Alone, what is written stands in the middle, however short its lines are.
+    const left = sheet.x - sheet.w / 2; let right = left; for (let k = 0; k < count; k++) right = Math.max(right, X[k] + L[k] / 2);
+    for (const h of heads) for (const line of h.lines) right = Math.max(right, h.x + wideAt(line, h.px) / z);
+    const dx = sheet.x - (left + right) / 2; sheet.w = right - left; for (let k = 0; k < count; k++) X[k] += dx; for (const h of heads) h.x += dx;
   }
   const at = (wx, wy) => [view.w / 2 + (wx - view.x) * view.z, view.h / 2 + (wy - view.y) * view.z];
   // the names of folders in your hand, on the same coarse grain as everything here
