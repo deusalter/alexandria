@@ -485,6 +485,7 @@ const STRIPPED_ENV_KEYS = new Set([
   'ALEXANDRIA_ARCHIVE',
   'ALEX_ARCHIVE_DIR',
   'ALEXANDRIA_ARCHIVE_DIR',
+  'CODEX_EXEC_SERVER_URL',
 ]);
 
 /**
@@ -544,7 +545,15 @@ export const CODEX_DISABLED_FEATURES = [
   'computer_use',
   'browser_use',
   'image_generation',
+  // What only waits: nobody is there to end it.
+  'sleep_tool',
+  'goals',
 ];
+
+/* Codex is given no place to work in, and so none of its own tools has files, not even those that no switch above turns off:
+   none to read, to change or to look for. It then starts no servers either, so the archive's tools come over HTTP
+   (bridgeMcp). Tried with Codex 0.179.0. */
+const CODEX_WITHOUT_FILES = { CODEX_EXEC_SERVER_URL: 'none' };
 
 export function buildAgentInvocation(
   agentId,
@@ -604,12 +613,17 @@ export function buildAgentInvocation(
       '-c', 'approval_policy="never"',
       // Codex searches the web unless told not to, with words it takes from what it was sent.
       '-c', 'web_search="disabled"',
+      // A question to the person would reach nobody.
+      '-c', 'tools.experimental_request_user_input.enabled=false',
+      // It cannot open them, and their names are the person's own.
+      '-c', 'skills.include_instructions=false',
       ...mcpArgs,
-      '-C', workDir,
+      // Before another flag: it takes every word that follows for a picture.
       ...(picture ? ['-i', picture.path] : []),
+      '-C', workDir,
       '-',
     ];
-    return { executable: bin.executable, args, stdinText: fullPrompt };
+    return { executable: bin.executable, args, stdinText: fullPrompt, env: CODEX_WITHOUT_FILES };
   }
 
   if (agentId === 'antigravity') {
@@ -871,6 +885,7 @@ async function reply({
     ? path.resolve(archiveDir)
     : null;
   const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-'));
+  const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
   let mcpSession = null;
   let invocation = null;
   let home = null;
@@ -884,6 +899,7 @@ async function reply({
           workDir: emptyWorkDir,
           useMcp: Boolean(useMcp && resolvedArchiveDir),
           mayRead: picture?.path || null,
+          env: childEnv,
         });
       }
 
@@ -916,7 +932,7 @@ async function reply({
     };
     await prepare();
 
-    const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
+    Object.assign(childEnv, invocation.env, mcpSession?.env);
     if (isElectronExecPath(invocation.executable)) {
       childEnv.ELECTRON_RUN_AS_NODE = '1';
     }
