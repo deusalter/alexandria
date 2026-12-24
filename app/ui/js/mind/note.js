@@ -7,7 +7,7 @@ import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
 import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
 import { keeps } from './keeping.js';
-import { margin } from './margin.js';
+import { margin, sameName } from './margin.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeIn, renderEmbed } from './embed.js';
@@ -493,7 +493,7 @@ export async function note(P, at) {
   fit();
   document.fonts.ready.then(fit);
   const aside = margin(P, n, scroll, body.el),
-    heads = outline(P.col, scroll, body);
+    heads = outline(P.col, scroll, body, () => sameName(body.el, P));
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
   P.words = body;

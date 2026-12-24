@@ -1,7 +1,7 @@
 // The headings of a note in the column move its sections: each with all that is under it, by Alt and an arrow or with the
 // mouse, and no word is lost or comes under another heading. The words are invented.
 import { openBare, equal, ok } from './helpers/bare.mjs';
-import { holds, moveSection, placesFor, sectionsOf } from '../ui/js/mind/outline.js';
+import { holds, moveSection, placesFor, sectionsOf, whereNow } from '../ui/js/mind/outline.js';
 
 const BEDS = 'Four of them.\n\n## Soil\n\nHeavy.\n\n### Lime\n\nOne sack.\n\n### Sand\n\nNone.\n\n## Water\n\nTwo weeks.\n\n## Paths\n\nFirst.\n';
 
@@ -24,18 +24,23 @@ function trial() {
 if (process.argv[2] === 'trial') { console.log(trial() || 'fine'); process.exit(0); }
 
 const t = await openBare(['css/shell.css', 'css/scale.css', 'css/mind.css']);
-const lay = async (text) => {
+const lay = async (text, name = '') => {
   const p = await t.page({ body: '<div class="mind" style="display:grid;grid-template-columns:260px 600px;gap:40px"><div id="l"><a class="nc-note on">Beds</a><a class="nc-note">Comfrey</a></div><div id="d" class="scroller" style="height:500px;overflow:auto;position:relative"></div></div>' });
-  await p.evaluate(async (text) => {
+  await p.evaluate(async ([text, name]) => {
     const { sheet } = await import('/ui/js/mind/sheet.js'), { outline } = await import('/ui/js/mind/outline.js'); window.now = text;
-    window.s = sheet({ text, ctx: { link: (a, b) => b, tag: (x) => '#' + x, address: (u, k) => k, embed: (x) => x }, onChange: (x) => { window.now = x; } }); const d = document.getElementById('d'); d.append(s.el); window.o = outline(document.getElementById('l'), d, s);
-  }, text);
+    window.s = sheet({ text, ctx: { link: (a, b) => b, tag: (x) => '#' + x, address: (u, k) => k, embed: (x) => x }, onChange: (x) => { window.now = x; } }); const d = document.getElementById('d'); d.append(s.el); window.o = outline(document.getElementById('l'), d, s, () => { const x = s.el.querySelector('.md-block'); x?.classList.toggle('is-name', x.localName === 'h2' && x.textContent === name); });
+  }, [text, name]);
   return p;
 };
 const now = (p) => p.evaluate(() => now), rows = (p) => p.$$eval('.nc-heads button', (l) => l.map((b) => (b.classList.contains('deep') ? '- ' : '') + b.textContent + (b === document.activeElement ? ' <' : '')));
 
 await Promise.all([
   t.runner.check('three thousand sections moved at random: every line is still there, under the heading it was under, and it can go back', async () => { const wrong = trial(); ok(!wrong, wrong); }),
+  t.runner.check('a section is known again when the words round it are others, and none goes where another would lose its own', () => {
+    const one = '### Notes\n\nOne.\n\n', two = '### Notes\n\nTwo.\n\n', src = one + '## Upper\n\n' + two, at = (s, words) => sectionsOf(s).find((x) => s.startsWith(words, x.from)).i;
+    equal([whereNow(src, at(src, one), '### Notes\n\nNew.\n\n' + src), whereNow(src, at(src, two), src.replace('One.', 'One.\n\n### Notes'))], [2, 7], 'more of its name above it'); const moved = one + two + '## Upper\n\n'; equal(whereNow(src, at(src, two), moved), at(moved, two), 'moved itself'); equal(whereNow(src, at(src, two), one), null, 'gone');
+    const code = '## Same\n\n```\n## Same\n```\n\n## Open\n\n```\nto the end\n'; equal(sectionsOf(code).map((x) => holds(code, x.i, x.from ? 0 : code.length)), [false, false], 'code that ends and code that does not');
+  }),
   t.runner.check('Alt and an arrow move a section with all that is under it, one by one, and one undo each', async () => {
     const p = await lay(BEDS); equal(await rows(p), ['Soil', '- Lime', '- Sand', 'Water', 'Paths'], 'the outline'); await p.click('.nc-heads button:nth-child(1)'); await p.keyboard.press('Alt+ArrowDown');
     equal(await now(p), 'Four of them.\n\n## Water\n\nTwo weeks.\n\n## Soil\n\nHeavy.\n\n### Lime\n\nOne sack.\n\n### Sand\n\nNone.\n\n## Paths\n\nFirst.\n', 'past the next'); equal(await rows(p), ['Water', 'Soil <', '- Lime', '- Sand', 'Paths'], 'and you are still on it');
@@ -58,6 +63,13 @@ await Promise.all([
     await p.click('.sheet > p >> nth=1'); await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.press('Enter'); await p.keyboard.type('And more.'); await carry(3, 0, 3); equal(await now(p), MORE.replace('More.', 'More.\n\nAnd more.').replace('## Water\n\nTwo weeks.\n\n', '').replace('## Soil', '## Water\n\nTwo weeks.\n\n## Soil'), 'out of a paragraph you are in');
     const TWICE = '## Lower\n\n### Notes\n\nOne.\n\n## Upper\n\n### Notes\n\nTwo.\n\n## Paths\n\nFirst.\n', q = await lay(TWICE); await q.click('.sheet > h4 >> nth=1'); await q.keyboard.press('Escape'); await q.focus('.nc-heads button:nth-child(4)'); await q.keyboard.press('Alt+ArrowDown'); equal(await now(q), '## Lower\n\n### Notes\n\nOne.\n\n## Upper\n\n## Paths\n\nFirst.\n\n### Notes\n\nTwo.\n', 'the second of the name');
     const OPEN = '## Lower\n\nOne.\n\n## Upper\n\nTwo.\n\n## Paths\n\n```\nto the end\n', r = await lay(OPEN); await r.focus('.nc-heads button:nth-child(2)'); await r.keyboard.press('Alt+ArrowDown'); equal(await now(r), OPEN, 'no heading goes into code that has no end'); await r.keyboard.press('Alt+ArrowUp'); equal(await rows(r), ['Upper <', 'Lower', 'Paths'], 'upwards it goes');
+    const a = await r.locator('.nc-heads button').nth(0).boundingBox(), b = await r.locator('.nc-heads button').nth(2).boundingBox(), line = () => r.evaluate(() => { const x = document.querySelector('.nc-land'); return x ? !x.hidden : null; }); await r.mouse.move(a.x + 60, a.y + a.height / 2); await r.mouse.down(); await r.mouse.move(b.x + 60, b.y + 3, { steps: 4 }); equal(await line(), true, 'a line where it can land'); await r.mouse.move(b.x + 60, b.y + b.height - 2, { steps: 3 }); equal(await line(), false, 'none where it cannot'); await r.mouse.up(); equal(await rows(r), ['Upper', 'Lower', 'Paths'], 'left where it was');
+  }),
+  t.runner.check('it keeps to what you pressed when the outline changes at that moment', async () => {
+    const p = await lay(BEDS), at = (i) => p.locator('.nc-heads button').nth(i).boundingBox(), a = await at(3), b = await at(0); await p.mouse.move(a.x + 60, a.y + a.height / 2); await p.mouse.down(); await p.mouse.move(b.x + 60, b.y + 3, { steps: 4 }); await p.evaluate(() => o.draw(document.getElementById('l'))); equal(await p.evaluate(() => [document.querySelectorAll('.nc-land:not([hidden])').length, [...document.querySelectorAll('.nc-heads .moving')].map((x) => x.textContent)]), [1, ['Water']], 'still in your hand'); await p.mouse.up(); equal(await rows(p), ['Water <', 'Soil', '- Lime', '- Sand', 'Paths'], 'and it lands'); await p.keyboard.press('Control+z');
+    await p.click('.sheet h3:text("Soil")'); await p.keyboard.press('End'); await p.keyboard.type('s'); await p.click('.nc-heads button:text("Water")'); equal(await rows(p), ['Soils', '- Lime', '- Sand', 'Water <', 'Paths'], 'the keyboard goes along, out of a heading you were writing');
+    const BOTH = 'Begin.\n\n## Lower\n\n### Notes\n\nOne.\n\n## Upper\n\n### Notes\n\nTwo.\n\n## Paths\n\nFirst.\n', q = await lay(BOTH); await q.click('.sheet > p'); await q.keyboard.press('End'); await q.keyboard.press('Enter'); await q.keyboard.press('Enter'); await q.keyboard.type('### Notes'); await q.focus('.nc-heads button:nth-child(2)'); await q.keyboard.press('Alt+ArrowDown'); const OTHER = BOTH.replace('Begin.', 'Begin.\n\n### Notes'); equal(await now(q), OTHER.replace('### Notes\n\nOne.\n\n## Upper\n\n', '## Upper\n\n### Notes\n\nOne.\n\n'), 'the one you pressed, not the new one of its name'); await q.keyboard.press('Control+z'); equal([await now(q), await rows(q)], [OTHER, ['- Notes', 'Lower', '- Notes <', 'Upper', '- Notes', 'Paths']], 'and back');
+    const n = await lay('# Beds\n\n' + BEDS, 'Beds'); equal((await rows(n))[0], 'Soil', 'the name of the note is not in it'); await n.evaluate(() => { window.seen = []; new MutationObserver(() => seen.push(document.querySelector('.nc-heads').textContent)).observe(document.getElementById('l'), { childList: true, subtree: true }); }); await n.click('.sheet h2'); await n.keyboard.press('Escape'); await n.click('.sheet > p'); await n.keyboard.press('Escape'); equal([(await n.evaluate(() => seen)).filter((x) => x.includes('Beds')), (await rows(n))[0]], [[], 'Soil'], 'also when you were in it');
   }),
 ]);
 await t.finish();
