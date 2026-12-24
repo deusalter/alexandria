@@ -37,6 +37,22 @@ const WORDS = new RegExp(String.raw`(\[|${EDGE})(${CUT}[^[\]\n"<>]){1,600})(?=\]
 const CUT_ADDRESS_END = new RegExp(String.raw`\]\(\s*<?(${CUT}[^()\n"<>]){1,600})>?${STOP}`, 'g');
 const CUT_ADDRESS_START = new RegExp(String.raw`(${EDGE}\]?\(?<?)(${CUT}[^()[\]\n"<>]){1,600})(?=>?(?:\s+"[^"\n]*")?\))`, 'g');
 
+// What a note asks of others in a block of its own: a base, a query, tasks, dataview, a drawing whose boxes are links.
+// There a folder or a page is named without a link, in quotation marks or after a word like path:.
+// In JSON a new line is \n, and the first word after it begins there.
+/** Such a block to its end, or as far as it goes. */
+const ASKED = /(```+|~~~+)[ \t]*(base|dataview(?:js)?|query|tasks|mermaid)\b([\s\S]*?)(?=(?:\n|\\n)[ \t>]*\1|$)/gi;
+/** What one asks of a file, in a line of writing or where the rest of the block was cut off. */
+const ASKS = /(?:\b|(?<=\\n))(?:(?:inFolder|hasLink|link|file|image|pages?)\(\s*|file\.(?:path|name|basename|folder|link|links|embeds)\b[^"'\n]{0,40}|FROM\s+-?\(?)(?:\\?"(?:(?!\\?")[^\n]){1,600}(?:\\?")?|'[^'\n]{1,600}'?)/g;
+const QUOTED = /(\\?")((?:(?!\\?")[^\n]){1,600})(\\?"|$)|(')([^'\n]{1,600})('|$)/g;
+/** The same without quotation marks: path:Diary, "path includes Diary", the name of a view. */
+const AFTER = /((?:\b|(?<=\\n))(?:(?:path|file|filename|folder|root|section|heading|content|line|block|name|displayName):[ \t]*|(?:path|filename|folder|root|heading|description)[ \t]+(?:does not include|includes?|regex (?:matches|does not match))[ \t]+))([^\s"'(\\](?:(?!\\n|\\?")[^\n"'()]){0,300})/gi;
+/** The words in a box of a drawing, and the names of the boxes that are links. */
+const BOX = /([[({|>]\s*\\?"?)((?:(?!\\n|\\?")[^\n[\](){}|"]){1,600})(?=\\?"?\s*[\])}|])/g;
+const LINKED = /(?:\b|(?<=\\n))class[ \t]+((?:(?!\\n)[^\n;]){1,300}?)[ \t]+internal-link\b|([^\s;&[\](){}|"]{1,300})(?:[[({][^\n]{0,600}?[\])}])?:::internal-link\b/g;
+/** A property, or one of its list, that is a path or a file. */
+const PROPERTY = /((?:^|\n|\\n|")[ \t]*(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+)(?:\\?"|')?)((?:(?!\\n)[^\n"'\\[\]:]){0,300}(?:\/(?:(?!\\n)[^\n"'\\[\]:/]){1,300}|\.[a-z][a-z0-9]{1,9}))(?=\\?"|'|[ \t]*(?:\\n|\r?\n|$))/gi;
+
 /** Without %20 and its like. A lone % is part of the name. */
 const decoded = (t) => t.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
 
@@ -69,7 +85,7 @@ export function hiddenLink(raw) {
 }
 
 /** An address that opens a page in Obsidian, or its file, says the page's name: obsidian://open?vault=Mine&file=Diary%2FMarch */
-const PAGE_ADDRESS = /(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))(?:(?!(?:obsidian|file):\/)[^\s<>"])+/gi;
+const PAGE_ADDRESS = /(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))(?:(?!(?:obsidian|file):\/|\\")[^\s<>"])+/gi;
 const SCHEME = /^\s*(?:obsidian:(?=[/%]|[\w-]+\?)|file:(?=\/))\/*/i;
 /** The end of such an address, where a text begins in the middle of one. */
 const CUT_PAGE_START = /^((?:…|\.\.\.)?)(?!(?:https?|ftp):\/\/)([^\s<>"()[\]…]*(?:%[0-9a-f]{2}|[?&][\w-]+=)[^\s<>"]*)/i;
@@ -264,6 +280,28 @@ function hideIn(text, names, { within = false } = {}) {
     return [...w.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu)]
       .some(({ index }) => w.length - index >= 4 && names.some((name) => name.startsWith(w.slice(index))));
   };
+  /** Whether something asked for says a closed name, or begins one. */
+  const asksFor = (said) => {
+    const w = said.replace(/^[\s"'\\/-]+|[\s"'\\]+$/g, '');
+    return closed(w) || says(w) || (fold(w).length >= 4 && begins(w));
+  };
+  const unquoted = (asked) => asked.replace(QUOTED, (raw, a, one, b, c, two, d) => (asksFor(one ?? two) ? `${a ?? c}…${b ?? d}` : raw));
+  /** What stands after path: goes as far as the name does. The rest of the line is asked of something else. */
+  const unnamed = (asked) => asked.replace(AFTER, (raw, key, said) => {
+    const ends = [...said.matchAll(/(?=\s|$)/g)].map((m) => m.index).filter(Boolean).slice(0, 24);
+    const end = ends.find((i) => closed(said.slice(0, i))) ?? ends.find((i) => asksFor(said.slice(0, i)));
+    return end === undefined ? raw : `${key}…${said.slice(end)}`;
+  });
+  const undrawn = (drawing) => {
+    if (!drawing.includes('internal-link')) return drawing;
+    const links = [...drawing.matchAll(LINKED)].flatMap(([, some, one]) => (some ?? one).split(',')).map((one) => one.trim()).filter((one) => one && asksFor(one));
+    const boxes = drawing.replace(BOX, (raw, open, said) => (asksFor(said) ? `${open}…` : raw));
+    return links.reduce((all, one) => all.replaceAll(one, '…'), boxes);
+  };
+  text = text
+    .replace(ASKED, (raw, fence, kind) => (/mermaid/i.test(kind) ? undrawn(raw) : unnamed(unquoted(raw))))
+    .replace(ASKS, unquoted)
+    .replace(PROPERTY, (raw, key, to) => (closed(to) ? `${key}…` : raw));
   return text
     .replace(WIKI, (raw, bang, inner) => {
       const [target, words] = inner.split(/\\?\|/);
@@ -407,7 +445,7 @@ export async function closedNames(archiveDir) {
   };
 }
 
-const MAY_NAME = /\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
+const MAY_NAME = /(?:inFolder|hasLink|link|file|image|pages?)\(|file\.\w|FROM\s|(?:`{3}|~~~)[ \t]*(?:base|dataview|query|tasks|mermaid)\b|(?:[^\s:]:|(?:^|\n|\\n|")[ \t]*-)[ \t]+[^\n]{0,300}(?:\/|\.[a-z][a-z0-9]{1,9}\b)|\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
 
 /** Whether a text may name a page at all. */
 export const mayName = (text) => MAY_NAME.test(text);
