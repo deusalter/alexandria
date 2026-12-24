@@ -90,6 +90,29 @@ try {
     await ready();
   });
 
+  await runner.check('a long word stands whole in the card, and a year before Christ is said as one', async () => {
+    const said = await page.evaluate(async () => {
+      const { graphHost } = await import('/ui/js/places/graph.js');
+      const told = data => dispatchEvent(new MessageEvent('message', { data, source: graphHost.win() }));
+      const n = title => ({ id: 'nowhere', title, kind: 'passage', by: 'book', year: -370, tied: 0, ties: [] });
+      const card = document.querySelector('.gc');
+      const outside = () => [...card.querySelectorAll('h2, .gc-name')].filter(t => t.scrollWidth > t.clientWidth).length || card.scrollWidth > card.clientWidth;
+      const size = () => parseFloat(getComputedStyle(card.querySelector('h2, .gc-name')).fontSize);
+      const seen = [];
+      for (const title of ['The Sea', 'INTRODUCTION', 'INCOMPREHENSIBILITIES', 'x'.repeat(90)]) {
+        told({ type: 'graph.select', node: n('Phaedrus · ' + title) });
+        seen.push({ title, outside: outside(), size: size(), above: card.querySelector('.gc-kind').textContent });
+        told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'book', why: '', source: n('A · ' + title), target: { ...n('B · I'), id: 'elsewhere' } } });
+        seen.push({ title, outside: outside(), size: size() });
+      }
+      told({ type: 'graph.select', node: null });
+      return seen;
+    });
+    must(!said.some(s => s.outside), `runs out of the card: ${JSON.stringify(said.filter(s => s.outside))}`);
+    must(said[0].size > said.at(-2).size && said[1].size > said.at(-1).size, 'a short title is as small as a long one');
+    must(said[0].above === 'Phaedrus · 370 BC', `the year: ${said[0].above}`);
+  });
+
   await runner.check('a link shows both ends and why; an end goes to it; Esc closes', async () => {
     await page.evaluate(async id => {
       const { graphHost } = await import('/ui/js/places/graph.js');
@@ -206,6 +229,38 @@ try {
     await page.click('.mind-menu >> text=Uranographia');
     await page.waitForSelector('.gfoot-which >> text=Uranographia');
     await page.waitForSelector('#stamp', { state: 'hidden' });
+  });
+
+  await runner.check('the window of Cloisonné ends above the line at the foot, whatever the size', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Cloisonné');
+    await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]', { state: 'attached' });
+    const apart = () =>
+      page.evaluate(() => {
+        const frame = [...document.querySelectorAll('#graph-host iframe')].find(f => f.src.includes('/cloisonne/'));
+        const { W, state } = frame.contentWindow.__cloisonne,
+          { top, bottom } = frame.getBoundingClientRect();
+        const ends = top + state.H / 2 - (W.bounds[1] - state.cy) * state.zoom,
+          begins = top + state.H / 2 - (W.bounds[3] - state.cy) * state.zoom;
+        const line = document.querySelector('.gfoot').getBoundingClientRect().top;
+        return {
+          room: Math.round(line - ends),
+          over: Math.round(begins - top),
+          fills: (ends - begins) / (bottom - top),
+          full: Math.abs(innerHeight - state.H - top) < 2,
+        };
+      });
+    const wide = page.viewportSize();
+    for (const size of [wide, { width: 1920, height: 1080 }, { width: 900, height: 600 }, wide]) {
+      await page.setViewportSize(size);
+      let a;
+      for (const end = Date.now() + 20000; Date.now() < end; await page.waitForTimeout(100)) {
+        a = await apart();
+        if (a.full && a.room >= 4 && a.over >= 4) break;
+      }
+      must(a.full && a.room >= 4 && a.over >= 4, `at ${size.width}×${size.height}: ${JSON.stringify(a)}`);
+      must(size.width / size.height > 1.6 || a.fills > 0.5, `it is small: ${JSON.stringify(a)}`);
+    }
   });
 
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
