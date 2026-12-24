@@ -59,9 +59,9 @@ export function hang(root, { slot, coming, for: a, against: b, was = null }) {
 export function small(a, b, { slot, coming }) {
   const el = svg('ask-small');
   const paint = (slot) => {
-    const u = el.getBoundingClientRect().width / 150; if (!u) return; const lean = leaning(a, b) * 20 * u, g = shape('g'), l = 26 * u, r = 124 * u, y = 24 * u, past = 8 * u, long = Math.hypot(r - l, 2 * lean), turned = Math.atan2(-2 * lean, r - l);
+    const u = el.getBoundingClientRect().width / 150; if (!u) return; const lean = leaning(a, b) * 20 * u, g = shape('g'), l = 26 * u, r = 124 * u, y = 22 * u, past = 8 * u, long = Math.hypot(r - l, 2 * lean), turned = Math.atan2(-2 * lean, r - l);
     cord(slot, g, { x: l - past * Math.cos(turned), y: y + lean - past * Math.sin(turned), angle: turned * 180 / Math.PI, long: long + 2 * past, knots: [], seed: 5, u, hits: [] });
-    for (const [x, from, n] of [[l, y + lean, a], [r, y - lean, b]]) { const down = (n ? 30 : 13) * u, at = 19 * u; cord(slot, g, { x, y: from, angle: 90, long: down, knots: n ? [[at, Math.min(8, .9 + 1.6 * Math.pow(n, .85)), 3 + Math.min(n, 6) * .3]] : [], seed: x, u, hits: n ? [at] : [] }); }
+    for (const [x, from, n] of [[l, y + lean, a], [r, y - lean, b]]) { const down = (n ? 36 : 14) * u, at = 19 * u; cord(slot, g, { x, y: from, angle: 90, long: down, knots: n ? [[at, Math.min(6.4, .8 + 1.35 * Math.pow(n, .8)), 4.6 + Math.min(n, 6) * .25]] : [], seed: x, u, hits: n ? [at] : [] }); }
     el.replaceChildren(g);
   };
   el._draw = () => ready({ slot, coming }, paint); return el;
