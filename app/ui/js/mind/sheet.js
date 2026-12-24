@@ -695,6 +695,14 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       const c = chosen.now();
       return c && { from: c.words, to: c.to };
     },
+    /** Where you are writing, or null; and back to it. */
+    get at() {
+      return open && !open.cell && !bare() ? open.start + open.box.selectionStart : null;
+    },
+    back(at) {
+      if (at == null || at > src.length) el.focus({ preventScroll: true });
+      else write(at);
+    },
     /** Where a stretch of the source stands on the page: ranges, none in the block you write in. */
     shown: chosen.shown,
     start() {
