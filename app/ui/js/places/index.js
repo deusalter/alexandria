@@ -38,6 +38,7 @@ export const places = {
   'bring-in': whenOpened(() => import('./bring-in.js')),
   sources: whenOpened(() => import('./sources.js')),
   questions: whenOpened(() => import('./questions.js')),
+  proposed: whenOpened(() => import('./proposed.js'), 'errands', 'two'), // notes agents would write in a margin
   errands: whenOpened(() => import('./errands.js'), 'errands', 'two'), // what agents were sent to read: marked in the bar as Discoveries
   two: whenOpened(() => import('./two.js'), 'errands', 'two'), // two agents on one question
   versions: whenOpened(() => import('./versions.js')), // two versions of one page: no place of its own in the bar

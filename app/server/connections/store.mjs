@@ -7,6 +7,7 @@
 //   usage.jsonl      append-only log of agent calls for strict daily ceiling enforcement
 // Rebuildable index cache: <archive>/.alexandria/discoveries-index.json (safe to delete anytime).
 
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -17,6 +18,7 @@ import {
   safeResolve,
   todayIso,
 } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { A_LOOK } from './reads.mjs';
 import { assertIsolatedJudgeAgent, JUDGE_AGENT_IDS, normalizeAgentId, WHILE_WRITING_AGENT_IDS } from './judge.mjs';
@@ -44,7 +46,7 @@ const MAX_WHILE_WRITING_CEILING = 500;
 const MODE_SET = new Set(VALID_MODES);
 const VERDICT_SET = new Set(VALID_VERDICTS);
 const DISCOVERY_FILE_RE = /^d-(\d+)\.json$/;
-const VALID_ID_RE = /^d-\d{1,8}$/;
+const VALID_ID_RE = /^d-\d{1,16}$/;
 const INDEX_VERSION = 1;
 // A file changed in place leaves its folder's time as it was, so each file is looked at: with many, not for every question.
 const DIRECT_STAT_THRESHOLD = 250;
@@ -451,8 +453,6 @@ async function syncDirMtimeOnly(archiveDir, beforeDirMtime = null) {
 export async function saveDiscovery(archiveDir, discoveryInput) {
   return withArchiveLock(archiveDir, 'connections', async () => {
     const discDir = safeResolve(archiveDir, 'discoveries');
-    const trashDir = safeResolve(archiveDir, 'trash', 'discoveries');
-    const counterPath = safeResolve(archiveDir, 'discoveries', '.counters.json');
     const beforeDirMtime = await readDirMtime(discDir);
     await ensureDir(discDir);
 
@@ -465,23 +465,7 @@ export async function saveDiscovery(archiveDir, discoveryInput) {
       }
     }
 
-    const [activeFiles, trashFiles, counters] = await Promise.all([
-      fs.readdir(discDir).catch(() => []),
-      fs.readdir(trashDir).catch(() => []),
-      readJsonIfExists(counterPath, {}).catch(() => ({})),
-    ]);
-
-    let maxNum = Number.isInteger(counters?.discovery) ? counters.discovery : 0;
-    for (const f of [...activeFiles, ...trashFiles]) {
-      const m = DISCOVERY_FILE_RE.exec(f);
-      if (m) {
-        const n = Number(m[1]);
-        if (n > maxNum) maxNum = n;
-      }
-    }
-
-    const nextNum = maxNum + 1;
-    const id = `d-${String(nextNum).padStart(3, '0')}`;
+    const id = await newId(archiveDir, 'd', 'discoveries');
     const record = {
       ...discoveryInput,
       id,
@@ -494,8 +478,6 @@ export async function saveDiscovery(archiveDir, discoveryInput) {
     const preWriteMtime = (await readDirMtime(discDir)) ?? beforeDirMtime;
     const filePath = safeResolve(discDir, `${id}.json`);
     await atomicWriteJson(filePath, record);
-    await atomicWriteJson(counterPath, { ...(counters || {}), discovery: nextNum });
-
     await applyCacheMutation(archiveDir, `${id}.json`, record, preWriteMtime);
     return record;
   });
@@ -552,6 +534,7 @@ export async function trashDiscovery(archiveDir, id) {
       }
     }
     const beforeDirMtime = await readDirMtime(discDir);
+    wrote(srcPath);
     await fs.rename(srcPath, destPath);
     await applyCacheMutation(archiveDir, `${id}.json`, null, beforeDirMtime);
     return { ok: true, id, trashedTo: `trash/discoveries/${destName}` };

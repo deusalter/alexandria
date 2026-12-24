@@ -145,7 +145,11 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'discoveries' ||
     top === 'proposals' ||
     top === 'privacy' ||
-    top === 'summons'
+    top === 'summons' ||
+    top === 'errands' ||
+    top === 'mornings' ||
+    top === 'compositions' ||
+    /^scholar\/(?:sources|projects)(?:\/|$)/.test(norm)
   );
 }
 
@@ -176,12 +180,13 @@ export function originalNameOf(fileName) {
  * By default (`allowAmbiguous = false`), only UNAMBIGUOUS conflict names match (Syncthing, Dropbox,
  * Alexandria, git, strict OneDrive hostnames) so ordinary user-named notes like `Meditations 2.md`,
  * `Standup 2.md`, `Trip (2).md`, or `Plan - Copy.md` are never hidden or touched.
- * Pass `{ allowAmbiguous: true }` only for structured archive directories (`isStructuredArchiveDir`).
+ * Pass `{ allowAmbiguous: true }` only for structured archive directories (`isStructuredArchiveDir`), and `anyStem`
+ * where the app gives every name itself, so that `page 2.json` can only be a copy.
  *
  * Returns `null` for ordinary files, or:
  * `{ provider, originalName, matchedSibling, device, timestamp, detail, unambiguous }`
  */
-export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false } = {}) {
+export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false } = {}) {
   const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
   if (!base || base.startsWith('.')) return null;
 
@@ -325,7 +330,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
     const stem = m[1];
     const candidate = `${stem}${m[3] || ''}`;
     const sib = findSibling(candidate);
-    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && !GENERIC_NUMBERED_STEM_RE.test(stem.trim())) {
+    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(stem.trim()))) {
       return {
         provider: 'onedrive',
         originalName: sib,
@@ -344,7 +349,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
     const stem = m[1];
     const candidate = `${stem}${m[3] || ''}`;
     const sib = findSibling(candidate);
-    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && !GENERIC_NUMBERED_STEM_RE.test(stem.trim())) {
+    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(stem.trim()))) {
       return {
         provider: 'icloud',
         originalName: sib,
@@ -498,6 +503,7 @@ export function classifyArchiveFile(relPath) {
     const encoded = noteRel.split('/').map(encodeURIComponent).join('/');
     return { domain: 'note', isAppendOnlyJsonl: false, openRoute: `#human-memory/n/${encoded}` };
   }
+  if (rel === 'memory/yours/words.jsonl') return { domain: 'words', isAppendOnlyJsonl: true, openRoute: '#human-memory/words' };
   if (top === 'memory' && parts[1] === 'yours') {
     const file = parts[2] || '';
     const dateM = /^(\d{4}-\d{2}-\d{2})/.exec(file);
@@ -508,7 +514,7 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: null };
   }
   if (top === 'proposals' && rel.toLowerCase().endsWith('.jsonl')) {
-    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#human-memory' };
+    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#proposed' };
   }
   if (top === 'privacy' && rel.toLowerCase().endsWith('.jsonl')) {
     return { domain: 'privacy-log', isAppendOnlyJsonl: true, openRoute: '#settings' };
@@ -532,6 +538,9 @@ export function classifyArchiveFile(relPath) {
   }
   if (top === 'scholar') {
     return { domain: 'scholar', isAppendOnlyJsonl: rel.toLowerCase().endsWith('.jsonl'), openRoute: '#sources' };
+  }
+  if (top === 'errands') {
+    return { domain: 'errand', isAppendOnlyJsonl: false, openRoute: '#errands' };
   }
   if (top === 'summons') {
     return { domain: 'summon', isAppendOnlyJsonl: false, openRoute: '#human-memory' };
