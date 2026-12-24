@@ -294,14 +294,20 @@ async function goneItems(base, gone, { inCloud, now }) {
 async function lookAtPast(base, before, { full, inCloud, now, named }) {
   const known = before.past || {};
   const copies = new Map();
-  const { days, bad, vanished: gone } = await lookAtDays(base, { known: known.days, all: full, inCloud, each: (day, was) => full && addCopies(copies, day, was) });
-  const items = bad.filter((d) => !inCloud || now - d.mtimeMs >= ARRIVING_MS).map((d) => makeItem('unreadable', d.rel, { href: null, stamp: d.stamp, detail: d.detail }));
-  let lost = known.lost || [];
-  if (full || lost.length) {
+  // What could not be read is looked for only while a day still names it: you may have had the page forgotten since.
+  const all = full || Boolean(known.lost?.length);
+  const forgotten = await (await import('../history/engine.mjs')).whatWasForgotten(base);
+  const { days, bad, vanished: gone } = await lookAtDays(base, { known: known.days, since: known.at, all, inCloud, each: (day, was) => all && addCopies(copies, day, was, forgotten) });
+  const coming = bad.filter((d) => inCloud && now - d.mtimeMs < ARRIVING_MS);
+  const items = bad.filter((d) => !coming.includes(d)).map((d) => makeItem('unreadable', d.rel, { href: null, stamp: d.stamp, detail: d.detail }));
+  let lost = [];
+  if (all) {
     const backups = await backupsHere(base);
     const others = String(known.backups || []) !== String(backups.map((b) => b.file));
-    lost = await mendCopies(base, { copies: full ? copies.values() : lost, inCloud, backups: full || others ? backups : [] });
-    known.backups = backups.map((b) => b.file);
+    const were = new Set((known.lost || []).map((l) => l.obj));
+    const done = await mendCopies(base, { copies: full ? copies.values() : [...copies.values()].filter((c) => were.has(c.obj)), inCloud, backups: full || others ? backups : [], stop: forgotten.changed });
+    lost = done.lost;
+    known.backups = done.again ? [] : backups.map((b) => b.file); // what was found there but not written is looked for again
   }
   const said = lost.filter((l) => !named(l)); // a page that is gone, or damaged itself, says so
   if (said.length) {
@@ -318,7 +324,7 @@ async function lookAtPast(base, before, { full, inCloud, now, named }) {
   }
   const vanished = gone || (known.vanished?.some((name) => name in days) ? null : known.vanished) || null;
   if (vanished) items.push(makeItem('past', 'history/days', { name: 'Earlier versions', href: null, stamp: vanished.at(-1), problem: 'They are gone.', lost: `They went back to ${dayName(vanished[0].slice(0, 10))}.` }));
-  return { items, past: { days, lost, backups: known.backups, ...(vanished ? { vanished } : {}) } };
+  return { items, arriving: coming.length > 0, past: { at: now, days, lost, backups: known.backups, ...(vanished ? { vanished } : {}) } };
 }
 
 /**
@@ -469,6 +475,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
     const shas = new Set([...Object.values(gone), ...Object.values(spoiled)].map((g) => g.sha));
     const looked = await lookAtPast(base, before, { full, inCloud, now, named: (copy) => shas.has(copy.sha) || found.some((i) => i.file === copy.path) });
     history = looked.past;
+    arriving ||= looked.arriving;
     found.push(...looked.items);
   }
   const earlier = await offerEarlier(base, found, inCloud);

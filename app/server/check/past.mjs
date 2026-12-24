@@ -17,20 +17,21 @@ const at = (base, rel) => safeResolve(base, ...rel.split('/'));
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 /** One day of the history: which files there were, and which copy is of each. */
-export const isDay = (value) => Boolean(value) && typeof value === 'object' && typeof value.id === 'string' && Array.isArray(value.files);
+export const isDay = (value) => Boolean(value) && typeof value === 'object' && typeof value.id === 'string' && !Number.isNaN(Date.parse(value.at)) && Array.isArray(value.files);
 
 /**
  * The days that cannot be read, by path with their stamp; and in `days` the stamps of those that could, so that they
  * are not opened again. `vanished` names all the days there were when not one of them is left, which the app never does
- * itself. `each(day, before)` is called with every day read this time, and whether it was here before.
+ * itself. `since` is when they were last looked at. `each(day, before)` is called with every day read this time, and whether it
+ * was here before.
  */
-export async function lookAtDays(base, { known = {}, all = false, inCloud, each = () => {} }) {
+export async function lookAtDays(base, { known = {}, since = 0, all = false, inCloud, each = () => {} }) {
   const days = {};
   const bad = [];
-  const were = Object.keys(known);
+  const were = Object.keys(known).sort();
   const entries = await fs.readdir(at(base, DAYS), { withFileTypes: true }).catch((err) => (err?.code === 'ENOENT' ? [] : null));
   if (!entries) return { days: known, bad, vanished: null };
-  const vanished = were.length && !entries.some((e) => were.some((name) => e.name.includes(name))) && !(await wasPutAway(base)) ? were.sort() : null;
+  const vanished = were.length && !entries.some((e) => were.some((name) => e.name.includes(name))) && !(await wasPutAway(base, were.at(-1), since)) ? were : null;
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.startsWith('.')) continue;
     const rel = `${DAYS}/${entry.name}`;
@@ -50,17 +51,25 @@ export async function lookAtDays(base, { known = {}, all = false, inCloud, each 
   return { days, bad, vanished };
 }
 
-/** Going back to a backup puts the archive as it was, its history too, in the trash. */
-async function wasPutAway(base) {
-  for (const name of await fs.readdir(at(base, '.trash')).catch(() => [])) if (name.startsWith('pre-') && await statOrNull(at(base, `.trash/${name}/${DAYS}`)).catch(() => null)) return true;
+/** Going back to a backup puts the archive as it was, its history too, in the trash. One from before says nothing of now. */
+async function wasPutAway(base, newest, since) {
+  for (const name of await fs.readdir(at(base, '.trash')).catch(() => [])) {
+    if (!name.startsWith('pre-')) continue;
+    const stat = await statOrNull(at(base, `.trash/${name}`)).catch(() => null);
+    if (!stat || Math.max(stat.ctimeMs, stat.birthtimeMs) < since) continue;
+    if (await statOrNull(at(base, `.trash/${name}/${DAYS}/${newest}`)).catch(() => null)) return true;
+  }
   return false;
 }
 
-/** Adds the copies a day names to `copies`, by their place: whose each is, and when that was last so. */
-export function addCopies(copies, day, before) {
+/**
+ * Adds the copies a day names to `copies`, by their place: whose each is, and when that was last so. A page that you had
+ * forgotten may still be named there: the day came back from a backup, or late from another computer. It has none.
+ */
+export function addCopies(copies, day, before, forgotten) {
   for (const f of day.files) {
     const hash = typeof f?.obj === 'string' && OBJ_RE.exec(f.obj)?.[1];
-    if (!hash || f.sha256 !== hash || typeof f.path !== 'string') continue;
+    if (!hash || f.sha256 !== hash || typeof f.path !== 'string' || forgotten.is(day, f.path)) continue;
     let copy = copies.get(f.obj);
     if (!copy) copies.set(f.obj, (copy = { obj: f.obj, sha: hash, size: f.size, path: f.path, at: day.at, paths: [], before: false }));
     if (day.at > copy.at) Object.assign(copy, { path: f.path, at: day.at });
@@ -71,9 +80,10 @@ export function addCopies(copies, day, before) {
 
 /**
  * Reads these copies, and puts right those that are missing or not what they were. Answers with those that could not
- * be. `backups` is where else to look.
+ * be (`lost`), and whether one was found that could not be written (`again`). `backups` is where else to look. Nothing is
+ * written once `stop()` says so.
  */
-export async function mendCopies(base, { copies, inCloud, backups }) {
+export async function mendCopies(base, { copies, inCloud, backups, stop }) {
   const bad = [];
   for (const copy of copies) {
     const file = at(base, `${OBJECTS}/${copy.obj}`);
@@ -84,34 +94,37 @@ export async function mendCopies(base, { copies, inCloud, backups }) {
     if (!buf || sha(buf) !== copy.sha) bad.push({ ...copy, broken: Boolean(buf) });
   }
   const lost = [];
-  for (const copy of bad) if (!(await put(base, copy, await fromPage(base, copy, inCloud)))) lost.push(copy);
+  const put = async (copy, buf) => !(await stop()) && write(base, copy, buf);
+  for (const copy of bad) if (!(await put(copy, await fromPage(base, copy, inCloud)))) lost.push(copy);
   // On a synced folder another computer's day may be here before its copies are.
   const spoken = (list) => list.filter((c) => !inCloud || c.broken || c.before);
-  if (!lost.length || !backups.length) return spoken(lost);
+  if (!lost.length || !backups.length) return { lost: spoken(lost), again: false };
 
   // A backup packs the history too.
   const wanted = new Map(lost.map((c) => [`${OBJECTS}/${c.obj}`, c]));
   const { found } = await findFilesInBackups([...wanted.keys()], { backups, sound: (rel, buf) => sha(buf) === wanted.get(rel).sha });
   const still = [];
   for (const [rel, copy] of wanted) {
-    if (!(await put(base, copy, found.has(rel) && await readFromBackup(found.get(rel).backup, rel)))) still.push(copy);
+    if (!(await put(copy, found.has(rel) && await readFromBackup(found.get(rel).backup, rel)))) still.push(copy);
   }
-  return spoken(still);
+  return { lost: spoken(still), again: still.some((copy) => found.has(`${OBJECTS}/${copy.obj}`)) };
 }
 
 /** The page may still be as it was then. */
 async function fromPage(base, copy, inCloud) {
   for (const rel of copy.paths) {
-    const stat = await statOrNull(at(base, rel)).catch(() => null);
+    let file;
+    try { file = at(base, rel); } catch { continue; } // a name that leads out of the archive
+    const stat = await statOrNull(file).catch(() => null);
     if (!stat?.isFile() || stat.size !== copy.size || isOnlineOnly(stat, inCloud)) continue;
-    const buf = await fs.readFile(at(base, rel)).catch(() => null);
+    const buf = await fs.readFile(file).catch(() => null);
     if (buf && sha(buf) === copy.sha) return buf;
   }
   return null;
 }
 
 /** Only ever the very bytes the copy is named by. What stood there may hold some words still, and goes to the trash. */
-async function put(base, copy, buf) {
+async function write(base, copy, buf) {
   if (!buf || sha(buf) !== copy.sha) return false;
   const file = at(base, `${OBJECTS}/${copy.obj}`);
   try {
