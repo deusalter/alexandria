@@ -1091,6 +1091,12 @@ export async function findSoundVersions(archiveDir, relPaths, { sound, here, hel
  * - Auto day snapshots are named `<YYYY-MM-DD>-<machineTag>.json` so two synced computers never
  *   overwrite each other's day manifest while sharing immutable content-addressed objects.
  */
+/** The day a moment falls on where you are. It is written down in Greenwich time, where an evening can be the next day already. */
+function dayOf(at) {
+  const when = new Date(at || NaN);
+  return Number.isNaN(when.getTime()) ? String(at || '').slice(0, 10) : todayIso(when);
+}
+
 export async function captureArchiveSnapshot(
   archiveDir,
   opts = {}
@@ -1121,7 +1127,7 @@ export async function captureArchiveSnapshotUnlocked(
   const dayStr =
     typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)
       ? day
-      : atDate.toISOString().slice(0, 10);
+      : todayIso(atDate);
   const cleanName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 120) : null;
   const isCheckpoint = Boolean(checkpoint || cleanName || !auto);
   const id = isCheckpoint ? await allocateCheckpointId(daysDir, now, tag) : `${dayStr}-${tag}`;
@@ -1975,7 +1981,7 @@ async function listTrashVersionsForPath(archiveDir, copies) {
       ...hashed,
       ...(its ? {} : { unsure: true }),
       source: 'trash',
-      day: tsIso.slice(0, 10),
+      day: dayOf(tsIso),
       at: tsIso,
       name: 'Earlier saved copy (trash)',
       words: wordCount(text),
@@ -2039,7 +2045,7 @@ async function listManuscriptChapterVersions(archiveDir, ch) {
       out.push({
         id: `msver:${msId}:${s.id}:${chNum}`,
         source: 'manuscript-version',
-        day: String(s.at || '').slice(0, 10),
+        day: dayOf(s.at),
         at: s.at,
         name: s.name || (s.auto ? 'Automatic manuscript version' : 'Manuscript version'),
         words: wordCount(text),
@@ -2075,7 +2081,7 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null }
     versions.push({
       id: `snap:${m.id}`,
       source: 'snapshot',
-      day: m.day,
+      day: m.auto ? m.day : dayOf(m.at),
       at: m.at,
       name: m.name || null,
       words: entry.words ?? 0,
@@ -2137,7 +2143,7 @@ export async function loadPageVersionBytes(archiveDir, relPath, versionId) {
       meta: {
         id: versionId,
         source: 'snapshot',
-        day: rec.day,
+        day: rec.auto ? rec.day : dayOf(rec.at),
         at: rec.at,
         name: rec.name || null,
         sha256: entry.sha256,
@@ -2161,7 +2167,7 @@ export async function loadPageVersionBytes(archiveDir, relPath, versionId) {
       meta: {
         id: versionId,
         source: 'manuscript-version',
-        day: String(full.version.at || '').slice(0, 10),
+        day: dayOf(full.version.at),
         at: full.version.at,
         name: full.version.name || null,
         sha256: sha256Buf(buf),
@@ -2189,7 +2195,7 @@ export async function loadPageVersionBytes(archiveDir, relPath, versionId) {
       meta: {
         id: versionId,
         source: 'trash',
-        day: at ? at.slice(0, 10) : null,
+        day: at ? dayOf(at) : null,
         at,
         name: 'Earlier saved copy (trash)',
         sha256: sha256Buf(buf),

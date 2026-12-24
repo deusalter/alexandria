@@ -236,7 +236,7 @@ export function mount(host, route, ctx) {
     if (old) { setMarks((list) => list.filter((m) => !same(m, old))); say('Bookmark removed.', { word: 'Undo', fn: () => addMark(old) }); }
     else {
       const p = flow.place(), P = flow.active, el = p.block && P.blocks.get(p.block)?.el, text = el?._text || P.title || '', from = el ? Math.max(0, p.at) : 0;
-      const quote = text.slice(from, from + 90).replace(/\s+\S*$/, '').trim(); addMark({ textId: p.textId, block: p.block, at: p.at, quote, frac: Math.max(0, (p.book - upTo(p.textId)) * all / chars[book.chapters.findIndex((c) => c.id === p.textId)]), date: new Date().toISOString().slice(0, 10) });
+      const quote = text.slice(from, from + 90).replace(/\s+\S*$/, '').trim(); addMark({ textId: p.textId, block: p.block, at: p.at, quote, frac: Math.max(0, (p.book - upTo(p.textId)) * all / chars[book.chapters.findIndex((c) => c.id === p.textId)]), date: new Date().toLocaleDateString('sv') });
       if (document.activeElement !== buttons.mark) ctx.announce?.('Bookmarked.');
     }
   }
