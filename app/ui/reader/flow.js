@@ -360,6 +360,12 @@ export function makeFlow(scroller, o) {
     P.pages = n; return geo.spread ? n / 2 : n;
   }
   const progress = (P) => type.turned ? (P.sheets > 1 ? sheet / (P.sheets - 1) : 0) : clamp((scroller.scrollTop - P.page.offsetTop) / Math.max(1, P.page.offsetHeight - geo.H), 0, 1);
+  // Which page of the chapter, and of how many. While the text scrolls, a page is as far as Page Down goes.
+  const pageStep = () => geo.H - geo.line * 3;
+  function leaf() {
+    if (type.turned) return { sheet: sheet + 1, sheets: active.sheets || 1 };
+    const more = Math.ceil(Math.max(0, active.page.offsetHeight - geo.H) / pageStep()); return { sheet: 1 + Math.round(progress(active) * more), sheets: 1 + more };
+  }
 
   async function open(id) {
     if (pages.has(id)) return pages.get(id);
@@ -419,8 +425,8 @@ export function makeFlow(scroller, o) {
     if (!active) return null;
     if (carrying && strayed()) scroller.scrollTop = still;
     if (strayed()) held = null;
-    if (held && held.textId === active.id) return { ...held, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title };
-    const r = active.col.getBoundingClientRect(), s = scroller.getBoundingClientRect(), told = { textId: active.id, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title, read: true };   // read: the reader went there, and was not put there
+    if (held && held.textId === active.id) return { ...held, ...leaf(), book: bookPlace(), title: active.title };
+    const r = active.col.getBoundingClientRect(), s = scroller.getBoundingClientRect(), told = { textId: active.id, ...leaf(), book: bookPlace(), title: active.title, read: true };   // read: the reader went there, and was not put there
     const y = type.turned ? r.top + 2 : Math.max(r.top, s.top + 8), x = rtl(active) ? r.right - 4 : r.left + 4;
     let block = null, at = 0;
     // While the title is in view the reader is at the opening, whatever paragraph follows it.
@@ -461,7 +467,7 @@ export function makeFlow(scroller, o) {
 
   async function turn(d) {
     const P = active; if (!P) return; held = null; endCarry();
-    if (!type.turned) { const still = calm(), rested = still ? undefined : atRest(); scroller.scrollBy({ top: d * (geo.H - geo.line * 3), behavior: still ? 'auto' : 'smooth' }); return rested; }
+    if (!type.turned) { const still = calm(), rested = still ? undefined : atRest(); scroller.scrollBy({ top: d * pageStep(), behavior: still ? 'auto' : 'smooth' }); return rested; }
     const next = sheet + d;
     if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); know(); tell(); return; }
     sheet = next; slide(P, to(P, sheet));
