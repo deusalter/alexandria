@@ -397,11 +397,11 @@ function readThemeTokens(host) {
       git5: tint38,
       git6: tint28,
       git7: tint48,
-      gitBranchLabel0: ink,
-      gitBranchLabel1: ink,
+      gitBranchLabel0: leaf,
+      gitBranchLabel1: leaf,
       gitBranchLabel2: ink,
       gitBranchLabel3: leaf,
-      gitBranchLabel4: ink,
+      gitBranchLabel4: leaf,
       gitBranchLabel5: ink,
       gitBranchLabel6: ink,
       gitBranchLabel7: ink,
@@ -576,6 +576,10 @@ function squareBoxFromPath(pathEl) {
 }
 
 function polishDiagramSvg(svg, palette, hostWidth, ownDates) {
+  // The app has styles of its own for these names: an arrow of a menu is turned, a label is set in small letters.
+  for (const el of svg.querySelectorAll('.arrow, .label, .note')) el.classList.remove('arrow', 'label', 'note');
+  // What happened at a time is on white paper otherwise.
+  if (svg.classList.contains('mermaid-timeline')) for (const el of svg.querySelectorAll('.eventWrapper .node-bkg')) el.setAttribute('fill', palette.tint);
   const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
   const vbW = vb.length === 4 ? Number(vb[2]) : 0;
   svg.removeAttribute('width');
