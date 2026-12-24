@@ -21,6 +21,8 @@ import {
   findFirstTag,
   extractPlainTextSimple,
   extractHtmlDocument,
+  cutMarker,
+  collectNoteCalls,
 } from './html-extract.mjs';
 
 // ---------- HTML <head> Metadata Extraction ----------
@@ -198,7 +200,7 @@ function makeHtmlFootnoteResolver(footnoteById, referencedSet) {
       resolvedRefs.push({
         fnId,
         mark,
-        canStripMarker: Boolean(ref.canStripMarker),
+        canStripMarker: Boolean(ref.canStripMarker || (fnEntry.called && ref.mark === fnEntry.mark)),
         markerStart: typeof ref.markerStart === 'number' ? ref.markerStart : (typeof ref.at === 'number' ? ref.at : block.text.length),
         markerEnd: typeof ref.markerEnd === 'number' ? ref.markerEnd : (typeof ref.at === 'number' ? ref.at : block.text.length),
       });
@@ -212,9 +214,8 @@ function makeHtmlFootnoteResolver(footnoteById, referencedSet) {
       .sort((a, b) => b.markerStart - a.markerStart);
 
     for (const rem of toRemove) {
-      const delStart = rem.markerStart;
-      const delLen = rem.markerEnd - rem.markerStart;
-      block.text = block.text.slice(0, delStart) + block.text.slice(delStart + delLen);
+      const { text, delStart, delLen } = cutMarker(block.text, rem);
+      block.text = text;
       shiftRangesOnDelete(block.em, delStart, delLen);
       shiftRangesOnDelete(block.strong, delStart, delLen);
       shiftRangesOnDelete(block.sc, delStart, delLen);
@@ -283,6 +284,7 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
     resolveImage,
     defaultDir: headMeta.dir,
     defaultLang: headMeta.lang,
+    noteCalls: collectNoteCalls(html, filename || 'document.html'),
   });
 
   // Filter out chapter-marker / fn-inline pseudo-items while tracking inline footnotes
@@ -310,16 +312,20 @@ export async function importHtmlBuffer(archiveDir, buffer, filename = 'document.
     sec.resolveBlockFootnotes = resolveBlockFootnotes;
   }
 
-  // Keep any unreferenced inline footnotes attached so no note text is ever dropped
-  const referencedFrags = new Set();
-  for (const it of contentItems) {
-    for (const ref of it.fnHrefs || []) referencedFrags.add(ref.frag);
+  // No note text is ever dropped. A title keeps no mark: a note called there stands with the words below that title, and
+  // one that nothing calls at the end.
+  const home = new Map(sections.flatMap((sec) => sec.bodyItems.map((it) => [it, sec])));
+  const referencedFrags = new Set([...home.keys()].flatMap((it) => (it.fnHrefs || []).map((ref) => ref.frag)));
+  const titleOf = new Map();   // fragment -> the chapter whose title calls it
+  for (const [i, it] of contentItems.entries()) {
+    if (home.has(it) || !it.fnHrefs?.length) continue;
+    const sec = home.get(contentItems.slice(i + 1).find((x) => home.has(x)));
+    for (const ref of it.fnHrefs) if (sec && !titleOf.has(ref.frag)) titleOf.set(ref.frag, sec);
   }
-  const unreferencedFns = docData.footnoteEntries.filter(
-    (fn) => !fn.allIds.some((id) => referencedFrags.has(id))
-  );
-  if (unreferencedFns.length > 0 && sections.length > 0) {
-    sections[sections.length - 1].extraFootnotes = unreferencedFns.map((fn) => ({ key: fn, fnData: fn }));
+  for (const fn of docData.footnoteEntries) {
+    if (fn.allIds.some((id) => referencedFrags.has(id))) continue;
+    const sec = titleOf.get(fn.allIds.find((id) => titleOf.has(id))) || sections[sections.length - 1];
+    (sec.extraFootnotes ||= []).push({ key: fn, fnData: fn });
   }
 
   // Keep any collected PG boilerplate in a backmatter section at the end

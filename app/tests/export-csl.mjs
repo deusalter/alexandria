@@ -487,6 +487,17 @@ try {
     assert.match((await importDraftBuffer(archiveDir, zip.toBuffer(), 'said.docx')).chapters.map((c) => c.text).join('\n'), /See note 1, or note 1 above, or 1\./);
   });
 
+  await check('A style that points back names the number that is printed, after a footnote in a footnote and a citation nobody can resolve', async () => {
+    const said = async (texts) => {
+      const { manuscript: ms } = await createManuscript(archiveDir, { title: 'Pointing Back', kind: 'essay' }), how = { preset: 'essay', citationStyle: 'house-back' };
+      for (const [i, text] of texts.entries()) await saveManuscriptChapter(archiveDir, ms.id, i + 1, { title: 'Part ' + (i + 1), text });
+      const plain = (x) => x.replace(/<[^>]+>/g, ''), epub = new AdmZip((await exportManuscriptEpub(archiveDir, ms.id, how)).buffer);
+      return [plain(new AdmZip((await exportManuscriptDocx(archiveDir, ms.id, how)).buffer).readAsText('word/footnotes.xml')), epub.getEntries().filter((e) => /ch\d+\.xhtml$/.test(e.entryName)).map((e) => plain(e.getData().toString('utf8'))).join(' '), plain((await buildBook(archiveDir, ms.id, { ...how, hyphenate: false })).html)].map((x) => [...x.matchAll(/(\w+) \(n (\d+)\) \d/g)].map((m) => m[1] + ' ' + m[2]));
+    };
+    for (const got of await said(['Body[^a] then [@melville-moby-dick, 5].\n\n[^a]: Outer.[^b]\n\n[^b]: Inner [@plato-phaedrus, 1].', 'Second [@melville-moby-dick, 9] and [@plato-phaedrus, 2].'])) assert.deepEqual(got, ['Melville 2', 'Plato 1']);
+    for (const got of await said(['Bad [@nobody] then [@melville-moby-dick, 5] then [@melville-moby-dick, 7].', 'Next [@plato-phaedrus, 1] and [@melville-moby-dick, 9].', 'Back [@plato-phaedrus, 2].'])) assert.deepEqual(got, ['Melville 1', 'Melville 1', 'Plato 3']);
+  });
+
   await check('All three formats and every style keep every citation across body, short footnotes, and long multi-paragraph footnotes with exact reference count', async () => {
     const { manuscript: dfMs } = await createManuscript(archiveDir, {
       title: 'Discursive Notes',
