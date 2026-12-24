@@ -36,7 +36,9 @@ import {
   updateProposedNoteStatus,
   deleteProposedNote,
 } from '../memory/index.mjs';
-import { loadArchive } from '../archive.mjs';
+import { getTextById, loadArchive } from '../archive.mjs';
+import { broadcastArchiveChange } from '../events.mjs';
+import { chapterOfNote, placeOf } from '../../ui/desk/proposed-place.js';
 import {
   getExternalMcpStatus,
   changeExternalLimits,
@@ -535,8 +537,25 @@ export const routes = [
       const body = await readJsonBody(req);
       const status = typeof body?.status === 'string' ? body.status.trim() : '';
       if (!status) throw httpError(400, 'status is required.');
-      const proposal = await updateProposedNoteStatus(archiveDir, params.id, status);
-      sendJson(res, 200, { proposal });
+      const was = body.was && typeof body.was === 'object' ? body.was : null;
+      let at = null;
+      if (status === 'accepted') {
+        const its = (await listProposedNotes(archiveDir)).filter((p) => p.id === params.id);
+        const p = its.find((x) => was && x.note === was.note) || its[0];
+        // A claim you took from an errand has its passage from there.
+        if (p?.source) {
+          at = placeOf(p, await getTextById(archiveDir, chapterOfNote(p)));
+          if (!at) return sendJson(res, 409, { error: 'The passage of this note is gone.', gone: true, proposal: p });
+        }
+      }
+      try {
+        const proposal = await updateProposedNoteStatus(archiveDir, params.id, status, { was, place: at?.place });
+        broadcastArchiveChange(archiveDir, [{ kind: 'proposal', action: 'change', id: params.id }]);
+        sendJson(res, 200, { proposal });
+      } catch (err) {
+        if (!err?.proposal) throw err;
+        sendJson(res, 409, { error: err.message, proposal: err.proposal });
+      }
     },
   },
   {
@@ -544,6 +563,7 @@ export const routes = [
     path: '/api/proposals/:id',
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const trashed = await deleteProposedNote(archiveDir, params.id);
+      broadcastArchiveChange(archiveDir, [{ kind: 'proposal', action: 'removed', id: params.id }]);
       sendJson(res, 200, { trashed });
     },
   },

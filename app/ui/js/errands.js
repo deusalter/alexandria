@@ -5,6 +5,7 @@ import { emit, on } from './bus.js';
 import { h } from './dom.js';
 import { arrow, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
+import { ofErrand } from './proposed.js';
 import { go, hrefFor } from './router.js';
 
 export const errands = { list: null, failed: false };
@@ -201,13 +202,13 @@ export function slip({ book, anchor, agent, question, cancel, gone }) {
 }
 
 // ---------- what you took ----------
-/* Claims you took, from an errand or from two agents, stand in the margin of the book, signed. They are asked for once, and again when an errand changes. */
+/* What you took, a claim from an errand or from two agents or a note an agent proposed, stands in the margin of the book, signed. It is asked for once, and again when one of them changes. */
 let taken = null;
 function loadTaken() {
   return api('GET', '/api/proposals?status=accepted').then(
     r => {
       const was = JSON.stringify(taken || []);
-      taken = r.proposals.filter(p => !p.source && /^[es]-\d+: /.test(p.reason || ''));
+      taken = r.proposals;
       if (JSON.stringify(taken) !== was) emit('taken');
     },
     () => {},
@@ -216,11 +217,13 @@ function loadTaken() {
 export const takenAgain = () => taken && loadTaken();
 on('errands', takenAgain);
 on('two:changed', takenAgain);
-/** Those that stand in a chapter: { id, agent, target, text, from, disputed? }. `beside` gives the paragraph a passage stands beside: itself, or for a footnote the one it hangs on. from: the errand or the conversation. disputed: { agent, note }, what the other of two agents holds against it. */
+on('proposed:changed', takenAgain);
+/** Those that stand in a chapter: { id, agent, target, text, from, disputed? }. `beside` gives the paragraph a passage stands beside: itself, or for a footnote the one it hangs on. from: the errand or the conversation, null for a note that was proposed. disputed: { agent, note }, what the other of two agents holds against it. */
 export function takenBeside(beside) {
   if (!taken) {
     taken = [];
     loadTaken();
   }
-  return taken.filter(p => beside(p.target)).map(p => ({ id: p.id, agent: p.agent, target: beside(p.target), text: p.note, from: p.reason.split(':')[0], disputed: p.disputed || null }));
+  const at = p => beside(p.place || p.target);
+  return taken.filter(at).map(p => ({ id: p.id, agent: p.agent, target: at(p), text: p.note, from: ofErrand(p) ? p.reason.split(':')[0] : null, disputed: p.disputed || null }));
 }

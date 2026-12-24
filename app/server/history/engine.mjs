@@ -488,7 +488,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     };
   }
   if (top === 'proposals') {
-    return { domain: 'proposals', title: stem, openRoute: '#human-memory' };
+    return { domain: 'proposals', title: stem, openRoute: '#proposed' };
   }
   if (top === 'privacy') {
     return { domain: 'privacy', title: stem, openRoute: '#settings' };

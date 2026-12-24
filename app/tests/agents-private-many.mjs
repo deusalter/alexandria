@@ -84,9 +84,9 @@ try {
     const { text } = await client.call('search_archive', { query: 'anna' }); ok(/that day\.md/.test(text) && !/day-\d/.test(text), text.slice(0, 900));
     const one = (await client.call('search_archive', { query: 'anna', kind: 'memory', limit: 2 })).text; ok(/h-2025-03-01/.test(one), one.slice(0, 900));
   });
-  await check('a quotation cannot be used to try a hidden name, and one with the name left out is found', async () => {
+  await check('a quotation cannot be used to try a hidden name in a draft', async () => {
     const propose = (quote) => inside.call('propose_note', { target: `${manuscript.id}/01`, note: 'x', quote }), right = await propose('after [[Shut/Fjord'), wrong = await propose('after [[Shut/Other');
-    ok(right.refused && right.text === wrong.text, `a right guess says "${right.text}", a wrong one "${wrong.text}"`); ok(!(await propose('left the table')).refused, 'an open quotation is refused');
+    ok(right.refused && right.text === wrong.text, `a right guess says "${right.text}", a wrong one "${wrong.text}"`); ok((await propose('left the table')).text === wrong.text, 'an open quotation is told from a hidden one: only a book has a margin for notes');
   });
   await check('a card to an open page stays on its canvas, also when a private page has the same name', async () => {
     const { text } = await client.call('read_passage', { ref: 'note:Board.canvas' }); ok(/"Index\.md"/.test(text) && /an edge/.test(text), `the card is gone: ${text}`); ok(!/Fjord/.test(text), `the private one is named: ${text}`);

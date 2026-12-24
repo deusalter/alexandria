@@ -334,17 +334,18 @@ async function run() {
         assert.equal(Boolean(injRead.result.isError), false);
         assert.ok(injRead.result.content[0].text.includes('<\\/archive-material>'), 'Unescaped closing material fence');
 
-        // A note it would propose is shown on no screen, so it is neither offered nor taken.
+        // A note it proposes waits, signed, and the person's own notes stay as they are.
         const offered = (await allowed.request('tools/list')).result.tools.map((x) => x.name);
-        assert.ok(offered.includes('search_archive') && !offered.includes('propose_note'), offered.join(', '));
-        const prop = await allowed.request('tools/call', { name: 'propose_note', arguments: { target: 't-harbor-1:1', note: 'Cross-reference with spring tide note.' } });
-        assert.match(prop.result.content[0].text, /Unknown tool/);
-        assert.equal(prop.result.isError, true);
-        assert.deepEqual(await listProposedNotes(archiveDir, { agent: 'codex' }), []);
+        assert.ok(offered.includes('propose_note'), offered.join(', '));
+        const prop = await allowed.request('tools/call', { name: 'propose_note', arguments: { target: 't-harbor-1:1', quote: 'brass benchmark', note: 'Cross-reference with spring tide note.' } });
+        assert.equal(Boolean(prop.result.isError), false, prop.result.content[0].text);
+        const proposals = await listProposedNotes(archiveDir, { agent: 'codex' });
+        assert.deepEqual(proposals.map((p) => [p.source, p.untrustedData, p.agent, p.status]), [['external-mcp', true, 'codex', 'pending']]);
 
         // Outbound log shows external-mcp source, tool, and query
         const extLogs = await listOutbound(archiveDir, { source: 'external-mcp', agent: 'codex' });
         assert.ok(extLogs.some((r) => r.tool === 'search_archive' && r.query === 'benchmark'));
+        assert.ok(extLogs.some((r) => r.tool === 'propose_note'));
       } finally {
         await allowed.close();
       }
@@ -819,6 +820,7 @@ async function run() {
           const failing = assert.rejects(connectExternalAgent(archiveDir, 'claude'), /No\./);
           await trying;
           const { updatedAt } = await getExternalMcpConfig(archiveDir);
+          await new Promise((r) => setTimeout(r, 5)); // so that the next change is written at another time than this one
           const changing = changeExternalLimits(archiveDir, patch);
           while ((await getExternalMcpConfig(archiveDir)).updatedAt === updatedAt) await new Promise((r) => setTimeout(r, 5));
           finish();
@@ -861,6 +863,7 @@ async function run() {
           let narrower = null;
           if (name !== 'connect') {
             const { updatedAt } = await getExternalMcpConfig(archiveDir);
+            await new Promise((r) => setTimeout(r, 5)); // so that the next change is written at another time than this one
             narrower = changeExternalLimits(archiveDir, { projects: [allowedProject] });
             while ((await getExternalMcpConfig(archiveDir)).updatedAt === updatedAt) await new Promise((r) => setTimeout(r, 5));
           }
@@ -950,6 +953,7 @@ async function run() {
           const failed = assert.rejects(connecting, /No\./);
           await adding;
           const { updatedAt } = await getExternalMcpConfig(archiveDir);
+          await new Promise((r) => setTimeout(r, 5)); // so that the next change is written at another time than this one
           const changing = changeExternalLimits(archiveDir, patch);
           // The change is written before it waits for the connection.
           while ((await getExternalMcpConfig(archiveDir)).updatedAt === updatedAt) await new Promise((r) => setTimeout(r, 5));
