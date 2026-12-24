@@ -274,6 +274,62 @@ try {
     }
   });
 
+  await runner.check('a graph drawn anew for the night leaves the keyboard, the list and the card where they are', async () => {
+    await at('graph');
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Pixelfield');
+    await ready();
+    await page.evaluate(() => {
+      window.heard = [];
+      addEventListener('message', e => e.data?.again && window.heard.push(e.data.type));
+    });
+    const now = () =>
+      page.evaluate(() => {
+        const a = document.activeElement;
+        return JSON.stringify({
+          at: [a.className, a.value ?? a.textContent],
+          card: document.querySelector('.gc:not([hidden]) h2')?.textContent,
+          scrolled: document.querySelector('.gc')?.scrollTop,
+          hits: document.querySelector('.gfoot-hits:not([hidden])')?.textContent,
+        });
+      });
+    const stays = async (where, answers) => {
+      const before = await now();
+      await page.evaluate(() => (window.heard = []));
+      await key('Alt+d');
+      await page.waitForFunction(all => all.every(t => window.heard.includes(t)), answers);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      must((await now()) === before, `${where}: ${before}, and after the light changed: ${await now()}`);
+    };
+    const find = async () => {
+      await key('/');
+      await page.keyboard.type(book.title);
+      await page.waitForSelector('.gfoot-hits button');
+    };
+    await find();
+    await page.keyboard.press('ArrowUp');
+    must(await page.evaluate(() => !!document.activeElement.closest('.gfoot-hits')), 'the keyboard is not in the list');
+    await stays('on what was found', ['graph.found']);
+    await page.keyboard.press('Enter');
+    await card.waitFor();
+    await page.locator('.gc-ties button').last().focus();
+    await stays('on the last tie', ['graph.select']);
+    await page.focus('.gfoot-which');
+    await stays('on the graph’s name', ['graph.select']);
+    await find();
+    await stays('in Find, with a card open', ['graph.found', 'graph.select']);
+    await key('Escape');
+    // What you press while it is being drawn is not lost.
+    await page.evaluate(() => (window.heard = []));
+    await key('Alt+d');
+    const tie = page.locator('.gc-ties button[data-inside="1"]').last(),
+      name = await tie.locator('.gc-to').textContent();
+    must((await page.getAttribute('#graph-host', 'data-state')) === 'loading', 'it is not being drawn');
+    await tie.click();
+    await page.waitForFunction(n => document.querySelector('.gc:not([hidden]) h2')?.textContent === n, name);
+    await key('Escape');
+  });
+
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

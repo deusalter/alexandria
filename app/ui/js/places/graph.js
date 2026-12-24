@@ -115,6 +115,7 @@ let chosen = null, // what the card is about and what Find looks for, as the dra
   sought = null;
 const tell = message => {
   if (message.op === 'find') sought = message.text ? message : null;
+  else if (!G.ready && ['go', 'link'].includes(message.op)) chosen = message; // it is told when it can hear
   return G.post({ type: 'graph.control', ...message });
 };
 /** Closes the card and gives back the view you had, or empties Find. True if there was anything to close. */
@@ -147,13 +148,13 @@ window.addEventListener('message', ev => {
   }
   if (!G.shown || !card || ev.source !== G.win()) return;
   if (m.type === 'graph.select') {
-    if (m.node) card.node(m.node);
-    else card.close();
+    if (!m.node) card.close();
+    else if (!m.again || !card.shows(m)) card.node(m.node);
     chosen = m.node && { op: 'go', id: m.node.id };
     state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
   } else if (m.type === 'graph.link') {
     const { source, target } = m.link;
-    card.link(m.link);
+    if (!m.again || !card.shows(m)) card.link(m.link);
     chosen = { op: 'link', id: m.link.id };
     state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
   }
@@ -170,7 +171,7 @@ function markReady(gid) {
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
-  if (G.shown) for (const m of [sought, chosen]) if (m) tell(m);
+  if (G.shown) for (const m of [sought, chosen]) if (m) tell({ ...m, again: true });
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
