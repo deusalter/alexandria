@@ -68,12 +68,12 @@ const checks = [
     assert.equal(await blinks(), 'auto', 'it blinks while you write');
     await page.waitForFunction(() => getComputedStyle(document.activeElement).caretAnimation === 'manual');
     await app.quiet('The Studio with the cursor in it');
-    assert.equal(await app.drawn(3000), 0, 'nothing is drawn');
+    assert.ok(await app.undrawn(3000), 'nothing is drawn');
     const [seen, without] = [await page.screenshot({ caret: 'initial' }), await page.screenshot({ caret: 'hide' })];
     assert.ok(!seen.equals(without), 'the cursor stands there');
     await page.keyboard.press('ArrowLeft');
     assert.equal(await blinks(), 'auto', 'it blinks again when you go on');
-    assert.ok(await app.drawn(3000) >= 3, 'and is drawn');
+    assert.equal(await app.undrawn(1100, 4000), false, 'and is drawn');
     return app;
   }],
   ['a note that was written elsewhere while words in it are selected', async () => {
