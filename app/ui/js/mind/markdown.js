@@ -286,6 +286,13 @@ export function inline(text, ctx) {
   return out;
 }
 
+/** The words of a line as they are said: without its footnotes, and a space where it breaks. */
+function plain(line) {
+  const words = line.cloneNode(true);
+  for (const x of words.querySelectorAll('.md-fn-ref, .md-fn-inline-wrap')) x.remove();
+  for (const x of words.querySelectorAll('br')) x.replaceWith(' ');
+  return words.textContent.replace(/\s+/g, ' ').trim();
+}
 function list(src, ctx, base) {
   const root = { depth: -1, el: null, kids: [] };
   const stack = [root];
@@ -325,8 +332,11 @@ function list(src, ctx, base) {
     return h(
       ordered ? 'ol' : 'ul',
       { start: ordered && kids[0].n !== 1 ? kids[0].n : null },
-      kids.map(k =>
-        h(
+      kids.map(k => {
+        const said = h('span', runs(k.body.join('')), inline(k.body.join(''), ctx)),
+          is = k.box && (TASK_LABELS[k.box.mark] || 'Task'), // done or not is heard from the box itself
+          task = plain(said);
+        return h(
           'li',
           {
             class: k.box ? 'md-task' + (k.box.on ? ' done' : '') + (k.box.mark === '-' ? ' cancelled' : '') : null,
@@ -338,7 +348,7 @@ function list(src, ctx, base) {
                 class: 'md-box',
                 role: 'checkbox',
                 'aria-checked': String(k.box.on),
-                'aria-label': TASK_LABELS[k.box.mark] || 'Task',
+                'aria-label': !task ? is : /[ xX]/.test(k.box.mark) ? task : `${task}, ${is}`,
                 'data-task': k.box.mark,
                 onclick: e => {
                   e.stopPropagation();
@@ -346,10 +356,10 @@ function list(src, ctx, base) {
                 },
               })
             : null,
-          h('span', runs(k.body.join('')), inline(k.body.join(''), ctx)),
+          said,
           k.kids.length ? draw(k.kids) : null,
-        ),
-      ),
+        );
+      }),
     );
   };
   return root.kids.length ? draw(root.kids) : h('p', null, src);
