@@ -53,6 +53,7 @@ export function bodies(page) {
     }
     for (const g of grow) put(g, g.lo);
   }
+  let was = ''; const room = () => [page.clientWidth, page.clientHeight, ...minds.map((m) => m.offsetHeight)].join();
   function fit() {
     if (!page.isConnected) return;
     ground.replaceChildren(); over.replaceChildren(); ground.style.height = over.style.height = '0';
@@ -64,7 +65,7 @@ export function bodies(page) {
       CROWD.forEach((_, n) => { wide(parts.map((p) => (p.at(-1).said.length > MANY ? n : 0))); parts.forEach((p, i) => { const high = Math.max(...p.map((x) => x.words.offsetHeight)); if (high < best[i][0]) best[i] = [high, n]; }); });
       wide(best.map((x) => x[1]));
     }
-    fill(); draw();
+    fill(); draw(); was = room();
   }
   function draw() {
     const o = page.getBoundingClientRect(), up = page.scrollTop, box = (r) => [r.left - o.left, r.top - o.top + up, r.right - o.left, r.bottom - o.top + up], w = page.clientWidth, h = page.scrollHeight;
@@ -80,7 +81,7 @@ export function bodies(page) {
   const wait = coming('minds'); if (wait) wait.then(fit, () => {});
   fit(); document.fonts.ready.then(fit);
   if (front) requestAnimationFrame(() => setTimeout(() => { if (page.isConnected && !page.scrollTop && tight()) page.scrollTop = front.offsetTop - 24 * scale; })); // the one you brought forward is in sight
-  let was = ''; const watch = new ResizeObserver(() => { const now = page.clientWidth + ' ' + page.clientHeight; if (now !== was) { was = now; fit(); } }); was = page.clientWidth + ' ' + page.clientHeight; watch.observe(page);
+  const watch = new ResizeObserver(() => requestAnimationFrame(() => { if (room() !== was) fit(); })); for (const e of [page, ...minds]) watch.observe(e);
   return () => watch.disconnect();
 }
 

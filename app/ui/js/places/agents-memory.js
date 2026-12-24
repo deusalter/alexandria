@@ -182,7 +182,9 @@ function read(agent) {
       onEvent(kind, data) {
         if (kind === 'reading') {
           it.titles.push(data.title);
-          document.querySelector(`.vc[data-agent=${agent}] .vc-titles`)?.append(h('li', null, data.title));
+          const list = document.querySelector(`.vc[data-agent=${agent}] .vc-titles`);
+          list?.append(h('li', null, data.title));
+          if (list) list.scrollTop = list.scrollHeight;
         } else if (kind === 'claim') {
           put(data.item);
           if (here() && !typing()) redraw();

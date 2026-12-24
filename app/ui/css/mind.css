@@ -944,7 +944,7 @@ html .dk-pile .leaf p { text-decoration: none; }
 .l > .ev > .vc-more { justify-self: end; margin-right: calc(-1 * var(--s-3)); }
 .vc-more { display: flex; margin-bottom: var(--s-4); }
 .vc-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-3); font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
-.vc-titles { flex: 1 0 100%; list-style: none; margin: var(--s-3) 0 0; padding: 0; font-size: var(--t-1); line-height: 1.7; }
+.vc-titles { flex: 1 0 100%; list-style: none; margin: var(--s-3) 0 0; padding: 0; font-size: var(--t-1); line-height: 1.7; height: 6.8em; overflow-y: auto; } /* four titles, the latest in sight: the minds keep still while it reads */
 .vc-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); }
 .mind .vc-ask p { flex: 1 0 100%; margin: 0; font: var(--t-3)/1.45 var(--f-label); color: var(--ground-ink); text-wrap: pretty; }
 .vc-away { font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
