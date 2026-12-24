@@ -32,9 +32,10 @@ That she knew the boat was overloaded. She had written down the weight.
 `;
 export async function prepare(dir) {
   const put = (file, text) => { const at = path.join(dir, file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, typeof text === 'string' ? text : JSON.stringify(text, null, 2) + '\n'); };
-  const id = 'ms-the-salt-assize', all = CHAPTERS.map(([title, long], i) => ({ id: `${id}/${String(i + 1).padStart(2, '0')}`, n: i + 1, title, file: `${String(i + 1).padStart(2, '0')}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`, long }));
-  all.forEach((c) => put(`manuscripts/${id}/${c.file}`, (c.long ? Array(c.long).fill(FILL).join('\n\n') : seven(process.env.TEAM_BEFORE ? BEFORE : AFTER)) + '\n'));
-  put(`manuscripts/${id}/manuscript.json`, { id, title: 'The Salt Assize', kind: 'novel', parts: [], chapters: all.map(({ long, ...c }) => c) });
+  for (const before of [false, true]) {
+  const id = before ? 'ms-salt-before' : 'ms-the-salt-assize', all = CHAPTERS.map(([title, long], i) => ({ id: `${id}/${String(i + 1).padStart(2, '0')}`, n: i + 1, title, file: `${String(i + 1).padStart(2, '0')}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`, long }));
+  all.forEach((c) => put(`manuscripts/${id}/${c.file}`, (c.long ? Array(c.long).fill(FILL).join('\n\n') : seven(before ? BEFORE : AFTER)) + '\n'));
+  put(`manuscripts/${id}/manuscript.json`, { id, title: 'The Salt Assize', kind: 'novel', parts: [], chapters: all.map(({ long, ...c }) => c) }); }
   put('memory/notes/The Salt Assize/Characters/Ines Quarrie.md', INES); put('memory/notes/The Salt Assize/Characters/Tobit Quarrie.md', 'Her brother.\n'); put('memory/notes/The Salt Assize/World/The salt law.md', 'A short measure is a hanging matter if it is sworn to.\n');
 }
 
@@ -133,6 +134,6 @@ const draw = async ([scene, A]) => {
 
 export default async ({ page, place, shot }) => {
   await page.addStyleTag({ content: CSS }); await page.evaluate(() => { window.CSS_ = window.CSS; });
-  const A = { before: BEFORE.slice(0, 60), after: AFTER, chapters: CHAPTERS }, scenes = place.startsWith('human-memory') ? ['person'] : (process.env.TEAM_BEFORE ? ['ask'] : ['back', 'line', 'plies']);
+  const A = { before: BEFORE.slice(0, 60), after: AFTER, chapters: CHAPTERS }, scenes = place.startsWith('human-memory') ? ['person'] : (place.includes('salt-before') ? ['ask'] : ['back', 'line', 'plies']);
   for (const scene of scenes) { await page.evaluate(draw, [scene, A]); await page.waitForTimeout(150); await shot(scene); }
 };
