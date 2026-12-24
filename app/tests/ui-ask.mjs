@@ -130,7 +130,8 @@ try {
       must(now === was, `the page is another: ${JSON.stringify([was, now])}`);
     }
   });
-
+  await at('reader/' + book.text);
+  await page.waitForSelector('[data-block]');
   const quote = await page.evaluate(() => {
     const block = [...document.querySelectorAll('p[data-block], [data-block]')].find(b => b.textContent.length > 60);
     const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
