@@ -48,6 +48,9 @@ export function openBook(ctx, id) {
   const chapters = texts.map((t) => ({ id: t.id, title: t.title || t.short || '', label: label(t), depth: Math.max(0, (t.depth ?? t.tocPath?.length ?? 1) - 1), matter: t.matter,
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
+  // The chapters whose name has these words. "Chapter 4" finds the one that is printed "CHAPTER IV", though only that is shown.
+  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ').toLowerCase()])), named = (q) => chapters.filter((c) => names.get(c.id).includes(q.toLowerCase()));
+
   function shapeChapter(textId, t) {
     const blocks = t.blocks || [], notes = t.footnotes || [];
     // Older imports leave the printed mark in the words. It is then the link itself, and still counts as text.
@@ -140,7 +143,7 @@ export function openBook(ctx, id) {
     } }); }
     return out;
   }
-  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, find, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
+  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, named, find, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
 // AR, ar and iw_IL, he-IL are the same languages.
 const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).replaceAll('_', '-'))[0]; } catch { return code; } };

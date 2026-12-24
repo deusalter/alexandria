@@ -1240,7 +1240,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         blank: false,
       });
       if (isFirstChapterPage) {
-        chapterStarts.push({ title: runningHead, physicalPage, folio: bodyFolio, side: nextSheet.dataset.side });
+        chapterStarts.push({ title: runningHead, physicalPage, folio: bodyFolio, side: nextSheet.dataset.side, files: [sec.dataset.file].filter(Boolean) });
       }
       isFirstChapterPage = false;
 
@@ -1432,10 +1432,11 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     }
   }
 
-  // The parts of an essay begin where their titles stand.
+  // The parts of an essay begin where their titles stand; several can begin on one page.
   for (const el of output.querySelectorAll('.section-title')) {
     const sh = el.closest('.book-sheet'), page = Number(sh.dataset.page), last = chapterStarts[chapterStarts.length - 1];
-    if (last && last.physicalPage < page) chapterStarts.push({ title: el.textContent.replace(/\\u00AD/g, ''), physicalPage: page, folio: last.folio + page - last.physicalPage, side: sh.dataset.side });
+    if (last && last.physicalPage < page) chapterStarts.push({ title: el.textContent.replace(/\\u00AD/g, ''), physicalPage: page, folio: last.folio + page - last.physicalPage, side: sh.dataset.side, files: [el.dataset.file].filter(Boolean) });
+    else if (last && el.dataset.file && !last.files.includes(el.dataset.file)) last.files.push(el.dataset.file);
   }
   source.remove();
   let overflowSheets = 0;
@@ -2694,7 +2695,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
 
     if (runsOn) {
       const own = chDisplayTitle && (ms.chapters.length > 1 || headingInlines?.some((n) => n.type !== 'text') || chDisplayTitle.toLowerCase() !== displayTitle.toLowerCase());
-      if (own) essay.flow.push(`<h2 class="flow-block flow-heading section-title"${line(chDisplayTitle)}>${h1Html}</h2>`);
+      if (own) essay.flow.push(`<h2 class="flow-block flow-heading section-title" data-file="${escapeXml(ch.file)}"${line(chDisplayTitle)}>${h1Html}</h2>`);
       else if (idx > 0) essay.flow.push('<p class="flow-block scene-break" aria-label="Scene break">*&#x2002;*&#x2002;*</p>');
       essay.flow.push(flowHtml);
       essay.notes.push(fnTemplates);
@@ -2702,7 +2703,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
     }
 
     sections.push(
-      `<section data-kind="chapter" data-running-head="${escapeXml(runningLabel)}">` +
+      `<section data-kind="chapter" data-file="${escapeXml(ch.file)}" data-running-head="${escapeXml(runningLabel)}">` +
       `<header class="chapter-opener">${numLine}${titleLine}<div class="ch-rule"></div></header>` +
       `<div class="flow-content">${flowHtml || '<p class="flow-block body-para first-para">&#160;</p>'}</div>` +
       `${fnTemplates}</section>`
@@ -2738,7 +2739,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   if (runsOn) {
     const words = ms.epigraph ? (typeof ms.epigraph === 'string' ? ms.epigraph : ms.epigraph.text) : '', from = ms.epigraph?.source || ms.epigraph?.attribution || '', smart = (t) => (smartTypography ? smartenText(t) : t);
     sections.push(
-      `<section data-kind="chapter" data-running-head="${escapeXml(bookRunningHead)}">` +
+      `<section data-kind="chapter" data-file="${escapeXml(ms.chapters[0].file)}" data-running-head="${escapeXml(bookRunningHead)}">` +
       `<header class="chapter-opener essay-opener"><h1${line(displayTitle)}>${escapeXml(displayTitle)}</h1>` +
       (displaySubtitle ? `<p class="es-subtitle"${line(displaySubtitle)}>${escapeXml(displaySubtitle)}</p>` : '') +
       (displayAuthor ? `<p class="es-author"${line(displayAuthor)}>${escapeXml(displayAuthor)}</p>` : '') +
