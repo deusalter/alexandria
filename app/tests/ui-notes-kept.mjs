@@ -276,12 +276,23 @@ try {
     await page.waitForTimeout(100);
     const [there, cell] = [await where(), await box.boundingBox()];
     must(Math.abs(there.y + there.height / 2 - cell.y - cell.height / 2) < 8, 'it is not beside the cell you write in');
+    // Words too long for the cell break in it where they broke before.
+    put('Garden/Long.md', 'Above.\n\n| One | Two |\n| --- | --- |\n| plain | ' + 'a'.repeat(44) + ' ' + 'b'.repeat(44) + ' [[Seen\\|deep]] |\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Long.md');
+    await name.waitFor();
+    await page.locator('.sheet td', { hasText: 'plain' }).click();
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.querySelector('.md-edit')?.value.endsWith('[[Seen|deep]]'));
+    await page.waitForTimeout(100);
+    const [deep, tall] = [await where(), await box.boundingBox()];
+    must(deep.y + deep.height / 2 < tall.y + tall.height && deep.y + deep.height / 2 > tall.y + tall.height / 2, 'it is not beside the last line of the cell: ' + JSON.stringify([deep, tall]));
   });
 
   await runner.check('it stands by the link you see: not by one that is folded away, and not by one that is code', async () => {
     put('Garden/Buoy.md', 'It rocks.\n');
     put('Garden/Folds.md', '> [!note]- Folded\n> [[Seen]] is in here.\n\nThen the [[Buoy]].\n\n' + 'Words between them.\n\n'.repeat(12) + 'And [[Seen]].\n');
-    put('Garden/Coded.md', '---\nrelated: "[[Buoy]]"\n---\n\nOne writes `[[Seen]]` for it.\n\n' + 'Words between them.\n\n'.repeat(6) + 'And [[Seen]].\n');
+    put('Garden/Coded.md', '---\nrelated: "[[Buoy]]"\n---\n\nOne writes `[[Seen]]` or $[[Seen]]$ for it.\n\n' + 'Words between them.\n\n'.repeat(6) + 'And [[Seen]].\n\n' + 'Words after them.\n\n'.repeat(6) + 'A \\` then the [[Path]] and \\` too.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     /** How far each name is from the last link to it that is drawn. */
     const off = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.mg-to:not([hidden])')].map(x => { const r = x.querySelector('.mg-title').getBoundingClientRect(), a = [...document.querySelectorAll('.sheet a.wl')].filter(y => y.getAttribute('href') === x.getAttribute('href') && y.getClientRects().length).at(-1)?.getClientRects()[0]; return [x.querySelector('.mg-title').textContent, a ? Math.round(Math.abs(r.y + r.height / 2 - a.y - a.height / 2)) : null]; })));
@@ -289,16 +300,20 @@ try {
     await at('/n/Garden/Folds.md');
     await level(['Buoy', 'Seen'], 'one that is folded away pushes the others down');
     await at('/n/Garden/Coded.md');
-    await level(['Buoy', 'Seen'], 'they do not stand beside their lines');
+    await level(['Buoy', 'Seen', 'Path'], 'they do not stand beside their lines');
     await page.locator('.sheet .md-block', { hasText: 'One writes' }).click({ position: { x: 4, y: 8 } });
     await page.waitForSelector('.md-edit:focus');
     await page.keyboard.type('X');
     await page.waitForTimeout(100);
-    await level(['Buoy', 'Seen'], 'it went to what is only code');
+    await level(['Buoy', 'Seen', 'Path'], 'it went to what is only code');
+    await page.locator('.sheet .md-block', { hasText: 'A ` then' }).click({ position: { x: 4, y: 8 } });
+    await page.waitForFunction(() => document.querySelector('.md-edit')?.value.startsWith('A \\` then'));
+    await page.waitForTimeout(100);
+    must((await page.locator('.mg-to:not([hidden])').count()) === 3, 'a sign that begins no code hid the link after it');
     await page.locator('.sheet .md-front').click({ position: { x: 4, y: 8 } });
     await page.waitForSelector('.md-edit.is-front');
     await page.waitForTimeout(100);
-    must((await page.locator('.mg-to:not([hidden])').count()) === 2, 'what the properties lead to went while you write in them');
+    must((await page.locator('.mg-to:not([hidden])').count()) === 3, 'what the properties lead to went while you write in them');
   });
 
   await runner.check('what a line leads to stands beside it as soon as it is saved, however the link is written', async () => {

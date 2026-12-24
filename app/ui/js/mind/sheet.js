@@ -638,13 +638,13 @@ export function sheet({ text, ctx, onChange, complete }) {
     written(links) {
       if (!open || ['code', 'math', 'comment'].includes(open.kind)) return null;
       const { box, cell } = open,
-        blank = s => s.replace(DEAD, m => ' '.repeat(m.length)),
+        blank = s => s.replace(DEAD, (m, link) => link || ' '.repeat(m.length)),
         live = blank(box.value),
         first = way => {
           const raw = way && (cell ? way.replaceAll('\\|', '|') : way), // in a cell the upright line needs no sign
             seen = raw && blank(raw);
           if (!seen?.trim()) return -1;
-          for (let at = live.indexOf(seen); at >= 0; at = live.indexOf(seen, at + 1)) if (box.value[at - 1] !== '!' && box.value.startsWith(raw, at)) return at; // after ! it is shown, not led to
+          for (let at = live.indexOf(seen); at >= 0; at = live.indexOf(seen, at + 1)) if (live[at - 1] !== '!' && box.value.startsWith(raw, at)) return at; // after ! it is shown, not led to
           return -1;
         },
         places = links.map(ways => ways.map(first).filter(at => at >= 0)).map(ats => (ats.length ? Math.min(...ats) : -1)),
@@ -740,16 +740,16 @@ function twin(box) {
         position: 'absolute',
         visibility: 'hidden',
         whiteSpace: 'pre-wrap',
-        overflowWrap: 'break-word',
         width: c.width, // to the fraction: a cell is as wide as its words
       },
     });
-  for (const p of ['font', 'fontSizeAdjust', 'lineHeight', 'letterSpacing', 'padding', 'boxSizing', 'textIndent', 'tabSize']) m.style[p] = c[p];
+  for (const p of ['font', 'fontSizeAdjust', 'lineHeight', 'letterSpacing', 'wordSpacing', 'textTransform', 'overflowWrap', 'padding', 'boxSizing', 'textIndent', 'tabSize']) m.style[p] = c[p];
   return m;
 }
+/** What looks like a link and is none: in code, in a comment, in mathematics, after a backslash. A link itself is passed over whole. */
+const DEAD =
+  /(\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\([^)\n]+\))|\\[[!`$%\\]|(`+)(?!`)[\s\S]*?(?<!`)\2(?!`)|%%[\s\S]*?%%|\$\$[^$\n]+?\$\$|(?<!\$)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s|\\)\$(?!\$|\d)/g;
 /** The words of a field, laid out as it lays them, so that a place in them can be measured. Whoever asks takes it away. */
-/** What looks like a link and is none: in code, in a comment, after a backslash. */
-const DEAD = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|%%[\s\S]*?%%|\\[[!]/g;
 function copyOf(box, into, ...words) {
   const m = twin(box);
   m.append(...words);
