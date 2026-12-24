@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDiscoverySettings, reserveUsageSlot } from '../server/connections/store.mjs';
 import { isExcluded, markUnsent, recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
+import { visits } from '../ui/js/places/agents-visits.js';
 import { isNoteAllowedForAgents, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, startRealServer, waitForCondition } from './ui-harness.mjs';
 
@@ -94,7 +95,7 @@ try {
 
   await check('Discoveries: what goes out is said, nothing is on before you choose it, and choosing it is a yes to that', async () => {
     const now = () => getDiscoverySettings(dir), line = page.locator('.set-line').filter({ has: page.locator('.see-finding') }), on = () => line.locator('[aria-checked=true]').allInnerTexts();
-    await start(); await line.waitFor(); const much = 'read up to \\d+ things you wrote or marked, and up to \\d+ short passages from your books, notes and drafts, each time it looks and when it makes your morning page';
+    await start(); await line.waitFor(); const much = 'read up to \\d+ things you wrote or marked, and up to \\d+ short passages from your books, notes and drafts, each time it looks or makes your morning page';
     const says = async (words, when) => waitForCondition(async () => new RegExp(words).test(await line.innerText()), `${when}: it does not say what goes out`), asks = `May Claude Code ${much}\\? Never private ones\\.`, may = `Claude Code may ${much}\\. Never private ones\\.`;
     await says(asks, 'Before a yes');
     equal(await on(), ['Off'], 'At first'); await line.getByRole('radio', { name: 'Off' }).focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(200); equal((await now()).mode, 'off', 'An arrow answered');
@@ -140,7 +141,7 @@ try {
     await recordOutbound(dir, { agent: 'claude', source: 'external-mcp', tool: 'search_archive', query: 'lamps', excluded: [{ ref: 'search_archive', matchedExclusion: 'off', reason: 'Access is off.' }] });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
     equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => x.children[1].textContent)), ['Refused · “lamps”', 'Not sent · The Northern Soundings'], 'Sent');
-    await sent.nth(0).click(); equal(await page.locator('.see-sent:visible').innerText(), 'Access is off.', 'Refused'); await sent.nth(0).click();
+    await sent.nth(0).click(); equal(await page.locator('.see-sent:visible > *').allTextContents(), ['Looked for “lamps”', 'Access is off.'], 'Refused'); await sent.nth(0).click();
     await sent.nth(1).click(); ok(/^Codex is not installed on this computer\./.test(await page.locator('.see-sent:visible').innerText()), 'it does not say why it did not leave');
     const air = await page.locator('.see-sent:visible').evaluate(x => x.children[1].getBoundingClientRect().top - x.children[0].getBoundingClientRect().bottom);
     ok(air >= 8, 'the reason touches the passage under it: ' + air);
@@ -172,6 +173,23 @@ try {
     const stands = async agents => { await page.unroute('**/api/agents'); await page.route('**/api/agents', r => r.fulfill({ json: agents })); await start(); await page.waitForFunction(() => [...document.querySelectorAll('.set-agent .set-soft')].every(x => x.textContent)); return page.locator('.set-agent .set-soft').allTextContents(); };
     const here = { installed: true, version: '1.6.3', warning: null, keepsCopy: false };
     equal(await stands([{ id: 'claude', ...here }, { id: 'codex', ...here, warning: 'Warning: a setting is old.' }, { id: 'antigravity', ...here, keepsCopy: true }]), ['1.6.3', '1.6.3. Warning: a setting is old.', '1.6.3. It keeps its own copy of what it is asked.'], 'The rows');
+  });
+
+  await check('one visit from an agent\'s own window is one row: what it asked, in which folder, and step by step what it got', async () => {
+    const from = (tool, more = {}, project = 'Thesis', agent = 'claude') => recordOutbound(dir, { agent, purpose: 'mcp:' + tool, place: 'mcp', source: 'external-mcp', tool, project, ...more });
+    const page1 = (n, text) => ({ ref: 't-x:' + n, workId: work.id, title: 'Soundings · ¶' + n, text });
+    await from('search_archive', { query: 'how deep is the bay', items: [page1(1, 'Twelve fathoms.')], excluded: [{ ref: 'note:Garden/Beds.md' }] });
+    await from('read_passage', { items: [page1(1, 'Twelve fathoms, over shingle.')] }); await from('read_passage', { items: [page1(2, 'Nine, over sand.')] });
+    await from('read_passage', { excluded: [{ ref: 'note:Garden/Beds.md', matchedExclusion: 'note-folder:Garden', reason: 'Marked never to be sent (Garden).' }] });
+    await from('list_notes', { items: [] }, 'Letters', 'codex'); // another agent, in another folder, meanwhile
+    await from('search_archive', { query: 'shingle', items: [] }); await from('add_own_memory', { items: [{ ref: 'cl-u-9', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'You sail in winter.' }] });
+    await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
+    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => [...x.children].slice(0, 3).map(y => y.textContent))), [['Claude Code', '“how deep is the bay” · “shingle”', 'Thesis'], ['Codex', 'Nothing sent', 'Letters']], 'Sent');
+    await sent.nth(0).click();
+    equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Kept from it: Beds', 'Read', 'Soundings · ¶1 | Twelve fathoms, over shingle.', 'Soundings · ¶2 | Nine, over sand.', 'Kept from it: Beds', 'Looked for “shingle”', 'Nothing found', 'Kept in its memory', 'You sail in winter.'], 'Step by step');
+    await sent.nth(0).click();
+    const at = (min, agent = 'claude', source = 'external-mcp') => ({ at: new Date(Date.UTC(2026, 2, 1, 9, min)).toISOString(), agent, source, project: 'Thesis' });
+    equal(visits([at(90), at(50), at(40, 'claude', 'in-app-mcp'), at(35, 'codex'), at(25)]).map(v => v.calls?.length ?? 'one'), [1, 2, 'one', 1], 'Half an hour later it is another visit');
   });
 
   await check('no script failed', () => equal(errors, [], 'Errors'));

@@ -52,7 +52,8 @@ export function makePassage(o) {
       const added = { textId: P.id, block: el.dataset.block, start: hit.start, end: hit.end }, edge = kept?.at(d > 0 ? -1 : 0);
       if (edge?.block === added.block) edge[d > 0 ? 'end' : 'start'] = added[d > 0 ? 'end' : 'start']; else kept?.[d > 0 ? 'push' : 'unshift'](added);
       take(kept || [added]); const m = notes().marked(notes().current());
-      o.announce?.(el._text.slice(hit.start, hit.end) + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
+      const words = [...el.querySelectorAll('[data-as]')].reduce((t, k) => t.replace(k.textContent.replaceAll('\u00ad', ''), () => k.dataset.as), el._text.slice(hit.start, hit.end));   // a key in the guide is said as it is drawn
+      o.announce?.(words + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
     } finally { busy = false; }
   }
   function take(parts) {
