@@ -30,6 +30,7 @@ import {
   normalizeNfcPath,
   parseConflictFilename,
 } from './names.mjs';
+import { madeOf, settleMade } from './made.mjs';
 import { copyIn } from './pages.mjs';
 import {
   mergeGitConflictedJsonl,
@@ -64,6 +65,9 @@ const USER_SCAN_ROOTS = [
   'scholar',
   'summons',
   'templates',
+  'errands',
+  'compositions',
+  'mornings',
 ];
 
 const TEXT_EXTENSIONS = new Set([
@@ -686,6 +690,17 @@ export async function reconcileSyncArchive(
 
         const conflictInfo = await inspectFileIntegrity(fullPath, name, st);
         if (conflictInfo.status === 'missing') continue; // put away since, with another one
+        // What agents made is settled without a question (`made.mjs`).
+        if (madeOf(primaryRel) && conflictInfo.status === 'ok' && (autoMerge || conflictInfo.binary)) {
+          const done = await settleMade(base, primaryRel, { copyAbs: fullPath }).catch(() => false);
+          if (done && !conflictInfo.binary) {
+            fileCheckCache.delete(primaryRel);
+            autoMerged += 1;
+            mergedRelPaths.push(primaryRel);
+          }
+          if (done === false) incomplete.push({ relPath, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+          if (done !== null) continue;
+        }
         if (conflictInfo.status === 'incomplete') {
           incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: conflictInfo.reason });
           continue;
@@ -843,6 +858,12 @@ export async function reconcileSyncArchive(
               mergedRelPaths.push(relPath);
               continue;
             }
+          }
+          if (madeOf(relPath) && autoMerge && (await settleMade(base, relPath, { sides: [info.markers.oursText, info.markers.theirsText] }).catch(() => false))) {
+            fileCheckCache.delete(relPath);
+            autoMerged += 1;
+            mergedRelPaths.push(relPath);
+            continue;
           }
           if (relPath === RULES_REL && autoMerge && (await writeJoinedRules(base))) {
             fileCheckCache.delete(relPath);
