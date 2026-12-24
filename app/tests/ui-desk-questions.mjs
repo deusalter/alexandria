@@ -8,7 +8,7 @@ import { tree } from '../ui/desk/questions.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ask-')), { check, finish } = createRunner(), browser = await launchBrowser(), errors = [];
 const piece = (id, title) => { const at = path.join(root, 'manuscripts', id); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, '01.md'), 'It began.'); fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id, title, kind: 'essay', parts: [], chapters: [{ id: id + '/01', n: 1, title: '', file: '01.md' }] })); };
-piece('ms-a', 'The Shelf'); piece('ms-b', 'The River'); piece('ms-c', 'The Weir'); const server = await startRealServer({ archiveDir: root, keepArchive: true });
+piece('ms-a', 'The Shelf'); piece('ms-b', 'The River'); piece('ms-c', 'The Weir'); piece('ms-d', 'The Ford'); const server = await startRealServer({ archiveDir: root, keepArchive: true });
 const notes = () => { const at = path.join(root, 'scholar', 'projects'); if (!fs.existsSync(at)) return []; return fs.readdirSync(at).flatMap((p) => { const n = path.join(at, p, 'notes'); return fs.existsSync(n) ? fs.readdirSync(n).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(n, f), 'utf8')) : []; }); };
 const until = (what, say) => waitForCondition(what, say, 10000);
 try {
@@ -94,7 +94,7 @@ try {
     await away(); await p.waitForSelector('.new-supports'); for (let i = 0; i < 4; i++) { equal(await values('.ask-supports li:nth-child(2) textarea'), ['Mine'], 'after ' + i + ' more'); await p.fill('.new-supports', 'More ' + i); await p.press('.new-supports', 'Enter'); await p.waitForFunction((n) => document.querySelectorAll('.ask-supports li').length === n, 3 + i); }
     await p.unrouteAll({ behavior: 'wait' }); await p.locator('.ask-supports li:nth-child(2) textarea').press('Enter'); await until(() => notes().some((f) => f.includes('Mine')), 'it was not kept');
   });
-  const slowly = async (what = (r) => r.continue()) => { let on; const held = new Promise((x) => { on = x; }); await p.route('**/notes/**', async (r) => { if (r.request().method() !== 'PATCH') return r.continue(); await held; await what(r); }); return async () => { on(); await p.unrouteAll({ behavior: 'wait' }); await p.waitForTimeout(100); }; };
+  /* what is read may stand before it in the line, so it goes on once it has come */ const slowly = async (what = (r) => r.continue()) => { let on, came; const held = new Promise((x) => { on = x; }), here = new Promise((x) => { came = x; }); await p.route('**/notes/**', async (r) => { if (r.request().method() !== 'PATCH') return r.continue(); came(); await held; await what(r); }); return async () => { await here; on(); await p.unrouteAll({ behavior: 'wait' }); await p.waitForTimeout(100); }; };
   await check('a note you empty goes when the archive has let it go, and is there with you in it when it could not', async () => {
     const note = p.locator('.ask-supports li:nth-child(2) textarea'), said = (x) => p.waitForFunction((y) => document.querySelector('.ask-say').textContent.includes(y), x);
     for (const name of ['A note', 'For']) {   // one written just now, then the same one read from the archive
@@ -110,6 +110,10 @@ try {
     on = await slowly(full); await line.fill('No question'); await line.press('Enter'); await go('The town'); await says('.ask-up', 'No question'); await on(); await says('.ask-up', 'Who built it?');
     await p.click('.ask-up'); equal(await line.inputValue(), 'No question', 'your words wait in their line'); await line.press('Escape'); equal(await line.inputValue(), 'Who built it?', 'until you let them go'); await go('The monks'); await line.press('Escape');
     on = await slowly(); await line.fill('The monks, fifth'); await line.press('Enter'); await go('The town'); await go('The monks'); await on(); await until(() => notes().some((f) => f.includes('The monks, fifth')), 'it was not kept'); await line.fill('No'); await line.press('Escape'); equal(await line.inputValue(), 'The monks, fifth', 'the newest that was kept');
+  });
+  await check('news that comes while a line is being kept does not hold you up on the way to the next', async () => {
+    await open('ms-d'); await p.waitForFunction(() => document.querySelector('.asking h1')?.textContent === 'The Ford'); const slow = async (r) => { await new Promise((x) => setTimeout(x, 200)); await r.continue(); }; await p.route('**/api/scholar/**', slow);
+    await p.focus('.new-question'); await write('Who crossed?'); await focused('.new-claim'); await write('The miller.'); await focused('.new-supports'); await write('He was wet.'); await focused('.new-supports'); await write('So was his mule.'); await p.waitForFunction(() => document.querySelectorAll('.ask-supports li').length === 2); await p.unrouteAll({ behavior: 'wait' });
   });
   await check('the keyboard stays where you have gone while a note you emptied is let go, and another one you wrote stays in sight', async () => {
     const one = '.ask-supports li:nth-child(2)', note = p.locator(one + ' textarea'), go = (name) => p.click(`.ask-side .ask-c:has-text("${name}")`), said = (x) => p.waitForFunction((y) => document.querySelector('.ask-say').textContent.includes(y), x), undo = async () => { await p.click('.ask-say button'); await p.waitForFunction((s) => document.querySelector(s)?.value === 'A third', one + ' textarea'); };

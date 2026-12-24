@@ -2,7 +2,7 @@
    while you do something else: the agent writes it, the app draws it out of sight, the agent looks at the picture and mends
    it, and only what is left at the end is shown and kept. */
 import { api, agentName } from '../archive.js';
-import { on } from '../bus.js';
+import { on, onFiles } from '../bus.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 
@@ -19,7 +19,7 @@ export const PAINTED = {
 const LOOKS = 2, // how often it sees what it made
   MENDS = 3; // and how often what cannot be drawn goes back to it
 const heard = new Set();
-/** Calls fn when one is kept, thrown away or worn, and at every step of the one being made. Returns how to stop. */
+/** Calls fn when one is kept, thrown away or worn, when something else did that, and at every step of the one being made. Returns how to stop. */
 export const onChange = fn => (heard.add(fn), () => heard.delete(fn));
 const changed = what => heard.forEach(fn => fn(what));
 
@@ -61,6 +61,13 @@ const now = list => {
 setTimeout(() => all().catch(() => {}), 1000);
 /** Those that have been read so far, at once. */
 export const known = () => kept || [];
+// What follows from the new list waits until the files have settled.
+onFiles('composition', async () => {
+  const list = await all().catch(() => null);
+  if (!list) return;
+  if (worn() && !list.some(c => c.id === worn().id)) wear(null); // the one you wear was thrown away
+  changed('elsewhere');
+});
 /** Its address. When it was made is part of it: another one with the same title can have the id of one you threw away. */
 export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/picture?made=${encodeURIComponent(c.made || '')}`;
 
