@@ -1,5 +1,5 @@
 /* A dialogue set as in print: what you asked in your hand, each answer in its agent's, one under the other, and a
-   line to write on at the end. All but the last exchange fold to a line. docs/design/mind.md says why. */
+   line to write on at the end. All but the last exchange fold to a line, and what nobody took. docs/design/mind.md says why. */
 import { AGENTS, agentName } from '../archive.js';
 import { commandOf, heldKey, keyName, keyed } from '../commands.js';
 import { h, md } from '../dom.js';
@@ -129,7 +129,7 @@ export function dialogue(act) {
             button(hand.brief(t.directives[0]), () => act.lay(t)),
           )
         : null,
-      ['failed', 'stopped'].includes(t.status)
+      ['failed', 'stopped'].includes(t.status) && !running()
         ? h(
             'div',
             { class: 'dl-again' },
@@ -140,7 +140,7 @@ export function dialogue(act) {
   }
   function exchange(x, i, all) {
     const key = x.asked ? x.asked.id : 'first';
-    if (i < all.length - 1 && !unfolded.has(key))
+    if (i < all.length - 1 && !x.asked?.unsent && !unfolded.has(key))
       return button(
         h('span', null, x.asked ? x.asked.text : agentName(x.answers[0].by)),
         () => {
@@ -257,6 +257,11 @@ export function dialogue(act) {
     },
     get words() {
       return line.value;
+    },
+    set words(words) {
+      line.value = words;
+      grow();
+      rows();
     },
     /** Whether you are here, or nowhere else (the button you pressed is gone). */
     get attended() {
