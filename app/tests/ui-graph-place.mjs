@@ -37,6 +37,47 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#library'));
   });
 
+  await runner.check('with a note and no book yet: the graph of your notes', async () => {
+    const send = (method, place, body) => fetch(srv.baseUrl + place, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+    const { note } = await send('POST', '/api/notes/file', { folder: 'Garden', title: 'Leaf mould', content: 'It takes a winter.\n' });
+    await at('graph');
+    await ready();
+    must(await page.locator('.gfoot').count(), 'there is no line at its foot');
+    must(!(await page.getByText('Add a book').count()), 'it asks for a book');
+    // One you add in the app is drawn when you come back, and the last one you throw away takes the graph with it.
+    const goTo = hash => page.evaluate(x => { location.hash = x; }, hash);
+    const own = (method, place, body) => page.evaluate(async x => (await import('/ui/js/archive.js')).api(...x), [method, place, body]);
+    await page.evaluate(() => { document.querySelector('.graph-frame').dataset.was = 'yes'; });
+    await goTo('#human-memory');
+    await page.waitForSelector('#main .page.mind');
+    const second = await own('POST', '/api/notes/file', { folder: 'Garden', title: 'Frost', content: 'It came early.\n' });
+    await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).forget('Garden')); // as the page of a note does
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
+    await goTo('#human-memory');
+    for (const path of [note.path, second.note.path]) await page.evaluate(async x => (await import('/ui/js/mind/folders.js')).throwAway(x, '#human-memory'), path);
+    await goTo('#graph');
+    await page.getByText('Add a book').waitFor();
+    // You leave before it is known whether there is a note, and write one: what is known then is not true any more.
+    await goTo('#library');
+    let answered = null;
+    const late = new Promise(ok => { answered = ok; });
+    await page.route('**/api/graph?notesLimit=1', async r => { const got = await r.fetch(); await new Promise(ok => setTimeout(ok, 700)); await r.fulfill({ response: got }); answered(); }, { times: 1 });
+    await goTo('#graph');
+    await page.waitForTimeout(100);
+    await goTo('#library');
+    await late;
+    await page.waitForTimeout(200);
+    const third = await own('POST', '/api/notes/file', { folder: 'Garden', title: 'Seeds', content: 'Peas.\n' });
+    await goTo('#graph');
+    await page.waitForSelector('.gfoot');
+    must(!(await page.getByText('Add a book').count()), 'it asks for a book though there is a note');
+    await send('DELETE', '/api/notes/file?path=' + encodeURIComponent(third.note.path));
+    await at('graph');
+    await page.getByText('Add a book').waitFor();
+  });
+
   const res = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
     headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
