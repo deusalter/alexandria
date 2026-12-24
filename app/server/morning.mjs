@@ -68,11 +68,12 @@ function forAgents(body, open) {
 const furtherOn = (archive, state) => ({ ref, quote } = {}) => {
   const texts = archive.texts || [], text = texts.find((t) => (t.blocks || []).some((b) => b.id === ref)), last = String(state['last.reader'] || '');
   if (!text) return false;
-  const book = texts.filter((t) => t.workId === text.workId).sort((a, b) => a.n - b.n), place = state[`place.${text.workId}`];
+  const book = texts.filter((t) => t.workId === text.workId), place = state[`place.${text.workId}`];
   const begun = book.find((t) => t.id === place?.textId) || book.find((t) => t.id === last) || (last === text.workId ? book[0] : null);
   if (!begun || (archive.annotations || []).some((a) => a.target === ref && whole(a.quote || '', String(quote || '').trim()))) return false;
   const nth = (t, id) => Math.max(0, t.blocks.findIndex((b) => b.id === id));
-  return text === begun ? nth(text, ref) > nth(text, place?.block) : book.indexOf(text) > book.indexOf(begun);
+  // Opened, and nowhere in it yet: you are at its first words, which may stand under a picture.
+  return text === begun ? nth(text, ref) > (place?.block ? nth(text, place.block) : text.blocks.findIndex((b) => b.text)) : book.indexOf(text) > book.indexOf(begun);
 };
 /** The same for whoever checks a page you asked for (server/arrange.mjs, server/agents/threads.mjs): null when no passage is set on it. */
 export async function unreadIn(archiveDir, directives) {
