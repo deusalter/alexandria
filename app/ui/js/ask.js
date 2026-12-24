@@ -50,19 +50,22 @@ function usualAgent(map) {
 // ---------- what the question is about ----------
 /** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
 const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
-/** The words in el as a range, if they lie in one run of text. */
+/** The words in el as a range, also where some of them are set apart, as the first of a chapter are. */
 function rangeOf(el, words) {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), parts = [];
   words = written(words || '');
-  while (words && walk.nextNode()) {
-    const n = walk.currentNode, at = written(n.data).indexOf(words);
-    if (at < 0) continue;
-    const place = k => { let i = 0; for (; i < n.length && (k > 0 || n.data[i] === '\u00AD'); i++) if (n.data[i] !== '\u00AD') k--; return i; };
-    const r = document.createRange();
-    r.setStart(n, place(at)); r.setEnd(n, place(at + words.length));
-    return r;
+  let all = '';
+  while (walk.nextNode()) {
+    const n = walk.currentNode, text = written(n.data);
+    if (text) parts.push({ n, from: all.length });
+    all += text;
   }
-  return null;
+  const at = words ? all.indexOf(words) : -1;
+  if (at < 0) return null;
+  const place = ({ n, from }, k) => { k -= from; let i = 0; for (; i < n.length && (k > 0 || n.data[i] === '\u00AD'); i++) if (n.data[i] !== '\u00AD') k--; return i; };
+  const first = parts.findLast(p => p.from <= at), last = parts.findLast(p => p.from < at + words.length), r = document.createRange();
+  r.setStart(first.n, place(first, at)); r.setEnd(last.n, place(last, at + words.length));
+  return r;
 }
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {
