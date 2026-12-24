@@ -80,6 +80,7 @@ export function graphCard(stage, tell, opts = {}) {
         t.dataset.size = size;
         if (t.scrollWidth <= t.clientWidth) break;
       }
+    if (document.fonts.status === 'loading') document.fonts.ready.then(fit);
   };
   new ResizeObserver(fit).observe(card);
   let over = null,
