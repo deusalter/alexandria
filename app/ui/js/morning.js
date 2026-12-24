@@ -161,22 +161,24 @@ const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.la
 const said = text => sentences(text).reduce((all, s) => { const last = all.at(-1); if (last && !ENDED.test(text.slice(...last).trimEnd())) last[1] = s[1]; else all.push(s); return all; }, []);
 /** Where words that are too long may end all the same, if that leaves enough of them: with a line of verse, or at a semicolon. 0: nowhere. */
 const pause = (s, most) => [...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + (m[0] !== '\n')).findLast(i => count(s.slice(0, i)) <= most * 1.3 && count(s.slice(0, i)) > most / 3) || 0;
+/** What stands in a chapter and is not its words: a picture's caption is not read on from. */
+const APART = /^(h|image|table|break|pdf-page|chapter-marker)$/;
 /** From a place in a chapter: { before, next }. next is what comes from there on, as paragraphs, some fifty words long, to the end of a sentence;
     before is what you have read of the same sentence, or the end of the one before it. A sentence there is no room for, and that can end
     nowhere sooner, is passed over, and the next one stands there. */
 export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
-  const say = b => (b && b.kind !== 'h' && b.text) || '';
+  const say = b => (b && !APART.test(b.kind) && b.text) || '';
   let i = Math.max(0, blocks.findIndex(b => b.id === blockId));
   if (!say(blocks[i])) at = 0;
   while (i < blocks.length && !say(blocks[i])) i++;
-  if (i >= blocks.length) return null;
+  if (i >= blocks.length) { const over = blocks.findLast(say); return over ? readOn(blocks, over.id, over.text.length, { least, most }) : null; } // nothing but a picture to come: the last words above it
   if (blocks[i].id !== blockId) at = 0;
   const here = say(blocks[i]), all = said(here), word = wordly.segment(here).containing(at);
   at = word ? word.index : here.length; // the Reader's place may be inside a word
   let k = all.findIndex(([, end]) => at < end), from = k < 0 ? here.length : at;
   // A sentence that is as good as read: from the next one on. With nothing after it, it stands whole.
   if (k >= 0 && from > all[k][0] && count(here.slice(from, all[k][1])) < 4) from = all[k++][1];
-  if (from >= here.length) { if (say(blocks[i + 1])) return readOn(blocks, blocks[i + 1].id, 0, { least, most }); k = all.length - 1; from = all[k][0]; }
+  if (from >= here.length) { const under = blocks.slice(i + 1).find(say); if (under) return readOn(blocks, under.id, 0, { least, most }); k = all.length - 1; from = all[k][0]; }
   const start = all[k][0], next = [], [i0, from0] = [i, from];
   let before = from > start ? here.slice(start, from) : k > 0 ? here.slice(...all[k - 1]) : '', n = 0, whole = false;
   const read = before;

@@ -53,6 +53,10 @@ try {
     assert.deepEqual(on[6], { before: 'how hard a ', next: ['thing it is to say\nWhat was this forest savage, rough, and stern.', 'So bitter is it.'] }, 'what you have read of a sentence stands as if it were to come'); assert.deepEqual(on[7], { before: '', next: ['So bitter is it.'] }, 'at the end of a book');
     assert.deepEqual(on.slice(10).map((x) => x.next.join()), ['It was cold.', 'He counted the boats, and the men in them;', 'He counted the boats, and the men in them,'], 'a passage breaks off inside a clause');
     assert.deepEqual(on.slice(8, 10).map((x) => x.before), ['It looked as if this was the way these forms came to be ours, to tables, ', 'these forms came to be ours, to tables, '], 'of what you have read, two words are left');
+    // A picture's caption is not the book's own words, wherever you stopped.
+    const by = await p.evaluate(async () => { const { readOn } = await import('/ui/js/morning.js'), C = [['image', 'A boat, from a photograph.'], ['p', 'The boat was old.'], ['image', 'The quay, looking north.'], ['h', 'Later'], ['p', 'Nobody could swim.'], ['table', 'Tides at the quay'], ['image', 'The end of the quay.']].map(([kind, text], i) => ({ id: 'p:' + i, kind, text }));
+      return [['p:0', 0], ['p:1', 99], ['p:2', 4], ['p:6', 0]].map(([id, at]) => readOn(C, id, at, { least: 3 }).next); });
+    assert.deepEqual(by, [['The boat was old.'], ['Nobody could swim.'], ['Nobody could swim.'], ['Nobody could swim.']], 'a caption is read on from');
     await p.context().close();
   });
 
