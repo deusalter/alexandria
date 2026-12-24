@@ -81,6 +81,48 @@ try {
     await p.keyboard.press('Escape'); await p.locator('.rt th[data-q]').first().focus(); await seen(p, '.rt-q', 'And in winter?'); await p.close();
   });
 
+  const projectOf = async (title) => (await send('POST', '/api/scholar/projects', { title })).project.id, notesOf = async (id) => (await send('GET', `/api/scholar/projects/${id}/notes`)).notes;
+  await check('Questions: their project is taken away while you write a claim: it is there again with your words, and no other is touched', async () => {
+    const [mine, other] = [await projectOf('Lamps'), await projectOf('Bells')], ids = {};
+    for (const [id, name] of [[mine, 'lamp'], [other, 'bell']]) { const at = `/api/scholar/projects/${id}/notes`, top = (await send('POST', at, { kind: 'question', title: `Whose ${name}?` })).note.id; ids[id] = (await send('POST', at, { kind: 'claim', title: `Our ${name}.`, parentId: top })).note.id; }
+    equal(ids[mine], ids[other], 'the claims have one number'); const p = await open('questions/' + mine), field = p.locator('.ask-claim textarea'); await p.locator('.ask-c', { hasText: 'Our lamp.' }).first().click(); await field.click(); await p.keyboard.press('End'); await p.keyboard.type(' Surely.');
+    await elsewhere(p, () => send('DELETE', '/api/scholar/projects/' + mine)); equal(await inHand(p), 'Our lamp. Surely.', 'under your hands'); await p.keyboard.type(' Yes.'); await field.blur();
+    await waitForCondition(async () => (await send('GET', '/api/scholar/projects')).projects.some((x) => x.id === mine), 'the project again', 10000);
+    await waitForCondition(async () => (await notesOf(mine)).map((n) => n.title).sort().join() === 'Our lamp. Surely. Yes.,Whose lamp?', 'your words in it', 10000); equal((await notesOf(other)).map((n) => n.title).sort(), ['Our bell.', 'Whose bell?'], 'the other');
+    // A new line of yours, too.
+    await p.locator('.new-supports').click(); await p.keyboard.type('It was warm.'); await elsewhere(p, () => send('DELETE', '/api/scholar/projects/' + mine)); equal(await inHand(p), 'It was warm.', 'the new line'); await p.keyboard.press('Enter');
+    await waitForCondition(async () => (await notesOf(mine).catch(() => [])).map((n) => n.title).sort().join() === 'It was warm.,Our lamp. Surely. Yes.,Whose lamp?', 'the new line in it', 10000); equal((await notesOf(other)).length, 2, 'the other');
+    // Only looked at, the page goes on to another, and says nothing of what was here.
+    await p.locator('.ask-q.on, .ask-c.on').first().focus(); await send('DELETE', '/api/scholar/projects/' + mine); await seen(p, '.ask-q', 'Whose lamp?', false); await p.close(); await send('DELETE', '/api/scholar/projects/' + other);
+  });
+
+  await check('Questions: the first one, half written, stays when another comes from elsewhere', async () => {
+    const id = await projectOf('Empty'), p = await open('questions/' + id); await p.locator('.new-question').click(); await p.keyboard.type('Who rang'); await p.keyboard.press('ArrowLeft');
+    await send('POST', `/api/scholar/projects/${id}/notes`, { kind: 'question', title: 'Who heard it?' }); await seen(p, '.ask-q', 'Who heard it?'); equal(await p.evaluate(() => [document.activeElement.value, document.activeElement.selectionStart]), ['Who rang', 7], 'your line');
+    await p.keyboard.press('End'); await p.keyboard.type(' it?'); await p.keyboard.press('Enter'); await seen(p, '.ask-q', 'Who rang it?'); await p.close(); await send('DELETE', '/api/scholar/projects/' + id);
+  });
+
+  await check('Questions: a project that is moved in stands among the others; the table of one that went is shut', async () => {
+    const id = await projectOf('Fog'), away = path.join(root, '..', path.basename(root) + '-away'), at = path.join(root, 'scholar/projects', id); await send('POST', `/api/scholar/projects/${id}/notes`, { kind: 'question', title: 'How thick?' });
+    const p = await open('questions/' + project); await seen(p, '.ask-others a', 'Fog'); fs.cpSync(at, away, { recursive: true }); await send('DELETE', '/api/scholar/projects/' + id); await seen(p, '.ask-others a', 'Fog', false);
+    const to = path.join(root, 'scholar/projects/moved-in'); fs.writeFileSync(path.join(away, 'project.json'), fs.readFileSync(path.join(away, 'project.json'), 'utf8').replace(id, 'moved-in')); fs.renameSync(away, to); await seen(p, '.ask-others a', 'Fog'); await p.close();
+    const q = await open('questions/moved-in'); await q.click('.ask-ways button'); await q.waitForSelector('.rt'); await q.fill('.rt-add', 'Sextant'); await q.waitForTimeout(300); await q.fill('.rt-add', ''); await q.locator('.rt th[data-q]').first().focus();
+    await elsewhere(q, () => send('POST', '/api/scholar/sources', { id: 'sextant', type: 'book', title: 'The Sextant' })); await q.fill('.rt-add', 'Sextant'); await seen(q, '.rt-finder [role=option], .rt-adding [role=option]', 'The Sextant'); await q.fill('.rt-add', ''); await q.locator('.rt th[data-q]').first().focus();
+    await send('DELETE', '/api/scholar/projects/moved-in'); await q.waitForSelector('.rt', { state: 'detached' }); await seen(q, '.ask-q', 'Who keeps the light?'); await q.close(); await send('DELETE', '/api/scholar/sources/sextant');
+  });
+
+  await check('Sources: one taken away while you write in it is there again, with your words; only looked at, it goes', async () => {
+    await send('POST', '/api/scholar/sources', { id: 'tides', type: 'book', title: 'On Tides', publisher: 'Quay' }); const p = await open('sources/tides'), title = p.locator('.part-title'); await title.waitFor(); await title.click(); await p.keyboard.press('End'); await p.keyboard.type(' and Bells');
+    await elsewhere(p, () => send('DELETE', '/api/scholar/sources/tides')); equal(await inHand(p), 'On Tides and Bells', 'under your hands'); await title.blur();
+    await waitForCondition(async () => (await send('GET', '/api/scholar/sources')).sources.some((s) => s.id === 'tides' && s.title === 'On Tides and Bells' && s.publisher === 'Quay'), 'kept', 10000); await p.waitForTimeout(1000); await seen(p, '.src-what', 'On Tides and Bells');
+    await p.locator('.pp-find').focus(); await send('DELETE', '/api/scholar/sources/tides'); await seen(p, '.src-what', 'On Tides', false); await p.close();
+  });
+
+  await check('a style of citing that comes from elsewhere can be chosen in the Studio', async () => {
+    const p = await open('studio/ms-a/01'); await p.waitForSelector('.works-head'); const xml = '<?xml version="1.0"?><style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>Harbour Style</title><id>harbour-style</id><updated>2026-01-01T00:00:00+00:00</updated></info><citation><layout><text variable="title"/></layout></citation><bibliography><layout><text variable="title"/></layout></bibliography></style>';
+    put('scholar/styles/harbour-style.csl', xml); await p.waitForFunction(() => document.querySelector('.works-head').parentElement.textContent.includes('Harbour Style')); await p.close();
+  });
+
   const { template } = await send('POST', '/api/templates', { name: 'Walk', kind: 'note', content: 'Where did you go?\n' });
   await check('Templates: one that comes, and one that has another name', async () => {
     const p = await open('human-memory/templates'); await seen(p, '.tp-row', 'Walk'); const made = (await send('POST', '/api/templates', { name: 'Tide', kind: 'note', content: 'High or low?\n' })).template; await seen(p, '.tp-row', 'Tide');
@@ -103,11 +145,11 @@ try {
 
   await check('the quotations of a source that is open: one that comes, and one that goes', async () => {
     const p = await open('sources/' + source.id), file = 'scholar/quotations/quo-1.json'; await p.waitForSelector('.src-entry'); put(file, JSON.stringify({ id: 'quo-1', sourceId: source.id, quote: 'Order is what keeps it.', page: '12' }));
-    await seen(p, '.src-quote', 'Order is what keeps it.'); fs.rmSync(path.join(root, file)); await seen(p, '.src-quote', 'Order is what keeps it.', false); await p.close();
+    await seen(p, '.src-quote', 'Order is what keeps it.'); await p.locator('.src-quotes button').first().focus(); await elsewhere(p, () => put('scholar/quotations/quo-2.json', JSON.stringify({ id: 'quo-2', sourceId: source.id, quote: 'Places hold it.', page: '13' }))); await p.locator('.pp-find').focus(); await seen(p, '.src-quote', 'Places hold it.'); fs.rmSync(path.join(root, file)); await seen(p, '.src-quote', 'Order is what keeps it.', false); await p.close();
   });
 
   await check('the looks of the graph: one that comes stands among them, and one that goes is not worn any more', async () => {
-    const p = await open('graph/pictures'); await p.waitForSelector('.pictures[data-ready]'); const kept = { graph: 'planet', title: 'Low Tide', colours: { fog: '#8d99a3', lamp: '#ffb54a' }, names: { near: '1 - age' }, land: { colour: 'mix(fog, lamp, near)' }, agent: 'claude', made: '2026-05-01T10:00:00.000Z' }; put('compositions/low-tide.json', JSON.stringify(kept)); await seen(p, '.sh-title', 'Low Tide');
+    const p = await open('graph/pictures'); await p.waitForSelector('.pictures[data-ready]'); const kept = { graph: 'planet', title: 'Low Tide', colours: { fog: '#8d99a3', lamp: '#ffb54a' }, names: { near: '1 - age' }, land: { colour: 'mix(fog, lamp, near)' }, agent: 'claude', made: '2026-05-01T10:00:00.000Z' }; put('compositions/low-tide.json', JSON.stringify(kept)); await seen(p, '.sh-title', 'Low Tide'); put('compositions/low-tide.json', JSON.stringify({ ...kept, title: 'Ebb Tide', made: '2026-05-02T10:00:00.000Z' })); await seen(p, '.sh-title', 'Ebb Tide'); await seen(p, '.sh-title', 'Low Tide', false); put('compositions/low-tide.json', JSON.stringify(kept)); await seen(p, '.sh-title', 'Low Tide');
     await p.evaluate(async (c) => { const m = await import('/ui/js/mind/compositions.js'); m.wear(c); }, { id: 'low-tide', ...kept }); fs.rmSync(path.join(root, 'compositions/low-tide.json')); await seen(p, '.sh-title', 'Low Tide', false);
     equal(await p.evaluate(async () => (await import('/ui/js/mind/compositions.js')).worn()), null, 'worn'); ok(await p.locator('.sh[data-here]').count(), 'you are at another one'); await p.close();
   });

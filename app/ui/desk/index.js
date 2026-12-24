@@ -25,7 +25,7 @@ export function makeDesk(room) {
     works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), changed: citing.again,
   });
   // A source changed elsewhere prints as it is now, also while the list of them is shut.
-  const heard = onFiles('research', () => { citing.again().catch(() => {}); sources.follow(); });
+  const heard = onFiles('research', () => { citing.learnStyles(); citing.again().catch(() => {}); sources.follow(); });
   const suggesting = makeSuggesting(room);
   const popped = () => citing.open || quoting.open || suggesting.strip.open, near = makeNear({ ...room, yes, quote: quoting.take, busy: popped });
   // What a citation prints as: printed(pos), and all those that print as notes.

@@ -169,7 +169,7 @@ export function makeCiting(room) {
 
   Object.assign(api, {
     extensions: [all, inText, works, keys, press, offers, watch], again, ask, enter,
-    learnStyles: () => room.api('GET', '/api/styles').then((l) => { styles = l; const v = room.view(); if (v && !dead) v.dispatch({ effects: shown.of(null) }); room.onPrinted?.(); }).catch(() => {}), start() { api.learnStyles(); ask(0); },
+    learnStyles: () => room.api('GET', '/api/styles').then((l) => { if (JSON.stringify(l) === JSON.stringify(styles)) return; styles = l; const v = room.view(); if (v && !dead) v.dispatch({ effects: shown.of(null) }); room.onPrinted?.(); }).catch(() => {}), start() { api.learnStyles(); ask(0); },
     // Where a source is cited; and citing one where the caret is.
     uses: (key) => { const re = new RegExp('@\\{?' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_:-])', 'u'); return (room.view()?.state.field(all) || []).filter((c) => re.test(c.raw)); },
     put(key) { const v = room.view(), at = v.state.selection.main.to, s = section(v.state, indexAt(v.state, at)); if (!s || s.kind !== 'chapter' || s.body <= s.head) return; const pos = Math.max(at, s.body), gap = pos > s.body && /[^\s[(]/.test(v.state.sliceDoc(pos - 1, pos)) ? ' ' : '', insert = gap + citation(key); v.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, userEvent: 'input.cite', scrollIntoView: true }); v.focus(); ask(0); },

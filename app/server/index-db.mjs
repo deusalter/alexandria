@@ -2571,6 +2571,7 @@ export class ArchiveIndex extends EventEmitter {
       );
     }
     // Nobody can say which files the watcher missed: a window reads again what it shows of these.
+    if (missed) await sourceFileChanged(this.archiveDir);
     return this._doFullStatSync(t0, missed ? TOLD_OF.map(([kind]) => ({ kind, action: 'updated', id: '' })) : []);
   }
 
@@ -3055,10 +3056,9 @@ export class ArchiveIndex extends EventEmitter {
     for (const [rel, { kind, id }] of touched) {
       const file = path.join(this.archiveDir, ...rel.split('/'));
       const st = await safeStat(file);
-      // Of a folder only that it went, or is back: what changes in it is told of by itself.
+      // Of a folder only that it came or went: what changes in it is told of by itself.
       const now = st?.isDirectory() ? 'folder' : st ? stateOf(st.mtimeMs, st.size) : null;
-      const before = this._told.get(rel);
-      if (now === 'folder' ? before !== null : before === now) continue;
+      if (this._told.get(rel) === now) continue;
       this._told.set(rel, now);
       this._foundBy.add(takeWriter(file, now ?? undefined));
       if (rel.startsWith(SOURCES)) await sourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});

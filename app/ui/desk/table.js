@@ -29,7 +29,7 @@ export function cut(els) {
   }); for (const [el, text] of over) el.textContent = text;
 }
 
-// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), ways: [[word, fn]], hear, store, agents }
+// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), gone() when its questions are not there any more, ways: [[word, fn]], hear, store, agents }
 export async function makeTable(o) {
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
@@ -62,8 +62,9 @@ export async function makeTable(o) {
   let down = false, waiting = false, stale = false; root.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
   const held = () => down || asking.on || root.contains(document.activeElement?.closest('.rt-whole, .rt-adding')) || [...root.querySelectorAll('.rt-find')].some((x) => x.value);
   function follow() {
+    known = null; // the books and sources you can add
     line = line.then(async () => {
-      if (dead) return; if (!held()) { const was = JSON.stringify(data); await load(); stale ||= JSON.stringify(data) !== was; if (dead || !stale) return; if (!held()) { stale = false; return draw(); } }
+      if (dead) return; if (!held()) { const was = JSON.stringify(data); try { await load(); } catch (e) { if (e.status === 404 && !dead) o.gone(); throw e; } stale ||= JSON.stringify(data) !== was; if (dead || !stale) return; if (!held()) { stale = false; return draw(); } }
       if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); }
     }).catch(() => {});
   }

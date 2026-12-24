@@ -85,8 +85,9 @@ export function makeSources(given) {
   function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field && at !== el)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
   // Something else changed your sources. The rows say so at once; the list is drawn anew as soon as it is not in your hands.
   let waiting = false; const held = () => { const at = document.activeElement; return down || rows.contains(at) || styled.contains(at); };
+  let later = false; const quotes = () => { if (!open || dead || !chosen) return; if (!rows.querySelector('.src-quotes')?.contains(document.activeElement)) quoted?.(); else if (!later) { later = true; afterYou(700, () => { later = false; quotes(); }); } };
   async function follow() {
-    if (!open || dead) return; const said = new Map(list.map((s) => [s.id, JSON.stringify(s)])); try { await load(); } catch { return; /* with the next news */ } if (chosen && !rows.querySelector('.src-quotes')?.contains(document.activeElement)) quoted?.();
+    if (!open || dead) return; const said = new Map(list.map((s) => [s.id, JSON.stringify(s)])); try { await load(); } catch { return; /* with the next news */ } quotes();
     if (open && !dead && (list.length !== said.size || list.some((s) => s !== draft && said.get(s.id) !== JSON.stringify(s)))) catchUp();
   }
   function catchUp() {
@@ -123,15 +124,17 @@ export function makeSources(given) {
   }
   // A part that is kept changes its own row and nothing else: the list is not drawn anew under your hands.
   async function mend(id, what, urgent = false, owner = null) {
-    const [f, v] = Object.entries(what)[0], one = () => list.find((x) => x.id === id); let made = null;
+    const [f, v] = Object.entries(what)[0], one = () => list.find((x) => x.id === id), was = one() || shown.find((x) => x.r && x.id === id)?.r.s; let made = null, back = false;
     if (draft?.id === id) { Object.assign(draft, what, { touched: true }); if (!draft.title) { settle(id, draft); return true; } }
     try {
       const r = await keep(async () => {
-        if (draft?.id !== id) return o.api('PATCH', STORE + '/' + encodeURIComponent(renamed.get(id) || id), what, alive(what));
+        if (draft?.id !== id) try { return await o.api('PATCH', STORE + '/' + encodeURIComponent(renamed.get(id) || id), what, alive(what)); } catch (e) {
+          if (e.status !== 404 || !was) throw e; const all = { ...was, ...what }, r = await o.api('POST', STORE, all, alive(all)); back = true; return r; // taken away elsewhere while you wrote in it: it is there again, with your words
+        }
         const { touched, id: own, wanted, ...rest } = draft, body = { ...rest, ...(wanted ? { id: wanted } : {}), renameOnDuplicate: true };
         made = await o.api('POST', STORE, body, alive(body)); renamed.set(id, made.source.id); draft = null; return made;
       }, urgent && (draft?.id !== id || !busy));
-      settle(id, r.source); if (!dead) await o.changed(); return true;
+      if (back) list = [...list.filter((x) => x.id !== r.source.id), r.source]; settle(id, r.source); if (back && !shown.some((x) => x.id === r.source.id)) catchUp(); if (!dead) await o.changed(); return true;
     } catch (e) {
       if ((dead || (owner && entry !== owner)) && f !== 'type') {
         const text = wordsOf({ ...one(), [f]: v }, f);
