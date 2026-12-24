@@ -103,10 +103,10 @@ export function mount(host, route, ctx) {
   const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], [s.body, s.end]].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(shownIn(a, b, Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
 
   // ---- the foot ----
-  let telling = 0, sayTimer = 0, numbers = [], spare = []; const AND = '  ·  ';
+  let telling = 0, sayTimer = 0, numbers = [], yields = []; const AND = '  ·  ';
   // What stands at the foot: a name, and its numbers. Where there is no room for all of them, the first to go are those in `first`; none is ever cut.
-  function told(name, all, first) { numbers = all ? all.split(AND) : []; spare = first || numbers.slice(1).reverse(); place.replaceChildren(h('bdi', { class: 'read-name' }, name), h('span', { class: 'read-n' })); brief(); }
-  function brief() { const n = place.querySelector('.read-n'); if (!n) return; let left = numbers; n.textContent = left.join(AND); for (const x of spare) { if (left.length < 2 || place.scrollWidth <= place.clientWidth) return; left = left.filter((y) => y !== x); n.textContent = left.join(AND); } }
+  function told(name, all, first) { numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse(); place.replaceChildren(h('bdi', { class: 'read-name' }, name), h('span', { class: 'read-n' })); brief(); }
+  function brief() { const n = place.querySelector('.read-n'); if (!n) return; let left = numbers; n.textContent = left.join(AND); for (const x of yields) { if (left.length < 2 || place.scrollWidth <= place.clientWidth) return; left = left.filter((y) => y !== x); n.textContent = left.join(AND); } }
   function tell() {
     if (telling) return; telling = setTimeout(() => {
       telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [], some = chosen(); if (some) bits.push(`${num(some)} chosen`);
