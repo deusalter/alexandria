@@ -283,7 +283,7 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
 
 /* Where a chapter begins (opening.js). */
-html[data-theme=mordant] { --title-face: .41; --title-most: calc(148 * var(--u, 1px)); }
+html[data-theme=mordant] { --title-face: .45; --title-air: 4; --title-most: calc(148 * var(--u, 1px)); }
 html[data-theme=mordant] .book p.drop { --initial: 5; }
 html[data-theme=mordant] .book p.drop::first-letter { color: #8E2F12; margin-inline-end: .1em; }
 .m-colour { opacity: 0; transition: opacity .5s ease-out; } .m-colour.is-wet { opacity: 1; }

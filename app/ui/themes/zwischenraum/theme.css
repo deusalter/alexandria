@@ -319,17 +319,19 @@ html[data-theme=zwischenraum]:not([data-light=night]) .people-page { --v-claude:
 html[data-theme=zwischenraum] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 80%, var(--ink)); } html[data-theme=zwischenraum][data-light=night] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 66%, var(--ink)); }
 
 /* Where a chapter begins (opening.js): its title is light on the black cloth, as wide as the sheet below it. */
-html[data-theme=zwischenraum] { --title-face: .395; --title-most: calc(232 * var(--u, 1px)); --title-least: calc(58 * var(--u, 1px)); }
+html[data-theme=zwischenraum] { --title-face: .395; --title-most: calc(232 * var(--u, 1px)); --title-least: calc(58 * var(--u, 1px)); --title-air: 1.9; }
 html[data-theme=zwischenraum] .book .text-title { line-height: .92; }
-html[data-theme=zwischenraum] .book.scrolled .text-head { --title-room: calc(var(--measure) + var(--gutter) + var(--margin-w)); margin-inline-end: calc(-1 * (var(--gutter) + var(--margin-w))); padding-top: calc(var(--line) * 1.9); margin-bottom: calc(var(--line) * 3); }
+html[data-theme=zwischenraum] .book.scrolled .text-head { --title-room: calc(var(--measure) + var(--gutter) + var(--margin-w)); margin-inline-end: calc(-1 * (var(--gutter) + var(--margin-w))); margin-bottom: calc(var(--line) * 3); }
 html[data-theme=zwischenraum] .book.scrolled.narrow .text-head { --title-room: var(--measure); margin-inline-end: 0; }
 html[data-theme=zwischenraum] .book.scrolled .text-title { color: #efe8d8; }
 html[data-theme=zwischenraum] .book.scrolled .text-head .chap { color: var(--ground-soft); }
 /* In the Studio the black cloth shows between two sheets, from edge to edge, and the name you write is thrown on it as you write it. */
-html[data-theme=zwischenraum] .writing-page .cm-content :is(.ed-opening, .ed-part) { color: #efe8d8; padding-bottom: calc(var(--line) * 1.4); margin-bottom: 0; border-image: radial-gradient(38% 90% at 38% 52%, #37342d, #181714 62%, #0c0c0b) fill 0 / / 0 100vw; text-shadow: 0.000em 0.000em 0.030em rgba(222, 213, 192, 0.360), 0.009em 0.017em 0.056em rgba(222, 213, 192, 0.314), 0.018em 0.034em 0.082em rgba(222, 213, 192, 0.269), 0.027em 0.051em 0.108em rgba(222, 213, 192, 0.226), 0.036em 0.068em 0.134em rgba(222, 213, 192, 0.185), 0.045em 0.085em 0.160em rgba(222, 213, 192, 0.146), 0.054em 0.102em 0.186em rgba(222, 213, 192, 0.109), 0.063em 0.119em 0.212em rgba(222, 213, 192, 0.075), 0.072em 0.136em 0.238em rgba(222, 213, 192, 0.044); }
+html[data-theme=zwischenraum] .writing-page .cm-content :is(.ed-opening, .ed-part) { color: #efe8d8; padding-bottom: calc(var(--line) * 1.6); border-image: conic-gradient(#0c0c0b 0 0) fill 0 / / 0 100vw; }
+html[data-theme=zwischenraum] .writing-page { --title-air: 2.4; }
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { border-image-outset: calc(var(--line) * 3) 100vw 0; }
-html[data-theme=zwischenraum] .writing-page .cm-content :is([data-label]::before, .unnamed[data-name]::after) { color: #98958d; text-shadow: none; }
+html[data-theme=zwischenraum] .writing-page .cm-content [data-label]::before, html[data-theme=zwischenraum] .writing-page .cm-content .unnamed[data-name]::after { color: #98958d; }
 html[data-theme=zwischenraum] .writing-page .cm-content .ed-opening + .cm-line:not(.ed-hidden), html[data-theme=zwischenraum] .writing-page .cm-content .ed-opening + .ed-hidden + .cm-line:not(.ed-hidden) { padding-top: calc(var(--line) * 1.6); }
+html[data-theme=zwischenraum] .ed-opens { z-index: 2; mix-blend-mode: screen; }   /* light falls on what is there */
 html[data-theme=zwischenraum] .writing-page.name-at-head::before, html[data-theme=zwischenraum] .writing-page.name-at-foot::after { opacity: 0 !important; }
 html[data-theme=zwischenraum] .book.turned .text-head { background: #0c0c0b; padding: calc(var(--line) * 1.6) calc(26 * var(--u, 1px)) calc(var(--line) * .8); --title-room: calc(var(--measure) - 52 * var(--u, 1px)); }
 html[data-theme=zwischenraum] .book.turned .text-title { color: #efe8d8; } html[data-theme=zwischenraum] .book.turned .text-head .chap { color: #98958d; }

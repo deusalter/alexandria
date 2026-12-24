@@ -37,7 +37,7 @@ function open(P, el, title, at, { seed, initial, text }, work) {
   const face = getComputedStyle(title), pen = pencil ??= document.createElement('canvas').getContext('2d'); pen.font = `${face.fontStyle} ${face.fontWeight} 100px ${face.fontFamily}`; pen.letterSpacing = (parseFloat(face.letterSpacing) / parseFloat(face.fontSize) * 100 || 0) + 'px';
   for (const l of lines) { const m = pen.measureText(l.text); l.used = l.w / m.width * 100; l.base = l.y + l.h * m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent); }
   const page = P.page.getBoundingClientRect(), turned = P.page.classList.contains('turned');
-  const ctx = { surface: state.route.surface, light: state.light, seed, title: { lines, text: title.textContent, size: parseFloat(face.fontSize) }, head: { w: at.width, h: at.height }, initial, text: text && from(text),
+  const ctx = { surface: state.route.surface, light: state.light, seed, title: { lines, text: title.textContent, size: parseFloat(face.fontSize), face: { fontStyle: face.fontStyle, fontWeight: face.fontWeight, fontFamily: face.fontFamily, letterSpacing: face.letterSpacing } }, head: { w: at.width, h: at.height }, initial, text: text && from(text),
     line: px('--line'), measure: px('--measure'), turned, narrow: P.page.classList.contains('narrow'),
     // How far it may reach to either side: to the edge of the window, but on a turned page not out of the page.
     room: turned ? { left: 0, right: at.width } : { left: at.left - page.left, right: page.right - at.left } };

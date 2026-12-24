@@ -32,10 +32,10 @@
 .writing-page .cm-line:first-child.ed-opening, .writing-page .cm-line:first-child.ed-part { padding-top: calc(var(--line) * 1); }
 .writing-page [data-label]::before { content: attr(data-label); display: block; font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); font-style: normal; font-weight: 400; letter-spacing: var(--label-track, 0); text-transform: var(--label-case, none); color: var(--ink-soft); }
 /* As large as in a book: --fit is how many ems of it the page is wide (fitOf in script.js), the rest is the theme's (page.css). */
-.writing-page .cm-content :is(.ed-opening, .ed-part) { font-size: clamp(var(--title-least, calc(40 * var(--u, 1px))), calc(var(--measure) * var(--fit, .05) / var(--title-face, .46)), var(--title-most, calc(132 * var(--u, 1px)))); line-height: 1; padding-top: calc(var(--line) * 6); padding-bottom: calc(var(--line) * 2); }
-.writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { padding-top: calc(var(--line) * 2); }
+.writing-page .cm-content :is(.ed-opening, .ed-part) { font-size: clamp(var(--title-least, calc(40 * var(--u, 1px))), calc(var(--measure) * var(--fit, .05) / var(--title-face, .46)), var(--title-most, calc(132 * var(--u, 1px)))); line-height: 1; padding-top: calc(var(--line) * var(--title-air, 5)); padding-bottom: calc(var(--line) * 2); }
+.writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { padding-top: calc(var(--line) * max(0, var(--title-air, 5) - 3)); }   /* the page has three empty lines of its own */
 .writing-page .cm-content [data-label]::before { margin-bottom: var(--s-2); }
-.ed-opens { position: absolute; inset: 0; pointer-events: none; }
+.ed-opens { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 .writing-page .unnamed[data-name]::after { content: attr(data-name); color: var(--ink-soft); opacity: .75; }
 .writing-page .ed-keep { white-space: nowrap; }
 .writing-page .ed-keep .cite-early { white-space: normal; } /* the words of a citation may part, only the last of them stays with what stands after it */
