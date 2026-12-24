@@ -19,7 +19,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { A_LOOK } from './reads.mjs';
-import { assertIsolatedJudgeAgent, JUDGE_AGENT_IDS, normalizeAgentId } from './judge.mjs';
+import { assertIsolatedJudgeAgent, JUDGE_AGENT_IDS, normalizeAgentId, WHILE_WRITING_AGENT_IDS } from './judge.mjs';
 
 export const VALID_MODES = ['off', 'ask', 'daily'];
 export const VALID_VERDICTS = ['new', 'kept', 'contested', 'dismissed'];
@@ -34,7 +34,7 @@ export const DEFAULT_DISCOVERY_SETTINGS = Object.freeze({
   localEmbeddings: { enabled: false, model: null },
   // "While you write" has its own yes and its own day. `allowed` is null until the person has answered.
   // A yes is given to one agent by name, since the words go to whoever makes it: `agent` is kept with it, and
-  // with another agent chosen nobody has answered yet. A no is a no to all of them.
+  // is no yes to another. It has nothing to do with `agent` above. A no is a no to all of them.
   whileWriting: Object.freeze({ allowed: null, ceiling: 60 }),
 });
 
@@ -95,7 +95,7 @@ function normalizeSettings(raw) {
   };
   const ww = s.whileWriting && typeof s.whileWriting === 'object' ? s.whileWriting : {};
   const whileWriting = {
-    ...yesOrNo(ww, agent),
+    ...yesOrNo(ww),
     ceiling: isWhileWritingCeiling(ww.ceiling) ? ww.ceiling : DEFAULT_DISCOVERY_SETTINGS.whileWriting.ceiling,
   };
   return { mode, perDay, ceiling, agent, respectBattery, idleSeconds, localEmbeddings, whileWriting, yes: yesTo(s.yes, agent) };
@@ -104,7 +104,7 @@ function normalizeSettings(raw) {
 /** The yes to looking for discoveries: given to one agent, for so much in one look (reads.mjs). For another agent, or for more, there is none. */
 const yesTo = (yes, chosen) => (yes?.agent === chosen && yes.own >= A_LOOK.own && yes.others >= A_LOOK.others ? { agent: chosen, own: yes.own, others: yes.others } : null);
 
-const yesOrNo = (ww, chosen) => (ww.allowed === true && ww.agent === chosen ? { allowed: true, agent: chosen } : { allowed: ww.allowed === false ? false : null });
+const yesOrNo = (ww) => (ww.allowed === true && WHILE_WRITING_AGENT_IDS.includes(ww.agent) ? { allowed: true, agent: ww.agent } : { allowed: ww.allowed === false ? false : null });
 
 const isWhileWritingCeiling = (n) => Number.isInteger(n) && n >= 2 && n <= MAX_WHILE_WRITING_CEILING;
 
@@ -666,7 +666,8 @@ export async function getDiscoverySettings(archiveDir, { date = todayIso() } = {
   return { ...withUsage(settings, usage), foundToday };
 }
 
-export async function updateDiscoverySettings(archiveDir, patch, { date = todayIso() } = {}) {
+/** `writingAgent`: who would be asked now while you write (whoIsAsked in while-writing.mjs), when that is known. */
+export async function updateDiscoverySettings(archiveDir, patch, { date = todayIso(), writingAgent = null } = {}) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     throw httpError(400, 'Settings update must be a JSON object.');
   }
@@ -740,12 +741,14 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
       }
       if ('allowed' in ww) {
         if (typeof ww.allowed !== 'boolean') throw httpError(400, 'whileWriting.allowed must be true or false.');
-        // The question named an agent: a yes to that one is no yes to the one chosen meanwhile.
-        if (ww.allowed && ww.agent !== undefined && normalizeAgentId(ww.agent) !== next.agent) {
+        // The question named an agent: a yes to that one is no yes to the one who would be asked by now.
+        const named = normalizeAgentId(ww.agent);
+        const asked = writingAgent || (WHILE_WRITING_AGENT_IDS.includes(named) ? named : prev.whileWriting.agent || WHILE_WRITING_AGENT_IDS[0]);
+        if (ww.allowed && ww.agent !== undefined && named !== asked) {
           throw httpError(409, 'Another agent has been chosen since you were asked.');
         }
         next.whileWriting.allowed = ww.allowed;
-        next.whileWriting.agent = next.agent;
+        next.whileWriting.agent = asked;
       }
       if ('ceiling' in ww) {
         if (!isWhileWritingCeiling(ww.ceiling)) {
@@ -756,7 +759,7 @@ export async function updateDiscoverySettings(archiveDir, patch, { date = todayI
     }
 
     next.yes = yesTo(next.yes, next.agent);
-    next.whileWriting = { ...yesOrNo(next.whileWriting, next.agent), ceiling: next.whileWriting.ceiling };
+    next.whileWriting = { ...yesOrNo(next.whileWriting), ceiling: next.whileWriting.ceiling };
 
     const beforeDirMtime = await readDirMtime(safeResolve(archiveDir, 'discoveries'));
     await atomicWriteJson(filePath, next);

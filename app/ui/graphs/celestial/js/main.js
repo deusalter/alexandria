@@ -1167,12 +1167,14 @@ let down = null;
 const wheelGesture = { lastT: -1e9, startLogS: 0 };
 canvas.addEventListener('pointerleave', () => { pointer.near = false; });
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   noteInput(); clearHover(); canvas.setPointerCapture(e.pointerId);
   basis();
   down = { x: e.clientX, y: e.clientY, w: unproject(e.clientX, e.clientY), t: performance.now(), moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now() };
   cam.fly = null; cam.anchor = null; cam.omega = null; cam.dragging = true; canvas.classList.add('dragging');
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!down) {
     if (st.ambient && (Math.abs(e.movementX) + Math.abs(e.movementY)) > 2) noteInput();
     hoverAt(e.clientX, e.clientY); return;
@@ -1189,6 +1191,7 @@ canvas.addEventListener('pointermove', (e) => {
   down.lt = now;
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.dragging = false; canvas.classList.remove('dragging');
   if (down && !down.moved) {
     cam.omega = null;
@@ -1200,7 +1203,7 @@ canvas.addEventListener('pointerup', (e) => {
       if (c >= 0 && zl < 2.2) goCluster(c);
       else if (st.sel >= 0) backOut();
     }
-  } else if (cam.omega && performance.now() - down.lt > 80) cam.omega = null;
+  } else if (down && cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
 });
 // A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
