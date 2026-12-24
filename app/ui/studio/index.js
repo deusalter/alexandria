@@ -13,7 +13,7 @@ import { opened as begun } from './caret.js';
 import { openDraft } from './draft.js';
 import { makeSides, numberOf } from './sides.js';
 import { blank } from './blank.js';
-import { lone } from './lone.js';
+import { lone } from './setting.js';
 import { makeContents } from './contents.js';
 import { hits, makeFind } from './find.js';
 import { makeBeside } from './beside.js';
