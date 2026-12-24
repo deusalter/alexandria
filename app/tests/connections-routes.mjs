@@ -3,6 +3,7 @@
 // for Alexandria connections. Uses injected test hooks (zero live CLI calls in npm test) and an
 // ephemeral free port (port: 0) with a temporary archive.
 
+import { A_LOOK } from '../server/connections/reads.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -16,7 +17,7 @@ import { closeArchiveIndex, ensureArchiveLayout, loadArchive } from '../server/a
 import { withArchiveIndex } from '../server/index-db.mjs';
 import { buildCorpusData } from '../server/corpus.mjs';
 import { buildRealGraph } from '../server/graph-real.mjs';
-import { atomicWriteJson } from '../server/fs-atomic.mjs';
+import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
 import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { lookForDiscovery } from '../server/connections/index.mjs';
@@ -63,6 +64,8 @@ async function writeBook(archiveDir, { id, title, author, year, blocks }) {
     textIds: [textId],
   });
 }
+
+const writeNote = (archiveDir, name, text) => atomicWriteFile(path.join(archiveDir, 'memory', 'notes', name), `${text}\n`, 'utf8');
 
 function authedFetch(server, url, init = {}) {
   const headers = { ...(init.headers || {}), 'X-Alexandria-Token': server.token };
@@ -115,6 +118,9 @@ async function run() {
         ],
       });
 
+      // Unasked, a look begins with something of yours: books nobody has touched spend nothing.
+      await writeNote(tmpArch, 'cups.md', 'Of all the cups my grandmother left us, the plain cup nobody admired is the only one still whole, because nobody took it down to show it.');
+
       let now = 1_700_000_000_000;
       let onBattery = false;
       let runnerCalls = 0;
@@ -124,19 +130,24 @@ async function run() {
         nowFn: () => now,
         dateFn: () => '2026-12-21',
         powerProbe: async () => ({ onBattery, source: onBattery ? 'battery' : 'ac' }),
-        runner: async ({ candidate }) => {
+        runner: async ({ prompt }) => {
           runnerCalls += 1;
-          const urnsLeft = candidate.left.text.includes('clay urns');
+          if (prompt.includes('Say what to search the rest of the library for')) {
+            return JSON.stringify({ idea: true, same: ['Clay urns buried in obscurity outlast every marble mausoleum.'], against: ['What is remembered lasts longest.'], recalled: [] });
+          }
           return JSON.stringify({
-            connect: true,
-            title: 'Kept Things Outlive Purpose',
-            kind: 'argument',
-            thesis: 'Browne’s urns and Thoreau’s farms both show kept things outliving why you kept them.',
-            explanation: 'Buried clay urns outlive famous names, while inherited farms become harder to shed than acquire.',
-            strength: 0.86,
+            choice: Number(prompt.slice(0, prompt.indexOf('In vain we hope')).match(/\n\[(\d+)\] /g).at(-1).match(/\d+/)[0]),
+            relation: 'agrees',
+            fit: 88,
+            title: 'Plain Things Outlast Proud Ones',
+            kind: 'echo',
+            thesis: 'What nobody admires is left alone, and so it lasts.',
+            explanation: 'The note keeps a cup that nobody admired. Browne has clay urns outlast every marble mausoleum for the same reason.',
             wrongIf: 'This fails if Browne praised marble mausoleums over buried clay vessels.',
-            leftQuote: urnsLeft ? 'clay urns buried in quiet obscurity outlast every marble mausoleum' : 'inherited farms, houses, barns, cattle, and farming tools',
-            rightQuote: urnsLeft ? 'inherited farms, houses, barns, cattle, and farming tools' : 'clay urns buried in quiet obscurity outlast every marble mausoleum',
+            leftQuote: 'the plain cup nobody admired is the only one still whole',
+            leftRole: 'the plain case',
+            rightQuote: 'clay urns buried in quiet obscurity outlast every marble mausoleum',
+            rightRole: 'the old one',
           });
         },
       });
@@ -149,6 +160,12 @@ async function run() {
 
       // Enable daily mode (perDay: 1, ceiling: 5, idleSeconds: 60)
       await updateDiscoverySettings(tmpArch, { mode: 'daily', perDay: 1, ceiling: 5, idleSeconds: 60 }, { date: '2026-12-21' });
+
+      // Turned on, but without a yes to what is sent -> paused!
+      now += 120_000;
+      assert.match((await sched.tick()).skippedReason, /not said yes/i);
+      assert.equal(runnerCalls, 0);
+      await updateDiscoverySettings(tmpArch, { yes: { agent: 'claude', ...A_LOOK } });
 
       // Active / typing (0s elapsed < 60s) -> paused!
       sched.recordActivity(now);
@@ -172,13 +189,13 @@ async function run() {
       assert.equal(ranCount, 1, `Expected single-flight tick(), got ${ranCount} runs`);
       const tRun = tRunA.ran ? tRunA : tRunB;
       assert.equal(tRun.result.status, 'found');
-      assert.equal(runnerCalls, 1);
+      assert.equal(runnerCalls, 2);
 
       // Daily target (perDay: 1) reached -> next tick pauses!
       const tTarget = await sched.tick();
       assert.equal(tTarget.ran, false);
       assert.match(tTarget.skippedReason, /target/i);
-      assert.equal(runnerCalls, 1);
+      assert.equal(runnerCalls, 2);
 
       sched.stop();
     });
@@ -317,11 +334,19 @@ async function run() {
       assert.equal(offEvents.at(-1).data.modeOff, true);
       assert.equal(runnerCalls, 0);
 
+      // Turned on without a yes: nothing is sent, and the answer says that you are to be asked
+      const onOnly = await apiFetch(`${base}/api/discoveries/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'ask' }) });
+      assert.deepEqual((({ asks, reads }) => ({ asks, reads }))(await onOnly.json()), { asks: true, reads: A_LOOK });
+      const askLook = await apiFetch(`${base}/api/discoveries/look`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ between: ['w-urns', 'w-walden'], agent: 'claude' }) });
+      const asked = parseSseEvents(await askLook.text());
+      assert.deepEqual(asked.map((e) => [e.event, e.data.asks]), [['none', true]]);
+      assert.equal(runnerCalls, 0);
+
       // Turn mode to 'ask' via PUT /api/discoveries/settings
       const askSet = await apiFetch(`${base}/api/discoveries/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'ask', ceiling: 10 }),
+        body: JSON.stringify({ mode: 'ask', ceiling: 10, yes: { agent: 'claude', ...A_LOOK } }),
       });
       assert.equal(askSet.status, 200);
       assert.equal((await askSet.json()).mode, 'ask');
@@ -406,6 +431,19 @@ async function run() {
       assert.equal(vBody.discovery.response.text, exactObj);
       assert.equal(vBody.discovery.answers.length, 1);
       assert.equal(vBody.discovery.answers[0].stance, 'defend');
+
+      // Whoever asks for an answer and goes away at once has asked no agent
+      const callsBeforeLeaving = runnerCalls;
+      for (const accept of ['text/event-stream', 'application/json']) {
+        srv.server.once('request', (req) => req.once('end', () => req.socket.destroy()));
+        await assert.rejects(apiFetch(`${base}/api/discoveries/${createdId}/answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: accept },
+          body: JSON.stringify({ reason: exactObj }),
+        }));
+        await srv.server._waitForMutations();
+        assert.equal(runnerCalls, callsBeforeLeaving, `an agent was asked for nobody (${accept})`);
+      }
 
       // Corpus, Real Graph, cached /api/graph, and /api/links carry discovery AND edge.discovery === createdId!
       const corpus = await buildCorpusData(tmpHttp);
@@ -510,10 +548,13 @@ async function run() {
           ],
         });
 
+        await writeNote(regDir, 'lamps.md', 'A lamp on the water tells the people on shore more than any letter, since somebody has to be there to keep it burning.');
+        await writeNote(regDir, 'farm.md', 'My uncle never owned the farm so much as it owned him, and he was at his happiest in the week after it was sold.');
+
         const noReply = JSON.stringify({ connect: false, reason: 'No.' });
 
         // 4a. Battery unplug mid-tick stops after call 1 (never runs calls 2 and 3)
-        await updateDiscoverySettings(regDir, { mode: 'daily', perDay: 5, ceiling: 50, idleSeconds: 60 }, { date: '2026-12-28' });
+        await updateDiscoverySettings(regDir, { mode: 'daily', perDay: 5, ceiling: 50, idleSeconds: 60, yes: { agent: 'claude', ...A_LOOK } }, { date: '2026-12-28' });
         let battery = false;
         let battCalls = 0;
         let fakeNow = 1_700_000_000_000;
@@ -608,7 +649,7 @@ async function run() {
         await authedFetch(regSrv, `${base}/api/discoveries/settings`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'ask', ceiling: 50 }),
+          body: JSON.stringify({ mode: 'ask', ceiling: 50, yes: { agent: 'claude', ...A_LOOK } }),
         });
 
         const lookPromise = authedFetch(regSrv, `${base}/api/discoveries/look`, {
@@ -668,7 +709,7 @@ async function run() {
         await authedFetch(regSrv, `${base}/api/discoveries/settings`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'ask', ceiling: 50 }),
+          body: JSON.stringify({ mode: 'ask', ceiling: 50, yes: { agent: 'claude', ...A_LOOK } }),
         });
         acceptNext = true;
         const bgRes = await lookForDiscovery(regDir, {

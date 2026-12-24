@@ -366,6 +366,11 @@ await check('for=chapter: a mark comes back beside the one paragraph that answer
     chapter.blocks[1].text = 'Causes of the general belief. Difficulties in the long run. The mark at which men aim, and hit. Transitions. Summary of the chapter. Conclusion.';
     await fs.writeFile(file, JSON.stringify(chapter));
     assert.deepEqual((await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now })).items, []);
+    // A poem has few verbs too, and says something
+    chapter.blocks[1].text = 'Up, archer, up! The bow, the string! Higher thy aim, to hit the mark! O arrow over the hill! O long evening, and the bell! The feather, the wind!';
+    await fs.writeFile(file, JSON.stringify(chapter));
+    const sung = (await getReturningMarks(dir, { for: 'chapter', textId: 't-walden-1', now })).items;
+    assert.deepEqual(sung.map((x) => [x.annotationId, chapter.blocks[1].text.slice(x.at.start, x.at.end)]), [['a-answer', 'Higher thy aim, to hit the mark!']]);
   });
 });
 

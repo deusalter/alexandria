@@ -37,12 +37,14 @@ export function makeSources(given) {
   const act = (word, fn) => h('button', { type: 'button', onclick: fn }, word), foot = h('div', { class: 'pp-foot' }, act('New', () => fresh()), act('Import', () => file.click()), act('Export', () => out()), file), taking = foot.children[2];
   const lacking = h('button', { type: 'button', class: 'src-lacking', 'aria-pressed': 'false', hidden: true, onclick: () => { unfinished = !unfinished; chosen = null; draw(); } }), said = h('p', { class: 'src-said', role: 'status' });
   const el = o.page ? h('div', { class: 'page sources even' }, h('aside', { class: 'src-side', 'aria-label': 'Sources' }, h('h1', null, 'Sources'), top, lacking, foot, said), rows)
-    : h('aside', { class: 'page-panel even desk-panel src-panel', 'aria-label': 'Sources', hidden: true }, top, rows, foot);
+    : h('aside', { class: 'page-panel even desk-panel src-panel', 'aria-label': 'Sources', tabindex: '-1', hidden: true }, top, rows, foot);
   o.host.append(el);
   function tell(text, then) { said.replaceChildren(text + (then ? ' ' : ''), then ? h('button', { type: 'button', class: 'word', onclick: () => { said.replaceChildren(); then.fn(); } }, then.word) : ''); }
 
   const once = (fn) => { let busy = false; return async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } }; }; // a second press while the first is at work does nothing
-  const load = async () => { await keeping; list = (await o.api('GET', STORE)).sources; if (draft) list.push(draft); };
+  // The list is asked for in line with what is written: what you add or take away while it is on its way comes after it,
+  // and a late answer never puts it back as it was before. (Not through keep(): nothing is being written.)
+  const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; if (draft) list.push(draft); };
   const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
   const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
 
@@ -78,7 +80,7 @@ export function makeSources(given) {
   }
   // The citations have been read, or read again. The list is drawn anew, but not under your hand, nor while you write in it.
   let down = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
-  function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
+  function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field && at !== el)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
   // What was missing and no longer is goes, also while you are writing in another one.
   function tidy() { const still = new Set(o.missing().map((k) => 'missing ' + k)), at = shown[on]; shown = shown.filter((x) => { if (!String(x.id).startsWith('missing ') || still.has(x.id)) return true; x.el.remove(); return false; }); on = shown.indexOf(at); }
   function select(i) { shown[on]?.el.setAttribute('aria-selected', 'false'); on = i; const x = shown[on]; if (!x) { field.removeAttribute('aria-activedescendant'); return; } x.el.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', x.el.id); near(x.el); }
@@ -129,8 +131,8 @@ export function makeSources(given) {
     if (!tally() && unfinished && !chosen) { draw(); return; } if (!it) return; // the last one is finished: all of them again
     if (chosen === it.id) { chosen = source.id; if (entry) { entry.id = source.id; entry.now(source); } } it.id = source.id; it.r = row(source); for (const c of [...it.el.children]) if (!c.classList.contains('src-open')) c.remove(); it.el.prepend(...cells(it.r));
   }
-  const add = once(async (what) => { try { const { source } = await o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true }); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
-  const take = once(async (workId) => { try { const { source } = await o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {}); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } });
+  const add = once(async (what) => { try { const { source } = await keep(() => o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true })); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
+  const take = once(async (workId) => { try { const { source } = await keep(() => o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {})); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } });
   // Without a title there is nothing to keep yet: it stands open in the list until it has one.
   function fresh(what = {}) { turn++; if (what.title) return add(what); if (draft?.touched) { field.value = ''; draw(draft.id); entry?.open('title'); return; } if (draft) list = list.filter((x) => x !== draft); const { id: wanted } = what; draft = { id: 'new ' + ++news, type: 'book', wanted }; list.push(draft); field.value = ''; unfinished = false; draw(draft.id); entry?.open('author'); }
   const remove = once(async (id) => {
@@ -140,7 +142,7 @@ export function makeSources(given) {
     try { if (!never) await keep(async () => { if (draft?.id === id) never = drop(); else await o.api('DELETE', STORE + '/' + encodeURIComponent(renamed.get(id) || id)); }); } catch (e) { return o.say('It could not be removed. ' + e.message); }
     unsent.delete(id); entry = null; if (never) { chosen = null; draw(); field.focus({ preventScroll: true }); return; }
     const s = list.find((x) => x.id === (renamed.get(id) || id)); list = list.filter((x) => x !== s); chosen = null; await o.changed(); draw(); field.focus({ preventScroll: true });
-    const undo = { word: 'Undo', fn: once(async () => { const mine = ++turn; try { await o.api('POST', STORE, s); } catch (e) { o.say('It could not be put back. ' + e.message, undo); return; } await load(); await o.changed(); if (dead) return; if (turn === mine) draw(s.id); else if (!chosen) draw(); else tally(); }) }; o.say('Removed.', undo);
+    const undo = { word: 'Undo', fn: once(async () => { const mine = ++turn; try { await keep(() => o.api('POST', STORE, s)); } catch (e) { o.say('It could not be put back. ' + e.message, undo); return; } await load(); await o.changed(); if (dead) return; if (turn === mine) draw(s.id); else if (!chosen) draw(); else tally(); }) }; o.say('Removed.', undo);
   });
 
   // ---- bringing them in ----
@@ -172,7 +174,9 @@ export function makeSources(given) {
   const commit = (urgent = false) => entry?.commit(urgent);
   const going = () => commit(true); addEventListener('pagehide', going, true);
   function resize() { if (open && !o.page) el.style.width = o.width() + 'px'; }
-  async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); draw(id); if (id) entry?.open(); }
+  async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; select(-1); field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return;
+    if (!id && chosen) { tally(); return; }   // you have opened one of them meanwhile
+    id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); const was = shown[on]?.id; draw(id); if (id) entry?.open(); else { const i = was ? shown.findIndex((x) => x.id === was) : -1; if (i >= 0) select(i); } }
   function close() { if (!open || o.page) return; commit(); if (el.contains(document.activeElement)) document.activeElement.blur(); leave(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
   return { el, show, close, commit, resize, focus: () => field, draw: renew, get open() { return open; }, destroy() { dead = true; removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
 }
