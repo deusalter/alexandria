@@ -328,6 +328,8 @@ html[data-theme=zwischenraum] .book.scrolled .text-head :is(.chap, .book-rest) {
 /* In the Studio the black cloth shows between two sheets, from edge to edge, and the name you write is thrown on it as you write it. */
 html[data-theme=zwischenraum] .writing-page .cm-content :is(.ed-opening, .ed-part) { color: #efe8d8; padding-bottom: calc(var(--line) * 1.6); border-image: conic-gradient(#0c0c0b 0 0) fill 0 / / 0 100vw; }
 html[data-theme=zwischenraum] .writing-page { --title-air: 2.4; }
+/* The sheet above it ends a line below its last words. */
+html[data-theme=zwischenraum] .writing-page .cm-content .ed-after { padding-top: calc(var(--line) * 3.8); border-image-source: linear-gradient(transparent calc(var(--line) * 1.4), #0c0c0b 0); }
 html[data-theme=zwischenraum] .writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { border-image-outset: calc(var(--line) * 3) 100vw 0; }
 html[data-theme=zwischenraum] .writing-page .cm-content [data-label]::before, html[data-theme=zwischenraum] .writing-page .cm-content .unnamed[data-name]::after { color: #98958d; }
 html[data-theme=zwischenraum] .writing-page .cm-content .ed-first { padding-top: calc(var(--line) * 1.6); }
