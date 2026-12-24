@@ -5,11 +5,12 @@ import { fold, meaning } from '../../reader/word.js';
 import { A, api } from '../archive.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
+import { replace } from '../router.js';
 import { runs } from '../script.js';
+import { state } from '../state.js';
 
 const month = d => d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 const escaped = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-let left = null; // the word you went to its book from: Back brings its leaf
 
 /** The sentence as it stands in the book, drawn with a printer's marks, with the word in it set apart. One mark stands for one mark: the word is found in the book's own letters. */
 function said(w, lang) {
@@ -78,7 +79,7 @@ export async function words(P, ctx) {
     const lang = /^en/i.test(book?.lang || book?.language || 'en') ? 'en' : 'und', from = [by ? h('span', { class: 'wd-by' }, by) : null, by ? ', ' : null, h('cite', null, printed(name, lang))];
     const el = h('article', { class: 'wd', 'data-id': w.id }, h('h3', null, h('button', { type: 'button', class: 'wd-word', 'aria-expanded': 'false', ...runs(w.word), onclick: e => open(w, el, e.currentTarget) }, printed(w.word, lang))),
       h('p', { class: 'wd-said', ...runs(w.quote || '') }, said(w, lang)),
-      h('p', { class: 'wd-from' }, book ? h('a', { href: `#reader/${w.textId}?at=${w.target}&start=${w.start}&end=${w.end}`, onclick: () => { left = w.id; } }, from) : from, h('button', { type: 'button', class: 'wd-out', 'aria-label': `Take out ${w.word}`, onclick: () => out(w, el) }, 'Take out')));
+      h('p', { class: 'wd-from' }, book ? h('a', { href: `#reader/${w.textId}?at=${w.target}&start=${w.start}&end=${w.end}`, onclick: () => replace(location.hash, { state: { word: w.id } }) }, from) : from, h('button', { type: 'button', class: 'wd-out', 'aria-label': `Take out ${w.word}`, onclick: () => out(w, el) }, 'Take out')));
     return el;
   }
 
@@ -98,5 +99,6 @@ export async function words(P, ctx) {
   ctx.onKey(['ArrowRight', 'PageDown'], () => to(at + 1)); ctx.onKey(['ArrowLeft', 'PageUp'], () => to(at - 1));
   const size = new ResizeObserver(again); size.observe(run); document.fonts?.ready.then(again);
   P.stop.push(() => { gone = true; size.disconnect(); });
-  const back = left && run.querySelector(`[data-id="${CSS.escape(left)}"] .wd-from a`); left = null; if (back) { to(leafOf(back)); back.focus({ preventScroll: true }); }
+  // The word you went to its book from: Back brings its leaf.
+  const left = state.route.state?.word, back = left && run.querySelector(`[data-id="${CSS.escape(left)}"] .wd-from a`); if (left) state.route.state = null; if (back) { to(leafOf(back)); back.focus({ preventScroll: true }); }
 }

@@ -68,6 +68,7 @@ try {
     ok(await p.evaluate((id) => { const r = document.querySelector(`[data-block="${id}"]`).getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; }, ONE + ':2'), 'the passage is on the page');
     await p.goBack(); await p.waitForSelector('.wd-word');
     equal(await p.evaluate(() => document.activeElement?.closest('.wd')?.querySelector('.wd-word').textContent), 'insular', 'the keyboard is where you left');
+    await p.locator('.wd-from a').nth(1).click(); await p.waitForSelector(`.page.reader [data-block="${ONE}:2"]`); await p.evaluate(() => AX.go('#human-memory/words')); await p.waitForSelector('.wd-word'); equal(await p.evaluate(() => !!document.activeElement?.closest('.wd')), false, 'come to by itself, the page begins with the newest');
   });
 
   await check('one is taken out, and Undo brings it back to its place', async () => {
