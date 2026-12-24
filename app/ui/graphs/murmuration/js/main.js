@@ -9,7 +9,9 @@ import { gl, programs } from './early.js';
 import { texture, target, bindTex } from './gl.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest, FAST } from '../../rest.js';
+import { LAST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
 import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
@@ -73,14 +75,14 @@ const nodeYearOf = (i) => (Number.isFinite(G.nodes[i].year) ? G.nodes[i].year : 
 //   agents      the agents' share of the made records                                       -> altitude
 //   tightness   relations inside the flock per bird                                         -> how close it flies
 //   outward     the share of its relations that leave it                                    -> stretch toward its partner
-//   new         the share of its made records from 2025–26                                  -> how often it turns
+//   new         the share made this year and the last                                       -> how often it turns
 const tLay0 = performance.now();
 const cst = Array.from({ length: C }, () => ({ size: 0, real: 0, ysum: 0, yn: 0, allYsum: 0, allYn: 0, agent: 0, human: 0, recent: 0, intra: 0, inter: 0 }));
 for (let i = 0; i < N; i++) {
   const s = cst[T.nodeCluster[i]], p = provOf(i), yr = nodeYearOf(i);
   s.size++; if (isReal(i)) s.real++;
   s.allYsum += yr; s.allYn++;
-  if (p !== 'book') { s.ysum += yr; s.yn++; if (yr >= 2025) s.recent++; if (p === 'human') s.human++; else s.agent++; }
+  if (p !== 'book') { s.ysum += yr; s.yn++; if (yr >= LAST_YEAR - 1) s.recent++; if (p === 'human') s.human++; else s.agent++; }
 }
 const W2 = new Float32Array(C * C);
 for (let e = 0; e < E; e++) {
@@ -1184,7 +1186,9 @@ const byWeight = Array.from({ length: N }, (_, i) => i).sort((a, b) => (roostHub
 const shown = new Map(), pool = [];
 const meas = document.createElement('canvas').getContext('2d');
 const lw = new Float32Array(N);
-const labelText = (i) => { const l = G.nodes[i].label; return l.length > 46 ? l.slice(0, 44).replace(/\s+\S*$/, '') + '…' : l; };
+const labelText = (i) => fitName(G.nodes[i].label, 60);
+let inFull = false;   // while only some things are lit, nothing names the flocks: each has the name of its book with it
+const besideIt = (i) => (inFull ? fitName(G.nodes[i].label, linkEdge >= 0 ? 60 : 48) : fitName(ownName(G.nodes[i].label, cl[T.nodeCluster[i]].name), 46));
 function labelClass(i) {
   const t = TYPES[T.nodeType[i]], p = provOf(i);
   return 'lab t-' + t + ' p-' + p + (isReal(i) ? '' : ' gen') + (roostHubs.has(i) ? ' hub' : '');
@@ -1203,7 +1207,7 @@ function labelWidth(i) {
   if (!lw[i]) {
     meas.font = labelFont(i);
     const motifExtra = TYPES[T.nodeType[i]] === 'motif' && provOf(i) !== 'human' ? 1.24 : 1.04;
-    lw[i] = Math.ceil(meas.measureText(labelText(i)).width * motifExtra) + 6;
+    lw[i] = Math.ceil(meas.measureText(besideIt(i)).width * motifExtra) + 6;
   }
   return lw[i];
 }
@@ -1291,6 +1295,11 @@ function labelPass() {
       if (reserve(x - tw / 2, y - 10, x + tw / 2, y + 10, -1)) bl.push([b, x, y]);
     }
   }
+  const full = hasAlone() ? (linkEdge >= 0 ? 2 : 1) : 0;
+  if (full !== +inFull) {
+    inFull = full; lw.fill(0); lwDom.fill(0);
+    for (const [i, el] of shown) el.textContent = besideIt(i);
+  }
   if (linkEdge >= 0) {
     tryPlace(T.edges[linkEdge * 2], true); tryPlace(T.edges[linkEdge * 2 + 1], true);
   } else if (focusNode >= 0 && focusInfo) {
@@ -1319,7 +1328,7 @@ function labelPass() {
     if (!el) {
       el = pool.pop() || labelHost.appendChild(document.createElement('span'));
       el.style.display = '';
-      el.textContent = labelText(i);
+      el.textContent = besideIt(i);
       el.className = labelClass(i);
       const [x, y] = toScreen(homeX[i], homeY[i]);
       const gap = ringPad(i), r = Math.max(nodeR(i, rz) * Math.pow(vpScale, 0.55), gap > 5 ? 4.2 : 0), side = labelFlip.get(i) || 0, w = labelWidth(i), h = labelHeight(i);
@@ -1862,6 +1871,7 @@ function select(i, fly = false) {
 }
 let down = null;
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   if (ui.ambient) { stopAmbient(); }
   if (ui.page >= 0) return;
   down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
@@ -1874,6 +1884,7 @@ let lastDt = 1 / 60, pointer = { x: -1, y: -1, in: false, t: 0 };
 canvas.addEventListener('pointermove', (e) => {
   pointer = { x: e.clientX, y: e.clientY, in: true, t: performance.now() };
   if (ui.ambient && performance.now() - ambStartedAt > 800) stopAmbient();
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!cam.dragging || !down) return;
   if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
   if (!down.moved) return;
@@ -1887,6 +1898,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerleave', () => { pointer.in = false; });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.dragging = false;
   if (down && !down.moved) {
     const own = mine.pressed(e.clientX, e.clientY), i = own ? -1 : pickNode(e.clientX, e.clientY);

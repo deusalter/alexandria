@@ -23,8 +23,11 @@ import {
   deleteAnnotation,
   enqueueWrite,
   putState,
+  restoreAnnotation,
   saveManuscriptChapter,
+  updateAnnotation,
 } from '../server/writes.mjs';
+import { importHighlightsBuffer } from '../server/import/highlights.mjs';
 import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
 
@@ -1195,6 +1198,54 @@ async function runSuite() {
       resetAtomicFsHooks();
       assert.equal(await fs.readFile(doorPath, 'utf8'), 'SYNCED EDIT');
       assert.equal(await fileExists(path.join(archive, '.trash')), false);
+    });
+
+    await check('a mark another program writes down while you save, change, remove or bring back one is kept', async () => {
+      const archiveDir = path.join(tmpRoot, 'marks-beside');
+      await ensureArchiveLayout(archiveDir);
+      await seedMinimalBook(archiveDir);
+      const file = path.join(archiveDir, 'notes', 'w-test-book.jsonl');
+      const ids = async () => (await fs.readFile(file, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line).id);
+      const beside = [];
+      const meanwhile = async (work) => {
+        let written = false;
+        setAtomicFsHooks({
+          sync: async (fh) => {
+            if (!written) {
+              written = true;
+              beside.push(`a-beside-${beside.length}`);
+              await fs.appendFile(file, `${JSON.stringify({ id: beside.at(-1), workId: 'w-test-book', textId: 't-test-book-1', kind: 'note', quote: 'elsewhere', note: 'Written in another program.' })}\n`);
+            }
+            return fh.sync();
+          },
+        });
+        try {
+          return await work();
+        } finally {
+          resetAtomicFsHooks();
+          const now = await ids();
+          assert.ok(written);
+          assert.deepEqual(beside.filter((id) => !now.includes(id)), [], 'a line of the other program is gone');
+          assert.equal(new Set(now).size, now.length, 'a mark is there twice');
+        }
+      };
+      const { annotation: mine } = await meanwhile(() => createAnnotation(archiveDir, { textId: 't-test-book-1', quote: 'stone quay', kind: 'note', note: 'One.' }));
+      assert.ok((await ids()).includes(mine.id));
+      const { annotation: changed } = await meanwhile(() => updateAnnotation(archiveDir, mine.id, { note: 'Two.' }));
+      assert.equal(changed.note, 'Two.');
+      const { trash } = await meanwhile(() => deleteAnnotation(archiveDir, mine.id));
+      assert.ok(!(await ids()).includes(mine.id));
+      await meanwhile(() => restoreAnnotation(archiveDir, mine.id, { trash, workId: 'w-test-book' }));
+      assert.ok((await ids()).includes(mine.id));
+
+      await fs.writeFile(file, `${JSON.stringify({ ...mine, rev: undefined })}\n`);
+      beside.length = 0;
+      await meanwhile(() => deleteAnnotation(archiveDir, mine.id)); // the last one: its file would go to the trash
+      assert.deepEqual(await ids(), beside);
+
+      const clipping = 'Test Book (Test Author)\n- Your Highlight on Location 1-2 | Added on Monday, 1 December 2025 10:00:00\n\nThe river ran past the stone quay.\n==========\n';
+      const { placed } = await meanwhile(() => importHighlightsBuffer(archiveDir, Buffer.from(clipping), 'My Clippings.txt'));
+      assert.equal(placed, 1);
     });
 
     // 13. Case-differing ids serialize in enqueueWrite and non-canonical manuscript ids are rejected

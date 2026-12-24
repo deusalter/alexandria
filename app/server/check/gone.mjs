@@ -235,8 +235,8 @@ export async function findGone(base, { files, unread, past, known = {}, settled 
     if (!PAGE_RE.test(rel)) return false;
     const [top, second] = rel.split('/');
     const beside = [...files.keys()].filter((f) => f.startsWith(`${top}/${second}/`) && PAGE_RE.test(f) && isNew(f, was));
-    const n = top === 'manuscripts' && /^\d+/.exec(path.posix.basename(rel))?.[0];
-    if (n && beside.some((f) => Number(/^\d+/.exec(path.posix.basename(f))?.[0]) === Number(n))) return true;
+    const numberOf = (f) => Number(/^\d{1,3}(?!\d)/.exec(path.posix.basename(f))?.[0]);   // more digits are a year or a date
+    if (top === 'manuscripts' && numberOf(rel) >= 0 && beside.some((f) => numberOf(f) === numberOf(rel))) return true;
     if (!beside.length) return false;
     const words = await wordsOf(was);
     if (!words) return false;
