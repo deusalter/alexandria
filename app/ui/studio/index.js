@@ -98,8 +98,8 @@ export function mount(host, route, ctx) {
   const num = (n) => n.toLocaleString('en');
 
   // Without what is never seen of a picture: its caption alone is words. And footnotes, out of sight at the chapter's end, are chosen with their numbers.
-  const unseen = (text, from, to) => { const { notes } = apart(text), its = notes.length && apart(text.slice(from, to)).shown; return [...hiddenIn(text), ...notes.filter((n) => !its.has(n.id)).map((n) => [n.from, n.to])].sort((x, y) => x[0] - y[0]); };
-  const shownIn = (a, b, from, to) => { let out = '', at = from; for (const [x, y] of unseen(st().sliceDoc(a, b), from - a, to - a)) if (a + y > at && a + x < to) { out += st().sliceDoc(at, Math.max(at, a + x)); at = a + y; } return at < to ? out + st().sliceDoc(at, to) : out; };
+  const outOfSight = (text, from, to) => { const { notes } = apart(text), its = notes.length && apart(text.slice(from, to)).shown; return [...hiddenIn(text), ...notes.filter((n) => !its.has(n.id)).map((n) => [n.from, n.to])].sort((x, y) => x[0] - y[0]); };
+  const shownIn = (a, b, from, to) => { let out = '', at = from; for (const [x, y] of outOfSight(st().sliceDoc(a, b), from - a, to - a)) if (a + y > at && a + x < to) { out += st().sliceDoc(at, Math.max(at, a + x)); at = a + y; } return at < to ? out + st().sliceDoc(at, to) : out; };
   const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], [s.body, s.end]].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(shownIn(a, b, Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
 
   // ---- the foot ----
