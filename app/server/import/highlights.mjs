@@ -1905,6 +1905,13 @@ async function nameWaitingBooks(archiveDir, titles) {
   return { named, placed, works };
 }
 
+/** Of each of these files of highlights, how many are neither here nor among those you removed. */
+export async function countNewHighlights(archiveDir, files) {
+  const { seenKeys, removed } = await scanExistingImportState(archiveDir);
+  const isNew = (key) => !seenKeys.has(key) && !removed.has(key);
+  return Promise.all(files.map(async ({ buffer, filename }) => new Set((await parseHighlightsBuffer(buffer, filename)).items.map(makeImportKey).filter(isNew)).size));
+}
+
 export async function importHighlightsBuffer(archiveDir, buffer, filename = '', options = {}) {
   if (!archiveDir || typeof archiveDir !== 'string') {
     throw httpError(400, 'Archive directory is required.');

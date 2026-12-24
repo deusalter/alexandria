@@ -23,6 +23,7 @@ import {
   computeAuthorSort,
   setWorkCover,
 } from './works.mjs';
+import { countNewHighlights } from './highlights.mjs';
 import { getImportQueue } from './queue.mjs';
 
 // Format priority (best readable format first)
@@ -874,6 +875,12 @@ async function locateBookFiles(folder, b) {
   return { readable, coverPath, chosenFormat: null, chosenFile: null };
 }
 
+/** What was marked in Calibre's viewer in these books, as one file of highlights. */
+const marksOf = (books) => ({
+  filename: 'Highlights from Calibre.json',
+  buffer: Buffer.from(JSON.stringify({ version: 1, type: 'calibre_annotation_collection', annotations: books.flatMap((b) => b._marks.map((annotation) => ({ title: b.title, authors: b.authors, annotation }))) })),
+});
+
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
   const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
   const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
@@ -969,6 +976,10 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
     });
   }
 
+  const read = books.filter((b) => b.state === 'here' && b._marks.length);
+  const fresh = read.length ? await countNewHighlights(archiveDir, read.map((b) => marksOf([b]))) : [];
+  for (const [i, b] of read.entries()) b.newHighlights = fresh[i];
+
   // Populate bounded cover cache so GET /api/import/calibre/cover is instant during dry-run preview
   try {
     const stamp = await getDbStamp(dbPath);
@@ -1036,13 +1047,13 @@ export async function runCalibreImport(
 
   const queue = getImportQueue(archiveDir);
   const entries = [];
-  const marks = [];
+  const marked = [];
   let skipped = 0;
 
   for (const b of plan.books) {
     if (selectedIds && !selectedIds.has(b.id)) continue;
     // Also those of a book that is here already: you may have read on in Calibre since.
-    if (b._filePath) for (const annotation of b._marks) marks.push({ title: b.title, authors: b.authors, annotation });
+    if (b._filePath && b._marks.length) marked.push(b);
     if (!b._filePath || b.state === 'unsupported' || b.state === 'missing' || b.state === 'coming') {
       skipped++;
       continue;
@@ -1081,12 +1092,15 @@ export async function runCalibreImport(
 
   const items = await queue.enqueueCalibreEntries(entries);
   // After the books, so that they find them there. One whose book still waits for its disk waits for the book.
-  if (marks.length) items.push(await queue.enqueueBuffer(Buffer.from(JSON.stringify({ version: 1, type: 'calibre_annotation_collection', annotations: marks })), 'Highlights from Calibre.json'));
+  if (marked.length) {
+    const { buffer, filename } = marksOf(marked);
+    items.push(await queue.enqueueBuffer(buffer, filename));
+  }
   return {
     folder: plan.folder,
     libraryName: plan.libraryName,
     enqueued: entries.length,
-    highlights: marks.length,
+    highlights: marked.reduce((n, b) => n + b._marks.length, 0),
     skipped,
     items,
   };
