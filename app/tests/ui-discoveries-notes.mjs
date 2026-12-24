@@ -357,7 +357,7 @@ try {
     write('memory/notes/Letters/Sent/To the harbour master.md', 'The slip is dry at low water.\n');
     await call('GET', '/api/notes/tree?sync=1');
 
-    await to('discovery/look');
+    await at('discovery/look');
     await page.waitForFunction(() => document.querySelector('.pick')?.innerText.includes('Letters')); // it is there a moment after the page
     must((await offered()).includes('Reading'), 'the folder is not offered');
     await away();
