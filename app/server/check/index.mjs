@@ -526,18 +526,19 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   a.timers = [setTimeout(first, START_MS).unref(), setInterval(() => look().catch(() => {}), LOOK_MS).unref()];
 }
 
-/** Closing asks for it twice, and waits only once: what is written then is written the first time. */
-export function stopCheckScheduler(archiveDir) {
+/** Stopped once: who stops it again waits for the same end, so that nothing is written after the app has closed. */
+export async function stopCheckScheduler(archiveDir) {
   const a = archives.get(path.resolve(archiveDir));
-  if (!a) return Promise.resolve();
+  if (a) await (a.stopping ??= stop(a));
+}
+
+async function stop(a) {
   a.stopped = true;
-  return (a.stopping ||= (async () => {
-    for (const t of a.timers) clearTimeout(t);
-    a.timers = [];
-    await a.worker?.terminate();
-    await a.queue;
-    await keepWritten(a.dir).catch(() => {});
-  })());
+  for (const t of a.timers) clearTimeout(t);
+  a.timers = [];
+  await a.worker?.terminate();
+  await a.queue;
+  await keepWritten(a.dir).catch(() => {});
 }
 
 /** What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. */
