@@ -10,8 +10,9 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
   const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
   const X = new Float32Array(count), Y = new Float32Array(count), L = new Float32Array(count);
   let sheet = null, heads = [], unit = 0, last = '', view = null;
-  // The largest page that fits between the clouds, as near the middle as there is room for one.
+  // The largest page that fits between the clouds, as near the middle as there is room for one. Without a cloud it is all there is.
   function room(all, z) {
+    if (!all.length) { const v = eye(), h = Math.min(v.h * 0.74, 330 + Math.sqrt(count) * 16) / z; return { x: v.x, y: v.y, w: Math.min(h * 1.35, v.w * 0.86 / z), h }; }
     const x0 = Math.min(...all.map((c) => c.x)), x1 = Math.max(...all.map((c) => c.x)), y0 = Math.min(...all.map((c) => c.y)), y1 = Math.max(...all.map((c) => c.y)), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
     let best = null; const want = Math.min(560, 290 + Math.sqrt(count) * 7) / z;
     for (let i = -6; i <= 6; i++) for (let j = -5; j <= 5; j++) for (const wide of [0.8, 1.05, 1.35, 1.7]) {
