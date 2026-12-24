@@ -81,9 +81,11 @@ export function makePictures(room) {
   async function learn(doc) { let any = false; for (const l of doc.iterLines()) if ((any = !!pictureIn(l))) break; if (!any) return; const r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures`).then((x) => x.json()).catch(() => null); for (const x of r?.pictures || []) sizes.set(x.name, [x.width, x.height]); }
   // The picture as it stands in the page. Its size is known before it is there, so the lines under it do not move.
   function draw(name, view) {
-    const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name), keep = ([w, k]) => { img.style.setProperty('--w', w); img.style.setProperty('--h', k); img.classList.add('sized'); }; if (size) keep(size);
+    const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name), drawn = /\.svg$/i.test(name); if (drawn) img.dataset.drawn = '';
+    // The editor makes it anew when you come to its caption: what is known of it is there at once, so that a second press finds it.
+    const keep = ([w, k]) => { img.style.setProperty('--w', w); img.style.setProperty('--h', k); img.classList.add('sized'); img.classList.toggle('large', drawn || Math.max(w, k) > 640); }; if (size) keep(size);
     let pressed = false; img.addEventListener('mousedown', (e) => { pressed = !e.button && !e.shiftKey && img.matches(LARGE) && (view.state.readOnly || !!img.closest('.ed-at')); if (pressed) e.preventDefault(); }); img.addEventListener('click', () => { if (pressed) nearer(img, view); });
-    img.addEventListener('load', () => { const is = [img.naturalWidth, img.naturalHeight]; const drawn = /\.svg$/i.test(name); if (drawn) img.dataset.drawn = ''; img.classList.toggle('large', drawn || Math.max(...is) > 640); if (is[0] && is[1]) { sizes.set(name, is); keep(is); } /* as it is seen, also when it was turned */ if (!dead) view.requestMeasure(); });
+    img.addEventListener('load', () => { const is = [img.naturalWidth, img.naturalHeight]; if (is[0] && is[1]) { sizes.set(name, is); keep(is); } /* as it is seen, also when it was turned */ if (!dead) view.requestMeasure(); });
     img.addEventListener('error', () => { box.classList.add('gone'); box.replaceChildren(name + ' is missing'); if (!dead) view.requestMeasure(); }, { once: true });
     box.append(img); return box;
   }
