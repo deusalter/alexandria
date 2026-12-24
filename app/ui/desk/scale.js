@@ -1,0 +1,47 @@
+// A claim is weighed on a beam in the theme's own thread. What speaks for it hangs at the left, what speaks against it at
+// the right: the beam leans to the heavier side, and a cord is as thick as what still hangs below it.
+import { shape } from '../js/dom.js';
+import { yarn } from '../studio/strand.js';
+
+/** How far it leans, from -1 (against) to 1 (for). One passage alone moves it less than five do. */
+export const leaning = (a, b) => (a - b) / (a + b + 1);
+const plain = (_name, g, c) => yarn(g, c), svg = (cls) => shape('svg', { class: cls, 'aria-hidden': 'true' });
+/** Another theme's thread may still be on its way: then it is drawn when it is here. */
+const ready = (o, draw) => { const c = o.coming?.('strand'); if (c) c.then(() => draw(o.slot), () => draw(plain)); else draw(o.slot || plain); };
+const cord = (slot, into, { x, y, angle, long, half, seed, u }) => { if (long < 3 * u) return; const g = shape('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${angle.toFixed(2)})` }); slot('strand', g, { from: 0, to: long, hits: [long / 2], half, seed, unit: u, kind: 'people', scale: u }, yarn); into.append(g); };
+const thick = (n) => Math.min(5.2, .7 + 1.05 * Math.sqrt(n));
+
+/** root holds the two sides, each a heading, a list and a line to write in. was: how it leaned before. Gives back { draw, stop }. */
+export function hang(root, { slot, coming, for: a, against: b, was = null }) {
+  const lean = leaning(a, b), el = svg('ask-beam'), sides = [...root.children]; root.style.setProperty('--lean', lean.toFixed(3)); root.prepend(el); let frame = 0, moved = was == null || was === lean || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const paint = (slot) => {
+    if (!el.isConnected || !root.clientWidth) return; const box = root.getBoundingClientRect(), u = el.getBoundingClientRect().width / 24, swing = shape('g'), ends = [], hung = [];
+    const y0 = 30 * u, dy = lean * 32 * u;
+    sides.forEach((side, i) => {
+      const r = side.getBoundingClientRect(), x = r.left + r.width / 2 - box.left, from = y0 + (i ? -dy : dy), g = shape('g'); ends.push({ x, y: from }); hung.push([side, g]);
+      const on = [side.querySelector('h2'), ...side.querySelectorAll('.ask-one'), side.querySelector(':scope > .ask-words')].filter(Boolean); let y = from, left = i ? b : a;
+      on.forEach((it, n) => { const q = it.getBoundingClientRect(), top = q.top - box.top - 5 * u, m = thick(left) * u; cord(slot, g, { x, y, angle: 90, long: top - y, half: () => m, seed: 11 + n + i * 40, u }); y = q.bottom - box.top + 5 * u; if (it.matches('.ask-one:not(.waits)')) left--; });
+    });
+    if (ends.length < 2) return; const [l, r] = ends, long = Math.hypot(r.x - l.x, r.y - l.y), mid = (l.x + r.x) / 2, m = (thick(a + b) + .6) * u;
+    cord(slot, swing, { x: l.x, y: l.y, angle: Math.atan2(r.y - l.y, r.x - l.x) * 180 / Math.PI, long, half: (x) => Math.max(.9 * u, m * (1 - Math.abs(2 * x / long - 1) * .72)), seed: 5, u });
+    const up = shape('g'); cord(slot, up, { x: mid, y: 0, angle: 90, long: y0, half: () => thick(a + b) * u, seed: 3, u }); el.replaceChildren(up, swing, ...hung.map(([, g]) => g));
+    if (moved) return; moved = true; const by = (was - lean) * 32 * u, turn = Math.atan2(2 * by, r.x - l.x) * -180 / Math.PI, how = { duration: 900, easing: 'cubic-bezier(.3, 1.5, .5, 1)' };
+    swing.style.transformOrigin = `${mid}px ${y0}px`; swing.animate([{ transform: `rotate(${turn}deg)` }, { transform: 'none' }], how);
+    hung.forEach(([side, g], i) => { for (const x of [side, g]) x.animate([{ transform: `translateY(${i ? -by : by}px)` }, { transform: 'none' }], how); });
+  };
+  const draw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; ready({ slot, coming }, paint); }); };
+  const sizes = new ResizeObserver(draw); sizes.observe(root); for (const x of root.querySelectorAll('h2, .ask-one, .ask-words')) sizes.observe(x); draw();
+  return { draw, stop: () => sizes.disconnect(), lean };
+}
+
+/** The same, small, beside a claim under its question: a knot on the cord for each passage. */
+export function small(a, b, most, { slot, coming }) {
+  const el = svg('ask-small');
+  const paint = (slot) => {
+    const u = el.getBoundingClientRect().width / 150; if (!u) return; const lean = leaning(a, b) * 11 * u, g = shape('g'), l = 22 * u, r = 128 * u, y = 13 * u, step = Math.min(8, 40 / most) * u;
+    cord(slot, g, { x: l, y: y + lean, angle: Math.atan2(-2 * lean, r - l) * 180 / Math.PI, long: Math.hypot(r - l, 2 * lean), half: () => .9 * u, seed: 5, u });
+    for (const [x, from, n] of [[l, y + lean, a], [r, y - lean, b]]) { if (!n) continue; const long = (n + .6) * step; cord(slot, g, { x, y: from, angle: 90, long, half: (at) => { let m = .6; for (let i = 1; i <= n; i++) m = Math.max(m, 3.4 * Math.exp(-Math.pow((at - i * step) / (1.9 * u), 2))); return m * u; }, seed: x, u }); }
+    el.replaceChildren(g);
+  };
+  el._draw = () => ready({ slot, coming }, paint); return el;
+}
