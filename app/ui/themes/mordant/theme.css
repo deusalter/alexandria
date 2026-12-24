@@ -281,3 +281,9 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 
 /* People: the lines are the vines here */
 html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
+
+/* ---------- the agents' memory: sheets out of the dye (minds.js) ---------- */
+html[data-theme=mordant] .mm[data-agent=claude] { --dye: var(--g-claude); --second: #BDD0DD; } html[data-theme=mordant] .mm[data-agent=codex] { --dye: var(--g-codex); --second: #C6D5BB; } html[data-theme=mordant] .mm[data-agent=antigravity] { --dye: var(--g-antigravity); --second: #E9C4C2; }
+html[data-theme=mordant] .mm-deep { fill: var(--dye); } html[data-theme=mordant] .mm-pale { fill: var(--second); } html[data-theme=mordant] .mm-yours { fill: #FBF7EA; } html[data-theme=mordant] .mm-lip { fill: #FFFCF2; }
+html[data-theme=mordant] .mm-pool { fill: none; stroke: color-mix(in srgb, var(--dye) 60%, #000); opacity: .5; } html[data-theme=mordant] .mm-pool.mm-pale { stroke: var(--dye); opacity: .3; }
+html[data-theme=mordant] .voices[data-drawn] .vz[data-part=sure] { --focus: var(--on-agent); } html[data-theme=mordant] .voices[data-drawn] .vz[data-part=sure] > .vz-in > :is(h2, .cl:not([data-status=contested])) :is(.voice, button), html[data-theme=mordant] .voices[data-drawn] .vz[data-part=sure] h2.voice { color: var(--on-agent); }

@@ -7,6 +7,7 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { arrow } from '../menu.js';
+import { bodies, MANY } from '../mind/bodies.js';
 import { sureWord, thread, threads } from '../mind/join.js';
 import { failed, sayUndo } from '../mind/undo.js';
 import { announce, linkTo, toast } from '../pieces.js';
@@ -232,11 +233,11 @@ export function mount(main, r, ctx) {
     c = known.items.find(x => x.id === words.at(-1) && (!named || x.agent === named));
   if (c) return one(page, c, ctx);
   const front = asked().agent || named || null;
-  voices(page, front);
+  const stop = voices(page, front);
   const turn = by => bring(AGENTS[(AGENTS.indexOf(front || (by > 0 ? AGENTS.at(-1) : AGENTS[0])) + by + AGENTS.length) % AGENTS.length]);
   ctx.onKey([']'], () => turn(1));
   ctx.onKey(['['], () => turn(-1));
-  return {};
+  return { destroy: stop };
 }
 
 /** Brings one agent forward, or none. Choosing yourself ends what an agent chose. */
@@ -281,37 +282,37 @@ function voices(page, front) {
   if (front && !none) page.dataset.front = AGENTS.indexOf(front) + 1;
   for (const agent of AGENTS) {
     const all = claimsOf(agent),
-      more = all.length - FIRST > 0 && !opened.has(agent);
+      more = all.length - FIRST > 0 && !opened.has(agent),
+      said = (more ? all.slice(0, FIRST) : all).map(c => [SIZE[sureWord(c.sure)], claim(agent, c)]);
+    const part = (name, ...inside) => {
+      const claims = said.filter(([size]) => size === name).map(([, el]) => el);
+      return h('div', { class: 'vz' + (claims.length > MANY ? ' many' : ''), 'data-part': name }, h('div', { class: 'vz-in' }, ...inside, claims));
+    };
+    const name = none
+      ? agentName(agent)
+      : h('button', { type: 'button', 'aria-pressed': String(agent === front), onclick: () => bring(agent === front ? null : agent) }, agentName(agent));
+    const last = part('guess');
+    last.firstElementChild.append(...[more ? b(`${all.length - FIRST} more`, () => (opened.add(agent), redraw()), 'vc-more') : null, foot(agent, all.length, none)].filter(Boolean));
     page.append(
       h(
         'section',
         { class: 'vc', 'data-agent': agent, 'aria-label': agentName(agent) },
-        h(
-          'h2',
-          { class: 'voice', 'data-agent': agent },
-          none
-            ? agentName(agent)
-            : h(
-                'button',
-                { type: 'button', 'aria-pressed': String(agent === front), onclick: () => bring(agent === front ? null : agent) },
-                agentName(agent),
-              ),
-        ),
-        (more ? all.slice(0, FIRST) : all).map(c =>
-          h(
-            'div',
-            { class: 'cl ' + SIZE[sureWord(c.sure)], 'data-status': c.status, 'data-id': c.id },
-            h('a', { class: 'cl-say voice', 'data-agent': agent, href: at(c) }, h('span', null, c.claim)),
-            c.reply && c.reply.text ? h('p', { class: 'cl-reply mk-you' }, c.reply.text) : null,
-          ),
-        ),
-        more ? b(`${all.length - FIRST} more`, () => (opened.add(agent), redraw()), 'vc-more') : null,
-        foot(agent, all.length, none),
+        part('sure', h('h2', { class: 'voice', 'data-agent': agent }, name)),
+        said.some(([size]) => size === 'fair') ? part('fair') : null,
+        last,
       ),
     );
   }
   if (none) page.dataset.empty = '';
+  return bodies(page);
 }
+const claim = (agent, c) =>
+  h(
+    'div',
+    { class: 'cl ' + SIZE[sureWord(c.sure)], 'data-status': c.status, 'data-id': c.id },
+    h('a', { class: 'cl-say voice', 'data-agent': agent, href: at(c) }, h('span', null, c.claim)),
+    c.reply && c.reply.text ? h('p', { class: 'cl-reply mk-you' }, c.reply.text) : null,
+  );
 
 /** Under an agent's words: letting it read you. What it would be sent is said before it is sent. */
 function foot(agent, count, none) {
