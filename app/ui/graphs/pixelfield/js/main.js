@@ -1027,7 +1027,7 @@ function develop(el, show, ms = 420, done) {
 }
 
 // ------------------------------------------------------------------ app state
-const state = { loaded: false, deco: Q.get('deco') !== '0', hud: false, legend: false, ambient: false, camMoving: false, wipe: 1e9, wipeT: 0, palOld: null };
+const state = { loaded: false, deco: Q.get('deco') !== '0', hud: false, legend: false, ambient: false, camMoving: false, wipe: 1e9, wipeT: 0, palOld: null, passed: '' };
 if (Q.get('hud') === '1') state.hud = true;
 let level = { cur: 1, prev: null, t0: 0 };
 const TRANS_MS = 460;
@@ -1930,6 +1930,9 @@ function frame(now, dt, wind) {
     if (f >= 1) { state.palOld = null; R.setPalette(palCols(pal())); }
     else wipe = Math.ceil(f * 9) / 9 * Hd;
   }
+  // what is written over the plate comes with it, as the scan passes
+  const passed = wipe < Hd ? `inset(0 0 ${Math.round((1 - wipe / Hd) * 100)}% 0)` : '';
+  if (passed !== state.passed) { state.passed = passed; for (const c of [ov, $('#yours')]) if (c) c.style.clipPath = passed; }
   // the loupe (hold Shift): attention develops a disc of the plate one grain finer, as in the de-rez study
   let loupe = null, LF = null;
   const devOn = arrDevelopScreen(v);

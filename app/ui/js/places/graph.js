@@ -11,7 +11,7 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
-import { commandFor, keyName, optionWrites, run } from '../commands.js';
+import { altKey, commandFor, keyName, optionWrites, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
@@ -190,6 +190,7 @@ function forwardKeys(win) {
   win.addEventListener('keydown', e => {
     if (forwardingD) return;
     if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
+    const letter = altKey(e) || (e.altKey ? '' : e.key.toLowerCase()); // held with Alt it is the same, as everywhere
     if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
@@ -202,12 +203,12 @@ function forwardKeys(win) {
       if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
     }
     if ((e.key === 'u' || e.key === 'U') && hand.anyActive()) { stop(e); if (!e.repeat) hand.untouched(true); return; }
-    if ((e.key === 'h' || e.key === 'H') && !e.altKey) { stop(e); hand.toggle(); return; }
-    if ((e.key === 'g' || e.key === 'G') && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); searchFor(true); return; }
-    if ((e.key === 't' || e.key === 'T') && !e.altKey) { stop(e); nextTheme(); return; }
-    if ((e.key === 'd' || e.key === 'D') && !e.altKey) { stop(e); if (e.shiftKey) G.forwardD(); else toggleLight(); return; }
+    if (letter === 'h') { stop(e); hand.toggle(); return; }
+    if (letter === 'g') { stop(e); if (G.frame) G.frame.blur(); window.focus(); searchFor(true); return; }
+    if (letter === 't') { stop(e); nextTheme(); return; }
+    if (letter === 'd') { stop(e); if (e.shiftKey) G.forwardD(); else toggleLight(); return; }
     if (e.key === '/') { stop(e); G.frame.blur(); window.focus(); if (find) find.focus(); return; }
-    if ((e.key === 'f' || e.key === 'F') && !e.altKey) { stop(e); wide(); return; }
+    if (letter === 'f') { stop(e); wide(); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
     if (!e.shiftKey && !e.altKey && !e.ctrlKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) && card) {
       stop(e);

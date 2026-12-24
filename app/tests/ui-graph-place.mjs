@@ -158,6 +158,15 @@ try {
     await key('/');
     await page.waitForFunction(() => document.activeElement?.className === 'gfoot-find');
     await page.keyboard.press('Escape');
+    // Held with Alt they are the same, as everywhere.
+    for (const press of ['Alt+d', 'd']) {
+      const was = await page.evaluate(async () => {
+        (await import('/ui/js/places/graph.js')).graphHost.win().focus();
+        return document.documentElement.dataset.light;
+      });
+      await key(press);
+      await page.waitForFunction(l => document.documentElement.dataset.light !== l, was);
+    }
     await key('f');
     await page.waitForFunction(() => !document.getElementById('places').getClientRects().length);
     await key('f');
@@ -317,6 +326,34 @@ try {
     await page.evaluate(() => window.alexandria.stepBack());
     await page.waitForFunction(s => document.querySelector('#graph-host iframe').contentWindow.__pf.state.screen === s, plain);
     await plate(was === 'day' ? 'night' : 'proof');
+  });
+
+  await runner.check('the other plate comes from the top, and what is written over it comes with it', async () => {
+    const moving = await (await browser.newContext({ viewport: { width: 900, height: 560 } })).newPage();
+    await moving.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1`);
+    await moving.waitForFunction(() => window.__pf?.state.loaded);
+    const seen = await moving.evaluate(
+      () =>
+        new Promise(done => {
+          const names = document.getElementById('ov').style,
+            seen = [],
+            from = performance.now();
+          postMessage({ type: 'graph.control', op: 'late', on: true }, '*');
+          const look = () => {
+            if (seen.at(-1) !== names.clipPath) seen.push(names.clipPath);
+            if ((seen.length > 1 && !names.clipPath) || performance.now() - from > 8000) done(seen);
+            else requestAnimationFrame(look);
+          };
+          look();
+        }),
+    );
+    const hidden = seen.map(c => +(/^inset\(0px 0px (\d+)%/.exec(c)?.[1] || 0));
+    must(Math.max(...hidden) > 20 && hidden.at(-1) === 0, `what is written: ${JSON.stringify(seen)}`);
+    must(
+      hidden.slice(1).every((h, i) => !i || h < hidden[i]),
+      `it does not come from the top: ${JSON.stringify(seen)}`,
+    );
+    await moving.context().close();
   });
 
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
