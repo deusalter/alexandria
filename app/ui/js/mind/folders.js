@@ -491,7 +491,7 @@ export async function throwAway(path, then) {
       const here = openPage; // none when you have left your notes: you are not brought back
       const { restored } = await api('POST', '/api/notes/trash/restore', { id: trashed.id });
       forget();
-      if (here && openPage === here) go((isNote(path) ? toNote : toFolder)(restored.path), { replace: true });
+      if (here && openPage === here) go((restored.isDir ? toFolder : toNote)(restored.path), { replace: true });
     });
   } catch (e) {
     failed(e);

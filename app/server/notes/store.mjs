@@ -42,6 +42,7 @@ import {
   evaluateAgentAccess,
   updatePrivacyForMove,
   closeAsBefore,
+  privateIn,
 } from './privacy.mjs';
 import { movedInApp } from './moved-outside.mjs';
 
@@ -1840,6 +1841,7 @@ export async function trashPath(archiveDir, relPath) {
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const wasPrivate = privateIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
@@ -1850,6 +1852,7 @@ export async function trashPath(archiveDir, relPath) {
       trashRelPath,
       isDir,
       trashedAt: new Date().toISOString(),
+      ...(wasPrivate.length ? { wasPrivate } : {}),
     };
 
     const entries = await readTrashEntries(archiveDir);
@@ -1913,7 +1916,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
         destRel = path.posix.join(dir, `${called} ${n}${kind}`);
         destAbs = await assertNoSymlinkEscape(root, destRel);
       }
-      await closeAsBefore(archiveDir, taken, destRel, entry.isDir);
+      await closeAsBefore(archiveDir, taken, destRel, entry.isDir, Array.isArray(entry.wasPrivate) ? entry.wasPrivate.filter((x) => typeof x === 'string') : []);
     }
 
     markInAppPath(archiveDir, destRel);

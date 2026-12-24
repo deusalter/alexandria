@@ -365,6 +365,36 @@ async function run() {
       assert.equal((await putBack(barn)).json.restored?.path, 'Barn 1.0 2');
       assert.equal(has('Barn 1.0 2/Shut/Key.md'), 'Under the stone.\n');
       assert.deepEqual([await open('Barn 1.0 2/Tools.md'), await open('Barn 1.0 2/Shut/Key.md')], [true, false]);
+      // A permission left by something that had the new name before is not for what comes back under it.
+      const access = async (folder, allowAgents) => assert.equal((await apiJson(base, 'PUT', '/api/notes/privacy', { folder, allowAgents })).status, 200);
+      const allowed = async () => (await apiJson(base, 'GET', '/api/notes/privacy')).json.allow || [];
+      await write('Shed 2/Shut/Old.md', 'Anybody may read this.\n');
+      await access('Shed 2', false);
+      await access('Shed 2/Shut', true);
+      await drop('Shed 2');
+      await write('Shed/Shut/Secret.md', 'Nobody else.\n');
+      await access('Shed', false);
+      const shed = await drop('Shed');
+      await write('Shed/Other.md', 'Another shed.\n');
+      assert.equal((await putBack(shed)).json.restored?.path, 'Shed 2');
+      assert.equal(await open('Shed 2/Shut/Secret.md'), false, 'an old permission opened a private note that came back');
+      assert.ok(!JSON.stringify(await allowed()).includes('Shed 2'), JSON.stringify(await allowed()));
+      // Nor is what you allow to the one that has its name now.
+      await write('Loft/Diary.md', 'Mine.\n');
+      await write('Loft/Box/Letters.md', 'Mine too.\n');
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:Loft/Diary.md', excluded: true });
+      await access('Loft/Box', false);
+      const diary = await drop('Loft/Diary.md');
+      await write('Loft/Diary.md', 'For everybody.\n');
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:Loft/Diary.md', excluded: false });
+      assert.equal(await open('Loft/Diary.md'), true);
+      assert.equal((await putBack(diary)).json.restored?.path, 'Loft/Diary 2.md');
+      assert.deepEqual([await open('Loft/Diary.md'), await open('Loft/Diary 2.md')], [true, false], 'the old diary is as open as the new one');
+      const loft = await drop('Loft');
+      await write('Loft/Box/New.md', 'A new box.\n');
+      await access('Loft/Box', true);
+      assert.equal((await putBack(loft)).json.restored?.path, 'Loft 2');
+      assert.deepEqual([await open('Loft/Box/New.md'), await open('Loft 2/Box/Letters.md'), await open('Loft 2/Diary 2.md'), await open('Loft 2/Diary.md')], [true, false, false, true]);
 
       // Traversal & wrong HTTP method
       const trav = await apiJson(base, 'GET', '/api/notes/file?path=..%2F..%2Fstate.json');

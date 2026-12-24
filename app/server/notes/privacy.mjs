@@ -469,22 +469,36 @@ export function copiesLeft({ items, allow }, from, rels) {
     .map((rel) => ({ ref: `note:${rel}`, kind: 'linked-note', label: rel, added: todayIso() }));
 }
 
+const isWithin = (rel, isFolder) => {
+  const own = (isFolder ? folderRef(rel) : noteRef(rel)).toLowerCase(), inside = [`note:${rel}/`, `note-folder:${rel}/`].map((x) => x.toLowerCase());
+  return (ref) => ref.toLowerCase() === own || (isFolder && inside.some((x) => ref.toLowerCase().startsWith(x)));
+};
+
+/** What is private in a note or a folder, as refs: itself when it is, by whatever rule, and all with a rule of its own inside it. */
+export function privateIn(doc, rel, isFolder) {
+  const own = isFolder ? folderRef(rel) : noteRef(rel), refs = doc.items.map((x) => x.ref).filter(isWithin(rel, isFolder));
+  return evaluateAgentAccess(doc, rel, { isFolder }).allowed ? refs : [own, ...refs.filter((x) => x.toLowerCase() !== own.toLowerCase())];
+}
+
 /**
- * What comes back from the trash as `toRel` was `fromRel` before, and another has that name now. What was private in it
- * stays private under the new name; what had been opened in it has to be opened again.
+ * What comes back from the trash as `toRel` was `fromRel` before, and another has that name now. What is private there, or
+ * `was` when it went to the trash, is private under the new name. What had been opened in it has to be opened again, and
+ * a permission left behind by something that had the new name before is not for it.
  */
-export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder) {
+export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was = []) {
   return enqueuePrivacy(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir);
-    const said = new Set(doc.items.map((x) => x.ref.toLowerCase()));
-    const its = movedRules(doc, fromRel, toRel, isFolder).items.filter((x) => !said.has(x.ref.toLowerCase()));
-    const closed = (rules, rel) => !evaluateAgentAccess(rules, rel, { isFolder }).allowed;
-    if (closed(doc, fromRel) && !closed({ ...doc, items: [...doc.items, ...its] }, toRel)) {
-      its.push({ ref: isFolder ? folderRef(toRel) : noteRef(toRel), kind: isFolder ? 'note-folder' : 'linked-note', label: toRel, added: todayIso() });
+    const doc = await readPrivacyDoc(archiveDir), about = isWithin(toRel, isFolder), own = isFolder ? folderRef(toRel) : noteRef(toRel);
+    const allow = doc.allow.filter((x) => !about(x.ref)), items = [...doc.items];
+    const refs = movedRules({ items: [...was, ...privateIn(doc, fromRel, isFolder)].map((ref) => ({ ref })), allow: [] }, fromRel, toRel, isFolder).items.map((x) => x.ref).filter(about);
+    for (const ref of refs) {
+      if (items.some((x) => x.ref.toLowerCase() === ref.toLowerCase())) continue;
+      if (ref === own && !evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) continue; // what is over it is private already
+      items.push({ ref, kind: ref.startsWith('note-folder:') ? 'note-folder' : 'linked-note', label: ref.slice(ref.indexOf(':') + 1), added: todayIso() });
     }
-    if (!its.length) return;
-    const items = [...doc.items, ...its].sort((a, b) => a.ref.localeCompare(b.ref));
-    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...doc, version: 1, updated: new Date().toISOString(), items });
+    if (items.length === doc.items.length && allow.length === doc.allow.length) return;
+    const next = { ...doc, version: 1, updated: new Date().toISOString(), items: items.sort((a, b) => a.ref.localeCompare(b.ref)), allow };
+    if (!allow.length) delete next.allow;
+    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
     rulesChanged.emit('change', archiveDir);
   });
 }

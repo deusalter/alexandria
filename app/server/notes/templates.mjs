@@ -636,8 +636,8 @@ export async function restoreTemplate(archiveDir, id) {
     const taken = await isThere(to);
     if (taken) {
       const name = m[3].replace(/\.md$/i, ''), flat = !relPath.includes('/');
-      const words = async p => setDefaultFrontMatter(await fs.readFile(p, 'utf8'), false, { flat });
-      if ((await words(from)) === (await words(to))) throw httpError(409, `“${name}” is there already, word for word.`);
+      const [a, b] = [await fs.readFile(from), await fs.readFile(to)], words = x => setDefaultFrontMatter(x.toString('utf8'), false, { flat });
+      if (a.equals(b) || (isUtf8(a) && isUtf8(b) && words(a) === words(b))) throw httpError(409, `“${name}” is there already, word for word.`);
       for (let n = 2; await isThere(to); n++) {
         relPath = normalizeRelTemplatePath(`${m[2] ? m[2] + '/' : ''}${name} ${n}.md`);
         to = safeResolve(templatesRoot(archiveDir), relPath);
