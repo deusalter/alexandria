@@ -11,7 +11,7 @@ import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { getCachedGraph } from './graph-cache.mjs';
-import { COPY, daysOfCopies, draftsFromObsidian, latestToday, namesWithoutNumber, realDay } from './history/first-days.mjs';
+import { COPY, copiesInOrder, daysOfCopies, draftsFromObsidian, latestToday, namesWithoutNumber, realDay } from './history/first-days.mjs';
 import { naturalSort } from './index-db.mjs';
 import { readManifest } from './notes/obsidian-scan.mjs';
 
@@ -80,13 +80,11 @@ async function firstDaysInHistory(archiveDir, wanted, renumbered) {
   const first = new Map();
   if (wanted.size === 0) return first;
   const dir = path.join(archiveDir, 'history', 'days');
-  const names = await fsp.readdir(dir).then((all) => all.filter((n) => COPY.test(n)).sort(), () => []);
+  const names = await fsp.readdir(dir).then((all) => all.filter((n) => COPY.test(n)), () => []);
   if (names.length === 0) return first;
   const days = daysOfCopies(renumbered);
-  for (const name of names) {
-    days.copy(name, await fsp.readFile(path.join(dir, name), 'utf8').then(parse, () => null));
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+  const read = (name) => fsp.readFile(path.join(dir, name), 'utf8').then(parse, () => null);
+  for await (const [name, rec] of copiesInOrder(names, read)) days.copy(name, rec);
   // The files as they are now, which may have got new names since the last copy.
   const files = new Map([...wanted].map((rel) => [rel, null]));
   const former = await namesWithoutNumber(archiveDir, wanted);
@@ -94,7 +92,15 @@ async function firstDaysInHistory(archiveDir, wanted, renumbered) {
     const buf = await fsp.readFile(path.join(archiveDir, ...rel.split('/'))).catch(() => null);
     if (buf && buf.toString('utf8').trim()) files.set(rel, crypto.createHash('sha256').update(buf).digest('hex'));
   });
-  const isGone = (rel) => !fs.existsSync(path.join(archiveDir, ...rel.split('/')));
+  const isGone = (rel) => {
+    try {
+      // Windows and macOS find a file under its old name too when only capitals have changed.
+      const real = fs.realpathSync.native(path.join(archiveDir, ...rel.split('/'))).split(path.sep).join('/').normalize('NFC');
+      return real.toLowerCase().endsWith(`/${rel.toLowerCase()}`) && !real.endsWith(`/${rel}`);
+    } catch {
+      return true;
+    }
+  };
   for (const [rel, since] of days.now(files, { former, isGone })) if (realDay(since)) first.set(rel, realDay(since));
   return first;
 }
