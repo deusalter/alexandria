@@ -94,6 +94,7 @@ export function picturesPlace(main, flown) {
   strip.addEventListener('scroll', () => {
     clearTimeout(resting);
     resting = setTimeout(() => {
+      if (gone) return; // its last word comes when the place has been left, and would send you to the first sheet next time
       const x = strip.scrollLeft;
       const near = [...strip.children].reduce((a, b) => (Math.abs(middle(b) - x) < Math.abs(middle(a) - x) ? b : a), strip.firstChild);
       if (near) settle(near.dataset.id);

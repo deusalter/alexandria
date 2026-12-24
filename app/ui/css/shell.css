@@ -119,6 +119,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .manuscript .blk { margin-bottom: 0; }
 .manuscript .unwritten { color: var(--ink-soft); font-style: italic; margin-top: 1em; }
 .studio .column { caret-color: var(--p-you); }
+.caret-rests :focus { caret-animation: manual; } /* js/caret.js */
 
 /* agents, left — default mark (each theme replaces it with its own) */
 .mk-agent { --a: var(--p-claude); --ag: var(--g-claude); font-family: var(--f-claude); }
@@ -309,7 +310,7 @@ html[data-surface=graph] #main { pointer-events: none; }
 
 /* one focus ring, the skeleton's: every theme, every condition; never the selected look */
 :focus-visible { outline: 2px solid var(--focus, var(--accent)) !important; outline-offset: 2px !important; box-shadow: 0 0 0 4px var(--focus-halo, color-mix(in srgb, var(--leaf) 85%, transparent)) !important; }
-#main:focus-visible, .manuscript:focus-visible, .graph-frame:focus-visible { outline: none !important; box-shadow: none !important; }
+#main:focus-visible, .nt-leaf:focus-visible, .manuscript:focus-visible, .graph-frame:focus-visible { outline: none !important; box-shadow: none !important; }
 
 /* targets: every control at least 28 px tall */
 #hand button,
