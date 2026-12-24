@@ -1,6 +1,6 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
-import { h, setBlock, setOpening, setNote, markOpening, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
+import { h, bookOn, setBlock, setOpening, theirs, setNote, markOpening, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
 import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move, shut } from './margin.js';
@@ -92,13 +92,12 @@ export function makeFlow(scroller, o) {
     page.append(furniture, body);
     const P = { page, furniture, body, col, left, right, tethers, id: chapter.id, chapter, own, soften, items: { left: [], right: [] }, notes: new Map(), blocks: new Map(), pages: 1 }; P.seen = (el) => seen(P, el);
     const inf = info.get(chapter.id) || {}, title = chapter.title || inf.title || '';
-    const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0] }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
+    const head = setOpening({ label: chapter.label ?? inf.label, title, lang: chapter.lang, way: differing([title], own)[0], drawn: !theirs(chapter.blocks), book: chapter.id === order[0] && bookOn(o.book, chapter, title) }); P.title = title; if (!title && !chapter.label && !inf.label) col.setAttribute('aria-label', 'Chapter');
     // Where the keyboard comes back to: a passage, or the chapter's name. The whole chapter would do for the keys, but a screen reader is silent there.
     P.land = (block) => {
       const el = (block != null && P.blocks.get(block)?.el) || head.querySelector('.text-title'), at = el?.textContent.trim() ? el : col;
       at.tabIndex = -1; at.focus({ preventScroll: true });
     };
-    const n = title.length; if (n > 60) head.lastElementChild.classList.add('longer'); else if (n > 26) head.lastElementChild.classList.add('long');
     col.append(head);
     const marks = Map.groupBy(chapter.marks || [], (m) => m.target || m.block);
     // Older imported PDFs kept the chapter title as block 0. Hide that duplicate without rewriting archive files,

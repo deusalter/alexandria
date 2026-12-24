@@ -34,7 +34,7 @@ export function opening(el, ctx) {
   p.strokeStyle = night ? 'rgba(212,206,188,.8)' : 'rgba(23,33,43,.85)'; p.lineWidth = 1.1 * u; contour(p, f, w, h, 5.5 * u, L, 0, c);
   [15, 30, 52, 82, 120, 166, 222, 290].forEach((d, i) => { p.strokeStyle = `rgba(${line},${[.7, .62, .56, .46, .38, .32, .26, .2][i]})`; p.lineWidth = (i % 3 === 2 ? 1.25 : .8) * u; if (i > 4) p.setLineDash([7 * u, 3 * u]); contour(p, f, w, h, d * u, L, 0, c); });
   // Where a name is written no line runs.
-  if (ctx.label) { const { x, y, w: wide, h: high } = ctx.label; p.globalCompositeOperation = 'destination-out'; p.fillStyle = '#000'; p.shadowColor = '#000'; p.shadowBlur = 8 * u; p.fillRect(x - 5 * u, y + 1 * u, wide + 10 * u, high - 2 * u); }
+  for (const name of [ctx.label, ctx.rest]) if (name) { const { x, y, w: wide, h: high } = name; p.save(); p.globalCompositeOperation = 'destination-out'; p.fillStyle = '#000'; p.shadowColor = '#000'; p.shadowBlur = 8 * u; p.fillRect(x - 5 * u, y + 1 * u, wide + 10 * u, high - 2 * u); p.restore(); }
   lay(g, p);
   // Towards the text and the edges the survey ends.
   g.globalCompositeOperation = 'destination-out'; const end = g.createLinearGradient(0, H - 46 * u, 0, H); end.addColorStop(0, 'rgba(0,0,0,0)'); end.addColorStop(1, '#000'); g.fillStyle = end; g.fillRect(L, H - 46 * u, R - L, 47 * u); const head = g.createLinearGradient(0, 0, 0, 34 * u); head.addColorStop(0, '#000'); head.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = head; g.fillRect(L, 0, R - L, 34 * u);

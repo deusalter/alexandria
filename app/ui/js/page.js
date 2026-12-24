@@ -19,17 +19,19 @@ export function drawFurniture(P) {
     it is drawn once the page is set, and again only when what it was drawn around is another. All places are from the head's corner. */
 export function drawOpening(P, work = null, part = null) {
   const head = P.col.querySelector(':scope > .text-head'), el = head?.querySelector(':scope > .opens'); if (!el) return;
-  const at = head.getBoundingClientRect(), first = P.col.querySelector('.first'), title = head.querySelector('.text-title'), body = first?.getClientRects()[0], line = parseFloat(getComputedStyle(P.page).getPropertyValue('--line')) || 0;
+  const at = head.getBoundingClientRect(), first = P.col.querySelector('.first'), book = head.querySelector(':scope > .book-title'), title = book || head.querySelector('.text-title'), body = first?.getClientRects()[0], line = parseFloat(getComputedStyle(P.page).getPropertyValue('--line')) || 0;
   // The large letter, as wide as it keeps the lines beside it away. On another page than its title it is no longer the title's.
   let initial = null;
   if (first?.matches('.drop')) { const b = first.getClientRects()[0], n = Math.round(parseFloat(getComputedStyle(first, '::first-letter').initialLetter)) || 0, i = first._text?.search(/\p{L}/u) ?? 0, s = second(first); if (b && n && s && Math.abs(b.left - at.left) < 9) initial = { x: b.left - at.left, y: b.top - at.top, w: s.left - b.left, h: n * line, n, letter: first._text[i] }; }
-  open(P, el, title, at, { seed: P.id, part, initial, text: body && Math.abs(body.left - at.left) < 9 ? body : null, label: head.querySelector(':scope > .chap')?.getBoundingClientRect(), words: () => P.chapter.blocks.map((b) => b.text || '').join(' ') }, work);
+  // On the first page of a book its name is drawn, down to where the chapter's begins.
+  const then = book && head.querySelector(':scope > :is(.chap:not(.book-by), .text-title)').getBoundingClientRect(), stage = then ? { width: at.width, height: then.top - at.top, left: at.left, top: at.top } : at;
+  open(P, el, title, stage, { seed: P.id, part, initial, rest: head.querySelector(':scope > .book-rest')?.getBoundingClientRect(), text: then || (body && Math.abs(body.left - at.left) < 9 ? body : null), label: head.querySelector(':scope > .chap')?.getBoundingClientRect(), words: () => P.chapter.blocks.map((b) => b.text || '').join(' ') }, work);
 }
 /** The same in the Studio, behind a name as it is written: at is its corner, text where the words after it begin. */
 export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words }) => open(P, el, title, at, { seed, part, initial: null, text, label, words }, null);
 
 let pencil = null;
-function open(P, el, title, at, { seed, part, initial, text, label, words }, work) {
+function open(P, el, title, at, { seed, part, initial, text, label, rest, words }, work) {
   const from = r => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }), css = getComputedStyle(P.page), px = name => parseFloat(css.getPropertyValue(name)) || 0;
   const r = document.createRange(), walk = document.createTreeWalker(title, NodeFilter.SHOW_TEXT), lines = []; let apart = true;
   for (let n; (n = walk.nextNode());) { for (const { 0: word, index } of n.data.matchAll(/\S+/g)) { r.setStart(n, index); r.setEnd(n, index + word.length); const box = r.getClientRects()[0]; if (!box?.width) continue; const l = from(box), last = lines.at(-1); if (last && Math.abs(last.y - l.y) < l.h / 2) { last.w = l.x + l.w - last.x; last.text += (apart || index ? ' ' : '') + word; } else lines.push({ ...l, text: word }); apart = false; } if (/\s$/.test(n.data)) apart = true; }
@@ -37,7 +39,7 @@ function open(P, el, title, at, { seed, part, initial, text, label, words }, wor
   const face = getComputedStyle(title), pen = pencil ??= document.createElement('canvas').getContext('2d'); pen.font = `${face.fontStyle} ${face.fontWeight} 100px ${face.fontFamily}`; pen.letterSpacing = (parseFloat(face.letterSpacing) / parseFloat(face.fontSize) * 100 || 0) + 'px';
   for (const l of lines) { const m = pen.measureText(l.text); l.used = l.w / m.width * 100; l.base = l.y + l.h * m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent); }
   const page = P.page.getBoundingClientRect(), turned = P.page.classList.contains('turned');
-  const ctx = { surface: state.route.surface, light: state.light, seed, part, title: { lines, text: title.textContent, size: parseFloat(face.fontSize), face: { fontStyle: face.fontStyle, fontWeight: face.fontWeight, fontFamily: face.fontFamily, letterSpacing: face.letterSpacing } }, head: { w: at.width, h: at.height }, initial, text: text && from(text), label: label ? from(label) : null, words,
+  const ctx = { surface: state.route.surface, light: state.light, seed, part, title: { lines, text: title.textContent, size: parseFloat(face.fontSize), face: { fontStyle: face.fontStyle, fontWeight: face.fontWeight, fontFamily: face.fontFamily, letterSpacing: face.letterSpacing } }, head: { w: at.width, h: at.height }, initial, text: text && from(text), label: label ? from(label) : null, rest: rest ? from(rest) : null, words,
     line: px('--line'), measure: px('--measure'), turned, narrow: P.page.classList.contains('narrow'),
     // How far it may reach to either side: to the edge of the window, but on a turned page not out of the page.
     room: turned ? { left: 0, right: at.width } : { left: at.left - page.left, right: page.right - at.left } };

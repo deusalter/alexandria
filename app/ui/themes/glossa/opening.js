@@ -14,7 +14,7 @@ export function opening(el, ctx) {
     for (; y <= foot && next < last; y += gap, n++) {
       const [p, q] = y - size * .2 < turn ? [a, b] : [c, d]; if (q - p < 40 * u) continue; const row = []; let w = 0;
       while (next < last) { const red = !n && row.length < 3; g.font = red ? heavy : plain; const word = all[next], wide = g.measureText(word).width; if (row.length && w + space + wide > q - p) break; w += (row.length ? space : 0) + wide; row.push([word, wide, red]); next++; }
-      const full = next < last && row.length > 1, more = full ? Math.min(space * 1.6, (q - p - w) / (row.length - 1)) : 0; let x = p; for (const [word, wide, first] of row) { g.font = first ? heavy : plain; g.fillStyle = first ? red : `rgba(${ink},${alpha})`; g.fillText(word, x, y); x += wide + space + more; }
+      const full = next < last && row.length > 1, loose = (q - p - w) / (row.length - 1), more = full && loose < size * .55 ? loose : 0; let x = p; for (const [word, wide, first] of row) { g.font = first ? heavy : plain; g.fillStyle = first ? red : `rgba(${ink},${alpha})`; g.fillText(word, x, y); x += wide + space + more; }
     }
   };
   const gut = 18 * u, wide = Math.min(126 * u, (Math.min(x0 - L, R - x1) - gut) * .56), above = Math.min(66 * u, y0 - 12 * u), ring = Math.max(0, y0 - gut * .6 - above);
@@ -22,6 +22,6 @@ export function opening(el, ctx) {
     // The first ring: one voice from the left and over the title, the other from the right and round it.
     const cut = mid + (r() - .5) * (x1 - x0) * .24; column([x0 - wide, cut - gut / 2, ring, y1], [x0 - wide, x0], y0 - gut * .6, 8 * u, 9.8 * u, .74, .32); column([cut + gut / 2, x1 + wide, ring, y1], [x1, x1 + wide], y0 - gut * .6, 8 * u, 9.8 * u, .74, .32);
     // The second, smaller and farther out, on both sides of the page.
-    const far = 96 * u, l1 = x0 - gut - wide, r0 = x1 + gut + wide; if (l1 - L > 60 * u) column([Math.max(L, l1 - far), l1, ring + 30 * u, y1 - 20 * u], [Math.max(L, l1 - far), l1], H, 6.2 * u, 7.4 * u, .52, .18); if (R - r0 > 60 * u) column([r0, Math.min(R, r0 + far), ring + 52 * u, y1], [r0, Math.min(R, r0 + far)], H, 6.2 * u, 7.4 * u, .52, .18);
+    const far = 96 * u, left = all.length - next > 160 ? 1 : 0, l1 = x0 - gut - wide, r0 = x1 + gut + wide; if (left && l1 - L > 60 * u) column([Math.max(L, l1 - far), l1, ring + 92 * u, y1 + 6 * u], [Math.max(L, l1 - far), l1], H, 6.2 * u, 7.4 * u, .52, .18); if (left && R - r0 > 60 * u) column([r0, Math.min(R, r0 + far), ring + 34 * u, y1 - 30 * u], [r0, Math.min(R, r0 + far)], H, 6.2 * u, 7.4 * u, .52, .18);
   } else if (above > 24 * u) { const w = ctx.head.w; column([0, w / 2 - gut / 2, ring, y0 - gut * .6], [0, 0], H, 8 * u, 9.8 * u, .74, .5); column([w / 2 + gut / 2, w, ring, y0 - gut * .6], [0, 0], H, 8 * u, 9.8 * u, .74, .5); }
 }
