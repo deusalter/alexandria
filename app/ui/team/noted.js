@@ -8,6 +8,7 @@ import { makeAsking } from './asking.js';
 import { called, counted, entries, makeBack, many, unseen } from './back.js';
 import { stretches, together } from './stand.js';
 import { makeThread } from './thread.js';
+import { leave } from './told.js';
 
 const LOOKED = 1600, HANDS = ['claude', 'codex', 'antigravity'], plain = (t) => t.replace(/\r\n?/g, '\n'), enc = (p) => p.split('/').map(encodeURIComponent).join('/'), urlOf = (id) => `/api/manuscripts/${encodeURIComponent(id)}/asked`;
 const base = (p) => p.slice(p.lastIndexOf('/') + 1).replace(/\.md$/i, ''), up = (p) => p.slice(0, Math.max(0, p.lastIndexOf('/')));
@@ -58,7 +59,7 @@ export function makeNoted(room) {
   function make(r) {
     const it = { r }, open = () => { opened.set(it.r.id, room.path()); draw(); it.el.focus({ preventScroll: true }); };
     it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c?.n) room.go(`#studio/${novel.id}/${String(c.n).padStart(2, '0')}`); } });
-    it.name = h('button', { type: 'button', class: 'thr-name', onclick: () => (full(it.r) ? (opened.delete(it.r.id), draw()) : open()) }); it.body = h('div', { class: 'thr-body' }); it.el = h('section', { class: 'thr even', role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }, '×'), h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body);
+    it.name = h('button', { type: 'button', class: 'thr-name', onclick: () => (full(it.r) ? (opened.delete(it.r.id), draw()) : open()) }); it.body = h('div', { class: 'thr-body' }); it.el = h('section', { class: 'thr even', 'data-work': novel.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }, '×'), h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body);
     it.short = () => h('div', { class: 'thr-acts' }, h('b', { class: 'mk-name', 'data-agent': it.r.agent }, name(it.r)), it.r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(it.r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, it.r.state === 'done' ? counted(it.r) || 'Answered' : it.r.state === 'back' ? 'Taken back' : 'Stopped')); return it;
   }
   function draw() {
@@ -86,5 +87,5 @@ export function makeNoted(room) {
 
   const onKey = (e) => { if (!e.defaultPrevented && altKey(e) === 'k' && !document.querySelector('dialog[open]')) { e.preventDefault(); begin(); } }; document.addEventListener('keydown', onKey);
   const sized = new ResizeObserver(() => { for (const it of out.values()) it.key = ''; asking?.form.redraw(); draw(); }); sized.observe(room.col); find();
-  return { begin: () => begin(), load, find, destroy() { dead = true; clearTimeout(timer); redrawn.disconnect(); sized.disconnect(); document.removeEventListener('keydown', onKey); asking?.form.destroy(); paint({}); place.remove(); room.col.classList.remove('working'); } };
+  return { begin: () => begin(), load, find, destroy() { dead = true; if (novel) leave(novel.id, list.filter((r) => mine.has(r.id))); clearTimeout(timer); redrawn.disconnect(); sized.disconnect(); document.removeEventListener('keydown', onKey); asking?.form.destroy(); paint({}); place.remove(); room.col.classList.remove('working'); } };
 }

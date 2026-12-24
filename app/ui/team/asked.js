@@ -12,6 +12,7 @@ import { makeAsking } from './asking.js';
 import { called as calledBy, counted, entries, makeBack, many, unseen } from './back.js';
 import { stretches, together } from './stand.js';
 import { makeThread } from './thread.js';
+import { leave } from './told.js';
 
 const LOOKED = 1600;
 // room: { id, api, root, store, view(), sides(), save(), follow(), say(text, act, long), to(pos), title(), worked(n), agents, agentName, gloss, go, slot, coming, scale(), narrow() }
@@ -61,7 +62,7 @@ export function makeAsked(room) {
   const body = makeBack({ agentName: room.agentName, gloss: room.gloss, go: room.go, act, answer: (r) => begin(r) });
   function make(r) {
     const it = { id: r.id, r }; it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const at = marks().find((x) => x.id === r.id + '/' + id), c = it.r.changes.find((x) => x.id === id), s = c && sectionOf(room.view().state, 'chapter', c.n); if (at) room.to(at.from); else if (s) { const i = locate(room.view().state.doc.sliceString(s.body, s.end), c.state === 'made' ? { ...c, words: c.instead } : c); room.to(i < 0 ? s.name : s.body + i); } } });
-    it.name = h('span', { class: 'thr-name' }); it.body = h('div', { class: 'thr-body' }); it.el = h('section', { class: 'thr even', role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }, '×'), h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body);
+    it.name = h('span', { class: 'thr-name' }); it.body = h('div', { class: 'thr-body' }); it.el = h('section', { class: 'thr even', 'data-work': room.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }, '×'), h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body);
     it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise: room.sides().P.rise(it.el) }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } }); return it;
   }
   const called = (r) => calledBy(r, room.title);
@@ -110,5 +111,5 @@ export function makeAsked(room) {
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = !e.button && e.target.closest?.('.ed-cut'); if (!el) return false; e.preventDefault(); view.dispatch({ selection: { anchor: view.posAtDOM(el) } }); view.focus(); return true; } });
   const next = (by) => { const l = [...new Map(marks().map((x) => [x.id, x])).values()]; if (!l.length) return false; const view = room.view(), at = view.state.selection.main.head, cur = here(view.state), i = l.findIndex((x) => x.id === cur), j = i >= 0 ? i + by : by > 0 ? l.findIndex((x) => x.from > at) : l.findLastIndex((x) => x.from < at); room.to(l[(j + l.length) % l.length].from); return true; };
   const onKey = (e) => { if (!e.defaultPrevented && altKey(e) === 'n' && next(e.shiftKey ? -1 : 1)) { e.preventDefault(); e.stopPropagation(); } }; room.root.addEventListener('keydown', onKey);
-  return { extensions: [field, watch, press], start: load, load, begin, close, meet, kept, get open() { return !!asking; }, again() { asking?.form.redraw(); soon(); }, destroy() { dead = true; clearTimeout(timer); room.root.removeEventListener('keydown', onKey); asking?.form.destroy(); asking = null; } };
+  return { extensions: [field, watch, press], start: load, load, begin, close, meet, kept, get open() { return !!asking; }, again() { asking?.form.redraw(); soon(); }, destroy() { dead = true; leave(room.id, list); clearTimeout(timer); room.root.removeEventListener('keydown', onKey); asking?.form.destroy(); asking = null; } };
 }

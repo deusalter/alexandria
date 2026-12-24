@@ -1,32 +1,17 @@
 // Work asked of an agent, in the Studio: you point and ask, go on writing, and it comes back to the same place, in its ink.
-// The agent is a stand-in in this process; no program is called. Every check has its own archive.
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { equal, ok } from './helpers/bare.mjs';
-import { authenticateContext, createRunner, launchBrowser, patient } from './ui-harness.mjs';
-import { setConversationRunner } from '../server/agents/cli.mjs';
-import { ensureArchiveLayout } from '../server/archive.mjs';
-import { startServer } from '../server/index.mjs';
+import { change, held, PAGE, stage, TWO, within } from './helpers/team.mjs';
+import { patient } from './ui-harness.mjs';
 
-const MS = 'ms-the-salt-assize', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ui-team-')), browser = await launchBrowser(), runner = createRunner(), { check } = runner, servers = [], errors = [], agents = new Map();
-const ONE = 'Ines counted the baskets.\n\nNobody spoke of the assessor, and Ines did not ask.\n', TWO = 'The carts stood ready.\n\n“You are going,” said Tobit.\n\nInes could not have said why.\n\nThe horse ate a hat.\n', PAGE = 'Keeper of the tally.\n\nI do not know yet.\n';
-setConversationRunner(async (call) => { const said = agents.get(path.resolve(call.archiveDir)); said.seen.push(call); await Promise.race([said.wait?.(call), new Promise((ok) => call.signal?.addEventListener('abort', ok))]); if (call.signal?.aborted) throw new Error('Stopped.'); const sign = /@@[0-9a-f]+/.exec(call.prompt)[0]; return said.answer.map((x) => (/^(?:change |page |gone |words$|instead$|why$|say$|end$)/.test(x) ? `${sign} ${x}` : x)).join('\n'); });
-const change = (n, words, instead, why = '') => [`change ${MS}/0${n}`, 'words', words, 'instead', instead, 'why', why], WHY = change(2, 'Ines could not have said why.', '“The pans were measured short,” said Ines.', 'A reason she can say.'), COUNT = change(1, 'Ines counted the baskets.', 'Ines counted the baskets, forty and six.', 'The number she reads later.');
-async function open({ answer = [...WHY, ...COUNT, 'page People/What Ines knows', '# When\n\nAt nineteen.', 'say', 'Now it holds.', 'end'], w = 1280, texts = [ONE, TWO], wait = null } = {}) {
-  const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS), notes = path.join(dir, 'memory', 'notes', 'The Salt Assize'); await ensureArchiveLayout(dir); for (const d of [at, path.join(notes, 'People')]) fs.mkdirSync(d, { recursive: true });
-  texts.forEach((t, i) => fs.writeFileSync(path.join(at, `0${i + 1}-c.md`), t)); fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: 'The Salt Assize', kind: 'novel', chapters: texts.map((_, i) => ({ id: `${MS}/0${i + 1}`, n: i + 1, title: ['The Tally', 'Tobit'][i], file: `0${i + 1}-c.md` })) })); fs.writeFileSync(path.join(notes, 'People', 'Ines.md'), PAGE); fs.mkdirSync(path.join(dir, 'memory', 'notes', 'Diary')); fs.writeFileSync(path.join(dir, 'memory', 'notes', 'Diary', 'Today.md'), 'Rain.\n');
-  const said = { answer, wait, seen: [] }; agents.set(path.resolve(dir), said); const srv = await startServer({ archiveDir: dir, port: 0 }); servers.push(srv); const base = `http://${srv.host}:${srv.port}`, c = await browser.newContext({ viewport: { width: w, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, { ...srv, baseUrl: base, headers: { 'X-Alexandria-Token': srv.token } });
-  const p = await c.newPage(); p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message)); await p.route('**/api/agents', (r) => r.fulfill({ json: ['claude', 'codex'].map((id) => ({ id, installed: true })) }));
-  const go = async (again) => { await (again ? p.reload() : p.goto(`${base}/ui/index.html?theme=mordant&nohint#studio/${MS}/02`, { timeout: 45000 })); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready); }; await go();
-  const a = { p, go, said, text: (n) => { for (let i = 0; ; i++) try { return fs.readFileSync(path.join(at, fs.readdirSync(at).find((f) => f.startsWith('0' + n))), 'utf8'); } catch (e) { if (i > 4) throw e; } }, note: (f) => path.join(notes, f), record: () => JSON.parse(fs.readFileSync(path.join(at, 'asked', 'a-0001.json'), 'utf8')) };
+const { open: opened, run, check } = await stage('alex-ui-team-'), WHY = change(2, 'Ines could not have said why.', '“The pans were measured short,” said Ines.', 'A reason she can say.'), COUNT = change(1, 'Ines counted the baskets.', 'Ines counted the baskets, forty and six.', 'The number she reads later.');
+async function open(more = {}) {
+  const a = await opened({ answer: [...WHY, ...COUNT, 'page People/What Ines knows', '# When\n\nAt nineteen.', 'say', 'Now it holds.', 'end'], ready: (p) => p.waitForFunction(() => window.AX?.state.page?.view), ...more }), { p } = a;
   // While you write, all but the page steps aside; it is back when the mouse moves.
   a.press = async (what) => { for (let i = 0; ; i++) { await p.mouse.move(620 + 40 * (i % 2), 300); try { return await p.click(what, { timeout: patient(2000) }); } catch (e) { if (i > 6) throw e; } } };
   a.choose = (words, some = true) => p.evaluate(([words, some]) => { const v = AX.state.page.view, i = v.state.doc.toString().indexOf(words); v.dispatch({ selection: { anchor: i, head: some ? i + words.length : i }, scrollIntoView: true }); v.focus(); }, [words, some]); a.doc = () => p.evaluate(() => AX.state.page.view.state.doc.toString());
-  a.ask = async (words = 'Make her reasons for leaving hold up.') => { await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await p.fill('.thr-ask', words); await p.press('.thr-ask', 'Enter'); }; a.back = async () => { await p.waitForSelector('.ed-hand'); }; a.inInk = () => p.evaluate(() => [...document.querySelectorAll('.ed-hand')].map((x) => x.textContent)); return a;
+  const { ask } = a; a.ask = (words = 'Make her reasons for leaving hold up.') => ask(words); a.back = async () => { await p.waitForSelector('.ed-hand'); }; a.inInk = () => p.evaluate(() => [...document.querySelectorAll('.ed-hand')].map((x) => x.textContent)); return a;
 }
-const within = async (what, name) => { for (let i = 0; i < 400; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 40)); } throw new Error('never: ' + name); };
-const held = () => { let let_; const gate = new Promise((r) => { let_ = r; }); return { wait: () => gate, go: let_ }; };
 
 const checks = [
   () => check('you point at a name and say what you want: what it is, whom, and what it begins with stand there, and one line goes', async () => {
@@ -65,5 +50,4 @@ const checks = [
     await a.press('.thr-act >> text=Put it in'); await within(() => ines().includes('by the summer'), 'as you said'); await p.waitForSelector('.thr-p.is-made');
   }),
 ];
-const only = process.argv.slice(2).map(Number), run = only.length ? checks.filter((_, i) => only.includes(i)) : checks, lanes = [0, 1].map((k) => run.filter((_, i) => i % 2 === k)); await Promise.all(lanes.map(async (l) => { for (const c of l) await c(); }));
-if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | ')); await browser.close(); for (const s of servers) await s.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); process.exit(runner.finish() || errors.length ? 1 : 0);
+await run(checks);
