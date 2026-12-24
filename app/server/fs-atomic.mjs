@@ -529,6 +529,22 @@ export async function copyToTrash(archiveDir, targetPath, opts = {}) {
 }
 
 /**
+ * Write over a file, with a copy of what was there in the trash: the path of that copy. When the file cannot be written
+ * and still is as it was, the copy goes again: it would say that somebody wrote over it.
+ */
+export async function writeOver(archiveDir, file, write) {
+  const kept = await copyToTrash(archiveDir, file);
+  try {
+    await write();
+  } catch (err) {
+    const [now, was] = await Promise.all([file, kept].map((f) => f && fs.readFile(f).catch(() => null)));
+    if (now && was?.equals(now)) await fs.rm(kept).catch(() => {});
+    throw err;
+  }
+  return kept;
+}
+
+/**
  * Put away the unfinished saves a crash left behind. One may hold the only copy of someone's words, so none is ever
  * deleted: an old one whose process is gone goes to the archive's trash if it is empty or the same as its file, and
  * every other one stays where it is (the archive check names it).

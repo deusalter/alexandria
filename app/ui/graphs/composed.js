@@ -54,7 +54,126 @@ const TIED = {
   agent: ['1 when an agent supposed it, or most of them'],
 };
 
+/* a direction in the sky or on the globe, for patterns that stay with it when it turns */
+const SKYWARD = {
+  gx: [
+    'a place on the sky, for patterns that turn with the stars: gx, gy and gz, each -1 to 1; gz is 1 at the pole, in the middle of the chart',
+    'madeFar.x',
+    1,
+    -1,
+  ],
+  gy: ['', 'madeFar.y', 1, -1],
+  gz: ['', 'madeFar.z', 1, -1],
+};
+
 export const PARTS = {
+  pixelfield: {
+    plate: {
+      at: 'MADE_PLATE',
+      about:
+        'everything the things lie on, in large square pixels, each of one flat colour. Things lie close together in clouds, which are the land; between them is open sea. What is true of a thing is told here for the group whose land it is, or the nearest one',
+      knows: {
+        ...GROUP,
+        ...PLACE,
+        wx: ['a place on the plate itself, for patterns that move with it: wx and wy, -1 to 1 over all things', 'madeWorld.x', 4, -4],
+        wy: ['', 'madeWorld.y', 4, -4],
+        land: ['0 in the open sea, 1 where most things lie together', 'madeLand'],
+        shore: ['1 on the pixels where land begins', 'madeShore'],
+        dither: [
+          'another number from 0 to 1 for each pixel of a block of 8 by 8, evenly spread: land > dither prints as many pixels as there is land, and pick(floor(land * 4 + dither), a, b, c, d, e) goes from one colour to the next in pixels',
+          'madeDither',
+        ],
+        printed: [
+          '1 on the pixels that are blue when nobody has changed the graph: the land, its shores and the currents between two clouds',
+          'madePrinted',
+        ],
+      },
+      gives: { colour: ['colour', 'its colour', 'madeColour'] },
+    },
+    thing: {
+      at: 'MADE_THING',
+      about: 'every mark of a few pixels is one of the person’s things; its form says what it is and whose',
+      knows: { ...THING, ...PLACE },
+      gives: {
+        colour: ['colour', 'its colour', 'madeColour'],
+        size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
+        light: ['number', 'the light it throws on the pixels around it: 0 none, 1 a lamp, 2 a bright lamp', 'madeLight', 0, 2],
+      },
+    },
+    dust: {
+      at: 'MADE_DUST',
+      about: 'single pixels adrift on the open sea',
+      knows: { ...PLACE },
+      gives: { colour: ['colour', 'their colour', 'madeColour'], seen: ['number', '0 not there, 1 whole', 'madeSeen', 0, 1] },
+    },
+    ties: {
+      about: 'the lines between things, and the broad roads between two clouds',
+      knows: { strength: ['1 for the roads between two clouds, 0.3 for all others'], agent: ['1 when an agent supposed it'] },
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+    },
+  },
+  celestial: {
+    star: {
+      at: 'MADE_STAR',
+      about: 'every star is one of the person’s things; the brightest are the most tied. A star stays where it is',
+      knows: {
+        ...THING,
+        ...PLACE,
+        ...SKYWARD,
+        bright: ['0 the faintest star, 1 the brightest', 'madeBright'],
+      },
+      gives: {
+        colour: ['colour', 'its colour', 'madeColour'],
+        size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
+        light: ['number', '0 painted, 1 a lamp with a glow around it, 2 a bright lamp', 'madeLight', 0, 2.5],
+        rays: ['number', 'the fine cross of light on it: 0 none, 1 long', 'madeRays', 0, 1],
+        seen: ['number', '0.25 faint, 1 whole; it cannot be gone', 'madeSeen', 0.25, 1],
+      },
+    },
+    sky: {
+      at: 'MADE_SKY',
+      about: 'everything behind the stars',
+      knows: {
+        ...PLACE,
+        ...SKYWARD,
+        edge: ['0 in the middle of the chart, 1 at its rim, more than 1 outside', 'madeEdge', 4],
+        outside: ['1 outside the round chart, 0 in it', 'madeOutside'],
+        starry: ['1 where the stars are crowded, 0 where there are none', 'madeStarry'],
+      },
+      gives: { colour: ['colour', 'its colour', 'madeColour'] },
+    },
+    figure: {
+      at: 'MADE_FIGURE',
+      about:
+        'the engraved figure of each constellation: its outline and hatching, and a wash of colour in its body. What is true of a thing is told here for its whole group',
+      knows: {
+        ...GROUP,
+        ...PLACE,
+        ...SKYWARD,
+        shade: ['0 on the lit side of the body, 1 in its shadow', 'shade'],
+        heart: ['0 at its outline, 1 in the middle of the body', 'madeHeart'],
+      },
+      gives: {
+        colour: ['colour', 'the colour of its lines', 'madeColour'],
+        seen: ['number', 'its lines: 0 not there, 1 whole. 0.5 unless you say otherwise', 'madeSeen', 0, 1],
+        wash: ['colour', 'the colour of its body', 'madeWash'],
+        fill: ['number', 'how thick that is: 0 to 1. 0.3 unless you say otherwise', 'madeFill', 0, 1],
+      },
+    },
+    chart: {
+      about: 'the circles and hours of the chart, and its rim: one colour for all of them',
+      knows: {},
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+    },
+    ties: {
+      about: 'the lines that draw a constellation, and those between two of them',
+      knows: {
+        strength: ['1 for the lines that draw a constellation, 0.6 between two constellations, 0.3 for all others'],
+        agent: ['1 when an agent supposed it'],
+      },
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+    },
+  },
   murmuration: {
     bird: {
       at: 'MADE_BIRD',
@@ -73,7 +192,7 @@ export const PARTS = {
         colour: ['colour', 'its colour', 'madeColour'],
         size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
         light: ['number', '0 painted, 1 a lamp, 2 a bright lamp', 'madeLight', 0, 2.5],
-        seen: ['number', '0 not there, 1 whole', 'madeSeen', 0, 1],
+        seen: ['number', '0 not there, 1 whole; a thing is never gone, 0.25 at least', 'madeSeen', 0, 1],
         across: ['number', 'moved to the right, in widths of its flock, -1 to 1', 'madeMove.x', -1, 1],
         up: ['number', 'moved up, in widths of its flock, -1 to 1', 'madeMove.y', -1, 1],
       },
@@ -344,6 +463,7 @@ function partOf(part, said, known, colours, trees) {
     gives.map(g => g.line).join('');
   return {
     at: known.at,
+    gives: gives.map(g => g.channel),
     code,
     cost,
     uses: new Set([...gives, ...[...used].map(k => mine.get(k))].flatMap(g => [...g.uses])),
@@ -499,7 +619,7 @@ export function wardrobe(gl, programs, sources) {
     if (composed) {
       const made = Object.entries(sources).map(async ([name, [vs, fs]]) => [
         name,
-        await programs.another(name, into(vs, composed), into(fs, composed, true)),
+        await programs.another(name, into(vs, composed), into(fs, composed, composed.graph !== 'pixelfield')), // its squares are too large to measure a line by
       ]);
       next = Object.fromEntries(await Promise.all(made));
       next.facts = factsTexture(gl, truths);

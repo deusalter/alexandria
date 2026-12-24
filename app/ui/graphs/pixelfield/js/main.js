@@ -4,6 +4,8 @@ import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
 import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { thread, writeKey } from '../../key.js';
+import { composeFor, facts, lettering, moments, hexOf } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { page } from './yours.js';
@@ -61,7 +63,7 @@ for (let e = 0; e < E; e++) { src[e] = T.edges[2 * e]; dst[e] = T.edges[2 * e + 
 const byW = Array.from({ length: N }, (_, i) => i).sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || T.nodeDegree[b] - T.nodeDegree[a] || a - b);
 const rank = new Float32Array(N); byW.forEach((i, k) => { rank[i] = k; });
 
-const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toISOString().slice(0, 10));
+const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toLocaleDateString('sv'));
 for (let i = 0; i < N; i++) {
   attr[4 * i] = T.nodeType[i]; attr[4 * i + 1] = T.nodeProvenance[i];
   attr[4 * i + 2] = Math.round(T.nodeWeight[i] * 255);
@@ -389,15 +391,16 @@ function handleResize() {
 
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
+const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   z0 = EMBED
-    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24) / (h * 1.06))
+    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24 - foot()) / (h * 1.06))
     : Math.min((Wc - 40) / (w * 1.04), (Hc - 52) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0), z: z0 };
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + foot() / 2 / z0, z: z0 };
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -528,7 +531,28 @@ function stepDust(t, dt) {
 // ------------------------------------------------------------------ overlay: pixel type at buffer resolution
 const ov = $('#ov'), octx = ov.getContext('2d');
 const bmpCache = new Map();
-function pal() { return (!state.original && ARR.st.ink) || PALETTES[palI]; }
+function pal() { return made || (!state.original && ARR.st.ink) || PALETTES[palI]; }
+/* What an agent composed (../../composed.js), worn instead of the inks: the palette all names are printed in. */
+let made = null, wears = 0;
+async function wear(composition) {
+  const on = (thing) => composeFor('pixelfield', composition, { plate: { colour: 'printed ? #6d7f99 : #1a2130' }, thing: { colour: thing } });
+  let c = composition && on('#ece6d6');
+  let look = null, lines = null;
+  if (c) {
+    const spots = [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.8, -0.4, 0, 0.4, 0.8].map((y) => [x, y]));
+    const plate = (land) => moments(c.parts.plate, REDUCED).flatMap((time) => spots.map(([x, y], k) => c.parts.plate.value('colour', { x, y, wx: x, wy: y, time, land, shore: 0, dither: (k * 0.618) % 1, printed: +(land > (k * 0.618) % 1), age: 0.5, ties: 0.5, read: 0.5, crowd: 0.5, group: k % 9, yours: 0, book: 1, agent: 0, one: (k * 0.37) % 1 })));
+    const l = lettering(plate(0));
+    if (!l.dark) c = on('#2a2218');   // on a light plate the things it says nothing about are dark
+    const dim = l.dark ? [0.62, 0.6, 0.55] : [0.07, 0.06, 0.06];
+    const tie = (strength, agent) => [...(c.parts.ties?.value('colour', { strength, agent }) || dim), c.parts.ties?.value('seen', { strength, agent }) ?? 0.8];
+    const ties = [tie(0.3, 0), tie(0.3, 1), tie(1, 0)], middle = (list) => hexOf([0, 1, 2].map((q) => list.reduce((s, v) => s + v[q], 0) / list.length)), readable = (light) => hexOf(light.map((v) => (l.dark ? Math.max(v, 0.3) : Math.min(v, 0.16))));
+    look = { id: 'made' + ++wears, name: c.title, note: '', paper: l.halo, ink: l.ink, field: middle(plate(0.7)), agent: readable(ties[1]), red: readable(ties[2]), dust: l.soft, dark: l.dark };
+    lines = { ties: new Float32Array(ties.flat()), yours: l.dark ? [1, 1, 1] : [0, 0, 0] };
+  }
+  if (!await R.wear(c, c && facts(g, A.works, { kept: c.groups }))) return false;
+  made = look; if (c) Object.assign(R.made, lines);
+  applyPalette(); return true;
+}
 function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' */, color, weight = 400) {
   const p = pal();
   const key = `${text}|${font}|${px}|${mode}|${color}|${p.id}|${weight}`;
@@ -1150,6 +1174,7 @@ let REDUCED = reducedMQ.matches;
 if (reducedMQ.addEventListener) reducedMQ.addEventListener('change', (e) => { REDUCED = e.matches; });
 function develop(el, show, ms = 420, done) {
   clearInterval(el._dev);
+  el.style.pointerEvents = show ? '' : 'none';   // it is closed from the first moment, though it can be seen for a while
   if (!state.deco || REDUCED) { el.hidden = !show; el.style.maskImage = el.style.webkitMaskImage = ''; done && done(); return; }
   el.hidden = false;
   const frames = Math.max(2, Math.round(ms / 1000 * 12)); let k = 0;
@@ -1499,7 +1524,6 @@ function toggleDeco() {
   state.deco = !state.deco;
   if (!state.deco) state.dustHLUntil = performance.now() + 1100;   // the leaving dust is shown once, in red, so you see what was ornament
   $('#decoState').textContent = state.deco ? 'ON' : 'OFF';
-  const db = $('#legend [data-leg="deco"]'); if (db) db.textContent = `DECORATION: ${state.deco ? 'ON' : 'OFF'}`;
   document.body.classList.toggle('nodeco', !state.deco);
   flash(state.deco ? 'DECORATION ON' : 'DECORATION OFF — DUST LEAVES IN RED; ONLY DATA REMAINS');
 }
@@ -1519,7 +1543,6 @@ function applyPalette(old) {
   const p = pal(), r = document.documentElement.style;
   r.setProperty('--paper', p.paper); r.setProperty('--ink', p.ink); r.setProperty('--field', p.field); r.setProperty('--red', p.red); r.setProperty('--agent', p.agent);
   document.body.classList.toggle('dark', p.dark); document.body.classList.toggle('cyan', p.id === 'cyan');
-  const ib = $('#legend [data-leg="ink"]'); if (ib) ib.textContent = `INK: ${p.name}`;
   bmpCache.clear(); labelPlan = []; lastDeclutter = 0;
   if (old && state.deco && !REDUCED) { state.palOld = old; state.wipeT = performance.now(); }
   else state.palOld = null;
@@ -1763,13 +1786,22 @@ function toggleLegend(force) {
   develop($('#legend'), state.legend, 320);
 }
 $('#helpBtn').addEventListener('click', () => toggleLegend());
-$('#legend').addEventListener('click', (e) => {
-  if (e.target.closest('[data-close="legend"]')) { toggleLegend(); return; }
-  const act = e.target.closest('[data-leg]'); if (!act) return;
-  if (act.dataset.leg === 'ink') cyclePalette();
-  else if (act.dataset.leg === 'deco') toggleDeco();
-  else if (act.dataset.leg === 'ambient') { toggleLegend(false); toggleAmbient(); }
-});
+$('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
+{
+  const sign = (m, w = 66) => `<canvas data-m="${m}" width="${w}" height="21"></canvas>`;
+  // its ties go by what they are, and only those that are there are named
+  const between = (e) => comm[src[e]] !== comm[dst[e]], across = bridges.some(between), is = (kind) => g.edges.some((e) => e.kind === kind), named = (there, ...row) => (there ? [row] : []);
+  writeKey(mine.whole || g, {
+    name: 'Pixelfield', notes: sign('lines'), strand: thread('var(--ink)', 'var(--paper)'),
+    things: [[sign('tone'), 'more things, denser'], ...named(across, sign('station'), 'discoveries in a book')],
+    thing: (t) => sign(`g${TYPES.indexOf(t)}_${t === 'discovery' ? 3 : t === 'hypothesis' ? 2 : 1}`, 27),
+    hand: (p) => sign('g0_' + PROVS.indexOf(p), 27),
+    ties: [
+      ...named(g.edges.some((_, e) => between(e)), sign('current'), 'many ties together'), ...named(across, sign('trace'), 'discoveries between books'),
+      ...named(g.edges.some((e) => !['inferred', 'bridges'].includes(e.kind)), sign('solid'), 'yours or a book’s'), ...named(is('inferred'), sign('inf'), 'supposed by an agent'), ...named(is('bridges'), sign('bridge'), 'one discovery'),
+    ],
+  });
+}
 function drawLegend() {
   const p = pal(), S = 3;
   document.querySelectorAll('#legend canvas[data-m]').forEach((cv) => {
@@ -1779,14 +1811,12 @@ function drawLegend() {
     const ord = [0, 4, 2, 6, 1, 5, 3, 7];
     if (m === 'solid') for (let k = 2; k < w - 2; k++) px(k, Math.round(h / 2 + (k - w / 2) * 0.18), p.ink);
     if (m === 'inf') for (let k = 2; k < w - 2; k++) { if ((ord[k & 7] + 0.5) / 8 <= 0.45) px(k, Math.round(h / 2 - (k - w / 2) * 0.18), p.agent); }
-    if (m === 'inf9') for (let k = 2; k < w - 2; k++) { if ((ord[k & 7] + 0.5) / 8 <= 0.9) px(k, Math.round(h / 2 - (k - w / 2) * 0.18), p.agent); }
     if (m === 'bridge') for (let k = 2; k < w - 2; k++) if (((k % 6) + 6) % 6 < 4) px(k, Math.round(h / 2 + (k - w / 2) * 0.1), p.red);
     if (m === 'tone') { const L = [0, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 3 / 4, 1]; for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const t = L[Math.min(6, Math.floor(xx / w * 7))]; if ((BAYER8[yy & 7][xx & 7] + 0.5) / 64 < t) px(xx, yy, p.field); } }
     if (m === 'current') { for (let cx = 0; cx < w; cx += 4) for (let cy = 0; cy < h; cy += 4) { const t = Math.exp(-((cy + 2 - h / 2) ** 2) / 18) * (0.35 + 0.65 * cx / w); const sd = Math.round(Math.sqrt(t) * 4); const o = (4 - sd) >> 1; for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) if (cx + o + xx < w && cy + o + yy < h) px(cx + o + xx, cy + o + yy, p.field); } }
+    if (m === 'lines') [[1, [7, 5, 4]], [3, [4, 9, 3]], [5, [8, 4]]].forEach(([yy, runs]) => { let xx = 2; for (const run of runs) { for (let k = 0; k < run; k++) px(xx + k, yy, p.ink); xx += run + 1; } });   // your notes: a line for each
     if (m === 'trace') { const y1 = 4, y2 = h - 4, xm = 11; for (let k = 2; k <= xm; k++) if (k % 12 < 10) px(k, y1, p.red); for (let yy = y1; yy <= y2; yy++) px(xm, yy, p.red); for (let k = xm; k < w - 2; k++) if (k % 12 < 10) { px(k, y2, p.red); px(k, y2 - 1, p.red); } }
     if (m === 'station') { for (const [cx2, sd] of [[5, 3], [14, 5]]) for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) px(cx2 + xx, Math.floor(h / 2 - sd / 2) + yy, p.red); }
-    if (m === 'gen') { for (const [cx2, gen] of [[5, 0], [15, 1]]) for (let yy = -2; yy <= 2; yy++) for (let xx = -2; xx <= 2; xx++) if (!gen || ((xx + yy) & 1) === 0) px(cx2 + xx, Math.floor(h / 2) + yy, p.ink); }
-    if (m === 'dust') { const r = mulberry(3); for (let k = 0; k < 14; k++) px(Math.floor(r() * w), Math.floor(r() * h), p.dust); }
     if (m.startsWith('g')) { // glyph sample: g<type>_<prov>
       const [t, pv] = m.slice(1).split('_').map(Number), r = 3, cx = Math.floor(w / 2), cy = Math.floor(h / 2);
       for (let yy = -r; yy <= r; yy++) for (let xx = -r; xx <= r; xx++) {
@@ -2051,7 +2081,7 @@ function frame(now, dt, wind) {
     for (const ni of mNodes) { const s = sizeOf(ni, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[ni], Y[ni]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
   const flowGF = flowGain();
-  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
+  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
@@ -2152,9 +2182,9 @@ function plateFit(inset = pressInset()) {
   const wb = (ARR.st && ARR.st.sort && ARR.world) ? ARR.world : world;
   const w = Math.max(1, wb.fx1 - wb.fx0), h = Math.max(1, wb.fy1 - wb.fy0);
   const availW = Math.max(280, Wc - inset - (EMBED ? 20 : 40));
-  const availH = EMBED ? Hc : (Hc - 120);
+  const availH = EMBED ? Hc - foot() : (Hc - 120);
   const z = Math.min(availW / (w * 1.06), availH / (h * 1.06));
-  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2, z };
+  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2 + foot() / 2 / z, z };
 }
 function adjustForPress(open) {
   if (!state.loaded) return;
@@ -2295,7 +2325,7 @@ function setList(list, ms, opts = {}) {
   if ((st.ink ? st.ink.id : null) !== prevInk) applyPalette(opts.instant ? null : oldCols);
   if (st.develop && !ARR.devT0.has(st.develop.id)) ARR.devT0.set(st.develop.id, opts.instant ? performance.now() - 20000 : performance.now());
   for (const c of CL) c.lastPlace = null;
-  renderStamp(); renderPress(); renderLegendArr();
+  renderStamp(); renderPress(); drawLegend();
 }
 function stepArrangement(now) {
   const a = ARR.anim; if (!a || state.original) return;
@@ -2914,12 +2944,6 @@ function schedulePressCollapse() {
   }, 7000);
 }
 $('#press').addEventListener('pointermove', () => { if (!$('#press').hidden && !ARR.pressCollapsed) schedulePressCollapse(); });
-function renderLegendArr() {
-  const el = $('#legArr'); if (!el) return; const notes = encNotes(ARR.st);
-  el.hidden = !notes.length; el.innerHTML = notes.length ? `<div class="sec">CHANGED BY AN AGENT — HOLD ${HOSTED ? 'U' : 'O'} FOR ORIGINAL</div>${notes.map((t) => `<div class="row"><span style="grid-column:1/3">${esc(t.toUpperCase())}</span></div>`).join('')}` : '';
-  drawLegend();
-}
-
 // --- the press log: narrower, collapsible to a strip, and shifts the plate beside it when open
 const VERB_WORDS = { gather: 'gathered', part: 'parted the others from', promote: 'promoted', fold: 'folded away', sort: 're-sorted the field by', ink: 're-inked the plate', screen: 'changed the screen to', plate: 'finished the plate with', develop: 'developed', mask: 'masked all but', frame: 'framed', note: 'annotated', look: 'looked at', keep: 'kept the view', clear: 'cleared' };
 function plainWords(d) {
@@ -3098,6 +3122,7 @@ function handKey(e) {
   return false;
 }
 window.graph = {
+  wear: async (composition) => { if (!state.loaded) await loadedPromise; const worn = await wear(composition); sched.wake(); return worn; },
   direct: (list, opts) => { sched.wake(); return direct(list, opts); },
   plan: (agent, req, target) => plan(agent, req, target ? resolveTarget(target) : (ARR.lockedTarget || currentTarget())),
   request: (id, agent) => { sched.wake(); return request(id, agent); },
