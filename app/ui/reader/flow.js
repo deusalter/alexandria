@@ -3,7 +3,7 @@
 import { h, setBlock, setOpening, setNote, markOpening, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
 import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
-import { fold, layoutMargins, move } from './margin.js';
+import { fold, layoutMargins, move, shut } from './margin.js';
 import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
 
 const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
@@ -286,7 +286,7 @@ export function makeFlow(scroller, o) {
       for (const it of P.items[side]) {
         if (it.beside) continue;   // stands beside the text or not at all
         const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
-        if (blk) { if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; it.el.hidden = false; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
+        if (blk) { const gone = shut(it); if (it.el.hidden !== gone) { it.el.hidden = gone; moved = true; } if (it._fold) fold(it, false); let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; move(last.parentNode, it.el, last.nextSibling); moved = true; } }
         else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); move(P[side], it.el); moved = true; }
       }
     }
@@ -424,8 +424,9 @@ export function makeFlow(scroller, o) {
     else { const y = scroller.scrollTop + first.top - scroller.getBoundingClientRect().top - geo.H * top; scroller.scrollTop = y; short = y - scroller.scrollTop; if (carrying) { still = scroller.scrollTop; into = still - active.page.offsetTop; } }   // set again while held: held where it is now
     if (P === active) know(); tell();
   }
-  async function go(id, { block, at = 0, end = at, start = !block, top = .28 } = {}) {
+  async function go(id, { block, at = 0, end = at, start = !block, top = .28, come = null } = {}) {   // come: the first and the last paragraph of what you came for
     const move = ++moving; arrive(); const P = await open(id); if (dead || move !== moving) return null; held = null;   // not before: when it cannot be brought, you are still at the same words
+    if (come) P.come?.(...come);
     const momentum = wheeling || carrying; endCarry();
     const switched = !type.turned && !P.page.isConnected;
     if (switched) { for (const [, Q] of pages) Q.page?.remove(); scroller.append(P.page); dress(P); }
