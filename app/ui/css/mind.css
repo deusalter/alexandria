@@ -198,7 +198,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
 .db-from:hover { text-decoration: underline; }
 .nts .db-do, .nts .db-do .live-note-acts:not([hidden]) { display: flex; align-items: baseline; gap: var(--s-3); flex-wrap: nowrap; }
-.nts .db-do .live-note-acts { flex: none; } .nts .db-do .db-from { min-width: 0; } /* a long name breaks, and what can be done stays beside its first line */
+.nts .db-do .live-note-acts { flex: none; } .nts .db-do .db-from { min-width: 0; overflow-wrap: anywhere; } /* a long name breaks, and what can be done stays beside its first line */
 .nts .db-do button { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); background: none; border: 0; padding: 0; min-height: 28px; opacity: 0; }
 .mind .db-who { font: var(--t-1)/1.6 var(--f-label); color: var(--ink-soft); }
 .db-turn + .db-turn { margin-top: var(--s-3); }
@@ -412,7 +412,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-link a { word-break: break-all; }
 .cv-raw { max-width: 100%; overflow: auto; font: var(--t-2)/1.5 var(--f-mono); text-align: left; }
 .mind .ns.is-pdf:focus-visible { outline-offset: -4px !important; box-shadow: none !important; }
-.ns.is-pdf { isolation: isolate; } .ns-pdf { position: relative; z-index: -1; display: grid; gap: var(--s-4); max-width: calc(760 * var(--u)); } /* the pages lie under the line that shows the keyboard, also by night */
+.ns.is-pdf { isolation: isolate; } .ns.is-pdf .ns-pdf { position: relative; z-index: -1; } .ns-pdf { display: grid; gap: var(--s-4); max-width: calc(760 * var(--u)); } /* the pages lie under the line that shows the keyboard, also by night */
 .ns-page { background: #fff; box-shadow: 0 0 0 1px var(--rule); }
 .ns-page canvas { display: block; width: 100%; height: 100%; }
 html[data-light=night] .ns-page { filter: brightness(.82); }
