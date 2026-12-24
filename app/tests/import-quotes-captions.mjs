@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { importEpubBuffer } from '../server/import/epub.mjs';
+import { extractHtmlDocument } from '../server/import/html-extract.mjs';
 import { importHtmlBuffer } from '../server/import/html.mjs';
 import { importWebPage } from '../server/import/web.mjs';
 
@@ -330,6 +331,95 @@ try {
     assert.equal(ch.blocks[10].text, 'Text standing before the picture.');
     assert.equal(ch.blocks[11].kind, 'image');
     assert.equal(ch.blocks[11].caption, 'The outer lighthouse. (Page 84)');
+  });
+
+  // 3b. Review regression tests: inline images inside quoted sentences, <p class="caption"> formatting/ruby/lang,
+  //     inline image inside figure prose, table of pictures inside a figure, and explicit figcaption + trailing paragraph
+  await check('Inline images in quotes/figures keep sentences whole, <p class="caption"> keeps formatting, and picture tables space cells', async () => {
+    const dir = path.join(tmpRoot, 't3b');
+    const epub = buildMiniEpub({
+      title: 'Inline Pictures And Styled Captions',
+      images: [
+        { href: 'g.png', buffer: TINY_PNG },
+        { href: 'a.png', buffer: TINY_PNG },
+        { href: 'b.png', buffer: TINY_PNG },
+      ],
+      bodyHtml: `
+        <blockquote><p id="q7">The letter <img src="g.png" alt="s"/> is rare, <em>very</em> rare.</p></blockquote>
+        <blockquote><p>A saying.<a epub:type="noteref" href="#n1"><img src="g.png" alt="*"/></a> More words.</p></blockquote>
+        <p><img src="a.png" alt="Ship"/></p>
+        <p class="caption" lang="fr" dir="rtl">The <em>great</em> <span class="smcap">Ship</span> <ruby>漢<rt>kan</rt></ruby></p>
+        <div class="figure">
+          <img src="a.png" alt="Plate"/>
+          <p>The letter <img src="g.png" alt="s"/> is rare, very rare indeed, in these old hands. Another sentence. And a third one here.</p>
+        </div>
+        <figure>
+          <table>
+            <tr><td><img src="a.png" alt="Left"/></td><td><img src="b.png" alt="Right"/></td></tr>
+            <tr><td>Left view</td><td>Right view</td></tr>
+          </table>
+        </figure>
+        <figure>
+          <figcaption>Explicit caption.</figcaption>
+          <img src="a.png" alt="First"/>
+          <img src="b.png" alt="Second"/>
+          <p>Trailing paragraph stays prose.</p>
+        </figure>
+        <aside epub:type="footnote" id="n1"><p>The note.</p></aside>
+      `,
+    });
+
+    const res = await importEpubBuffer(dir, epub, 'inline-pic.epub');
+    const ch = await readFirstChapter(dir, res.work.id);
+
+    // 1. Inline image inside quoted sentence stays ONE quote block and preserves anchor id
+    assert.equal(ch.blocks[0].kind, 'quote');
+    assert.equal(ch.blocks[0].text, 'The letter is rare, very rare.');
+    assert.deepEqual(ch.blocks[0].em, [[20, 24]]);
+
+    const docIds = extractHtmlDocument(
+      '<html><body><blockquote><p>First.</p><p id="q7">The letter <img src="g.png" alt="s"/> is rare, <em>very</em> rare.</p></blockquote></body></html>',
+      { resolveImage: () => ({ id: 'img-g', mediaType: 'image/png' }) }
+    );
+    assert.equal(docIds.items.length, 2);
+    assert.equal(docIds.items[1].kind, 'quote');
+    assert.equal(docIds.items[1].text, 'The letter is rare, very rare.');
+    assert.ok(docIds.items[1].ids.includes('q7'), `Expected id q7 on quote item, got: ${JSON.stringify(docIds.items[1].ids)}`);
+
+    // 2. Inline image inside noteref link keeps whole sentence and note offset at 9
+    assert.equal(ch.blocks[1].kind, 'quote');
+    assert.equal(ch.blocks[1].text, 'A saying. More words.');
+    assert.equal(ch.blocks[1].refs?.length, 1);
+    assert.equal(ch.blocks[1].refs[0].at, 9);
+
+    // 3. <p class="caption"> outside <figure> keeps em, sc, ruby, lang, dir
+    assert.equal(ch.blocks[2].kind, 'image');
+    const styledCap = ch.blocks[3];
+    assert.equal(styledCap.kind, 'p');
+    assert.equal(styledCap.text, 'The great Ship 漢');
+    assert.deepEqual(styledCap.em, [[4, 9]]);
+    assert.deepEqual(styledCap.sc, [[10, 14]]);
+    assert.deepEqual(styledCap.ruby, [[15, 16, 'kan']]);
+    assert.equal(styledCap.lang, 'fr');
+    assert.equal(styledCap.dir, 'rtl');
+
+    // 4. Inline image inside figure prose does NOT split the sentence into caption + rest
+    assert.equal(ch.blocks[4].kind, 'image');
+    assert.equal(ch.blocks[4].caption || '', '');
+    const figProse = ch.blocks.find((b) => b.kind === 'p' && b.text.includes('in these old hands'));
+    assert.ok(figProse, 'Figure prose with inline image must survive whole as a paragraph');
+    assert.ok(figProse.text.startsWith('The letter'), `Expected intact sentence, got: ${figProse.text}`);
+
+    // 5. Table of pictures inside <figure> does not glue "Left viewRight view"
+    const allJoined = ch.blocks.map((b) => `${b.text || ''} ${b.caption || ''}`).join('\n');
+    assert.ok(!allJoined.includes('Left viewRight view'), 'Table cells in figure must not glue without a space');
+    assert.ok(allJoined.includes('Left view') && allJoined.includes('Right view'));
+
+    // 6. Explicit <figcaption> + two images + trailing <p>: trailing <p> stays prose
+    assert.ok(
+      ch.blocks.some((b) => b.kind === 'p' && b.text === 'Trailing paragraph stays prose.'),
+      'Unmarked <p> after explicit <figcaption> must stay an ordinary paragraph'
+    );
   });
 
   // 4. Saved web page dropped as a single HTML file (no bundled images -> resolveImage is null) keeps every caption & formatting

@@ -1972,12 +1972,14 @@ export function extractHtmlDocument(html, {
         if (!isElement(ch)) continue;
         const ct = tagName(ch);
         if (FORBIDDEN_TAGS.has(ct) || isPgBoilerplateNode(ch) || footnoteNodeSet.has(ch)) continue;
-        if (!BLOCK_DESCENDANT_TAGS.has(ct) && !hasBlockDescendant(ch, footnoteNodeSet)) {
+        const isTableCellOrRow =
+          ct === 'tbody' || ct === 'thead' || ct === 'tfoot' || ct === 'tr' || ct === 'td' || ct === 'th' || ct === 'caption';
+        if (!BLOCK_DESCENDANT_TAGS.has(ct) && !isTableCellOrRow && !hasBlockDescendant(ch, footnoteNodeSet)) {
           inlineBuf.push(ch);
           continue;
         }
         flushBuf();
-        if (hasBlockDescendant(ch, footnoteNodeSet)) {
+        if (hasBlockDescendant(ch, footnoteNodeSet) || ct === 'tbody' || ct === 'thead' || ct === 'tfoot' || ct === 'tr') {
           extractFrom(ch.children);
         } else {
           const fnHrefs = [];
@@ -1999,26 +2001,6 @@ export function extractHtmlDocument(html, {
   }
 
   function pushTextItem(item, node, curDir, curLang) {
-    // If an explicit caption paragraph (e.g. `<p class="caption">`) immediately follows an uncaptioned
-    // image outside a `<figure>` wrapper, attach it as the image's caption (keeping footnote-bearing paragraphs intact).
-    if (
-      item.kind === 'p' &&
-      item.text &&
-      !(item.fnHrefs && item.fnHrefs.length) &&
-      node &&
-      isExplicitCaptionNode(node, false) &&
-      items.length > 0 &&
-      items[items.length - 1].kind === 'image' &&
-      !items[items.length - 1].caption
-    ) {
-      const prev = items[items.length - 1];
-      prev.caption = item.text;
-      prev.text = item.text;
-      if (item.ids && item.ids.length) {
-        prev.ids = [...new Set([...(prev.ids || []), ...item.ids])];
-      }
-      return;
-    }
     chargeBudget(1, item.text ? item.text.length : 0);
     const nodeDir = node ? getNodeDirection(node, mergedCss, curDir) : curDir;
     const nodeLang = (node && isElement(node) ? getLang(node) : '') || curLang;
@@ -2071,7 +2053,7 @@ export function extractHtmlDocument(html, {
   function hasOnlySimpleTextBlocks(node) {
     if (!isElement(node)) return false;
     const t = tagName(node);
-    if (t !== 'p' && t !== 'div' && t !== 'span' && t !== 'figcaption') return false;
+    if (t !== 'p' && t !== 'div' && t !== 'span' && t !== 'figcaption' && t !== 'td' && t !== 'th') return false;
     if (isVerseElement(node) || isLetterElement(node) || isTocNavNode(node)) return false;
     for (const ch of node.children || []) {
       if (!isElement(ch)) continue;
@@ -2082,6 +2064,32 @@ export function extractHtmlDocument(html, {
       }
     }
     return true;
+  }
+
+  function hasTextBeforeFirstImage(node) {
+    let sawText = false;
+    let foundImg = false;
+    const scan = (n) => {
+      if (!n || foundImg) return;
+      if (n.type === 'text') {
+        if (n.data && n.data.trim()) sawText = true;
+        return;
+      }
+      if (!isElement(n)) return;
+      const t = tagName(n);
+      if (FORBIDDEN_TAGS.has(t) || isPgBoilerplateNode(n) || footnoteNodeSet.has(n)) return;
+      if (t === 'img' || t === 'svg') {
+        const info = getImageSrcFromNode(n, mergedCss);
+        if (info && !info.isDropcap) {
+          foundImg = true;
+          return;
+        }
+        return;
+      }
+      for (const ch of n.children || []) scan(ch);
+    };
+    scan(node);
+    return foundImg && sawText;
   }
 
   function tryEmitFigureOrImage(node, curDir, curLang, { inQuote = false, emitFallbackNode = null, extraIds = null } = {}) {
@@ -2144,7 +2152,21 @@ export function extractHtmlDocument(html, {
           entries.push({ kind: 'caption', node: ch });
           continue;
         }
-        if (containsNonDropcapImage(ch)) {
+        if (ct === 'tbody' || ct === 'thead' || ct === 'tfoot' || ct === 'tr') {
+          flushLoose();
+          collectFigEntries(ch);
+          continue;
+        }
+        if (ct === 'td' || ct === 'th' || ct === 'caption') {
+          flushLoose();
+          if (containsNonDropcapImage(ch) && (hasBlockDescendant(ch, footnoteNodeSet) || !hasTextBeforeFirstImage(ch))) {
+            collectFigEntries(ch);
+          } else {
+            entries.push({ kind: 'block', node: ch });
+          }
+          continue;
+        }
+        if (containsNonDropcapImage(ch) && (hasBlockDescendant(ch, footnoteNodeSet) || !hasTextBeforeFirstImage(ch))) {
           flushLoose();
           collectFigEntries(ch);
           continue;
@@ -2302,6 +2324,7 @@ export function extractHtmlDocument(html, {
       }
     };
 
+    const hasExplicitCaption = entries.some((e) => e.kind === 'caption');
     let leadingExplicitCaps = [];
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
@@ -2338,10 +2361,12 @@ export function extractHtmlDocument(html, {
         if (capParts.length > 0) {
           emitImageInfo(entry.info, mergeRichParts(capParts), takeContainerIds(entry.node), entry.node, curDir, curLang, { inQuote });
           i = j - 1;
-        } else {
+        } else if (!hasExplicitCaption) {
           const picked = pickUnmarkedCaption(i + 1);
           emitImageInfo(entry.info, picked.rich || '', takeContainerIds(entry.node), entry.node, curDir, curLang, { inQuote });
           if (picked.endIdx >= i + 1) i = picked.endIdx;
+        } else {
+          emitImageInfo(entry.info, '', takeContainerIds(entry.node), entry.node, curDir, curLang, { inQuote });
         }
         continue;
       }
@@ -2633,21 +2658,23 @@ export function extractHtmlDocument(html, {
           }
           if (ct === 'td' || ct === 'th' || ct === 'caption') {
             flushLoose();
-            if (hasBlockDescendant(ch, footnoteNodeSet) || containsNonDropcapImage(ch)) {
+            if (hasBlockDescendant(ch, footnoteNodeSet)) {
               gather(ch);
+            } else if (containsNonDropcapImage(ch) && !collapseProseWhitespace(extractPlainTextSimple(ch))) {
+              childBlocks.push({ type: 'figure', node: ch });
             } else {
               childBlocks.push({ type: 'quote', node: ch });
             }
             continue;
           }
-          if (containsNonDropcapImage(ch)) {
-            flushLoose();
-            if (ct === 'img' || ct === 'svg') {
+          if ((ct === 'img' || ct === 'svg') && containsNonDropcapImage(ch) && loose.length === 0) {
+            const hasSiblingText = (n.children || []).some(
+              (s) => s !== ch && (s.type === 'text' ? Boolean(s.data && s.data.trim()) : isElement(s) && !BLOCK_DESCENDANT_TAGS.has(tagName(s)) && Boolean(collapseProseWhitespace(extractPlainTextSimple(s))))
+            );
+            if (!hasSiblingText) {
               childBlocks.push({ type: 'figure', node: ch });
-            } else {
-              gather(ch);
+              continue;
             }
-            continue;
           }
           loose.push(ch);
           continue;
@@ -2684,8 +2711,10 @@ export function extractHtmlDocument(html, {
         } else if (isVerseElement(ch)) {
           childBlocks.push({ type: 'verse', node: ch });
         } else if (ct === 'p') {
-          if (hasBlockDescendant(ch, footnoteNodeSet) || containsNonDropcapImage(ch)) {
+          if (hasBlockDescendant(ch, footnoteNodeSet)) {
             gather(ch);
+          } else if (containsNonDropcapImage(ch) && !collapseProseWhitespace(extractPlainTextSimple(ch))) {
+            childBlocks.push({ type: 'figure', node: ch });
           } else {
             childBlocks.push({ type: looksLikeVerseParagraph(ch, mergedCss) ? 'verse' : 'quote', node: ch });
           }
