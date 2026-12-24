@@ -2,6 +2,7 @@
 // what they found that cannot both be true, and what you say of the names. Of each list everything stays. What was settled
 // on one computer is settled, for the other only did not know of it yet. Both computers come to the same file.
 import { hashOf } from '../given-ids.mjs';
+import { withManuscriptLock } from '../manuscripts/paths.mjs';
 import { bothSaid } from '../people/index.mjs';
 
 const isRecord = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
@@ -37,8 +38,8 @@ const LISTS = {
 };
 const PLACE = /^manuscripts\/([^/]+)\/(suggestions|disagreements|people)\.json$/;
 
-/** `{ draft, fits, both }` of a list beside a draft's chapters, or null. */
+/** `{ id, inTurn, fits, both }` of a list beside a draft's chapters, or null. */
 export function listOfDraft(rel) {
   const [, draft, name] = PLACE.exec(rel) || [];
-  return name ? { draft, ...LISTS[name] } : null;
+  return name ? { id: draft, inTurn: (base, fn) => withManuscriptLock(base, draft, fn), ...LISTS[name] } : null;
 }

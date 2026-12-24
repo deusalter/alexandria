@@ -6,9 +6,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteFile, atomicWriteJson, copyToTrash, moveToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { hashOf, otherId } from '../given-ids.mjs';
-import { withManuscriptLock } from '../manuscripts/paths.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { listOfDraft } from './drafts.mjs';
+import { researchOf } from './research.mjs';
 import { copyIn } from './pages.mjs';
 
 const PATIENCE_MS = 10 * 60 * 1000;
@@ -21,14 +21,16 @@ const PLACES = [
   ['picture', /^compositions\/([a-z0-9-]+)\.jpg$/],
   ['morning', /^mornings\/(\d{4}-\d{2}-\d{2})\.json$/],
 ];
-/** `{ kind, id }` of a file that an agent made, or null. */
+/** What you and the app write in one file, and where both of two versions can stay. */
+const writtenOf = (rel) => listOfDraft(rel) || researchOf(rel);
+/** `{ kind, id }` of a file that an agent made, or that is settled as those are, or null. */
 export function madeOf(rel) {
   for (const [kind, place] of PLACES) {
     const id = place.exec(rel)?.[1];
     if (id) return { kind, id };
   }
-  const list = listOfDraft(rel);
-  return list && { kind: 'list', id: list.draft };
+  const its = writtenOf(rel);
+  return its && { kind: 'written', id: its.id };
 }
 
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
@@ -153,7 +155,7 @@ async function settleLook(base, file, mine, theirs, id, copyName) {
   return true;
 }
 
-async function settleList(base, file, mine, theirs, { both }) {
+async function settleWritten(base, file, mine, theirs, { both }) {
   const all = mine === null ? theirs : both(mine, theirs);
   if (JSON.stringify(all) === JSON.stringify(mine)) return true;
   if (mine !== null) await copyToTrash(base, file);
@@ -177,9 +179,9 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
   if (!kind) return null;
   if (kind === 'picture') return true; // it goes with its look, and is left alone until that is here
   const file = safeResolve(base, ...rel.split('/'));
-  const list = kind === 'list' ? listOfDraft(rel) : null;
-  const inTurn = list
-    ? (fn) => withManuscriptLock(base, id, fn)
+  const written = kind === 'written' ? writtenOf(rel) : null;
+  const inTurn = written
+    ? (fn) => written.inTurn(base, fn)
     : (fn) => withArchiveLock(base, NUMBERED[kind] && kind !== 'discovery' ? NUMBERED[kind].folder : /^(?:discovery|settings)$/.test(kind) ? 'connections' : kind, fn);
   return inTurn(async () => {
     let mine, theirs;
@@ -188,14 +190,15 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
     } catch {
       return false;
     }
-    const fits = list?.fits || isObject;
+    const fits = written?.fits || isObject;
     if (!fits(theirs) || (mine !== null && !fits(mine))) return null;
+    if (written && mine !== null && written.both(mine, theirs) === null) return null; // two different things: you say which
     if (sides) {
       await copyToTrash(base, file);
       await atomicWriteJson(file, mine);
     }
     const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
-    if (list ? !(await settleList(base, file, mine, theirs, list)) : !(await settle(base, file, mine, theirs, id, copyAbs && path.basename(copyAbs)))) return false;
+    if (written ? !(await settleWritten(base, file, mine, theirs, written)) : !(await settle(base, file, mine, theirs, id, copyAbs && path.basename(copyAbs)))) return false;
     if (copyAbs) await moveToTrash(base, copyAbs);
     return true;
   });

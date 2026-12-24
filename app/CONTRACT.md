@@ -77,9 +77,9 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/starters-left.json       starter books still to be added, kept while they are copied in; if a copy is cut short they are offered again (safe to delete)
 ```
 
-The number of an errand (`e-`), a discovery (`d-`) and a conversation (`s-`) is the moment it was made and four digits by chance, so that two computers do not give the same one; older ones were counted from 1.
+The number of an errand (`e-`), a discovery (`d-`), a conversation (`s-`), a research note (`rn-`) and a quotation (`q-`) is the moment it was made and four digits by chance, so that two computers do not give the same one; older ones were counted from 1.
 
-When two computers have written `suggestions.json`, `disagreements.json` or `people.json` of a draft apart, everything in both stays: what was settled on one is settled, two under one number get two, and names that are held apart on one are not made one by the other.
+When two computers have written `suggestions.json`, `disagreements.json` or `people.json` of a draft apart, everything in both stays: what was settled on one is settled, two under one number get two, and names that are held apart on one are not made one by the other. A source or a project that both changed keeps what either has, and the later where both wrote in one field; two different books under one key are left to you.
 
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>-<tail>` (never given twice; older ones are `a-<n>`; an imported highlight is `a-hl-<hash>`, the same on every computer), manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
 

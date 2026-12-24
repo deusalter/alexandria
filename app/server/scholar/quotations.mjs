@@ -8,6 +8,7 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
+import { momentNumber } from '../given-ids.mjs';
 import { chapterFilesOf } from '../manuscripts/paths.mjs';
 
 const ARCHIVE_LOCKS = new Map();
@@ -531,7 +532,7 @@ async function nextQuotationId(archiveDir) {
     }
   }
 
-  let next = maxNum + 1;
+  let next = Math.max(maxNum + 1, Number(momentNumber())); // not the next one, which another computer would give too
   let candidate = `q-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate.toLowerCase())) {
     next += 1;
