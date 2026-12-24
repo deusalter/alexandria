@@ -1,6 +1,7 @@
 /* A dialogue set as in print: what you asked in your hand, each answer in its agent's, one under the other, and a
    line to write on at the end. All but the last exchange fold to a line. docs/design/mind.md says why. */
 import { AGENTS, agentName } from '../archive.js';
+import { keyed } from '../commands.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { announce } from '../pieces.js';
@@ -45,7 +46,7 @@ export function dialogue(act) {
     beside = h('div', { class: 'dl-beside', hidden: true });
   const close = h(
     'button',
-    { type: 'button', class: 'dl-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => act.close() },
+    { type: 'button', class: 'dl-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick: () => act.close() },
     '×',
   );
   const el = h(

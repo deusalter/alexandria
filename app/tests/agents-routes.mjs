@@ -7,6 +7,7 @@ import { createAnnotation, createManuscript, saveManuscriptChapter, createMemory
 import { proposeNote } from '../server/memory/index.mjs';
 import { setConversationRunner, resetConversationRunner } from '../server/agents.mjs';
 import { startServer } from '../server/index.mjs';
+import { enrichMemoryEvidenceTitles } from '../server/agents/read-me.mjs';
 
 let failed = 0;
 
@@ -154,6 +155,29 @@ async function main() {
       assert.equal(readResp.status, 200);
       const events = parseSseEvents(await readResp.text());
       assert.ok(events.some((e) => e.event === 'none' && typeof e.data.reason === 'string'));
+    });
+
+    await check('Routes: what an agent quotes is called yours only where you wrote it yourself', async () => {
+      const dir = path.join(emptyDir, 'whose-words');
+      await ensureArchiveLayout(dir);
+      const write = async (rel, text) => { await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true }); await fs.writeFile(path.join(dir, rel), typeof text === 'string' ? text : JSON.stringify(text)); };
+      await write('manuscripts/ms-a/manuscript.json', { id: 'ms-a', title: 'Draft', chapters: [{ n: 1, file: '01-a.md', title: 'A' }, { n: 2, file: '02-b.md', title: 'B' }] });
+      await write('manuscripts/ms-a/01-a.md', '> The sea is a mirror.\n\nThe lamp I kept\nburning.\n');
+      await write('manuscripts/ms-a/02-b.md', 'A second evening.\n');
+      await write('memory/notes/boats.md', '---\nauthor: Herman Melville\n---\nI count the boats each morning.\n');
+      await write('memory/yours/2026-12-01.md', '---\nid: h-2026-12-01\ndate: 2026-12-01\n---\nI slept well.\n\n**Codex:** the tide turned at nine.\n');
+      await write('memory/yours/2026-12-02.md', '---\nid: h-2026-12-02\ndate: 2026-12-02\nvoice: aunt\n---\nCome home before the frost.\n');
+      await write('notes/w-sea.jsonl', `${JSON.stringify({ id: 'a-900', workId: 'w-sea', textId: 't-sea-1', target: 't-sea-1:1', quote: 'a quiet book', note: 'My own thought\nabout the harbour.\n> Pasted beside it.', date: '2026-12-01' })}\n`);
+      await write('summons/s-0001.json', { id: 's-0001', date: '2026-12-01', agent: 'claude', prompt: 'Why do I keep the lamp?', turns: [{ id: 'turn-1', by: 'you', text: 'Why do I keep the lamp?\n> Pasted to ask about.\nClaude: say it plainly.' }, { id: 'turn-2', by: 'claude', text: 'Because it is dark.' }] });
+      const said = [
+        ['ms-a/01', 'the lamp I kept burning', true], ['ms-a/01', 'The sea is a mirror', false], ['ms-a/01', 'A second evening', false], ['ms-a', 'A second evening', true], ['ms-a/01', 'never written anywhere', false], ['ms-a/09', '', false],
+        ['note:boats.md', 'count  the boats', true], ['note:boats.md', 'made up words', false], ['note:gone.md', 'count the boats', false], ['note:boats.md', 'Herman Melville', false], ['note-folder:.', 'made up words', false], ['note-folder:.', '', true], ['note:../yours/2026-12-01.md', 'I slept well', false],
+        ['h-2026-12-01', 'I slept well', true], ['h-2026-12-01', 'the tide turned at nine', false], ['h-2026-12-01', 'invented', false], ['h-2026-12-02', 'Come home before the frost', false],
+        ['a-900', 'my own thought about the harbour', true], ['a-900', 'a quiet book', false], ['a-900', 'Pasted beside it', false],
+        ['s-0001:turn-1', 'Why do I keep the lamp', true], ['s-0001:turn-1', 'say it plainly', true], ['s-0001:turn-1', 'Pasted to ask about', false], ['s-0001:turn-2', 'Because it is dark', false], ['s-0001', 'Because it is dark', false],
+      ];
+      const [item] = await enrichMemoryEvidenceTitles(dir, [{ id: 'cl-u-001', evidence: said.map(([ref, quote]) => ({ ref, quote })) }]);
+      assert.deepEqual(item.evidence.map((e) => [e.ref, e.quote, e.yours]), said);
     });
 
     await check('Routes: agent-memory CRUD, design:mind reply (right/not-so), delete+Undo restore, and evidence titles', async () => {
@@ -463,13 +487,27 @@ async function main() {
         assert.equal(conv.turns.length, 5);
         assert.deepEqual(conv.participants.sort(), ['claude', 'codex']);
 
-        // An answer nobody is working on any more, because the app was closed meanwhile, was stopped; the file is left as it is
-        const file = path.join(archiveDir, 'summons', 's-01.json'), whole = await fs.readFile(file, 'utf8'), cut = JSON.parse(whole);
-        cut.turns.at(-1).status = 'streaming';
-        await fs.writeFile(file, JSON.stringify(cut));
-        assert.equal((await (await fetch(`${base}/api/conversations/s-01`)).json()).conversation.turns.at(-1).status, 'stopped');
-        assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).turns.at(-1).status, 'streaming');
-        await fs.writeFile(file, whole);
+        // An answer that was coming when the app was closed is broken off, and is not said to be coming for ever
+        const convFile = path.join(archiveDir, 'summons', 's-01.json'), asKept = await fs.readFile(convFile, 'utf8'), broken = JSON.parse(asKept);
+        broken.turns.at(-1).status = 'streaming';
+        await fs.writeFile(convFile, JSON.stringify(broken));
+        const read = async () => (await (await fetch(`${base}/api/conversations/s-01`)).json()).conversation, listed = async () => (await (await fetch(`${base}/api/conversations`)).json()).conversations.find((x) => x.id === 's-01');
+        assert.equal((await read()).turns.at(-1).status, 'stopped');
+        assert.equal((await listed()).turns.at(-1).status, 'stopped');
+        // You go on with it: while the next answer comes, and after it, only that one is said to be coming
+        let goOn, begun;
+        const held = new Promise((resolve) => { goOn = resolve; }), began = new Promise((resolve) => { begun = resolve; });
+        setConversationRunner(async ({ onDelta }) => { begun(); await held; onDelta('And here it goes on.'); });
+        const next = fetch(`${base}/api/conversations/s-01/turns`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'claude', prompt: 'Go on.' }) });
+        await began;
+        const at = broken.turns.length - 1, statuses = (x) => x.turns.slice(at).map((t) => t.status);
+        assert.deepEqual(statuses(await read()), ['stopped', 'done', 'streaming']);
+        assert.deepEqual(statuses(await listed()), ['stopped', 'done', 'streaming']);
+        goOn();
+        const wentOn = parseSseEvents(await (await next).text()).find((e) => e.event === 'done').data.thread;
+        assert.deepEqual(statuses(wentOn), ['stopped', 'done', 'done']);
+        assert.deepEqual(statuses(JSON.parse(await fs.readFile(convFile, 'utf8'))), ['stopped', 'done', 'done']);
+        await fs.writeFile(convFile, asKept);
 
         // Stop on idle conversation returns stopped: false cleanly
         const stopResp = await fetch(`${base}/api/conversations/s-01/stop`, { method: 'POST' });
@@ -491,6 +529,7 @@ async function main() {
         await fetch(`${base}/api/privacy/exclusions?ref=w-sea-log`, { method: 'DELETE' });
 
         // DELETE /api/conversations/:id moves to trash; GET returns 404; POST /api/conversations/restore brings it back
+        await fs.writeFile(convFile, JSON.stringify(broken));
         const delConv = await fetch(`${base}/api/conversations/s-01`, { method: 'DELETE' });
         assert.equal(delConv.status, 200);
         assert.equal((await delConv.json()).trashed.id, 's-01');
@@ -504,6 +543,8 @@ async function main() {
         assert.equal(restoreConv.status, 200);
         const restoredConv = (await restoreConv.json()).conversation;
         assert.equal(restoredConv.id, 's-01');
+        assert.equal(restoredConv.turns.at(-1).status, 'stopped');
+        await fs.writeFile(convFile, asKept);
         assert.equal(restoredConv.turns.length, 5);
 
         // DELETE while streaming must return 409

@@ -1,5 +1,5 @@
 // Stand-ins for the three agent programs, in a home folder of their own: Claude Code, Codex and Antigravity as far as
-// this app knows them (`--version`, `mcp add`, `mcp remove`, `mcp get`), and `ask`, which does what they do when their
+// this app knows them (`--version`, `mcp add`, `mcp remove`, `mcp get`, and `mcp list` for Antigravity, which has no get), and `ask`, which does what they do when their
 // agent uses the archive: it starts the program that was entered, in the folder it runs in, and speaks MCP with it.
 // No real program is started and no real settings are read or written.
 import { spawn } from 'node:child_process';
@@ -127,6 +127,7 @@ export function run(id, args, home) {
     if (!shelf[name]) return say(`No MCP server named "${name}" found`, 1);
     delete shelf[name]; keep(); return say(`Removed ${name}`);
   }
-  if (what === 'get') { const found = entryIn(home, id, process.cwd(), name); return found ? say(`${name}:\n  Command: ${found.join(' ')}`) : say(`No MCP server found with name: ${name}`, 1); }
+  if (what === 'list' && id === 'antigravity') return say(Object.keys(shelf).length ? ['NAME  TYPE  STATUS  COMMAND/URL', ...Object.entries(shelf).map(([n, c]) => `${n}  stdio  enabled  ${c.join(' ')}`)].join('\n') : 'No MCP servers configured.');
+  if (what === 'get' && id !== 'antigravity') { const found = entryIn(home, id, process.cwd(), name); return found ? say(`${name}:\n  Command: ${found.join(' ')}`) : say(`No MCP server found with name: ${name}`, 1); }
   return say(`error: unknown command ${what}`, 2);
 }
