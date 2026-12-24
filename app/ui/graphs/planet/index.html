@@ -138,6 +138,7 @@ svg.ls, svg.ms { flex: none; vertical-align: middle; }
   opacity: 0; transform: translateX(-12px); transition: opacity .3s, transform .3s; pointer-events: none; color: var(--ink2); scrollbar-width: thin; z-index: 7; }
 #legend.on { opacity: 1; transform: none; pointer-events: auto; }
 [data-light=night] #legend { --paper2: #171a26; --ink: #f4eedc; --ink2: #ddd3bd; border-right-color: rgba(244,238,220,.45); box-shadow: 4px 0 0 var(--paper2), 4.6px 0 0 rgba(244,238,220,.26), 14px 0 24px rgba(0,0,0,.3); scrollbar-color: rgba(244,238,220,.4) transparent; }
+[data-light=night] #legend .ms path[stroke-width] { stroke: #f4eedc; } /* those that are lines only */
 #legend h2 { font: 700 15px var(--caps); letter-spacing: .14em; text-transform: uppercase; color: var(--ink); }
 #legend .strata { display: flex; width: 54px; height: 14px; outline: .6px solid rgba(30,20,14,.7); } #legend .strata i { flex: 1; }
 

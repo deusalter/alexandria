@@ -293,7 +293,7 @@ async function behaves(name) {
     if (name === 'planet' || name === 'murmuration')
       for (const night of [true, false]) {
         await ask({ op: 'room', ...ROOM, bottom: 64, night });
-        const [paper, ink] = await page.evaluate(night => {
+        const [paper, ink, lost] = await page.evaluate(night => {
           const { document: d, getComputedStyle: style } = graph(),
             l = d.getElementById('legend');
           if (graph().MURM) d.body.classList.toggle('night', night);
@@ -302,10 +302,16 @@ async function behaves(name) {
             const [r, g, b] = colour.match(/[\d.]+/g).map(Number);
             return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
           };
-          return [light(style(l).backgroundColor), light(style(l.querySelector('li')).color)];
+          const paper = light(style(l).backgroundColor),
+            seen = c => c !== 'none' && Math.abs(light(c) - paper) > 0.15,
+            lost = [...l.querySelectorAll('.ms')].filter(
+              s => ![...s.querySelectorAll('*')].some(x => seen(style(x).fill) || seen(style(x).stroke)),
+            );
+          return [paper, light(style(l.querySelector('li')).color), lost.map(s => s.closest('li').innerText)];
         }, night);
         must(night ? paper < 0.03 : paper > 0.6, `its paper by ${night ? 'night' : 'day'}: ${paper.toFixed(3)}`);
         const apart = (Math.max(paper, ink) + 0.05) / (Math.min(paper, ink) + 0.05);
+        must(!lost.length, `by ${night ? 'night' : 'day'} these signs cannot be seen: ${lost}`);
         must(apart >= 7, `by ${night ? 'night' : 'day'} its letters stand out ${apart.toFixed(1)} to 1`);
       }
     if (name === 'planet')
