@@ -5,6 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { startServer } from '../server/index.mjs';
 import { importPdfBuffer } from '../server/import/pdf.mjs';
+import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { trashWork } from '../server/import/works.mjs';
 import {
   getOcrCapabilities,
@@ -355,15 +356,28 @@ async function main() {
       );
 
       secondRunMode = true;
+      const beside = JSON.stringify({ id: 'a-beside', kind: 'note', workId: imp.work.id, textId: chBefore.id, quote: 'elsewhere', note: 'Written in another program.' });
+      let written = false;
+      setAtomicFsHooks({
+        open: async (file, ...how) => {
+          if (!written && path.basename(file).startsWith(`.${imp.work.id}.jsonl.`)) {
+            written = true;
+            await fs.appendFile(notesPath, `${beside}\n`);
+          }
+          return fs.open(file, ...how);
+        },
+      });
       const run3 = await startWorkOcr(dir, imp.work.id, { force: true, _provider: mockProvider });
       await run3._job.donePromise;
+      resetAtomicFsHooks();
 
       const chAfter = JSON.parse(await fs.readFile(path.join(dir, 'books', imp.work.id, 'text', '001.json'), 'utf8'));
       const savedNotes = (await fs.readFile(notesPath, 'utf8'))
         .trim()
         .split(/\r?\n/)
         .map((l) => JSON.parse(l));
-      assert.equal(savedNotes.length, 1, 'Existing note must not be lost on re-recognition');
+      assert.ok(written);
+      assert.deepEqual(savedNotes.map((n) => n.id), ['a-ocr-1', 'a-beside'], 'Neither the note nor what another program wrote meanwhile is lost on re-recognition');
       assert.equal(savedNotes[0].note, 'Keep this note anchored after re-OCR.');
       const anchoredBlk = chAfter.blocks.find((b) => b.id === savedNotes[0].target);
       assert.ok(anchoredBlk, 'Re-anchored block id must exist in updated chapter');
