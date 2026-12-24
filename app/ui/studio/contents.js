@@ -37,7 +37,7 @@ export function makeContents(o) {
     back: () => list.focus({ preventScroll: true }),
   });
   card.append(names);
-  const foot = h('div', { class: 'pp-foot' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')), h('a', { href: '#studio/new', class: 'pp-all' }, 'Manuscripts'));
+  const foot = h('div', { class: 'pp-foot' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')), button('Plan', () => o.plan(from)), h('a', { href: '#studio/new', class: 'pp-all' }, 'Manuscripts'));
   const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Contents', tabindex: '-1', hidden: true }, top, list, card, foot); o.host.append(el); list.append(gap);
   // What you wrote in a field counts when you leave the field, and also when the window closes or the page goes while you are in it.
   const written = new Set(); el.addEventListener('input', (e) => written.add(e.target)); el.addEventListener('change', (e) => written.delete(e.target), true);
