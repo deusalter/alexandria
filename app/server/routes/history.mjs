@@ -15,6 +15,7 @@ import {
   listPageHistory,
   restorePageVersion,
 } from '../history/engine.mjs';
+import { noteWritten } from '../check/index.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 
@@ -104,7 +105,9 @@ export const routes = [
         const was = await getPageVersionDetail(archiveDir, page);
         const goes = body?.expectedCurrentRev === undefined || body.expectedCurrentRev === was.currentRev;
         if (goes && was.domain === 'annotations') await keepPrivateBack(archiveDir, was.currentText, was.text);
-        return restore();
+        const done = await restore();
+        noteWritten(archiveDir).catch(() => {}); // the marks that are gone with it did not go by themselves, also when the app stops here
+        return done;
       };
       let result;
       try {

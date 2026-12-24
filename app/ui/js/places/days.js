@@ -16,6 +16,7 @@ import { changes, forks, together, words } from '../two.js';
 const WEEK = 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ');
 const dayOf = v => (v.source === 'snapshot' ? v.day : iso(new Date(v.at)));
 const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)?/; // the lines at the top of a day's file, as the server has them
+const LONG = 160; // letters: about two lines of a passage
 const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with
 
 export function mount(main, route, ctx) {
@@ -80,7 +81,12 @@ export function mount(main, route, ctx) {
     return row;
   }
   /** A mark: the passage, and under it what you wrote. Beside another, the words that differ are marked. */
-  const markOf = (m, other) => [m.quote && h('span', { class: 'tw-quote' }, inside(m.quote, other === undefined ? m.quote : other?.quote ?? null)), m.note && h('span', { class: 'tw-said' }, inside(m.note, other === undefined ? m.note : other?.note ?? null))];
+  const markOf = (m, other) => [m.quote && (other?.quote === m.quote && m.quote.length > LONG ? passage(m.quote) : h('span', { class: 'tw-quote' }, inside(m.quote, other === undefined ? m.quote : other?.quote ?? null))), m.note && h('span', { class: 'tw-said' }, inside(m.note, other === undefined ? m.note : other?.note ?? null))];
+  /** A long passage that is the same on both days says only which it is: what differs stands under it. Pressed, it is whole on both sides. */
+  const passage = words => h('button', { type: 'button', class: 'tw-quote tw-long', 'aria-expanded': 'false', onclick: e => {
+    const whole = e.currentTarget.getAttribute('aria-expanded') !== 'true';
+    for (const b of e.currentTarget.closest('.tw-fork').querySelectorAll('.tw-long')) b.setAttribute('aria-expanded', String(whole));
+  } }, h('span', null, words));
   const markSide = (m, other) => h('div', { class: 'tw-side', 'aria-label': m ? null : 'Nothing here' }, m ? markOf(m, other) : inside(null, ''));
   /** The marks in a book, chapter by chapter. Those that are the same stay folded, when others are not. */
   function marksOf(whole) {
@@ -111,7 +117,15 @@ export function mount(main, route, ctx) {
     tops.replaceChildren(...(here ? [h('div', null, h('div', { class: 'tw-who' }, h('b', null, 'Now'), h('span', null, when(open.current.mtime))))] : []), then);
     text.replaceChildren(...ofBook() ? marksOf(!here || !apart) : parts.map((x, i) => ('same' in x ? same(x.same, { title: name(), path, first: i === 0, last: i === parts.length - 1, whole: !here || !apart }) : fork(x, n++))));
     scroll.scrollTop = 0;
-    if (here && apart) { const f = text.querySelector('.tw-fork'); if (f && f.offsetTop > scroll.clientHeight * .7) f.scrollIntoView({ block: 'center' }); }
+    if (here && apart) toWhatDiffers();
+  }
+  /** The first words that differ are in sight, and where their passage begins too when both fit. */
+  function toWhatDiffers() {
+    const f = text.querySelector('.tw-fork'); if (!f) return;
+    const top = scroll.getBoundingClientRect().top, tall = scroll.clientHeight, y = r => r.top - top;
+    const its = y(f.getBoundingClientRect()), words = Math.min(...[...f.querySelectorAll('mark')].map(m => y(m.getClientRects()[0] || f.getBoundingClientRect())), Infinity);
+    const at = words === Infinity ? its : words;
+    if (at > tall * .7) scroll.scrollTop = Math.max(its - tall * .3, at - tall * .6);
   }
   /** Today's page with the passages you want again, yours to finish by hand before it is kept. */
   function byHand(given) {

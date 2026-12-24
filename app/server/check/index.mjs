@@ -535,6 +535,9 @@ export async function stopCheckScheduler(archiveDir) {
   await keepWritten(a.dir).catch(() => {});
 }
 
+/** The same at once, in turn with the readings: for what must not be taken for a loss when the app is stopped the next moment. */
+export const noteWritten = (archiveDir) => { const a = of(archiveDir); return inTurn(a, () => keepWritten(a.dir)); };
+
 /** What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. */
 export async function keepWritten(dir) {
   const own = ownWritten(path.resolve(dir));

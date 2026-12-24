@@ -101,6 +101,25 @@ try {
     must((await back(await revNow(fourth))).status === 200, 'not brought back');
     must(await isExcluded(srv.archiveDir, 'a-01'), 'it is open'); must(!(await isExcluded(srv.archiveDir, 'a-02')) && !(await isExcluded(srv.archiveDir, 'a-13')), 'too much is private');
   });
+  await runner.check('of a long passage that is the same, two lines stand above what differs, and they open to all of it', async () => {
+    const passage = Array.from({ length: 8 }, (_, i) => line(i + 1)).join(' '), note = words => Array.from({ length: 20 }, (_, i) => (i === 16 ? words : 'Line ' + (i + 1) + ' of the note.')).join('\n'); let of = null;
+    const stands = async (was, is, n) => { put(file, mark('a-01', '1:1', passage, was) + '\n'); of = await take(n); put(file, mark('a-01', '1:1', passage, is) + '\n'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${file}?v=snap:${encodeURIComponent(of.id || of.snapshot.id)}`); await shows(is.split('\n').pop()); };
+    await stands('It stood.', 'It moved.', 3);
+    const long = page.locator('.tw-long'), tall = () => long.evaluateAll(all => all.map(x => Math.round(x.getBoundingClientRect().height)));
+    const [one, two] = await tall(); must(one === two && one < 90 && (await long.count()) === 2, 'the passage: ' + await tall());
+    must(await page.locator('.tw-said mark').first().evaluate(m => m.getBoundingClientRect().bottom < innerHeight), 'what differs is out of sight');
+    await long.first().press('Enter'); const [left, right] = await tall(); must(left === right && left > 2 * one, 'unfolded: ' + [left, right]);
+    await stands(note('It stood.'), note('It moved.'), 2);
+    const seen = await page.evaluate(() => { const box = document.querySelector('.tw.scroller').getBoundingClientRect(); return [...document.querySelectorAll('.tw-said mark')].map(m => m.getBoundingClientRect()).every(r => r.top > box.top && r.bottom < box.bottom); }); must(seen, 'what differs in a long note is out of sight');
+  });
+  await runner.check('marks that went when you brought a day back are not taken for lost ones, also when the app stops the next moment', async () => {
+    put(file, now); must((await back(await revNow(fourth))).status === 200, 'not brought back');
+    const known = () => { try { return JSON.parse(fs.readFileSync(at('.alexandria/check.json'), 'utf8')).written[file][3].join(); } catch { return null; } }, ids = marksIn(then).map(m => m.id).join();
+    for (let i = 0; i < 200 && known() !== ids; i++) await new Promise(r => setTimeout(r, 25));
+    must(known() === ids, 'known as written: ' + known());
+    await api('POST', '/api/archive/check', {}); const { items } = await fetch(srv.baseUrl + '/api/archive/check', { headers: srv.headers }).then(r => r.json());
+    must(!items.some(i => i.file === file), 'listed: ' + JSON.stringify(items));
+  });
   await runner.check('the marks of a book that you removed come back without opening another book', async () => {
     must((await api('DELETE', '/api/works/w-pilots')).status === 200, 'not removed'); put(file, now); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${file}?v=${encodeURIComponent(fourth)}`); await shows('The winter again.');
     await button('Bring back').press('Enter'); await page.waitForFunction(() => /^#days$/.test(location.hash)); must(fs.readFileSync(at(file), 'utf8') === then, 'not brought back');
