@@ -13,6 +13,7 @@ import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
 import { composeFor, facts, strength, STILL } from '../../composed.js';
@@ -403,6 +404,7 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 let downAt = null;
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   userInput(); S.fly = null; S.spin = null; setHover({}); S.hoverDirty = false;
   downAt = [e.clientX, e.clientY, performance.now()];
   const d = C.toGround(e.clientX, e.clientY, true);
@@ -411,6 +413,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   userInput(e); S.mx = e.clientX; S.my = e.clientY;
+  if (S.drag && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!S.drag) { S.hoverDirty = true; return; }
   const g = S.drag; const dt = Math.max(1 / 240, S.frameDt || 1 / 60);
   let d1 = g.d ? C.toGround(e.clientX, e.clientY, true) : null;
@@ -430,6 +433,7 @@ canvas.addEventListener('pointermove', (e) => {
   g.w = g.w * 0.65 + (a / dt) * 0.35; g.axis = axis; g.lastT = performance.now(); dirty = true;
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   const g = S.drag; S.drag = null; canvas.classList.remove('grab');
   if (g && performance.now() - (g.lastT || 0) < 80 && Math.abs(g.w) > 1e-3) S.spin = { axis: g.axis, w: Math.max(-6, Math.min(6, g.w)) };
   if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && performance.now() - downAt[2] < 500) { S.spin = null; clickAt(e.clientX, e.clientY); }
@@ -1054,7 +1058,7 @@ const joinApp = () => mine.join({
       for (let it = 0; it < 14; it++) {
         const p = see(), turn = C.dist / C.fpx;
         T1 = norm(add(add(T1, cross(N1, T1), (p[0] - S.vcx - ox) * turn * 0.8), N1, -(p[1] - S.vcy - oy) * turn * 0.8));
-        N1 = Math.abs(c[2]) > 0.95 ? norm(add(N1, T1, -dot(N1, T1))) : north(T1);   // at the poles north is every way at once
+        N1 = Math.max(Math.abs(c[2]), Math.abs(T1[2])) > 0.9 ? norm(add(N1, T1, -dot(N1, T1))) : north(T1);   // at the poles north is every way at once
       }
     }
     C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);
@@ -1142,7 +1146,7 @@ function labelSet() {
       const d = h.peak ? h.top : W.dir(i), e = h.peak ? h.e : W.er[i];
       if (!seen(d, e)) continue;
       const showCnt = showAllCounts || i === focus;
-      out.push({ id: 'h' + i, kind: 'summit', x: d, e, node: i, peak: h.peak, html: [esc(short(W.g.nodes[i].label, 34)), showCnt ? fmt(cnt) : ''], prov: W.prov[i], pri: 5e5 + cnt, alpha: 1 });
+      out.push({ id: 'h' + i, kind: 'summit', x: d, e, node: i, peak: h.peak, html: [esc(fitName(alone() ? W.g.nodes[i].label : ownName(W.g.nodes[i].label, W.massifs[W.cl[i]].name), alone() ? 46 : 38)), showCnt ? fmt(cnt) : ''], prov: W.prov[i], pri: 5e5 + cnt, alpha: 1 });
     }
     if (S.wRegion > 0.05 && focus < 0) for (const k of (S.routeTop || [])) { const r = W.routes[k]; if (!r.pass || r.byYear[yk] < 2) continue; if (!seen(r.pass.d, r.pass.e)) continue; const showCnt = showAllCounts || S.hoverRoute === k; out.push({ id: 'r' + k, kind: 'pass', x: r.pass.d, e: r.pass.e, html: [showCnt ? fmt(r.byYear[yk]) : ''], pri: 3e5 + r.byYear[yk], alpha: 1 }); }
   }
@@ -1152,7 +1156,7 @@ function labelSet() {
       const p = recP(i); if (!inInner(p[0], p[1], -4) || p[2] < C.near) return;
       const depth = p[2] / C.dist; if (!isFocus && C.lift > 0.3 && depth > 2.2) return;
       if (!seen(W.dir(i), W.er[i])) return;
-      const n = W.g.nodes[i]; const html = [esc(short(n.label, isFocus ? 60 : 46))];
+      const n = W.g.nodes[i]; const html = [esc(fitName(alone() ? n.label : ownName(n.label, W.massifs[W.cl[i]].name), isFocus ? 60 : 46))];
       if (S.wGround > 0.5 && W.real[i] && (isFocus || depth < 1.6)) { const s = sentenceOf(i); if (s && !quotesAlready(n.label, s)) html.push(esc(s)); }
       const h = W.head[i] === i ? W.heads[W.headIndex[i]] : null;
       const countHtml = h && h.byYear[yk] && (isFocus || showAllCounts) ? fmt(h.byYear[yk]) : '';
@@ -1809,8 +1813,9 @@ function frame(now, dt, wind, real = dt) {
   if (Math.abs(dimT - S.dim) < 1e-3 || REDUCED) S.dim = dimT;
   else S.dim += (dimT - S.dim) * (1 - Math.exp(-dtWall / 0.25));
   const camMoving = !!(S.fly || S.drag || S.spin || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.005 || (S.ambient && S.amb && S.amb.walking));
-  if (dirty || camMoving || easeBusy) labelSettled = false;
+  if (dirty || camMoving || easeBusy || mine.busy()) labelSettled = false;
   if (dirty || S.ambient) { buildScene(); dirty = false; }
+  mine.frame(dtWall, wind);   // before the names, which keep clear of it
   // lettering: which (and in ink or light) at ~8 Hz at rest, ~20 Hz while camera moves (reusing last PBO probe) so zooming never lets labels converge
   labelT += dtWall;
   const forceL = (S.forceLabel || 0) > 0;
@@ -1826,7 +1831,6 @@ function frame(now, dt, wind, real = dt) {
   const mk = L.knockoutBoxes();
   R.setLabelMasks(mk.arr, mk.n);
   R.draw(S, C);
-  mine.frame(dtWall, wind);
   updateScrub();
   if (briefEl.classList.contains('on') && (briefT += dt) > 0.5) { briefT = 0; $('#brief pre').textContent = AG.brief(); }
   if (S.hud && (hudT += dt) > 0.25) { hudT = 0; hud(); }

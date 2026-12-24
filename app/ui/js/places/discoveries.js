@@ -15,7 +15,7 @@ import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf 
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { toast } from '../pieces.js';
+import { toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -41,8 +41,19 @@ async function readAll() {
   }
   return items;
 }
+let saving = Promise.resolve();
+let answered = 0; // how often you answered one: a list read meanwhile may not know of it
+/** All of it, as it stands once what you answered is kept. */
+async function readNow() {
+  for (;;) {
+    await saving;
+    const before = answered;
+    const all = await Promise.all([readAll(), api('GET', '/api/discoveries/settings').catch(() => null), readFolders()]);
+    if (before === answered) return all;
+  }
+}
 function load() {
-  known.loading ||= Promise.all([readAll(), api('GET', '/api/discoveries/settings').catch(() => null), readFolders()])
+  known.loading ||= readNow()
     .then(
       ([items, settings]) => {
         known.items = A.discoveries = items;
@@ -114,7 +125,6 @@ on('archive:changed', () => {
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
-let saving = Promise.resolve();
 
 async function answer(d, verdict, reason) {
   d = current(d);
@@ -122,6 +132,7 @@ async function answer(d, verdict, reason) {
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   redraw();
+  answered += 1;
   const req = api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
   saving = saving.then(() => req).catch(() => {});
   try {
@@ -406,7 +417,7 @@ function one(page, d) {
 
   let acts;
   if (d.status === 'new') {
-    const why = h('textarea', { class: 'mk-you', rows: 3, 'aria-label': 'Why not?', placeholder: 'Why not?', 'data-unsent': '' });
+    const why = h('textarea', { class: 'mk-you', rows: 3, placeholder: 'Why not?', 'data-unsent': '' });
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -680,13 +691,14 @@ const clothOf = id => (isFolder(id) ? 'var(--p-you)' : (id && A.get(id) && A.get
 function choose(page) {
   const books = A.works.filter(w => !w.guide && (w.anchorTexts || []).length),
     sources = [...known.folders, ...books];
-  if (books.length + known.notes < 2) {
+  const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => (c.rawText || (c.text || []).join('')).trim())).length;
+  if (books.length + known.notes + drafts < 2) {
     page.append(
       h(
         'div',
         { class: 'mind-empty', 'data-empty': 'true' },
         h('h1', null, 'Discoveries'),
-        h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : 'Add two books'),
+        h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books'),
       ),
       foot(null),
     );
@@ -734,7 +746,7 @@ function choose(page) {
     const el = pile({
       side: k,
       label: k === 'l' ? 'On the left' : 'On the right',
-      any: known.folders.length ? 'Anything' : 'Any book',
+      any: known.folders.length || drafts ? 'Anything' : 'Any book',
       things,
       on: wanted[k],
       choose(id) {
@@ -891,7 +903,7 @@ function question(page) {
         'div',
         { class: 'thought' },
         h('p', { class: 'th-working', id: 'may-look', tabindex: -1 }, mayRead(s)),
-        h('div', { class: 'th-acts', role: 'group', 'aria-labelledby': 'may-look' }, b('Yes', () => answer(true), 'main big'), b('No', () => answer(false), 'big')),
+        h('div', { class: 'th-acts', role: 'group', 'aria-labelledby': 'may-look' }, unread(b('Yes', () => answer(true), 'main big')), b('No', () => answer(false), 'big')),
       ),
       blank('r'),
     ),
