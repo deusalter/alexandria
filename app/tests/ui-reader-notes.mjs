@@ -304,6 +304,16 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     await p.waitForFunction(() => AX.state.page.tethers.querySelector('.tether.you')); const a = await seen(); ok(a.more && a.lines, 'more than fits'); equal([a.astray, a.cut], [0, 0], 'as it opens');
     await p.evaluate(() => { AX.state.page.right.scrollTop = 90; }); await until(async () => (await seen()).first !== a.first, 'drawn again'); const b = await seen(); equal([b.astray, b.cut], [0, 0], 'further down'); await p.close();
   }),
+  () => check('when Remove fails, what you had typed is there again, also after a reload, and goes in once it can', async () => {
+    for (const [n, begun] of [[57, false], [58, true]]) {
+      const p = await open(n), book = `.book[data-text="t-moby-dick-${n}"]`, nt = p.locator(book + ' .nt'), all = begun ? 'one two' : 'one'; let shut = !begun; await p.route('**/api/annotations**', (r) => (shut && r.request().method() !== 'GET' ? r.abort() : r.continue())); await words(p, n);
+      await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('one');
+      if (begun) { await until(() => kept(n)[0]?.note === 'one', 'in the archive'); shut = true; await p.keyboard.type(' two'); }
+      await p.waitForSelector('.saying .read-status >> text=could not be saved'); await nt.hover(); await p.click(book + ' .note-acts button:text-is("Remove")');
+      await p.waitForFunction(([book, all]) => document.querySelector(book + ' .nt')?.innerText === all, [book, all]); await p.reload(); await p.waitForFunction(([book, all]) => document.querySelector(book + ' .nt')?.innerText === all, [book, all]);
+      shut = false; await p.evaluate(() => dispatchEvent(new Event('online'))); await until(() => kept(n)[0]?.note === all, 'in the archive once it can'); equal(kept(n).length, 1, 'one note'); await p.close();
+    }
+  }),
   () => check('a note changed elsewhere is not removed over the newer words: both are shown, and Unmark leads to the choice too', async () => {
     const p = await open(51), nt = p.locator('.book[data-text="t-moby-dick-51"] .nt'), both = async () => [await nt.innerText(), await p.innerText('.nc-body')]; await words(p, 51); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('one'); await p.keyboard.press('Escape'); await until(() => kept(51)[0]?.note === 'one', 'kept');
     // Your last words are on their way when you press Remove; before they arrive the note is changed elsewhere.
