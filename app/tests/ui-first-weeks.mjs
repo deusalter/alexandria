@@ -66,7 +66,10 @@ try {
       const stands = () => page.waitForFunction((h) => Math.abs(document.querySelector(`.fp-row[href="${h}"]`).getBoundingClientRect().top - window.stood) < 3, name); await stands();
       put('memory/notes/Coast/New bay.md', 'It is new.\n'); await page.waitForFunction(() => /New bay/.test(document.querySelector('.fp-row')?.textContent)); equal(await rows(), 400, 'after a change');
       await stands();
-      await page.locator('.fp button', { hasText: '31 more' }).click(); await page.waitForFunction(() => document.querySelectorAll('.fp-row').length === 431 && !document.querySelector('.fp button')); await close();
+      // The rest is asked for, and before it comes another note is written and the folder drawn afresh.
+      let come; const held = new Promise((done) => { come = done; }); await page.route('**/api/notes/list?*offset=400*', async (r) => { await held; await r.continue(); }, { times: 1 });
+      await page.locator('.fp button', { hasText: '31 more' }).click(); put('memory/notes/Coast/Second bay.md', 'It is newer.\n'); await page.waitForFunction(() => /Second bay/.test(document.querySelector('.fp-row')?.textContent)); come();
+      await page.waitForFunction(() => document.querySelectorAll('.fp-row').length === 432 && !document.querySelector('.fp button')); await close();
     }),
   ]);
 
