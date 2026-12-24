@@ -126,6 +126,15 @@ try {
     await fs.writeFile(copy, theirs); await closed('beside it'); const said = await reconcileSyncArchive(t.b, { autoMerge: true, cleanCache: false }); assert.equal(said.status.incomplete.length, 1, 'its words have not come'); await closed('waiting for the words'); await fs.rm(copy);
     await fs.writeFile(path.join(t.b, list), `<<<<<<< HEAD\n${mine.trimEnd()}\n=======\n${theirs.trimEnd()}\n>>>>>>> other\n`); await closed('both in one'); await fs.writeFile(path.join(t.b, list), mine.slice(0, mine.length / 2)); await closed('half of it');
   });
+  await check('a chapter cannot be opened while the two lists are not one yet, and what is closed stays so afterwards', async () => {
+    for (const [mine, theirs] of [['Zebra', 'Alpha'], ['Alpha', 'Zebra']]) for (const whole of [true, false]) {
+      const t = await two(['The Quay'], [], whole ? setExclusion : undefined), ref = `${t.id}/02`; await t.write(t.b, add(mine)); await t.write(t.a, add(theirs)); if (!whole) { await setExclusion(t.a, ref); await setExclusion(t.b, ref); }
+      const at = path.join(t.b, 'manuscripts', t.id), list = 'manuscript.json', file = (await t.meta(t.a)).chapters[1].file; await fs.copyFile(path.join(t.a, 'manuscripts', t.id, file), path.join(at, file)); await fs.copyFile(path.join(t.a, 'manuscripts', t.id, list), path.join(at, COPY(list)));
+      await assert.rejects(setAllowance(t.b, ref), { statusCode: 409 }); if (whole) await setExclusion(t.b, ref, false); else await assert.rejects(setExclusion(t.b, ref, false), { statusCode: 409 }); await setAllowance(t.b, ref, false); if (!whole) await setExclusion(t.b, ref); // closing it is never refused
+      await reconcileSyncArchive(t.b, { autoMerge: true, cleanCache: false }); assert.equal((await t.list(t.b)).length, 3); const its = agent(t.b, t.id); assert.deepEqual(await its.hears(['Alpha', 'Zebra']), [], mine); its.close(); for (const nn of ['02', '03']) assert.equal(await isExcluded(t.b, `${t.id}/${nn}`), true, `${mine} ${nn}`);
+      const own = `${t.id}/0${(await t.list(t.b)).find((c) => c[1] === mine)[0]}`; await (whole ? setAllowance(t.b, own) : setExclusion(t.b, own, false)); const now = agent(t.b, t.id); assert.deepEqual(await now.hears(['Alpha', 'Zebra']), [mine], mine + ' can be opened now'); now.close();
+    }
+  });
   await check('a list that git wrote two into, or that cannot be read, opens nothing that was closed by the number it had', async () => {
     const t = await two(['The Quay']); await t.write(t.a, add('Storm')); await setExclusion(t.a, `${t.id}/02`); await t.write(t.b, add('Harbour')); await t.settled(await t.meet()); const at = path.join(t.a, 'manuscripts', t.id, 'manuscript.json'), now = (await fs.readFile(at, 'utf8')).trimEnd();
     for (const text of [`<<<<<<< HEAD\n${now}\n=======\n${now.replace('"Salt"', '"Salt and Sand"')}\n>>>>>>> other\n`, now.replace('"title"', '"title')]) { await fs.writeFile(at, text); for (const nn of ['02', '03']) assert.equal(await isExcluded(t.a, `${t.id}/${nn}`), true, nn); }
