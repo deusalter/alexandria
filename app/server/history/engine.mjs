@@ -944,6 +944,12 @@ function withoutForgotten(rec, forgetting) {
   return left.day;
 }
 
+/** For those who read the days by themselves: gives a day as it is to be read, without what was forgotten since. */
+export async function dayReader(archiveDir) {
+  const forgetting = forgettingOf(await readForgotten(path.resolve(archiveDir)));
+  return (day) => withoutForgotten(day, forgetting);
+}
+
 /** One day or checkpoint, as `readAllSnapshotManifests` reads them, or null. */
 export async function readDay(archiveDir, snapshotId) {
   const rec = await readJsonIfExists(safeResolve(historyDaysDir(archiveDir), `${snapshotId}.json`), null);
