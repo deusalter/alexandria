@@ -71,6 +71,33 @@ And a smaller one
 
 Last line.
 `,
+  'Marks/HTML.md': `# HTML
+
+<details>
+<summary>More about the <u>harbour</u></summary>
+
+It folds, and holds what a page holds:
+
+- [ ] a task in it
+- [[Harbour]]
+
+</details>
+
+<details open><summary>This one is open</summary>Its words.</details>
+
+<!--
+Not for reading,
+over two lines.
+-->
+
+A <mark style="background: #FFF3A3A6;">mark</mark>, <span style="color:red">a span</span> and <span>one</span>.
+
+As it was written: <font color="red">red</font>, <img src="harbour.png" width="80">, <a href="https://example.org">a site</a>.
+
+<div align="center">In the middle</div>
+
+Not HTML: a < b and c > d, Map<K, V>, 3 <b> 2, AT&T, &nothing; and <script>alert(1)</script>.
+`,
   'Marks/Callouts.md': `# Callouts
 
 ${KINDS.map((k) => `> [!${k}]\n> What stands in ${/^[aeiou]/.test(k) ? 'an' : 'a'} ${k}.\n`).join('\n')}
@@ -140,6 +167,8 @@ ${KINDS.map((k) => `> [!${k}]\n> What stands in ${/^[aeiou]/.test(k) ? 'an' : 'a
    1. under it
    2. and next
 3. third
+
+Between them.
 
 7. begins at seven
 8. eight
