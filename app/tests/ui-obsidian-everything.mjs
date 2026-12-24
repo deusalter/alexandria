@@ -121,6 +121,22 @@ try {
     await p.close();
   });
 
+  await check('a base shows its views, each with its own order, and its text is at hand', async () => {
+    const p = await open('Shelf.base', '.md-base td'), cells = () => p.locator('.md-base tbody tr').evaluateAll((l) => l.map((r) => [...r.children].map((c) => c.textContent)));
+    is((await cells()).filter((r) => /Marten|Harbour$/.test(r[0])), [['Harbour', '3.1', '6.2', '', ''], ['Marten', '4.25', '8.5', '14 Mar 2026', 'Harbour']], 'table'); is(await p.locator('.md-base th').allTextContents(), ['Name', 'Height', 'twice', 'seen', 'master'], 'names');
+    await p.getByRole('button', { name: 'Long ones' }).click(); is(await cells(), [['Petrel', '12', 'over the bridge'], ['Marten', '4.25', 'under it'], ['Harbour', '3.1', 'under it']], 'sorted');
+    await p.getByRole('button', { name: 'Cards' }).click(); await p.waitForSelector('.md-base-card img'); is(await p.locator('.md-base-card', { hasText: 'Marten' }).locator('p').allTextContents(), ['Marten', 'seen 14 Mar 2026', 'open Yes', 'Tags #harbour/boats'], 'card');
+    await p.getByRole('button', { name: 'By place' }).click(); is(await p.locator('.md-base-group').allTextContents(), ['North quay', 'South quay', '–'], 'groups');
+    await p.getByRole('button', { name: 'Text' }).click(); is(await p.locator('.sheet > pre code').textContent(), NOTES['Shelf.base'], 'its text'); is(await p.locator('.md-base').isVisible(), false, 'its view'); await p.close();
+  });
+
+  await check('a base in a note keeps to one view, follows your notes, and says what it cannot work out', async () => {
+    const words = '```base\nfilters: file.inFolder("Boats")\nformulas:\n  odd: html(place)\nviews:\n  - type: table\n    order: [file.name, height, formula.odd]\n```\n\n```base\nfilters: file.hasMagic()\n```\n\n```base\n: : [\n```\n\n![[Shelf.base#Long ones]]\n'; fs.writeFileSync(file('Asks.md'), words);
+    const p = await open('Asks.md', '.md-base td'), all = p.locator('.md-base'); await waitForCondition(async () => await all.count() === 4 && (await all.last().innerText()).includes('Petrel'), 'not all are drawn');
+    is(await all.first().locator('td').allTextContents(), ['Marten', '4.25', '', 'Petrel', '12', '', 'Wren', '', ''], 'rows'); must((await all.first().innerText()).includes('odd cannot be worked out here: html()'), await all.first().innerText()); is(await all.nth(1).innerText(), 'This cannot be worked out here: hasMagic()', 'filter'); must((await all.nth(2).innerText()).startsWith('This cannot be worked out here'), 'no base');
+    is(await all.last().locator('.md-base-views').count(), 0, 'one view'); await all.nth(1).click(); is(await p.locator('.md-edit').inputValue(), '```base\nfilters: file.hasMagic()\n```', 'pressed'); await p.keyboard.press('Escape'); is(fs.readFileSync(file('Asks.md'), 'utf8'), words, 'file'); await p.close();
+  });
+
   await check('no error on any page', () => is(errors, []));
 } finally {
   if (browser) await browser.close();

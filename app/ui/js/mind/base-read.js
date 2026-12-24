@@ -12,7 +12,7 @@ const bare = s => {
   let quote = null;
   for (let i = 0; i < s.length; i++) {
     if (quote) {
-      if (s[i] === '\\' && quote === '"') i++;
+      if ((s[i] === '\\' && quote === '"') || (quote === "'" && s.startsWith("''", i))) i++;
       else if (s[i] === quote) quote = null;
     } else if ((s[i] === '"' || s[i] === "'") && /(?:^|[\s[{,:-])$/.test(s.slice(0, i))) quote = s[i];
     else if (s[i] === '#' && (!i || /\s/.test(s[i - 1]))) return s.slice(0, i).trimEnd();
@@ -189,7 +189,7 @@ const map = of => ({ kind: 'map', of }), // a property with others in it
 function dayOf(v) {
   if (isDay(v)) return v;
   const m = DAY.exec(String(v ?? '').trim());
-  if (!m) return null;
+  if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > new Date(+m[1], +m[2], 0).getDate()) return null;
   const ms = m[7] ? Date.parse(String(v).trim().replace(' ', 'T')) : new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
   return Number.isNaN(ms) ? null : day(ms, !!m[4]);
 }
