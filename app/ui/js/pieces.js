@@ -21,6 +21,8 @@ export function announce(msg) {
     el.textContent = text;
   }
 }
+/** Whether what is said now is being gathered, to be heard together (inOneBreath). */
+export const breathing = () => Boolean(breath);
 /** Says first, and everything that is said until work is done, together and once it is: an answer, the page it opened,
     and what was arranged there. One after the other, only the last would be heard. Work that takes long is not waited for. */
 export async function inOneBreath(first, work) {

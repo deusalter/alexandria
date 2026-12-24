@@ -13,7 +13,7 @@ import { renewGuide } from './guide.js';
 import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { drawFurniture } from './page.js';
-import { announce } from './pieces.js';
+import { announce, breathing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
@@ -94,9 +94,12 @@ let drawing = 0, rested = false, drawn = null; // drawn: the screen that stands 
     Gives the moment everything has been drawn, the screen's own words too. */
 function whenHere(main, name, coming, options) {
   const mine = drawing, from = options.from || document.activeElement; // what had the keyboard when the place was asked for
+  // Said now, with what is being said (an answer and the page it opens): later it would cut that off.
+  const said = options.said || (breathing() && !options.keepScroll);
+  if (said && !options.said) announce(placeName(state.route));
   const done = coming.then(() => {
     if (mine !== drawing) return;
-    render({ ...options, waited: true, from });
+    render({ ...options, waited: true, from, said });
     return state.place.arriving;
   }, e => {
     console.error(e);
@@ -104,7 +107,7 @@ function whenHere(main, name, coming, options) {
     const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays, with what you have typed in it
     for (const x of [...main.childNodes]) if (x !== asking) x.remove();
     main.prepend(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
-    setTimeout(() => { if (mine === drawing) render({ ...options, retrying: true, from }); }, 2000); // the server may only have been away; what it says stays meanwhile
+    setTimeout(() => { if (mine === drawing) render({ ...options, retrying: true, from, said }); }, 2000); // the server may only have been away; what it says stays meanwhile
   });
   if (drawn !== name) { if (!options.retrying) leave(main); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
   return done;
@@ -175,7 +178,7 @@ function render(options = {}) {
       if (mine.leaf && lost()) mine.leaf.focus({ preventScroll: true });
       let told = mine.leaf === document.activeElement && mine.leaf.getAttribute('aria-label') === placeName(r);
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
-      if (!told) announce(placeName(r));
+      if (!told && !options.said) announce(placeName(r));
       // A place that puts you into a part of it in a moment does that at once: stopping here first, all of the page would be read on the way.
       const stand = () => { if (lost()) main.focus({ preventScroll: true }); };
       if (mine.settling) mine.settling.finally(() => { if (state.place === mine) stand(); }); else if (lost()) stand();
