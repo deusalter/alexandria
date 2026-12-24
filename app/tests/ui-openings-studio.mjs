@@ -14,7 +14,10 @@ await s.runner.check('in the Studio the opening is drawn behind the name while y
     const at = await p.evaluate(() => { const l = document.querySelector('.cm-line.ed-opening'), walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) { const i = n.data.indexOf('Coast'); if (i < 0) continue; const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); return { x: b.x + 1, y: b.y + b.height / 2 }; } });
     await p.mouse.click(at.x, at.y); await p.keyboard.type('Far '); const said = await p.evaluate(() => document.querySelector('.cm-line.ed-opening').textContent); if (!said.endsWith('The Far Coast')) wrong.push(theme + ': ' + said);
     for (let i = 0; i < 4; i++) await p.keyboard.press('Backspace'); await p.keyboard.press('End'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Home'); await p.keyboard.type('x'); await p.keyboard.press('Backspace');
-    const back = await p.evaluate(() => [...document.querySelectorAll('.cm-line')].slice(0, 2).map((l) => l.textContent.slice(-20))); if (!back[0].endsWith('The Coast') || !LONG.endsWith(back[1])) wrong.push(theme + ': after it ' + JSON.stringify(back)); await p.close();
+    const back = await p.evaluate(() => [...document.querySelectorAll('.cm-line')].slice(0, 2).map((l) => l.textContent.slice(-20))); if (!back[0].endsWith('The Coast') || !LONG.endsWith(back[1])) wrong.push(theme + ': after it ' + JSON.stringify(back));
+    // Once it is there it stays: drawn anew each time something beside the page opens, it kept a slow computer busy for seconds.
+    await p.waitForFunction(() => { const c = document.querySelector('.ed-opens :is(canvas, svg)'); if (window.was !== c) { window.was = c; window.since = performance.now(); } return performance.now() - window.since > 500; });
+    await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); if (!await p.evaluate(() => window.was.isConnected)) wrong.push(theme + ': drawn again beside the contents'); await p.close();
   }
   equal(wrong, []); equal(Object.values(a.files())[0].trim(), LONG + '\n\nThen rain.', 'the words in the file'); equal(a.meta().chapters[0].title, 'The Coast', 'the name in the file');
 });
