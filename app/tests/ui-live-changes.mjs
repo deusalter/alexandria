@@ -59,6 +59,15 @@ try {
     await onPage('Low Water');
   });
 
+  await check('the book you are pressing when another one comes is the one you get', async () => {
+    const book1 = page.locator('.shelf [role=option][aria-selected=false]').first(), id = await book1.getAttribute('id'), b = await book1.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
+    await elsewhere(() => importEpubApi(srv.baseUrl, book('Spring Tide'), 'spring.epub'));
+    await page.mouse.up();
+    await page.waitForFunction(id => document.getElementById(id)?.getAttribute('aria-selected') === 'true', id);
+    await onPage('Spring Tide');
+  });
+
   await check('the classic you chose stays chosen, with the keyboard on the shelf, when another is added elsewhere', async () => {
     await start('#library/classics');
     await page.waitForSelector('.shelf .offered');
@@ -208,7 +217,7 @@ try {
     await says(reading(2, long));
     await has('Reading 2');
     const first = glosses.filter({ hasText: 'Reading 2' });
-    await first.getByRole('button', { name: 'Read the rest' }).click();
+    await first.getByRole('button', { name: 'Read the rest' }).click({ scroll: 'none' });   // Playwright scrolls the page itself when it has to try a click again
     await first.evaluate(e => { e.yours = true; });
     await says(reading(2, long), reading(4, 'Fathoms are arms held out.'));
     await has('arms held out');
@@ -230,6 +239,20 @@ try {
     await says(reading(2, long));
     await has('Reading 4', 0); await has('Reading 2');
     equal(await page.evaluate(() => [document.querySelector('.page.reader [data-block]').kept === true, Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30]), [true, true], 'The page was not set again and did not move');
+    // A claim you took stands there once, however often something comes after it.
+    const taken = path.join(srv.archiveDir, 'proposals'), claim = { id: 'pn-9100', status: 'accepted', by: 'claude', agent: 'claude', target: `${one}:3`, note: 'The keeper counts in fathoms.', reason: 'e-9100: a claim', date: '2026-01-02' };
+    fs.mkdirSync(taken, { recursive: true });
+    fs.writeFileSync(path.join(taken, 'notes.jsonl'), JSON.stringify(claim) + '\n');
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
+    await has('counts in fathoms');
+    for (const n of [6, 7]) {
+      await says(reading(2, long), reading(n, 'One more, number ' + n + '.'));
+      await has('One more, number ' + n);
+      await has('counts in fathoms');
+    }
+    fs.rmSync(path.join(taken, 'notes.jsonl'));
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
+    await has('counts in fathoms', 0);
     await says(); fs.rmSync(path.join(talks, 's-9100.json'));
     await has('Reading 2', 0); await has('when the tide is in', 0);
   });
@@ -656,6 +679,21 @@ try {
     await authenticateContext(page.context(), srv); // the new link was opened in another window
     await page.waitForFunction(n => window.__heard > n, heard, { timeout: 20000 });
     await onPage('While it was away');
+  });
+
+  await check('Settings follows what is closed to agents elsewhere, and what you look for there stays', async () => {
+    await start('#settings/agents');
+    const row = name => page.locator('.see-row').filter({ hasText: name }), find = page.locator('.see-find');
+    await find.waitFor();
+    equal(await row('The Northern Soundings').count(), 0, 'At first');
+    const { id: work } = await page.evaluate(() => ({ id: window.ALEXANDRIA.works.find(w => w.title === 'The Northern Soundings').id }));
+    await send('POST', '/api/privacy/exclusions', { ref: work });
+    await row('The Northern Soundings').waitFor();
+    equal(await row('The Northern Soundings').locator('[aria-checked=true]').textContent(), 'Private', 'Closed elsewhere');
+    await find.fill('north'); await row('The Northern Soundings').waitFor();
+    await elsewhere(() => send('DELETE', '/api/privacy/exclusions?ref=' + work));
+    equal(await row('The Northern Soundings').locator('[aria-checked=true]').textContent(), 'Agents may read', 'Opened elsewhere');
+    equal([await find.inputValue(), await page.evaluate(() => document.activeElement?.className)], ['north', 'see-find'], 'What you look for');
   });
 
   await check('no script failed', () => equal(errors.join(' | '), '', 'Errors'));

@@ -84,6 +84,13 @@ await t.together(half([
     const cut = await p.evaluate(() => { const c = AX.state.page.col.getBoundingClientRect(); return [...AX.state.page.col.querySelectorAll('.blk')].flatMap((b) => [...b.getClientRects()]).filter((r) => r.left >= c.left - 1 && r.left < c.right && r.bottom > c.bottom + 2).length; }); equal(cut, 0, 'lines past the foot');
     for (let i = a.sheets; i > 2; i--) await press(p, 'PageDown'); await active(p, 't-moby-dick-43'); equal((await at(p)).sheet, 1, 'next chapter begins at its first page'); await press(p, 'ArrowLeft'); await active(p, 't-moby-dick-42'); const e = await at(p); equal(e.sheet, e.sheets, 'and back is its last');
   }),
+  () => check('with turned pages the keyboard opens the page it comes to, whole, and back again', async () => {
+    const p = await t.page(M + '32'); await p.evaluate(() => { AX.state.page.flow.setType({ turned: true }); [...document.querySelectorAll('.book.turned p.blk')].slice(0, 40).forEach((e, i) => { if (i % 6 === 3) e.insertAdjacentHTML('beforeend', '<a href="#" class="fnref">*</a>'); }); }); await settle(p);   // a book from elsewhere has notes on many pages
+    const stands = async () => (await p.waitForFunction(() => { const { sheet, sheets } = AX.state.page.flow.place(); return document.querySelector('.read-foot').textContent.includes(`${sheet} of ${sheets}`); }, null, { timeout: 3000 }).catch(() => null), p.evaluate(() => { const { flow, col } = AX.state.page, g = flow.geo, e = document.activeElement, r = e.getBoundingClientRect(), c = col.getBoundingClientRect(), wide = (g.spread ? 2 : 1) * (g.measure + g.fold), { sheet, sheets } = flow.place(); return { mark: e.matches('.fnref'), sheet, sheets, off: Math.round(col.scrollLeft - (sheet - 1) * wide), seen: r.left >= c.left - 1 && r.right <= c.right + 1, foot: document.querySelector('.read-foot').textContent.includes(`${sheet} of ${sheets}`) }; }));
+    const marks = await p.locator('.book.turned .fnref').count(), met = []; ok(marks > 3, 'marks: ' + marks); await p.locator('.fnref').first().focus(); await settle(p); met.push(await stands());
+    for (const key of ['Tab', 'Shift+Tab']) for (let i = 1; i < marks; i++) { for (const was = await p.evaluateHandle(() => document.activeElement); ; ) { await p.keyboard.press(key); if (await p.evaluate((was) => document.activeElement !== was && document.activeElement.matches('.fnref'), was)) break; } await settle(p); met.push(await stands()); }
+    equal(met.filter((x) => !x.mark || x.off || !x.seen || !x.foot), [], 'a page cut in two, or another one'); ok(new Set(met.map((x) => x.sheet)).size > 2, 'on several pages: ' + met.map((x) => x.sheet)); equal(met.at(-1).sheet, met[0].sheet, 'and back'); await p.close();
+  }),
   () => check('contents: opens at this chapter, narrows, goes there, and there is a way back', async () => {
     const p = await t.page(M + '42'); await press(p, 'c'); equal(await p.textContent('.pp-row.here .pp-t'), 'The Whiteness of the Whale', 'here'); ok(await p.evaluate(() => { const a = document.querySelector('.page-panel').getBoundingClientRect(), c = AX.state.page.col.getBoundingClientRect(); return a.right <= c.left; }), 'covers no text');
     await p.keyboard.type('quarter-deck'); await p.waitForFunction(() => document.querySelectorAll('.pp-row.chapter').length === 1); await press(p, 'Enter'); await active(p, 't-moby-dick-36'); ok(await p.isHidden('.page-panel'), 'closes');
@@ -112,6 +119,22 @@ await t.together(half([
     equal(r.moved, [], 'pages that were left'); ok(r.broken, 'one of them begins in the middle of a word');
     await p.evaluate(async () => { const { flow } = AX.state.page; await flow.go('t-moby-dick-44'); await flow.turn(1); }); await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2); await settle(p); const kept = () => p.locator('.read-thread i').count(), before = await kept(); await press(p, 'b'); await p.waitForSelector('[aria-pressed=true]:text-is("Bookmarked")'); equal(await kept(), before + 1, 'a bookmark there'); await press(p, 'b'); equal(await kept(), before, 'is found again, and not made twice'); await p.close();
   }),
+  () => check('no word is divided over the turn of a page, unless a long piece of it would leave a hole; scrolled, it can be divided again', async () => {
+    for (const [w, h, id] of [[1280, 800, 't-moby-dick-42'], [1920, 1080, 't-moby-dick-44']]) {
+      const p = await t.page('#reader/' + id, { w, h }), r = await p.evaluate(async () => {
+        const P = AX.state.page, { flow } = P, SHY = '\u00AD', places = () => P.col.textContent.split(SHY).length, was = places(), over = []; let kept = 0;
+        for (const size of [19, 20, 21, 22]) {
+          flow.setType({ turned: true, size }); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); kept += was - places();
+          const g = flow.geo, wide = (g.spread ? 2 : 1) * (g.measure + g.fold), from = P.col.getBoundingClientRect().left - P.col.scrollLeft, one = document.createRange(), sheet = (n, i) => { one.setStart(n, i); one.setEnd(n, i + 1); const q = [...one.getClientRects()].pop(); return q ? Math.floor((q.left - from + g.fold / 2) / wide) : NaN; };
+          const walk = document.createTreeWalker(P.col, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) for (let i = n.data.indexOf(SHY); i > 0; i = n.data.indexOf(SHY, i + 1)) if (i < n.length - 1 && sheet(n, i - 1) < sheet(n, i + 1)) over.push(/\S*$/.exec(n.data.slice(0, i))[0].replaceAll(SHY, ''));
+        }
+        // Marked, the paragraph is set again, and the word that went over whole stays whole.
+        const id = flow.active.kept[0]?.el.dataset.block, breaks = () => flow.active.blocks.get(id).el.textContent.split(SHY).length, again = id ? [breaks()] : [0, 0]; if (id) { flow.replaceBlock(flow.active, id); again.push(breaks()); }
+        flow.setType({ turned: false }); return { over, kept, again, back: places() === was };
+      });
+      equal(r.over.filter((x) => x.length <= 7), [], 'divided: ' + r.over); equal(r.again[1], r.again[0], 'whole also when you mark something beside it'); ok(r.kept > 0 && r.back, 'some were kept whole, and are as they were when it is scrolled: ' + r.kept); await p.close();
+    }
+  }),
   () => check('the wheel moves the page also while the pointer rests on a bar, scrolled and turned', async () => {
     const p = await t.page(M + '45'), top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop), sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet); await settle(p);
     for (const y of [20, 775]) { const was = await top(); await p.mouse.move(520, y); await p.mouse.wheel(0, 200); await p.waitForFunction((was) => document.querySelector('.page-run').scrollTop > was + 150, was); }
@@ -134,7 +157,7 @@ await t.together(half([
   }),
   () => check('across two pages an agent’s words and their paragraph show the same number, in every theme, with paragraph numbers or without', async () => {
     const dir = path.join(t.dir, 'memory', 'agents', 'antigravity'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'ag-i-33', agent: 'antigravity', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-33:3', title: 'A title', text: 'Words of an agent beside the page.' }) + '\n');
-    const p = await t.page(M + '33', { w: 1920, h: 1080 }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); const wrong = {};
+    const p = await t.page(M + '33', { w: 1920, h: 1160 }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); const wrong = {};
     for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) for (const numbers of [false, true]) {
       await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await p.evaluate((n) => AX.state.page.flow.setType({ numbers: n }), numbers); await settle(p);
       const bad = await p.evaluate(() => { const P = AX.state.page, far = P.items.left.find((x) => x._shown && x.block.endsWith(':3')), mark = far?.el.querySelector('.who-no'), no = P.tethers.querySelector('.no'); if (!far) return 'no words'; const b = P.col.querySelector(`[data-block="${far.block}"]`);
@@ -201,7 +224,7 @@ await t.together(half([
   () => check('what stands at the foot can be seen and pressed while you read; the vine keeps clear of your words and of the scroll bar', async () => {
     const p = await t.page(M + '10'); await p.evaluate(() => AX.userSetTheme('mordant')); await select(p, 't-moby-dick-10:2', 'But being now'); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('A note as wide as the margin, and wider, so that it has to go on'); await press(p, 'Escape', 'ArrowDown');
     await p.waitForFunction(() => document.querySelector('.reading-host').classList.contains('away')); await p.waitForFunction(() => { const o = +getComputedStyle(document.querySelector('.read-foot .acts')).opacity; return o > .5 && o < .7; }); await p.waitForSelector('.book[data-text="t-moby-dick-10"] .m-vine circle', { state: 'attached' });
-    const r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-10"]'), box = (s) => [...b.querySelectorAll(s)].map((e) => e.getBoundingClientRect()), page = b.getBoundingClientRect(); return [Math.min(...box('.m-vine > path:first-child').map((x) => x.left)) - Math.max(...box('.margin.right .nt').map((x) => x.right)), page.right - Math.max(...box('.m-vine circle').map((x) => x.right))]; }); ok(r[0] >= 6 && r[1] >= 6, 'too near: ' + r);
+    const r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-10"]'), box = (s) => [...b.querySelectorAll(s)].map((e) => e.getBoundingClientRect()), page = b.getBoundingClientRect(); return [Math.min(...box('.m-vine > path:first-child').map((x) => x.left)) - Math.max(...box('.margin.right .nt').map((x) => x.right)), page.right - Math.max(...box('.m-vine circle').map((x) => x.right)), page.bottom - Math.max(...box('.m-vine > path:first-child').map((x) => x.bottom))]; }); ok(r[0] >= 6 && r[1] >= 6, 'too near: ' + r); ok(r[2] > -2, `the vine runs ${-r[2]} on into the next chapter`);
     await p.click('.read-foot >> text=Contents'); await p.waitForSelector('.page-panel:not([hidden])');
   }),
   () => check('pressing a chapter or a found line goes there, and there is a way back', async () => {
@@ -238,14 +261,15 @@ await t.together(half([
       };
       addEventListener('wheel', () => { window.__release70?.(); }, { once: true, passive: true });
     });
+    const waited = (what, w) => w.catch(async (e) => { throw new Error(`${what}, at ${await p.evaluate(() => `${location.hash} showing ${window.AX.state.page?.id}`)}: ${e.message.split('\n')[0]}`); });   // which of the waits ran out
     await p.evaluate((to) => { location.hash = to; }, asked);
-    await p.waitForFunction(() => typeof window.__release70 === 'function');
+    await waited('the chapter was not asked for', p.waitForFunction(() => typeof window.__release70 === 'function'));
     await p.mouse.move(600, 400); await p.mouse.wheel(0, 600);
-    await active(p, 't-moby-dick-70');
-    await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash');
+    await waited('the chapter did not come', active(p, 't-moby-dick-70'));
+    await waited('the passage was not marked', p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash'));
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p); equal(await hash(), asked, 'after narrower window');
     await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
-    await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
+    await p.mouse.wheel(0, 400); await waited('the wheel did not move on', p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70'));
   }),
   () => check('a passage you jumped to with the wheel still turning is not moved by a scroll that arrives late', async () => {
    for (const how of ['', 'another scroll has just ended', 'the computer is busy']) {
@@ -288,7 +312,7 @@ await t.together(half([
     await p.waitForSelector('[data-block="t-moby-dick-70:9"].flash, [data-block="t-moby-dick-70:9"] .flash'); equal(await hash(), to, 'at once'); await p.waitForTimeout(700); equal(await hash(), to, 'and while you rest there');
   }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
-    const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
+    const p = await t.page(M + '42'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
     await press(p, 'c'); await p.click('.pp-row.chapter >> text=Heads or Tails'); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); equal([(await at(p)).textId, (await at(p)).block], [was.textId, was.block], 'stays'); equal(await p.locator('.way-back').count(), 0, 'nothing to go back to');
     await p.unroute(url); await p.click('.read-status button >> text=Try again'); await active(p, 't-moby-dick-90');
     // The same by an address: it leaves no way back to where you still are.
@@ -325,12 +349,28 @@ await t.together(half([
   () => check('copying gives the words of the book, whole', async () => {
     const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
   }),
+  () => check('the sign of Legenda stands beside the number of a chapter, and a chapter with only a name has none', async () => {
+    for (const [to, numbered] of [[M + '42', true], ['#reader/t-phaedrus-1', false]]) {
+      const p = await t.page(to); await p.evaluate(() => AX.userSetTheme('legenda')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'legenda' && AX.state.page?.furniture.querySelector('.lg-rule-v')); await p.evaluate(() => document.fonts.ready); await settle(p);
+      const [chap, sign] = await p.evaluate(() => ['.chap', '.lg-art-mark'].map((x) => { const r = AX.state.page.page.querySelector(x)?.getBoundingClientRect(); return r ? { left: r.left, right: r.right, mid: r.top + r.height / 2 } : null; }));
+      equal([!!chap, !!sign], [numbered, numbered], to + ': a number, a sign'); if (sign) { ok(chap.left - sign.right > 0 && chap.left - sign.right < 40, 'it stands before the number: ' + (chap.left - sign.right)); ok(Math.abs(chap.mid - sign.mid) < 24, 'at its height: ' + (chap.mid - sign.mid)); }
+      if (numbered) {
+        const two = await p.evaluate(async () => { const { flow, page } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), drawn = () => ['.lg-art-mark', '.lg-rule-v'].map((x) => page.querySelectorAll(x).length); flow.setType({ turned: true }); await rest(); const first = drawn(); await flow.turn(1); for (let i = 0; i < 40 && drawn()[0]; i++) await rest(); const text = AX.state.page.col.getBoundingClientRect(), rules = [...page.querySelectorAll('.lg-rule-v')].map((x) => x.getBoundingClientRect()); return [first, drawn(), flow.place().sheet, rules.every((r) => r.top <= text.top && r.bottom >= text.bottom)]; });
+        equal(two, [[1, 2], [0, 2], 2, true], 'turned: the sign on the first page only, the rules on both and as long as the text');
+      }
+      await p.close();
+    }
+  }),
 ]));
 // What comes now is asked for one after the other, and by the second half alone.
 if (second) {
 await check('an address that leads nowhere opens the book you were in; an empty archive says so', async () => {
   for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
   const none = await openReader([], t), p = await none.page('#reader', { ready: '.page.reader' }); ok((await p.innerText('.page.reader')).includes('No book open.'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
+  equal(await p.evaluate((themes) => { const html = document.documentElement, line = document.querySelector('.live-empty-line'), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), was = [html.dataset.theme, html.dataset.light], faint = [];
+    const light = (v) => { c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((x) => ((x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [.2126, .7152, .0722][i], .05); };
+    for (const theme of themes) for (const by of ['day', 'night']) { html.dataset.theme = theme; html.dataset.light = by; const two = [light(getComputedStyle(line).color), light(getComputedStyle(html).getPropertyValue('--ground').trim())], at = Math.max(...two) / Math.min(...two); if (at < 7) faint.push(theme + ' by ' + by + ': ' + at.toFixed(1)); }
+    [html.dataset.theme, html.dataset.light] = was; return faint.join(', '); }, fs.readdirSync(new URL('../../ui/themes/', import.meta.url))), '', 'the line can be read on the ground of every theme');
 });
 await check('a book written from right to left is read from the right, whether or not it says so; one without chapters says that, and one that has been taken away too', async () => {
   const odd = await openReader(['w-frankenstein'], t), put = (id, meta, chapters) => { const d = path.join(odd.dir, 'books', id); fs.mkdirSync(path.join(d, 'text'), { recursive: true }); fs.writeFileSync(path.join(d, 'meta.json'), JSON.stringify({ id, title: meta.title, author: 'Nobody', ...meta }));
@@ -388,7 +428,7 @@ await check('it opens where you left it, on the last screen of a chapter too', a
   const q = await t.page(M + '44'); await press(q, 'y'); await q.click('.type-line >> text=Scroll'); await press(q, 'Escape'); for (const n of [43, 45]) await q.waitForSelector(`.book[data-text="t-moby-dick-${n}"]`); const last = await q.evaluate(() => { const P = AX.state.page, end = P.page.getBoundingClientRect().bottom, b = [...P.col.querySelectorAll('.blk')].findLast((x) => end - x.getBoundingClientRect().top > 420), s = document.querySelector('.page-run'); s.scrollTop += b.getBoundingClientRect().top - s.getBoundingClientRect().top + 12; return b.dataset.block; });
   await settle(q); await settle(q); equal((await at(q)).block, last, 'at the end'); await q.evaluate(() => AX.go('#library')); await q.waitForSelector('.page.library'); await q.evaluate(() => AX.go('#reader/w-moby-dick')); await q.waitForSelector('.book[data-text="t-moby-dick-45"]');
   const top = await q.evaluate((id) => document.querySelector(`[data-block="${id}"]`).getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top, last); ok(top > -40 && top < 40, 'its words stand at the head of the page: ' + top); await q.close();
-  const p = await t.page(M + '42?at=t-moby-dick-42:9'), was = await at(p); await kept(p, '"block":"t-moby-dick-42:9"'); await p.goto(t.base + '/ui/index.html#library'); await p.waitForSelector('.page.library'); await p.evaluate(() => AX.go('#reader/w-moby-dick')); await p.waitForSelector('.book .blk'); await settle(p); const x = await at(p); equal([x.textId, x.block, x.at], [was.textId, was.block, was.at], 'place');
+  const p = await t.page(M + '42'); await press(p, 'PageDown'); await settle(p); const was = await at(p); ok(was.textId === 't-moby-dick-42' && was.block !== 't-moby-dick-42:1', 'read on: ' + was.block); await kept(p, `"block":"${was.block}"`); await p.goto(t.base + '/ui/index.html#library'); await p.waitForSelector('.page.library'); await p.evaluate(() => AX.go('#reader/w-moby-dick')); await p.waitForSelector('.book .blk'); await settle(p); const x = await at(p); equal([x.textId, x.block, x.at], [was.textId, was.block, was.at], 'place');
 });
 }
 await t.finish();

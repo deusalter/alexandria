@@ -1,7 +1,7 @@
 /* The frame around every place: the head, drawing the open place, and starting the app.
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
-import { askOnRedraw } from './ask.js';
+import { askOnRedraw, askOpen } from './ask.js';
 import { startHeard } from './aloud.js';
 import { on } from './bus.js';
 import { commands, run, keyed } from './commands.js';
@@ -11,14 +11,16 @@ import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
+import { menuOpen } from './menu.js';
 import { drawFurniture } from './page.js';
 import { announce } from './pieces.js';
 import { places } from './places/index.js';
-import { opensHere } from './morning.js';
+import { dayOf, opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
 import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { placesFollow } from './went.js';
 import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { look } from './versions.js';
@@ -32,9 +34,14 @@ function fitHead() {
   html.style.removeProperty('--bar-h');
   const ends = el => !el || el.getBoundingClientRect().right - room(el) <= head.clientWidth - room(head) + 1;
   const fits = () => ends(last) && ends(document.getElementById('places').lastElementChild);
+  const some = () => {
+    for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return true; }
+    if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; return fits(); }
+  };
   if (innerWidth < 800 * textZoom()) html.dataset.lines = 2;
-  for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return; }
-  if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; if (fits()) return; }
+  if (some()) return;
+  if (!html.dataset.lines && textZoom() <= 1.25) { delete html.dataset.hangs; html.dataset.lines = 2; if (some()) return; } // more than one line can hold
+  if (html.dataset.lines) { html.dataset.lines = 'bare'; if (fits()) return; } // its name gives way to what you can do
   if (textZoom() > 1.25) {
     delete html.dataset.hangs; delete html.dataset.lines;
     html.dataset.bar = 6;
@@ -45,17 +52,12 @@ function fitHead() {
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
-let drawnFor = null; // the address the bar was last drawn for
 function drawHead() {
-  // Drawn again where you are, the keyboard stays on the place in the bar it was on. When you go somewhere, it goes to the page.
-  const on = drawnFor === state.route.hash && document.activeElement?.closest?.('#places a')?.getAttribute('href');
-  drawnFor = state.route.hash;
-  const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
-  const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
-  const bar = document.getElementById('places'), now = h('nav', null, PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface))));
-  if (bar.innerHTML !== now.innerHTML || (!on && bar.contains(document.activeElement))) bar.replaceChildren(...now.childNodes); // the same bar is not said again
-  if (on) document.querySelector(`#places a[href="${on}"]`)?.focus({ preventScroll: true });
+  const surface = state.route.surface, prev = behind(), b = document.getElementById('back'), bar = document.getElementById('places');
+  const here = (el, on) => { if (on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
+  // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
+  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
+  PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface)));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
@@ -202,17 +204,42 @@ function wireHead() {
   }, true);
 }
 
+/** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:
+    a field, a question, a menu, a page that is no place of its own. And if you simply go on, with a key or a press, you stay where you are. */
+const AWAY = 3_600_000; // you were not here for an hour
+const inMiddle = () => atWork() || !PLACES.some(p => p.id === state.route.surface) || askOpen() || menuOpen() || !!document.activeElement?.matches(FIELD) || [...document.querySelectorAll('[role=dialog]')].some(x => x.checkVisibility());
+function turnDays() {
+  let seen = Date.now(), day = dayOf();
+  const here = async e => {
+    if (document.hidden || (e.type === 'pointermove' && !e.movementX && !e.movementY)) return; // the page moved, not you
+    const away = Date.now() - seen; seen = Date.now();
+    if (away < AWAY || dayOf() === day) return;
+    day = dayOf();
+    const at = location.hash, morning = state.route.surface === 'morning', goesOn = ['pointerdown', 'keydown', 'wheel'].includes(e.type);
+    if (!morning && (goesOn || inMiddle())) return;
+    const opens = await opensHere();
+    if (location.hash !== at) return;
+    if (morning) render({ waits: true }); else if (opens && !inMiddle()) go('#morning');
+  };
+  addEventListener('focus', here); document.addEventListener('visibilitychange', here);
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(what, here, { capture: true, passive: true });
+}
+
 /** Starts the app: what it remembers, the theme, then the place you left. */
 export async function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh');
   if (fresh) store.forget();
+  placesFollow();
   const first = (await opensHere()) ? '#morning' : null;
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
-  on('route', o => (o.waits ? drawAgain(o) : render(o)));
+  on('route', o => {
+    if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
+    if (o.waits) drawAgain(o); else render(o);
+  });
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
@@ -222,4 +249,5 @@ export async function start() {
   goOnAdding();
   look();
   renewGuide();
+  turnDays();
 }

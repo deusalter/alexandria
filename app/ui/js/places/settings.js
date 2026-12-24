@@ -36,7 +36,7 @@ function skin(id, light) {
 }
 const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--f-text': 'serif', '--title-style': 'normal', '--title-weight': '400' };
 // Before you have a book open: the first lines of the Divine Comedy that comes with Alexandria.
-const FIRST = 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.';
+const FIRST = { verse: true, words: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.' };
 /** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
     are, or from the start, that has a few lines of verse or a long enough paragraph. */
 async function sample() {
@@ -47,10 +47,10 @@ async function sample() {
     if (!hasWords(id)) await openChapter(id);
     const t = A.get(id);
     const verse = t.blocks.filter(b => b.kind === 'verse');
-    if (verse.length > t.blocks.length / 2) return verse.slice(0, 3).map(b => b.text).join('\n').split('\n').slice(0, 6).join('\n');
+    if (verse.length > t.blocks.length / 2) return { verse: true, words: verse.slice(0, 3).map(b => b.text).join('\n').trim().split('\n').slice(0, 6).join('\n').trimEnd() };
     const long = t.blocks.find(b => (b.text || '').length > 200); if (!long) continue;
     let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
-    return out.trim();
+    return { words: out.trim() };
   }
   return FIRST;
 }
@@ -58,7 +58,8 @@ function look(host) {
   const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
-  sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words.split('\n').map(l => h('span', null, l))))); }).catch(e => console.error(e));
+  sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
+    .then(({ words, verse }) => row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))))));
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const draw = () => {
@@ -75,7 +76,7 @@ function look(host) {
 // ---------- agents ----------
 function agents(host) {
   const list = h('div', { class: 'set-lines' }); host.append(list);
-  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); return at; };
+  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); at.stop = draw(at.lastChild); return at; };
   const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
   const rows = AGENTS.map(id => {
     const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, said)));
@@ -83,7 +84,7 @@ function agents(host) {
   });
   wide('While you write', writing);
   wide('Discoveries', discoveries);
-  wide('Private', mayRead);
+  const closed = wide('Private', mayRead);
   wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
   api('GET', '/api/agents').then(found => {
@@ -91,6 +92,7 @@ function agents(host) {
     rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; });
     if (here.length) ownWindows(own, rows.filter(r => here.includes(r.id))); else own.hidden = true;
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
+  return closed.stop;
 }
 
 // ---------- archive ----------

@@ -32,8 +32,9 @@ import {
   matchExclusion,
   recordOutbound,
 } from './memory/index.mjs';
+import { stateForAgents } from './graph-private.mjs';
 import { untilGone } from './http.mjs';
-import { morningBrief } from './morning.mjs';
+import { morningBrief, unreadIn } from './morning.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -982,7 +983,9 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   const exclusions = await getExclusions(resolvedArchiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
-  const { cleanState, excludedRefs } = sanitizeStateForPrivacy(state, exclusions, archiveMap);
+  const page = await stateForAgents(resolvedArchiveDir, state);
+  const { cleanState, excludedRefs } = sanitizeStateForPrivacy(page.state, exclusions, archiveMap);
+  excludedRefs.push(...page.excluded);
 
   let promptState = cleanState;
   const clientAdvertisesArchiveVerbs = Array.isArray(cleanState?.supportedVerbs)
@@ -1166,8 +1169,9 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           scope: activeScope,
           graph,
           agent,
-          state,
+          state: cleanState, // what it refuses names the groups there are, and goes back to the agent
           archiveIndex,
+          unread: await unreadIn(resolvedArchiveDir, allowedList),
         })
       : { valid: [], refused: [] };
     return {

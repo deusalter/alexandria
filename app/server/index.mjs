@@ -10,6 +10,7 @@ import {
   beginArchiveMutation,
   flushArchiveWatchChanges,
   endArchiveMutation,
+  tellOfFiles,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
@@ -18,6 +19,7 @@ import { followEntryRules } from './memory/privacy.mjs';
 import { followNoteRules } from './notes/moved-outside.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { resumeImportQueueIfPending, closeImportQueue } from './import/queue.mjs';
+import { closePdfWorkers } from './export/pdf.mjs';
 import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
@@ -249,8 +251,11 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const tell = () => endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
-            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : answer());
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote }).catch(() => {});
+            // These are in no index, but the other windows want to hear of them.
+            const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
+            const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});
+            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : isTold ? answerFor(clientId, answer, tellOnly) : answer());
           } finally {
             if (isMutation) {
               mutationPool.delete(mutationToken);
@@ -361,6 +366,7 @@ export async function startServer({
     releasedIndex = true;
     shutdownAllOcrWorkers();
     closeImportQueue(resolvedArchiveDir);
+    closePdfWorkers().catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);

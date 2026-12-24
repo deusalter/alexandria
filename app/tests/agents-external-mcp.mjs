@@ -40,6 +40,7 @@ import {
 } from '../server/mcp/index.mjs';
 
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { clientOf } from './fixtures/agent-programs.mjs';
 
 let failed = 0;
 
@@ -333,31 +334,17 @@ async function run() {
         assert.equal(Boolean(injRead.result.isError), false);
         assert.ok(injRead.result.content[0].text.includes('<\\/archive-material>'), 'Unescaped closing material fence');
 
-        // Signed proposal write marks external-mcp + untrustedData and never touches person's notes
-        const prop = await allowed.request('tools/call', {
-          name: 'propose_note',
-          arguments: {
-            target: 't-harbor-1:1',
-            quote: 'brass benchmark',
-            note: 'Cross-reference with spring tide note.',
-          },
-        });
-        assert.equal(Boolean(prop.result.isError), false);
-        const proposals = await listProposedNotes(archiveDir, { agent: 'codex' });
-        assert.equal(proposals.length, 1);
-        assert.equal(proposals[0].source, 'external-mcp');
-        assert.equal(proposals[0].untrustedData, true);
-        assert.equal(proposals[0].agent, 'codex');
-
-        // Undo/delete proposal via HTTP API moves it to trash
-        const delProp = await authedFetch(srv, `${base}/api/proposals/${proposals[0].id}`, { method: 'DELETE' });
-        assert.equal(delProp.status, 200);
-        assert.equal((await listProposedNotes(archiveDir, { agent: 'codex' })).length, 0);
+        // A note it would propose is shown on no screen, so it is neither offered nor taken.
+        const offered = (await allowed.request('tools/list')).result.tools.map((x) => x.name);
+        assert.ok(offered.includes('search_archive') && !offered.includes('propose_note'), offered.join(', '));
+        const prop = await allowed.request('tools/call', { name: 'propose_note', arguments: { target: 't-harbor-1:1', note: 'Cross-reference with spring tide note.' } });
+        assert.match(prop.result.content[0].text, /Unknown tool/);
+        assert.equal(prop.result.isError, true);
+        assert.deepEqual(await listProposedNotes(archiveDir, { agent: 'codex' }), []);
 
         // Outbound log shows external-mcp source, tool, and query
         const extLogs = await listOutbound(archiveDir, { source: 'external-mcp', agent: 'codex' });
         assert.ok(extLogs.some((r) => r.tool === 'search_archive' && r.query === 'benchmark'));
-        assert.ok(extLogs.some((r) => r.tool === 'propose_note'));
       } finally {
         await allowed.close();
       }
@@ -1038,6 +1025,71 @@ async function run() {
       } finally {
         resetExternalMcpExecHook();
       }
+    });
+
+    await check('Codex and Antigravity write over an entry of the same name: somebody else’s is left where it is, on connecting and on Off', async () => {
+      const theirs = 'C:/somebody/library.js', old = 'C:/app/server/mcp/server.mjs --archive C:/old';
+      for (const agent of ['codex', 'antigravity']) {
+        let entry = theirs;
+        const asked = [];
+        // As the two programs answer: Codex shows one entry, with a warning beside it, and Antigravity only a list.
+        setExternalMcpExecHook(async ({ action, args }) => {
+          asked.push(args.slice(0, 2).join(' '));
+          if (action === 'add') entry = args.slice(args.indexOf('--') + 1).join(' ');
+          if (action === 'remove') entry = null;
+          if (action !== 'get') return { code: 0, stdout: '', stderr: '' };
+          if (agent === 'antigravity') return { code: 0, stdout: `NAME  TYPE  STATUS  COMMAND/URL\nalexandria-two  stdio  enabled  node C:/two.js\n${entry ? `alexandria  stdio  enabled  node ${entry}\n` : ''}`, stderr: '' };
+          return entry ? { code: 0, stdout: `alexandria\n  command: node\n  args: ${entry}\n`, stderr: 'WARNING: something else' } : { code: 1, stdout: '', stderr: "WARNING: something else\nError: No MCP server named 'alexandria' found." };
+        });
+        try {
+          await assert.rejects(connectExternalAgent(archiveDir, agent, { scope: 'all' }), /another entry named/);
+          assert.equal(entry, theirs, `${agent}: their entry was written over`);
+          assert.equal(asked[0], agent === 'codex' ? 'mcp get' : 'mcp list');
+          assert.ok(!asked.includes('mcp add') && !asked.includes('mcp remove'));
+          const now = await getExternalMcpConfig(archiveDir);
+          assert.deepEqual([now.enabled, now.agents], [false, {}]);
+
+          // Asked to let go of an agent that was never connected, it leaves theirs alone too.
+          await disconnectExternalAgent(archiveDir, agent);
+          assert.equal(entry, theirs, `${agent}: their entry was taken out`);
+
+          for (const free of [null, old]) {
+            entry = free;
+            await connectExternalAgent(archiveDir, agent, { scope: 'all' });
+            assert.match(entry, /alexandria-mcp.*--external/);
+          }
+          // They put their own in its place while it was connected.
+          entry = theirs;
+          assert.deepEqual((await disableExternalMcp(archiveDir)).warnings, []);
+          assert.equal(entry, theirs, `${agent}: Off took their entry out`);
+          assert.deepEqual((await getExternalMcpConfig(archiveDir)).agents, {});
+
+          entry = null;
+          await connectExternalAgent(archiveDir, agent, { scope: 'all' });
+          await disableExternalMcp(archiveDir);
+          assert.equal(entry, null, `${agent}: Off left ours behind`);
+        } finally {
+          resetExternalMcpExecHook();
+        }
+      }
+    });
+
+    await check('the command Settings once offered to copy keeps to what Settings allows: Off is off for it too', async () => {
+      const home = path.join(rootTmp, 'old-command');
+      await ensureArchiveLayout(home);
+      await fs.mkdir(path.join(home, 'memory', 'notes'), { recursive: true });
+      await fs.writeFile(path.join(home, 'memory', 'notes', 'Lamp.md'), 'The lampword stands here.\n');
+      const ask = async (cwd) => {
+        const client = clientOf([process.execPath, getMcpServerEntrypoint(), '--archive', home, '--agent', 'codex'], { cwd });
+        try { await client.start(); return await client.call('search_archive', { query: 'lampword' }); } finally { await client.close(); }
+      };
+      const off = await ask(allowedProject);
+      assert.ok(off.refused && !off.text.includes('stands here'), off.text);
+      await setExternalMcpConfig(home, { enabled: true, agents: { codex: { connected: true, scope: 'projects', projects: [allowedProject], places: [''], connectedAt: new Date().toISOString() } } });
+      const inside = await ask(allowedProject);
+      assert.ok(!inside.refused && inside.text.includes('stands here'), inside.text);
+      const outside = await ask(rootTmp);
+      assert.ok(outside.refused && !outside.text.includes('stands here'), outside.text);
     });
 
     await check('only the installed app refreshes the launcher, and only one that is there; the portable app offers nothing', async () => {
