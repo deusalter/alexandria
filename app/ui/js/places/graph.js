@@ -32,8 +32,9 @@ export const GRAPHS = {
   pixelfield: graph('pixelfield', 'Pixelfield'),
   planet: graph('planet', 'Planet'),
 };
-// Pixelfield draws its dark plate only when it is opened with it.
-GRAPHS.pixelfield.url = () => 'graphs/pixelfield/index.html?embed=1&hosted=1' + (isNight() ? '&theme=night' : '');
+// Pixelfield draws its dark plate only when it is opened with it. Murmuration is opened at its hour, and lets the evening come when it is told.
+for (const id of ['pixelfield', 'murmuration']) GRAPHS[id].url = () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`;
+GRAPHS.murmuration.told = gid => G.post({ type: 'graph.control', op: 'late', on: isNight() }, gid);
 
 /** The graph of the picture you wear (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
@@ -66,12 +67,17 @@ G.win = (gid) => { const fr = gid ? (G.frames[gid] || {}).frame : G.frame; try {
 G.gidOf = (win) => Object.keys(G.frames).find(id => { try { return G.frames[id].frame.contentWindow === win; } catch (e) { return false; } }) || null;
 G.api = () => { try { const w = G.win(); return w && w.graph; } catch (e) { return null; } };
 G.spec = () => GRAPHS[G.gid];
+function tellLight(gid) {
+  GRAPHS[gid].told(gid);
+  G.frames[gid].url = GRAPHS[gid].url();
+}
 function load(gid) {
   ensureHost();
   // A graph whose address follows the light is drawn again when the light changes,
-  // unless an agent's arrangement is on it.
-  const stale = G.frames[gid] && G.frames[gid].url !== GRAPHS[gid].url() && !hand.graphHeld(gid);
-  if (stale) { G.frames[gid].frame.remove(); delete G.frames[gid]; if (G.gid === gid) G.frame = null; }
+  // unless an agent's arrangement is on it, or it can be told.
+  const drawn = G.frames[gid], other = drawn && drawn.url !== GRAPHS[gid].url();
+  if (other && drawn.ready && GRAPHS[gid].told) tellLight(gid);
+  else if (other && !hand.graphHeld(gid)) { G.frames[gid].frame.remove(); delete G.frames[gid]; if (G.gid === gid) G.frame = null; }
   if (G.gid === gid && G.frame) return veiled(gid);
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
@@ -122,7 +128,10 @@ export const closeGraphSelection = () => {
   return true;
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest.
-const room = gid => G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: 64 }, gid);
+const room = gid => {
+  const at = q => document.querySelector(q)?.getBoundingClientRect(), stage = at('.graph-stage'), line = at('.gfoot');
+  G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: line ? Math.ceil(stage.bottom - line.top) : 64 }, gid);
+};
 window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type === 'graph.ready') {
@@ -219,6 +228,7 @@ async function markReady(gid) {
   if (G.frames[gid] !== rec) return;
   rec.ready = true;
   room(gid);
+  if (GRAPHS[gid].told && G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid); // the light changed while it was being drawn
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();

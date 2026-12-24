@@ -2,7 +2,7 @@
    with Ctrl or Alt are heard: Alt with a key does what the key does alone. */
 import { arrangeOpen, closeArrange } from './arrange.js';
 import { askOpen, backOutOfAsk } from './ask.js';
-import { commandFor, keyName, optionWrites } from './commands.js';
+import { commandFor, commandOf, heldKey, keyName } from './commands.js';
 import { searchFor, searching } from './search.js';
 import { hand } from './hand.js';
 import { closeGraphSelection, graphHost } from './places/graph.js';
@@ -53,7 +53,7 @@ document.addEventListener('keydown', e => {
   if (e.defaultPrevented) return;
   // The open place sees every key first, unless something lies over it.
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
-  const name = keyName(e), held = /^(Ctrl|Alt) /.test(name) && !(optionWrites(e) && typing(e)); // a Mac's Option in a field is writing
+  const name = keyName(e), held = typing(e) ? heldKey(e) : /^(Ctrl|Alt) /.test(name); // a Mac's Option in a field is writing
   const number = /^[0-7]$/.test(name), onward = number && since === 1 && typing(e);
   if (typing(e) && !held && !onward) { if (name === 'Esc') { if (arrangeOpen()) closeArrange(); else e.target.blur(); } return; } // the card stands beside what you write, and your caret stays there
   const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
@@ -61,7 +61,7 @@ document.addEventListener('keydown', e => {
   if (burst) return;
   if (name === 'Esc' && closeOne()) return; // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
-  const c = commandFor(name) || (name.startsWith('Alt ') && commandFor(name.slice(4))) || (name.startsWith('Shift ') && commandFor(name.slice(6)));
+  const c = commandOf(name);
   if (c) { e.preventDefault(); if (number) since = 0; if (c.slow && !held) later(c.run); else c.run(); return; }
   if (e.ctrlKey || e.metaKey) return;
   for (const k of placeKeys) if (k.keys.includes(e.key)) {
