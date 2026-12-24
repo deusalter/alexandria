@@ -36,7 +36,7 @@ try {
   });
 
   await runner.check('A new errand, an errand and a conversation that are not there have a heading', async () => {
-    for (const [hash, sel, name] of [['#errands/new', '.en-ask', 'New errand'], ['#errands/e-gone', '.mind-empty', 'Errands'], ['#two/c-gone', '.mind-empty', 'Two agents']]) { await go(hash, sel); equal(await headings(), [name], hash); }
+    for (const [hash, sel, name] of [['#errands/new', '.en-ask', 'New errand'], ['#errands/e-gone', '.mind-empty', 'That errand is not here.'], ['#two/c-gone', '.mind-empty', 'That conversation is not here.']]) { await go(hash, sel); equal(await headings(), [name], hash); }
   });
 
   await runner.check('Escape takes back "Why not?" from its buttons too', async () => {

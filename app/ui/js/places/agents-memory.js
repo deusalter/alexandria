@@ -206,7 +206,7 @@ export function mount(main, r, ctx) {
     if (known.loading) moved++; // you came before, and left while the first list was on its way
     const slow = setTimeout(
       () => {
-        page.append(h('div', { class: 'mind-empty' }, h('h1', { class: 'sr-only' }, 'Agents’ memory'), h('p', null, 'Reading the agents’ memory')));
+        page.append(h('div', { class: 'mind-empty' }, h('p', null, 'Reading the agents’ memory')));
         announce('Reading the agents’ memory');
       },
       600,
@@ -219,8 +219,7 @@ export function mount(main, r, ctx) {
         h(
           'div',
           { class: 'mind-empty', 'data-empty': '' },
-          h('h1', { class: 'sr-only' }, 'Agents’ memory'),
-          h('p', null, 'The agents’ memory could not be read.'),
+          h('p', { role: 'heading', 'aria-level': '1' }, 'The agents’ memory could not be read.'),
           b('Try again', () => redraw(), 'main big'),
         ),
       );
