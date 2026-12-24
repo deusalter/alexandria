@@ -102,6 +102,10 @@ try {
       assert.equal((await book('The Hill told of all but the last', { 'a.xhtml': `<h1>The Hill</h1>${below}${bare}`, ...CHAPTERS }, first))[0][1], `PREFACE / ${WHY}`, 'nor is a preface');
       const opens = `${link('b.xhtml#c1', 'The first road')} ${WHY}`; for (const [i, front] of [list, table].entries()) assert.deepEqual((await book(`The Hill opens ${i}`, { 'a.xhtml': `<h1>The Hill</h1>${front}<p>${opens}</p><p>${ROAD}</p>`, ...CHAPTERS }, first))[0][1], `The first road ${WHY} / ${ROAD}`, 'but words that only begin with a link are words');
     });
+    await check('What the transcriber says before the contents takes no long preface with it, and not its name', async () => {
+      const plain = await book('The Hill, long and without a heading', { 'a.xhtml': `<p>${said}</p><h1>The Hill</h1>${list}<p><b>PREFACE</b></p>${many}`, ...CHAPTERS }, TOC, ''); assert.equal(plain[0][1], ['PREFACE', ...long].join(' / ')); assert.ok(plain.length === 4 && plain[3][1].startsWith(said), JSON.stringify(plain.map(([name]) => name)));
+      const named = await book('The Hill, long and named by its file', { 'a.xhtml': `<p>${said}</p><h1>The Hill</h1>${list}<h3>Preface</h3>${many}`, ...CHAPTERS }, [['Preface', 'a.xhtml'], ...TOC], ''); assert.deepEqual(named.map(([name]) => name), ['Preface', 'On Stones', 'On Water', "Transcriber's Note"]);
+    });
     await check('What stands before a list that was marked as one is kept', async () => assert.deepEqual((await book('The Hill for walkers', { 'a.xhtml': `<p>${TO}</p>${marked('div class="toc"')}${preface}`, ...CHAPTERS }, [['Contents', 'a.xhtml'], ...TOC])).map(([, words]) => words), [WHY, ROAD, ROAD, TO]));   // a few words without a name go behind the book, as they always did
     await check('A publisher\'s sign over a dedication does not send it to the end', async () => assert.deepEqual((await book('The Hill with a sign', { 'a.xhtml': `<h1>The Hill</h1><p><img src="leaf.png" alt="colophon"/></p><p>${TO}</p><p>${WHY}</p>`, ...CHAPTERS }, TOC, ''))[0][1], `colophon / ${TO} / ${WHY}`));
   }

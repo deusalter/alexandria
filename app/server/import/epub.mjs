@@ -769,11 +769,14 @@ function besideContents(items) {
   const nameless = from >= 0 && end > from ? mine.slice(end, at < 0 ? mine.length : at) : [], listGoesOn = nameless.some((it) => it.kind === 'h' && it.isLinkOnly);
   return [...(wordsIn(before) >= SOME_WORDS ? [before] : []), ...(!listGoesOn && wordsIn(nameless) >= SOME_WORDS ? [nameless] : []), ...(at >= 0 ? [mine.slice(at)] : []), ...rest];
 }
+const NOTE_RE = /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i;
+/** What the transcriber says: it goes behind the book, and nothing else goes with it. */
+const isNote = (items) => NOTE_RE.test((items.find((it) => it.text && !QUIET.test(it.kind))?.text || '').trim());
 /** The contents of a book in the middle of its words are not words of it either: what stands before them and after them. */
 function withoutLists(items) {
   const at = items.findIndex((it, i) => isContentsHeading(it) && isList(items, i)); if (at < 0) return [items];
   const before = items.slice(0, at), [first, ...more] = withoutLists(items.slice(listEnd(items, at))), next = first.find((it) => it.kind !== 'break');
-  return !at || next?.kind !== 'h' ? [[...before, ...first], ...more] : [before, first, ...more];   // only a heading begins something new
+  return !at || (next?.kind !== 'h' && !isNote(before)) ? [[...before, ...first], ...more] : [before, first, ...more];   // only a heading begins something new
 }
 
 function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
@@ -853,7 +856,7 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
     EXACT_BACKMATTER_HEADING_RE.test(firstHeading) ||
     (isAmbiguousBackHeading && (isBeforeBodymatter || totalWords < 350 || LEGAL_OR_CREDIT_SAMPLE_RE.test(combinedSample))) ||
     (isBeforeBodymatter && hasBackSubheading) ||
-    /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
+    NOTE_RE.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
     (contentBlocks[0]?.kind !== 'image' && /^\[?colophon\b/i.test(firstText)) ||   // a publisher's sign may be named so, over a dedication
     EDITIONS_RE.test(firstText) ||
@@ -1013,7 +1016,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
     const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), pieces = (skip ? besideContents(sec.items) : withoutLists(sec.items)).map((all) => all.filter((it) => it.kind !== 'list')).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
     if (pieces.length < 2) return pieces.map((items) => ({ ...sec, items }));
     // Its entry in the book's own contents goes with the words it leads to.
-    const has = (items) => items.some((it) => (it.ids || []).includes(sec.tocEntry?.fragment)), own = pieces.findIndex(has), mine = own >= 0 ? own : skip ? pieces.length - 1 : 0;
+    const has = (items) => items.some((it) => (it.ids || []).includes(sec.tocEntry?.fragment)), own = pieces.findIndex(has), mine = own >= 0 ? own : skip ? pieces.length - 1 : Math.max(0, pieces.findIndex((items) => !isNote(items)));
     const frags = pieces.map((items) => new Set(items.flatMap((it) => it.ids || []))); for (const frag of sec.matchedFrags) if (!frags.some((of) => of.has(frag))) frags[mine].add(frag);
     return pieces.map((items, i) => ({ ...sec, items, matchedFrags: frags[i], ...(i === mine ? {} : { tocEntry: null, tocTitle: '' }) }));
   });
