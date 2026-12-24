@@ -285,6 +285,13 @@ export function inline(text, ctx) {
   return out;
 }
 
+/** The words of a line as they are said: without its footnotes, and a space where it breaks. */
+function plain(line) {
+  const words = line.cloneNode(true);
+  for (const x of words.querySelectorAll('.md-fn-ref, .md-fn-inline-wrap')) x.remove();
+  for (const x of words.querySelectorAll('br')) x.replaceWith(' ');
+  return words.textContent.replace(/\s+/g, ' ').trim();
+}
 function list(src, ctx, base) {
   const root = { depth: -1, el: null, kids: [] };
   const stack = [root];
@@ -327,7 +334,7 @@ function list(src, ctx, base) {
       kids.map(k => {
         const said = h('span', runs(k.body.join('')), inline(k.body.join(''), ctx)),
           is = k.box && (TASK_LABELS[k.box.mark] || 'Task'), // done or not is heard from the box itself
-          task = said.textContent.trim();
+          task = plain(said);
         return h(
           'li',
           {

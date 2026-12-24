@@ -564,7 +564,7 @@ export async function canvasView(P, n, tools, before = null) {
   let tx = 0;
   let ty = 0;
   let zoom = 1;
-  const zoomLabel = h('span', { class: 'cv-zoom-read', 'aria-live': 'polite' }, '100%');
+  const zoomLabel = h('span', { class: 'cv-zoom-read' }, '100%');
   const stage = h('div', { class: 'cv-stage' });
   const viewport = h('div', { class: 'cv', tabindex: '0', role: 'region', 'aria-label': `${titleText} canvas` }, stage);
 
@@ -1071,6 +1071,7 @@ export async function canvasView(P, n, tools, before = null) {
   } else {
     P.leaf.append(leaf);
     requestAnimationFrame(fitView);
+    setTimeout(() => zoomLabel.setAttribute('aria-live', 'polite'), 500); // from here on it is you who changes it
     margin(P, n, leaf, null);
   }
 

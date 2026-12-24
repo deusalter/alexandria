@@ -130,12 +130,12 @@ export async function lastNotes() {
   return (await api('GET', '/api/notes/list?' + paths.map(p => 'path=' + encodeURIComponent(p)).join('&'))).notes.filter(n => isNote(n.path));
 }
 
+let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
   let turn = 0,
     timer = null,
-    telling = null,
-    told = ''; // what was looked for when it was last said how much there is
+    telling = null;
   P.find = h('input', {
     class: 'nc-find',
     type: 'search',
@@ -150,6 +150,7 @@ export function column(P) {
   });
   P.stop.push(() => (clearTimeout(timer), clearTimeout(telling)));
   P.seek = words => {
+    told = '';
     P.find.value = sought = words;
     draw();
   };
@@ -187,6 +188,8 @@ export function column(P) {
   async function draw() {
     const mine = ++turn;
     if (P.find.value.trim() && !moving) return results(P.find.value.trim(), mine);
+    clearTimeout(telling);
+    told = '';
     let at;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(

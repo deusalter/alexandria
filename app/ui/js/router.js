@@ -38,7 +38,7 @@ const PARTS = { templates: 'Templates', trash: 'Trash', marks: 'Marks', movein: 
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
   let name = rest.at(-1) || ''; try { name = decodeURIComponent(name); } catch (e) {} // a % that stands for itself
-  return ((kind === 'n' || kind === 'f') && name.replace(/\.md$/i, '')) || PARTS[kind] || '';
+  return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
 }
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {

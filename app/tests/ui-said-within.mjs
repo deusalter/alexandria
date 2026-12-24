@@ -53,7 +53,17 @@ try {
     await go('#human-memory', '.nc-note'); await page.focus('.nc-find'); await ear.said(); await page.keyboard.type('hour');
     equal(await heard({ quiet: 700, some: true }), ['¶ 4 found'], 'hour'); await page.keyboard.type('zz'); equal(await heard({ quiet: 700, some: true }), ['¶ Nothing found'], 'nothing');
     await go('#human-memory/n/Low%20water.md', '.md-tag'); await page.focus('.md-tag'); await ear.said(); await page.keyboard.press('Enter'); equal(await heard({ quiet: 700, some: true }), ['¶ 1 found'], 'a tag');
-    await page.fill('.nc-find', '');
+    // It is said again when you ask again, and not beside the note you open from what was found.
+    await page.focus('.md-tag'); await page.keyboard.press('Enter'); equal(await heard({ quiet: 700, some: true }), ['¶ 1 found'], 'the tag again');
+    await page.focus('.nc-hit, .nc-list a'); await ear.said(); await page.keyboard.press('Enter'); await page.waitForTimeout(600); ok(!(await heard({ quiet: 700 })).some((l) => / found$/.test(l)), 'said again beside the note');
+    await page.focus('.nc-find'); await page.keyboard.press('Escape'); await ear.said(); await page.keyboard.type('hour'); await page.waitForSelector('.nc-hit'); await page.keyboard.press('Escape'); equal((await heard({ quiet: 800 })).filter((l) => / found$/.test(l)), [], 'taken back');
+    await page.keyboard.type('hour'); equal((await heard({ quiet: 800, some: true })).filter((l) => / found$/.test(l)), ['¶ 4 found'], 'the same words again'); await page.keyboard.press('Escape');
+  });
+
+  await runner.check('Ticking a task leaves you on its box, and a note with another name is said by that', async () => {
+    await go('#human-memory/n/Low%20water.md', '.md-box'); await page.focus('.md-box'); await ear.said(); await page.keyboard.press('Space'); equal((await heard({ quiet: 500, some: true })).filter((l) => l.startsWith('measure')).at(-1), 'measure twice, checkbox, chosen', 'ticked');
+    await page.keyboard.press('Space'); await page.waitForFunction(() => document.activeElement.matches('.md-box[aria-checked=false]'));
+    await page.fill('.ns-title', 'Ebb'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.nt-leaf').ariaLabel === 'Notes · Ebb');
   });
 
   await runner.check('A picture has its name, and a card says what it is and what it is tied to', async () => {

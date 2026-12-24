@@ -3,7 +3,8 @@ import { api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
-import { go, replace } from '../router.js';
+import { go, placeName, replace } from '../router.js';
+import { state } from '../state.js';
 import { iso } from './daybook.js';
 import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
 import { keeps } from './keeping.js';
@@ -427,7 +428,10 @@ export async function note(P, at) {
       refused = true;
     }
     if (P.beside) P.beside.named(P.path);
-    else if (nowOpen() === P) replace(toNote(P.path));
+    else if (nowOpen() === P) {
+      replace(toNote(P.path));
+      P.leaf.setAttribute('aria-label', placeName(state.route));
+    }
     nowOpen()?.redrawColumn?.(true);
     return !refused;
   }
@@ -556,7 +560,7 @@ function file(P, n) {
       failed(e);
     }
   };
-  const only = () => h('div', { class: 'mind-empty' }, h('p', null, name), b('Save a copy', save, 'main big'));
+  const only = head => h('div', { class: 'mind-empty' }, h('p', head ? { role: 'heading', 'aria-level': '1' } : null, name), b('Save a copy', save, 'main big'));
   if (!/\.(pdf|canvas)$/i.test(name)) P.leaf.append(h('h1', { class: 'sr-only' }, name)); // these two have their heading in sight
   let turns = P.leaf; // what the margin moves with
   if (/\.pdf$/i.test(name)) {
@@ -564,14 +568,14 @@ function file(P, n) {
     P.leaf.append(leaf);
     import('./pdf.js').then(m => m.pages(P, raw(P.path), leaf)).then(
       el => el && leaf.append(el),
-      () => P.page.isConnected && leaf.replaceWith(only()),
+      () => P.page.isConnected && leaf.replaceWith(only(true)),
     );
   } else if (/\.canvas$/i.test(name)) {
     import('./canvas.js')
       .then(m => P.page.isConnected && m.canvasView(P, n, { saveCopy: save, raw, picture }))
       .catch(() => {
         if (!P.page.isConnected) return;
-        P.leaf.append(only());
+        P.leaf.append(only(true));
         margin(P, n, turns, null);
       });
     return;
