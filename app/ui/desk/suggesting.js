@@ -151,7 +151,7 @@ export function makeSuggesting(room) {
   }
 
   async function start() {
-    let list; try { list = (await room.api('GET', url)).suggestions; } catch { return; } const view = room.view(); if (dead || !view || !list.length) return; view.dispatch({ effects: put.of({ items: list, gone: [] }) });
+    let list; try { list = (await room.api('GET', url)).suggestions; } catch { return; } const view = room.view(); if (dead || !view) return; const there = new Set(list.map((x) => x.id)), gone = open(view.state).filter((x) => !there.has(x.id)).map((x) => x.id); if (!list.length && !gone.length) return; view.dispatch({ effects: put.of({ items: list, gone }) });
     // Taken, but the window closed before that was written down: the new words stand where the old ones were.
     const done = open(view.state).filter((x) => { const s = !x.ok && x.instead && sectionOf(view.state, 'chapter', x.chapter); return s && locate(view.state.doc.sliceString(s.body, s.end), { ...x, words: x.instead }) >= 0; }); if (done.length) view.dispatch({ effects: put.of({ items: [], gone: done.map((x) => x.id) }) }), tell(done.map((x) => [x.id, 'taken']));
   }
