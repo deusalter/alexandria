@@ -85,7 +85,7 @@ try {
     await moving.mouse.down(); await moving.mouse.up(); await waitForCondition(async () => await whole() && s > from + 60, 'whole rows after a press');
     for (const height of [720, 1000, 800]) {
       await moving.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await moving.setViewportSize({ width: 1280, height }); await moving.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
-      ok(await whole() && s > h, `at ${height} it stands ${(s / h).toFixed(2)} rows down`);
+      await waitForCondition(async () => await whole() && s > h, 'whole rows').catch(() => { throw new Error(`at ${height} it stands ${(s / h).toFixed(2)} rows down`); }); // on a slow machine the last notch still glides
     }
     await moving.close();
   });
@@ -135,7 +135,8 @@ try {
     const long = 'The Collected Histories, Being a True and Faithful Account of Everything That Happened in the Northern Parishes Between the Great Frost and the Second Flood, With Notes, Tables, Maps, a Glossary and an Appendix on ' + 'pneumonoultramicroscopic'.repeat(4);
     for (const n of [3, 200]) for (const theme of ['mordant', n === 3 ? 'engine' : 'lucubration']) {
       const p = await open(n, n === 3 ? [1280, 800] : [1024, 720]); await p.evaluate(async ([long, theme]) => { const { redraw } = await import('./js/router.js'), { setTheme } = await import('./js/themes.js'); Object.assign(ALEXANDRIA.get('w1'), { title: long, short: '', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); (await import('./js/store.js')).store.set('libSel', 'w1'); setTheme(theme); redraw(); }, [long, theme]);
-      await p.waitForSelector(n === 3 ? '#book-w1.face' : '#book-w1'); await waitForCondition(async () => await p.locator('.lib-title').innerText() === long, 'the strip has another');
+      await p.waitForSelector('#book-w1:not(.face)'); // no cover holds that word whole, and it shows its spine
+      await waitForCondition(async () => await p.locator('.lib-title').innerText() === long, 'the strip has another');
       const out = () => p.evaluate(() => { const strip = document.querySelector('.lib-hand').getBoundingClientRect(), book = document.querySelector('#book-w1'), b = book.getBoundingClientRect(), said = book.querySelector('.m-title, .st-title'), a = document.querySelector('.lib-book'), t = said && said.getBoundingClientRect(), s = document.querySelector('.lib-title').getBoundingClientRect();
         const spine = book.querySelector('.m-spine, .st-spine'), r = document.createRange(); if (spine) r.selectNodeContents(spine); const q = spine && r.getBoundingClientRect();
         return [spine && (q.left < b.left - 3 || q.right > b.right + 3 || b.width > 140) && 'it leaves its spine', said && (t.bottom > b.bottom - 30 || t.right > b.right + 1 || said.scrollWidth > said.clientWidth + 1) && 'it leaves its cover', (s.bottom > strip.bottom || a.scrollHeight > a.clientHeight + 1 || a.scrollWidth > a.clientWidth + 1) && 'the strip cuts it'].filter(Boolean).join('; '); });

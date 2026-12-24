@@ -184,12 +184,16 @@ function earlierOf(turns) {
   return said.filter((t) => out.has(t)).map((t) => out.get(t)).join('\n\n');
 }
 
+/** Your question as it stands in a prompt. What you typed yourself goes as you typed it; told by its line, it is not taken
+    for the same words in a passage or in what was said before. */
+const asks = (question) => `The question: ${question}`;
+
 function answerPrompt({ agent, question, quote, passages, earlier }) {
   const nonce = crypto.randomBytes(8).toString('hex');
   return [
     `You are ${AGENT_DISPLAY_NAME[agent]}. Somebody asks two agents the same question about their books, with the same passages. You are one of them. You do not see the other's answer, and it does not see yours.`,
     '',
-    `The question: ${question}`,
+    asks(question),
     ...(quote ? [`It is asked about these words: "${quote}"`] : []),
     '',
     'Answer it as a list of claims, in the order somebody would want to read them. Rules:',
@@ -211,7 +215,7 @@ function readPrompt({ agent, question, quote, passages, claims }) {
   return [
     `You are ${AGENT_DISPLAY_NAME[agent]}. Somebody asked a question about their books, and another agent answered it with the claims below. You had the same passages.`,
     '',
-    `The question: ${question}`,
+    asks(question),
     ...(quote ? [`It is asked about these words: "${quote}"`] : []),
     '',
     'Go through its claims one by one and say of each what the passages bear out. Rules:',
@@ -263,14 +267,14 @@ const unlessStopped = (signal) => {
   if (signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
 };
 
-async function call(archiveDir, { agent, prompt, items, excluded, thread, purpose, signal }) {
+async function call(archiveDir, { agent, prompt, question, items, excluded, thread, purpose, signal }) {
   unlessStopped(signal);
   // It may have been switched off for this archive since the first of the four.
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
   if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, archiveDir, outboundId: sent.id, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
+  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
   unlessStopped(signal);
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
   if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
@@ -294,7 +298,7 @@ async function answer(archiveDir, id, agent, signal) {
   if (prior.excludedIds.has(question.id)) throw new Error('That question draws on material marked never to be sent to agents.');
   const before = prior.allowed.filter((t) => t.id !== question.id);
   const { claims, outboundId } = await call(archiveDir, {
-    agent, thread, signal, excluded: prior.excluded, purpose: 'conversation',
+    agent, thread, signal, question: question.text, excluded: prior.excluded, purpose: 'conversation',
     prompt: answerPrompt({ agent, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, earlier: earlierOf(before) }),
     items: [...itemsOf(thread, question, passages), ...before.filter((t) => t.text).map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `${t.by === 'you' ? 'You' : AGENT_DISPLAY_NAME[t.by]}, earlier`, text: shown(t) }))],
   });
@@ -316,7 +320,7 @@ async function read(archiveDir, id, agent, signal) {
   if (excludedIds.has(question.id) || excludedIds.has(other.id)) throw new Error('The other answer draws on material marked never to be sent to agents.');
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
   const { claims, outboundId } = await call(archiveDir, {
-    agent, thread, signal, excluded, purpose: 'conversation:read',
+    agent, thread, signal, question: question.text, excluded, purpose: 'conversation:read',
     prompt: readPrompt({ agent, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, claims: other.claims }),
     items: [...itemsOf(thread, question, passages), { ref: `${id}:${other.id}`, kind: 'conversation-turn', title: `The answer of ${AGENT_DISPLAY_NAME[other.by]}`, text: other.text }],
   });

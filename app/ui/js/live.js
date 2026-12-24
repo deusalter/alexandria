@@ -51,6 +51,9 @@ function show() {
   if (same) same.focus({ preventScroll: true });
 }
 
+/** What the open place shows is not so any more, and nobody else will tell it: a title the archive did not take, after you had left the Studio. */
+export function drawn() { if (busy()) setTimeout(drawn, 1000); else show(); }
+
 async function read() {
   timer = null;
   if (!busy()) {
@@ -72,6 +75,8 @@ async function read() {
     all = all || everything;
   }
   // What is in your hands leaves them only when you do something, so until then nothing is looked at again.
+  if (timer === true) return; // it waits for you already
+  clearTimeout(timer);
   timer = true; // set, so that soon() leaves it to this
   afterYou(1000, read);
 }
@@ -105,6 +110,7 @@ export async function listen() {
     if (c.changes.some(x => x.kind === 'errand')) emit('errands:changed');
     for (const x of c.changes) if (x.kind === 'two') emit('two:changed', x.id);
     if (c.changes.some(x => x.kind === 'check')) emit('check');
+    for (const x of c.changes) if (x.kind === 'backup') emit('backup', x);
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });

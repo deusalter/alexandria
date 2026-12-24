@@ -2,6 +2,7 @@
 // A page is quiet when for a moment (REST) no timer of its own ran, no picture was asked for, nothing was sent and nothing moves.
 // A picture asked for and not drawn yet is waited for: on a busy machine it can come late.
 // Counts, not times: a busy machine takes longer to become quiet, and is judged by the same rule.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,13 +22,14 @@ export async function makeArchive() {
   return dir;
 }
 
-/** Runs in every frame before its own scripts. */
-function watchFrame() {
+/** Runs in every frame before its own scripts. named: where each timer was set is kept, which takes memory of its own. */
+function watchFrame(named) {
   const P = (window.__still = { last: performance.now(), log: [], armed: new Map() });
   window.__later = window.setTimeout.bind(window); // for the check itself: not counted
   const Stream = window.EventSource;
   if (Stream) window.EventSource = class extends Stream { constructor(...a) { super(...a); this.addEventListener('change', () => { window.__told = (window.__told || 0) + 1; }); } };
   const where = () => {
+    if (!named) return '';
     const line = new Error().stack.split('\n').slice(3).find((l) => /\/(ui|node_modules)\//.test(l));
     return line ? line.replace(/^.*?\/(ui|node_modules)\//, '').replace(/\?[^:]*/, '').replace(/\)$/, '') : '';
   };
@@ -67,12 +69,12 @@ function look() {
 const tally = (list) => Object.entries(list.reduce((n, x) => ({ ...n, [x]: (n[x] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]).map(([x, n]) => (n > 1 ? `${x} (${n} times)` : x));
 
 /** A window on the app that is watched. */
-export async function openWatched(browser, srv, { address = '#library', viewport = { width: 1280, height: 800 }, theme = 'mordant' } = {}) {
+export async function openWatched(browser, srv, { address = '#library', viewport = { width: 1280, height: 800 }, theme = 'mordant', named = true } = {}) {
   const context = await browser.newContext({ viewport });
   await authenticateContext(context, srv);
-  await context.addInitScript(watchFrame);
+  await context.addInitScript(watchFrame, named);
   const page = await context.newPage(), sent = [], errors = [];
-  let asked = performance.now();
+  let asked = performance.now(), cdp = null;
   const open = new Set(); // sent and not answered; the stream of changes is never answered to the end
   const done = (r) => { asked = performance.now(); open.delete(r); };
   page.on('request', (r) => {
@@ -87,21 +89,47 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   /** Waits until nothing goes on, or says what does. Gives back what is still to come: timers that have not run. */
-  async function quiet(what, { within = 12000 } = {}) {
+  async function quiet(what, { within = 12000, rest = REST, moving = false } = {}) {
     const until = performance.now() + patient(within);
     for (;;) {
       const now = await page.evaluate(look), since = performance.now() - asked, due = now.armed.filter((t) => t.what === 'requestAnimationFrame');
-      if (now.rested > REST && since > REST && !open.size && !now.moving.length && !due.length) return now;
+      if (now.rested > rest && since > rest && !open.size && (moving || (!now.moving.length && !due.length))) return now;
       if (performance.now() > until) {
-        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= REST && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= REST && `asks: ${tally(sent.slice(-10)).join(', ')}`, due.length && `waits for a picture: ${due.map((t) => `${t.at}, for ${t.age} ms`).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
+        const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= rest && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= rest && `asks: ${tally(sent.slice(-10)).join(', ')}`, due.length && `waits for a picture: ${due.map((t) => `${t.at}, for ${t.age} ms`).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
         throw new Error(`${what} is never still. ${why.filter(Boolean).join('. ')}`);
       }
-      await wait(150);
+      await wait(Math.min(150, rest / 2));
     }
   }
+  /** What the window holds when what nobody needs any more is gone. */
+  async function held() {
+    cdp ||= await context.newCDPSession(page);
+    for (let i = 0; i < 2; i++) await cdp.send('HeapProfiler.collectGarbage');
+    const { nodes, documents, jsEventListeners: listeners } = await cdp.send('Memory.getDOMCounters');
+    const { usedSize } = await cdp.send('Runtime.getHeapUsage');
+    return { nodes, listeners, documents, kB: Math.round(usedSize / 1024) };
+  }
   return {
-    page, context, sent, errors, quiet,
+    page, context, sent, errors, quiet, held,
     look: () => page.evaluate(look),
     go: (hash) => { asked = performance.now(); return page.evaluate((h) => { location.hash = h; }, hash); },
   };
+}
+
+const SOON = 5000; // what comes within five seconds is waited for
+const ONCE = /^setTimeout 6000 js\/main\.js/; // asks once, soon after the start, what the check of your files found
+const name1 = (t) => `${t.what} ${t.ms} ${t.at}`;
+
+/** Goes there and leaves it alone. What is still to come may come once: it is waited for, and must not be set again. */
+export async function still(app, name, hash) {
+  await app.go(hash);
+  let left = (await app.quiet(name)).armed;
+  const long = left.filter((t) => (t.what !== 'setTimeout' || t.ms > SOON) && !ONCE.test(name1(t))).map(name1);
+  assert.deepEqual(long, [], `${name} goes on: ${long.join('; ')}`);
+  const soon = left.filter((t) => t.ms <= SOON);
+  if (soon.length) {
+    await new Promise((r) => setTimeout(r, Math.max(...soon.map((t) => t.ms))));
+    left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
+    assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
+  }
 }

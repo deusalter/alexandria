@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EditorState } from '../ui/vendor/codemirror/state.js';
 import { fair, fitted, marksIn, unlike, wordsBefore } from '../ui/desk/quoting.js';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
@@ -65,7 +66,14 @@ const checks = [
   }),
   () => check('a quotation in a quotation belongs to it, and of two alike the one you are in is put right', async () => {
     const at = (s) => { const x = wordsBefore({ doc: { lineAt: () => ({ from: 0 }) }, sliceDoc: (a, b) => s.slice(a, b) }, { from: s.length }); return x && s.slice(x.from, x.to); }; equal(at('So “““Whale,” he wrote,” I read” '), '““Whale,” he wrote,” I read', 'all of it'); equal(at('He said “one” and “two” '), 'two', 'the last');
-    const one = `“this invention of yours will create forgetfulness”${marker()}`, { p, file } = await open(one + '.\n\nAgain ' + one + '.'); await within(async () => await p.locator('.ed-unlike').count() === 2, 'both'); await p.keyboard.press('Control+End'); for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowLeft'); await p.waitForSelector('.quote-offer:not([hidden])'); await p.click('.quote-offer >> text=Put right'); await within(() => file().includes('Again “' + WORDS), 'the second'); ok(file().startsWith('“this invention'), 'the first is left');
+    const block = (s, book) => { const state = EditorState.create({ doc: s + '\n' + marker() }), x = wordsBefore(state, { from: s.length + 1, book }); return s.slice(x.from, x.to); }; for (const own of ['\n> — Plato', '\n>\n> -- Plato, *Phaedrus* [@k, 3]', '\n> [@k, 3]', ' [@k, 3]', '\n> (Phaedrus, 3)', '\n> (Phaedrus, 3)\n> — Plato', '\n> — Plato\n>\n> (Phaedrus, 3).', ' (Phaedrus, 3)', ' (Phaedrus, 3). [@k]', '']) equal(block('> one\n> two' + own), '> one\n> two', 'without your line on where it is from: ' + own);
+    equal([block('> — one\n> — two', '— one\n— three'), block('> one\n> — two', 'one\n— three'), block('> one\n> — two\n> — Plato', 'one\n— three'), block('> one\n> (two)', 'one\n(three)'), block('> one (two)', 'one (three)'), block('> (one)')], ['> — one\n> — two', '> one\n> — two', '> one\n> — two', '> one\n> (two)', '> one (two)', '> (one)'], 'the last line of the book is the book’s');
+    const one = `“this invention of yours will create forgetfulness”${marker()}`, { p, file } = await open(one + '.\n\nAgain ' + one + '.'); await within(async () => (await p.evaluate(() => [...document.querySelectorAll('.ed-unlike')].map((e) => e.textContent).join(' '))).split('invention').length === 3, 'both'); /* each in pieces: its last word is held to the sign after it */ await p.keyboard.press('Control+End'); for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowLeft'); await p.waitForSelector('.quote-offer:not([hidden])'); await p.click('.quote-offer >> text=Put right'); await within(() => file().includes('Again “' + WORDS), 'the second'); ok(file().startsWith('“this invention'), 'the first is left');
+  }),
+  () => check('below a passage, where it is from is yours: a changed word is put right above it, and an ellipsis is still fair', async () => {
+    const told = (p) => p.evaluate(() => [...document.querySelectorAll('.ed-unlike')].map((e) => e.textContent).join(' ')), below = '\n> (Phaedrus, 275a)\n> — Plato\n', { p, file } = await open('> this invention of yours will create forgetfulness' + below + marker() + '\n\nMore.'); await within(async () => /invention/.test(await told(p)), 'told'); equal(/Phaedrus|Plato/.test(await told(p)), false, 'only the words of the book');
+    await put(p, 'this invention'); await p.waitForSelector('.quote-offer:not([hidden])'); await p.click('.quote-offer >> text=Put right'); await within(() => file().includes('> ' + WORDS + below), 'put right, and yours stays: ' + file()); await p.waitForSelector('.ed-unlike', { state: 'detached' });
+    const two = await open('> this discovery … will create forgetfulness' + below + marker() + '\n\n> this invention … will create forgetfulness' + below + marker()); await within(async () => /invention/.test(await told(two.p)), 'the changed one'); equal((await told(two.p)).includes('discovery'), false, 'words left out are fair');
   }),
   () => check('Backspace after a quotation takes what you see, not the mark behind it', async () => {
     const { p, file } = await open(`He said “${WORDS}”${marker()}`); await p.waitForSelector('.ed-from'); await p.keyboard.press('Control+End'); await p.keyboard.press('Backspace'); await within(() => file().includes(`${WORDS}<!-- ax-quote`), 'the closing mark went: ' + file());

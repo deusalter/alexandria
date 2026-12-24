@@ -51,6 +51,13 @@ try {
     await folder.setInputFiles(path.join(dir, 'Sea books')); await on(8); const mine = (await works()).filter((w) => (w.collections || []).includes('Sea books')); ok(mine.length === 3 && !mine.some((w) => /Ad Frame/i.test(w.title)), mine.map((w) => w.title).join());
     await page.locator('.lib-lead .menu-word button').first().click(); ok(await page.locator('.menu-list [role=menuitemradio]', { hasText: 'Sea books' }).count() === 1, 'the collection cannot be chosen'); await page.keyboard.press('Escape');
   });
+  await runner.check('marks from another reader come with the folder, after their book; another program’s own files stay out', async () => {
+    const said = 'The tide went out past the last marker, and Zeal was read aloud on the sand until the light was gone.';
+    put('Reader/Zeal.md', words('Zeal')); put('Reader/package.json', '{"name":"x","version":"1.0.0"}'); put('Reader/init.lua', 'return {}');
+    put('Reader/A/metadata.md.lua', `return {\n    ["annotations"] = {\n        [1] = { ["datetime"] = "2024-03-05 21:14:09", ["drawer"] = "lighten", ["note"] = "Aloud.", ["text"] = "${said}" },\n    },\n    ["doc_props"] = { ["title"] = "Zeal" },\n}\n`);
+    await folder.setInputFiles(path.join(dir, 'Reader')); await waitForCondition(async () => /1 highlight placed in 1 book\.$/.test(await page.locator('#toast').innerText()), 'it is not said', 20000);
+    ok((await queue()).length === 0 && await line.isHidden(), 'something was not added: ' + (await queue()).map((x) => x.filename)); const { id } = (await works()).find((w) => w.title === 'Zeal'); ok(/"note":"Aloud\."/.test(fs.readFileSync(path.join(srv.archiveDir, 'notes', id + '.jsonl'), 'utf8')), 'the note is not in the book');
+  });
   await runner.check('Stop stops, and what was added stays', async () => {
     const before = (await works()).length; await files.setInputFiles(Array.from({ length: 40 }, (_, i) => put(`many/Paper ${i + 1}.md`, words(`Paper ${i + 1}`)))); await reads(/^Adding, \d+ left\s+Stop$/, 'the count'); await page.locator('.adding .word', { hasText: 'Stop' }).click();
     await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on', 20000); const n = (await works()).length; await page.waitForTimeout(500); ok((await works()).length === n && n < before + 40, `${n - before} of 40 were added`);
@@ -104,6 +111,22 @@ try {
     ok((await page.locator('.lib-lead .menu-word:last-of-type button').textContent()).trim().endsWith(': ' + row.trim()), 'what you chose is not taken');
     await page.locator('.lib-lead .menu-word:last-of-type button').click(); await comes('While it is open again'); await page.keyboard.press('Escape');
     await waitForCondition(async () => await shelf() === n + 2, 'it is not on the shelf after Esc'); ok(await page.evaluate(() => document.activeElement.matches('.lib-lead .menu-word:last-of-type button')), 'the keyboard has left the button');
+  });
+  // Near the end: with so many books the shelf is a bookcase, and the strip under it shows no note.
+  const shelf = path.join(srv.archiveDir, 'Sea shelf'); let before = 0;
+  await runner.check('books on a disk that is unplugged wait for it, and the line says so', async () => {
+    before = (await works()).length;
+    fs.mkdirSync(shelf); for (let i = 1; i <= 30; i++) fs.writeFileSync(path.join(shelf, `Log ${i}.md`), words(`Log ${i}`));
+    const asked = await fetch(srv.baseUrl + '/api/import/queue', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: 'Sea shelf' }) }); ok(asked.status === 202, `${asked.status}`);
+    await waitForCondition(async () => { try { fs.renameSync(shelf, shelf + ' away'); return true; } catch { return false; } }, 'it cannot be taken away');
+    let hears; const held = new Promise((go) => { hears = go; }); await page.route('**/api/import/events*', async (route) => { await held; await route.continue(); }); // the first answer is enough for it
+    await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” cannot be found\. \d+ books wait for it\.\s+Stop$/, 'the line'); hears();
+    const said = await page.evaluate(async () => { const { cannotBeFound } = await import('/ui/js/adding.js'), one = { name: 'Sea', count: 1, books: true }; return [[one], [{ ...one, books: false }], [{ ...one, count: 2400 }, { name: 'Land', count: 3, books: false }], [{ ...one, name: 'Old laptop, books from the years in Lisbon and after' }], [one, one, one]].map(cannotBeFound); });
+    ok(said.join(' | ') === '“Sea” cannot be found. 1 book waits for it. | “Sea” cannot be found. 1 file waits for it. | “Sea” and “Land” cannot be found. 2,403 files wait for them. | “Old laptop, books fro…on and after” cannot be found. 1 book waits for it. | 3 folders cannot be found. 3 books wait for them.', said.join(' | '));
+  });
+  await runner.check('when the disk is back they go on by themselves, and the line goes', async () => {
+    await waitForCondition(async () => { try { fs.renameSync(shelf + ' away', shelf); return true; } catch { return false; } }, 'it cannot be put back');
+    await waitForCondition(async () => (await works()).length === before + 30, 'they do not come', 40000); await waitForCondition(async () => !await line.isVisible(), 'the line stays');
   });
   await runner.check('what was still asked when the window closed is asked again', async () => {
     await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => (await queue()).some((x) => x.state === 'failed'), 'it did not fail'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`); await reads(/^1 not added$/, 'the line');
