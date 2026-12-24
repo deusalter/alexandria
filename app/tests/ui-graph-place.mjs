@@ -146,12 +146,35 @@ try {
         told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'book', why: '', source: n('A · ' + title), target: { ...n('B · I'), id: 'elsewhere' } } });
         seen.push({ title, outside: outside(), size: size() });
       }
+      // The same word everywhere else in the card.
+      const long = 'x'.repeat(90),
+        other = { ...n('A'), id: 'elsewhere' };
+      told({ type: 'graph.select', node: { ...n(long + ' · I'), tied: 9, ties: [{ id: 'l', kind: 'echoes', by: 'book', to: { id: 'elsewhere', title: long } }] } });
+      const over = () => [...card.querySelectorAll('.gc-kind, .gc-to, .gc-why, .gc-why p, .gc-ties')].filter(t => t.scrollWidth > t.clientWidth).map(t => t.className);
+      seen.push({ title: 'the list', outside: over().length || outside() });
+      told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'codex', why: long, source: n('A'), target: other } });
+      seen.push({ title: 'why', outside: over().length || outside() });
+      // A typeface that comes late is wider than the one the title was measured in.
+      const late = new window.FontFace('Late', 'url(/ui/fonts/alegreya/Alegreya-VF.woff2)');
+      document.fonts.add(late);
+      late.load();
+      told({ type: 'graph.select', node: n('Phaedrus · INTRODUCTION') });
+      card.querySelector('h2').style.letterSpacing = '0.5em';
+      await document.fonts.ready;
+      await new Promise(r => setTimeout(r));
+      document.fonts.delete(late);
+      seen.push({ title: 'a late typeface', outside: outside() });
+      // Its book has words of its own for the year.
+      ALEXANDRIA.works.push({ id: 'w-old', title: 'Phaedrus', year: -370, yearLabel: 'c. 370 BC' });
+      told({ type: 'graph.select', node: { ...n('Phaedrus · I'), id: 't-old-1' } });
+      seen.push({ title: 'its own year', above: card.querySelector('.gc-kind').textContent });
+      ALEXANDRIA.works.pop();
       told({ type: 'graph.select', node: null });
       return seen;
     });
     must(!said.some(s => s.outside), `runs out of the card: ${JSON.stringify(said.filter(s => s.outside))}`);
-    must(said[0].size > said.at(-2).size && said[1].size > said.at(-1).size, 'a short title is as small as a long one');
-    must(said[0].above === 'Phaedrus · 370 BC', `the year: ${said[0].above}`);
+    must(said[0].size > said[6].size && said[1].size > said[7].size, 'a short title is as small as a long one');
+    must(said[0].above === 'Phaedrus · 370 BC' && said.at(-1).above === 'Phaedrus · c. 370 BC', `the year: ${said[0].above}, ${said.at(-1).above}`);
   });
 
   await runner.check('a link shows both ends and why; an end goes to it; Esc closes', async () => {

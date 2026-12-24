@@ -141,6 +141,35 @@ try {
       [...document.querySelectorAll('.lf-words')].map(w => w.getBoundingClientRect()).map(r => (r.top + r.bottom) / 2),
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
+    // A page that goes on from above begins with a whole line, so two of them begin at the same height, whatever the size.
+    await page.evaluate(() =>
+      document.querySelectorAll('.lf-text').forEach((text, k) => {
+        for (const n of [6, 7, 8]) {
+          const p = document.createElement('p');
+          p.className = 'lf-p';
+          p.textContent = 'It goes on from the page before, and ends on this one. '.repeat(n + 5 * k);
+          text.prepend(p);
+        }
+      }),
+    );
+    for (const height of [811, 823, 1080, 800]) {
+      await page.setViewportSize({ width: 1280, height });
+      await page.waitForFunction(
+        () => {
+          const starts = [...document.querySelectorAll('.lf-view')].map(v => {
+            const text = v.firstElementChild,
+              edge = v.getBoundingClientRect().top;
+            const all = document.createRange();
+            all.selectNodeContents(text);
+            const tops = [...all.getClientRects()].filter(l => l.width && l.height < 60).map(l => l.top - edge);
+            return tops[0] < -40 && v.style.clipPath.startsWith('inset(0px') && Math.min(...tops.filter(t => t > -1.5));
+          });
+          return starts.every(s => s !== false && s < 8) && Math.abs(starts[0] - starts[1]) <= 1.5;
+        },
+        null,
+        { timeout: 5000 },
+      );
+    }
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
     // A name too long for one line still ends where the page's words end, on every line it takes.
     const short = await page.evaluate(() => {
