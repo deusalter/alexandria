@@ -689,6 +689,14 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       undo(...(on ? [after, before] : [before, after]));
     },
     text: words,
+    /** The words you have chosen, as places in the source, or null. */
+    picked() {
+      if (open) return open.cell || open.box.selectionStart === open.box.selectionEnd ? null : { from: open.start + open.box.selectionStart, to: open.start + open.box.selectionEnd };
+      const c = chosen.now();
+      return c && { from: c.words, to: c.to };
+    },
+    /** Where a stretch of the source stands on the page: ranges, none in the block you write in. */
+    shown: chosen.shown,
     start() {
       const begin = next?.src === src ? next.to : null;
       next = null;

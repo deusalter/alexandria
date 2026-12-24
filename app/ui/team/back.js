@@ -7,7 +7,7 @@ export const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, entries = (r
 const LIVE = ['made', 'waiting'], live = (l) => l.filter((e) => LIVE.includes(e.state)), base = (p) => p.split('/').at(-1).replace(/\.md$/i, '');
 export const counted = (r) => [[live(r.changes).length, 'change'], [live(r.pages).length, 'page']].filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ');
 /** What it was about, by its name. */
-export const called = (r, title) => r.name || (r.about.part ? 'These words' : r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title());
+export const called = (r, title) => (r.about.part && !r.about.name ? 'These words' : r.name || (r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title()));
 /** Something of it still waits for your eye. */
 export const unseen = (r) => r.state === 'done' && entries(r).some((e) => !e.seen && LIVE.includes(e.state));
 
@@ -17,7 +17,7 @@ function changed(c) {
   const list = runs(c.words, c.instead), out = []; let at = 0; for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) out.push(h('s', null, read(c.words.slice(x.from, x.to)))); if (x.insert) out.push(h('b', null, read(x.insert))); at = x.to; } out.push(few(read(c.words.slice(at)), false, true)); return out;
 }
 
-// room: { agentName, gloss, go(hash), act(r, what, body), answer(r), here: the note it stands beside, if it does }
+// room: { agentName, gloss, go(hash), act(r, what, body), answer(r), here: the note it stands beside, if it does, to(change) in it }
 export function makeBack(room) {
   const word = (text, fn, more = {}) => h('button', { type: 'button', class: 'thr-act', onclick: fn, ...more }, text), ids = (l) => ({ only: l.map((e) => e.id) });
   function sheet(r, title, path, open, inside, long) { return h(open ? 'button' : 'div', { ...(open && { type: 'button', onclick: () => room.go('#human-memory/n/' + path.split('/').map(encodeURIComponent).join('/')) }), class: 'thr-sheet', 'data-agent': r.agent }, h('span', { class: 'thr-text' + (long > 210 ? ' long' : '') }, h('span', { class: 'thr-title' }, title), inside)); }
@@ -31,6 +31,8 @@ export function makeBack(room) {
     if (r.state === 'back') return [asked, h('div', { class: 'thr-acts' }, h('span', null, 'Taken back.'), word('Put it in again', () => room.act(r, 'take')))];
     const pages = live(r.pages).filter((p) => p.path !== room.here), notes = live(r.changes).filter((x) => x.path && (x.path !== room.here || x.state === 'waiting')), lost = r.changes.filter((x) => x.state === 'lost' || (x.n && x.state === 'waiting' && !x.suggestion)), waits = [...pages, ...notes].filter((x) => x.state === 'waiting');
     if (!c && pages.length + notes.length) out.push(h('div', { class: 'thr-sheets' }, pages.map((p) => page(r, p)), [...Map.groupBy(notes, (x) => x.path)].map(([path, l]) => note(r, path, l))));
+    // In this note itself: each with what went, to go to and to take back.
+    const own = live(r.changes).filter((x) => x.path && x.path === room.here && x.state === 'made'); if (own.length > 0) out.push(h('div', { class: 'thr-own' }, own.map((x) => h('p', { class: 'thr-p' }, h('button', { type: 'button', class: 'thr-to', title: x.why || null, onclick: () => room.to(x) }, changed(x)), ' ', word('Take this back', () => room.act(r, 'back', ids([x])))))));
     const says = c ? c.why : r.say; if (says || c) { const g = room.gloss(r.agent, { kind: '', inferred: false, text: says || '' }); if (c?.words.trim()) g.querySelector('.gx').append(h('p', { class: 'thr-was' }, h('s', null, c.words.length > 320 ? c.words.slice(0, 300) + '…' : c.words))); out.push(g); }
     if (!c) for (const g of live(r.gone)) out.push(h('p', { class: 'thr-gone' }, h('s', null, g.title), ' ', word(g.state === 'made' ? 'Keep it' : 'Let it go', () => room.act(r, g.state === 'made' ? 'back' : 'take', ids([g])))));
     if (!c && lost.length) out.push(h('details', { class: 'thr-lost' }, h('summary', null, `${many(lost.length, 'change')} not put in`), lost.map((x) => h('p', null, h('i', null, x.where), ' ', h('s', null, x.words), ' ', h('b', null, x.instead)))));
