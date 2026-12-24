@@ -21,7 +21,7 @@ const SCENES = 'The gull came first.\n\n***\n\nThe tide came second.\n\n***\n\nT
 
 const checks = [
   () => check('Contents: a scene is called by what is read in it: a caption, the cells of a table, the words of a link, and signs that belong to a word', async () => {
-    const { p } = await open([['One', '![A *lamp* room](pictures/lamp.png)\n\n***\n\n[The almanac](https://example.org/tide) says **so**.\n\n***\n\n| Place | Depth |\n| --- | --- |\n| Bar | two |\n\n***\n\n> - Snake_case and C# \\*stay\\*[^1].\n\n***\n\n![](pictures/lamp.png)\n\n[^1]: Here.\n']]);
+    const { p } = await open([['One', '![A *lamp* room](pictures/lamp.png)\n\nIt burned.\n\n***\n\n[The almanac](https://example.org/tide) says **so**.\n\n***\n\n| Place | Depth |\n| --- | --- |\n| Bar | two |\n\n***\n\n> - Snake_case and C# \\*stay\\*[^1].\n\n***\n\n![](pictures/lamp.png)\n\n[^1]: Here.\n']]);
     await contents(p); equal(await names(p), ['One', 'A lamp room', 'The almanac says so.', 'Place Depth Bar two', 'Snake_case and C# *stay*.', 'Scene 5']);
   }),
   () => check('Contents: a double press goes there and closes, also when what stood above has folded in between', async () => {
@@ -61,7 +61,7 @@ const checks = [
   }),
   () => check('chosen down into the next name, the last paragraph is what is chosen: counted without the footnotes out of sight, and moved', async () => {
     const { a, p } = await open([['One', 'A gull[^1].\n\nThree more words.\n\n[^1]: Seen from the bar at noon.\n'], ['Two', 'Two here.']]); await put(p, 'Three', false); await keys(p, 'Shift+ArrowDown'); equal(await p.evaluate(() => { const { from, to } = AX.state.page.view.state.selection.main; return AX.state.page.view.state.sliceDoc(from, to).includes('Seen from'); }), true, 'the footnote lies in between');
-    await foot(p, /^3 chosen/); await keys(p, 'Alt+ArrowUp'); await within(() => a.files()['01'] === 'Three more words.\n\nA gull[^1].\n\n[^1]: Seen from the bar at noon.\n', 'moved'); equal(a.files()['02'], 'Two here.', 'and nothing else');
+    await foot(p, /^[34] chosen/); /* the name is a word too, when the choice goes over it; the footnote would be six more */ await keys(p, 'Alt+ArrowUp'); await within(() => a.files()['01'] === 'Three more words.\n\nA gull[^1].\n\n[^1]: Seen from the bar at noon.\n', 'moved'); equal(a.files()['02'], 'Two here.', 'and nothing else');
     await p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc.toString(); v.dispatch({ selection: { anchor: d.indexOf('A gull'), head: d.indexOf('noon.') + 5 } }); }); await foot(p, /^8 chosen/);   // a footnote is chosen with its number
   }),
   () => check('beside the page a picture and a canvas stand under their names, and another chapter has no edge of its own in any theme that draws one', async () => {

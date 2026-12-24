@@ -47,7 +47,9 @@ export function makeContents(o) {
   // ---- the list ----
   // A heading is called by its words; a scene by its own first ones, not those of the headings, which have rows themselves.
   const called = (x) => spoken(x.text.replace(/\s+#+\s*$/, '')) || x.text;
-  const first = (sc) => { const t = st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 400)); return (spoken(t.replace(/^(?:#{1,3}[ \t].*(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || spoken(t)).split(' ').slice(0, 8).join(' '); };
+  // What does not end in a sign, like a caption, a date or a table, stands alone.
+  const opening = (t) => { let out = ''; for (const x of t.replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\n[ \t]*\n/)) { const w = spoken(x); if (w) out += (out && ' ') + w; if (w && !/[.!?…,;:–—。！？-]["'”’»)」』]*$/.test(w)) break; } return out; };
+  const first = (sc) => { const t = st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 400)); return (opening(t.replace(/^(?:#{1,3}[ \t].*(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || spoken(t)).split(' ').slice(0, 8).join(' '); };
   const rule = (n, most, goal) => h('i', { class: 'pp-rule', style: `--long:${(n / most * 100).toFixed(2)}%${goal ? `;--goal:${(Math.min(goal, most) / most * 100).toFixed(2)}%` : ''}`, 'data-goal': goal ? '' : null });
   function draw(keep) {
     const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
