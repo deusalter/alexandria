@@ -16,7 +16,7 @@ const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-ui-proposed-'));
 await ensureArchiveLayout(dir);
 const filler = n => Array.from({ length: 9 }, (_, i) => `On night ${n} the keeper wrote down the hour, the wind and the oil, line ${i + 1}.`).join(' ');
 const chapterFile = n => path.join(dir, 'books', 'w-harbour', 'text', `00${n}.json`);
-const chapter = n => ({ id: `t-harbour-${n}`, workId: 'w-harbour', n, title: `Night ${n}`, form: 'prose', footnotes: [{ id: `t-harbour-${n}:fn1`, mark: '1', block: `t-harbour-${n}:1`, paragraphs: ['The oil was counted again.'] }],
+const chapter = n => ({ id: `t-harbour-${n}`, workId: 'w-harbour', n, title: `Night ${n}`, form: 'prose', footnotes: [{ id: `t-harbour-${n}:fn1`, mark: '1', block: `t-harbour-${n}:1`, paragraphs: ['The oil was counted again.'] }, { id: `t-harbour-${n}#fn2`, mark: '2', block: `t-harbour-${n}:2`, paragraphs: ['He signed it twice.'] }],
   blocks: [{ id: `t-harbour-${n}:0`, n: 0, kind: 'p', text: filler(n) }, { id: `t-harbour-${n}:1`, n: 1, kind: 'p', text: `On night ${n} the lamp was put out by the keeper’s own hand, and nobody was told.` }, { id: `t-harbour-${n}:2`, n: 2, kind: 'p', text: `Morning ${n} came late.` }] });
 const chapters = [1, 2, 3, 4].map(n => `t-harbour-${n}`);
 for (const n of [1, 2, 3, 4]) await atomicWriteJson(chapterFile(n), chapter(n));
@@ -49,7 +49,7 @@ try {
   });
 
   // The oldest was proposed before there was a page, by an agent asked inside the app; a claim taken from an errand is none of them.
-  const oldest = await propose(1, 'The first of all.', { source: 'in-app-mcp' }), second = await propose(2, 'He did it himself.'), third = await propose(3, 'Nobody asks why.', { quote: '' });
+  const oldest = await propose(1, 'The first of all.', { source: undefined }), second = await propose(2, 'He did it himself.'), third = await propose(3, 'Nobody asks why.', { quote: '' });
   await proposeNote(dir, 'codex', { target: 't-harbour-4:1', quote: 'nobody was told', note: 'A claim.', reason: 'e-001: Who?' }).then(p => updateProposedNoteStatus(dir, p.id, 'accepted'));
 
   await check('Discoveries leads to them while they wait, and each stands beside its passage', async () => {
@@ -134,6 +134,12 @@ try {
     await page.evaluate(() => dispatchEvent(new Event('focus')));
     await page.locator('.ec', { hasText: 'Written meanwhile.' }).waitFor();
     equal(await chosen(), 'He did it himself.', 'What you were looking at');
+    await open('#discovery');
+    await page.waitForLoadState('networkidle');
+    const before = await link.innerText();
+    await propose(4, 'Written while you look at Discoveries.');
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await waitForCondition(async () => (await link.innerText()) !== before, 'the link does not say that one more waits');
   });
 
   await check('a note whose passage is gone keeps its quotation, and can only be left', async () => {
@@ -150,13 +156,20 @@ try {
       await key('x');
       await page.locator('.ec.on[data-state=left]').waitFor();
       equal(await status(p.id), 'dismissed', p.note + ' after X');
+      await open('#proposed/' + p.id); // Undo gives back what could be done before, and no more
+      await page.locator(gone ? '.ec.on[data-state=left] .ec-none' : '.ec.on[data-state=left]').waitFor();
+      await button('Undo').click();
+      await button('Leave').waitFor();
+      equal(await button('Take').count(), 0, p.note + ' after Undo');
+      await button('Leave').click();
+      await page.locator('.ec.on[data-state=left]').waitFor();
     }
     await atomicWriteJson(chapterFile(4), now);
   });
 
   await check('a note on a footnote or on a whole chapter stands in the margin too', async () => {
-    const foot = await propose(1, 'On the footnote.', { target: 't-harbour-1:fn1', quote: 'counted again' }), whole = await propose(1, 'On the chapter.', { target: 't-harbour-1', quote: '' });
-    for (const [p, words] of [[foot, 'counted again'], [whole, 'On night 1 the keeper']]) {
+    const foot = await propose(1, 'On the footnote.', { target: 't-harbour-1:fn1', quote: 'counted again' }), whole = await propose(1, 'On the chapter.', { target: 't-harbour-1', quote: '' }), second_ = await propose(3, 'On the second footnote.', { target: 't-harbour-3#fn2', quote: 'signed it twice' });
+    for (const [p, words] of [[second_, 'signed it twice'], [foot, 'counted again'], [whole, 'On night 1 the keeper']]) {
       await open('#proposed/' + p.id);
       await page.locator('.leaf .lf-words', { hasText: words }).waitFor();
       await button('Take').click();
@@ -164,10 +177,38 @@ try {
     }
     await open('#reader/t-harbour-1');
     for (const words of ['On the footnote.', 'On the chapter.', 'The first of all.']) await page.locator('.margin.left .gloss[data-taken]', { hasText: words }).waitFor();
+    await open('#reader/t-harbour-3');
+    await page.locator('.margin.left .gloss[data-taken]', { hasText: 'On the second footnote.' }).waitFor();
+  });
+
+  const file = path.join(dir, 'proposals', 'notes.jsonl');
+  await check('two notes to which two computers gave one number are two', async () => {
+    const lines = ['Of one computer.', 'Of the other.'].map((note, i) => JSON.stringify({ id: 'pn-900', at: `2026-01-0${i + 1}T00:00:00.000Z`, agent: 'antigravity', status: 'pending', target: i ? 't-harbour-4:1' : 't-harbour-4:9', textId: 't-harbour-4', workId: 'w-harbour', quote: '', note }) + '\n');
+    await fs.writeFile(file, lines.join(''));
+    await open('#proposed');
+    await page.locator('.ec', { hasText: 'Of one computer.' }).locator('.ec-say').click();
+    await page.locator('.ec.on .ec-none').waitFor();
+    await page.locator('.ec', { hasText: 'Of the other.' }).locator('.ec-say').click();
+    equal([await chosen(), await button('Take').count(), await page.locator('.ec-none').count()], ['Of the other.', 1, 0], 'The other');
+    await button('Take').click();
+    await page.locator('.ec.on[data-state=taken]').waitFor();
+    equal([await chosen(), await states()], ['Of the other.', ['taken', 'open']], 'Taken');
+  });
+  await check('in Habitus the light words of Antigravity stand on their dark slip', async () => {
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=habitus&light=day&nohint#proposed`);
+    await page.locator('.ec.on .ec-say').waitFor();
+    const [ink, slip] = await page.locator('.ec.on .ec-say').evaluate(e => { const s = getComputedStyle(e, '::after'), light = c => c.match(/[\d.]+/g).slice(0, 3).reduce((a, x) => a + +x, 0) / 3; return [light(getComputedStyle(e).color), s.content === 'none' ? 255 : light(s.backgroundColor)]; });
+    if (ink - slip < 120) throw new Error(`the ink is ${ink}, what it stands on ${slip}`);
+  });
+  await check('when everything is taken the page says only its name', async () => {
+    await fs.writeFile(file, JSON.stringify({ id: 'pn-901', at: '2026-01-02T00:00:00.000Z', agent: 'claude', status: 'accepted', target: 't-harbour-4:1', textId: 't-harbour-4', workId: 'w-harbour', quote: '', note: 'Taken long ago.' }) + '\n');
+    await open('#proposed');
+    equal((await page.locator('.mind-empty').innerText()).split(/\s*\n+\s*/), ['Proposed notes', 'Discoveries'], 'What stands there');
   });
 
   await check('with two hundred of them the page opens as quickly as with five', async () => {
-    const file = path.join(dir, 'proposals', 'notes.jsonl'), row = i => JSON.stringify({ id: `pn-${1000 + i}`, date: '2026-01-02', at: `2026-01-02T00:00:00.${String(i).padStart(3, '0')}Z`, agent: ['claude', 'codex', 'antigravity'][i % 3], status: 'pending', target: `t-harbour-${1 + i % 4}:1`, textId: `t-harbour-${1 + i % 4}`, workId: 'w-harbour', quote: 'nobody was told', kind: 'note', note: `Note number ${i}, of a length that such notes have when an agent has something to say about a page.`, source: 'external-mcp' }) + '\n';
+    const row = i => JSON.stringify({ id: `pn-${1000 + i}`, date: '2026-01-02', at: `2026-01-02T00:00:00.${String(i).padStart(3, '0')}Z`, agent: ['claude', 'codex', 'antigravity'][i % 3], status: 'pending', target: `t-harbour-${1 + i % 4}:1`, textId: `t-harbour-${1 + i % 4}`, workId: 'w-harbour', quote: 'nobody was told', kind: 'note', note: `Note number ${i}, of a length that such notes have when an agent has something to say about a page.`, source: 'external-mcp' }) + '\n';
     const took = async n => {
       await fs.writeFile(file, Array.from({ length: n }, (_, i) => row(i)).join(''));
       const all = [];

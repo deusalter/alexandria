@@ -94,6 +94,23 @@ try {
     }
   });
 
+  await check('the oldest, which do not say where they came from, are held to the same; a claim you took from an errand is not', async () => {
+    const old = (more) => propose({ source: undefined, ...more }), whole = await old({ target: 't-lamp-1', quote: 'told of it twice', note: 'Old, in the chapter.' });
+    const taken = await send(whole.id, { status: 'accepted', ...seen(whole) });
+    assert.equal(taken.proposal.place, 't-lamp-1:3');
+    for (const target of ['t-lamp-1:99', 'note:Open/Lamp.md']) {
+      const p = await old({ target, quote: '', note: 'Old, about ' + target }), got = await send(p.id, { status: 'accepted', ...seen(p) });
+      assert.deepEqual([got.status, got.gone, got.proposal.status], [409, true, 'pending'], target);
+    }
+    const claim = await old({ target: 't-lamp-1:99', quote: '', note: 'A claim.', reason: 'e-001: Who?' });
+    assert.equal((await send(claim.id, { status: 'accepted', ...seen(claim) })).status, 200);
+    // What is taken already stays so, also when its passage has gone since.
+    await atomicWriteJson(chapter, { ...text, blocks: text.blocks.slice(0, 2) });
+    const again = await send(whole.id, { status: 'accepted', ...seen(taken.proposal) });
+    assert.deepEqual([again.status, again.proposal], [200, taken.proposal]);
+    await atomicWriteJson(chapter, text);
+  });
+
   await check('the place of a note: a paragraph, a footnote, a chapter, and words with other quotation marks', () => {
     const at = (target, quote = '') => placeOf({ target, quote }, text);
     assert.deepEqual(at('t-lamp-1:1', "The keeper's  own hand"), { place: 't-lamp-1:1', quote: 'The keeper’s own hand' });

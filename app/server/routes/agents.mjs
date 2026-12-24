@@ -38,7 +38,7 @@ import {
 } from '../memory/index.mjs';
 import { getTextById, loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { chapterOfNote, placeOf } from '../../ui/desk/proposed-place.js';
+import { chapterOfNote, ofErrand, placeOf } from '../../ui/desk/proposed-place.js';
 import {
   getExternalMcpStatus,
   changeExternalLimits,
@@ -542,8 +542,7 @@ export const routes = [
       if (status === 'accepted') {
         const its = (await listProposedNotes(archiveDir)).filter((p) => p.id === params.id);
         const p = its.find((x) => was && x.note === was.note) || its[0];
-        // A claim you took from an errand has its passage from there.
-        if (p?.source) {
+        if (p && p.status !== status && !ofErrand(p)) {
           at = placeOf(p, await getTextById(archiveDir, chapterOfNote(p)));
           if (!at) return sendJson(res, 409, { error: 'The passage of this note is gone.', gone: true, proposal: p });
         }

@@ -14,12 +14,13 @@ import { besideABook, chapterOfNote, placeOf } from '../../desk/proposed-place.j
 
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
 const said = x => x.text || (x.lines || []).map(l => (typeof l === 'string' ? l : l.text)).join('\n');
+const key = p => p.id + '/' + p.note; // two computers may have given two notes one number
 const bookOf = p => A.get(p.workId) || A.get(A.get(chapterOfNote(p))?.workId);
 
 export function mount(main, r) {
   const page = h('div', { class: 'page mind errands proposed even' });
   main.append(page);
-  const seen = new Set(r.arg ? [r.arg] : []), // shown while you are here: once decided they stay where they were
+  const seen = new Set(), // shown while you are here: once decided they stay where they were
     gone = new Set(); // their passage is not there any more
   let all = [],
     items = [],
@@ -34,15 +35,16 @@ export function mount(main, r) {
     spread = h('section', { class: 'eo' }, left, right, canvas);
 
   const waits = p => p.status === 'pending';
-  const isLeft = p => p.status === 'dismissed' && !seen.has(p.id);
+  const shown = p => seen.has(key(p)) || p.id === r.arg;
+  const isLeft = p => p.status === 'dismissed' && !shown(p);
   function take() {
     if (!page.isConnected) return;
     if (proposed.failed && !proposed.list) return page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'The proposed notes could not be read.'), b('Try again', loadProposed, 'main big')));
     all = proposed.list || [];
-    for (const p of items) if (waits(p)) seen.add(p.id); // decided in another window, it stays too, and says so
-    items = all.filter(p => waits(p) || seen.has(p.id) || (withLeft && isLeft(p)));
-    chosen = items.find(p => p.id === (chosen?.id || r.arg)) || items[0] || null;
-    if (!all.length) return page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Proposed notes'), h('a', { class: 'mbt main big', href: '#discovery' }, 'Discoveries')));
+    for (const p of items) if (waits(p)) seen.add(key(p)); // decided in another window, it stays too, and says so
+    items = all.filter(p => waits(p) || shown(p) || (withLeft && isLeft(p)));
+    chosen = items.find(p => (chosen ? key(p) === key(chosen) : p.id === r.arg)) || items[0] || null;
+    if (!items.length && !all.some(isLeft)) return page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Proposed notes'), h('a', { class: 'mbt main big', href: '#discovery' }, 'Discoveries')));
     const first = !spread.isConnected;
     if (first) {
       page.replaceChildren(spread, foot);
@@ -62,7 +64,7 @@ export function mount(main, r) {
     if (scroll) el?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
   const step = k => items.length && choose(items[Math.max(0, Math.min(items.length - 1, items.indexOf(chosen) + k))]);
-  const takeable = p => besideABook(p) && !gone.has(p.id);
+  const takeable = p => besideABook(p) && !gone.has(key(p));
 
   let deciding = false;
   async function decide(status) {
@@ -72,7 +74,7 @@ export function mount(main, r) {
     try {
       put(p, (await api('PATCH', '/api/proposals/' + encodeURIComponent(p.id), { status, was: { status: p.status, note: p.note } })).proposal);
     } catch (e) {
-      if (e.data?.gone) gone.add(p.id);
+      if (e.data?.gone) gone.add(key(p));
       if (e.data?.proposal) put(p, e.data.proposal); // decided in another window: as it is now
       else if (e.status === 404) loadProposed();
       else toast(e.message || 'That could not be done. Try again.');
@@ -81,8 +83,8 @@ export function mount(main, r) {
     }
   }
   function put(p, now) {
-    seen.add(p.id);
-    proposed.list = proposed.list.map(x => (x.id === p.id && x.note === p.note ? now : x));
+    seen.add(key(p));
+    proposed.list = proposed.list.map(x => (key(x) === key(p) ? now : x));
     take();
     takenAgain();
   }
@@ -99,7 +101,7 @@ export function mount(main, r) {
       { class: 'ec' + (isOn ? ' on' : ''), 'data-id': p.id, 'data-state': { accepted: 'taken', dismissed: 'left' }[p.status] || 'open' },
       h('p', { class: 'pn-by' }, h('span', { class: 'mk-name', 'data-agent': p.agent }, agentName(p.agent)), work ? h('span', null, nameOf(work)) : null),
       h('button', { type: 'button', class: 'ec-say ' + (isOn ? 'mk-agent' : 'voice'), 'data-agent': p.agent, 'aria-pressed': String(isOn), onclick: () => choose(p, { scroll: false }) }, h('span', null, p.note)),
-      isOn && gone.has(p.id) ? h('p', { class: 'ec-none' }, 'The passage is gone') : null,
+      isOn && gone.has(key(p)) ? h('p', { class: 'ec-none' }, 'The passage is gone') : null,
       isOn
         ? h(
             'div',
@@ -128,9 +130,9 @@ export function mount(main, r) {
     left.scrollTop = top;
     // A button that has done its work is gone: the keyboard goes on from what stands in its place.
     if (held) ([...left.querySelectorAll('button')].find(x => x.textContent === held) || left.querySelector(acted ? '.ec.on .ec-acts button' : '.ec.on .ec-say'))?.focus({ preventScroll: true });
-    const key = chosen ? chosen.id + '/' + chosen.note : 'none';
-    if (key !== drawnLeaf || !book) {
-      drawnLeaf = key;
+    const now = chosen ? key(chosen) : 'none';
+    if (now !== drawnLeaf || !book) {
+      drawnLeaf = now;
       showLeaf(chosen);
     }
     foot.replaceChildren(
@@ -164,12 +166,12 @@ export function mount(main, r) {
     };
     put();
     if (!p) return;
-    const here = () => page.isConnected && chosen?.id === p.id;
+    const here = () => page.isConnected && chosen && key(chosen) === key(p);
     readFor([{ ref: p.target }]).then(came => {
       if (!here()) return;
       const chapter = A.get(chapterOfNote(p));
       // Only what was read can be missed: a chapter that could not be fetched says nothing.
-      if (besideABook(p) && waits(chosen) && (!chapter || chapter.blocks?.length) && !placeOf(p, chapter) && !gone.has(p.id)) (gone.add(p.id), draw());
+      if (besideABook(p) && (!chapter || chapter.blocks?.length) && !placeOf(p, chapter) && !gone.has(key(p))) (gone.add(key(p)), draw());
       if (came) put();
     }, () => {});
   }

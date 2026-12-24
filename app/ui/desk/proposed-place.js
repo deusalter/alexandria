@@ -1,5 +1,8 @@
 /* Where a note an agent proposed stands, by one rule for the page that shows it and for the server that lets you take it. */
 
+/** A claim you took from an errand or from two agents is kept among them, with its passage from there. */
+export const ofErrand = p => !p.source && /^[es]-\d+: /.test(p.reason || '');
+
 const PLAIN = { '‘': "'", '’': "'", '‚': "'", '‛': "'", '“': '"', '”': '"', '„': '"', '‟': '"' };
 /** Spaces of any kind are one space and quotation marks are plain; at: where each letter stood. */
 function fold(text) {

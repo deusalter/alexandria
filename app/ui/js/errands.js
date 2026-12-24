@@ -5,7 +5,7 @@ import { emit, on } from './bus.js';
 import { h } from './dom.js';
 import { arrow, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
-import { ofErrand } from './proposed.js';
+import { ofErrand } from '../desk/proposed-place.js';
 import { go, hrefFor } from './router.js';
 
 export const errands = { list: null, failed: false };
