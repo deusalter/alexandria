@@ -1,0 +1,19 @@
+// The count of what a reading found: a fault counts when both its places are named, a place that only looks like one counts
+// against it, and no program is called unless that is said in so many words.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { equal, ok } from './helpers/bare.mjs';
+import { setConversationRunner } from '../server/agents/cli.mjs';
+import { judged, trial } from '../scripts/team-trial.mjs';
+
+const list = JSON.parse(fs.readFileSync(new URL('./fixtures/salt-assize/faults.json', import.meta.url), 'utf8')), side = ([n, words]) => ({ n, words }), as = (x) => ({ kind: 'x', who: '', why: '', first: side(x.at[0]), ...(x.kind !== 'thread' && { second: side(x.at[1]) }) }); let failed = 0;
+const check = async (name, fn) => { try { await fn(); console.log('PASS: ' + name); } catch (e) { failed++; console.log('FAIL: ' + name + ': ' + String(e.message).slice(0, 400)); } };
+await check('every planted fault is known again, from either side, and none of the sound places is taken for one', () => { const j = judged([...list.faults, ...list.sound].map(as), list); equal(Object.keys(j.hit).length, 12, 'all twelve'); equal([j.false.length, j.other.length], [7, 0], 'and the seven against it'); const turned = as(list.faults[0]); equal(Object.keys(judged([{ ...turned, first: turned.second, second: turned.first }], list).hit), [list.faults[0].id], 'turned round'); });
+await check('half of a fault is none, and what the list does not know is left to a person', () => { const eyes = as(list.faults.find((f) => f.id === 'eyes')), j = judged([{ ...eyes, second: undefined }, { ...eyes, second: side([12, 'In November the pans are let go.']) }], list); equal([Object.keys(j.hit).length, j.other.length], [0, 2], 'neither'); });
+await check('what a whole reading brings back is counted: one that holds, one that only looks like one, one nobody planted', async () => {
+  const place = ([n, words]) => ({ ref: `ms-the-salt-assize/${String(n).padStart(2, '0')}`, words }), say = (x, why) => ({ kind: 'contradiction', who: 'x', first: place(x[0]), second: place(x[1]), why }), of = (l, id) => l.find((f) => f.id === id).at;
+  setConversationRunner(async ({ prompt }) => [...(prompt.includes('"first":<place>') ? [say(of(list.faults, 'eyes'), 'Grey, then brown.'), say(of(list.sound, 'blue'), 'Green or blue.'), say([[1, 'I shall want the tallies of the last twelve years'], [9, 'stand the clerk his dinner']], 'Nobody put that there.')] : prompt.includes('{"in":<') ? [{ in: 1, who: 'Tobit', kind: 'look', says: 'grey eyes', words: 'he had their mother’s eyes, grey as the inside of a shell' }] : []), { end: true }].map((x) => JSON.stringify(x)).join('\n'));
+  const r = await trial(['claude', 'codex'], { real: true }), j = judged(r.found, list); equal([r.state, Object.keys(j.hit), j.false.map((x) => x.id), j.other.map((x) => x.why)], ['done', ['eyes'], ['blue'], ['Nobody put that there.']], JSON.stringify(r.found)); ok(r.calls <= r.most && r.noted === 1, 'and the calls: ' + JSON.stringify([r.calls, r.most, r.noted]));
+});
+await check('it says how many calls it may make and calls nobody', async () => { let n = 0; setConversationRunner(async () => { n++; return '{"end":true}'; }); ok((await trial(['claude', 'codex'])).most >= 4, 'counted'); equal(n, 0, 'nobody'); const r = await trial(['claude'], { real: true }); equal([r.state, r.found, n > 0], ['done', [], true], 'and with the word it does'); const said = execFileSync(process.execPath, [new URL('../scripts/team-trial.mjs', import.meta.url).pathname.replace(/^\/(\w:)/, '$1'), 'claude+codex', 'antigravity'], { encoding: 'utf8', env: { ...process.env, PATH: '' } }); ok(/Nobody was called\./.test(said), said); });
+console.log(failed ? `${failed} failed` : 'All passed'); process.exit(failed ? 1 : 0);
