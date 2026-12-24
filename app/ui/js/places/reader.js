@@ -109,7 +109,7 @@ const context = shell => ({
   foldLeft: () => hand.layout.glosses === 'folded',
   asset,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
-  opens: (P, work) => { if (state.route.surface === 'reader') drawOpening(P, work); },
+  opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
