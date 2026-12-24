@@ -31,7 +31,9 @@ try {
     await press('Control+f'); await page.keyboard.type('mark'); const found = await ear.said({ quiet: 400 }); ok(found.filter((l) => l.startsWith('¶')).length <= 4 && found.at(-1) === '¶ 61 found' && !twice(found).length, JSON.stringify(found));
     await press('Control+h'); await page.keyboard.type('sign', { delay: 20 }); const typed = await ear.said({ quiet: 300 }); ok(!typed.some((l) => /61/.test(l)), 'the number again: ' + JSON.stringify(typed));
     await press('ArrowDown'); once(await press('ArrowDown'), /^mark becomes sign: Paragraph \d+\. Surveyors cut a mark into stone\., option, chosen/, 'a change');
-    for (const i of [3, 4]) { await page.locator('#find-list .pp-leave').nth(i).click(); same(await page.locator('#find-list [aria-selected=true]').count(), 1, 'one is chosen'); } await press('Escape');
+    for (const i of [3, 4]) { await page.locator('#find-list .pp-leave').nth(i).click(); same(await page.locator('#find-list [aria-selected=true]').count(), 1, 'one is chosen'); }
+    same(await page.evaluate(() => { const on = document.querySelector('#find-list [aria-selected=true]'), into = document.querySelector('.pp-second .pp-find'); return [into.getAttribute('aria-activedescendant') === on.id, on.ariaChecked, on.ariaLabel]; }), [true, 'false', null], 'the row left out is the one pointed at, and becomes nothing');
+    await press('Escape');
   });
   await runner.check('A version says when it is from and what has changed since', async () => {
     const DAY = '\\d+ [A-Z][a-z]+ \\d{4}, \\d\\d:\\d\\d', open = async () => { const first = await press('Alt+v'); await page.waitForSelector('.vs-in'); return [...first, ...await ear.said({ quiet: 400 })]; };
