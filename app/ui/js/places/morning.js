@@ -6,6 +6,7 @@ import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
 import { clause, dayOf, head, keepMark, madeFor, near, runs, today } from '../morning.js';
 import { toast } from '../pieces.js';
+import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -149,7 +150,7 @@ function thread(el, big) {
 /** Your note stands in the margin at the height of the words you marked, as far as there is room. */
 function level(lead) {
   const at = lead.querySelector('mark.hl'), margin = lead.querySelector('.mn-margin'), note = margin && margin.querySelector('.mn-note'); if (!note) return;
-  margin.style.paddingTop = '';
+  margin.style.paddingTop = ''; if (margin.getBoundingClientRect().top > lead.querySelector('.mn-marked').getBoundingClientRect().bottom - 1) return; // on a narrow page it stands under them
   const free = margin.lastChild.getBoundingClientRect().top - [...margin.children].at(-2).getBoundingClientRect().bottom, by = at.getClientRects()[0].top - note.getBoundingClientRect().top;
   margin.style.paddingTop = Math.max(0, Math.min(by, free)) + 'px';
 }
@@ -162,6 +163,7 @@ function seen(things) {
 }
 
 export function mount(main, route, ctx) {
+  tellAll();
   const now = new Date(), sheet = h('div', { class: 'mn-sheet scroller' });
   const page = h('div', { class: 'page morning even' }, sheet);
   const name = h('h1', { class: 'mn-day' }, new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(now).replace(',', ''));
@@ -176,7 +178,8 @@ export function mount(main, route, ctx) {
     const made = await madeFor(day);
     if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
   };
-  lay().then(() => (gone ? null : today(now, hand.layout.laid.morning))).then(made => {
+  const laid = () => { const by = hand.layout.laid.morning; return by?.day === dayOf(now) ? by : null; }; // yesterday’s is over, also in a window that was not closed
+  lay().then(() => (gone ? null : today(now, laid()))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
     let placed = () => {}, drawn = formOf(made.things[0]) === 'reading'; // one book is drawn on a page: another place in it, or in a second one, is only its words
@@ -189,7 +192,16 @@ export function mount(main, route, ctx) {
     Object.assign(page.dataset, { lead: formOf(book), side: made.side, rest: rest.length });
     if (formOf(book) === 'reading') { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }
     const under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
-    sheet.append(...(book.kind === 'writing' && made.side === 'r' ? [under, lead] : [lead, under])); // on the other side: your sentence breaks off at the foot of the page
+    const foot = book.kind === 'writing' && made.side === 'r' && !!under; // on the other side: your sentence breaks off at the foot of the page
+    /** Puts what leads and the rest in their order. What has the keyboard keeps it. */
+    const stand = narrow => {
+      const order = foot && !narrow ? [under, lead] : [lead, under], had = document.activeElement;
+      if (foot) page.dataset.side = narrow ? 'l' : 'r';
+      if (order[0].isConnected && (!order[1] || order[1].previousElementSibling === order[0])) return;
+      sheet.append(...order);
+      if (sheet.contains(had)) had.focus({ preventScroll: true });
+    };
+    stand(false);
     page.querySelectorAll('.mn-plate').forEach(el => el._draw());
     seen(made.things);
     // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the rule: what was found takes more of the width,
@@ -216,9 +228,13 @@ export function mount(main, route, ctx) {
     };
     // The first that fits, or else the one that comes nearest to it. Of your own words no more is left out than wins room.
     const settle = () => {
-      let least = Infinity, best;
-      for (const step of STEPS) { const now = over(step); if (now < least) { least = now; best = step; } if (!now) break; }
-      if (best !== STEPS[0] || least) STEPS.some(step => over(best.with(mine, step[mine])) <= least);
+      const css = getComputedStyle(sheet), has = name => !!css.getPropertyValue(name).trim(), below = has('--below'); stand(below || has('--first')); // on a narrow page what leads comes first
+      if (below) over(STEPS[0]); // it is scrolled anyway: nothing is left out
+      else {
+        let least = Infinity, best;
+        for (const step of STEPS) { const now = over(step); if (now < least) { least = now; best = step; } if (!now) break; }
+        if (best !== STEPS[0] || least) STEPS.some(step => over(best.with(mine, step[mine])) <= least);
+      }
       sheet.classList.toggle('is-grown', lead.scrollHeight > lead.clientHeight + 1);
     };
     placed = () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); level(lead); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); };

@@ -7,6 +7,9 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { stateForAgents } from '../graph-private.mjs';
+import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
+import { copyOfChapter } from '../sync/pages.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
@@ -27,6 +30,7 @@ import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 import { dayOf } from '../manuscripts/days.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
+import { unreadIn } from '../morning.mjs';
 import {
   AGENT_IDS,
   normalizeAgentId,
@@ -639,24 +643,31 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       targets.push({ filePath: resolved, chNum });
     };
 
-    if (meta && Array.isArray(meta.chapters)) {
-      for (const ch of meta.chapters) {
-        if (!ch || typeof ch.file !== 'string' || !ch.file.trim()) continue;
-        const chNum = Number.isFinite(ch.n) ? String(ch.n).padStart(2, '0') : ch.file.replace(/\.md$/i, '');
-        try {
-          addTarget(safeResolve(msDir, ch.file), chNum);
-        } catch {}
-      }
+    // A chapter is closed under the number that the Studio shows, whatever its file is called.
+    const top = await fs.readdir(msDir, { withFileTypes: true }).catch(() => []);
+    const mdFiles = top.filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md')).map((d) => d.name)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    const numberOf = new Map(); // file name -> number
+    const declared = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((ch) => ch && typeof ch === 'object');
+    for (const ch of declared) {
+      const found = await findChapterFileOnDisk(msDir, ch, top).catch(() => null);
+      if (!found) continue;
+      numberOf.set(found.file, Number.isFinite(Number(ch.n)) ? String(ch.n).padStart(2, '0') : found.file.replace(/\.md$/i, ''));
+      addTarget(found.fullPath, numberOf.get(found.file));
+    }
+    for (const u of await discoverUnlistedChapters(archiveDir, msId, msDir, declared, new Set(numberOf.keys()), mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1).catch(() => [])) {
+      numberOf.set(u.file, u.nn);
+      addTarget(u.fullPath, u.nn);
     }
 
-    // Also scan undeclared .md files directly in manuscripts/<id>/ (excluding README.md) and legacy chapters/
+    // The rest is no chapter, but may hold the words of one: another version of it, what a rename left, and the files in an old chapters/.
     for (const dir of [msDir, safeResolve(msDir, 'chapters')]) {
       const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const ent of entries) {
-        if (!ent.isFile() || !ent.name.endsWith('.md') || /^readme\.md$/i.test(ent.name)) continue;
+        if (!ent.isFile() || !ent.name.toLowerCase().endsWith('.md') || /^readme\.md$/i.test(ent.name)) continue;
+        const its = dir === msDir ? numberOf.get(copyOfChapter(ent.name, mdFiles)?.matchedSibling) : null;
         const numMatch = /^(\d+)/.exec(ent.name);
-        const chNum = numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, '');
-        addTarget(path.join(dir, ent.name), chNum);
+        addTarget(path.join(dir, ent.name), its || (numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, '')));
       }
     }
 
@@ -1390,6 +1401,7 @@ export async function runConversationTurn(
 
   // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
   let safeState = state;
+  let keptOfPage = [];
   if (state && typeof state === 'object') {
     const exclusionsForState = await getExclusions(resolvedArchiveDir);
     if (exclusionsForState.items.length > 0) {
@@ -1410,7 +1422,7 @@ export async function runConversationTurn(
         if (Object.keys(lo).length > 0) nextState.lastOpen = lo;
         else delete nextState.lastOpen;
       }
-      safeState = nextState;
+      ({ state: safeState, excluded: keptOfPage } = await stateForAgents(resolvedArchiveDir, nextState));
     }
   }
 
@@ -1618,7 +1630,7 @@ export async function runConversationTurn(
       threadId: thread.id,
       place: resolvedPlace,
       items: ledgerItems,
-      excluded: [...(preview.excluded || []), ...priorPrivacy.excluded],
+      excluded: [...(preview.excluded || []), ...priorPrivacy.excluded, ...keptOfPage],
       promptChars: effectivePrompt.length,
     });
 
@@ -1706,6 +1718,7 @@ export async function runConversationTurn(
             agent,
             state: safeState,
             archiveIndex,
+            unread: await unreadIn(resolvedArchiveDir, allowedCandidates),
           })
         : { valid: [], refused: [] };
 
