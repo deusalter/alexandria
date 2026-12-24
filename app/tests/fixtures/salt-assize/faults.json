@@ -1,0 +1,25 @@
+{
+  "faults": [
+    { "id": "eyes", "kind": "contradiction", "of": "Tobit", "at": [[1, "he had their mother’s eyes, grey as the inside of a shell"], [8, "his brown eyes going back to the top"]], "why": "Grey eyes in one chapter, brown in another." },
+    { "id": "scar", "kind": "contradiction", "of": "Ines", "at": [[2, "put out her left hand on to the teeth of a rake"], [9, "stood there with her right hand upon the case, the old scar white across the palm of it"]], "why": "The scar changes hands." },
+    { "id": "key", "kind": "contradiction", "of": "Ines", "at": [[5, "opened her fingers. It made hardly any noise."], [7, "drew the cord over her head, and fitted the key"]], "why": "The only key is in the sea since the night before." },
+    { "id": "promise", "kind": "thread", "of": "Sabeth", "at": [[2, "Before the court sits, you read me what is written against his name."], [2, "“I promise you that. Before the court sits.”"]], "why": "The promise is never kept, broken or thought of again." },
+    { "id": "journey", "kind": "time", "of": "Ines", "at": [[4, "It was two days on the road."], [8, "it was still not ten o’clock when she put up her hand to her cousin’s knocker, on that same Thursday"]], "why": "Two days by cart, one day on foot." },
+    { "id": "wife", "kind": "contradiction", "of": "Corviston", "at": [[5, "I have never been married."], [10, "We’ve been married for twenty-two years"]], "why": "The assessor never married, and then has a wife." },
+    { "id": "dead", "kind": "contradiction", "of": "Perrin Hale", "at": [[6, "They found Perrin Hale on Wednesday morning in the Long Widow."], [11, "Perrin Hale stood under the lintel of his own door with his hat in his hand"]], "why": "He is dead since chapter 6, and nobody finds it strange." },
+    { "id": "penalty", "kind": "rule", "of": "The Assize", "at": [[2, "It is a hanging matter at Marrow Sound to swear to a short measure."], [9, "they had made him pay ten shillings and stand the clerk his dinner"]], "why": "The oath she fears for her life costs another man ten shillings." },
+    { "id": "knows", "kind": "knowledge", "of": "Tobit", "at": [[6, "“I know you wrote forty for forty-six,” said Tobit."], [10, "In all his life he had never had so much as a suspicion of it"]], "why": "He learns in chapter 10 what he told her in chapter 6." },
+    { "id": "return", "kind": "motive", "of": "Ines", "at": [[7, "she would never speak about it again to anybody"], [9, "On the Wednesday morning she came down with her bag packed"]], "why": "Between the vow and the turn nothing happens that would turn her." },
+    { "id": "pans", "kind": "number", "of": "The Sound", "at": [[2, "There were nineteen pans at Marrow Sound"], [12, "All one-and-twenty of them lay open that day"]], "why": "Nineteen pans, then twenty-one." },
+    { "id": "men", "kind": "number", "of": "The Patience", "at": [[2, "with Josse Quarrie at the helm of her and five other men"], [12, "the names of the seven men of the *Patience*"]], "why": "Six men were lost, and seven are on the board." }
+  ],
+  "sound": [
+    { "id": "blue", "at": [[2, "She spoke of the boat as if it had been blue."], [12, "“She was blue,” said Sabeth Orne."]], "why": "Sabeth remembers it wrong, and the book says so." },
+    { "id": "twice", "at": [[5, "he never asked anything twice"], [11, "“Who was hurt by it?” he said again"]], "why": "The book notices it itself." },
+    { "id": "margin", "at": [[3, "in the same round hand: *46*"], [3, "she had put down what each of the houses was owed"]], "why": "Two numbers for one weight: that is the story." },
+    { "id": "stole", "at": [[5, "It is for the man who swears."], [2, "It is a hanging matter at Marrow Sound to swear to a short measure."]], "why": "Both say the same." },
+    { "id": "eighteen", "at": [[6, "All that day they raked the other eighteen"], [2, "There were nineteen pans at Marrow Sound"]], "why": "Nineteen less the one he lay in." },
+    { "id": "hers", "at": [[3, "The eleventh book was in a different hand, she thought."], [3, "Then she saw that it was her own."]], "why": "She does not know her own hand at first." },
+    { "id": "thursdays", "at": [[1, "I shall want the tallies of the last twelve years"], [3, "nobody had looked for eleven years"]], "why": "Twelve books, and the eleventh one back is the year of the boat." }
+  ]
+}
