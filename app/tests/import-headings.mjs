@@ -50,6 +50,11 @@ try {
     const [first] = await book('On the Weather of the Hill', [`<h1>ON THE WEATHER OF THE HILL</h1><h3>INTRODUCTION.</h3>${p}`, `<h2>CHAPTER I. THE GATE</h2>${p}`]);
     assert.deepEqual(first, ['', 'INTRODUCTION', ROAD]);
   });
+  await check('And where the name of a part stands over a chapter that says it once more', async () => {
+    const cantos = (name) => [`<h2>${name.toUpperCase()}</h2><h3>${name}: Canto I</h3>${p}`, `<h3>${name}: Canto II</h3>${p}`], said = (name) => [['', `${name}: Canto I`, ROAD], ['', `${name}: Canto II`, ROAD]];
+    assert.deepEqual(await book('The Two Hills', [...cantos('Winter'), ...cantos('Summer')]), [...said('Winter'), ...said('Summer')]);
+    assert.deepEqual(await book('Of Gates', [`<h2>Hope</h2><h3>Hope of the valley</h3>${p}`]), [['', 'Hope', '#Hope of the valley', ROAD]], 'a line that only begins with the same word is a second line');
+  });
   await check('A second line under the name of a chapter stays on its page', async () => {
     assert.deepEqual(await book('Of the Hill', [`<h2>MEMB. I</h2><h3>Against the Hill itself.</h3>${p}`, `<h2>HIS SECOND BOOK</h2><h3>concerning the ROAD:</h3><h4>To whom it belongs</h4>${p}`]), [['', 'MEMB. I', '#Against the Hill itself.', ROAD], ['', 'HIS SECOND BOOK', '#concerning the ROAD:', '#To whom it belongs', ROAD]]);
   });

@@ -1135,19 +1135,22 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
  * The book's own title over that of its first chapter is a half title: a leaf with nothing but titles on it, as they are left out
  * elsewhere. The chapter begins, and has its name, where it says so itself, "STAVE ONE", "CHAPTER I", "Introduction", or where a heading stands that is as
  * large as those most chapters of this book begin with, in the first chapter with something to read: a title page has no such heading.
+ * So also a part's name over a chapter that says it once more: "INFERNO", and under it "Inferno: Canto I".
  */
 const FIRST_RE = /^(?:(?:chapter|stave|canto|book|part|letter|act|section)\s+(?:the\s+)?(?:1|i|one|first)\b|(?:1|i)\.?$|(?:(?:the|[\p{L}]+[’']s?) )?(?:preface|foreword|introduction|prologue)\.?$)/iu;
 function withoutHalfTitle(sec, isOwn, usual) {   // usual: how large most headings are, or 0
-  const own = sec.heads?.length && isOwn(sec.heads[0].text);
-  if (!own) return;
+  if (!sec.heads?.length) return;
+  const own = isOwn(sec.heads[0].text), part = `${lettersApart(sec.heads[0].text)} `;
   const end = sec.bodyItems.findIndex((it) => it.kind !== 'h' && it.kind !== 'break'), over = [...sec.heads, ...sec.bodyItems.slice(0, end < 0 ? undefined : end)];
-  const from = over.findIndex((it, i) => i > 0 && it.kind === 'h' && (FIRST_RE.test(cleanHeadingTitle(it.text)) || (it.level === usual && (sec.heads[0].level < usual || own === 'whole'))));
+  const next = over[1]?.kind === 'h' ? lettersApart(over[1].text) : '', inPart = next.startsWith(part) && FIRST_RE.test(next.slice(part.length));
+  const from = inPart ? 1 : !own ? -1 : over.findIndex((it, i) => i > 0 && it.kind === 'h' && (FIRST_RE.test(cleanHeadingTitle(it.text)) || (it.level === usual && (sec.heads[0].level < usual || own === 'whole'))));
   if (from < 0) return;
   let to = from; while (over[to]?.kind === 'h') to++;
   sec.heads = over.slice(from, to); sec.leadingHeadings = sec.heads.map((h) => h.text);
   sec.bodyItems = [...over.slice(to), ...(end < 0 ? [] : sec.bodyItems.slice(end))];
-  if (isOwn(sec.tocTitle)) sec.tocTitle = '';
+  if (isOwn(sec.tocTitle) || lettersOf(sec.tocTitle) === lettersOf(over[0].text)) sec.tocTitle = '';
 }
+const lettersApart = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** Whether a heading is the title of the book, or as much of it as a half title gives: "THE BROTHERS GRIMM FAIRY TALES" of "Grimms' Fairy Tales". */
 function ownTitle(title) {
   const words = (t) => String(t || '').toLowerCase().replace(/[’']s?\b/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/(..)s$/, '$1'));
@@ -1161,7 +1164,7 @@ function ownTitle(title) {
 
 /** The headings at the beginning of a chapter that its name and its number do not say: "MEMB. VIII", and under it "Against Melancholy itself". */
 function unsaidHeadings(sec, { label, title }) {
-  const plain = (t) => ` ${String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `, said = plain(`${label} ${title}`);
+  const plain = (t) => ` ${lettersApart(t)} `, said = plain(`${label} ${title}`);
   return (sec.heads || []).filter((it) => {
     const own = parseExplicitChapterInfo(it.text), t = own && own.label === label ? own.rest : cleanHeadingTitle(it.text);
     return plain(t).trim() && !said.includes(plain(t)) && !isContentsHeading(it);
