@@ -1509,6 +1509,12 @@ function cyclePalette() {
   applyPalette(old);
   flash(`INK ${pal().name} — ${pal().note}`);
 }
+/** Day or night outside: the other plate is printed over this one. What is chosen, open or arranged stays, and so does an agent's ink. */
+function turnPlate(night) {
+  const old = palCols(pal());
+  palI = PALETTES.findIndex((p) => p.id === (night ? 'night' : 'proof'));
+  applyPalette(old);
+}
 function applyPalette(old) {
   const p = pal(), r = document.documentElement.style;
   r.setProperty('--paper', p.paper); r.setProperty('--ink', p.ink); r.setProperty('--field', p.field); r.setProperty('--red', p.red); r.setProperty('--agent', p.agent);
@@ -2532,11 +2538,10 @@ function captureUserState() {
   const logZ = Number.isFinite(cam.tLogZ) ? cam.tLogZ : cam.logZ;
   const relZ = Math.exp(logZ) / z0;
   const atHome = Math.abs(relZ - 1) < 0.03 && Math.hypot(cam.x - home.x, cam.y - home.y) < 30;
-  return { camX: cam.x, camY: cam.y, logZ, relZ, atHome, selected, palI };
+  return { camX: cam.x, camY: cam.y, logZ, relZ, atHome, selected };
 }
 function restoreUserState(snap, instant = false) {
   if (!snap) return;
-  if (snap.palI != null && snap.palI !== palI) { palI = snap.palI; applyPalette(null); }
   if (snap.selected != null && snap.selected >= 0 && snap.selected < N) {
     if (selected !== snap.selected) { selected = snap.selected; setFocusNode(snap.selected); openPanel(snap.selected); }
   } else if (selected >= 0) {
@@ -3267,7 +3272,7 @@ Promise.race([document.fonts.load('11px "Departure Mono"'), new Promise((r) => s
   .then(() => sched.loop(frame));
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); $('#fail').hidden = false; $('#fail .why').textContent = 'The graphics context was lost. Reload to print the plate again.'; });
 
-// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
+// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep' | 'late', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }.
 window.addEventListener('message', async (e) => {
   const m = e.data;
@@ -3280,6 +3285,7 @@ window.addEventListener('message', async (e) => {
     else if (m.op === 'stepBack') { ok = !!window.graph.back(); }
     else if (m.op === 'legend') { toggleLegend(m.on == null ? undefined : !!m.on); sched.wake(); ok = true; }
     else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
+    else if (m.op === 'late') { turnPlate(!!m.on); sched.wake(); ok = true; }
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });
