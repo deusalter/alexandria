@@ -111,9 +111,9 @@ export function makeCiting(room) {
   const inBody = (state, pos) => { const s = section(state, indexAt(state, pos)); return !!s && s.kind === 'chapter' && pos > s.head; };
   function look(state) {
     const r = state.selection.main; if (!r.empty || !inBody(state, r.head)) return null; const line = state.doc.lineAt(r.head), pic = pictureIn(line.text), text = pic ? pic.caption : line.text, start = line.from + (pic ? pic.a : 0), t = r.head >= start && typed(text.slice(0, r.head - start)); if (!t) return null;   // in a caption, only its own words
-    const from = start + t.at, rest = text.slice(r.head - start), within = /^[^[\]\n]*\]/.exec(rest), before = text.slice(0, t.at), opened = before.lastIndexOf('[') > before.lastIndexOf(']') && within;
+    const from = start + t.at, rest = text.slice(r.head - start), within = /^[^[\]\n]*\]/.exec(rest), before = text.slice(0, t.at), begun = before.lastIndexOf('[') > before.lastIndexOf(']'), opened = begun && within, loose = begun && !within && t.at - before.lastIndexOf('[') < 80;   // loose: "[see @" and nothing closes it yet
     const tail = opened ? /^[^\];]*/.exec(rest)[0] : ''; let { query, place } = t; if (tail && place == null) { const c = (query + tail).indexOf(','); if (c < 0) query += tail; else { place = (query + tail).slice(c + 1).trim(); query = (query + tail).slice(0, c).trim(); } } else if (tail) place = (place + tail).trim();
-    return { from, to: r.head + tail.length, query, place, inside: !!opened, end: opened ? r.head + within[0].length : null };
+    return { from, to: r.head + tail.length, query, place, loose, inside: !!opened, end: opened ? r.head + within[0].length : null };
   }
   function offer(view) {
     if (dead) return; const now = view.hasFocus || box.contains(document.activeElement) ? look(view.state) : null; if (!now) { shut = null; return hide(); } if (shut === now.from) return hide();
@@ -156,7 +156,7 @@ export function makeCiting(room) {
   async function take(view) {
     const r = list[on], now = at; if (!r || !now) return; hide(); if (!inBody(view.state, now.from)) return; let key = r.key;
     if (!key) { try { const { source } = await room.api('POST', '/api/works/' + encodeURIComponent(r.workId) + '/source'); key = source.id; known = null; sources().catch(() => {}); } catch (e) { return room.say('It could not be cited. ' + e.message); } if (dead || !inBody(room.view().state, now.from) || room.view().state.sliceDoc(now.from, now.from + 1) !== '@') return; }
-    const insert = now.inside ? `@${key}${now.place ? ', ' + now.place : ''}` : citation(key, now.place), end = now.inside ? now.end - now.to : 0;
+    const insert = now.inside ? `@${key}${now.place ? ', ' + now.place : ''}` : citation(key, now.place).slice(now.loose ? 1 : 0), end = now.inside ? now.end - now.to : 0;
     view.dispatch({ changes: { from: now.from, to: now.to, insert }, selection: { anchor: now.from + insert.length + end }, userEvent: 'input.cite', scrollIntoView: true }); view.focus(); room.announce?.('Cited.'); ask(0);
   }
   const offering = () => !box.hidden && list.length;

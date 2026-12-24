@@ -4,7 +4,7 @@ import { Facet, RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirr
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { directionOf, EAST, languageOf } from '../js/script.js';
 import { places, indexAt } from './text.js';
-import { pictureIn } from './picture.js';
+import { captioned, pictureIn } from './picture.js';
 
 // ---- what each line is ----
 export const DEF = /^\[\^([^\]\s]+)\]:(\s|$)/, LI = /^\s*(?:([-*+])|(\d{1,9})[.)])\s+/;
@@ -87,6 +87,12 @@ export function pieces(text, base = 0, out = []) {
   return out;
 }
 export const LEAD = { h: /^#{1,3}\s+/, q: /^>\s?/, li: LI };
+// The words of a text without any of its signs: of a picture its caption, of a table its cells, of a link what it is called by.
+export const spoken = (text) => captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')).split('\n').map((l) => {
+  if (/^\s*\|?\s*:?-{3,}[\s|:-]*$/.test(l)) return ''; const row = /^\s*\|/.test(l), lead = /^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/.exec(l)?.[0].length || 0; let out = '', at = lead;
+  const off = pieces(l.slice(lead), lead).flatMap((p) => (p.a ? [[p.from, p.from + p.a], [p.to - p.b, p.to]] : [[p.from, p.kind === 'esc' ? p.from + 1 : p.to]])).sort((a, b) => a[0] - b[0]);
+  for (const [a, b] of off) { out += l.slice(at, Math.max(at, a)); at = Math.max(at, b); } out = (out + l.slice(at)).replace(/!?\[([^\]]*)\]\([^()\s]*\)/g, '$1'); return row ? out.replace(/\|/g, ' ') : out;
+}).join(' ').replace(/\s+/g, ' ').trim();
 
 // ---- drawing ----
 class Sign extends WidgetType {

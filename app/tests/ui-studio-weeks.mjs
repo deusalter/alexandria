@@ -1,0 +1,73 @@
+// What somebody meets in the first weeks of writing in the Studio: small things in Contents, in Find, at the foot and
+// beside the page. Every check has its own archive.
+import fs from 'node:fs';
+import path from 'node:path';
+import { openStudio, equal, ok } from './helpers/studio.mjs';
+
+const t = await openStudio(), { check } = t.runner, PANEL = '.desk-panel:not([hidden])', ROW = PANEL + ' .pp-row';
+async function open(chapters, n = '01', { theme = 'mordant', ...how } = {}, fill = null) {
+  const a = await t.archive({ title: 'Harbours', chapters: chapters.map(([title, text], i) => ({ n: i + 1, title, text })) }); await fill?.(a);
+  const p = t.watch(await (await t.context(how)).newPage()); await p.goto(`${a.base}/ui/index.html?theme=${theme}&nohint#studio/${t.MS}/${n}`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view && document.querySelector('.read-n')?.textContent); await p.evaluate(() => document.fonts.ready); return { a, p };
+}
+const settle = (p) => p.evaluate(() => new Promise((r) => { let n = 6; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); }));
+const within = async (what, name) => { for (let i = 0; i < 160; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name); };
+const put = (p, text, whole = true) => p.evaluate(([text, whole]) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + (whole ? text.length : 0); v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, [text, whole]);
+const before = (p) => p.evaluate(() => { const v = AX.state.page.view, h = v.state.selection.main.head; return v.state.sliceDoc(Math.max(0, h - 6), h); }), doc = (p) => p.evaluate(() => AX.state.page.view.state.doc.toString());
+const names = (p) => p.$$eval(ROW + ' .pp-t', (l) => l.map((x) => x.firstChild.textContent)), chosen = (p) => p.textContent(ROW + '[aria-selected=true] .pp-t'), keys = async (p, ...l) => { for (const k of l) await p.keyboard.press(k); await settle(p); };
+const contents = async (p) => { await p.keyboard.press('Alt+c'); await p.waitForSelector(ROW); }, box = async (p, text) => { const b = await p.locator(ROW, { hasText: text }).first().boundingBox(); return { ...b, mid: b.y + b.height / 2 }; };
+const SCENES = 'The gull came first.\n\n***\n\nThe tide came second.\n\n***\n\nThe boat came third.\n';
+
+const checks = [
+  () => check('Contents: a scene is called by what is read in it: a caption, the cells of a table, the words of a link, and signs that belong to a word', async () => {
+    const { p } = await open([['One', '![A *lamp* room](pictures/lamp.png)\n\n***\n\n[The almanac](https://example.org/tide) says **so**.\n\n***\n\n| Place | Depth |\n| --- | --- |\n| Bar | two |\n\n***\n\n> - Snake_case and C# \\*stay\\*[^1].\n\n***\n\n![](pictures/lamp.png)\n\n[^1]: Here.\n']]);
+    await contents(p); equal(await names(p), ['One', 'A lamp room', 'The almanac says so.', 'Place Depth Bar two', 'Snake_case and C# *stay*.', 'Scene 5']);
+  }),
+  () => check('Contents: a double press goes there and closes, also when what stood above has folded in between', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => `Scene ${i + 1} is here.`).join('\n\n***\n\n'), { p } = await open([['One', many], ['Two', 'Two here.'], ['Three', 'Three here.'], ['Four', 'Four here.']]);
+    await contents(p); const b = await box(p, 'Four'); await p.mouse.dblclick(b.x + 60, b.mid); await p.waitForFunction((s) => !document.querySelector(s), PANEL); await p.waitForFunction(() => AX.state.page.view.hasFocus); await p.keyboard.type('Yes. '); ok((await doc(p)).includes('Yes. Four here.'), 'and you write there');
+  }),
+  () => check('Contents: undo leaves you on what you had moved, a scene or a heading, and doing it again too', async () => {
+    const { p } = await open([['One', SCENES], ['Two', 'Begin.\n\n## Bow\n\nA.\n\n## Stern\n\nB.\n']]);
+    await contents(p); await keys(p, 'ArrowDown', 'Alt+ArrowDown', 'Alt+ArrowDown'); equal((await names(p))[3], 'The gull came first.', 'moved twice');
+    for (const [key, at] of [['Control+z', 2], ['Control+z', 1], ['Control+y', 2]]) { await keys(p, key); equal([await chosen(p), (await names(p)).indexOf('The gull came first.')], ['The gull came first.', at], key); }
+    await p.locator(ROW + '.chapter', { hasText: 'Two' }).click(); await p.waitForSelector(ROW + '.head'); await keys(p, 'ArrowDown', 'Alt+ArrowDown'); equal([await chosen(p), (await names(p)).slice(-2)], ['Bow', ['Stern', 'Bow']], 'a heading'); await keys(p, 'Control+z'); equal([await chosen(p), (await names(p)).slice(-2)], ['Bow', ['Bow', 'Stern']], 'and back');
+  }),
+  () => check('Contents: Esc leads back to your word, also when another scene was moved past it', async () => {
+    const { a, p } = await open([['One', SCENES]]); await put(p, 'The boat'); await contents(p); await keys(p, 'ArrowDown', 'ArrowDown', 'Alt+ArrowDown'); await within(() => a.files()['01'] === 'The gull came first.\n\n***\n\nThe boat came third.\n\n***\n\nThe tide came second.\n', 'moved past it'); await keys(p, 'Escape'); equal(await before(p), 'e boat', 'where you were');
+  }),
+  () => check('Contents: what is carried out at the side is let go, and nothing moves', async () => {
+    const { p } = await open([['One', SCENES], ['Two', 'Two here.']]), was = await doc(p); await contents(p); const from = await box(p, 'The gull'), to = await box(p, 'The boat'), pane = await p.locator(PANEL).boundingBox();
+    const carry = async (x) => { await p.mouse.move(from.x + 60, from.mid); await p.mouse.down(); await p.mouse.move(from.x + 60, from.mid + 9); await p.mouse.move(to.x + 60, to.y + to.height - 2); equal(await p.isVisible(PANEL + ' .pp-gap'), true, 'it would go here'); await p.mouse.move(x, to.y + to.height - 2); };
+    await carry(pane.x + pane.width + 120); equal(await p.isVisible(PANEL + ' .pp-gap'), false, 'and nowhere out there'); await p.mouse.up(); await settle(p); equal(await doc(p), was, 'nothing has moved');
+    await carry(pane.x + pane.width + 120); await p.mouse.move(to.x + 60, to.y + to.height - 2); await p.mouse.up(); await settle(p); equal((await names(p)).slice(1, 4), ['The tide came second.', 'The boat came third.', 'The gull came first.'], 'brought back in, it goes');
+  }),
+  () => check('Find says which one of how many, goes back with Shift, and a press on a line leaves the list open', async () => {
+    const { p } = await open([['One', 'A gull. Two gulls. No gull at all.']]), which = () => p.$eval(PANEL + ' .pp-count', (el) => [...el.children].map((x) => x.firstChild?.data || '').join('')), at = () => p.evaluate(() => AX.state.page.view.state.selection.main.from), text = await doc(p), hit = (n) => { let k = -1; for (let i = 0; i < n; i++) k = text.indexOf('gull', k + 1); return k; }, there = (n) => p.waitForFunction((x) => AX.state.page.view.state.selection.main.from === x, hit(n));
+    await put(p, 'A gull', false); await p.keyboard.press('Control+f'); await p.keyboard.type('gull'); await p.waitForFunction((s) => document.querySelectorAll(s).length === 3, ROW); equal(await which(), '1 of 3');
+    await p.keyboard.press('F3'); await there(1); await p.keyboard.press('F3'); await there(2); equal(await which(), '2 of 3', 'on'); await p.keyboard.press('Shift+F3'); await there(1); await p.keyboard.press('Shift+F3'); await there(3); equal(await which(), '3 of 3', 'back, and round');
+    await p.click(ROW + ' >> nth=1'); await there(2); equal([await p.isVisible(PANEL), await which(), await p.evaluate(() => document.activeElement.getAttribute('aria-label'))], [true, '2 of 3', 'Find'], 'the list stays'); await p.keyboard.press('Escape'); await p.waitForFunction((s) => !document.querySelector(s), PANEL); equal(await at(), hit(2), 'and so do you');
+    await p.evaluate(() => AX.state.page.view.focus()); await p.keyboard.press('Shift+F3'); await there(1); await p.keyboard.press('F3'); await there(2); await p.keyboard.press('Control+Shift+g'); await there(1);
+    await p.keyboard.press('Control+f'); await p.waitForSelector(ROW); await p.dblclick(ROW + ' >> nth=2'); await p.waitForFunction((s) => !document.querySelector(s), PANEL); await there(3); equal(await p.evaluate(() => AX.state.page.view.hasFocus), true, 'pressed twice, it goes there');
+  }),
+  () => check('the numbers at the foot are whole in every window, and those of today stay longest', async () => {
+    const { p } = await open([['The Weighbridge at the End of the Road', Array.from({ length: 1200 }, (_, i) => 'word' + i).join(' ')]]); await contents(p); const field = '.pp-goal[aria-label="Words you want in a day"]'; await p.fill(field, '1500'); await p.locator(field).blur(); await p.keyboard.press('Escape'); await p.waitForFunction(() => /today$/.test(document.querySelector('.read-n').textContent));
+    let less = 0; for (const width of [1600, 1360, 1280, 1200, 1140, 1080, 1020, 960, 900]) {
+      await p.setViewportSize({ width, height: 800 }); await p.waitForFunction((w) => document.querySelector('.writing-page').clientWidth <= w, width); await settle(p); let x = null; const look = () => p.evaluate(() => { const n = document.querySelector('.read-n'), m = document.querySelector('.desk-host .middle'), a = n.getBoundingClientRect(), b = n.parentNode.getBoundingClientRect(); return { says: n.textContent, seen: m.checkVisibility(), cut: Math.round(Math.max(a.right - b.right, b.left - a.left)) }; });
+      await within(async () => { x = await look(); return !x.seen || x.cut <= 1; }, 'whole at ' + width); if (width === 1600) equal(x.says, '1,200 words  ·  0 of 1,500 today', 'all of it'); if (!x.seen) continue; ok(/0 of 1,500 today$/.test(x.says), `${width}: ${x.says}`); if (!/words/.test(x.says)) less++;
+    }
+    console.log('     in ' + less + ' of them the words of the chapter gave way'); await p.setViewportSize({ width: 1600, height: 800 }); await p.waitForFunction(() => /words.*today$/.test(document.querySelector('.read-n').textContent));
+  }),
+  () => check('chosen down into the next name, the last paragraph is what is chosen: counted without the footnotes out of sight, and moved', async () => {
+    const { a, p } = await open([['One', 'A gull[^1].\n\nThree more words.\n\n[^1]: Seen from the bar at noon.\n'], ['Two', 'Two here.']]); await put(p, 'Three', false); await keys(p, 'Shift+ArrowDown'); equal(await p.evaluate(() => { const { from, to } = AX.state.page.view.state.selection.main; return AX.state.page.view.state.sliceDoc(from, to).includes('Seen from'); }), true, 'the footnote lies in between');
+    await p.waitForFunction(() => /^3 chosen/.test(document.querySelector('.read-n').textContent)); await keys(p, 'Alt+ArrowUp'); await within(() => a.files()['01'] === 'Three more words.\n\nA gull[^1].\n\n[^1]: Seen from the bar at noon.\n', 'moved'); equal(a.files()['02'], 'Two here.', 'and nothing else');
+    await p.evaluate(() => { const v = AX.state.page.view, d = v.state.doc.toString(); v.dispatch({ selection: { anchor: d.indexOf('A gull'), head: d.indexOf('noon.') + 5 } }); }); await p.waitForFunction(() => /^8 chosen/.test(document.querySelector('.read-n').textContent));   // a footnote is chosen with its number
+  }),
+  () => check('beside the page a picture and a canvas stand under their names, and another chapter has no edge of its own in any theme that draws one', async () => {
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'), { p } = await open([['One', 'Nobody spoke.'], ['Two', 'Two here.']], '01', { theme: 'zwischenraum', viewport: { width: 1500, height: 800 } }, async (a) => { await a.api('POST', '/api/notes/file', { folder: 'Coast', title: 'Log', content: 'See [[kelp.png]] and [[Chart.canvas]].\n' }); const at = path.join(a.dir, 'memory', 'notes', 'Coast'); fs.writeFileSync(path.join(at, 'kelp.png'), PNG); fs.writeFileSync(path.join(at, 'Chart.canvas'), JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Bar', x: 0, y: 0, width: 200, height: 80 }], edges: [] })); });
+    const take = async (word) => { await p.click('.beside-name'); await p.waitForSelector('.beside-book'); await p.keyboard.type(word); await p.waitForFunction((w) => document.querySelector('.beside-book .begin-name')?.textContent.toLowerCase() === w, word); await p.keyboard.press('Enter'); }, says = (n) => p.waitForFunction((n) => document.querySelector('.beside-name').textContent === n, n);
+    await put(p, 'Nobody'); await p.keyboard.press('Alt+b'); await p.waitForSelector('.beside-book'); await p.keyboard.type('two'); await p.keyboard.press('Enter'); await p.waitForSelector('.second .cm-content'); equal(await p.evaluate(() => ['::before', '::after'].map((x) => getComputedStyle(document.querySelector('.writing-page.second'), x).display)), ['none', 'none'], 'one sheet');
+    for (const [i, name] of [[0, 'kelp.png'], [1, 'Chart']]) { await take('log'); await p.waitForSelector('.note-beside a.wl'); await p.locator('.note-beside a.wl').nth(i).click(); await says(name); }
+  }),
+];
+await Promise.all([0, 1, 2, 3].map(async () => { while (checks.length) await checks.shift()(); }));
+await t.finish();
