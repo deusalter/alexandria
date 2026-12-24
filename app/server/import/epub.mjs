@@ -1120,6 +1120,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
       tocAncestors: sec.tocAncestors,
       matchedFrags: sec.matchedFrags,
       leadingHeadings: headingTexts,
+      heads: leadingHeadings,
       bodyItems,
       footnoteById,
       footnoteEntries,
@@ -1127,6 +1128,43 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
       docLang: sec.docLang,
       metaFlags,
     };
+  });
+}
+
+/**
+ * The book's own title over that of its first chapter is a half title: a leaf with nothing but titles on it, as they are left out
+ * elsewhere. The chapter begins, and has its name, where it says so itself, "STAVE ONE", "CHAPTER I", or where a heading stands that is as
+ * large as those most chapters of this book begin with, in the first chapter with something to read: a title page has no such heading.
+ */
+const FIRST_RE = /^(?:(?:chapter|stave|canto|book|part|letter|act|section)\s+(?:the\s+)?(?:1|i|one|first)\b|(?:1|i)\.?$)/i;
+function withoutHalfTitle(sec, isOwn, usual) {   // usual: how large most headings are, or 0
+  const own = sec.heads?.length && isOwn(sec.heads[0].text);
+  if (!own) return;
+  const end = sec.bodyItems.findIndex((it) => it.kind !== 'h' && it.kind !== 'break'), over = [...sec.heads, ...sec.bodyItems.slice(0, end < 0 ? undefined : end)];
+  const from = over.findIndex((it, i) => i > 0 && it.kind === 'h' && (FIRST_RE.test(cleanHeadingTitle(it.text)) || (it.level === usual && (sec.heads[0].level < usual || own === 'whole'))));
+  if (from < 0) return;
+  let to = from; while (over[to]?.kind === 'h') to++;
+  sec.heads = over.slice(from, to); sec.leadingHeadings = sec.heads.map((h) => h.text);
+  sec.bodyItems = [...over.slice(to), ...(end < 0 ? [] : sec.bodyItems.slice(end))];
+  if (isOwn(sec.tocTitle)) sec.tocTitle = '';
+}
+/** Whether a heading is the title of the book, or as much of it as a half title gives: "THE BROTHERS GRIMM FAIRY TALES" of "Grimms' Fairy Tales". */
+function ownTitle(title) {
+  const words = (t) => String(t || '').toLowerCase().replace(/[’']s?\b/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/(..)s$/, '$1'));
+  const whole = lettersOf(title), main = words(title.split(/\s*[:;/—–]\s*/)[0]);
+  return (t) => {
+    const letters = lettersOf(t), said = words(t);
+    if (letters && (letters === whole || (main.length > 1 && said.length <= main.length + 3 && main.every((w) => said.includes(w))))) return 'whole';
+    return letters.length >= 8 && whole.includes(letters) ? 'part' : '';
+  };
+}
+
+/** The headings at the beginning of a chapter that its name and its number do not say: "MEMB. VIII", and under it "Against Melancholy itself". */
+function unsaidHeadings(sec, { label, title }) {
+  const plain = (t) => ` ${String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `, said = plain(`${label} ${title}`);
+  return (sec.heads || []).filter((it) => {
+    const own = parseExplicitChapterInfo(it.text), t = own && own.label === label ? own.rest : cleanHeadingTitle(it.text);
+    return plain(t).trim() && !said.includes(plain(t)) && !isContentsHeading(it);
   });
 }
 
@@ -1674,7 +1712,11 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   }
 
   // 6. Derive chapter headings & build unique IDs while strictly preserving reading order in filenames (001.json, 002.json, ...)
+  const levels = orderedSections.map((s) => s.heads?.[0]?.level).filter(Boolean), usual = [...new Set(levels)].find((l) => levels.filter((x) => x === l).length * 2 > levels.length);
+  const first = orderedSections.find((s) => s.matter !== 'back' && wordsIn(s.bodyItems) >= 100);
+  for (const sec of orderedSections) withoutHalfTitle(sec, ownTitle(title), sec === first ? usual : 0);
   const headingsInfo = orderedSections.map((sec, idx) => deriveChapterHeading(sec, idx + 1));
+  orderedSections.forEach((sec, i) => { const more = unsaidHeadings(sec, headingsInfo[i]); if (more.length) sec.bodyItems = [...more, ...sec.bodyItems]; });
 
   // Decide whether body chapters use explicit chapter numbers for their IDs (e.g. t-moby-dick-42)
   const bodyCount = bodySections.length > 0 ? bodySections.length : orderedSections.length;
