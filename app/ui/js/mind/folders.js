@@ -533,18 +533,31 @@ const PART = 200, // so many notes of a folder at a time
   come = new Map(); // folder → how many of them you had come to
 let back = 0; // where you were in the page that Back has brought you to
 on('route', o => (back = o?.restore || 0));
+/* A row's height is only guessed until it is seen, so a place in a long folder is a row and how far down it stood. */
+const opened = new Map(), // folder → the row you opened
+  spot = (list, row) => row && { href: row.getAttribute('href'), top: row.getBoundingClientRect().top - list.getBoundingClientRect().top },
+  inSight = list => [...list.querySelectorAll('a.fp-row')].find(a => a.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
+function putBack(list, at) {
+  const row = at && [...list.querySelectorAll('a.fp-row')].find(a => a.getAttribute('href') === at.href),
+    put = () => (list.scrollTop += spot(list, row).top - at.top);
+  if (!row) return false;
+  put();
+  requestAnimationFrame(() => row.isConnected && requestAnimationFrame(() => row.isConnected && put())); // the rows round it have their height now
+  return true;
+}
 /** The folder on the page: its notes, the last one written on first. */
 export async function contents(P) {
   P.redrawFolder = async () => {
     const old = P.leaf.firstElementChild;
     if (!old || !getSelection().isCollapsed) return;
     const top = old.scrollTop,
+      at = top ? spot(old, inSight(old)) : null,
       held = old.contains(document.activeElement) && document.activeElement.getAttribute('href');
     await contents(P);
     if (P.leaf.lastElementChild === old) return;
     old.remove();
     const now = P.leaf.firstElementChild;
-    now.scrollTop = top;
+    if (!putBack(now, at)) now.scrollTop = top;
     if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
   };
   // As many as you had come to: you may be back from one of them, or something in the folder has changed.
@@ -619,14 +632,20 @@ export async function contents(P) {
   P.leaf.append(
     h(
       'div',
-      { class: 'fp scroller' },
+      {
+        class: 'fp scroller',
+        onclick: e => {
+          const row = e.target.closest('a.fp-row');
+          if (row) opened.set(P.folder, spot(e.currentTarget, row));
+        },
+      },
       h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
       some,
       late,
       some.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
-  if (back && P.leaf.children.length === 1) P.leaf.firstElementChild.scrollTop = back;
+  if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || (P.leaf.firstElementChild.scrollTop = back);
   back = 0;
 }
 

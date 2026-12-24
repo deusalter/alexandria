@@ -61,9 +61,11 @@ try {
     runner.check('A long folder of notes is as long as it was when you come back, and when something in it changes', async () => {
       const { page, close } = await open('#human-memory/f/Coast', '.fp-row'), rows = () => page.locator('.fp-row').count(); equal(await rows(), 200, 'at first');
       await page.locator('.fp button', { hasText: 'more' }).click(); await page.waitForFunction(() => document.querySelectorAll('.fp-row').length === 400); const name = await page.locator('.fp-row').nth(350).getAttribute('href');
+      await page.evaluate(() => addEventListener('click', (e) => { const row = e.target.closest?.('.fp-row'); if (row) window.stood = row.getBoundingClientRect().top; }, true));
       await page.locator('.fp-row').nth(350).click(); await page.waitForFunction((h) => location.hash === h, name); await page.goBack(); await page.waitForFunction(() => document.querySelectorAll('.fp-row').length === 400);
-      await page.waitForFunction((h) => { const r = document.querySelector(`.fp-row[href="${h}"]`).getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight; }, name);
+      const stands = () => page.waitForFunction((h) => Math.abs(document.querySelector(`.fp-row[href="${h}"]`).getBoundingClientRect().top - window.stood) < 3, name); await stands();
       put('memory/notes/Coast/New bay.md', 'It is new.\n'); await page.waitForFunction(() => /New bay/.test(document.querySelector('.fp-row')?.textContent)); equal(await rows(), 400, 'after a change');
+      await stands();
       await page.locator('.fp button', { hasText: '31 more' }).click(); await page.waitForFunction(() => document.querySelectorAll('.fp-row').length === 431 && !document.querySelector('.fp button')); await close();
     }),
   ]);
