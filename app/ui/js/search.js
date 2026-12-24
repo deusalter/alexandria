@@ -78,8 +78,8 @@ async function notes(words, signal) {
 }
 /** A note as it is on its page, from the first part that says it. Its links are words here. */
 async function readNote(x, was) {
-  const by = terms, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
-  if (by !== terms) return; // you ask for something else by now
+  const by = typed, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
+  if (by !== typed) return; // you ask for something else by now
   x.src = src; if (was?.drawn && was.src === src) { x.drawn = was.drawn; x.dress = was.dress; return; } // as it stood
   if (all[0]?.kind === 'head' && fold(asRead(src.slice(all[0].start, all[0].end))).trim() === fold(x.name).trim()) all.shift(); // its name stands above it
   const at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
@@ -246,7 +246,7 @@ function cutLines(lines) {
   for (let again = 0; again < 3 && lines.length; again++) {
     const past = [];
     for (const el of lines) {
-      const at = el.querySelector('mark'); if (!at) continue;
+      const at = el.querySelector('mark'); if (!at || (el.dir === 'rtl' && el.scrollWidth <= el.clientWidth + 2)) continue; // one that runs from the right stands at the left while all of it has room
       const line = el.getBoundingClientRect(), r = at.getBoundingClientRect(), rtl = el.dir === 'rtl', before = rtl ? line.right - r.right : r.left - line.left, room = line.width - soft;
       if (before <= 0 || before + Math.min(r.width, room / 2) <= room) continue;
       const read = document.createRange(); read.setStart(el, 0); read.setEndBefore(at);
@@ -377,7 +377,7 @@ function show(x, failed = false) {
   if (!read && (x.chapter || begins) && (terms.length || moved || chosen)) coming = () => bring(x);
   else if (x.note && !x.drawn) coming = () => readNote(x, was);
   if (coming && !failed) { const then = no => { if (searching() && rows[chosen] === x) show(x, no); }; coming().then(() => then(false), () => was && then(true)).catch(() => {}); if (was) return; }
-  const keys = () => [...see.querySelectorAll('button, a[href]')], held = was ? keys().indexOf(document.activeElement) : -1, hold = () => { if (held >= 0) keys()[held]?.focus({ preventScroll: true }); }; // the keyboard stays on Open, or where it was
+  const keys = () => [...see.querySelectorAll('button, a[href]')], held = was ? keys().indexOf(document.activeElement) : -1, hold = () => { const to = keys()[held]; if (!to) return; if (to.matches('.fi-place')) for (const x of to.parentNode.children) x.tabIndex = x === to ? 0 : -1; to.focus({ preventScroll: true }); }; // the keyboard stays on Open, or where it was
   standing = { x, typed }; see.replaceChildren();
   const named = (name) => h('h2', { class: 'fi-title' + (x.asked ? ' mk-you' : x.agent ? ' voice' : ''), 'data-agent': (!x.asked && x.agent) || null, ...capitals(name) }, name); // a question is yours, whoever answered it
   const header = () => h('header', null,
