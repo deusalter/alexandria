@@ -8,10 +8,13 @@ import path from 'node:path';
 
 import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { contentRevision, moveToTrash } from '../server/fs-atomic.mjs';
+import { loadManuscriptForExport } from '../server/export/markdown-ast.mjs';
 import { captureArchiveSnapshot, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
+import { chapterFilesOf } from '../server/manuscripts/paths.mjs';
+import { createNamedVersion, getVersion } from '../server/manuscripts/versions.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 
@@ -219,6 +222,54 @@ try {
     // When nothing else is left of it, the other version is better than an empty page.
     await fs.unlink(path.join(at, '01-one-and-only.md'));
     assert.deepEqual(await seen(), ['Theirs.', 'Early.']);
+  });
+
+  // A chapter keeps the file it has when a file of yours has the name it would get, so its name may say another number.
+  const ALL = ['First.', '', 'Third.'];
+  const besideItsNumber = async () => {
+    const dir = path.join(root, String((made += 1)));
+    await ensureArchiveLayout(dir);
+    const { manuscript: { id } } = await createManuscript(dir, { title: 'Coast' });
+    const at = path.join(dir, 'manuscripts', id), file = path.join(at, 'manuscript.json');
+    await saveDraft(dir, id, { base: {}, order: [[1, 'One'], [2, 'Two'], [3, 'Three']].map(([n, title]) => ({ n, title })), texts: { '01': 'First.\n', '02': 'Second.\n', '03': 'Third.\n' } });
+    const meta = JSON.parse(await fs.readFile(file, 'utf8'));
+    meta.chapters[2].file = '02-three.md';
+    await fs.writeFile(file, JSON.stringify(meta));
+    await fs.rename(path.join(at, '03-three.md'), path.join(at, '02-three.md'));
+    await fs.writeFile(path.join(at, '03-three.md'), 'A file of yours.\n');
+    await fs.unlink(path.join(at, '02-two.md'));
+    const texts = async () => Object.values((await getDraft(dir, id)).texts).map((t) => t.text.trim());
+    const save = async (order) => saveDraft(dir, id, { base: Object.fromEntries(Object.entries((await getDraft(dir, id)).texts).map(([k, v]) => [k, v.rev])), order: order.map(([n, title]) => ({ n, title })), texts: {} });
+    return { dir, id, at, texts, save };
+  };
+
+  await check('a chapter whose file is gone is empty, and does not show the words of another whose file has its number', async () => {
+    const d = await besideItsNumber();
+    assert.deepEqual(await d.texts(), ALL);
+    const found = (await loadArchive(d.dir)).manuscripts.find((m) => m.id === d.id).chapters.map((c) => c.text.join());
+    assert.deepEqual(found, ALL, 'and the search finds the same');
+    const meta = JSON.parse(await fs.readFile(path.join(d.at, 'manuscript.json'), 'utf8'));
+    assert.deepEqual((await chapterFilesOf(d.dir, d.id, meta)).map((c) => c.file), ['01-one.md', null, '02-three.md']);
+    assert.deepEqual((await loadManuscriptForExport(d.dir, d.id)).chapters.map((c) => c.rawText.trim()), ALL, 'and so does the export');
+    const { version } = await createNamedVersion(d.dir, d.id, { name: 'Now' });
+    assert.deepEqual(Object.values((await getVersion(d.dir, d.id, version.id)).texts).map((t) => (t.text ?? t).trim()), ALL, 'and a version that is kept');
+  });
+
+  await check('naming or removing a chapter whose file is gone leaves the file of another where it is', async () => {
+    for (const second of [[[2, 'Too']], []]) {
+      const d = await besideItsNumber();
+      await d.save([[1, 'One'], ...second, [3, 'Three']]);
+      assert.deepEqual(await d.texts(), ALL.filter((t) => t || second.length));
+    }
+  });
+
+  await check('a chapter that is saved alone never takes the file of another, neither by its number nor by its title', async () => {
+    for (const title of ['Two', 'Three']) {
+      const d = await besideItsNumber();
+      await saveManuscriptChapter(d.dir, d.id, 2, { title, text: 'Second, again.\n' });
+      assert.deepEqual(await d.texts(), ['First.', 'Second, again.', 'Third.'], title);
+      assert.equal(await fs.readFile(path.join(d.at, '02-three.md'), 'utf8'), 'Third.\n');
+    }
   });
 
   await check('a file whose name you wrote in other letters, small for capital, is one chapter where the system sees no difference', async () => {

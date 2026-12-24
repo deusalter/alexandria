@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { bare } from './bare.mjs';
-import { discoverUnlistedChapters, fileNameKey, numberInName } from './manuscripts/paths.mjs';
+import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
@@ -4067,6 +4067,8 @@ export class ArchiveIndex extends EventEmitter {
     const msId = typeof ms.id === 'string' && ms.id ? ms.id : dirName;
     const msStarted = typeof ms.started === 'string' && ms.started ? ms.started : todayIso();
 
+    const declaredChapters = Array.isArray(ms.chapters) ? ms.chapters : [];
+    const owners = fileOwners(declaredChapters);
     const mdByName = new Map();
     const mdByKey = new Map();
     const mdByNum = new Map();
@@ -4075,11 +4077,10 @@ export class ArchiveIndex extends EventEmitter {
       mdByName.set(m.fileName, content);
       mdByKey.set(fileNameKey(m.fileName), { fileName: m.fileName, content });
       const num = numberInName(m.fileName);
-      if (num !== null && !mdByNum.has(num)) mdByNum.set(num, { fileName: m.fileName, content });
+      if (num !== null && !mdByNum.has(num) && !owners.another(m.fileName, num)) mdByNum.set(num, { fileName: m.fileName, content });
     }
 
     const usedMdFiles = new Set();
-    const declaredChapters = Array.isArray(ms.chapters) ? ms.chapters : [];
     const chapters = [];
 
     for (let i = 0; i < declaredChapters.length; i++) {

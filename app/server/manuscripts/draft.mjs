@@ -416,7 +416,7 @@ export function bringChapterBack(archiveDir, msId, { was, order, names, file }) 
     const n = Number(was.n);
     const chapters = Array.isArray(meta.chapters) ? [...meta.chapters] : [];
     if (chapters.some((c) => c && (Number(c.n) === n || (typeof c.file === 'string' && isSameFileName(c.file, file))))) return false;
-    const read = await readChapterBytes(manuscriptDir(archiveDir, msId), { n, file });
+    const read = await readChapterBytes(manuscriptDir(archiveDir, msId), { n, file }, null, chapters);
     if (!read.exists) return false;
     const part = (Array.isArray(meta.parts) ? meta.parts : []).some((p) => p && (p.n ?? p.part) === was.part) ? was.part : null;
     const words = wordCount(read.text);
@@ -457,7 +457,7 @@ async function buildDraftResponse(archiveDir, msId) {
     if (!ch || typeof ch !== 'object') continue;
     const n = Number(ch.n);
     const nn = formatChapterKey(n);
-    const read = await readChapterBytes(msDir, ch, dirEntries);
+    const read = await readChapterBytes(msDir, ch, dirEntries, declaredChapters);
     if (read.exists && read.file) usedMdFiles.add(read.file);
     const words = wordCount(read.text);
     totalWords += words;
@@ -648,7 +648,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       const existing = existingByN.get(n);
 
       if (existing) {
-        const read = await readChapterBytes(msDir, existing, dirEntries);
+        const read = await readChapterBytes(msDir, existing, dirEntries, existingChapters);
         diskReadsByN.set(n, read);
         const expectedRev = baseByN.has(n) ? baseByN.get(n) : undefined;
         if (expectedRev !== read.rev) {
@@ -774,7 +774,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     const filesToTrashAfterMeta = [];
     for (const ch of removedDeclared) {
       const n = Number(ch.n);
-      const read = diskReadsByN.get(n) || (await readChapterBytes(msDir, ch, dirEntries));
+      const read = diskReadsByN.get(n) || (await readChapterBytes(msDir, ch, dirEntries, existingChapters));
       if (read.exists && read.file) {
         filesToTrashAfterMeta.push(read.file);
       }
@@ -806,7 +806,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     }
     if (untouchedToCheck.length > 0) {
       const freshList = await Promise.all(
-        untouchedToCheck.map(async ({ n, existing }) => [n, await readChapterRevFresh(msDir, existing)])
+        untouchedToCheck.map(async ({ n, existing }) => [n, await readChapterRevFresh(msDir, existing, existingChapters)])
       );
       for (const [n, info] of freshList) {
         untouchedFreshByN.set(n, info);
@@ -876,7 +876,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       } else if (existing) {
         const needsRename = oldFile && oldFile !== targetFile;
         if (needsRename) {
-          const read = await readChapterBytes(msDir, existing, dirEntries);
+          const read = await readChapterBytes(msDir, existing, dirEntries, existingChapters);
           chRev = read.rev;
           chWords = wordCount(read.text);
           if (isSameFileName(oldFile, targetFile)) {
@@ -891,7 +891,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
             }
           }
         } else {
-          const fresh = untouchedFreshByN.get(n) || (await readChapterRevFresh(msDir, existing));
+          const fresh = untouchedFreshByN.get(n) || (await readChapterRevFresh(msDir, existing, existingChapters));
           chRev = fresh.rev;
           chWords = fresh.words;
         }
@@ -900,7 +900,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         // 1. Check if a file for `n` already sits in `msDir` (hand-added or interrupted removal).
         const onDisk = unlisted
           ? { exists: true, file: unlisted.file, buf: unlisted.buf, text: unlisted.text, rev: unlisted.rev }
-          : await findChapterFileOnDisk(msDir, { n }, dirEntries.filter((d) => !owners.another(d.name, n))).then(async (found) => {
+          : await findChapterFileOnDisk(msDir, { n }, dirEntries.filter((d) => !owners.another(d.name, n)), existingChapters).then(async (found) => {
               if (!found) return null;
               const buf = await fs.readFile(found.fullPath);
               return {
@@ -1034,7 +1034,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
     const standing = async () => {
       let n = written.reduce((sum, w) => sum + wordsIn(w.before), 0);
-      for (const ch of nextChapters) if (!written.some((w) => w.n === ch.n)) n += wordsIn((await readChapterBytes(msDir, ch)).text);
+      for (const ch of nextChapters) if (!written.some((w) => w.n === ch.n)) n += wordsIn((await readChapterBytes(msDir, ch, null, nextChapters)).text);
       return n;
     };
     noteWriting(archiveDir, msId, { changes: written, came, fresh: isNewSitting, elsewhere, stood: standing, now });
@@ -1258,7 +1258,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
     const filesToTrashAfterMeta = [];
     const activeFilesLower = new Set();
     const written = [];
-    const standing = async (ch) => (ch ? (await readChapterBytes(msDir, ch)).text : '');
+    const standing = async (ch) => (ch ? (await readChapterBytes(msDir, ch, null, existingChapters)).text : '');
 
     if (targetN !== null) {
       // Single-chapter restore
@@ -1363,7 +1363,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         if (!ch || typeof ch !== 'object') continue;
         const n = Number(ch.n);
         if (versionNs.has(n)) continue;
-        const read = await readChapterBytes(msDir, ch);
+        const read = await readChapterBytes(msDir, ch, null, existingChapters);
         written.push({ n, before: read.text, after: '' });
         if (read.exists && read.file) {
           filesToTrashAfterMeta.push(read.file);

@@ -231,7 +231,7 @@ export async function cacheChapterStat(fullPath, rev, words) {
  * metadata to skip re-reading unchanged files while immediately catching external edits
  * or `PUT /chapters/:n` updates.
  */
-export async function readChapterRevFresh(msDir, chapter) {
+export async function readChapterRevFresh(msDir, chapter, chapters) {
   const declaredFile = chapter && typeof chapter.file === 'string' && chapter.file ? chapter.file : null;
   if (declaredFile) {
     const fullPath = safeResolve(msDir, declaredFile);
@@ -268,7 +268,7 @@ export async function readChapterRevFresh(msDir, chapter) {
     }
   }
 
-  const read = await readChapterBytes(msDir, chapter);
+  const read = await readChapterBytes(msDir, chapter, null, chapters);
   const words = wordCount(read.text);
   if (read.exists && read.fullPath) {
     await cacheChapterStat(read.fullPath, read.rev, words);
@@ -279,8 +279,9 @@ export async function readChapterRevFresh(msDir, chapter) {
 /**
  * Locate the on-disk Markdown file for a chapter metadata record.
  * Handles exact file match, macOS NFC/NFD normalization, and old-archive `<nn>-*.md` fallback (see `numberInName`).
+ * `chapters` are all those of the draft: a file that another of them has is not taken for its number.
  */
-export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
+export async function findChapterFileOnDisk(msDir, chapter, dirEntries, chapters) {
   const declaredFile = chapter && typeof chapter.file === 'string' && chapter.file ? chapter.file : null;
   if (declaredFile) {
     const directPath = safeResolve(msDir, declaredFile);
@@ -310,7 +311,8 @@ export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
 
   const chNum = chapter && Number.isInteger(Number(chapter.n)) ? Number(chapter.n) : null;
   if (chNum != null) {
-    const its = mdFiles.filter((name) => numberInName(name) === chNum && !isKeptFromObsidian(name));
+    const owners = fileOwners(chapters);
+    const its = mdFiles.filter((name) => numberInName(name) === chNum && !isKeptFromObsidian(name) && !owners.another(name, chNum));
     // Yours before what a sync program copied, which sorts first; that is only for when nothing else is left.
     const file = its.length > 1 ? its.find((name) => copyOfChapter(name, mdFiles) === null) || its[0] : its[0];
     if (file) return { file, fullPath: safeResolve(msDir, file) };
@@ -322,8 +324,8 @@ export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
 /**
  * Read a chapter's raw bytes from disk without altering a single byte.
  */
-export async function readChapterBytes(msDir, chapter, dirEntries = null) {
-  const found = await findChapterFileOnDisk(msDir, chapter, dirEntries);
+export async function readChapterBytes(msDir, chapter, dirEntries, chapters) {
+  const found = await findChapterFileOnDisk(msDir, chapter, dirEntries, chapters);
   if (!found) {
     return {
       exists: false,
@@ -540,7 +542,7 @@ export async function chapterFilesOf(archiveDir, msId, meta) {
   const chapters = [];
   for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
     if (!ch || typeof ch !== 'object') continue;
-    const found = await findChapterFileOnDisk(msDir, ch, entries);
+    const found = await findChapterFileOnDisk(msDir, ch, entries, meta.chapters);
     if (found) used.add(found.file);
     chapters.push({ id: ch.id || null, n: ch.n != null ? Number(ch.n) : null, file: found?.file || null });
   }

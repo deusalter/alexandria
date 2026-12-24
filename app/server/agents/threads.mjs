@@ -650,7 +650,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     const numberOf = new Map(); // file name -> number
     const declared = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((ch) => ch && typeof ch === 'object');
     for (const ch of declared) {
-      const found = await findChapterFileOnDisk(msDir, ch, top).catch(() => null);
+      const found = await findChapterFileOnDisk(msDir, ch, top, declared).catch(() => null);
       if (!found) continue;
       numberOf.set(found.file, Number.isFinite(Number(ch.n)) ? String(ch.n).padStart(2, '0') : found.file.replace(/\.md$/i, ''));
       addTarget(found.fullPath, numberOf.get(found.file));
