@@ -6,14 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { atomicWriteFile, atomicWriteJson, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
 import { captureArchiveSnapshot, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { addMemoryEntry, clearAgentMemory, deleteMemoryEntry, restoreMemoryEntry } from '../server/memory/store.mjs';
 import { deleteProposedNote, proposeNote } from '../server/memory/proposals.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
-import { reconcileSyncArchive } from '../server/sync/engine.mjs';
+import { reconcileSyncArchive, resolveSyncConflict } from '../server/sync/engine.mjs';
 import { createAnnotation, deleteAnnotation, restoreAnnotation, updateAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
@@ -113,6 +113,107 @@ try {
     assert.deepEqual(await notesIn(b), ['again', 'back', 'new', 'stays']);
   });
 
+  await check('a mark that another program had put back before your Undo is kept', async () => {
+    const [a, b] = await two('undo-beside');
+    const back = await mark(a, 'comes back');
+    const line = (await read(a, MARKS)).split('\n').find((l) => l.includes('comes back'));
+    const { trash } = await deleteAnnotation(a, back.id);
+    await fs.appendFile(abs(a, MARKS), `${line}\n`);
+    await restoreAnnotation(a, back.id, { trash, workId: 'w-moby' });
+    await mark(b, 'from b');
+    await sync(b, a);
+    assert.deepEqual(await notesIn(a), ['comes back', 'from b', 'stays']);
+  });
+
+  const COPY = MARKS.replace('.jsonl', '.sync-conflict-20261222-143012-MAC01.jsonl');
+  /** What a has comes to b: as a copy beside it, or put together by git, which marks what differs. */
+  const meet = async (a, b, git) => {
+    const [theirs, ours] = [await read(a, MARKS), await read(b, MARKS)];
+    if (git) await fs.writeFile(abs(b, MARKS), `<<<<<<< HEAD\n${ours}=======\n${theirs}>>>>>>> other\n`);
+    else await fs.writeFile(abs(b, COPY), theirs);
+  };
+  /** Does `work`. While the marks that come of it are being put in place, which takes a while, you do something here. */
+  const you = async (doing, work) => {
+    let done = null;
+    const { rename } = fs;
+    fs.rename = async (from, to) => {
+      if (!done && String(to).endsWith('w-moby.jsonl')) {
+        done = doing();
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return rename(from, to);
+    };
+    try { return await work(); } finally { fs.rename = rename; assert.ok(done); await done; }
+  };
+  /** Does `work`. While the first of what comes of it is being written out, another program adds a line to the marks. */
+  const program = async (dir, note, work) => {
+    let done = false;
+    setAtomicFsHooks({ sync: async (fh) => { if (!done) { done = true; await fs.appendFile(abs(dir, MARKS), `${JSON.stringify({ id: 'a-900', textId: 't-moby-1', target: 't-moby-1:1', quote: note, note })}\n`); } return fh.sync(); } });
+    try { return await work(); } finally { resetAtomicFsHooks(); assert.ok(done); }
+  };
+  for (const git of [false, true]) {
+    const how = git ? 'git put together' : 'come as a copy';
+    await check(`a mark you save or remove here while the lines of two computers that ${how} are joined is saved, or removed`, async () => {
+      const [a, b] = await two(`meanwhile-${git}`);
+      const goes = await mark(a, 'goes');
+      await fs.cp(abs(a, MARKS), abs(b, MARKS));
+      await mark(a, 'from a');
+      await mark(b, 'from b');
+      await meet(a, b, git);
+      await you(async () => { await mark(b, 'just now'); await deleteAnnotation(b, goes.id); }, () => reconcileSyncArchive(b, { force: true }));
+      assert.deepEqual(await notesIn(b), ['from a', 'from b', 'just now', 'stays']);
+      assert.equal(await read(b, COPY), '', 'the copy is still there');
+    });
+
+    await check(`a line another program writes while the lines of two computers that ${how} are joined is kept`, async () => {
+      const [a, b] = await two(`program-${git}`);
+      await mark(a, 'from a');
+      await mark(b, 'from b');
+      await meet(a, b, git);
+      await program(b, 'just now', () => reconcileSyncArchive(b, { force: true }));
+      assert.deepEqual(await notesIn(b), ['from a', 'from b', 'just now', 'stays']);
+    });
+
+    await check(`what is saved while you choose between two versions that ${how} is kept`, async () => {
+      const [a, b] = await two(`choice-${git}`);
+      const { id } = JSON.parse((await read(a, MARKS)).trim());
+      await updateAnnotation(a, id, { note: 'their way' });
+      await updateAnnotation(b, id, { note: 'my way' });
+      await meet(a, b, git);
+      const conflict = async () => (await reconcileSyncArchive(b, { force: true })).conflicts[0];
+      const { id: first } = await conflict();
+      await assert.rejects(program(b, 'a line', () => resolveSyncConflict(b, first, { choice: 'keep-current' })), { statusCode: 503 });
+      assert.match(await read(b, MARKS), /a line/);
+      const { id: again } = await conflict();
+      await you(() => mark(b, 'just now'), () => resolveSyncConflict(b, again, { choice: 'keep-both' }));
+      assert.deepEqual(await notesIn(b), ['a line', 'just now', 'my way', 'their way']);
+    });
+  }
+
+  await check('half a line that another program has written so far is not taken for a whole one', async () => {
+    const [a, b] = await two('half');
+    await mark(a, 'from a');
+    await meet(a, b, false);
+    let done = false;
+    setAtomicFsHooks({ sync: async (fh) => { if (!done) { done = true; await fs.appendFile(abs(b, MARKS), '{"id":"a-900","no'); } return fh.sync(); } });
+    let status; try { ({ status } = await reconcileSyncArchive(b, { force: true })); } finally { resetAtomicFsHooks(); assert.ok(done); }
+    assert.deepEqual(status.incomplete.map((x) => x.relPath), [MARKS]);
+    await fs.appendFile(abs(b, MARKS), 'te":"just now"}\n');
+    await reconcileSyncArchive(b, { force: true });
+    assert.deepEqual(await notesIn(b), ['from a', 'just now', 'stays']);
+  });
+
+  await check('a single mark in a file that begins with a byte order mark is no half a line', async () => {
+    const [a, b] = await two('order-mark');
+    await updateAnnotation(b, JSON.parse(await read(b, MARKS)).id, { note: 'my way' });
+    await meet(a, b, false);
+    await fs.writeFile(abs(b, MARKS), `\uFEFF${await read(b, MARKS)}`);
+    const { conflicts, status } = await reconcileSyncArchive(b, { force: true });
+    assert.deepEqual([conflicts.map((c) => c.kind), status.incomplete], [['jsonl-record'], []]);
+    await resolveSyncConflict(b, conflicts[0].id, { choice: 'keep-both' });
+    assert.deepEqual(await notesIn(b), ['my way', 'stays']);
+  });
+
   await check('a mark that came back with an earlier day or a backup is kept', async () => {
     for (const way of ['day', 'page', 'backup']) {
       const [a, b] = await two(`back-${way}`);
@@ -184,4 +285,5 @@ try {
   await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 }
 
+console.log(`failed: ${failed}`);
 if (failed) process.exit(1);
