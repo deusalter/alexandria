@@ -4,6 +4,7 @@ import { makeFlow } from './flow.js';
 import { capitals, h, printed } from './set.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
+import { bring } from './margin.js';
 import { makeNotes } from './notes.js';
 import { makePassage } from './passage.js';
 import { makePanel } from './panel.js';
@@ -243,19 +244,26 @@ export function mount(host, route, ctx) {
   // ---- contents, search, type ----
   const press = (b, yes) => b.setAttribute('aria-expanded', String(yes)), words = typeof Highlight === 'function' ? new Highlight() : null; if (words) CSS.highlights.set('page-find', words);
   function highlight(q) { if (!words) return; words.clear(); const re = q && q.length > 1 && pattern(q); if (!re) return; for (const b of flow.active?.blocks.values() || []) { const t = b.el._text; if (!t) continue; re.lastIndex = 0; for (let m; (m = re.exec(t));) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); if (!m[0].length) re.lastIndex++; } } }
-  let looking = '';
+  let looking = '', returning = null;   // returning: on the way back from what you looked at in Contents or Search
   // What opens over the left margin is as wide as the margin allows.
   function sideWidth() { const g = flow.geo, col = flow.active ? flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left : 0; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); }
   const panel = makePanel({ host: root, book, here: () => at, width: sideWidth,
-    go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: async () => { const p = panel.from; panel.from = null; if (p) await comeBack(p); },
+    go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: () => { const p = panel.from; panel.from = null; returning = p && comeBack(p); },
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); landed(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note }))),
-    highlight: (q) => { looking = q; highlight(q); }, onClose: (from, to) => { press(buttons.contents, false); press(buttons.search, false); if (to && flow.active?.id === to.textId) flow.active.land(to.block); else refocus(from); } });
+    highlight: (q) => { looking = q; highlight(q); }, onClose: (from, to) => { press(buttons.contents, false); press(buttons.search, false); if (to && flow.active?.id === to.textId) flow.active.land(to.block); else if (!returning) refocus(from);
+      else { const there = returning; returning = null; if (foot.contains(from)) from.focus({ preventScroll: true }); there.then(() => { if (!dead && !panel.open && document.activeElement === document.body) refocus(from); }); } } });   // the page you were on may have gone from the paper meanwhile: the keyboard waits for it
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
   function togglePanel(what, by) { if (panel.open) return panel.close(); look?.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
   const line = makeTypeLine({ host: root, more: () => aloud?.choice(), get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); panel.resize(); look?.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
-  const near = foot.firstElementChild, spoken = ctx.voice && !scan && bookText(book, store), aloud = spoken ? makeReading({ voice: ctx.voice, text: spoken, say, key: 'L', page: bookPage({ voice: ctx.voice, text: spoken, store, scroller, foot, flow: () => flow, chosen: () => notes.current()?.parts[0] }), root, near, onVoice: () => { if (line.open) line.draw(); } }) : null;
+  const near = foot.firstElementChild; let spoken = null, aloud = null;
+  // Pictures of pages say nothing: a scan is read aloud from when its text has been read.
+  function hear() {
+    if (aloud || scan || !ctx.voice) return; spoken = bookText(book, store);
+    aloud = makeReading({ voice: ctx.voice, text: spoken, say, key: 'L', page: bookPage({ voice: ctx.voice, text: spoken, store, scroller, foot, flow: () => flow, chosen: () => notes.current()?.parts[0] }), root, near, onVoice: () => { if (line.open) line.draw(); } });
+  }
+  hear();
   function toggleType(by) { if (line.open) return line.close(); look?.close(); panel.close(); notes.hide(); line.show(by); press(buttons.type, true); }
 
   // ---- a word looked up: in the language of its passage, and in your other places ----
@@ -290,7 +298,7 @@ export function mount(host, route, ctx) {
   root.addEventListener('click', (e) => {
     const a = e.target.closest?.('.fnref'); if (!a) return; e.preventDefault();
     const P = flow.active, it = P?.items.right.find((x) => x.kind === 'book' && x.id === a.dataset.note), el = it?.el || P?.notes.get(a.dataset.note); if (!el) return;
-    if (it) { it.open = true; flow.settle(P); } else el.scrollIntoView({ block: 'nearest' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    if (it) { it.open = true; flow.settle(P); bring(it.el); } else el.scrollIntoView({ block: 'nearest' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
   });
 
   // ---- what stays while you read ----
@@ -300,7 +308,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('pointermove', onMove, { passive: true });
 
   // ---- keys ----
-  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), ...(aloud && { l: () => aloud.press() }), j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), w: () => lookUp(chosen()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
+  const letters = { c: () => togglePanel('contents'), f: () => togglePanel('search'), b: bookmark, y: () => toggleType(), get l() { return aloud && (() => aloud.press()); }, j: () => passage.choose(1), k: () => passage.choose(-1), m: () => { if (!notes.held) passage.mark(); }, n: () => notes.note(chosen() || sentence()), [ctx.quote ? 'q' : 'a']: () => notes[ctx.quote ? 'quote' : 'ask'](chosen() || sentence()), w: () => lookUp(chosen()), '[': () => step(-1), ']': () => step(1), ...(buttons.original && { o: () => original.toggle(buttons.original, leafOf(at)) }) };
   // The chapter takes the keyboard when it is there, unless you have gone somewhere else meanwhile.
   const step = (d) => { const id = flow.active && flow.near(flow.active.id, d), from = document.activeElement; if (id) go({ textId: id }).then((there) => { const now = document.activeElement; if (there && !dead && (now === document.body || now === from) && !now.closest(EDITING) && !foot.contains(now) && !panel.open) flow.active.land(); }); };
   const chosen = () => { const sel = notes.current(); return sel && (!flow.type.turned || passage.shows(sel)) ? sel : null; };   // a page you have turned away from is not where you write
@@ -365,8 +373,8 @@ export function mount(host, route, ctx) {
   }
   async function show(r, again = () => show(r)) {
     named = r.arg; const mine = asked = { coming: true, passage: null };   // the address you came by says it already
-    const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null; const voice = !!id && r.restored && kept.left === id && !!book.chapter(kept.textId);
-    const visited = visit.comes(!!id && !voice && !!(q || r.visit || (st && 'visit' in st)), voice ? null : id, q ? null : st?.visit);
+    const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null; const voice = !!id && r.restored && kept.left === id && !!book.chapter(kept.textId), own = !!st?.block && !('visit' in st);   // own: you were reading there, not looking something up
+    const visited = visit.comes(!!id && !voice && !!(q || r.visit || (st && 'visit' in st)), voice || own ? null : id, q ? null : st?.visit);
     if (voice) p = { ...kept, was: true };   // you go Back to the page you left, and the voice has read on
     else if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q), s = Number(r.query.get('start')) || 0, e = Number(r.query.get('end')) || 0, to = r.query.get('to');   // a mark made just now is not in the index yet
        p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; p.sought = [p.block, p.to || p.block]; }
@@ -458,6 +466,7 @@ export function mount(host, route, ctx) {
             flow.setType(tuned());
             const now = flow.place(); if (now) at = now;
           }
+          hear(); spoken?.anew();
           paint();
           tellPlace();
           aloud?.draw();
@@ -607,7 +616,7 @@ export function mount(host, route, ctx) {
 
   return {
     ready, flow, notes, key, work: book.work.id, get visiting() { return visit.on; },
-    show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { clearTimeout(sheetKept); flow.rejoin(); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
+    show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at') || (r.restored && r.state?.block)) { clearTimeout(sheetKept); flow.rejoin(); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { plate.close(true); const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.
