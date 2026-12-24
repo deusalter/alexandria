@@ -2797,6 +2797,9 @@ export async function importObsidianVault(
     // Query resolved & unresolved links across imported `notes` files from SQLite cache
     let linksKept = 0;
     const unresolved = [];
+    // A link to one of your days leads to the daybook ([[2026-12-22]], [[Daily/2026-12-22 Tuesday]]: dayAt in ui/js/mind/daybook.js).
+    const daysHere = new Set(daybookBucket.map(({ file }) => file.stem.toLowerCase()).filter((s) => /^\d{4}-\d\d-\d\d(?:[\s._-]+[a-z]+day)?$/.test(s)));
+    const leafOf = (raw) => String(raw).replace(/^!?\[\[|\]\]$/g, '').split(/[|#]/)[0].trim().split('/').pop().replace(/\.md$/i, '').toLowerCase();
     if (importedNotePathsForLinks.size > 0 && syncRes?.db) {
       const db = syncRes.db;
       const linkRows = db
@@ -2806,7 +2809,7 @@ export async function importObsidianVault(
         .all();
       for (const r of linkRows) {
         if (!importedNotePathsForLinks.has(r.source_path)) continue;
-        if (r.status === 'resolved') {
+        if (r.status === 'resolved' || (r.status === 'unresolved' && daysHere.has(leafOf(r.raw_target)))) {
           linksKept += 1;
         } else if (
           r.status === 'unresolved' ||

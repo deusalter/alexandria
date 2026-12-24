@@ -5,7 +5,7 @@ import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
-import { iso } from './daybook.js';
+import { dayAt, iso, toDay } from './daybook.js';
 import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
@@ -78,21 +78,22 @@ export async function note(P, at) {
     target = target.trim();
     const l = resolved(target),
       path = l && l.resolvedPath,
+      day = l && !path && dayAt(target),
       at = target.indexOf('#'),
       here = !at || (at > 0 && !!path && path === P.path); // in this note: it goes there each time, and nothing is read again
     return h(
       'a',
       {
-        class: 'wl' + (l && !path ? ' new' : ''),
+        class: 'wl' + (l && !path && !day ? ' new' : ''),
         'data-to': path ? null : target,
-        href: path ? toNote(path) + spot(target) : '#',
+        href: path ? toNote(path) + spot(target) : day ? toDay(day) : '#',
         onclick: here
           ? e => {
               if (e.ctrlKey || e.metaKey || e.shiftKey) return;
               e.preventDefault();
               arrive(target.slice(at + 1));
             }
-          : path
+          : path || day
             ? null
             : e => {
                 e.preventDefault();
@@ -116,6 +117,8 @@ export async function note(P, at) {
       const x = l ? null : await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
       const path = x && x.resolvedPath;
       if (path) return lead(path, undefined, target.split('#').slice(1).join('#'));
+      const day = dayAt(target);
+      if (day) return go(toDay(day));
       const to = target.split('#')[0].replace(/^\/+/, ''),
         home = from ? parent(from) : P.folder,
         folder = /^\.\.?\//.test(to) ? walk(home, parent(to)) : to.includes('/') ? parent(to) : home;
@@ -428,8 +431,10 @@ export async function note(P, at) {
   /** The name it has; nothing while that is only what the file had to be called. */
   const called = () => (P.path && !untitled ? stem(P.path) : '');
   /** Gives the file its new name while you go on writing: the page is not drawn again. */
-  async function rename() {
+  async function rename(writing) {
+    const before = P.path;
     await write();
+    if (writing && !before && untitled) return fit(); // the name was taken, or not given: the words you are at are not one yet
     const to = P.path && newPath(),
       asked = title.value;
     if (!to) {
@@ -491,7 +496,7 @@ export async function note(P, at) {
       title.blur();
     }
   });
-  title.addEventListener('blur', () => inTurn(rename));
+  title.addEventListener('blur', () => inTurn(() => rename(true)));
   const scroll = h(
     'div',
     { class: 'ns scroller' },
