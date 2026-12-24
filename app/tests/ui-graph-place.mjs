@@ -37,6 +37,18 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#library'));
   });
 
+  await runner.check('with a note and no book yet: the graph of your notes', async () => {
+    const send = (method, place, body) => fetch(srv.baseUrl + place, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+    const { note } = await send('POST', '/api/notes/file', { folder: 'Garden', title: 'Leaf mould', content: 'It takes a winter.\n' });
+    await at('graph');
+    await ready();
+    must(await page.locator('.gfoot').count(), 'there is no line at its foot');
+    must(!(await page.getByText('Add a book').count()), 'it asks for a book');
+    await send('DELETE', '/api/notes/file?path=' + encodeURIComponent(note.path));
+    await at('graph');
+    await page.getByText('Add a book').waitFor();
+  });
+
   const res = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
     headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },

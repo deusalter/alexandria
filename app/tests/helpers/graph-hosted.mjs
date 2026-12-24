@@ -265,6 +265,40 @@ async function behaves(name) {
   }
 }
 
+/** Notes and no book yet: the drawing is made of them, and they are found, followed and let go as they are beside books. */
+async function alone(name) {
+  const { page, context, errors, until, still, ask } = await open(name);
+  const seen = ids => page.evaluate(({ ids, size }) => (ids || G.nodes.map(n => n.id)).filter(id => {
+    const at = graph().graph.at(G.nodes.findIndex(n => n.id === id));
+    return !!at && at[0] > 0 && at[0] < size.width && at[1] > 0 && at[1] < size.height;
+  }).length, { ids, size: SIZE });
+  try {
+    await still();
+    const all = await page.evaluate(() => (G.nodes.every(n => n.id.startsWith('note:')) ? G.nodes.length : 0)), there = await seen();
+    must(all > 20, 'this archive has more than notes');
+    must(there > all / 2, `${there} of ${all} notes are in sight`);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-alone.png` });
+    const start = await page.evaluate(() => graph().graph.view());
+    await ask({ op: 'find', text: 'soundings' });
+    const { id } = await page.evaluate(() => last('graph.found').nodes[0]);
+    await ask({ op: 'find', text: '' });
+    must(await ask({ op: 'go', id }), 'a note was refused');
+    const tie = (await page.evaluate(() => last('graph.select').node)).ties.find(t => t.kind === 'links');
+    await still();
+    must(await ask({ op: 'link', id: tie.id }), 'a link between two notes was refused');
+    await still();
+    must((await seen([id, tie.to.id])) === 2, 'both notes of a link should be in sight');
+    await page.evaluate(() => { heard.length = 0; graph().focus(); });
+    await page.keyboard.press('Escape');
+    await until(() => last('graph.select')?.node === null);
+    await still();
+    must(near(await page.evaluate(() => graph().graph.view()), start), 'not back where you were');
+    must(!errors.length, errors.join(' | '));
+  } finally {
+    await context.close();
+  }
+}
+
 /** The part all drawings share (yours.js), with a drawing that only writes down what it is told. */
 async function letsGo() {
   const page = await (await browser.newContext()).newPage();
@@ -350,6 +384,8 @@ export async function hostedSuite(graphs) {
       path.join(srv.archiveDir, 'memory', 'notes', 'Fieldnotes', 'Benchmarks.md'),
       '# Benchmarks\n\nThe hydrographer cut a benchmark into the stone above the highest tide. A conscientious one draws no shoal he has not sounded, and leaves the doubt visible.\n',
     );
+    browser = await launchBrowser();
+    for (const name of graphs) await runner.check(`${name}: notes and no book yet`, () => alone(name));
     const second = {
       title: 'Letters from the Salt Marsh',
       author: 'Thomas Aldridge',
@@ -376,7 +412,6 @@ export async function hostedSuite(graphs) {
       });
       if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
     }
-    browser = await launchBrowser();
     await runner.check('what a note lights among the books goes out with it', letsGo);
     // One at a time where the processor draws: two would only keep each other waiting.
     const queue = [...graphs];
