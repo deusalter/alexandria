@@ -265,7 +265,9 @@ export function mount(host, route, ctx) {
     const whole = new RegExp('(?<![\\p{L}\\p{M}])' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{M}])', 'giu');
     for (const b of flow.active?.blocks.values() || []) for (const m of b.el._text?.matchAll(whole) || []) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); }
   };
-  const look = ctx.api && makeWord({ host: root, api: ctx.api, width: sideWidth, light: lit,
+  // What you looked up, and found, is kept with its place, unless you want none of it kept (Settings).
+  let lookedUp = null; const keepWord = () => { if (lookedUp && store.get('words.keep', true)) ctx.api('POST', '/api/words', lookedUp).then(({ word }) => { if (word) ctx.A.meta.words = true; }).catch((e) => console.error(e)); };
+  const look = ctx.api && makeWord({ host: root, api: ctx.api, width: sideWidth, light: lit, found: keepWord, yours: () => !!ctx.A.meta.words,
     go: async (hit, met) => {
       if (hit.kind !== 'passage' || !book.chapter(hit.textId)) return ctx.go?.(hit.open);
       await jump({ textId: hit.textId, block: hit.block, start: hit.start });
@@ -275,9 +277,9 @@ export function mount(host, route, ctx) {
   function lookUp(sel) {
     if (!look || !flow.active) return;
     panel.close(); line.close(); notes.hide();
-    const block = sel ? sel.parts[0].block : flow.place()?.block, word = sel && !sel.other && sel.quote.trim().length <= 80 ? sel.quote : '';
-    getSelection().removeAllRanges();
-    look.show(word, { workId: book.work.id, textId: flow.active.id, blockId: block }, flow.active.col);
+    const block = sel ? sel.parts[0].block : flow.place()?.block, textId = sel?.parts[0].el.closest('.book')?.dataset.text || flow.active.id, word = sel && !sel.other && sel.quote.trim().length <= 80 ? sel.quote : '';
+    getSelection().removeAllRanges(); lookedUp = word && sel.parts.length === 1 ? { workId: book.work.id, textId, block, start: sel.parts[0].start, end: sel.parts[0].end } : null;
+    look.show(word, { workId: book.work.id, textId, blockId: block }, flow.active.col);
   }
 
   // ---- a picture, larger ----
