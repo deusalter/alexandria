@@ -264,9 +264,9 @@ async function behaves(name) {
 
     // The legend ends above what the app shows at the foot. The keyboard is on it.
     await ask({ op: 'clear', back: false });
+    await ask({ op: 'room', ...ROOM, bottom: 64 }); // for which Cloisonné moves
     await still();
     const before = await view();
-    await ask({ op: 'room', ...ROOM, bottom: 64 });
     must(await ask({ op: 'legend', on: true }), 'the legend was refused');
     await until(() => graph().graph.legend() && graph().document.activeElement?.id === 'legend');
     const legend = await page.evaluate(() => {
