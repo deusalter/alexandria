@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atomic.mjs';
+import { contentRevision, moveToTrash, safeResolve } from '../fs-atomic.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
@@ -252,7 +253,7 @@ export async function readChapterRevFresh(msDir, chapter) {
         }
         const buf = await fs.readFile(fullPath);
         const rev = hashBytes(buf);
-        const words = wordCount(buf.toString('utf8'));
+        const words = wordsIn(buf.toString('utf8'));
         statRevCache.set(statCacheKey(fullPath), {
           mtimeNs: st.mtimeNs,
           ctimeNs: st.ctimeNs,
@@ -269,7 +270,7 @@ export async function readChapterRevFresh(msDir, chapter) {
   }
 
   const read = await readChapterBytes(msDir, chapter);
-  const words = wordCount(read.text);
+  const words = wordsIn(read.text);
   if (read.exists && read.fullPath) {
     await cacheChapterStat(read.fullPath, read.rev, words);
   }
@@ -462,7 +463,7 @@ export async function discoverUnlistedChapters(
       buf,
       text,
       rev,
-      words: wordCount(text),
+      words: wordsIn(text),
     });
   }
 

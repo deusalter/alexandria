@@ -8,6 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { bare } from './bare.mjs';
+import { wordsIn } from '../ui/studio/count.js';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
@@ -4054,7 +4055,9 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
     }
-    if (!anyChanged) {
+    // A draft indexed before its words were counted as the Studio counts them is read once more.
+    const countedAs = `words:${dirName}`;
+    if (!anyChanged && this.getMeta(countedAs) === 'studio') {
       return { scanned, updated: 0, removed: 0, changes: [] };
     }
 
@@ -4113,7 +4116,7 @@ export class ArchiveIndex extends EventEmitter {
 
       if (matchedFile) usedMdFiles.add(matchedFile);
       const paragraphs = splitParagraphs(rawMarkdown);
-      const words = wordCount(paragraphs);
+      const words = wordsIn(rawMarkdown);
 
       chapters.push({
         id: chId,
@@ -4154,7 +4157,7 @@ export class ArchiveIndex extends EventEmitter {
         n: u.n,
         title: u.title,
         part: msRaw ? null : 1,
-        words: wordCount(paragraphs),
+        words: wordsIn(u.text),
         rev: u.rev,
         status: 'drafting',
         lastEdited: msStarted,
@@ -4282,6 +4285,7 @@ export class ArchiveIndex extends EventEmitter {
       for (const m of mdStats) {
         this._stmts.upsertFile.run(m.rel, 'ms_md', sqlStr(msMetaObj.id), sqlReal(m.st.mtimeMs), sqlInt(m.st.size));
       }
+      this.setMeta(countedAs, 'studio');
 
       changes.push({
         kind: 'manuscript',
