@@ -1,12 +1,14 @@
 /* Library: every book and manuscript you have. The theme draws the shelf; the line above it says which books and
    in what order, the strip below it holds the book you chose. */
-import { addFrom, addingLine, chooseFiles, howMany, takeDrops, urlLine } from '../adding.js';
+import { addFrom, addingLine, chooseFiles, howMany, takeDrops, urlLine, waitsFor } from '../adding.js';
 import { A, defaultWork } from '../archive.js';
 import { on } from '../bus.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
+import { tellAll } from '../read.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
+import { capitals } from '../script.js';
 import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -82,12 +84,12 @@ function linesOf(w) {
   return { by, of };
 }
 /** Who it is by in parts, each of which is there as a whole or not at all where the strip is narrow: "Dante Alighieri" and ", translated by …". */
-const wholes = by => by.split(/(?=, translated by )/).map(x => h('span', null, x));
+const wholes = by => by.split(/(?=, translated by )/).map(x => h('span', { class: 'lib-who' }, x));
 /** The strip below the shelf: what the book is, and the way in, with one more thing to do under it. */
 export function inHand(w, open, more = null) {
   const said = isManuscript(w) ? w.premise || w.synopsis : w.note, title = w.title || w.id, { by, of } = linesOf(w);
   return [
-    h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), h('h2', { class: 'lib-title' }, title), of ? h('p', { class: 'lib-of' }, of) : null),
+    h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), h('h2', { class: 'lib-title', ...capitals(title) }, title), of ? h('p', { class: 'lib-of' }, of) : null),
     said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
     h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'aria-label': openLabel(w) + ' ' + title, onclick: () => open(w.id) }, openLabel(w)), more),
   ];
@@ -162,6 +164,7 @@ function later(page, load) {
 }
 
 export function mount(main, r, app) {
+  tellAll();
   const page = h('div', { class: 'page library even' });
   main.append(page);
   takeDrops(page);
@@ -195,7 +198,7 @@ export function mount(main, r, app) {
   const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
   const adding = addingLine();
   // Highlights that wait for a book you do not have stand on a page of their own, offered with the other choices.
-  const which = n => pick('Which books', n ? [...shows, ['waiting', 'Waiting for their book']] : shows, show[0], id => (id === 'waiting' ? app.go('#library/waiting') : choose('libShow')(id)));
+  const which = n => pick('Which books', n ? [...shows, ['waiting', waitsFor()]] : shows, show[0], id => (id === 'waiting' ? app.go('#library/waiting') : choose('libShow')(id)));
   let books = which(howMany(n => { if (page.isConnected && !books.contains(document.activeElement)) { const now = which(n); books.replaceWith(now); books = now; } }));
   const web = urlLine(() => { if (shelf._update) shelf._update(ctx); });
   const lead = h('div', { class: 'lib-lead' },
