@@ -228,6 +228,13 @@ try {
       for (const end = Date.now() + 60000; off <= 30 && Date.now() < end; off = await far()) await page.waitForTimeout(400);
       must(off > 30, `the picture is not of today: ${off}`);
       must(fs.readFileSync(file, 'base64') === was, 'the one that is kept was changed');
+      // and when you come back to the pictures it hangs there, as it was drawn
+      await page.evaluate(() => (location.hash = '#library'));
+      await page.waitForSelector('.pictures', { state: 'detached' });
+      await page.evaluate(() => (location.hash = '#graph/pictures'));
+      await page.waitForFunction(() => document.querySelector('.sh[data-id=embers-under-glass] .sh-pic')?.naturalWidth > 0);
+      off = await far();
+      must(off > 30, `it is not the picture of today any more: ${off}`);
     },
   );
 
@@ -243,6 +250,18 @@ try {
       await page.waitForTimeout(200);
       must((await at()) === want, `${key} leads to ${await at()}`);
     }
+    // out of the line on the blank one as well, and no further than the first
+    await page.keyboard.press('Home');
+    await page.locator('.sh-blank input.sh-title').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(700);
+    must((await at()) === 1, `out of the empty line the arrow leads to ${await at()}`);
+    must(
+      await page.evaluate(
+        () => !document.querySelector('.sh[data-here] .sh-foot').inert && document.querySelector('.sheets').scrollLeft > 0,
+      ),
+      'its foot cannot be used',
+    );
   });
 
   await runner.check(
