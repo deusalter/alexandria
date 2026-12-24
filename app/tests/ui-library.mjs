@@ -101,6 +101,13 @@ try {
     let s, row; await waitForCondition(async () => { [s, row] = await at(); return s > least - 2 && Math.abs(row - Math.round(row)) < .02; }, 'the notch', 10000).catch(() => { throw new Error(`it stands at ${s.toFixed()} px, ${row.toFixed(2)} rows, and the notch went to ${least.toFixed()}`); });
     await p.close();
   });
+  await runner.check('a notch right after the shelf has jumped counts from where it jumped to, and a last word of the browser does not leave it between two rows', async () => {
+    const p = await open(500, [1280, 800], { libSort: 'author' }), row = () => p.evaluate(() => { const el = document.querySelector('.shelf'), { over, rowH } = el._rows(); return (el.scrollTop - over) / rowH; }), rests = async (want, why) => { let r; await waitForCondition(async () => Math.abs((r = await row()) - want) < .02, why).catch(() => { throw new Error(`${why}: ${r.toFixed(2)} rows down, not ${want}`); }); };
+    await p.locator('.shelf').focus(); await p.keyboard.press('End'); await p.waitForFunction(() => document.querySelector('.shelf').scrollTop > 1500); await p.waitForTimeout(300);
+    await p.evaluate(() => { const el = document.querySelector('.shelf'); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); el.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 })); }); await rests(1, 'a notch after Home');
+    await p.evaluate(async () => { const el = document.querySelector('.shelf'), { over, rowH } = el._rows(), end = new Promise((r) => el.addEventListener('scrollend', r, { once: true })); el.scrollTop = over + 2.5 * rowH; await end; el.dispatchEvent(new Event('scroll')); }); await rests(3, 'one more scroll after it stood');
+    await p.close();
+  });
   await runner.check('a letter beside the shelf goes to its first author, and Page Down to the next', async () => {
     await page.locator('.lib-index button', { hasText: /^M$/ }).click(); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not Melville');
     await waitForCondition(async () => !(await wrong(page)).length, 'Melville is not in sight'); ok(await page.locator('.lib-index .on').innerText() === 'M', 'M is not marked');
