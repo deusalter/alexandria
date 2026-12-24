@@ -14,7 +14,7 @@ const within = async (what, name) => { for (let i = 0; i < 160; i++) { if (await
 const put = (p, text, whole = true) => p.evaluate(([text, whole]) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(text) + (whole ? text.length : 0); v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); }, [text, whole]);
 const before = (p) => p.evaluate(() => { const v = AX.state.page.view, h = v.state.selection.main.head; return v.state.sliceDoc(Math.max(0, h - 6), h); }), doc = (p) => p.evaluate(() => AX.state.page.view.state.doc.toString());
 const names = (p) => p.$$eval(ROW + ' .pp-t', (l) => l.map((x) => x.firstChild.textContent)), chosen = (p) => p.textContent(ROW + '[aria-selected=true] .pp-t'), keys = async (p, ...l) => { for (const k of l) await p.keyboard.press(k); await settle(p); };
-const contents = async (p) => { await p.keyboard.press('Alt+c'); await p.waitForSelector(ROW); }, box = async (p, text) => { const b = await p.locator(ROW, { hasText: text }).first().boundingBox(); return { ...b, mid: b.y + b.height / 2 }; };
+const contents = async (p) => { await p.keyboard.press('Alt+c'); await p.waitForSelector(ROW); }, box = async (p, text) => { const row = p.locator(ROW, { hasText: text }).first(); await row.scrollIntoViewIfNeeded(); const b = await row.boundingBox(); return { ...b, mid: b.y + b.height / 2 }; };
 const SCENES = 'The gull came first.\n\n***\n\nThe tide came second.\n\n***\n\nThe boat came third.\n';
 
 const checks = [
