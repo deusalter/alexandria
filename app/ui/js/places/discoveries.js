@@ -126,9 +126,16 @@ on('archive:changed', () => {
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
 
+/** Why you contest them, as far as you have written it, until the archive has it. refused: it was sent, and not kept. */
+const whys = new Map(); // id → { words, refused }
+const newest = new Map(); // id → what you said to it last
+
 async function answer(d, verdict, reason) {
   d = current(d);
-  const was = { status: d.status, response: d.response };
+  const was = { status: d.status, response: d.response },
+    mine = {},
+    last = () => newest.get(d.id) === mine;
+  newest.set(d.id, mine);
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   // The button you pressed is gone: the keyboard goes to what stands in its place.
@@ -144,7 +151,7 @@ async function answer(d, verdict, reason) {
     redraw();
     if (!at || !nowhere()) return;
     const same = [...document.querySelectorAll('.page :is(a, button)')].find(x => x.localName === at.localName && said(x) === name);
-    (same || document.querySelector('.thought .th-acts button'))?.focus({ preventScroll: true });
+    (same || [...document.querySelectorAll('.thought .th-acts button')].find(x => x.checkVisibility()))?.focus({ preventScroll: true });
   };
   drawn();
   announce(KINDS[verdict]);
@@ -153,18 +160,21 @@ async function answer(d, verdict, reason) {
   saving = saving.then(() => req).catch(() => {});
   try {
     const saved = await req;
+    if (last()) whys.delete(d.id);
     if (saved && saved.discovery) {
       Object.assign(d, saved.discovery);
       const cur = current(d);
       if (cur !== d) Object.assign(cur, saved.discovery);
     }
   } catch (e) {
+    if (reason) whys.set(d.id, { words: reason, refused: last() }); // they stand in the field again
+    if (!last()) return; // you have said something else to it since
     Object.assign(d, was);
     const cur = current(d);
     if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
-  if (here()) drawn();
+  if (here() && !writingHere()) drawn(); // you may be writing about another one by now
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
 let answering = null; // { id, agent, text, ctrl }
@@ -435,6 +445,10 @@ function one(page, d) {
   let acts;
   if (d.status === 'new') {
     const why = h('textarea', { class: 'mk-you', rows: 3, placeholder: 'Why not?', 'data-unsent': '' });
+    const kept = whys.get(d.id),
+      refused = Boolean(kept?.refused);
+    why.value = kept?.words || '';
+    why.addEventListener('input', () => whys.set(d.id, { words: why.value }));
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -446,7 +460,7 @@ function one(page, d) {
       'div',
       {
         class: 'th-slip',
-        hidden: true,
+        hidden: !refused,
         onkeydown: e => {
           if (e.key !== 'Escape') return;
           e.preventDefault();
@@ -464,12 +478,13 @@ function one(page, d) {
     );
     const row = h(
       'div',
-      { class: 'th-acts' },
+      { class: 'th-acts', hidden: refused },
       b('Keep', () => answer(d, 'kept'), 'main'),
       b('Contest', () => swap(true)),
       b('Dismiss', () => answer(d, 'dismissed')),
     );
     const swap = on => {
+      if (!on && whys.has(d.id)) whys.set(d.id, { words: why.value });
       slip.hidden = !on;
       row.hidden = on;
       el.settle();
