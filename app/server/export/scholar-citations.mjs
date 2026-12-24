@@ -733,18 +733,52 @@ const NOTE_AFTER = /^(?:["'\u201D\u2019]+(?=$|[\s.,;:!?)\]\u2014\u2013\uE000]))?
 
 // In a note of yours a citation stands by itself at the start of the note or after a full stop, and after "See", a comma or
 // a bracket it is part of what you say. After any other word of yours it is an aside, and takes brackets.
-const ALONE = /(?:^[*_]*|\[[^\]\n]*@[^\]\n]*\]|[.!?\u2026]["'\u201D\u2019)\]*_]*)\s*$/;
-const LED_TO = /(?:[,;:([\u2014\u2013]|--|(?<![\p{L}\p{N}])(?:see|also|cf\.?|compare|consult|e\.g\.|i\.e\.|viz\.|in|from|by|and|or|cites?|quotes?|quoting|citing|following))[*_]*\s*$/iu;
+const ALONE = /(?:^[*_]*|[.!?\u2026]["'\u201D\u2019)\]*_]*)\s*$/;
+const LED_TO = /(?:[,;:([\u2014\u2013]|--|(?<![\p{L}\p{N}])(?:see|also|cf\.?|compare|consult|e\.g\.|i\.e\.|viz\.|in|from|by|and|or|but|as|than|per|via|unlike|between|while|whereas|if|because|the|an|my|your|our|their|its|cites?|quotes?|quoting|citing|following))[*_]*\s*$/iu;
+// "to" and "of" can also end what you say ("what the mind is made of"): they lead on after words that wait for a name.
+const WAITS = /(?<![\p{L}\p{N}])(?:(?:according|thanks|owing|prior|similar|contrary|compared|introduction|preface|foreword|afterword|appendix|reply|response|answer|guide|companion) to|(?:the|an?|\p{L}+['\u2019]s) (?:\p{L}+ (?=\p{L}+(?:ing|ion|ment|sis|ism|ure|nce|ity|ter|iew|ary|ory) ))?\p{L}+ of)[*_]*\s*$/iu;
+const SENT_TO = /(?:^|[.;:!?] )["'\u201C\u2018(*_]*(?:but )?(?:see|cf\.|compare|consult|read) [^.;:!?()[\]]*(?<!\p{L})(?:of|to|with|on|at|for|about|under|against|through|within)[*_]*\s*$/iu;
 function inNote(before) {
   const said = before.split(/\n[ \t]*\n/).at(-1).split(/^[ \t]*\[\^[^\]\s]+\]:/m).at(-1).replace(/^[ \t]*(?:>[ \t]*)+/gm, '').split(/^[ \t]*(?:[-+*]|\d{1,3}[.)])[ \t]+/m).at(-1).replace(/\s+/g, ' ').trimStart();
-  return LED_TO.test(said) ? 'led' : ALONE.test(said) ? 'alone' : 'aside';
+  return LED_TO.test(said) || WAITS.test(said) || SENT_TO.test(said) ? 'led' : ALONE.test(said) ? 'alone' : 'aside';
+}
+// What stands between two citations side by side, and between two of which each is said by itself.
+const BESIDE = /^[*_]*[ \t]*(;?)[ \t]*(?:\r?\n[ \t>]*)?[*_]*$/, EACH = /^[*_]*\s*(?:,|,?\s*(?:and|or|&))[\s>]*[*_]*$/i;
+/** How each citation in a note of yours stands. One beside an aside stands in the same brackets ("(Ames, 1; ibid., 2)"). */
+function standing(text, citations) {
+  const how = new Map(); let last = null;
+  for (const c of citations.filter((x) => x.inFootnote).sort((a, b) => a.start - b.start)) {
+    const printed = (c.items || []).some((it) => !it.missing), before = last && how.get(last), between = last ? text.slice(last.end, c.start).replace(/<!--[\s\S]*?-->/g, '') : null;
+    const me = { as: c.inText ? 'alone' : inNote(text.slice(0, c.start)), printed, opens: true, closes: true, joins: false };
+    if (before && !last.inText && !c.inText) {
+      const beside = BESIDE.exec(between);
+      if (beside && before.as === 'aside') {
+        me.as = 'aside';
+        if (printed && before.printed && !/[*_]/.test(between)) { before.closes = false; me.opens = false; me.joins = !beside[1]; }
+      } else if (beside && !beside[1]) me.as = 'alone';
+      else if (before.as === 'aside' && EACH.test(between)) me.as = 'aside';
+    }
+    how.set(c, me); last = c;
+  }
+  return how;
 }
 // An address keeps its own brackets; one that only closes after it is not its own.
 const ADDRESS = /((?:https?:\/\/|www\.|doi:\s?|\b10\.\d{4,}\/)(?:[^\s()]|\([^\s()]*\))+)/i;
-function asAside(runs) {
-  const all = runs.map((x) => ({ ...x, text: String(x.text ?? '').split(ADDRESS).map((t, i) => (i % 2 ? t : t.replace(/\(/g, '[').replace(/\)/g, ']'))).join('') }));
+function asAside(from, { opens, closes, joins }) {
+  const runs = quoteEnds(from, '') || from, all = runs.map((x) => ({ ...x, text: String(x.text ?? '').split(ADDRESS).map((t, i) => (i % 2 ? t : t.replace(/\(/g, '[').replace(/\)/g, ']'))).join('') }));
   const last = all.findLast((x) => x.text); if (last && !SHORTENED.test(all.map((x) => x.text).join('').trimEnd())) last.text = last.text.replace(/\.$/, '');
-  return [{ text: '(' }, ...all, { text: ')' }];
+  return [...(opens ? [{ text: '(' }] : joins ? [{ text: '; ' }] : []), ...all, ...(closes ? [{ text: ')' }] : [])];
+}
+/** The same words with `mark` for the full stop inside their last quotation marks (“On Tides.”), or null when they do not end so. */
+function quoteEnds(runs, mark) {
+  const all = runs.map((x) => ({ ...x, text: String(x.text ?? '') })); let quoted = false;
+  for (const x of all.reverse()) {
+    const [, words, marks] = /^([\s\S]*?)(["'\u201D\u2019]*)$/.exec(x.text); quoted ||= Boolean(marks);
+    if (!words) continue;
+    if (!quoted || !words.endsWith('.')) return null;
+    x.text = (mark === '.' ? words : (SHORTENED.test(words) ? words : words.slice(0, -1)) + mark) + marks; return all.reverse();
+  }
+  return null;
 }
 
 const GOES_ON = /^(?:[,;:!?\])\u201D\u2019"']|[ \t]*(?:\r?\n[ \t]*)?(?:[\u2014\u2013(]|--|[*_]*\p{Ll}))/u;
@@ -766,6 +800,7 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
 
   const citationMap = new Map();
   let out = String(rawText || '');
+  const how = isNoteStyle ? standing(out, citations) : new Map();
 
   // Process from end to start so UTF-16 offsets remain exact.
   const orderedDesc = [...citations].sort((a, b) => b.start - a.start);
@@ -839,16 +874,21 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
     } else {
       // In-text style or citation inside a user footnote: keep exact position & space.
       // Trim a note style's trailing period when followed by punctuation or mid-sentence words.
+      let before = out.slice(0, c.start), rest = out.slice(c.end);
       if (isNoteStyle && c.inFootnote) {
         const next = out.slice(c.end).replace(/^(?:<!--[\s\S]*?-->)+/, '');
         const shown = (c.runs || []).map((r) => r.text || '').join('').trimEnd();
         // Before a stop the citation's own always goes; before more of your sentence it stays on "Ibid." and its like.
         entry.trimTrailingPeriod = next.startsWith('.') || (GOES_ON.test(next) && !SHORTENED.test(shown));
-        const stands = c.inText ? 'alone' : inNote(out.slice(0, c.start));
-        if (stands !== 'alone' && /^Ibid\b/.test(shown)) entry.runs = c.runs.map((x, i) => (i === c.runs.findIndex((y) => y.text) ? { ...x, text: x.text.replace(/^Ibid/, 'ibid') } : x));
-        if (stands === 'aside') { entry.runs = asAside(entry.runs || []); entry.trimTrailingPeriod = false; }
+        const me = how.get(c), stands = me.as;
+        // A style that sets its stop inside the quotation marks takes your own stop or comma in with it.
+        const yours = /^[.,](?![.,])/.test(next) ? next[0] : '', quoted = stands !== 'aside' && entry.trimTrailingPeriod && quoteEnds(c.runs || [], yours);
+        if (quoted) { entry.runs = quoted; entry.trimTrailingPeriod = false; if (yours) rest = rest.replace(/^((?:<!--[\s\S]*?-->)*)[.,]/, '$1'); }
+        if (stands !== 'alone' && /^Ibid\b/.test(shown)) entry.runs = entry.runs.map((x, i) => (i === c.runs.findIndex((y) => y.text) ? { ...x, text: x.text.replace(/^Ibid/, 'ibid') } : x));
+        if (stands === 'aside') { entry.runs = asAside(entry.runs || [], me); entry.trimTrailingPeriod = false; }
+        if (me.joins) before = before.replace(/(?:[ \t]|\r?\n[ \t>]*)+$/, '');
       }
-      out = out.slice(0, c.start) + token + out.slice(c.end);
+      out = before + token + rest;
     }
 
     citationMap.set(c.index, entry);
@@ -916,6 +956,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
       styleXml,
       firstNote: notesBefore + 1,
       notesBefore: options.notesThrough ? notesBefore : null,
+      onlyKnown: true,
       priorClusters,
       allManuscriptCitedIds: allManuscriptCitedIds.size > 0 ? allManuscriptCitedIds : null,
     });
@@ -925,7 +966,7 @@ export async function prepareManuscriptCitations(archiveDir, ms, options = {}) {
     }
     for (const m of rendered.missing || []) missingSet.add(m);
 
-    const { ordered, noteCount } = orderClustersInReadingOrder(raw, rendered.citations);
+    const { ordered, noteCount } = orderClustersInReadingOrder(raw, rendered.citations, { prints: (c) => c.items.some((it) => !it.missing) });
     for (const { cluster: c, inFootnote, unread, noteInChapter } of ordered) {
       if (!unread) priorClusters.push({ items: c.items, inText: c.inText, inFootnote, noteNumber: notesBefore + noteInChapter });
     }
