@@ -389,12 +389,12 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv.is-panning { cursor: grabbing; }
 .cv:focus-visible { outline: 1px solid var(--ink-soft); outline-offset: -2px; }
 /* The six colours a card can have, mixed into the ink of the theme, so that they hold by day and by night. */
-.cv [data-color="1"] { --cv: color-mix(in oklab, var(--ink) 26%, #d3362d); }
-.cv [data-color="2"] { --cv: color-mix(in oklab, var(--ink) 34%, #d2701c); }
-.cv [data-color="3"] { --cv: color-mix(in oklab, var(--ink) 40%, #c99a10); }
-.cv [data-color="4"] { --cv: color-mix(in oklab, var(--ink) 38%, #2f9d58); }
-.cv [data-color="5"] { --cv: color-mix(in oklab, var(--ink) 38%, #2391a8); }
-.cv [data-color="6"] { --cv: color-mix(in oklab, var(--ink) 34%, #8b57c4); }
+:is(.cv, .cv-still) [data-color="1"] { --cv: color-mix(in oklab, var(--ink) 26%, #d3362d); }
+:is(.cv, .cv-still) [data-color="2"] { --cv: color-mix(in oklab, var(--ink) 34%, #d2701c); }
+:is(.cv, .cv-still) [data-color="3"] { --cv: color-mix(in oklab, var(--ink) 40%, #c99a10); }
+:is(.cv, .cv-still) [data-color="4"] { --cv: color-mix(in oklab, var(--ink) 38%, #2f9d58); }
+:is(.cv, .cv-still) [data-color="5"] { --cv: color-mix(in oklab, var(--ink) 38%, #2391a8); }
+:is(.cv, .cv-still) [data-color="6"] { --cv: color-mix(in oklab, var(--ink) 34%, #8b57c4); }
 .cv-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .cv-edges, .cv-edge-labels { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .cv-edge-labels { z-index: 4; }

@@ -71,8 +71,8 @@ export function player(url, name, stop) {
 
 /** The rows of a list of values. What stands between two quotes is one value, also over several lines. */
 export function valuesOf(text, sign) {
-  const src = text.replace(/^\uFEFF/, ''),
-    first = /^(?:"(?:[^"]|"")*"|[^"\r\n])*/.exec(src)[0].replace(/"(?:[^"]|"")*"/g, ''),
+  const src = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'),
+    first = /^(?:"(?:[^"]|"")*"|[^"\n])*/.exec(src)[0].replace(/"(?:[^"]|"")*"/g, ''),
     by = sign || [',', ';', '\t'].map(c => [c, first.split(c).length]).sort((a, z) => z[1] - a[1])[0][0],
     rows = [[]];
   let at = 0;
@@ -87,7 +87,7 @@ export function valuesOf(text, sign) {
     } else value = '';
     const from = at;
     while (at < src.length && src[at] !== by && src[at] !== '\n') at++;
-    rows.at(-1).push(value + src.slice(from, at).replace(/\r$/, ''));
+    rows.at(-1).push(value + src.slice(from, at));
     if (src[at] === by) {
       at++;
       if (at === src.length || src[at] === '\n') rows.at(-1).push('');
@@ -102,7 +102,7 @@ const MANY = 300;
 /** The same as a table; the first row names the others. */
 export function tableOf(text, name) {
   const rows = valuesOf(text, /\.tsv$/i.test(name) ? '\t' : null);
-  if (!rows.length) return null;
+  if (!rows.length) return h('p', { class: 'md-embed-lost' }, 'There is nothing in it to read.');
   const cols = rows.reduce((n, r) => Math.max(n, r.length), 0),
     number = i => rows.slice(1, MANY + 1).every(r => !r[i]?.trim() || /^[-+]?[\d.,\s]+%?$/.test(r[i])),
     right = Array.from({ length: cols }, (_, i) => rows.length > 1 && number(i)),

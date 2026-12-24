@@ -1,6 +1,7 @@
 /* A canvas shown in a note: the whole of it as a picture, as wide as the page. It opens from its name above it. */
 import { h } from '../dom.js';
 import { applyCustomColor, edgeGeometry, makeReadOnlyCtx, parseColor, readCanvas, renderMarkdownInto, svgEl } from './canvas.js';
+import { extractBlockSlice, extractHeadingSlice } from './embed.js';
 import { ask, isNote, stem } from './folders.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
@@ -11,7 +12,7 @@ export function canvasStill(P, path, text, picture) {
     n = (v, or) => (Number.isFinite(Number(v)) ? Number(v) : or);
   if (!it || (it.nodes !== undefined && !Array.isArray(it.nodes))) return null;
   const cards = (it.nodes || []).filter(x => x && typeof x.id === 'string').map(raw => ({ raw, id: raw.id, x: n(raw.x, 0), y: n(raw.y, 0), width: Math.max(1, n(raw.width, 240)), height: Math.max(1, n(raw.height, 120)) }));
-  if (!cards.length) return h('div', { class: 'cv-still' });
+  if (!cards.length) return h('p', { class: 'md-embed-lost' }, 'Nothing is on it.');
   const pad = 24,
     named = cards.some(c => c.raw.type === 'group' && c.raw.label) ? 24 : 0,
     left = Math.min(...cards.map(c => c.x)) - pad,
@@ -32,16 +33,18 @@ export function canvasStill(P, path, text, picture) {
     const group = raw.type === 'group',
       box = tone(h('div', { class: 'cv-node' + (group ? ' cv-group' : ''), style: { left: x - left + 'px', top: y - top + 'px', width: width + 'px', height: height + 'px' } }), raw.color),
       body = h('div', { class: 'cv-body' }),
-      file = String(raw.file || '').replace(/^\/+/, '');
+      file = String(raw.file || '').replace(/^\/+/, ''),
+      at = String(raw.subpath || ''), // only a part of the note
+      partOf = text => (at.startsWith('#^') ? extractBlockSlice(text, at.slice(2)) : at.startsWith('#') ? extractHeadingSlice(text, at.slice(1)) : null) ?? text;
     if (group) return raw.label && box.append(h('div', { class: 'cv-group-label' }, String(raw.label))), box;
     if (raw.type === 'text') renderMarkdownInto(body, String(raw.text || ''), ctx);
     else if (raw.type === 'link') body.append(String(raw.url || '').replace(/^https?:\/\/(www\.)?/, ''));
     else if (PICTURE.test(file)) body.append(picture(file));
     else if (file) {
-      box.append(h('div', { class: 'cv-node-head' }, stem(file)));
+      box.append(h('div', { class: 'cv-node-head' }, stem(file) + (at ? ' › ' + at.replace(/^#\^?/, '') : '')));
       if (isNote(file))
         ask('/api/notes/file', { path: file }).then(
-          got => typeof got?.note?.content === 'string' && renderMarkdownInto(body, got.note.content.slice(0, 4000), makeReadOnlyCtx(P, file, picture)),
+          got => typeof got?.note?.content === 'string' && renderMarkdownInto(body, partOf(got.note.content).slice(0, 4000), makeReadOnlyCtx(P, file, picture)),
           () => {},
         );
     }
