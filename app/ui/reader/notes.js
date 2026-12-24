@@ -1,7 +1,7 @@
 // Marking and annotating in the fewest moves. Your words go into the right margin where they will stand; there is
 // no box to fill in and nothing to save. The words of the book are never touched.
 import { h } from './set.js';
-import { asWritten } from './lines.js';
+import { asWritten } from './hyphenate.js';
 import { makeKeep } from './keep.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt } from './offsets.js';
 

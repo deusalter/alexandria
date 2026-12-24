@@ -75,9 +75,6 @@ function behind(el, P) {
   const less = Math.max(0, y(a).left - [...el.getClientRects()].findLast((r) => r.left <= y(a).left + 1).left); return { P: P.slice(i), less: el.classList.contains('drop') && less > 1 ? [less, less] : [0] };
 }
 
-/** Words as the browser gives them, with the spaces they are written with. */
-export const asWritten = (s) => s.replaceAll(SHY, '').replaceAll(HELD, ' ');
-
 export function makeLines() {
   let known = new Map(), face = '';
   /** As the book has it, and as the browser would set it. */

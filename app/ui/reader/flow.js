@@ -5,7 +5,6 @@ import { SHY, hyphenatorFor } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move } from './margin.js';
 import { offsetAt, rangeOf, headOf, blockAt } from './offsets.js';
-import { makeLines } from './lines.js';
 
 const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const SVG = 'http://www.w3.org/2000/svg';
@@ -18,7 +17,9 @@ export function makeFlow(scroller, o) {
   const order = o.chapters.map((c) => c.id), info = new Map(o.chapters.map((c) => [c.id, c]));
   const before = []; let total = 0; for (const c of o.chapters) { before.push(total); total += c.chars || 1; }
   let type = { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false, ...o.type };
-  let geo = null, active = null, sheet = 0, dead = false, moving = 0, came = 0; const lines = makeLines();
+  let geo = null, active = null, sheet = 0, dead = false, moving = 0, came = 0;
+  // Comes with the first chapter. Without it the browser fills the lines, one after the other.
+  let lines = null, coming = null; const compositor = () => coming ||= import('./lines.js').then((m) => { lines = m.makeLines(); }, () => { lines = { set() {}, free() {} }; });
 
   // ---- geometry: the measure is counted in real characters of the face on the page ----
   function geometry() {
@@ -340,7 +341,7 @@ export function makeFlow(scroller, o) {
 
   async function open(id) {
     if (pages.has(id)) return pages.get(id);
-    const job = (async () => { const c = await o.load(id); const hy = await hyphenatorFor(c.lang); return makePage(c, hy.soften); })();
+    const job = (async () => { const c = await o.load(id); const [hy] = await Promise.all([hyphenatorFor(c.lang), compositor()]); return makePage(c, hy.soften); })();
     pages.set(id, job); try { const P = await job; pages.set(id, P); return P; } catch (e) { pages.delete(id); throw e; }   // asked for again the next time
   }
   const near = (id, d) => order[order.indexOf(id) + d];
