@@ -32,8 +32,12 @@ export const GRAPHS = {
   pixelfield: graph('pixelfield', 'Pixelfield'),
   planet: graph('planet', 'Planet'),
 };
-// Pixelfield draws its dark plate only when it is opened with it.
-GRAPHS.pixelfield.url = () => 'graphs/pixelfield/index.html?embed=1&hosted=1' + (isNight() ? '&theme=night' : '');
+// Pixelfield has a plate for the night, and Murmuration an evening. They are opened as it is outside, and turn when they are told.
+for (const id of ['pixelfield', 'murmuration'])
+  Object.assign(GRAPHS[id], {
+    url: () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`,
+    told: () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, id),
+  });
 
 /** The graph of the picture you wear (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
@@ -66,12 +70,14 @@ G.win = (gid) => { const fr = gid ? (G.frames[gid] || {}).frame : G.frame; try {
 G.gidOf = (win) => Object.keys(G.frames).find(id => { try { return G.frames[id].frame.contentWindow === win; } catch (e) { return false; } }) || null;
 G.api = () => { try { const w = G.win(); return w && w.graph; } catch (e) { return null; } };
 G.spec = () => GRAPHS[G.gid];
+function tellLight(gid) {
+  GRAPHS[gid].told();
+  G.frames[gid].url = GRAPHS[gid].url();
+}
 function load(gid) {
   ensureHost();
-  // A graph whose address follows the light is drawn again when the light changes,
-  // unless an agent's arrangement is on it.
-  const stale = G.frames[gid] && G.frames[gid].url !== GRAPHS[gid].url() && !hand.graphHeld(gid);
-  if (stale) { G.frames[gid].frame.remove(); delete G.frames[gid]; if (G.gid === gid) G.frame = null; }
+  // The light changed since it was last told.
+  if (G.frames[gid]?.ready && G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid);
   if (G.gid === gid && G.frame) return veiled(gid);
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
@@ -122,7 +128,10 @@ export const closeGraphSelection = () => {
   return true;
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest.
-const room = gid => G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: 64 }, gid);
+const room = gid => {
+  const at = q => document.querySelector(q)?.getBoundingClientRect(), stage = at('.graph-stage'), line = at('.gfoot');
+  G.post({ type: 'graph.control', op: 'room', right: card ? card.room() : 0, bottom: line ? Math.ceil(stage.bottom - line.top) : 64 }, gid);
+};
 window.addEventListener('message', ev => {
   const m = ev.data || {};
   if (m.type === 'graph.ready') {
@@ -219,6 +228,7 @@ async function markReady(gid) {
   if (G.frames[gid] !== rec) return;
   rec.ready = true;
   room(gid);
+  if (G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid); // the light changed while it was being drawn
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
@@ -356,8 +366,8 @@ export function mount(main, route, app) {
     return { late: true, destroy() { left = true; } };
   }
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
-  const arranged = hand.layout.graph;
-  const gid = GRAPHS[arranged] ? arranged : currentGraph(), made = worn()?.graph === gid ? worn() : null;
+  const wanted = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph()); // an agent may have laid out another
+  const gid = wanted(), made = worn()?.graph === gid ? worn() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
@@ -381,9 +391,17 @@ export function mount(main, route, app) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
   }
   const slash = slashTo(() => find);
+  let { theme, light } = state;
   const PAN = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   return {
     focus: () => which,
+    /** Day or night comes to the graph you are looking at: what you chose and the whole window stay. */
+    again() {
+      if (state.theme !== theme || state.light === light || wanted() !== gid) return false;
+      light = state.light;
+      G.show(gid);
+      return true;
+    },
     key(e) {
       if (slash(e)) return true;
       const t = e.target;
