@@ -34,7 +34,8 @@ function part(words, quote) {
 /**
  * The paragraphs of a draft around the words that are asked about ({ ref, title, from, to, long, whole }), in their order:
  * those words first, then what stands before and after them in turns, for as long as `fits(passage)` says so. Nothing of
- * a chapter that is private. Words that are not in the file yet go alone.
+ * a chapter that is private. Words that are not in the file yet go alone; without any, it is the end
+ * of the chapter.
  */
 export async function draftNear(archiveDir, anchor, hidden, fits) {
   const [id, block] = String(anchor?.ref || '').split(':'), msId = id.split('/')[0];
@@ -43,8 +44,9 @@ export async function draftNear(archiveDir, anchor, hidden, fits) {
   const draft = manuscripts.find((m) => m.id === msId), chapter = draft?.chapters?.find((c) => c.id === id);
   if (!chapter) return [];
   const title = [draft.title, chapter.title].filter(Boolean).join(', '), quote = anchor.quote || '', all = open(chapter.text || []);
-  const at = placeOf(all, quote) || (Number(block) ? [Number(block) - 1, Number(block) - 1] : null);
-  if (!at) return quote.trim() ? [{ ref: id, title, from: 0, to: quote.length, long: quote.length, whole: quote }] : [];
+  // With no words and no paragraph you are on an empty line, and that is most often the one you were about to write.
+  const n = Number(block) - 1 in all ? Number(block) - 1 : quote.trim() ? -1 : all.length - 1, at = placeOf(all, quote) || (n >= 0 ? [n, n] : null);
+  if (!at) return [{ ref: id, title, from: 0, to: quote.length, long: quote.length, whole: quote }];
   const out = [];
   const add = (i) => {
     if (!(i in all)) return false;

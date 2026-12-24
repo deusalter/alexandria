@@ -540,6 +540,8 @@ try {
     const asked = async (anchor) => { seen.length = 0; const { id } = await at.ask({ prompt: 'Is it too slow?', anchor, place: 'studio' }); await at.until(id); return material(seen[0]); };
     assert.ok((await asked({ textId: 'ms-room/01', quote: `${scene[1].slice(30)}\n\n${scene[2]}\n\n${scene[3].slice(0, 40)}` })).startsWith(`== Their draft: The Lamp Room, Dusk ==\n[ms-room/01:1] ${scene[0]}\n[ms-room/01:2] ${scene[1]}`));
     assert.equal(await asked({ textId: 'ms-room/01', quote: 'Words you typed this very second.' }), '== Their draft: The Lamp Room, Dusk ==\n[ms-room/01] Words you typed this very second.');
+    const end = await asked({ textId: 'ms-room/01', quote: '' }); // on the empty line you were about to write
+    assert.ok(end.endsWith(`[ms-room/01:42] ${scene[39]}`) && end.includes(`[ms-room/01:41] ${scene[38]}`) && !end.includes('[ms-room/01:1]'), end);
     await fs.writeFile(path.join(at.dir, 'manuscripts', 'ms-room', '02-low-water.md'), `${'The tide went out by inches. '.repeat(300)}Then the **bell** was heard. ${'The tide went out by inches. '.repeat(300)}\n`);
     const long = await asked({ textId: 'ms-room/02', quote: 'Then the bell was heard.' });
     assert.ok(/^== Their draft: The Lamp Room, Low Water ==\n\[ms-room\/02:1\] … \w/.test(long) && long.includes('Then the **bell** was heard.') && long.endsWith(' …') && long.length < 3_200, long.slice(0, 200) + long.length);
