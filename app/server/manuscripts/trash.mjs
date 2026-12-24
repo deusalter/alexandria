@@ -5,6 +5,7 @@ import {
   assertManuscriptId,
   hashBytes,
   listDirSafe,
+  numberInName,
   manuscriptDir,
 } from './paths.mjs';
 
@@ -67,7 +68,7 @@ export async function listTrashedChapterNs(archiveDir, msId) {
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const parsed = parseTrashedChapterName(entry.name, msId);
-    if (parsed) ns.add(parsed.n);
+    if (parsed && numberInName(parsed.originalFile) !== null) ns.add(parsed.n);
   }
   return ns;
 }
@@ -77,20 +78,26 @@ export async function listTrashedChapterNs(archiveDir, msId) {
  * for this manuscript. Used to distinguish leftovers of an interrupted save from hand-added files.
  */
 export async function listTrashedChapterRevs(archiveDir, msId) {
-  const revs = new Set();
+  return new Set([...(await trashedChapters(archiveDir, msId)).values()].flatMap((revs) => [...revs]));
+}
+
+/** What lies in the trash of each `.md` file of this draft: a Map from its name, in small letters, to a Set of revisions. */
+export async function trashedChapters(archiveDir, msId) {
+  const files = new Map();
   const trashDir = archiveTrashDir(archiveDir);
   const entries = await listDirSafe(trashDir);
   for (const entry of entries) {
     if (!entry.isFile()) continue;
-    if (!trashedFileOf(entry.name, msId)?.toLowerCase().endsWith('.md')) continue;
+    const name = trashedFileOf(entry.name, msId)?.normalize('NFC').toLowerCase();
+    if (!name?.endsWith('.md')) continue;
     try {
       const buf = await fs.readFile(safeResolve(trashDir, entry.name));
-      revs.add(hashBytes(buf));
+      files.set(name, (files.get(name) || new Set()).add(hashBytes(buf)));
     } catch (err) {
       if (!err || err.code !== 'ENOENT') throw err;
     }
   }
-  return revs;
+  return files;
 }
 
 /**

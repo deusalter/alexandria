@@ -178,7 +178,7 @@ export function copyOfChapter(name, siblingNames) {
   const m = FROM_OBSIDIAN_RE.exec(name);
   if (!m) {
     const copy = parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
-    const yours = copy && !copy.unambiguous && /\.md$/i.test(name) && !/^\d+(?:-\S*)?\.md$/i.test(copy.originalName);
+    const yours = copy && !copy.unambiguous && /\.md$/i.test(name) && !/^\d{1,3}(?:-\S*)?\.md$/i.test(copy.originalName);
     return yours ? null : copy;
   }
   const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
@@ -204,7 +204,7 @@ export async function copyIn(rel, dirAbs, name, siblingNames) {
   if (rel === 'memory/yours' || rel === 'memory/her') return copyOfEntry(dirAbs, name, siblingNames);
   if (`${rel}/`.startsWith('memory/notes/')) return copyOfNote(name, siblingNames);
   if (/^manuscripts\/[^/]+$/.test(rel)) return copyOfChapter(name, siblingNames);
-  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel) });
+  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel), anyStem: rel === 'compositions' });
 }
 
 /**

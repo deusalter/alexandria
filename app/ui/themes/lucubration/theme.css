@@ -388,7 +388,7 @@ html[data-theme=lucubration] .desk a.on {
   border-bottom-color: var(--accent);
 }
 /* Signature Lucubration opening line in true small caps */
-html[data-theme=lucubration] .page.reader .text-head + p.first::first-line {
+html[data-theme=lucubration] .page.reader .text-head ~ p.first::first-line {
   font-variant-caps: all-small-caps;
   letter-spacing: calc(.05em + var(--open-by, 0em));
 }
@@ -426,10 +426,8 @@ html[data-theme=lucubration] mark.hl.k-question {
   text-decoration: underline dotted 1.5px var(--accent);
   text-underline-offset: .25em;
 }
-html[data-theme=lucubration] mark.hl.lit,
-html[data-theme=lucubration] .flash {
-  outline: 1.5px solid var(--accent);
-  outline-offset: 2px;
+html[data-theme=lucubration] mark.hl.lit {
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 /* ---------- Provenance marks: Your notes (right) & Studio manuscript ---------- */

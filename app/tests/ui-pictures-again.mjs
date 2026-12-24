@@ -56,8 +56,19 @@ try {
   /** Waits for something, and says what the pictures say if it does not come. */
   const until = (what, is, arg) =>
     page.waitForFunction(is, arg).catch(async () => {
-      const [n, words] = await page.evaluate(() => [window.asked.length, document.querySelector('.pictures, #toast')?.innerText]);
-      must(false, `${what} does not come, after ${n} questions: ${words}`);
+      const seen = await page.evaluate(() => {
+        const strip = document.querySelector('.sheets');
+        return {
+          asked: window.asked.length,
+          theme: document.documentElement.dataset.theme,
+          here: document.querySelector('.sh[data-here]')?.dataset.id,
+          sheets: strip && [...strip.children].map(e => [e.dataset.id, e.offsetLeft, e.offsetWidth].join(' ')),
+          at: strip && [strip.scrollLeft, strip.clientWidth],
+          on: document.activeElement?.className,
+          toast: document.getElementById('toast')?.textContent,
+        };
+      });
+      must(false, `${what} does not come: ${JSON.stringify(seen)}`);
     });
   const asked = n => until(`question ${n}`, n => window.asked.length === n, n);
   const says = (kind, data) => page.evaluate(([k, d]) => window.says(k, d), [kind, data]);
@@ -190,6 +201,26 @@ try {
       return [foot.getBoundingClientRect().bottom - sheets.getBoundingClientRect().bottom, pic.getBoundingClientRect().width];
     });
     must(small[0] <= 0 && small[1] > 300, `the words end ${small[0]} px below, under a picture ${small[1]} px wide`);
+  });
+
+  await runner.check('the sheet you leafed to is the one you come back to, however fast you went away', async () => {
+    const [was, next] = await page.evaluate(() =>
+      [document.querySelector('.sh[data-here]'), document.querySelector('.sh[data-here]').nextElementSibling].map(s => s.dataset.id),
+    );
+    // you leaf on and go away before the sheets have come to rest
+    await page.evaluate(id => {
+      const strip = document.querySelector('.sheets'),
+        to = document.querySelector(`.sh[data-id="${id}"]`);
+      strip.scrollTo({ left: to.offsetLeft + to.offsetWidth / 2 - strip.clientWidth / 2, behavior: 'instant' });
+      location.hash = '#library';
+    }, next);
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library' && !document.querySelector('.pictures'));
+    await page.waitForTimeout(400); // whatever the closed page still had to say
+    await back();
+    const here = await page.evaluate(() => document.querySelector('.sh[data-here]').dataset.id);
+    must(here === was || here === next, `you come back to ${here}`);
+    if (here !== was) await page.evaluate(id => document.querySelector(`.sh[data-id="${id}"] img`).click(), was);
+    await middle(LONG.title);
   });
 
   await runner.check('one with the title of one you threw away has its own picture, and your graph wears that', async () => {
