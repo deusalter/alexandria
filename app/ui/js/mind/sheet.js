@@ -1,6 +1,7 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
+import { announce } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
@@ -15,7 +16,7 @@ const foldsOf = d => d.folds || calls(d).map(c => ({ name: nameOf(c), shut: c.cl
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
-export function sheet({ text, ctx, onChange, complete }) {
+export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   // One kind of line end is put back as it was. A file that mixes them is left alone, but for the block you write in.
   const ends = t => t.includes('\r\n') && !/(^|[^\r])\n/.test(t),
     plain = t => (ends(t) ? t.replaceAll('\r\n', '\n') : t);
@@ -25,7 +26,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     open = null;
   const before = [],
     after = [];
-  const el = h('div', { class: 'sheet' });
+  const el = h('div', { class: 'sheet', role: 'group', 'aria-label': label });
   let told = src; // what onChange last heard
   const words = () => {
     const s = bare() ? open.was : src;
@@ -501,7 +502,16 @@ export function sheet({ text, ctx, onChange, complete }) {
   let choosing = null,
     asked = 0,
     caret = 0; // where you last wrote: names are only offered there
+  // The names are not where your caret is, so the one Enter would take is said, when it is another than before.
+  let named = '';
+  function sayChosen() {
+    const f = choosing?.found[choosing.i];
+    if (!f || f.insert === named) return;
+    named = f.insert;
+    announce(`${f.label}${f.where ? ', ' + f.where : ''}. ${choosing.i + 1} of ${choosing.found.length}.`);
+  }
   function hide() {
+    named = '';
     if (choosing) {
       choosing.el.remove();
       choosing = null;
@@ -554,6 +564,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     const size = list.getBoundingClientRect();
     if (size.bottom > innerHeight) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
     choosing = { el: list, found, i: on, box, from: at - m[1].length, words: m[1] };
+    sayChosen();
   }
   function take(i) {
     const { box, found, from } = choosing;
@@ -561,6 +572,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       shut = box.value.startsWith(']]', at) ? 2 : 0;
     hide();
     put(box, found[i].insert + ']]', from, at + shut);
+    announce(`Linked to ${found[i].label}.`);
   }
   /** Enter came before the names did: the link holds what you typed until the first name that fits is known. */
   async function takeFirst(box, from, words) {
@@ -573,6 +585,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       kept = [box.selectionStart, box.selectionEnd].map(x => (x >= at ? x + more : x));
     put(box, first.insert, from, at);
     box.setSelectionRange(...kept);
+    announce(`Linked to ${first.label}.`);
   }
   function pick(e) {
     if (open.box.selectionStart !== caret || open.box.selectionEnd !== caret) return hide(); // you went elsewhere
@@ -584,6 +597,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       choosing.i = (choosing.i + s + k.length) % k.length;
       k[choosing.i].classList.add('on');
       k[choosing.i].scrollIntoView({ block: 'nearest' });
+      sayChosen();
       return true;
     }
     if (e.key === 'Enter' || e.key === 'Tab') {
