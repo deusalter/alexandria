@@ -504,6 +504,28 @@ try {
     }
   });
 
+  await runner.check('a question is answered in words, whatever it names, and a request to see things otherwise arranges them', async () => {
+    const words = {
+      reader: ['How many words a day should I write?', 'Does he return to this theme later?', 'Which reading is right?', 'What day is it in the story?', 'Is the style too heavy', 'What do my notes say of the harbour?', 'Could you tell me what the light stands for?', 'Compare the two chapters', '¿Qué significa el color?'],
+      studio: ['In what order should these chapters stand?', 'Rewrite this in a quieter style', 'Suggest a better order for these scenes', 'Should the first chapter be smaller?'],
+      library: ['Which of these did I read last winter?', 'What should I read tonight?'],
+      morning: ['What day is it?', 'So what is the theme of this week?'],
+    };
+    const arranged = {
+      reader: ['Make it darker', 'Could you make the page darker?', 'Larger type', 'A warmer light, please', 'Would you put my notes beside the page?', 'Please could you make the page darker?', 'Hey, can you make it warmer?', 'Can we have larger type?', 'Darker?'],
+      studio: ['Hide the navigation', 'Can you make this wider?', '500 words a day', 'Write 500 words a day'],
+      library: ['Newest first', 'Sort by author', 'Show only my notes', 'What bears on exile?', 'Review order: newest first'],
+      morning: ['Suggest another question', 'Write another question', 'Please could you put the lake first?'],
+      graph: ['What is strongest here?'],
+    };
+    const wrong = await page.evaluate(async ([words, arranged]) => {
+      const { shouldArrange } = await import('/ui/js/arrange.js');
+      const not = (all, want) => Object.entries(all).flatMap(([place, lines]) => lines.filter(x => shouldArrange(x, place) !== want).map(x => place + ': ' + x));
+      return [...not(words, false), ...not(arranged, true)];
+    }, [words, arranged]);
+    if (wrong.length) throw new Error('taken for the other: ' + wrong.join(' | '));
+  });
+
   // 6. Extended shell options (library.order title/year, library.pull ids, list.arrange notes) apply cleanly and survive reload + Step back
   await runner.check('extended shell options apply in browser, survive reload and archive redraws, and Step back persists', async () => {
     const libraryUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`;

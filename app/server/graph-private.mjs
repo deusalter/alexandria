@@ -1,5 +1,6 @@
 // What is said of the graph to an agent: nothing of a group in which something is kept from agents.
 import { getCachedGraph } from './graph-cache.mjs';
+import { filesOf } from './notes/moved-outside.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion } from './memory/index.mjs';
 
 /** The groups of the graph that nothing is said of, by their place: one of their things is kept from agents. */
@@ -8,7 +9,10 @@ export async function privateGroups(archiveDir, graph) {
     out = new Set();
   if (!exclusions.items.length) return out;
   const map = await loadArchiveExclusionMap(archiveDir),
-    shut = ref => Boolean(ref && matchExclusion(exclusions, ref, {}, map));
+    there = new Set((await filesOf(archiveDir)).names),
+    // A note that is not there any more: what was private under that name may be so under another one by now.
+    gone = ref => ref.startsWith('note:') && !there.has(ref.slice('note:'.length)),
+    shut = ref => Boolean(ref && (gone(ref) || matchExclusion(exclusions, ref, {}, map)));
   graph.clusters.forEach((c, i) => {
     if ((c.workIds || []).some(shut) || (c.folders || []).some(f => shut(`note-folder:${f || '.'}`))) out.add(i);
   });

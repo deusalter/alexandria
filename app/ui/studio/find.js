@@ -8,6 +8,7 @@ import { pattern } from '../reader/book.js';
 import { indexAt, section, sections } from './text.js';
 import { footnotes } from './sides.js';
 import { hiddenIn, pictureIn } from './picture.js';
+import { LEAD, pieces } from './setting.js';
 import { lay, mark as only } from './rows.js';
 
 const MOST = 400, HIT = Decoration.mark({ class: 'ed-hit' }), HERE = Decoration.mark({ class: 'ed-hit here' }), tell = StateEffect.define();
@@ -33,6 +34,16 @@ export function search(state, q, o = {}) {
   return out;
 }
 
+// The words of a line from one position to another as the page shows them: without the signs of italics, of a quotation,
+// a heading or a list, and without the stroke before a sign that is meant.
+function asShown({ text, from: base }, from, to) {
+  const lead = Object.values(LEAD).map((re) => re.exec(text)?.[0]).find(Boolean) || '', off = [[0, /\d/.test(lead) ? 0 : lead.length]];
+  for (const p of pieces(text.slice(lead.length), lead.length)) if (p.kind === 'esc') off.push([p.from, p.from + 1]); else if (p.a) off.push([p.from, p.from + p.a], [p.to - p.b, p.to]);
+  let out = '', at = from - base; const end = to - base;
+  for (const [a, b] of off.sort((x, y) => x[0] - y[0])) { if (a > at) out += text.slice(at, Math.min(a, end)); at = Math.max(at, b); if (at >= end) return out; }
+  return out + text.slice(at, end);
+}
+
 // o: { host, view, draft, width(), go(pos), back(spot), spot(), nameOf(section), num(n), say(text, act), undo(), onClose(from) }
 export function makeFind(o) {
   const { view } = o, st = () => view.state; let open = false, replacing = false, found = [], rows = [], on = -1, from = null, was = null, wait = 0, moved = false, exact = false, whole = false; const left = new Set();
@@ -46,7 +57,7 @@ export function makeFind(o) {
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
   function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) left.clear(); draw(); if (!keep && rows.length) { const at = was ? was.sel.main.head : 0, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); } mark(); }
   const tidy = (t) => t.replace(/\s*\n\s*/g, ' '), bare = (t) => tidy(t.replace(/<!-- ax-[^\n]*?-->|<!--\s?|\s?-->|\[\^[^\]\s]+\]:?/g, ''));   // without the signs of a note
-  function around(x) { const line = st().doc.lineAt(x.from), last = st().doc.lineAt(x.to), p = pictureIn(line.text), q = pictureIn(last.text), start = line.from + (p?.a || 0), stop = q ? last.from + q.b : last.to, a = Math.max(start, x.from - 42), b = Math.min(stop, x.to + 64); let before = st().sliceDoc(a, x.from), after = st().sliceDoc(x.to, b); if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (/^.*[\uE000-\uE0FF]/.test(before)) before = ''; if (b < stop) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)]; }
+  function around(x) { const line = st().doc.lineAt(x.from), last = st().doc.lineAt(x.to), p = pictureIn(line.text), q = pictureIn(last.text), start = line.from + (p?.a || 0), stop = q ? last.from + q.b : last.to, a = Math.max(start, x.from - 42), b = Math.min(stop, x.to + 64); let before = asShown(line, a, x.from), after = asShown(last, x.to, b); if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (/^.*[\uE000-\uE0FF]/.test(before)) before = ''; if (b < stop) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)]; }
   function draw() {
     const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {
