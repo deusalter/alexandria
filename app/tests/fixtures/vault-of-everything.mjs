@@ -92,7 +92,7 @@ over two lines.
 
 A <mark style="background: #FFF3A3A6;">mark</mark>, <span style="color:red">a span</span> and <span>one</span>.
 
-As it was written: <b>strong</b>, <font color="red">red</font>, <img src="harbour.png" width="80">, <a href="https://example.org">a site</a>.
+As it was written: <font color="red">red</font>, <img src="harbour.png" width="80">, <a href="https://example.org">a site</a>.
 
 <div align="center">In the middle</div>
 
