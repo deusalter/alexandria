@@ -50,19 +50,22 @@ function usualAgent(map) {
 // ---------- what the question is about ----------
 /** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
 const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
-/** The words in el as a range, if they lie in one run of text. */
+/** The words in el as a range, also where some of them are set apart, as the first of a chapter are. */
 function rangeOf(el, words) {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), parts = [];
   words = written(words || '');
-  while (words && walk.nextNode()) {
-    const n = walk.currentNode, at = written(n.data).indexOf(words);
-    if (at < 0) continue;
-    const place = k => { let i = 0; for (; i < n.length && (k > 0 || n.data[i] === '\u00AD'); i++) if (n.data[i] !== '\u00AD') k--; return i; };
-    const r = document.createRange();
-    r.setStart(n, place(at)); r.setEnd(n, place(at + words.length));
-    return r;
+  let all = '';
+  while (walk.nextNode()) {
+    const n = walk.currentNode, text = written(n.data);
+    if (text) parts.push({ n, from: all.length });
+    all += text;
   }
-  return null;
+  const at = words ? all.indexOf(words) : -1;
+  if (at < 0) return null;
+  const place = ({ n, from }, k) => { k -= from; let i = 0; for (; i < n.length && (k > 0 || n.data[i] === '\u00AD'); i++) if (n.data[i] !== '\u00AD') k--; return i; };
+  const first = parts.findLast(p => p.from <= at), last = parts.findLast(p => p.from < at + words.length), r = document.createRange();
+  r.setStart(first.n, place(first, at)); r.setEnd(last.n, place(last, at + words.length));
+  return r;
 }
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {
@@ -121,10 +124,31 @@ function passage() {
   return about(el, phrase, rangeOf(el, phrase));
 }
 
+/** The small capitals a chapter begins with may end within the words, or the words within them: they are parted there. */
+function partLed(range) {
+  const led = n => n.nodeType === 3 && n.parentNode.matches('.led') && n.parentNode, from = led(range.startContainer), to = led(range.endContainer);
+  if (from === to) return;
+  const after = (el, n, at) => {
+    const rest = el.cloneNode(false);
+    rest.append(n.splitText(at));
+    el.after(rest);
+  };
+  if (to) {
+    const n = range.endContainer, at = range.endOffset;
+    if (at < n.length) after(to, n, at);
+    range.setEndAfter(to);
+  }
+  if (from) {
+    const n = range.startContainer, at = range.startOffset;
+    if (at) after(from, n, at);
+    range.setStartBefore(at ? from.nextSibling : from);
+  }
+}
 /** Marks the words a card is about, so the eye finds them. Null if they run over more than one element. */
 function markWords(range, agent) {
   if (!range) return null;
   const mark = h('span', { class: 'asked', 'data-agent': agent });
+  partLed(range);
   try { range.surroundContents(mark); return mark; } catch (e) { return null; }
 }
 function unmark(mark) {
@@ -132,6 +156,13 @@ function unmark(mark) {
   const parent = mark.parentNode;
   mark.replaceWith(...mark.childNodes);
   parent.normalize();
+  for (const led of parent.querySelectorAll('.led + .led')) {
+    const one = led.previousSibling;
+    if (!one.matches?.('.led')) continue;
+    one.append(...led.childNodes);
+    one.normalize();
+    led.remove();
+  }
   return null;
 }
 

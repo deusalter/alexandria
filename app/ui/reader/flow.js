@@ -1,6 +1,6 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
-import { h, setBlock, setOpening, setNote, markOpening, opening, textOf, turn as turnBlock, wordsOf } from './set.js';
+import { h, setBlock, setOpening, setNote, markOpening, opening, PARTS, textOf, turn as turnBlock, wordsOf } from './set.js';
 import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move, shut } from './margin.js';
@@ -53,7 +53,7 @@ export function makeFlow(scroller, o) {
     const c = P.page.classList;
     c.toggle('turned', type.turned); c.toggle('scrolled', !type.turned); c.toggle('spread', g.spread); c.toggle('narrow', g.narrow);
     c.toggle('ragged', type.edge === 'ragged'); c.toggle('numbered', !!type.numbers);
-    P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; placeVerse(P); if (P.page.isConnected) { fill(P); compose(P); }
+    P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; placeVerse(P); if (P.page.isConnected) compose(P);
     // The opening takes whole lines, so facing pages keep one set of baselines.
     const head = P.col.querySelector('.text-head'); head.style.marginBottom = ''; if (P.page.isConnected) { const below = parseFloat(getComputedStyle(head).marginBottom) || 0, r = (head.getBoundingClientRect().height + below) % g.line; if (r) head.style.marginBottom = below + (r < 1 ? -r : g.line - r) + 'px'; }   // to the hair: a quarter of a pixel too much, and the last line of the page goes over
   }
@@ -67,26 +67,6 @@ export function makeFlow(scroller, o) {
     if (setting) set(P, todo); else lines.free(all); for (const el of todo) el._late = false;
   }
   const set = (P, els) => lines.set(P.col, els.filter((el) => el._text && el.dataset.shy !== 'own' && el.dir !== 'rtl'), geo.letters);
-
-  // The opening line is what the eye meets first, and in small capitals a word that only just does not fit leaves wide holes.
-  // As a compositor would, let the letters out or in by a hair until the line is full by itself.
-  // The first of them is next to nothing, and not nothing: the browser makes a large first letter a pixel or two wider the first
-  // time it sets it than ever after, so the copy and the paragraph are both set a second time.
-  const HAIRS = [.0001, .01, -.01, .02, -.02, .03, .04, -.03];
-  function fill(P) {
-    const own = P.col.querySelector('p.first'); if (!own || folded(own)) return; lines.free([own]); own._held = undefined; own.style.removeProperty('--open-by'); if (type.edge === 'ragged' || rtl(P)) return;
-    // Tried on a copy beside the chapter: in the chapter itself every try would set all of its pages again.
-    const el = own.cloneNode(true), head = own.previousElementSibling?.matches('.text-head') && h('div', { class: 'text-head' }), aside = h('article', { class: 'column', 'aria-hidden': 'true', style: 'position:absolute;visibility:hidden;columns:auto;width:auto;height:auto' }, head || '', el);
-    el.removeAttribute('data-block'); el.style.boxSizing = 'border-box'; el.style.width = own.getClientRects()[0].width + 'px'; P.body.append(aside);
-    const all = document.createRange(); all.selectNodeContents(el); el.style.textAlign = 'start'; el.getClientRects(); let best = HAIRS[0], least = Infinity;
-    for (const by of HAIRS) {
-      el.style.setProperty('--open-by', by + 'em'); const b = el.getClientRects()[0], y = b.top + geo.line / 2;   // the first of several, when it runs over two pages
-      let end = b.left;
-      for (const r of all.getClientRects()) { if (r.top > y) break; if (Math.abs((r.top + r.bottom) / 2 - y) < geo.line * .6) end = Math.max(end, r.right); }
-      const left = b.width - (end - b.left); if (left < least) { least = left; best = by; } if (left < geo.read * .8) break;
-    }
-    aside.remove(); own.style.setProperty('--open-by', best + 'em');
-  }
 
   const normHead = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
@@ -225,7 +205,6 @@ export function makeFlow(scroller, o) {
         before.length = 0; total = 0;
         for (const c of o.chapters) { before.push(total); total += c.chars || 1; }
       }
-      if (mirrored && P.page.isConnected) fill(P);
       if (type.turned && P === active) { P.sheets = count(P); if (mirrored) { sheet = clamp(sheet, 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); } }   // the same sheet, on the other side
       settle(P);
     };
@@ -263,7 +242,7 @@ export function makeFlow(scroller, o) {
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
     const el = setBlock(x.b, { soften: softenOf(P, x.b, x.way), way: x.way, lang: P.chapter.lang, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, n: x.n, leaves: x.leaves });
-    const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) { opening(el, ...is); el.style.cssText = x.el.style.cssText; }
+    const is = PARTS.filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     const had = x.el === document.activeElement; x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); } if (had) P.land(id);
     if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
@@ -486,7 +465,7 @@ export function makeFlow(scroller, o) {
   }
 
   /** A paragraph was opened that had been folded to a line: it is set like the others. */
-  function unfold(P) { fill(P); compose(P); settle(P); }
+  function unfold(P) { compose(P); settle(P); }
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given) {
     arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()); geo = geometry();   // off: how far into the chapter, also when the reader has just moved and the browser has not said so

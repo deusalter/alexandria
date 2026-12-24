@@ -11,7 +11,7 @@ Both places are the same page. A leaf with one column of text, your words in the
 - The text is the person's own size, 17 to 24 (20 to begin with), evened between faces. Leading 1.56, adjustable from 1.45 to 1.8.
 - The measure is counted in characters of the face on the page: 66 to begin with, adjustable from 56 to 72.
 - Lines are justified and broken at syllables, or left ragged: a choice in *Type*. Chromium does not break words by itself, so `ui/reader/hyphenate.js` does. Names, and the last word of a paragraph, are never broken.
-- The first line of an opening is in small capitals drawn as such. A theme whose text face has none names a companion in `--f-sc`. A long first paragraph also takes a large first letter.
+- The first words of an opening, five at most, are in small capitals drawn as such, or those the book itself has in capitals. They end where its first sentence or a part of it ends. A theme whose text face has none names a companion in `--f-sc`. A long first paragraph also takes a large first letter.
 - Paragraphs are indented, not spaced. After a heading, a break or a picture there is no indent.
 - Verse stands in from the edge by half of what its lines leave free; a line too long for the page turns over with a hanging indent.
 - Figures in text are old style. Figures in tables, folios and marks are lining.
