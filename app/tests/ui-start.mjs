@@ -182,7 +182,7 @@ try {
 
   await runner.check('before the desktop window closes, the archive has been told everything; one that does not answer holds nobody up', async () => {
     let held = 400;
-    const page = await visit('/', p => p.route('**/api/state', async r => {
+    const page = await visit('/ui/index.html#library', p => p.route('**/api/state', async r => {
       if (r.request().method() === 'PUT') await new Promise(done => setTimeout(done, held));
       await r.continue().catch(() => {});
     }));
