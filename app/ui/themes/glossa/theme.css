@@ -260,6 +260,7 @@ html[data-theme=glossa] .text-head {
   padding-bottom: 18px;
   border-bottom: 1px solid var(--gl-faint);
 }
+html[data-theme=glossa] .book.verse .text-head { padding-inline-start: 0; }
 html[data-theme=glossa] .running {
   margin-bottom: 14px;
   color: var(--gl-pale);
@@ -293,7 +294,7 @@ html[data-theme=glossa] .desk a.on {
   border-bottom-color: var(--ink);
   color: var(--ink);
 }
-html[data-theme=glossa] .blk { text-indent: 1.5em; }
+html[data-theme=glossa] .book { --indent: 1.5em; }
 html[data-theme=glossa] .pn {
   font-family: var(--f-text);
   font-variant-numeric: oldstyle-nums tabular-nums;
@@ -728,7 +729,7 @@ html[data-theme=glossa] .page.you .entry {
     border-right: 0;
     padding-right: 8px;
   }
-  html[data-theme=glossa] .page.you .entry:has(.appears) > :not(.appears) {
+  html[data-theme=glossa] .page.you .entry > :not(.appears) {
     grid-column: 1;
   }
   html[data-theme=glossa] .page.you .entry:has(.appears) > .appears {

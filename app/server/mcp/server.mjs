@@ -32,6 +32,7 @@ import {
 import { evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
 import { realQuote } from '../agents/quotes.mjs';
+import { learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { closedNames, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
 
@@ -299,30 +300,39 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
   }
 
   /**
-   * The rules about your entries, told first of what became of the files. The app does this while it runs; an agent
+   * The rules about your entries and notes, told first of what became of the files. The app does this while it runs; an agent
    * outside may ask while it is closed. Says whether they know: when they could not be told, they are told again at a
    * later question, but a lock that cannot be had is not waited for each time.
    */
-  let learnt = { from: null, done: true, again: 0 };
-  async function learnFirst() {
-    const from = await entriesNow(resolvedArchiveDir);
-    if (from === null) return true;
-    if (from !== learnt.from || Date.now() >= learnt.again) {
-      const now = { from, again: Infinity };
-      now.done = learnEntryRules(resolvedArchiveDir).then(() => true, () => {
-        now.again = Date.now() + LEARN_AGAIN_MS;
-        return false;
-      });
-      learnt = now;
-    }
-    return learnt.done;
-  }
+  const learnFirst = (asItIs, learn) => {
+    let learnt = { from: null, done: true, again: 0 };
+    return async () => {
+      const from = await asItIs(resolvedArchiveDir);
+      if (from === null) return true;
+      if (from !== learnt.from || Date.now() >= learnt.again) {
+        const now = { from, again: Infinity };
+        now.done = learn(resolvedArchiveDir).then((whole) => {
+          if (whole === false) now.again = 0; // not all could be read: with the next question again
+          return true;
+        }, () => {
+          now.again = Date.now() + LEARN_AGAIN_MS;
+          return false;
+        });
+        learnt = now;
+      }
+      return learnt.done;
+    };
+  };
+  const learnEntriesFirst = learnFirst(entriesNow, learnEntryRules);
+  const learnNotesFirst = learnFirst(notesNow, learnNoteRules);
 
   async function loadPrivacyContext({ needFootnotes = false } = {}) {
-    const known = await learnFirst();
+    const known = await learnEntriesFirst();
+    const knownNotes = await learnNotesFirst();
     const exclusions = await getExclusions(resolvedArchiveDir);
     // Nobody can say which entries are private: then all are, for now.
     if (!known) Object.assign(exclusions, { items: [...exclusions.items, { ref: 'all:memory', kind: 'scope', label: '', added: '' }], allow: exclusions.allow.filter((x) => !x.ref.startsWith('h-')) });
+    if (!knownNotes) Object.assign(exclusions, { items: [...exclusions.items, { ref: 'all:linked-notes', kind: 'scope', label: '', added: '' }], allow: exclusions.allow.filter((x) => !x.ref.startsWith('note')) });
     if (exclusions.items.length === 0) {
       return { exclusions, archiveMap: null };
     }
@@ -1320,12 +1330,9 @@ function parseCliArgs(argv) {
   let archiveDir = null;
   let agent = null;
   let token = null;
-  let external = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--external') {
-      external = true;
-    } else if (a === '--archive') {
+    if (a === '--archive') {
       if (!argv[i + 1] || argv[i + 1].startsWith('--')) {
         throw new Error('Missing value after --archive.');
       }
@@ -1352,7 +1359,6 @@ function parseCliArgs(argv) {
     const fromTok = readAndConsumeArchiveToken(token);
     archiveDir = fromTok.archiveDir;
     if (!agent && fromTok.agent) agent = fromTok.agent;
-    external = false;
   }
   if (!archiveDir) {
     throw new Error('Missing required --archive <dir> or --token <hex> argument.');
@@ -1361,7 +1367,9 @@ function parseCliArgs(argv) {
   if (!canonicalAgent) {
     throw new Error(`Invalid --agent "${agent}". Expected claude, codex, or antigravity.`);
   }
-  return { archiveDir, agent: canonicalAgent, external };
+  // Only the app has a token. Whoever starts this without one comes from outside and keeps to what Settings allows,
+  // with `--external` or, as a command that Settings once offered to copy, without a word about it.
+  return { archiveDir, agent: canonicalAgent, external: !token };
 }
 
 function isDirectEntry() {
