@@ -474,27 +474,26 @@ const isWithin = (rel, isFolder) => {
   return (ref) => ref.toLowerCase() === own || (isFolder && inside.some((x) => ref.toLowerCase().startsWith(x)));
 };
 
-/** What is private in a note or a folder, as refs: itself when it is, by whatever rule, and all with a rule of its own inside it. */
-export function privateIn(doc, rel, isFolder) {
-  const own = isFolder ? folderRef(rel) : noteRef(rel), refs = doc.items.map((x) => x.ref).filter(isWithin(rel, isFolder));
-  return evaluateAgentAccess(doc, rel, { isFolder }).allowed ? refs : [own, ...refs.filter((x) => x.toLowerCase() !== own.toLowerCase())];
+/** What agents may see of a note or a folder. closed: not the thing itself, by whatever rule; items and allow: the refs of the rules for it and for what is in it. */
+export function rulesIn(doc, rel, isFolder) {
+  const refs = (list) => list.map((x) => x.ref).filter(isWithin(rel, isFolder));
+  return { closed: !evaluateAgentAccess(doc, rel, { isFolder }).allowed, items: refs(doc.items), allow: refs(doc.allow) };
 }
 
-/**
- * What comes back from the trash as `toRel` was `fromRel` before, and another has that name now. What is private there, or
- * `was` when it went to the trash, is private under the new name. What had been opened in it has to be opened again, and
- * a permission left behind by something that had the new name before is not for it.
- */
-export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was = []) {
+/** Before something comes out of the trash: what was private when it went there is private where it comes back, whatever
+    has been allowed since to another of its name, or to the folder it was in. was: rulesIn() of then, or null when all of it
+    was open or nobody knows. Under its own name it keeps what was allowed to it then; under another one nothing is allowed yet. */
+export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
+  const known = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []), back = fromRel.toLowerCase() === toRel.toLowerCase();
+  if (back && !was) return;
   return enqueuePrivacy(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir), about = isWithin(toRel, isFolder), own = isFolder ? folderRef(toRel) : noteRef(toRel);
-    const allow = doc.allow.filter((x) => !about(x.ref)), items = [...doc.items];
-    const refs = movedRules({ items: [...was, ...privateIn(doc, fromRel, isFolder)].map((ref) => ({ ref })), allow: [] }, fromRel, toRel, isFolder).items.map((x) => x.ref).filter(about);
-    for (const ref of refs) {
-      if (items.some((x) => x.ref.toLowerCase() === ref.toLowerCase())) continue;
-      if (ref === own && !evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) continue; // what is over it is private already
-      items.push({ ref, kind: ref.startsWith('note-folder:') ? 'note-folder' : 'linked-note', label: ref.slice(ref.indexOf(':') + 1), added: todayIso() });
-    }
+    const doc = await readPrivacyDoc(archiveDir), about = isWithin(toRel, isFolder), now = rulesIn(doc, fromRel, isFolder);
+    const then = new Set(back ? known(was.allow).map((x) => x.toLowerCase()) : []), allow = doc.allow.filter((x) => !about(x.ref) || then.has(x.ref.toLowerCase())), items = [...doc.items];
+    const close = (ref) => {
+      if (!items.some((x) => x.ref.toLowerCase() === ref.toLowerCase())) items.push({ ref, kind: ref.startsWith('note-folder:') ? 'note-folder' : 'linked-note', label: ref.slice(ref.indexOf(':') + 1), added: todayIso() });
+    };
+    movedRules({ items: [...known(was?.items), ...now.items].map((ref) => ({ ref })), allow: [] }, fromRel, toRel, isFolder).items.map((x) => x.ref).filter(about).forEach(close);
+    if ((was?.closed || now.closed) && evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) close(isFolder ? folderRef(toRel) : noteRef(toRel));
     if (items.length === doc.items.length && allow.length === doc.allow.length) return;
     const next = { ...doc, version: 1, updated: new Date().toISOString(), items: items.sort((a, b) => a.ref.localeCompare(b.ref)), allow };
     if (!allow.length) delete next.allow;

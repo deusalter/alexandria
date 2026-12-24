@@ -395,6 +395,44 @@ async function run() {
       await access('Loft/Box', true);
       assert.equal((await putBack(loft)).json.restored?.path, 'Loft 2');
       assert.deepEqual([await open('Loft/Box/New.md'), await open('Loft 2/Box/Letters.md'), await open('Loft 2/Diary 2.md'), await open('Loft 2/Diary.md')], [true, false, false, true]);
+      // The same when its own name is free again by then.
+      const comes = async (id, to) => assert.equal((await putBack(id)).json.restored?.path, to), only = (rel, excluded) => apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:' + rel, excluded });
+      await write('Mill/Diary.md', 'Mine.\n');
+      await only('Mill/Diary.md', true);
+      const mine = await drop('Mill/Diary.md');
+      await write('Mill/Diary.md', 'For everybody.\n');
+      await only('Mill/Diary.md', false);
+      await drop('Mill/Diary.md');
+      await comes(mine, 'Mill/Diary.md');
+      assert.equal(await open('Mill/Diary.md'), false, 'what was allowed to another of its name opened it');
+      await write('Keep/Shut/Secret.md', 'Nobody else.\n');
+      await write('Keep/Shown.md', 'Anybody.\n');
+      await access('Keep', false);
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:Keep/Shown.md', allow: true });
+      assert.equal(await open('Keep/Shown.md'), true);
+      const keep = await drop('Keep');
+      await write('Keep/Shut/Public.md', 'Anybody.\n');
+      await access('Keep/Shut', true);
+      await drop('Keep');
+      await comes(keep, 'Keep');
+      assert.deepEqual([await open('Keep/Shut/Secret.md'), await open('Keep/Shown.md')], [false, true], 'a folder does not come back as it was');
+      // And when the folder it was in has been opened, or it is put elsewhere.
+      const secret = await drop('Keep/Shut/Secret.md');
+      await access('Keep', true);
+      await comes(secret, 'Keep/Shut/Secret.md');
+      assert.equal(await open('Keep/Shut/Secret.md'), false, 'its folder was opened while it was away');
+      const again = await drop('Keep/Shut/Secret.md');
+      assert.equal((await apiJson(base, 'POST', '/api/notes/trash/restore', { id: again, targetPath: 'Mill/Secret.md' })).json.restored?.path, 'Mill/Secret.md');
+      assert.equal(await open('Mill/Secret.md'), false, 'put elsewhere, it is open');
+      // Private by its own rule and by its folder's: opening the folder opens neither of the two.
+      await write('Nook/Diary.md', 'Mine.\n');
+      await only('Nook/Diary.md', true);
+      await access('Nook', false);
+      const nook = await drop('Nook/Diary.md');
+      await write('Nook/Diary.md', 'Another.\n');
+      await comes(nook, 'Nook/Diary 2.md');
+      await access('Nook', true);
+      assert.deepEqual([await open('Nook/Diary.md'), await open('Nook/Diary 2.md')], [false, false]);
 
       // Traversal & wrong HTTP method
       const trav = await apiJson(base, 'GET', '/api/notes/file?path=..%2F..%2Fstate.json');

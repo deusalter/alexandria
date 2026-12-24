@@ -42,7 +42,7 @@ import {
   evaluateAgentAccess,
   updatePrivacyForMove,
   closeAsBefore,
-  privateIn,
+  rulesIn,
 } from './privacy.mjs';
 import { movedInApp } from './moved-outside.mjs';
 
@@ -1841,7 +1841,7 @@ export async function trashPath(archiveDir, relPath) {
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
-    const wasPrivate = privateIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
+    const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
@@ -1852,7 +1852,7 @@ export async function trashPath(archiveDir, relPath) {
       trashRelPath,
       isDir,
       trashedAt: new Date().toISOString(),
-      ...(wasPrivate.length ? { wasPrivate } : {}),
+      ...(was.closed || was.items.length ? { rules: was } : {}),
     };
 
     const entries = await readTrashEntries(archiveDir);
@@ -1911,13 +1911,12 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
       if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
         throw httpError(409, `“${called}” is there already, word for word.`);
       }
-      const taken = destRel;
       for (let n = 2; await pathStat(destAbs); n++) {
         destRel = path.posix.join(dir, `${called} ${n}${kind}`);
         destAbs = await assertNoSymlinkEscape(root, destRel);
       }
-      await closeAsBefore(archiveDir, taken, destRel, entry.isDir, Array.isArray(entry.wasPrivate) ? entry.wasPrivate.filter((x) => typeof x === 'string') : []);
     }
+    await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
 
     markInAppPath(archiveDir, destRel);
     await moveFileOrDirAtomic(srcAbs, destAbs);
