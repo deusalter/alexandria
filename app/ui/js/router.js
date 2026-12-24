@@ -38,7 +38,7 @@ export function bookName(id) {
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
   if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', two: 'Two agents' }[r.surface] || 'Library';
-  let what = '';
+  let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
     const c = A.get(r.arg || lastText('studio'));

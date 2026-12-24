@@ -17,7 +17,7 @@ function around(st, pos) {
 }
 const start = (x) => x.line.from + (x.e?.len || 0);
 
-function enter({ state: st, dispatch }) {
+export function enter({ state: st, dispatch }) {
   const r = st.selection.main, { here, lead } = around(st, r.from);
   if (here.e) {
     const s = section(st, indexAt(st, r.from)), l = st.field(places)[s.i + 1], { at, gap } = s.kind === 'chapter' ? opened(st, s) : { at: l ? l.pos + l.len : s.head };
