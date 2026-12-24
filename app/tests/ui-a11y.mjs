@@ -5,7 +5,7 @@
 // PENDING is what is still missing. It only ever gets shorter: a gap that is not in it fails here.
 import fs from 'node:fs';
 import path from 'node:path';
-import { EAR, listen, twice } from './ear.mjs';
+import { EAR, listen, stillReading, twice } from './ear.mjs';
 import {
   ALL_THEMES,
   MOCK_AGENTS,
@@ -22,12 +22,11 @@ const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 // The gaps of #256 that are not mended yet.
 const PENDING = {
-  NO_H1: new Set(['studio', 'graph']),
-  MULTI_H1: new Set(['reader']),
+  NO_H1: new Set(['graph']),
+  MULTI_H1: new Set(),
   TRAPS: new Set(['graph']),
-  SAID: new Set(['reader']),
+  SAID: new Set(),
   INVISIBLE_FOCUS: {
-    studio: ['.cm-content'],
     graph: ['.graph-frame'],
   },
 };
@@ -73,7 +72,9 @@ async function tabAudit(page, placeKey, maxTabs = 20) {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       const line = el.matches('input') && getComputedStyle(el.parentElement).boxShadow; // a field may show it on the line it stands on
-      const hasRing = (cs.outlineStyle !== 'none' && (parseFloat(cs.outlineWidth) || 0) >= 1) || (cs.boxShadow && cs.boxShadow !== 'none') || (line && line !== 'none');
+      const caret = el.isContentEditable && getSelection().rangeCount && getSelection().focusNode; // a page of text shows the caret, and nothing round itself
+      const written = caret && (caret.nodeType === 1 ? caret : caret.parentElement).getBoundingClientRect();
+      const hasRing = (written && written.bottom > 0 && written.top < window.innerHeight && written.height > 0) || (cs.outlineStyle !== 'none' && (parseFloat(cs.outlineWidth) || 0) >= 1) || (cs.boxShadow && cs.boxShadow !== 'none') || (line && line !== 'none');
       const inView = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
       const allowed = allow.some(sel => el.matches(sel));
       const sig = `${el.tagName}#${el.id}.${String(el.className || '').split(/\s+/).slice(0, 2).join('.')}[${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 24)}]`;
@@ -181,11 +182,12 @@ try {
     ['studio', `#studio/${msId}/01`, '.writing-page .cm-content'],
     ['export', `#export/${msId}`, '.page'],
     ['bring-in', '#bring-in', '.page'],
+    ['errands', '#errands', '.page h1, .mind-empty h1'],
     ['sources', '#sources', '.page'],
     ['questions', `#questions/${msId}`, '.page'],
     ['human-memory', '#human-memory', '.page.nts'],
     ['human-memory/notes', '#human-memory/notes', '.page.nts'],
-    ['agent-memory', '#agent-memory', '.page.minds'],
+    ['agent-memory', '#agent-memory', '.page.minds h1'],
     ['discovery', '#discovery', '.page.finds h1, .mind-empty h1'],
     ['graph', '#graph', '.page.graph'],
     ['settings', '#settings', '.page.settings'],
@@ -197,7 +199,7 @@ try {
     for (const [key, hash, sel] of places) {
       await ear.said({ quiet: 40 });
       await nav(hash, sel);
-      const heard = await ear.said();
+      const heard = (await ear.said()).filter(l => !stillReading(l));
       const again = [...twice(heard), ...heard.filter(l => l.includes('(unheard)'))];
       if (!heard.length) problems.push(`${key}: nothing is said on arriving`);
       if (again.length && !PENDING.SAID.has(key)) problems.push(`${key}: said twice or not heard: ${again.join('; ')}`);
@@ -225,6 +227,33 @@ try {
   });
 
   // 2. Every theme (all 11 themes, day & night): visible focus ring and control names across places
+  await runner.check('A field that shows the keyboard by a line of its own draws it in the focus colour, which every theme keeps strong', () => {
+    const dir = path.join(import.meta.dirname, '../ui/css'), weak = [];
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.css'))) for (const [, sel, body] of fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/:focus/.test(sel) || /\.menu-list \.on/.test(sel)) continue; // the bar in a menu says what is chosen
+      if (/(?:^|;)\s*(?:box-shadow|border[\w-]*|outline(?:-color)?)\s*:[^;]*var\(--accent\)/.test(body.replaceAll('var(--focus, var(--accent))', ''))) weak.push(`${f}: ${sel.trim()}`);
+    }
+    ok(!weak.length, 'drawn in the accent alone: ' + weak.join('; '));
+  });
+
+  await runner.check('Every cross that closes something is drawn strongly in every theme', async () => {
+    const inked = await page.evaluate(async (list) => {
+      const card = document.createElement('div'), out = {}, was = document.documentElement.dataset.theme; card.style.fontFamily = 'var(--f-label)';
+      card.innerHTML = [['summon answer', 'ask-close ans-close'], ['dlg', 'dl-close'], ['', 'ev-shut'], ['', 'beside-shut'], ['hand-head', 'x']].map(([place, cross]) => `<div class="${place}"><button class="${cross}">×</button></div>`).join(''); document.body.append(card);
+      const x = new OffscreenCanvas(48, 48).getContext('2d', { willReadFrequently: true });
+      for (const t of list) {
+        window.AX.userSetTheme(t);
+        for (const el of card.querySelectorAll('button')) {
+          const css = getComputedStyle(el), font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+          await document.fonts.load(font, '×'); x.clearRect(0, 0, 48, 48); x.font = font; x.fillText('×', 12, 32);
+          out[`${t} .${el.className.split(' ')[0]}`] = Math.max(...x.getImageData(0, 0, 48, 48).data.filter((_, i) => i % 4 === 3)); // how dark its darkest pixel is
+        }
+      }
+      card.remove(); window.AX.userSetTheme(was); return out;
+    }, ALL_THEMES);
+    const faint = Object.entries(inked).filter(([, v]) => v < 140); ok(!faint.length, 'faint: ' + JSON.stringify(faint));
+  });
+
   await runner.check(`All ${ALL_THEMES.length} themes (day and night) keep visible focus rings and control names`, async () => {
     const problems = [];
     const samplePlaces = [

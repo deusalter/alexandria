@@ -2,12 +2,16 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { bare, bareWithPlaces } from '../bare.mjs';
+import { bare, bareWithPlaces, plain } from '../bare.mjs';
+import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
-import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
+import { farFrom, nameWords } from './near.mjs';
+import { watchTree } from '../watch-tree.mjs';
+import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { copyOfNote } from '../sync/pages.mjs';
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -156,7 +160,8 @@ function initSchema(db) {
       tags,
       body,
       said UNINDEXED,
-      tokenize='unicode61 remove_diacritics 2'
+      tokenize='unicode61 remove_diacritics 2',
+      prefix='1 2'
     );
 
     CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder);
@@ -429,7 +434,7 @@ function attachNotesWatcher(archiveDir, entry) {
   try {
     let watcher;
     try {
-      watcher = fs.watch(root, { recursive: true, persistent: false }, onWatchEvent);
+      watcher = watchTree(root, onWatchEvent, { skip: (rel) => path.basename(rel).startsWith('.') });
     } catch (err) {
       if (err && (err.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' || err.code === 'ENOSYS')) {
         watcher = fs.watch(root, { recursive: false, persistent: false }, onWatchEvent);
@@ -531,9 +536,9 @@ export async function walkNotesRoot(archiveDir) {
     const subdirs = [];
     for (const entry of entries) {
       const name = entry.name;
-      if (name.startsWith('.') || isSyncTempFile(name)) continue;
+      if (name.startsWith('.')) continue;
       if (entry.isSymbolicLink()) continue; // Never follow symlinks inside archive notes
-      if (entry.isFile() && (detectCloudPlaceholder(name) || parseConflictFilename(name, siblingFileNames) !== null)) {
+      if (entry.isFile() && (isSyncTempFile(name) || detectCloudPlaceholder(name) || copyOfNote(name, siblingFileNames))) {
         continue;
       }
       const absChild = path.join(absDir, name);
@@ -1319,8 +1324,9 @@ export function isFullSyncDone(db) {
  * avoiding a full filesystem walk on every folder open or search keystroke.
  * On first open of an existing saved index after startup, triggers one coalesced
  * background sync so external edits are picked up without blocking the first screen.
+ * `upToDate` waits for that sync: for what must know every note, not only those of the last time.
  */
-export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
+export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate = false } = {}) {
   const db = await openNoteIndex(archiveDir);
   if (force || !isFullSyncDone(db)) {
     const res = await syncNoteIndex(archiveDir);
@@ -1332,6 +1338,7 @@ export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
   if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
     triggerWatcherSync(archiveDir, key, cached);
   }
+  if (upToDate) await cached?.bgSync;
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
   return { db, folders };
@@ -1762,32 +1769,87 @@ function buildFtsMatchExpr(rawQuery) {
   return tokens.join(' AND ');
 }
 
-/** What a note says around the first of the words asked for, from the text as it was written. */
-function saidAround(said, rawQuery) {
-  const { text, at, end } = bareWithPlaces(said.slice(0, 200_000));
-  const asked = [...bareWithPlaces(rawQuery).text.matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(/[\p{L}\p{N}]+/gu)).filter(Boolean);
-  let first = null;
-  for (const words of asked) {
-    const m = new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}`, 'u').exec(text);
-    if (m && (!first || m.index < first.index)) first = m;
+/** All the words of a query one after another, for FTS5; null where that says no more than the query itself. */
+function asTypedExpr(rawQuery) {
+  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [];
+  return parts.length > 1 && words.length > 1 ? `"${words.join(' ')}"${/"$/.test(parts.at(-1)) ? '' : '*'}` : null;
+}
+
+const WORDS = new RegExp(`[${WORD}]+`, 'gu');
+
+/** Where a letter of plain(said) stands in what was written: [from, to]. Knowing it of every letter is slow, so only the piece that holds it is gone through that way. */
+function placeIn(said, index) {
+  for (const m of said.matchAll(/[\s\S]{1,4000}(?:\s|$)|\S+|\s/g)) { // every letter is in one of them, or those after it would be counted wrong
+    const long = plain(m[0]).length;
+    if (index < long) { const { at, end } = bareWithPlaces(m[0]); return [m.index + at[index], m.index + end[index]]; }
+    index -= long;
   }
-  if (!first) return { text: said.slice(0, 160).trim(), start: 0, end: 0 };
-  const from = at[first.index], to = end[first.index + first[0].length - 1];
+  return [said.length, said.length];
+}
+
+const AROUND = 160; // letters of a note that are shown
+const NEAR = 100, MANY = 300; // words so close stand together; of a word that is everywhere only so many are looked at
+
+/** What a note says where the words asked for stand as typed, or else where most of them are together, from the text as it was written. */
+function saidAround(all, rawQuery) {
+  const said = all.slice(0, 200_000), text = plain(said);
+  const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
+  const where = (words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'gu');
+  let first = asked.length > 1 ? where(asked.flat()).exec(text) : null;
+  if (!first) {
+    const all = asked.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
+    // Where a word is everywhere, those beside the rarer ones count, however far down they stand.
+    const rare = all.filter((some) => some.length < MANY).flat().sort((a, b) => a.index - b.index);
+    all.forEach((some, which) => {
+      if (some.length < MANY) return;
+      const rx = where(asked[which]); let next = null;
+      for (const m of rare) {
+        if (next && next.index > m.index + NEAR) continue;
+        rx.lastIndex = Math.max(0, m.index - NEAR);
+        while ((next = rx.exec(text)) && next.index < m.index + NEAR) { next.which = which; found.push(next); }
+        if (!next) break;
+      }
+    });
+    found.sort((a, b) => a.index - b.index);
+    let most = 0, apart = 0; // the most of the words, and among those places the one where they are closest
+    for (let i = 0; i < found.length && (most < asked.length || apart); i++) {
+      const near = new Set(); let to = 0;
+      for (let j = i; j < found.length && found[j].index - found[i].index < NEAR; j++) if (!near.has(found[j].which)) { near.add(found[j].which); to = found[j].index - found[i].index; }
+      if (near.size > most || (near.size === most && to < apart)) { most = near.size; apart = to; first = found[i]; }
+    }
+  }
+  if (!first) return { text: said.slice(0, AROUND).trim(), start: 0, end: 0 };
+  const [from] = placeIn(said, first.index), [, to] = placeIn(said, first.index + first[0].length - 1);
   let a = Math.max(0, from - 60), b = Math.min(said.length, to + 100);
-  if (a) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
+  // Not from the paragraph before: it may be in another language, and read the other way.
+  const begins = a + (/^[^]*\n[^\S\n]*\n\s*/.exec(said.slice(a, from))?.[0].length || 0), whole = begins > a;
+  if (whole) a = begins; else if (a) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
   if (b < said.length) b = Math.max(to, to + said.slice(to, b).search(/\s\S*$/));
-  const lead = a ? '…' : '';
+  const lead = a && !whole ? '…' : '';
   return { text: lead + said.slice(a, b) + (b < said.length ? '…' : ''), start: lead.length + from - a, end: lead.length + to - a };
 }
 
-function parseMarkedSnippet(rawMarked) {
-  const s = String(rawMarked || '');
-  const openIdx = s.indexOf('\x01');
-  if (openIdx === -1) return { text: s, start: 0, end: 0 };
-  const closeIdx = s.indexOf('\x02', openIdx + 1);
-  const clean = s.replace(/\x01/g, '').replace(/\x02/g, '');
-  if (closeIdx === -1) return { text: clean, start: openIdx, end: openIdx };
-  return { text: clean, start: openIdx, end: Math.max(openIdx, closeIdx - 1) };
+/** The notes at these paths, those that are gone left out; shared says another file has the same name. */
+export function queryNamed(db, paths) {
+  const row = db.prepare('SELECT path, folder, name, ext, kind, title, stem_lower, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?');
+  const alike = db.prepare('SELECT COUNT(*) AS c FROM files WHERE stem_lower = ?');
+  const rows = paths.slice(0, 50).map((p) => row.get(p)).filter(Boolean).map((r) => ({ ...r, shared: alike.get(r.stem_lower).c > 1 }));
+  return { total: rows.length, rows };
+}
+
+/** The names near what was typed that are not found yet: the nearest first, then the last written on. */
+function nearRows(db, q, scopeSql, scopeParams, seen) {
+  const typed = q.includes('"') ? [] : nameWords(q);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const found = [];
+  for (const r of db.prepare(`SELECT f.path, f.title, f.stem_lower, f.mtime_ms FROM files f WHERE 1 ${scopeSql}`).all(...scopeParams)) {
+    if (seen.has(r.path)) continue;
+    const far = Math.min(farFrom(typed, r.title), farFrom(typed, r.stem_lower));
+    if (far <= 2) found.push({ path: r.path, at: r.mtime_ms, far, over: nameWords(r.title).length });
+  }
+  found.sort((a, b) => a.far - b.far || a.over - b.over || b.at - a.at); // then the shortest name: the nearest is never crowded out
+  const row = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
+  return found.slice(0, 20).map(({ path: p, far }) => ({ ...row.get(p), far }));
 }
 
 /**
@@ -1850,52 +1912,55 @@ export function queryListSearch(
   const seen = new Set(titleRows.map((r) => r.path));
   const combined = titleRows.map((r) => ({ ...r, match: null }));
 
+  // Then names that have it with letters left out, or by their first letters: before the words in notes.
+  const near = nearRows(db, q, scopeSql, scopeParams, seen);
+  const add = (rows) => {
+    for (const r of rows) {
+      seen.add(r.path);
+      combined.push({ ...r, match: null });
+    }
+  };
+  add(near.filter((r) => r.far < 2));
+
   // 2. Words (body/tags) matches via FTS5 (rank without snippet first; compute snippets only for the returned page)
+  // Those that say it as it was typed come before those that have the words somewhere.
   const matchExpr = buildFtsMatchExpr(q);
   if (matchExpr) {
     try {
-      const ftsRows = db.prepare(`
-        SELECT
-          notes_fts.rowid AS fts_rowid,
-          f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
-          f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
-          bm25(notes_fts, 0.0, 10.0, 5.0, 1.0) AS rank
+      const ranked = db.prepare(`
+        SELECT notes_fts.rowid AS fts_rowid, notes_fts.path AS path
         FROM notes_fts
-        JOIN files f ON f.path = notes_fts.path
-        WHERE notes_fts MATCH ?
+        ${scopeSql ? 'JOIN files f ON f.path = notes_fts.path' : ''}
+        WHERE notes_fts MATCH ? AND rank MATCH 'bm25(0.0, 10.0, 5.0, 1.0)'
           ${scopeSql}
-        ORDER BY rank ASC
+        ORDER BY rank
         LIMIT 500
-      `).all(matchExpr, ...scopeParams);
-
-      for (const r of ftsRows) {
+      `);
+      const typed = asTypedExpr(q);
+      for (const r of [...(typed ? ranked.all(typed, ...scopeParams) : []), ...ranked.all(matchExpr, ...scopeParams)].slice(0, 500)) {
         if (seen.has(r.path)) continue;
         seen.add(r.path);
-        combined.push({ ...r, _ftsRowid: r.fts_rowid, match: null });
+        combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
       }
     } catch {
       // Malformed FTS syntax falls back cleanly to title matches
     }
   }
 
+  // A slip is forgiven only when nothing is called what you typed, or says it.
+  if (!combined.length) add(near);
+
   const page = combined.slice(off, off + cap);
   const ftsPageRows = page.filter((r) => r._ftsRowid !== undefined);
   if (matchExpr && ftsPageRows.length > 0) {
-    try {
-      const placeholders = ftsPageRows.map(() => '?').join(',');
-      const snippetRows = db.prepare(
-        `SELECT rowid, said, CASE WHEN said IS NULL THEN snippet(notes_fts, 3, char(1), char(2), '…', 24) END AS marked_snippet FROM notes_fts WHERE notes_fts MATCH ? AND rowid IN (${placeholders})`
-      ).all(matchExpr, ...ftsPageRows.map((r) => r._ftsRowid));
-      const byRowid = new Map(snippetRows.map((s) => [s.rowid, s.said ? saidAround(s.said, q) : parseMarkedSnippet(s.marked_snippet)]));
-      for (const r of ftsPageRows) {
-        r.match = byRowid.get(r._ftsRowid) || { text: '', start: 0, end: 0 };
-        delete r._ftsRowid;
-      }
-    } catch {
-      for (const r of ftsPageRows) {
-        r.match = { text: '', start: 0, end: 0 };
-        delete r._ftsRowid;
-      }
+    // SQLite's snippet() takes a second or more for a hundred long notes and a word of one letter; reading them does not.
+    const file = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
+    const body = db.prepare('SELECT coalesce(said, body) AS text FROM notes_fts WHERE rowid = ?');
+    for (const r of ftsPageRows) {
+      const id = r._ftsRowid;
+      delete r._ftsRowid;
+      Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0 } });
+      try { r.match = saidAround(body.get(id)?.text || '', q); } catch {}
     }
   }
 

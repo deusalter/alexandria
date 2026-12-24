@@ -31,14 +31,17 @@ import {
   queryOutgoingLinks,
   queryUnresolvedLinks,
   queryListSearch,
+  queryNamed,
   querySearchNotes,
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
+import { wrote } from '../writers.mjs';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
   updatePrivacyForMove,
 } from './privacy.mjs';
+import { movedInApp } from './moved-outside.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 // OS-illegal characters (always refused)
@@ -453,6 +456,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs) {
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(srcAbs, destAbs);
       await fsp.rename(srcAbs, destAbs);
       return;
     } catch (err) {
@@ -695,6 +699,7 @@ export async function listNotes(
     limit = 500,
     offset = 0,
     sync = false,
+    among = [],
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
@@ -704,8 +709,8 @@ export async function listNotes(
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);
 
-  if (typeof q === 'string' && q.trim()) {
-    const { total, rows } = queryListSearch(db, q, {
+  if (among.length || (typeof q === 'string' && q.trim())) {
+    const { total, rows } = among.length ? queryNamed(db, among) : queryListSearch(db, q, {
       folder: folderNorm,
       recursive,
       tag,
@@ -717,7 +722,7 @@ export async function listNotes(
       total,
       limit: cap,
       offset: off,
-      q: q.trim(),
+      q: (q || '').trim(),
       notes: rows.map((r) => ({
         id: `note:${r.path}`,
         path: r.path,
@@ -736,6 +741,7 @@ export async function listNotes(
         aliases: JSON.parse(r.aliases_json || '[]'),
         allowAgents: evaluateAgentAccess(privacyDoc, r.path, { isFolder: false }).allowed,
         ...(r.match ? { match: r.match } : {}),
+        ...(r.shared ? { shared: true } : {}),
       })),
     };
   }
@@ -812,8 +818,11 @@ export async function listNotes(
  * Open any note instantly: reads the exact bytes directly from disk without
  * walking the full archive, parses Markdown metadata on demand, and attaches
  * cached backlinks + outgoing link resolutions + agent privacy state.
+ *
+ * written: { content, mtimeMs } answers a save. Another editor may have written just after it. The sender is told of
+ * the version it wrote, never of theirs as its own, or its next save would take their words away without a conflict.
  */
-export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {}) {
+export async function getNote(archiveDir, relPath, { alreadyQueued = false, written = null } = {}) {
   const requestedPath = validateRelPath(relPath);
   const root = notesRootDir(archiveDir);
   await assertNoSymlinkEscape(root, requestedPath);
@@ -833,8 +842,16 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   const ext = path.posix.extname(name).toLowerCase();
   const stem = ext ? name.slice(0, -ext.length) : name;
   const kind = classifyExtension(ext);
-  const mtimeMs = Math.round(st.mtimeMs);
-  const size = st.size;
+  let mtimeMs = Math.round(st.mtimeMs);
+  let size = st.size;
+  const readBytes = async () => {
+    const there = await fsp.readFile(absPath);
+    if (!written || contentRevision(there) === contentRevision(written.content)) return there;
+    const mine = Buffer.from(written.content, 'utf8');
+    mtimeMs = written.mtimeMs;
+    size = mine.length;
+    return mine;
+  };
 
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const allowAgents = evaluateAgentAccess(privacyDoc, normPath, { isFolder: false }).allowed;
@@ -848,7 +865,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   const backlinks = queryBacklinks(db, normPath);
 
   if (kind === 'markdown') {
-    const rawBuf = await fsp.readFile(absPath);
+    const rawBuf = await readBytes();
     const decoded = decodeStrictUtf8(rawBuf);
     if (!decoded.ok) {
       return {
@@ -950,7 +967,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   }
 
   if (kind === 'text' || kind === 'table' || kind === 'canvas') {
-    const rawBuf = await fsp.readFile(absPath);
+    const rawBuf = await readBytes();
     const decoded = decodeStrictUtf8(rawBuf);
     if (!decoded.ok) {
       return {
@@ -1054,13 +1071,6 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   };
 }
 
-/** Another editor may have written just after this did. The sender is told of the version it wrote, never of theirs as
-    its own, or its next save would take their words away without a conflict. */
-function asWritten(note, content, mtimeMs) {
-  const rev = contentRevision(content);
-  return note.rev === rev ? note : { ...note, content, rev, mtimeMs };
-}
-
 /**
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
@@ -1114,16 +1124,18 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 
     await assertNoLinkMetaOnNewSegments(root, relPath);
     const absPath = await assertNoSymlinkEscape(root, relPath);
-    if (await pathStat(absPath)) {
-      throw httpError(409, `A note already exists at "${relPath}".`);
-    }
+    const taken = async () => {
+      if (await pathStat(absPath)) throw httpError(409, `A note already exists at "${relPath}".`);
+    };
+    await taken();
 
     markInAppPath(archiveDir, relPath);
-    await atomicWriteFile(absPath, content, 'utf8');
+    // Looked at again as the words go into place: another program may have made the file meanwhile.
+    await atomicWriteFile(absPath, content, 'utf8', { beforeRename: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);
-    return asWritten(await getNote(archiveDir, relPath, { alreadyQueued: true }), content, writtenMs);
+    return getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
   });
 }
 
@@ -1237,7 +1249,7 @@ export async function saveNote(
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
-    return asWritten(await getNote(archiveDir, normPath, { alreadyQueued: true }), content, writtenMs);
+    return getNote(archiveDir, normPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
   });
 }
 
@@ -1553,6 +1565,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
     markInAppPath(archiveDir, fromPath);
     markInAppPath(archiveDir, toPath);
+    await movedInApp(archiveDir, fromPath, toPath, isDir);
     if (isCaseOnlyRename) {
       const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
       await moveFileOrDirAtomic(srcAbs, tmpAbs);

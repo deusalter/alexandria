@@ -54,6 +54,11 @@ const checks = [
     const { p } = await open(); await within(async () => (await beside(p)).length === 3, 'three notes'); const n = await beside(p); equal(n.map((x) => x[0]), ['1', '2', '3'], 'numbers'); ok(/Plato/.test(n[0]) && /As I do/.test(n[1]) && /Yates/.test(n[2]), 'in the order they are read: ' + n.join(' | '));
     await within(async () => (await works(p)).length === 2, 'two works');
   }),
+  () => check('a citation inside a sentence of your footnote gives up its full stop, and one that ends it keeps it', async () => {
+    const { p } = await open('It is so[^1].\n\n[^1]: See [@yates-1966, 129], which began it, and [@plato-phaedrus, 275a]. Then [@melville-moby-dick, 42]'); await within(async () => { const [n = '@'] = await beside(p); return !n.includes('@'); }, 'the footnote as it prints'); const [n] = await beside(p);
+    ok(n.includes('129, which began it') && /275a\. Then/.test(n) && n.endsWith('42.'), n);
+    await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.one'); await p.click('.src-style button'); await p.click('[role=menuitemradio]:has-text("MLA")'); await within(async () => /\(Plato/.test((await beside(p))[0]), 'and in another style');
+  }),
   () => check('another style changes every citation at once and is kept; the words in the file are not touched', async () => {
     const { a, p, file } = await open(); await within(async () => (await beside(p)).length === 3, 'notes'); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.one'); await within(() => p.evaluate(() => /Chicago/.test(document.querySelector('.src-style button').textContent)), 'the style it has'); await p.click('.src-style button'); await p.click('[role=menuitemradio]:has-text("MLA")');
     await within(() => p.evaluate(() => [...document.querySelectorAll('.ed-cite')].some((x) => /\(Plato/.test(x.textContent))), 'in the line'); await within(async () => (await beside(p)).length === 1, 'only the footnote beside it'); await within(() => a.meta().style === 'mla', 'kept'); equal(file(), TEXT, 'the file');

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -23,6 +24,23 @@ export const ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS = ALEXANDRIA_MCP_TOOL_NAMES.map
 
 export function getMcpServerEntrypoint() {
   return path.resolve(HERE, 'server.mjs');
+}
+
+/** Whether the guard, started as Antigravity starts it, refuses a file it has to refuse. */
+function guardRefuses(command, cwd, file) {
+  return new Promise((done) => {
+    const child = spawn(command, { cwd, shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    let said = '';
+    const late = setTimeout(() => child.kill(), 30_000);
+    const end = (yes) => { clearTimeout(late); done(yes); };
+    child.on('error', () => end(false));
+    child.on('close', () => {
+      try { end(JSON.parse(said).decision === 'deny'); } catch { end(false); }
+    });
+    child.stdout.on('data', (c) => { said += c; });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify({ toolCall: { name: 'view_file', args: { AbsolutePath: file } } }));
+  });
 }
 
 function quoteShellArg(arg, platform = process.platform) {
@@ -162,11 +180,12 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
  * --settings permission file (denying local file/command/URL tools and allowing only Alexandria's
  * read-only MCP server) plus a temporary workspace plugin + PreToolUse guard inside `workDir`.
  * Always call `cleanup()` in finally.
+ * mayRead: the one file inside `workDir` Antigravity may open, a picture it is asked to look at.
  */
 export async function prepareIsolatedMcpInvocation(
   rawAgent,
   archiveDir,
-  { nodeBin = process.execPath, workDir = null, useMcp = true } = {}
+  { nodeBin = process.execPath, workDir = null, useMcp = true, mayRead = null } = {}
 ) {
   const agent = normalizeAgent(rawAgent);
   const resolvedArchive = typeof archiveDir === 'string' && archiveDir.trim()
@@ -209,6 +228,13 @@ export async function prepareIsolatedMcpInvocation(
             ],
           };
 
+      const one = mayRead && workDir && path.dirname(path.resolve(mayRead)) === path.resolve(workDir) ? path.resolve(mayRead) : null;
+      if (one) {
+        // A denial of every file would win over the one that is allowed; the guard below refuses all the others.
+        permissions.deny = permissions.deny.filter((rule) => rule !== 'read_file(*)');
+        permissions.allow.push(`read_file(${one})`);
+      }
+
       await fs.writeFile(
         settingsPath,
         JSON.stringify({ permissions }),
@@ -225,6 +251,9 @@ export async function prepareIsolatedMcpInvocation(
         // and allows only Alexandria's own MCP server when MCP is enabled.
         const guardScriptPath = path.join(agentsDir, 'alexandria-guard.mjs');
         const guardScript = [
+          'import path from "node:path";',
+          `const one = ${JSON.stringify(one)};`,
+          'const same = (a, b) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;',
           'let data = "";',
           'process.stdin.setEncoding("utf8");',
           'process.stdin.on("data", (c) => { data += c; });',
@@ -238,6 +267,17 @@ export async function prepareIsolatedMcpInvocation(
           '    if (name === "finish") {',
           '      process.stdout.write(JSON.stringify({ decision: "allow" }));',
           '      return;',
+          '    }',
+          '    if (one && (name === "read_file" || name === "view_file")) {',
+          '      // whatever else it is given may name a file too, by a name we have not heard of',
+          '      const harmless = (k, v) => v === null || typeof v === "boolean" || typeof v === "number" || /^(toolSummary|toolAction|explanation|description|reason)$/i.test(k);',
+          '      const words = (v) => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(words) : [];',
+          '      const looks = (k, v) => /^ImageOptions$/i.test(k) && typeof v === "object" && words(v).every((w) => /^[\\w -]*$/.test(w));', // how finely it looks at the picture
+          '      const paths = Object.entries(args).filter(([k, v]) => !harmless(k, v) && !looks(k, v)).map(([, v]) => v);',
+          '      if (paths.length && paths.every((p) => typeof p === "string" && same(path.resolve(path.dirname(one), p), one))) {',
+          '        process.stdout.write(JSON.stringify({ decision: "allow" }));',
+          '        return;',
+          '      }',
           '    }',
           '    if (allowMcp && (name === "call_mcp_tool" || name === "mcp_tool") && srv === "alexandria_archive") {',
           '      process.stdout.write(JSON.stringify({ decision: "allow" }));',
@@ -276,7 +316,7 @@ export async function prepareIsolatedMcpInvocation(
                     {
                       type: 'command',
                       command: hookCommand,
-                      timeout: 10,
+                      timeout: one ? 60 : 10, // late counts as allowed
                     },
                   ],
                 },
@@ -285,6 +325,11 @@ export async function prepareIsolatedMcpInvocation(
           }),
           { encoding: 'utf8', mode: 0o600 }
         );
+        // Antigravity takes a guard that cannot run for a yes, and with a picture to look at nothing else keeps it from
+        // other files. So the guard is tried first, and without it nothing is asked.
+        if (one && !(await guardRefuses(hookCommand, agentsDir, settingsPath))) {
+          throw new Error('Antigravity was not asked: what keeps it from opening other files than the picture does not run here.');
+        }
 
         if (attachMcp) {
           tokenPath = path.join(os.tmpdir(), `alex-mcp-tok-${token}.json`);

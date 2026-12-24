@@ -1,10 +1,12 @@
 /* What a book is called, whose it is and how it is bound, for you to put right. Every field keeps itself. */
 import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { emit } from '../bus.js';
+import { keyed } from '../commands.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
 import { behind, back, go, openTarget } from '../router.js';
+import { capitals } from '../script.js';
 import { state } from '../state.js';
 import { currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
@@ -30,11 +32,23 @@ const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'y
 const reading = w => (/reading/i.test(w.status || '') ? 'reading' : w.status === 'read' ? 'read' : 'unread');
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
+function ocrLanguageLabel(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 'English';
+  if (/^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i.test(s)) {
+    try {
+      const dn = new Intl.DisplayNames(['en'], { type: 'language' });
+      const name = dn.of(s.replace(/_/g, '-').split('-')[0]);
+      if (name) return name;
+    } catch {}
+  }
+  return s;
+}
 
 /** For a theme that cannot draw one book alone. */
 export function plainBook(el, ctx) {
   el._update = () => { const w = ctx.all[0], c = w.spineColor || '#7a6a58', picture = w.cover && w.binding !== 'cloth';
-    el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } }, picture ? pictureOf(coverOf(w)) : [h('b', null, w.short || w.title), h('span', null, w.author)])); };
+    el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } }, picture ? pictureOf(coverOf(w)) : [h('b', capitals(w.short || w.title), w.short || w.title), h('span', null, w.author)])); };
   el._update();
 }
 
@@ -57,7 +71,7 @@ export function mountDetails(page, app, w) {
   const close = () => { const from = behind(); if (from && /^#library(\/|$)/.test(from.hash) && !from.hash.endsWith('/details')) back(); else go('#library/' + w.id, { replace: true }); };
   const shelf = h('div', { class: 'shelf', 'aria-hidden': 'true' }), strip = h('section', { class: 'lib-hand' }), fields = h('div', { class: 'det-fields' });
   page.classList.add('details');
-  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Details'), h('div', { class: 'lib-do' }, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Close'))), h('div', { class: 'det-body' }, shelf, fields), strip);
+  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Details'), h('div', { class: 'lib-do' }, h('button', { type: 'button', class: 'word', ...keyed('Esc', 'Close'), onclick: close }, 'Close'))), h('div', { class: 'det-body' }, shelf, fields), strip);
 
   // ----- keeping -----
   let writing = Promise.resolve(); // one at a time, in the order you made them
@@ -157,7 +171,8 @@ export function mountDetails(page, app, w) {
     markChoice(cloth, known ? known[0] : other ? came : null); if (!w.spineColor) cloth.firstChild.tabIndex = 0;
   }
   const made = FIELDS.map(field), clothRow = row('Cloth', cloth), dyed = () => { dyes(); clothRow.firstChild.textContent = w.cover && w.binding !== 'cloth' ? 'Spine' : 'Cloth'; }; // behind a picture only the spine is seen
-  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
+  const ocrRow = w.machineReading ? row('Text', h('span', { class: 'det-val' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language))) : null;
+  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
 
   // ----- the book itself, bound as you say -----
   const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;

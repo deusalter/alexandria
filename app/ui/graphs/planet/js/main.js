@@ -2,6 +2,7 @@
 // named) through the region (ranges, coasts, routes) to the ground (a leaning landscape where records' own sentences lie
 // along the contours). Land is records, height is count, strata are years, routes are real relations over real passes,
 // and the sea is where nothing has been written. Three agents survey it; they may arrange, never move or raise.
+import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { buildWorld, KIND, KIND_NAMES, TYPE_NAMES } from './layout.js';
 import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, Y0 as SY0 } from './sphere.js';
 import { createRenderer, RES } from './gl.js';
@@ -11,8 +12,10 @@ import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from '
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
+import { composeFor, facts, strength, STILL } from '../../composed.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the land; your notes are the ring (yours.js)
 const Q = new URLSearchParams(location.search);
@@ -37,7 +40,7 @@ const BONE = [0.955, 0.93, 0.83];
 const ROAD = [0.12, 0.15, 0.36];
 export const STRATA_HEX = ['#4c2433', '#5d2a32', '#70322f', '#823c2b', '#934828', '#a25627', '#ae6529', '#b9762f', '#c28738', '#c99845', '#cfa857', '#d4b66c', '#d9c383', '#dfcf9b', '#e6dab3', '#ede4cb'];
 const hexRGB = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
-const Y0 = 2011, Y1 = 2026;
+const Y0 = FIRST_YEAR, Y1 = LAST_YEAR;
 const fmt = (n) => Math.round(n).toLocaleString('en-GB').replace(/,/g, ' ');
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -100,6 +103,25 @@ window.addEventListener('message', async (ev) => {
   }
 });
 
+/* What an agent composed (../../composed.js), worn instead of the atlas. */
+let wears = 0, tieMade = null;
+async function wear(composition) {
+  const c = composition && composeFor('planet', composition, { land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' } });
+  const truths = c && facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), A.works, { kept: c.groups });
+  W.nwPlain ??= W.nw.slice();
+  const rise = c?.parts.thing; const nw = W.nwPlain.map((v, i) => v * (rise ? Math.min(4, Math.max(0.02, rise.value('rise', truths.of(i)) || 0)) : 1));
+  const code = (v) => v.map((x) => { const y = Math.min(1, x); return y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055; });
+  const under = c && c.parts.sea.value('colour', { x: 0, y: 0, time: STILL, gx: 0.3, gy: 0.3, gz: 0.6, rim: 0.2, sun: 0.6, day: 1, border: 0, depth: 0.7, coast: 0 });
+  if (!await R.wear(c, truths)) return false;
+  if (nw.some((v, i) => Math.abs(v - W.nw[i]) > 1e-4)) { W.nw.set(nw); R.weigh(W.nw); setField(W, R.splat(Y1 + 0.999, true), RES.READ); analyse(W); R.setStrata(W); buildRoutes(W); findSeas(W); prepareYears(); }
+  if (R.made) { R.made.n = ++wears; W.top = Math.max(W.seaLevel + 0.05, ...W.heads.filter((h) => h.top).map((h) => eFast(W, h.top))); }
+  const ties = c?.parts.ties, most = Math.max(1, ...W.routes.map((r) => r.count));
+  const road = (r) => { const at = { strength: strength(r.count, most), agent: +(2 * (r.provs[2] + r.provs[3] + r.provs[4]) > r.count) }; return { colour: code(ties?.value('colour', at) || [0.75, 0.72, 0.66]), seen: ties?.value('seen', at) ?? 0.8 }; };
+  const roads = new Map(), roadOf = (r) => roads.get(r) || roads.set(r, road(r)).get(r);
+  tieMade = c && { road: roadOf, halo: code((under || [0, 0, 0]).map((v) => v * 0.6)) };
+  S.oneInk = !!c; dirty = true; sched.wake(); return true;
+}
+
 // ------------------------------------------------------------------ boot
 async function boot() {
   const letters = Promise.all(['600 20px "Cormorant Garamond"', '700 20px "Cormorant Garamond"', '400 14px "EB Garamond"', 'italic 400 14px "EB Garamond"', '400 11px "IBM Plex Mono"', '500 12px "EB Garamond"'].map((f) => document.fonts.load(f))).catch(() => {});   // local fonts; without them it goes on
@@ -132,6 +154,7 @@ async function boot() {
   $('#btn-agent').addEventListener('click', () => { userInput(); toggleLeaf('commission'); });
   $('#btn-legend').addEventListener('click', () => { userInput(); toggleLeaf('legend'); });
   window.graph = {
+    wear,
     direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); sched.wake(); return AG.direct(list, { instant: performance.now() - lastRevertAt <= 1000 }); },
     compose: (ask, agent, target) => AG.compose(ask, agent, target ? parseTarget(target) : undefined),
     brief: () => AG.brief(), verbs: VERBS, refused: REFUSED,
@@ -202,8 +225,8 @@ function resize() {
   if (S.unsized) { S.unsized = false; home(true); if (PARAM.zoom || PARAM.focus || PARAM.select) applyViewParams(); }   // it began without a window to fit
 }
 const north = (T) => { let n = add([0, 0, 1], T, -T[2]); if (Math.hypot(...n) < 1e-3) n = add([1, 0, 0], T, -T[0]); return norm(n); };
-function home(instant) {
-  // the presented hemisphere: centred on the land's own weight, north up
+// the presented hemisphere: centred on the land's own weight, north up
+function homeT() {
   let T;
   if (!W.massifs.length) {
     T = [1, 0, 0];
@@ -214,6 +237,10 @@ function home(instant) {
     // tip it a little so the limb and the terminator both show
     T = norm(add(T, north(T), -0.10));
   }
+  return T;
+}
+function home(instant) {
+  const T = homeT();
   const dOrb = C.orbitD();
   if (instant) { C.T = T; C.N = north(T); C.D = dOrb; S.logD = S.tLogD = Math.log(dOrb); C.update(0); dirty = true; }
   else flyTo(T, dOrb, north(T));
@@ -408,6 +435,10 @@ canvas.addEventListener('pointerup', (e) => {
   if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && performance.now() - downAt[2] < 500) { S.spin = null; clickAt(e.clientX, e.clientY); }
   downAt = null;
 });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { S.drag = S.spin = null; downAt = null; S.keys.clear(); canvas.classList.remove('grab'); };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', letGo);
 canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); if (app && p.node !== undefined) app.opened(p.node); });
 canvas.addEventListener('pointerleave', () => { S.mx = S.my = undefined; S.hoverDirty = true; });
 
@@ -678,7 +709,7 @@ function pushPolyline(P, w, style, param, c, a, halo, keep, haloAlpha, count) {
     const X = LB.arr;
     if (halo) {
       const hw = w + halo, ha = haloAlpha != null ? haloAlpha : a * 0.5;
-      const b0 = BONE[0], b1 = BONE[1], b2 = BONE[2];
+      const [b0, b1, b2] = tieMade ? tieMade.halo : BONE;
       let o = LB.n * 14;
       for (let i = 0; i < segN; i++) {
         const k = spSegIdx[i];
@@ -793,8 +824,8 @@ function buildScene() {
     if (hot) al = 1;
     const cnt = r.byYear[yk];
     const w = (1.35 + 0.55 * Math.log2(1 + cnt)) * (1 - 0.25 * S.wRegion - 0.35 * S.wGround) * (hot ? 1.3 : 1) * (S.mode === 'orbit' ? 0.85 : 1);
-    const P = routeP3(r);
-    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, ROAD, al, 2.4, S.routeScreen, al * 0.85);
+    const P = routeP3(r), own = tieMade?.road(r);
+    pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, own ? own.colour : ROAD, al * (own ? own.seen : 1), 2.4, S.routeScreen, al * (own ? own.seen * 0.7 : 0.85));
     S.routeScreen[S.routeScreen.length - 1].k = k;
   }
   // ---- the agent's expeditions: its own line (a crisp survey line threaded with open lozenges), only along real roads
@@ -1006,6 +1037,29 @@ const joinApp = () => mine.join({
     C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);
     flyTo(T1, D1, N1);
   },
+  // The whole globe, turned no further than these need to lie on the near side and in the free part.
+  face(list, free) {
+    S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2);
+    const c = norm(list.reduce((sum, i) => add(sum, W.dir(i)), [0, 0, 0])), D1 = C.orbitD(), edge = Math.min(40, 0.12 * Math.min(free.w, free.h));
+    const saved = { T: C.T, N: C.N, D: C.D, rT: C.rT, ok: C.ok };
+    let T1 = homeT(), N1 = north(T1);
+    const see = () => { C.T = T1; C.N = N1; C.D = D1; C.ok = false; C.update(0); return C.project(C.place(c, C.radius(eFast(W, c)))); };
+    const at = see(), half = C.fpx / Math.sqrt((1 + D1) ** 2 - 1) * 0.72;   // how far from its middle a place on the globe is still seen well
+    const within = (v, from, size) => Math.max(from + edge, Math.min(from + size - edge, v));
+    if (dot(c, T1) < 0.55 || Math.hypot(at[0] - S.vcx, at[1] - S.vcy) > half * 1.2 || at[0] !== within(at[0], free.x, free.w) || at[1] !== within(at[1], free.y, free.h)) {
+      // a little above the middle, for the ring passes in front below it
+      let ox = within(S.vcx, free.x, free.w) - S.vcx, oy = within(S.vcy - half * 0.35, free.y, free.h) - S.vcy;
+      const far = Math.hypot(ox, oy); if (far > half) { ox *= half / far; oy *= half / far; }
+      T1 = c; N1 = north(c);
+      for (let it = 0; it < 14; it++) {
+        const p = see(), turn = C.dist / C.fpx;
+        T1 = norm(add(add(T1, cross(N1, T1), (p[0] - S.vcx - ox) * turn * 0.8), N1, -(p[1] - S.vcy - oy) * turn * 0.8));
+        N1 = Math.max(Math.abs(c[2]), Math.abs(T1[2])) > 0.9 ? norm(add(N1, T1, -dot(N1, T1))) : north(T1);   // at the poles north is every way at once
+      }
+    }
+    C.T = saved.T; C.N = saved.N; C.D = saved.D; C.rT = saved.rT; C.ok = saved.ok; C.update(0);
+    flyTo(T1, D1, N1);
+  },
   freed(free) { S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); dirty = true; },
   at(i) { const d = W.dir(i), p = recP(i); return p[2] > C.near && C.visible(lp(d, W.er[i]), d) ? [p[0], p[1]] : null; },
   view: () => ({ T: (S.fly ? S.fly.T1 : C.T).slice(), N: (S.fly ? S.fly.N1 : C.N).slice(), D: S.fly ? S.fly.D1 : C.D }),
@@ -1088,7 +1142,7 @@ function labelSet() {
       const d = h.peak ? h.top : W.dir(i), e = h.peak ? h.e : W.er[i];
       if (!seen(d, e)) continue;
       const showCnt = showAllCounts || i === focus;
-      out.push({ id: 'h' + i, kind: 'summit', x: d, e, node: i, peak: h.peak, html: [esc(short(W.g.nodes[i].label, 34)), showCnt ? fmt(cnt) : ''], prov: W.prov[i], pri: 5e5 + cnt, alpha: 1 });
+      out.push({ id: 'h' + i, kind: 'summit', x: d, e, node: i, peak: h.peak, html: [esc(fitName(alone() ? W.g.nodes[i].label : ownName(W.g.nodes[i].label, W.massifs[W.cl[i]].name), alone() ? 46 : 38)), showCnt ? fmt(cnt) : ''], prov: W.prov[i], pri: 5e5 + cnt, alpha: 1 });
     }
     if (S.wRegion > 0.05 && focus < 0) for (const k of (S.routeTop || [])) { const r = W.routes[k]; if (!r.pass || r.byYear[yk] < 2) continue; if (!seen(r.pass.d, r.pass.e)) continue; const showCnt = showAllCounts || S.hoverRoute === k; out.push({ id: 'r' + k, kind: 'pass', x: r.pass.d, e: r.pass.e, html: [showCnt ? fmt(r.byYear[yk]) : ''], pri: 3e5 + r.byYear[yk], alpha: 1 }); }
   }
@@ -1098,7 +1152,7 @@ function labelSet() {
       const p = recP(i); if (!inInner(p[0], p[1], -4) || p[2] < C.near) return;
       const depth = p[2] / C.dist; if (!isFocus && C.lift > 0.3 && depth > 2.2) return;
       if (!seen(W.dir(i), W.er[i])) return;
-      const n = W.g.nodes[i]; const html = [esc(short(n.label, isFocus ? 60 : 46))];
+      const n = W.g.nodes[i]; const html = [esc(fitName(alone() ? n.label : ownName(n.label, W.massifs[W.cl[i]].name), isFocus ? 60 : 46))];
       if (S.wGround > 0.5 && W.real[i] && (isFocus || depth < 1.6)) { const s = sentenceOf(i); if (s && !quotesAlready(n.label, s)) html.push(esc(s)); }
       const h = W.head[i] === i ? W.heads[W.headIndex[i]] : null;
       const countHtml = h && h.byYear[yk] && (isFocus || showAllCounts) ? fmt(h.byYear[yk]) : '';

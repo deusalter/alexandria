@@ -2,13 +2,14 @@
      #agent-memory                  the three voices, side by side
      #agent-memory/codex            the same, with one of them forward
      #agent-memory/codex/cx-u-01    one claim, between what speaks for it and what speaks against it */
-import { A, AGENTS, agentName, api } from '../archive.js';
+import { A, AGENTS, agentName, api, chapterOf, isChapter, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
+import { arrow } from '../menu.js';
 import { sureWord, thread, threads } from '../mind/join.js';
 import { failed, sayUndo } from '../mind/undo.js';
-import { linkTo, toast } from '../pieces.js';
+import { announce, linkTo, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { askServer } from '../stream.js';
@@ -168,7 +169,7 @@ function read(agent) {
   const end = line => {
     reading.delete(agent);
     if (line) toast(line, 6000);
-    if (here()) redraw();
+    if (here()) redraw({ waits: true });
   };
   reading.set(agent, it);
   redraw();
@@ -202,8 +203,12 @@ export function mount(main, r, ctx) {
   main.append(page);
   if (!known.installed) findAgents();
   if (!known.items) {
+    if (known.loading) moved++; // you came before, and left while the first list was on its way
     const slow = setTimeout(
-      () => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))),
+      () => {
+        page.append(h('div', { class: 'mind-empty' }, h('p', null, 'Reading the agents’ memory')));
+        announce('Reading the agents’ memory');
+      },
       600,
     );
     load().then(() => {
@@ -243,6 +248,28 @@ function bring(agent) {
   const to = agent ? `${HOME}/${agent}` : HOME;
   if (location.hash === to) redraw({ keepScroll: false });
   else go(to, { replace: true });
+}
+
+/** Where it has it from: a link if that is in your archive, otherwise only its name. */
+function from(s) {
+  const p = h('p', { class: 'cm-from' }),
+    words = [s.title, s.author, s.year].filter(Boolean).join(', ') || s.ref || '',
+    chapter = s.ref && (isChapter(s.ref) ? s.ref : chapterOf(s.ref)),
+    note = s.ref && s.ref.startsWith('note:') && s.ref.slice(5),
+    href = s.ref && !note && !/^t-/.test(s.ref) && hrefFor(s.ref);
+  if (s.ref && (A.get(s.ref) || (chapter && A.get(chapter)))) p.append(linkTo(s.ref));
+  else p.append(href ? h('a', { href }, words) : words);
+  if (chapter && !A.get(chapter))
+    openChapter(chapter).then(
+      () => p.replaceChildren(linkTo(s.ref)), // it is there, and nothing was known of it yet
+      () => {},
+    );
+  if (note)
+    api('GET', '/api/notes/file?path=' + encodeURIComponent(note)).then(
+      () => p.replaceChildren(h('a', { href: hrefFor(s.ref) }, words)), // you may have moved it, or thrown it away
+      () => {},
+    );
+  return p;
 }
 
 /** The three agents, each saying what it takes you to be. */
@@ -319,7 +346,7 @@ function foot(agent, count, none) {
       }),
     );
   return b(
-    count ? 'Have it read you again' : 'Read me',
+    count ? 'Let it look again' : 'Let it get to know you',
     () => {
       about = agent;
       redraw();
@@ -360,10 +387,11 @@ function one(page, c, ctx) {
     return h('div', { class: 'cm-side ' + (isFor ? 'l' : 'r') }, all.length ? h('h3', null, isFor ? 'For' : 'Against') : null, list);
   };
 
+  const app = ['First recorded.', 'Revised entry.', 'Observed during Read me.', 'Withdrawn by agent.']; // written by the app, so not said in the agent's voice
   const steps = []; // how sure it has been: a word each time the word changed, and what it said had changed its mind
   for (const x of [...(c.history || []), { sure: c.sure }]) {
     if (steps.at(-1)?.word !== sureWord(x.sure)) steps.push({ word: sureWord(x.sure), notes: [] });
-    if (x.note) steps.at(-1).notes.push(x.note);
+    if (x.note && x.by !== 'you' && !app.includes(x.note)) steps.at(-1).notes.push(x.note);
   }
   const why = h('p', { class: 'cm-why voice', 'data-agent': c.agent, hidden: true }),
     whyOf = (s, e) => {
@@ -389,6 +417,7 @@ function one(page, c, ctx) {
       class: 'mk-you',
       placeholder: 'What is so?',
       'aria-label': 'What is so instead',
+      'data-unsent': '',
       spellcheck: 'true',
     });
     const had = (stanceOf(c) === 'not-so' && c.reply.text) || '';
@@ -459,20 +488,8 @@ function one(page, c, ctx) {
           'div',
           { class: 'cm-more scroller-y voice', 'data-agent': c.agent, tabindex: '0' },
           longer ? longer.split(/\n\s*\n/).map(p => h('p', null, p)) : null,
-          (c.findings || []).map(f => h('p', { class: 'cm-found' }, f)),
-          (c.sources || []).map(s =>
-            h(
-              'p',
-              { class: 'cm-from' },
-              s.ref && A.typeOf(s.ref)
-                ? linkTo(s.ref)
-                : h(
-                    s.ref && hrefFor(s.ref) ? 'a' : 'span',
-                    { href: s.ref && hrefFor(s.ref) },
-                    [s.title, s.author, s.year].filter(Boolean).join(', '),
-                  ),
-            ),
-          ),
+          (c.findings || []).map(f => h('p', { class: 'cm-found' }, typeof f === 'object' ? [f.title, f.text, f.summary, f.note, f.quote].filter(Boolean).join(' — ') : f)),
+          (c.sources || []).map(from),
         )
       : null,
     said,
@@ -505,8 +522,8 @@ function one(page, c, ctx) {
         ? h(
             'div',
             { class: 'fd-step' },
-            b('←', () => to(i - 1), '', { disabled: i < 1, 'aria-label': 'The one before' }),
-            b('→', () => to(i + 1), '', { disabled: i === all.length - 1, 'aria-label': 'The next one' }),
+            b(arrow('back'), () => to(i - 1), '', { disabled: i < 1, 'aria-label': 'The one before' }),
+            b(arrow('on'), () => to(i + 1), '', { disabled: i === all.length - 1, 'aria-label': 'The next one' }),
           )
         : h('span'),
       h('span'),

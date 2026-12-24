@@ -41,6 +41,15 @@ export function createEvidencePicker({ A, api, store, go }) {
   let saving = false;
   let dead = false;
 
+  // What you wrote beside a passage and have not laid yet is there again when you come back to that passage.
+  const LEFT = 'evidence.left', KEPT = 20;
+  const leave = (key, words) => {
+    const all = (store?.get?.(LEFT, []) || []).filter((x) => x.key !== key);
+    if (words) all.push({ key, ...words });
+    store?.set?.(LEFT, all.slice(-KEPT));
+  };
+  const leftAt = (key) => (store?.get?.(LEFT, []) || []).find((x) => x.key === key) || null;
+
   function close(restoreFocus = false) {
     if (offOutside) { offOutside(); offOutside = null; }
     if (pop) { pop.remove(); pop = null; }
@@ -95,10 +104,12 @@ export function createEvidencePicker({ A, api, store, go }) {
     const workId = page.chapter?.workId || A.get?.(textId)?.workId || null;
     const blockId = part.block;
     const start = Number.isInteger(part.start) ? part.start : 0;
-    const end = Number.isInteger(part.end) ? part.end : start + quote.length;
+    const last = sel.parts.at(-1), across = last?.block && last.block !== blockId && Number.isInteger(last.end); // it goes on past its first paragraph
+    const end = across ? last.end : Number.isInteger(part.end) ? part.end : start + quote.length;
     const pageLabel = pageLabelAt(page, blockId, start);
 
-    let side = 'supports';
+    const place = `${blockId} ${start}-${across ? last.block + ' ' : ''}${end}`, left = leftAt(place);
+    let side = left?.side || 'supports';
     let allProjects = [];
     let loadState = 'loading';
     let pending = null; // { title, project, question } reused if evidence POST fails and user retries
@@ -122,6 +133,7 @@ export function createEvidencePicker({ A, api, store, go }) {
       for (const b of sideButtons) {
         b.setAttribute('aria-checked', String(b.dataset.side === side));
       }
+      written();
     }
 
     const sidesEl = h('div', { class: 'ev-sides', role: 'radiogroup', 'aria-label': 'Side' }, ...sideButtons);
@@ -138,10 +150,18 @@ export function createEvidencePicker({ A, api, store, go }) {
     const newHint = (A.manuscripts || []).length > 1 && targetMs?.title ? `A new question — ${targetMs.title}` : 'A new question';
     const shut = h('button', { type: 'button', class: 'ev-shut', 'aria-label': 'Close', onclick: () => close(true) }, '×');
     const head = h('div', { class: 'ev-head' }, sidesEl, shut);
-    const noteInput = h('input', { type: 'text', class: 'ev-note', placeholder: 'A note', 'aria-label': 'A note', spellcheck: 'true' });
+    const noteInput = h('input', { type: 'text', class: 'ev-note', placeholder: 'A note', spellcheck: 'true' });
     const listEl = h('div', { class: 'ev-list', role: 'list' });
     const newInput = h('input', { type: 'text', class: 'ev-new', placeholder: newHint, 'aria-label': 'A new question', spellcheck: 'true' });
     const sayEl = h('p', { class: 'ev-say', role: 'status' });
+    if (left) { noteInput.value = left.note || ''; newInput.value = left.question || ''; }
+    const written = () => {
+      const note = noteInput.value, asked = newInput.value.trim() === pending?.title, question = asked ? '' : newInput.value;
+      if (note.trim() || question.trim()) leave(place, { side, note, question });
+      else if (leftAt(place)) leave(place, null);
+    };
+    noteInput.addEventListener('input', written);
+    newInput.addEventListener('input', written);
 
     const el = h('div', { class: 'ev-pick', role: 'dialog', 'aria-label': 'Evidence', tabindex: '-1' }, head, noteInput, listEl, newInput, sayEl);
     el.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -165,6 +185,7 @@ export function createEvidencePicker({ A, api, store, go }) {
           blockId,
           start,
           end,
+          ...(across ? { endBlockId: last.block } : {}),
           ...(pageLabel ? { page: pageLabel } : {}),
           quote,
         };
@@ -174,6 +195,7 @@ export function createEvidencePicker({ A, api, store, go }) {
           parentId,
           links: [link],
         });
+        if (leftAt(place)) leave(place, null);
         if (dead || pop !== el) return;
         const hasValidMs = Boolean(project.manuscriptId && A.get?.(project.manuscriptId)?.title);
         const scopeId = hasValidMs ? project.manuscriptId : project.id;
@@ -237,6 +259,9 @@ export function createEvidencePicker({ A, api, store, go }) {
             title: qTitle,
           })).note;
           pending = { title: qTitle, project, question: madeQ };
+          // It is a question of yours now, and stands in the list: only the note is still to be laid.
+          if (noteInput.value.trim()) leave(place, { side, note: noteInput.value, question: '' });
+          else leave(place, null);
         }
         if (dead || pop !== el) return;
         saving = false;

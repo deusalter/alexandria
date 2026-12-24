@@ -89,6 +89,9 @@ async function copySeededSubset(destArchive) {
     kind: 'note',
     note: 'Compare with Walton writing from St. Petersburgh.',
   });
+  // The recorded replies name it by the id that notes had before.
+  const notes = path.join(destArchive, 'notes', 'w-walden-and-on-the-duty-of-civil-disobedience.jsonl');
+  await fs.writeFile(notes, (await fs.readFile(notes, 'utf8')).replace(/"id":"a-001-[0-9a-f]+"/, '"id":"a-001"'));
 }
 
 async function postArrange(baseUrl, body, token) {
