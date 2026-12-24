@@ -395,6 +395,8 @@ export async function startServer({
       server.listen(port, bindHost);
     });
   } catch (err) {
+    // Another Alexandria may have this archive open at that port: what its check found is not written over.
+    await stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
     releaseIndexOnce();
     throw err;
   }
