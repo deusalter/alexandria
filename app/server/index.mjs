@@ -46,6 +46,7 @@ import {
 } from './history/engine.mjs';
 import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
 import { recoverInterruptedReplaces } from './import/common.mjs';
+import { finishAllRenames } from './manuscripts/draft.mjs';
 import { noted } from './manuscripts/days.mjs';
 import {
   ensureDiscoveryScheduler,
@@ -331,6 +332,7 @@ export async function startServer({
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
+  await finishAllRenames(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
