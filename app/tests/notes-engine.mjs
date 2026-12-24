@@ -1389,6 +1389,7 @@ async function run() {
       assert.equal(opening('%% aside %% Said.'), '%% aside %% Said.');
       assert.equal(opening('%% never closed\n\nSaid.'), '%% never closed');
       assert.equal(opening('![[Beds]]\n'), '![[Beds]]');
+      assert.equal(opening('- [ ]\n- [ ] ^t1\n-\n- [ ] Dig\n'), '- [ ] Dig');
       assert.equal(opening('| only | a table |\n| --- | --- |\n'), '');
     });
 

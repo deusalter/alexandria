@@ -65,7 +65,7 @@ function lineSlice(text, lineOffsets, lineNum) {
   return text.slice(start, end).replace(/\r?\n$/, '');
 }
 
-const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?)?\^[A-Za-z0-9-]+$/.test(s);
+const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?)?\^[A-Za-z0-9-]+$/.test(s);
 function stripTrailingBlockId(s) {
   let i = s.length - 1;
   while (i >= 0) {
@@ -87,8 +87,8 @@ function stripTrailingBlockId(s) {
 export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
   const text = String(content || '').slice(bodyOffset);
   const lines = text.split(/\r?\n/);
-  // What says nothing by itself: a row of a table, a picture alone on its line, the text of a footnote.
-  const wordless = (s) => /^\|/.test(s) || /^(?:!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]\s*|!\[[^\]]*\]\([^)]*\)\s*)+$/i.test(s) || /^\[\^[^\]\s]+\]:/.test(s);
+  // What says nothing by itself: a row of a table, a task still empty, a picture alone on its line, the text of a footnote.
+  const wordless = (s) => /^\|/.test(s) || /^(?:[-*+]|\d+[.)])(?:[ \t]+\[[^\]]\])?$/.test(s) || /^(?:!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]\s*|!\[[^\]]*\]\([^)]*\)\s*)+$/i.test(s) || /^\[\^[^\]\s]+\]:/.test(s);
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
