@@ -18,7 +18,7 @@ const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-chapters-')), CO
 const files = async (dir) => { const out = new Map(); for (const e of await fs.readdir(dir, { recursive: true, withFileTypes: true }).catch(() => [])) if (e.isFile()) { const at = path.join(e.parentPath, e.name), rel = path.relative(dir, at).split(path.sep).join('/'); if (!rel.startsWith('.alexandria/') && !/\.tmp$/.test(rel)) /* one that is just being written */ out.set(rel, await fs.readFile(at)); } return out; };
 
 /** A draft with these chapters on two computers. `write(side, change)` saves as the Studio does; `meet()` carries everything over, both ways. */
-async function two(chapters, parts = []) {
+async function two(chapters, parts = [], before = async () => {}) {
   const root = path.join(tmp, String((made += 1))), a = path.join(root, 'a'), b = path.join(root, 'b'), { manuscript } = await createManuscript(a, { title: 'Salt' }), id = manuscript.id;
   /** `order`: numbers, titles of new chapters, or { part }; `texts` by title. */
   const write = async (dir, fn) => {
@@ -27,7 +27,7 @@ async function two(chapters, parts = []) {
     for (const c of next) { if (c.isPart) { order.push({ part: c.isPart, title: c.title }); continue; } const its = { n: c.n ?? n++, title: c.title }; order.push(its); if (c.text !== undefined) texts[its.n] = c.text; }
     await saveDraft(dir, id, { base: Object.fromEntries(Object.entries(d.texts).map(([k, v]) => [k, v.rev])), order, texts });
   };
-  await write(a, () => [...parts, ...chapters.map((title) => ({ title, text: `${title} begins.\n` }))]); const start = await files(a);
+  await write(a, () => [...parts, ...chapters.map((title) => ({ title, text: `${title} begins.\n` }))]); await before(a, id); const start = await files(a);
   for (const [rel, bytes] of start) { const at = path.join(b, ...rel.split('/')); await fs.mkdir(path.dirname(at), { recursive: true }); await fs.writeFile(at, bytes); }
   const meet = async ({ without = null } = {}) => {
     const [x, y] = [await files(a), await files(b)], same = (p, q) => (p === undefined || q === undefined ? p === q : p.equals(q));
@@ -80,7 +80,7 @@ try {
   const add = (title) => (now) => [...now, { title, text: `${title} came.\n` }];
   await check('a chapter you opened in a draft that is closed: another one that had its number is not opened by it, whichever keeps it', async () => {
     for (const [opened, other] of [['Zebra', 'Alpha'], ['Alpha', 'Zebra']]) {
-      const t = await two(['The Quay']); await onBoth(t, (dir) => setExclusion(dir, t.id)); await t.write(t.a, add(opened)); await setAllowance(t.a, `${t.id}/02`); await t.write(t.b, add(other)); assert.equal(await isExcluded(t.b, `${t.id}/02`), true);
+      const t = await two(['The Quay'], [], setExclusion); await t.write(t.a, add(opened)); await setAllowance(t.a, `${t.id}/02`); await t.write(t.b, add(other)); assert.equal(await isExcluded(t.b, `${t.id}/02`), true);
       await t.settled(await t.meet()); assert.deepEqual(await shut(t), ['Alpha', 'The Quay', 'Zebra'], opened + ' was opened');
       for (const title of [opened, other]) { const ref = await refOf(t, title); await onBoth(t, (dir) => setAllowance(dir, ref)); assert.ok(!(await shut(t)).includes(title), title + ' opened again'); if (title === opened) assert.ok((await shut(t)).includes(other), 'and only that one'); }
     }
@@ -91,7 +91,7 @@ try {
   });
   await check('what you closed comes after the chapters have met, or their list came from the other computer', async () => {
     const t = await two(['The Quay']); await t.write(t.a, add('Storm')); await setExclusion(t.a, `${t.id}/02`); await t.write(t.b, add('Harbour'));
-    const rules = path.join('privacy', 'exclusions.json'); await t.meet({ without: 'privacy/exclusions.json' }); await fs.mkdir(path.join(t.b, 'privacy'), { recursive: true }); await fs.cp(path.join(t.a, rules), path.join(t.b, rules)); assert.deepEqual(await shut(t), ['Harbour', 'Storm']);
+    const rules = path.join('privacy', 'exclusions.json'), said = await fs.readFile(path.join(t.a, rules)); await t.meet({ without: 'privacy/exclusions.json' }); await onBoth(t, async (dir) => { await fs.mkdir(path.join(dir, 'privacy'), { recursive: true }); await fs.writeFile(path.join(dir, rules), said); }); assert.deepEqual(await shut(t), ['Harbour', 'Storm']);
     const other = await refOf(t, 'Harbour') === `${t.id}/02` ? await refOf(t, 'Storm') : await refOf(t, 'Harbour'); assert.deepEqual(await listAlike(t.a, await getExclusions(t.a)), { [other]: `${t.id}/02` }, 'and it is shown');
   });
   await check('you open one of the two: the other stays closed, and so it is after you closed it again', async () => {
