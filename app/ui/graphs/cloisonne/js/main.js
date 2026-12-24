@@ -990,7 +990,7 @@ function placeNames(occupied, alpha, panels = []) {
     // anchor points inside the bloom: hub first, then centroid, then inner rings inside bloom radius
     const anchors = [[hx, hy]];
     if (Math.hypot(bx - hx, by - hy) > 6) anchors.push([bx, by]);
-    const stepR = Math.max(14, Math.min(Rpx * 0.52, 62 * vps));
+    const stepR = Math.max(22 * vps, Math.min(Rpx * 0.52, 62 * vps)); // out of the smallest bloom a plaque reaches a little
     for (const [dx, dy] of [[0, -0.52], [0, 0.52], [-0.45, 0], [0.45, 0], [-0.42, -0.45], [0.42, -0.45], [-0.42, 0.45], [0.42, 0.45], [0, -0.92], [0, 0.92], [-0.82, -0.35], [0.82, -0.35], [-0.82, 0.35], [0.82, 0.35]]) {
       anchors.push([bx + dx * stepR, by + dy * stepR]);
     }
