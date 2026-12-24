@@ -189,6 +189,50 @@ try {
     await opens(true);
     await key('l');
     await opens(false);
+    // A screen reader hears it while it is open, and nothing else of the graph's page; the keyboard goes back to where it was.
+    const heard = () =>
+      page.evaluate(() => {
+        const frame = document.querySelector('#graph-host iframe'),
+          l = frame.contentDocument.getElementById('legend');
+        return {
+          hidden: [frame.parentElement, frame].map(e => e.getAttribute('aria-hidden')).join(),
+          called: `${l.role} ${l.ariaLabel}`,
+          others: [...frame.contentDocument.body.children].filter(e => e !== l && e.ariaHidden !== 'true' && e.tagName !== 'SCRIPT').length,
+          at: document.activeElement.className,
+        };
+      });
+    await page.focus('.gfoot-which');
+    const closed = await heard();
+    await key('l');
+    await opens(true);
+    const open = await heard();
+    must(closed.hidden === 'true,true' && open.hidden === 'false,false', `hidden: ${closed.hidden}, then ${open.hidden}`);
+    must(open.called === 'dialog What the marks mean' && !open.others, JSON.stringify(open));
+    await key('Escape');
+    await opens(false);
+    await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
+    must((await heard()).hidden === 'true,true', 'the closed legend is still heard');
+    // Left open, it is closed when you come back.
+    await key('l');
+    await opens(true);
+    await page.click('#places a[href^="#library"]');
+    await page.waitForFunction(() => location.hash.startsWith('#library'));
+    await page.click('#places a[href^="#graph"]');
+    await ready();
+    await opens(false);
+  });
+
+  await runner.check('the key names only what is in the graph', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Pixelfield');
+    await ready();
+    const names = await page.evaluate(() =>
+      [...document.querySelector('#graph-host iframe').contentDocument.querySelectorAll('#legend li')].map(l => l.textContent),
+    );
+    must(names.includes('book') && !names.some(n => /agent|discover|your notes/.test(n)), `a book and nothing else has: ${names}`);
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Uranographia');
+    await ready();
   });
 
   await runner.check('Ask is a question to a real agent, and nothing is offered in an agent’s name', async () => {

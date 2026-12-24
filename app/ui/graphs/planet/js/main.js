@@ -12,7 +12,7 @@ import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from '
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
-import { writeKey } from '../../key.js';
+import { thread, writeKey } from '../../key.js';
 import { yours } from '../../yours.js';
 import { ring } from './yours.js';
 import { composeFor, facts, strength, STILL } from '../../composed.js';
@@ -1320,14 +1320,19 @@ function updateChrome() {
 }
 function buildLegend() {
   const land = `<span class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</span>`;
-  writeKey(W.g, {
-    name: 'Planet',
+  writeKey(mine.whole || W.g, {
+    name: 'Planet', notes: ringSample(), strand: thread('#fff6df', 'rgb(14, 12, 20)'),
     things: [[land, 'more things, higher land'], ['<svg class="ms" width="14" height="14" viewBox="0 0 14 14"><path d="M7 2.5L12 11.5H2z" fill="#1b1512" stroke="#f3eedb" stroke-width="1.2"/></svg>', 'summit of a book']],
     thing: (t) => markSample(TYPE_NAMES.indexOf(t), true),
     hand: (p) => { const k = PROV_NAMES.indexOf(p); return markSample(2, true, k) + lineSample(KIND.echoes, k, 34); },
     ties: [[routeSample(), 'many ties together']],
     tie: (k) => lineSample(KIND[k], k === 'inferred' ? 2 : 1),
   });
+}
+/** A piece of the ring: ruled lines, and a note here and there on them. */
+function ringSample() {
+  const lines = [5, 9, 13].map((y) => `<path d="M0 ${y}H54" stroke="#f3ead2" stroke-opacity=".5" stroke-width=".7"/>`), dots = [[7, 5], [19, 13], [24, 5], [33, 9], [44, 13], [48, 5]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.7" fill="#fffaf0"/>`);
+  return `<svg class="ring" width="54" height="18" viewBox="0 0 54 18"><rect width="54" height="18" fill="#0f0d15"/>${lines.join('')}${dots.join('')}</svg>`;
 }
 function routeSample() { return `<svg class="ls" width="54" height="14" viewBox="0 0 54 14"><line x1="3" y1="7" x2="51" y2="7" stroke="#f3eedb" stroke-width="7" stroke-linecap="round"/><line x1="3" y1="7" x2="51" y2="7" stroke="rgb(31,39,92)" stroke-width="4" stroke-linecap="round"/></svg>`; }
 

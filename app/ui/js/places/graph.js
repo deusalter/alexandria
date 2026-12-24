@@ -46,7 +46,7 @@ const G = graphHost;
 let host, veil;
 function ensureHost() {
   if (host) return;
-  host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil' }, h('span', { class: 'gv-name' })));
+  host = h('div', { id: 'graph-host', 'aria-hidden': 'true' }, veil = h('div', { class: 'graph-veil', 'aria-hidden': 'true' }, h('span', { class: 'gv-name' })));
   document.body.append(host);
   addEventListener('resize', () => { if (G.shown) { place(); room(); } });
 }
@@ -88,6 +88,7 @@ function load(gid) {
   rec.frame.hidden = false;
   G.frame = rec.frame; G.ready = rec.ready;
   host.dataset.state = rec.ready ? 'ready' : 'loading';
+  hear(legendOpen());
   hand.redraw();
 }
 function wire(f) {
@@ -109,9 +110,19 @@ const tell = message => G.post({ type: 'graph.control', ...message });
 const legendOpen = () => {
   try { return !!G.win()?.graph?.legend?.(); } catch { return false; } // the graph's page is not there yet
 };
+/** Opens or closes the legend. A screen reader hears the graph's page while it is open, for it is all that can be heard there. */
+const readLegend = (on = !legendOpen()) => {
+  if (on) {
+    before = document.activeElement;
+    hear(true);
+  }
+  return tell({ op: 'legend', on });
+};
+const hear = on => [host, G.frame].forEach(el => el?.setAttribute('aria-hidden', String(!on)));
+let before = null; // where the keyboard was: it goes back there
 /** Closes the legend, or empties Find, or closes the card and gives back the view you had. True if there was anything to close. */
 export const closeGraphSelection = () => {
-  if (find && legendOpen()) return tell({ op: 'legend', on: false }), true;
+  if (find && legendOpen()) return readLegend(false), true;
   if (find && find.close()) return true;
   if (!card || !card.close()) return false;
   state.about = null;
@@ -139,7 +150,16 @@ window.addEventListener('message', ev => {
     if (gid && Array.isArray(m.nodes)) G.frames[gid].index = m.nodes;
     return;
   }
-  if (!G.shown || !card || ev.source !== G.win()) return;
+  if (ev.source !== G.win()) return;
+  if (m.type === 'graph.legend') {
+    hear(m.on);
+    if (m.on || !G.shown || document.activeElement !== G.frame || before === G.frame) return;
+    G.frame.blur();
+    window.focus();
+    if (before?.isConnected) before.focus({ preventScroll: true });
+    return;
+  }
+  if (!G.shown || !card) return;
   if (m.type === 'graph.select') {
     if (m.node) card.node(m.node);
     else card.close();
@@ -207,7 +227,7 @@ function forwardKeys(win) {
     if (e.key === '/') { stop(e); G.frame.blur(); window.focus(); if (find) find.focus(); return; }
     if ((e.key === 'f' || e.key === 'F') && !e.altKey) { stop(e); wide(); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
-    if ((e.key === 'l' || e.key === 'L') && !e.altKey) { stop(e); tell({ op: 'legend' }); return; }
+    if ((e.key === 'l' || e.key === 'L') && !e.altKey) { stop(e); readLegend(); return; }
     if (e.target.closest?.('#legend')) return; // its own keys scroll it
     if (!e.shiftKey && !e.altKey && !e.ctrlKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key) && card) {
       stop(e);
@@ -300,7 +320,7 @@ export function mount(main) {
   const grown = new ResizeObserver(() => foot.offsetHeight !== tall && ((tall = foot.offsetHeight), room()));
   grown.observe(foot);
   onKey(['f', 'F'], () => wide());
-  onKey(['l', 'L'], () => tell({ op: 'legend' }));
+  onKey(['l', 'L'], () => readLegend());
   G.show(gid);
   if (G.ready && !(G.frames[gid]?.index || []).length) tell({ op: 'index' });
   const slash = slashTo(() => find);
@@ -327,7 +347,9 @@ export function mount(main) {
       tell({ op: 'clear' });
       card = find = null;
       wide(false);
-      if (state.route.surface !== 'graph') G.hide(); // drawn again in place, the graph goes on
+      if (state.route.surface === 'graph') return; // drawn again in place, the graph goes on
+      if (legendOpen()) readLegend(false);
+      G.hide();
     },
   };
 }

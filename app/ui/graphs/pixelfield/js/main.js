@@ -4,7 +4,7 @@ import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
 import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
-import { writeKey } from '../../key.js';
+import { thread, writeKey } from '../../key.js';
 import { yours } from '../../yours.js';
 import { page } from './yours.js';
 
@@ -1619,12 +1619,17 @@ $('#helpBtn').addEventListener('click', () => toggleLegend());
 $('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
 {
   const sign = (m, w = 66) => `<canvas data-m="${m}" width="${w}" height="21"></canvas>`;
-  writeKey(g, {
-    name: 'Pixelfield',
-    things: [[sign('tone'), 'more things, denser'], [sign('station'), 'discoveries in a book']],
+  // its ties go by what they are, and only those that are there are named
+  const between = (e) => comm[src[e]] !== comm[dst[e]], is = (kind) => g.edges.some((e) => e.kind === kind), named = (there, ...row) => (there ? [row] : []);
+  writeKey(mine.whole || g, {
+    name: 'Pixelfield', notes: sign('lines'), strand: thread('var(--ink)', 'var(--paper)'),
+    things: [[sign('tone'), 'more things, denser'], ...named(bridges.some((e) => !between(e)), sign('station'), 'discoveries in a book')],
     thing: (t) => sign(`g${TYPES.indexOf(t)}_${t === 'discovery' ? 3 : t === 'hypothesis' ? 2 : 1}`, 27),
     hand: (p) => sign('g0_' + PROVS.indexOf(p), 27),
-    ties: [[sign('current'), 'many ties together'], [sign('trace'), 'discoveries between books'], [sign('solid'), 'yours or a book’s'], [sign('inf'), 'supposed by an agent'], [sign('bridge'), 'one discovery']],
+    ties: [
+      ...named(g.edges.some((_, e) => between(e)), sign('current'), 'many ties together'), ...named(bridges.some(between), sign('trace'), 'discoveries between books'),
+      ...named(g.edges.some((e) => !['inferred', 'bridges'].includes(e.kind)), sign('solid'), 'yours or a book’s'), ...named(is('inferred'), sign('inf'), 'supposed by an agent'), ...named(is('bridges'), sign('bridge'), 'one discovery'),
+    ],
   });
 }
 function drawLegend() {
@@ -1639,6 +1644,7 @@ function drawLegend() {
     if (m === 'bridge') for (let k = 2; k < w - 2; k++) if (((k % 6) + 6) % 6 < 4) px(k, Math.round(h / 2 + (k - w / 2) * 0.1), p.red);
     if (m === 'tone') { const L = [0, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 3 / 4, 1]; for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const t = L[Math.min(6, Math.floor(xx / w * 7))]; if ((BAYER8[yy & 7][xx & 7] + 0.5) / 64 < t) px(xx, yy, p.field); } }
     if (m === 'current') { for (let cx = 0; cx < w; cx += 4) for (let cy = 0; cy < h; cy += 4) { const t = Math.exp(-((cy + 2 - h / 2) ** 2) / 18) * (0.35 + 0.65 * cx / w); const sd = Math.round(Math.sqrt(t) * 4); const o = (4 - sd) >> 1; for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) if (cx + o + xx < w && cy + o + yy < h) px(cx + o + xx, cy + o + yy, p.field); } }
+    if (m === 'lines') [[1, [7, 5, 4]], [3, [4, 9, 3]], [5, [8, 4]]].forEach(([yy, runs]) => { let xx = 2; for (const run of runs) { for (let k = 0; k < run; k++) px(xx + k, yy, p.ink); xx += run + 1; } });   // your notes: a line for each
     if (m === 'trace') { const y1 = 4, y2 = h - 4, xm = 11; for (let k = 2; k <= xm; k++) if (k % 12 < 10) px(k, y1, p.red); for (let yy = y1; yy <= y2; yy++) px(xm, yy, p.red); for (let k = xm; k < w - 2; k++) if (k % 12 < 10) { px(k, y2, p.red); px(k, y2 - 1, p.red); } }
     if (m === 'station') { for (const [cx2, sd] of [[5, 3], [14, 5]]) for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) px(cx2 + xx, Math.floor(h / 2 - sd / 2) + yy, p.red); }
     if (m.startsWith('g')) { // glyph sample: g<type>_<prov>

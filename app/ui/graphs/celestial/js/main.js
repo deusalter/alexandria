@@ -6,7 +6,7 @@ import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
-import { writeKey } from '../../key.js';
+import { thread, writeKey } from '../../key.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
 
@@ -1060,8 +1060,8 @@ function goCluster(c, opts = {}) {
 const cmTgt = $('cm-target');
 if (cmTgt) cmTgt.textContent = (sky.pole >= 0 && clusterName[sky.pole]) ? clusterName[sky.pole] : '—';
 const sign = (k, j = 0) => `<canvas class="lg-c" data-k="${k}" data-j="${j}"></canvas>`;
-writeKey(g, {
-  name: 'Uranographia',
+writeKey(mine.whole || g, {
+  name: 'Uranographia', notes: sign('river'), strand: thread('#ffeecb', 'rgb(5, 8, 18)'),
   things: [[sign('mag'), 'more ties, brighter']],
   thing: (t) => sign('types', TYPES.indexOf(t)),
   hand: (p) => sign('spec', PROVS.indexOf(p)),
@@ -1089,6 +1089,11 @@ function drawLegend() {
     const j = +cv.dataset.j, x = 32, y = 11;
     c.strokeStyle = inkC; c.fillStyle = inkC; c.lineWidth = 1;
     if (k === 'mag') [1.4, 2.4, 3.6, 5].forEach((rad, i) => disc(8 + i * 15 + i * i * 0.6, y, rad, inkC));
+    if (k === 'river') {   // the stars of the Milky Way
+      const glow = c.createRadialGradient(x, y * 2, 0, x, y * 2, 30); glow.addColorStop(0, 'rgba(236, 222, 214, .34)'); glow.addColorStop(1, 'rgba(190, 186, 226, 0)');
+      c.save(); c.scale(1, 0.5); c.fillStyle = glow; c.fillRect(0, 0, 64, 44); c.restore();
+      [[7, 13, 1], [15, 8, 1.5], [21, 14, 1], [28, 10, 2.1], [35, 15, 1.2], [40, 7, 1.2], [47, 12, 1.7], [56, 9, 1]].forEach(([a, b, rad], i) => { if (!night) disc(a, b, rad + 0.7, inkC); disc(a, b, rad, i % 3 ? '#fffaf0' : '#ffe3b8'); });
+    }
     if (k === 'spec') disc(x, y, 4.6, provC[j]);
     if (k === 'types') {
       c.beginPath();

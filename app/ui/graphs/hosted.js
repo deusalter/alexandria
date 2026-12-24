@@ -17,6 +17,7 @@
      { type: 'graph.found', text, total, nodes }     what is called so, the best of it first
      { type: 'graph.link', link }                    a link you pressed, with both ends and why it is there
      { type: 'graph.open', id }                      Enter, or a double press
+     { type: 'graph.legend', on }                    the legend was opened or closed, however that was done
 
    A page gives hosted() what it can do. Nodes and links are places in graph.nodes and graph.edges:
      graph, sched               what makeGraph returned, and the scheduler from rest.js
@@ -81,14 +82,21 @@ function toLegend() {
   l.tabIndex = -1;
   l.focus({ preventScroll: true });
 }
-/** Closed, however that was done, it lets go of the keyboard, and Tab does not come to it. */
+/** Closed, however that was done, it lets go of the keyboard, and Tab does not come to it. Open, it is all of this page
+    that a screen reader hears: the app says the rest. */
 function watchLegend() {
-  const l = document.getElementById('legend'),
-    see = () => {
-      l.inert = !legend();
-      if (l.inert && l.contains(document.activeElement)) document.activeElement.blur();
-    };
+  const l = document.getElementById('legend');
+  let open = false;
+  const see = () => {
+    const now = !!legend();
+    l.inert = !now;
+    if (!now && l.contains(document.activeElement)) document.activeElement.blur();
+    if (now !== open) say({ type: 'graph.legend', on: (open = now) });
+  };
   if (!l) return;
+  l.setAttribute('role', 'dialog');
+  l.setAttribute('aria-label', 'What the marks mean');
+  for (const el of document.body.children) if (el !== l) el.setAttribute('aria-hidden', 'true');
   new MutationObserver(see).observe(l, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
   see();
 }
@@ -168,10 +176,13 @@ export function hosted(g) {
   };
   const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0) && g.freed(free());
   addEventListener('resize', freed);
+  // The app's card is there while something is chosen: the legend stands beside it.
+  const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
 
   function choose(i, seek = false) {
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
+    beside();
     if (seek) bring([i]);
     const ties = touching[i].toSorted((a, b) => edges[b].weight - edges[a].weight);
     const tie = k => ({ ...aboutLink(k), to: about(edges[k].source === i ? edges[k].target : edges[k].source) });
@@ -180,6 +191,7 @@ export function hosted(g) {
   function chooseLink(k) {
     if (chosen >= 0) g.choose((chosen = -1));
     g.chooseLink((chosenLink = k));
+    beside();
     bring([edges[k].source, edges[k].target]);
     say({ type: 'graph.link', link: { ...aboutLink(k), source: about(edges[k].source), target: about(edges[k].target) } });
   }
@@ -188,6 +200,7 @@ export function hosted(g) {
     const had = chosen >= 0 || chosenLink >= 0;
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
+    beside();
     if (back && before) g.giveBack(before);
     before = null;
     if (had && !quiet) say({ type: 'graph.select', node: null });
@@ -224,6 +237,7 @@ export function hosted(g) {
       // The page's own leaves, such as the legend, end above what the app shows at the foot.
       document.documentElement.style.setProperty('--foot', `${room.bottom}px`);
       document.documentElement.dataset.light = m.night ? 'night' : 'day';
+      beside();
       freed();
     },
     whole: () => g.whole(),

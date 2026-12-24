@@ -38,7 +38,7 @@ body.hosted #toast,
 body.hosted #entry,
 body.hosted #seek,
 body.hosted #leaf,
-body.hosted #loading,
+body.hosted #loading { display: none !important; }
 body.hosted #legend { bottom: max(3vh, var(--foot, 0px)); max-height: calc(97vh - max(3vh, var(--foot, 0px))); }
 
 /* ---------------------------------------------------------------- minimal title & legend mark */
@@ -72,8 +72,6 @@ kbd { font-family: "Old Standard TT", serif; font-style: normal; font-size: 11px
 #legend canvas { width: 64px; height: 22px; }
 #legend .shut { position: sticky; top: 0; float: right; margin: -6px -16px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
 #legend .shut:hover { color: var(--ink); }
-@media (max-width: 980px) {
-}
 
 /* ---------------------------------------------------------------- the catalogue entry */
 #entry {

@@ -1445,13 +1445,14 @@ function buildLegend() {
   const foils = rest.cur && !rest.untouched ? [...new Set((rest.cur.notes || []).map((n) => n.agent))] : [];
   writeKey(W.g, {
     name: 'Cloisonné',
+    notes: ['#f1ece0', '#e6e3ec', '#e2ebe5'].map((c) => `<span class="glassk" style="background:${c}"></span>`).join(''),
     things: [
       ['<span class="glassk" style="background:#b01030"></span><span class="glassk" style="background:#e0a024"></span><span class="glassk" style="background:#2440b8"></span>', 'one colour, one book'],
       ['<span class="chip area"></span><span class="chip area"></span>', 'more ties, larger'],
       ['<span class="pearl big"></span>', 'has words to read'],
       ['<span class="chip dark"></span>', 'nothing'],
     ],
-    hand: (p) => { const k = PROV_NAMES.indexOf(p); return `<span class="glassk g${k}"></span><span class="sw" style="background:${['#f2c25a', '#f0925c', '#d9dcd2'][Math.min(k, 2)]}"></span>`; },
+    hand: (p) => { const k = PROV_NAMES.indexOf(p); return `<span class="glassk g${k}"></span><span class="sw${k > 1 ? ' broken' : ''}" style="--wire:${['#f2c25a', '#f0925c', '#d9dcd2'][Math.min(k, 2)]}"></span>`; },   // an agent's wire is broken
     ties: [[seamSample('agg', 0), 'many ties together']],
     tie: wire,
   });

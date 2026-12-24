@@ -262,6 +262,14 @@ async function behaves(name) {
     await page.keyboard.press('Enter');
     await until(id => last('graph.open')?.id === id, mine.id);
 
+    // Nothing of the page's own that can be pressed is there: the app has all of that.
+    const pressed = await page.evaluate(() =>
+      [...graph().document.querySelectorAll('button, input, a[href]')]
+        .filter(b => b.getClientRects().length && graph().getComputedStyle(b).visibility !== 'hidden' && !b.closest('#legend, #labels'))
+        .map(b => b.id || b.textContent.trim()),
+    );
+    must(!pressed.length, `the page shows its own: ${pressed}`);
+
     // The legend ends above what the app shows at the foot. The keyboard is on it.
     await ask({ op: 'clear', back: false });
     await ask({ op: 'room', ...ROOM, bottom: 64 }); // for which Cloisonné moves
@@ -288,7 +296,14 @@ async function behaves(name) {
     must(!long.length, `more than four words, or none: ${JSON.stringify(long)}`);
     must(legend.letters >= 15, `its letters are ${legend.letters} px`);
     must(!legend.blank, `${legend.blank} signs are not drawn`);
+    must(legend.names.includes('your notes'), `it does not name your notes: ${legend.names}`);
+    must(name === 'cloisonne' || legend.names.includes('ties of your notes'), `it does not name their ties: ${legend.names}`);
     must(near(await view(), before), 'the legend moved the graph');
+    // Beside the card of what you chose, all of it can be read and closed.
+    await ask({ op: 'go', id: mine.id });
+    const reaches = await page.evaluate(() => graph().document.getElementById('legend').getBoundingClientRect().right);
+    must(reaches <= SIZE.width - ROOM.right, `the legend reaches ${reaches}, under the card at ${SIZE.width - ROOM.right}`);
+    await ask({ op: 'clear', back: true });
     // By night it is dark, and as easy to read. Murmuration's goes by its own sky; the others are dark always, or drawn anew.
     if (name === 'planet' || name === 'murmuration')
       for (const night of [true, false]) {

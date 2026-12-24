@@ -11,7 +11,7 @@ import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest, FAST } from '../../rest.js';
 import { LAST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
-import { writeKey } from '../../key.js';
+import { thread, writeKey } from '../../key.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
 import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
@@ -2217,6 +2217,13 @@ function drawLegend() {
         ink(`rgba(${dark ? '239,230,214' : '26,24,26'},${(0.32 + 0.58 * fold).toFixed(2)})`);
         g.beginPath(); g.arc(x, y, 0.85 + 0.45 * fold, 0, 6.283); g.fill();
       }
+    } else if (m === 'lantern') {   // afloat on the water at dusk
+      const deep = g.createLinearGradient(0, 0, 0, H2); deep.addColorStop(0, 'rgb(74, 54, 92)'); deep.addColorStop(1, 'rgb(26, 19, 48)'); g.fillStyle = deep; g.fillRect(3, 0, W2c - 6, H2);
+      for (const [x, y, s] of [[13, 7, 0.8], [33, 11, 1.1], [52, 8, 0.9]]) {
+        const lit = g.createRadialGradient(x, y, 0, x, y, 8 * s); lit.addColorStop(0, 'rgba(255, 196, 110, .75)'); lit.addColorStop(1, 'rgba(255, 118, 60, 0)'); g.fillStyle = lit; g.fillRect(x - 8 * s, y - 8 * s, 16 * s, 16 * s);
+        g.fillStyle = '#ffe9b4'; g.beginPath(); g.roundRect(x - 2 * s, y - 2.6 * s, 4 * s, 5 * s, [1.6 * s, 1.6 * s, 0.7 * s, 0.7 * s]); g.fill();
+        g.fillStyle = 'rgba(255, 186, 104, .45)'; g.fillRect(x - 2.2 * s, y + 4 * s, 4.4 * s, 0.8);
+      }
     } else if (m === 'bird') birdAt(W2c / 2, H2 / 2, 1, '#1c1b1d');
     else if (m === 'gbird') birdAt(W2c / 2, H2 / 2, 0.9, 'rgba(28,27,29,0.72)');
     else if (m === 'follow') birdAt(W2c / 2, H2 / 2, 0.62, 'rgba(28,27,29,0.42)');
@@ -2537,8 +2544,8 @@ if (EMBEDQ) document.body.classList.add('embed');
 if (HOSTEDQ) document.body.classList.add('hosted');
 {
   const sign = (m) => `<canvas data-m="${m}"></canvas>`;
-  writeKey(G, {
-    name: 'Murmuration',
+  writeKey(mine.whole || G, {
+    name: 'Murmuration', notes: sign('lantern'), strand: thread('#ffd79a', 'rgb(34, 20, 44)'),
     things: [[sign('flock'), 'a book, in flight'], [sign('roost'), 'a book, landed'], [sign('hub'), 'book or author'], [sign('node'), 'what is in them']],
     thing: (t) => t === 'hypothesis' || t === 'discovery' ? sign('hyp') : '',
     hand: (p) => sign('prov-' + PROVS.indexOf(p)),
