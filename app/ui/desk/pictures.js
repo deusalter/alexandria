@@ -83,7 +83,7 @@ export function makePictures(room) {
   function draw(name, view) {
     const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name);
     // The editor makes it anew when you come to its caption: what is known of it is there at once, so that a second press finds it.
-    const keep = ([w, k]) => { img.style.setProperty('--w', w); img.style.setProperty('--h', k); img.classList.add('sized'); img.classList.toggle('large', Math.max(w, k) > 640); }; if (size) keep(size);
+    const keep = ([w, k]) => { box.style.setProperty('--w', w); box.style.setProperty('--h', k); img.classList.add('sized'); img.classList.toggle('large', Math.max(w, k) > 640); }; if (size) keep(size);
     let pressed = false; img.addEventListener('mousedown', (e) => { pressed = !e.button && !e.shiftKey && img.matches(LARGE) && (view.state.readOnly || !!img.closest('.ed-at')); if (pressed) e.preventDefault(); }); img.addEventListener('click', () => { if (pressed) nearer(img, view); });
     img.addEventListener('load', () => { const is = [img.naturalWidth, img.naturalHeight]; if (is[0] && is[1]) { sizes.set(name, is); keep(is); } /* as it is seen, also when it was turned */ if (!dead) view.requestMeasure(); });
     img.addEventListener('error', () => { box.classList.add('gone'); box.replaceChildren(name + ' is missing'); if (!dead) view.requestMeasure(); }, { once: true });
