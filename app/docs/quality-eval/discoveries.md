@@ -82,3 +82,20 @@ What these numbers do not say:
 - Six decoys used the same numbers for their notes as this set. For the rating the notes of the set got other numbers, in a copy; no word of a find changed.
 
 The set is `discoveries-sealed-36.json` with `discoveries-sealed-notes.json`, and every find with its two ratings is in `discoveries-sealed-36.result.json`. They have been opened, so they cannot decide anything again.
+
+## With Antigravity
+
+The same opened set on 23 December 2026, with Antigravity's own chosen model, Gemini 4 Neon, eight passages a call. It was measured to see whether Antigravity can be asked for Discoveries, and nothing else was changed because of it. The finds were rated blind once more, mixed with those of Claude Code from the run above and the ten decoys (`discoveries-antigravity.result.json`).
+
+| | calls | finds | good | good that contradict | fair | wrong |
+|---|---|---|---|---|---|---|
+| Claude Code, the run above | 33 | 21 | 18 | 4 | 3 | 0 |
+| Antigravity, `--effort low` | 32 | 15 | 13 | 3 | 1 | 1 |
+| decoys | | 10 | 0 | 0 | 6 | 4 |
+
+- **As the app calls it, it is too slow.** The first question, eight passages, took 112 to 175 seconds four times, and the fifth ran past the 180 seconds the app gives it. That run ended there, without a result.
+- At low effort eight passages took 54 seconds and choosing 23; the longest answer took 61.
+- The wrong one misreads a joke in Walden. Thoreau offers to keep the poor as he keeps himself, and they prefer to stay poor; the find says that they were ashamed to depend on him.
+- It finds less, and what it finds is nearly always good. It was to be asked only if it said nothing wrong, so Discoveries stays with Claude Code.
+- The raters called all 21 finds of Claude Code good the first time and 18 of them now: ratings move by a point.
+- One run, and one find decides here. Another run may have none, or two.
