@@ -31,7 +31,7 @@ export function proposedLink() {
   drawLink = () => {
     const n = (proposed.list || []).filter(p => p.status === 'pending').length;
     el.hidden = !n;
-    el.firstChild.replaceChildren('Proposed notes ', h('span', { class: 'n' }, String(n)));
+    el.firstChild.replaceChildren('Proposed notes\u00a0', h('span', { class: 'n' }, String(n)));
   };
   drawLink();
   loadProposed(); // an agent in a window of its own tells nobody

@@ -93,12 +93,11 @@ export function mount(main, r) {
 
   const one = p => {
     const isOn = p === chosen,
-      chapter = A.get(chapterOfNote(p))?.title,
       work = bookOf(p);
     return h(
       'article',
       { class: 'ec' + (isOn ? ' on' : ''), 'data-id': p.id, 'data-state': { accepted: 'taken', dismissed: 'left' }[p.status] || 'open' },
-      h('p', { class: 'pn-by' }, h('span', { class: 'mk-name', 'data-agent': p.agent }, agentName(p.agent)), h('span', null, [work && nameOf(work), chapter !== work?.title && chapter].filter(Boolean).join(', '))),
+      h('p', { class: 'pn-by' }, h('span', { class: 'mk-name', 'data-agent': p.agent }, agentName(p.agent)), work ? h('span', null, nameOf(work)) : null),
       h('button', { type: 'button', class: 'ec-say ' + (isOn ? 'mk-agent' : 'voice'), 'data-agent': p.agent, 'aria-pressed': String(isOn), onclick: () => choose(p, { scroll: false }) }, h('span', null, p.note)),
       isOn && gone.has(p.id) ? h('p', { class: 'ec-none' }, 'The passage is gone') : null,
       isOn
