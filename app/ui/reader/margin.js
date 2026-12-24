@@ -6,10 +6,11 @@ const tall = (it) => it.el.getBoundingClientRect().height;
 // How large things stand there. One that belongs to another sheet is hidden, and says 1 whatever the screen.
 const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
 
+const placeOf = (it) => { const a = it.anchor?.startContainer || it.anchor; return a?.nodeType === 3 ? a.parentElement : a; };
+/** Whether the paragraph it belongs to is folded to a line by an agent (ui/js/mind/fold.js): it goes with it. */
+export const shut = (it) => !!placeOf(it)?.closest('.shut');
 const topOf = (it) => {
-  const a = it.anchor; if (!a) return null;
-  const el = a.startContainer ? (a.startContainer.nodeType === 1 ? a.startContainer : a.startContainer.parentElement) : a;
-  if (!el?.isConnected) return null;
+  const a = it.anchor; if (!placeOf(it)?.isConnected || shut(it)) return null;
   const r = a.getClientRects()[0]; return r && (r.width || r.height) ? r : null;
 };
 
