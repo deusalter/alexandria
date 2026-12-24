@@ -647,6 +647,7 @@ try {
     /** Asks with nothing chosen. The paragraph asked about has its words on the open page, and the question stands in sight. */
     const ask = async () => {
       await page.locator('.shut').first().waitFor();
+      await page.evaluate(() => { const s = document.querySelector('.page-run'), t0 = performance.now(); window.trail = [[0, s.scrollTop, s.scrollHeight, s.clientHeight]]; const on = () => { const d = document.querySelector('.dlg')?.getBoundingClientRect(), l = window.trail.at(-1), n = [Math.round(performance.now() - t0), Math.round(s.scrollTop), s.scrollHeight, d && Math.round(d.top), d && Math.round(d.height), document.activeElement.className]; if (JSON.stringify(n.slice(1)) !== JSON.stringify(l.slice(1))) window.trail.push(n); if (window.trail.length < 60 && performance.now() - t0 < 4500) requestAnimationFrame(on); }; on(); });
       await page.keyboard.press('@');
       await page.locator('.dlg').waitFor();
       const now = () => page.evaluate(() => {
@@ -656,7 +657,7 @@ try {
       });
       await page.waitForFunction(() => { const q = document.querySelector('.book .asked')?.closest('[data-block]'), d = document.querySelector('.dlg').getBoundingClientRect(); return q && !q.matches('.shut') && d.top >= 0 && d.top < innerHeight - 40; }, null, { timeout: 4000 }).catch(() => null);
       const got = await now();
-      must(got.seen && got.asking, 'asked out of sight: ' + JSON.stringify(got));
+      must(got.seen && got.asking, 'asked out of sight: ' + JSON.stringify(got) + ' TRAIL ' + JSON.stringify(await page.evaluate(() => window.trail)));
       await page.keyboard.press('Escape');
       await page.locator('.dlg').waitFor({ state: 'detached' });
       return got.block;

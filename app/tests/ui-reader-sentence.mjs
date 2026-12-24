@@ -32,7 +32,7 @@ await t.together([
     await p.keyboard.press('Escape'); equal(await chosen(p), null, 'let go'); equal(await p.locator('.passage-line').count(), 0, 'and the line goes');
   }),
   () => check('a line stands beside it from its first line to its last, in every theme, and the pointer takes over from it', async () => {
-    const p = await t.page('#reader/t-moby-dick-8'); await press(p, 'j'); await press(p, 'j');
+    const p = await t.page('#reader/t-moby-dick-8'); await press(p, 'j'); await press(p, 'j'); await p.evaluate(() => { window.lost = []; const el = document.querySelector('.book[data-text="t-moby-dick-8"] .blk'); document.addEventListener('selectionchange', () => window.lost.push(['sel', String(getSelection()).slice(0, 20), getSelection().rangeCount && getSelection().anchorNode.isConnected])); new MutationObserver((l) => { for (const r of l) if (r.removedNodes.length) window.lost.push([r.target.className || r.target.nodeName, r.removedNodes.length, (r.removedNodes[0].textContent || '').slice(0, 20)]); if (window.lost.length > 40) window.lost.splice(0, 10); }).observe(el.closest('.column'), { childList: true, subtree: true }); });
     const beside = () => p.evaluate(async () => {
       const { selected, rangeOf } = await import('/ui/reader/offsets.js'), x = selected(document.querySelector('.page-run')).parts[0], q = [...rangeOf(x.el, x.start, x.end).getClientRects()].filter((r) => r.width), l = [...document.querySelectorAll('.passage-line')].map((e) => e.getBoundingClientRect());
       return { n: l.length, top: Math.abs(l[0].top - Math.min(...q.map((r) => r.top))) < 2, bottom: Math.abs(l[0].bottom - Math.max(...q.map((r) => r.bottom))) < 2, off: Math.round(x.el.getBoundingClientRect().left - l[0].right) };
@@ -47,7 +47,7 @@ await t.together([
       }, shot.toString('base64'));
     };
     const faint = []; for (const theme of fs.readdirSync(new URL('../ui/themes', import.meta.url))) for (const light of ['day', 'night']) {
-      await p.evaluate(([a, b]) => { AX.userSetTheme(a); AX.setLight(b); }, [theme, light]); await p.waitForFunction(() => document.querySelector('.passage-line')); let x; await until(async () => { x = await beside(); return x.n === 1 && x.top && x.bottom && x.off >= 7 && x.off <= 9; }, theme + ' ' + light + ' ' + JSON.stringify(x)); let seen = 0; for (let i = 0; i < 20 && (seen = await contrast()) < 3; i++) await p.waitForTimeout(50); if (seen < 3) faint.push(`${theme} ${light} ${seen.toFixed(1)}`);
+      await p.evaluate(([a, b]) => { AX.userSetTheme(a); AX.setLight(b); }, [theme, light]); await p.waitForFunction(() => document.querySelector('.passage-line'), null, { timeout: 3000 }).catch(async () => { console.log('FAIL TRACE ' + theme + ' ' + light + ' ' + JSON.stringify(await p.evaluate(() => [String(getSelection()).slice(0, 80), window.lost, document.querySelector('.reading-host')?.className, document.querySelector('.page-run').scrollTop]))); throw new Error('lost'); }); let x; await until(async () => { x = await beside(); return x.n === 1 && x.top && x.bottom && x.off >= 7 && x.off <= 9; }, theme + ' ' + light + ' ' + JSON.stringify(x)); let seen = 0; for (let i = 0; i < 20 && (seen = await contrast()) < 3; i++) await p.waitForTimeout(50); if (seen < 3) faint.push(`${theme} ${light} ${seen.toFixed(1)}`);
     }
     equal(faint, [], 'too faint to be seen');
     await p.locator('.book[data-text="t-moby-dick-8"] .blk').nth(1).click({ position: { x: 60, y: 60 } }); equal(await p.locator('.passage-line').count(), 0, 'the pointer lets go');
