@@ -1,6 +1,7 @@
 // An agent's hand on a text: what it hands in, where exactly each change stands, and how it goes in and comes out again.
 // Nothing here reads or writes a file. A text is always with plain line ends; `asItWas` gives a file its own back.
-import { anchor, reworded, runs, stands } from '../../ui/desk/passage.js';
+import { anchor, reworded, runs } from '../../ui/desk/passage.js';
+import { known, placeOf } from '../../ui/team/near.js';
 import { wordsIn } from '../../ui/studio/count.js';
 import { curled, flat, guarded } from '../manuscripts/suggestions.mjs';
 import { LARGE_DELETE_WORDS } from '../manuscripts/versions.mjs';
@@ -109,18 +110,19 @@ export function against(was, now, asked, kind) {
 }
 
 // ---- in and out ----
-const swap = (text, c, from, to) => { const i = stands(text, { ...c, words: from }); return i < 0 ? null : text.slice(0, i) + to + text.slice(i + from.length); };
+const swap = (text, c, from, to) => { const i = placeOf(text, c, from); return i < 0 ? null : text.slice(0, i) + to + text.slice(i + from.length); };
 /** All that can be done, in whatever order it can: one change may stand in what is known of its neighbour. -> { text, done: [ids] } */
 function each(text, list, one) { const done = []; let left = list; for (let more = true; more && left.length;) { more = false; left = left.filter((c) => { const next = one(text, c); if (next === null) return true; text = next; done.push(c.id); more = true; return false; }); } return { text, done }; }
 export const putIn = (text, list) => each(text, list, (t, c) => (has(c.words) ? swap(t, c, c.words, c.instead) : has(t) ? null : c.instead));
 export const takeOut = (text, list) => each(text, [...list].reverse(), (t, c) => (has(c.words) ? swap(t, c, c.instead, c.words) : t.trim() === c.instead.trim() ? c.words : swap(t, c, c.instead.trim(), '')));
 /** Whether these words (its own, or those it took the place of) stand there with exactly what stood on both sides of them. */
-export function standsAs(text, c, words) { const l = c.before.slice(-24), r = c.after.slice(0, 24), i = once(text, l + words + r); return i >= 0 && (l.length === 24 || i === 0) && (r.length === 24 || i + l.length + words.length + r.length === text.length); }
+export const standsAs = (text, c, words) => known(c).some((k) => { const l = k.before.slice(-24), r = k.after.slice(0, 24), i = once(text, l + words + r); return i >= 0 && (l.length === 24 || i === 0) && (r.length === 24 || i + l.length + words.length + r.length === text.length); });
 
 /** Laid into the text by their places, which were all found in it. Of two that cross, the second is not made. */
 export function layIn(text, list) {
   const sorted = [...list].sort((a, b) => a.at - b.at), done = [], crossed = []; let end = -1; for (const c of sorted) { if (c.at < end) { crossed.push(c); continue; } end = c.at + c.words.length; done.push(c); }
-  let out = text; for (const c of [...done].reverse()) out = out.slice(0, c.at) + c.instead + out.slice(c.at + c.words.length); return { text: out, done, crossed };
+  let out = text, more = 0; for (const c of [...done].reverse()) out = out.slice(0, c.at) + c.instead + out.slice(c.at + c.words.length);
+  const beside = done.map(({ now, ...c }) => { const at = c.at + more; more += c.instead.length - c.words.length; const { before, after } = anchor(out, at, at + c.instead.length); return before === c.before && after === c.after ? c : { ...c, now: { before, after } }; }); return { text: out, done: beside, crossed };
 }
 /** Whether so much would go that you should see it first: the chapter, half of it, or more than two hundred words. */
 export function tooMuch(before, after) { const a = wordsIn(before), b = wordsIn(after); return (a > 0 && !b) || a - b > LARGE_DELETE_WORDS || (a > 40 && b < a / 2); }
