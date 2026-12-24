@@ -81,7 +81,9 @@ By keyboard `J` and `K` choose the next sentence and the one before, from the fi
 
 **Only the page** (`Alt P`) takes away everything but the lines you write: the bar, the foot, the margins, an open panel, a book beside it. The caret and the page do not move, unless your line stood in the soft edge or a book beside it took half of the window. The same key or *Esc* brings all of it back as it was. What you call for still comes (find, a note at the caret), and trouble with saving is still told.
 
-**Agents** read the manuscript when asked and write in the left margin. No control exists that puts an agent's words into the text; a person can copy them.
+**Agents** read the manuscript when asked and write in the left margin. What an agent finds unasked never goes into the text.
+
+**Work** (`Alt K`) is what you ask an agent to do, beside the place it is about: the name, the chapter or the words you point at, with its thread through the draft under it, and your line. You go on writing. What it changed stands in the text in its ink until you have been there, with a knot on the thread for each place; new pages hang from the thread. The state before is kept as a version, one *Step back* takes all of it out again, tomorrow too, and never what you wrote since. Where you were writing in the same words, yours stand and its change waits. *Show me first* lets everything wait.
 
 **Beside it** (`Alt B`): a book, a note or another chapter open in a second leaf, for the thing being written about. A passage dragged or sent from it arrives as a quotation with its citation.
 
