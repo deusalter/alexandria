@@ -9,7 +9,7 @@ import { setExternalMcpConfig } from '../server/mcp/index.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
 import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { createAnnotation, createManuscript, createMemoryEntry, saveManuscriptChapter } from '../server/writes.mjs';
-import { getMcpServerEntrypoint } from '../server/mcp/setup.mjs';
+import { getMcpServerEntrypoint, prepareIsolatedMcpInvocation } from '../server/mcp/setup.mjs';
 import { clientOf } from './fixtures/agent-programs.mjs';
 
 let failed = 0;
@@ -57,10 +57,12 @@ await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); for 
 await setExternalMcpConfig(dir, { enabled: true, agents: { claude: { connected: true, scope: 'all', projects: [], places: [''] } } });
 
 const client = clientOf([process.execPath, getMcpServerEntrypoint(), '--archive', dir, '--agent', 'claude', '--external'], { cwd: root, env: { ...process.env, ALEXANDRIA_MCP_LAUNCHER_DIR: path.join(root, 'bin') } });
+/** The same agent as the app starts it. */
+const own = await prepareIsolatedMcpInvocation('claude', dir), inside = clientOf([process.execPath, ...own.serverArgs], { cwd: root });
 const search = async (query, more = {}) => (await client.call('search_archive', { query, ...more })).text.replaceAll(query, '…');
 const read = async (ref) => (await client.call('read_passage', { ref })).text;
 try {
-  await client.start();
+  await client.start(); await inside.start(); await own.cleanup();
   await check('a chapter is not found by the name of a private page it links to, though no paragraph is closed', async () => {
     const none = await search('lantern zqnowhere', { kind: 'book', limit: 25 }); ok(/t-big-\d+:/.test(none) && !/t-big-1:/.test(none), `the long chapter comes without it:\n${none.slice(0, 700)}`);
     for (const w of ['quincewood', 'quince', 'shut']) { const got = await search(`lantern ${w}`, { kind: 'book', limit: 25 }); ok(got === none, `"${w}" changes the answer:\n${got.slice(0, 700)}\n---\n${none.slice(0, 700)}`); }
@@ -80,17 +82,18 @@ try {
     for (const w of ['marimba', 'marimbox', 'marimbell', 'marimbord', 'solo quince']) { const got = await search(w), none = await search(w.replace(/\w+$/, 'zqnowhere')); if (got !== none) wrong.push(`"${w}" finds: ${got.slice(0, 500)}\n---\n${none.slice(0, 500)}`); }
     ok(!wrong.length, wrong.join('\n---\n'));
   });
-  await check('nor does a quotation tell whether a guess at a hidden name is right', async () => {
+  await check('nor does a quotation tell an agent in the app whether a guess at a hidden name is right', async () => {
+    const propose = (target, quote) => inside.call('propose_note', { target, note: 'x', quote });
     for (const [target, words] of [['t-open-1:fn1', (w) => `As [${w}] says.`], ['t-open-1:3', (w) => `Again [${w}].`], ['t-open-1', (w) => `Again [${w}].`]]) {
-      const propose = (quote) => client.call('propose_note', { target, note: 'x', quote }), right = await propose(words('Quincewood')), wrong = await propose(words('Quinceword'));
+      const right = await propose(target, words('Quincewood')), wrong = await propose(target, words('Quinceword'));
       ok(right.refused && right.text === wrong.text, `${target}: a right guess says "${right.text}", a wrong one "${wrong.text}"`);
     }
-    ok(!(await client.call('propose_note', { target: 't-open-1:fn1', note: 'x', quote: 'Kept. As' })).refused, 'an open quotation is refused');
+    ok(!(await propose('t-open-1:fn1', 'Kept. As')).refused, 'an open quotation is refused');
   });
   await check('words in brackets are read and found, also when a private page has their name', async () => {
     for (const [ref, words] of [['note:Open/Brackets.md', 'Meeting notes [March 1851]\n\nRead [about March]\n\n[about March]: Harbour.md'], ['note:Open/Board.canvas', 'Note [in March]'], ['t-open-1:1', 'An editorial date [March 1851]']]) { const text = await read(ref); ok(text.includes(words), `${ref}: ${text.slice(0, 500)}`); }
     const { text } = await client.call('search_archive', { query: 'march', limit: 25 }); for (const ref of ['note:Open/Brackets.md', 'note:Open/Board.canvas', 't-open-1:1']) ok(text.includes(`ref="${ref}"`), `${ref} is not found: ${text.slice(0, 900)}`);
   });
-} finally { await client.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+} finally { await client.close().catch(() => {}); await inside.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
