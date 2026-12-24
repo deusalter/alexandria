@@ -85,11 +85,10 @@ function phraseHere(el, col) {
     else high = mid;
   }
   if (low === words.length) return null;
-  // To the end of the sentence, or twelve words; and on from there while the same words stand before them in the paragraph.
-  const from = words[low].index, cut = n => text.slice(from, words[n].index + words[n][0].length);
-  let quote = /^(?:\S+\s+){3,11}?\S*[.;:!?][”’"']?(?=\s|$)|^(?:\S+\s+){0,11}\S+/.exec(text.slice(from))[0].replace(/,$/, '');
-  for (let n = low; n < words.length && text.indexOf(quote) < from; n++) if (cut(n).length > quote.length) quote = cut(n);
-  return { quote, from };
+  // To the end of the sentence, or twelve words; and some more where the same words stand before them in the paragraph.
+  const from = words[low].index, few = /^(?:\S+\s+){3,11}?\S*[.;:!?][”’"']?(?=\s|$)|^(?:\S+\s+){0,11}\S+/.exec(text.slice(from))[0].replace(/,$/, '');
+  const more = words.slice(low, low + 30).map(w => text.slice(from, w.index + w[0].length)).find(s => s.length >= few.length && text.indexOf(s) === from);
+  return { quote: more || few, from };
 }
 /** The first phrase of a paragraph, to anchor a question to when nothing is selected. */
 function openingPhrase(el) {

@@ -971,7 +971,9 @@ try {
       return { again: all.find(t => t.blocks.some(b => b.text.startsWith('The water came up'))).id, id: t.id, ids: t.blocks.map(b => b.id), short: t.blocks.find(b => b.text === 'Not yet.').id };
     });
     const { ids, short } = text, fold = async (...keep) => must((await direct('page.fold', { text: text.id, keep }))[0].status === 'applied', 'not folded');
-    const until = (what, fn, arg) => page.waitForFunction(fn, arg, { timeout: 8000 }).catch(() => { throw new Error('in vain: ' + what); });
+    const until = (what, fn, arg) => page.waitForFunction(fn, arg, { timeout: 8000 }).catch(async () => {
+      throw new Error(`in vain: ${what} ${await page.evaluate(() => JSON.stringify({ at: location.hash, card: [...document.querySelectorAll('.dlg')].map(d => [d.hidden, d.style.top, d.className]), marks: [...document.querySelectorAll('.asked')].map(m => [m.textContent.slice(0, 30), Math.round(m.getClientRects()[0]?.left)]) }))}`);
+    });
     const open = async () => { await at('reader/' + text.id); await page.waitForSelector('[data-block]'); };
     const leave = async () => { await page.click('.dlg > .dl-close'); await page.locator('.dlg').waitFor({ state: 'detached' }); };
     let answer = null, sent = null, nth = 0;
