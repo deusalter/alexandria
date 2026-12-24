@@ -1475,7 +1475,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     const destStat = await pathStat(destAbs);
     if (destStat && !isCaseOnlyRename) {
-      throw httpError(409, `Destination "${toPath}" already exists.`);
+      const { dir, name, base } = path.posix.parse(toPath);
+      throw httpError(409, `There is already something called “${isDir ? base : name}” ${dir ? `in ${dir}` : 'there'}.`);
     }
 
     // Ensure index is current BEFORE the move so any externally written notes/canvas files are included
