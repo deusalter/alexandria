@@ -43,7 +43,8 @@ try {
     await page.locator('.shelf').focus();
     await ear.said({ some: true });
     once(await ear.press('Home', { quiet: 400, some: true }), /, option, chosen, (.*, )?1 of 300$/, 'Home');
-    once(await ear.press('End', { quiet: 400, some: true }), /, option, chosen, .*300 of 300$/, 'End');
+    const end = await ear.press('End', { quiet: 400, some: true }), where = end.length ? '' : await page.evaluate(() => ` (keys at ${document.activeElement.tagName} ${document.activeElement.className}, shelf points at ${document.querySelector('.shelf').getAttribute('aria-activedescendant')})`);   // silence alone does not say why
+    once(end, /, option, chosen, .*300 of 300$/, 'End' + where);
     await page.keyboard.press('Tab');
     once(await ear.said({ some: true }), /^Read .+, button$/, 'The way in');
     once(await ear.press('ArrowRight', { some: true }), /^Read .+, button$/, 'Another book, from the way in');
