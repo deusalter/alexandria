@@ -203,6 +203,22 @@ try {
     await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');
   });
 
+  await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
+    const broken = await page.evaluate(async () => {
+      const { themeOrder, wear } = await import('/ui/js/themes.js');
+      const { theme, light } = document.documentElement.dataset, out = [];
+      for (const id of themeOrder) {
+        wear(id, light);
+        const words = [...document.querySelectorAll('.nc-foot > *')], face = getComputedStyle(words[0]);
+        await document.fonts.load(`${face.fontSize} ${face.fontFamily}`, words.map(el => el.textContent).join(''));
+        if (new Set(words.map(el => el.offsetTop)).size !== 1) out.push(id);
+      }
+      wear(theme, light);
+      return out;
+    });
+    must(!broken.length, `in ${broken.join(', ')} they take two lines`);
+  });
+
   await runner.check('a note changed somewhere else is kept, and so is what you wrote', async () => {
     await at('/n/Garden/Diary.md');
     await page
@@ -363,6 +379,14 @@ try {
     await at('/n/Garden/old.md');
     await page.waitForSelector('.nt-leaf .mind-empty');
     must((await page.locator('.nt-leaf .sheet').count()) === 0, 'it can be written on');
+  });
+
+  await runner.check('the name Obsidian gives a paragraph is not one of its words', async () => {
+    const said = await page.evaluate(async () => {
+      const { noteWords } = await import('/ui/js/mind/note-leaf.js');
+      return ['The pond froze. ^pond-1', '^pond-1\n\nThen it thawed.', 'Two ^mid words, 3^2'].map(x => noteWords(x).flat().map(w => w.textContent ?? w).join('').trim());
+    });
+    must(JSON.stringify(said) === JSON.stringify(['The pond froze.', 'Then it thawed.', 'Two ^mid words, 3^2']), JSON.stringify(said));
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
