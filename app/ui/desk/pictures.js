@@ -81,9 +81,9 @@ export function makePictures(room) {
   async function learn(doc) { let any = false; for (const l of doc.iterLines()) if ((any = !!pictureIn(l))) break; if (!any) return; const r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures`).then((x) => x.json()).catch(() => null); for (const x of r?.pictures || []) sizes.set(x.name, [x.width, x.height]); }
   // The picture as it stands in the page. Its size is known before it is there, so the lines under it do not move.
   function draw(name, view) {
-    const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name), drawn = /\.svg$/i.test(name); if (drawn) img.dataset.drawn = '';
+    const box = h('span', { class: 'ed-plate' }), img = picture(addressOf(room.id, name), { draggable: 'false' }), size = sizes.get(name);
     // The editor makes it anew when you come to its caption: what is known of it is there at once, so that a second press finds it.
-    const keep = ([w, k]) => { img.style.setProperty('--w', w); img.style.setProperty('--h', k); img.classList.add('sized'); img.classList.toggle('large', drawn || Math.max(w, k) > 640); }; if (size) keep(size);
+    const keep = ([w, k]) => { img.style.setProperty('--w', w); img.style.setProperty('--h', k); img.classList.add('sized'); img.classList.toggle('large', Math.max(w, k) > 640); }; if (size) keep(size);
     let pressed = false; img.addEventListener('mousedown', (e) => { pressed = !e.button && !e.shiftKey && img.matches(LARGE) && (view.state.readOnly || !!img.closest('.ed-at')); if (pressed) e.preventDefault(); }); img.addEventListener('click', () => { if (pressed) nearer(img, view); });
     img.addEventListener('load', () => { const is = [img.naturalWidth, img.naturalHeight]; if (is[0] && is[1]) { sizes.set(name, is); keep(is); } /* as it is seen, also when it was turned */ if (!dead) view.requestMeasure(); });
     img.addEventListener('error', () => { box.classList.add('gone'); box.replaceChildren(name + ' is missing'); if (!dead) view.requestMeasure(); }, { once: true });
@@ -92,7 +92,7 @@ export function makePictures(room) {
   // Looked at closely, as a picture in a book is. Pressed once the caret goes to its caption, as anywhere on the page; pressed again it comes nearer.
   let plate = null; const drawnNear = async () => { plate ||= import('../reader/plate.js').then((m) => dead ? null : m.makePlate({ host: room.root, scale: room.scale, onClose: (from) => { const v = from.tagName === 'IMG' ? room.view() : EditorView.findFromDOM(from); if (v) v.focus(); else from.focus({ preventScroll: true }); } }), () => null); return plate = await plate; };
   async function nearer(img, view) {
-    if (!await drawnNear() || !img.isConnected) return; const p = at(view.state, view.posAtDOM(img)); plate.show(img, { said: p ? asShown(p.line, p.a, p.b).replace(/\[\^[^\]\s]+\]|<!--.*?-->/g, '').trim() : '', lang: view.contentDOM.lang });
+    if (!await drawnNear()) return; if (!img.isConnected) img = view.dom.querySelector('.ed-at ' + LARGE); if (!img) return; const p = at(view.state, view.posAtDOM(img)); plate.show(img, { said: p ? asShown(p.line, p.a, p.b).replace(/\[\^[^\]\s]+\]|<!--.*?-->/g, '').trim() : '', lang: view.contentDOM.lang });
   }
   /** The one whose caption you are in, or else the one in sight. */
   async function look() { const box = document.activeElement?.closest('.cm-scroller') || room.view().scrollDOM; if (!await drawnNear()) return; const img = plate.inSight(box, '.ed-at ' + LARGE) || plate.inSight(box, LARGE); if (img) nearer(img, EditorView.findFromDOM(box)); }
