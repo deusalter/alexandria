@@ -1133,10 +1133,10 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
 
 /**
  * The book's own title over that of its first chapter is a half title: a leaf with nothing but titles on it, as they are left out
- * elsewhere. The chapter begins, and has its name, where it says so itself, "STAVE ONE", "CHAPTER I", or where a heading stands that is as
+ * elsewhere. The chapter begins, and has its name, where it says so itself, "STAVE ONE", "CHAPTER I", "Introduction", or where a heading stands that is as
  * large as those most chapters of this book begin with, in the first chapter with something to read: a title page has no such heading.
  */
-const FIRST_RE = /^(?:(?:chapter|stave|canto|book|part|letter|act|section)\s+(?:the\s+)?(?:1|i|one|first)\b|(?:1|i)\.?$)/i;
+const FIRST_RE = /^(?:(?:chapter|stave|canto|book|part|letter|act|section)\s+(?:the\s+)?(?:1|i|one|first)\b|(?:1|i)\.?$|(?:(?:the|[\p{L}]+[’']s?) )?(?:preface|foreword|introduction|prologue)\.?$)/iu;
 function withoutHalfTitle(sec, isOwn, usual) {   // usual: how large most headings are, or 0
   const own = sec.heads?.length && isOwn(sec.heads[0].text);
   if (!own) return;

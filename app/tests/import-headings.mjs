@@ -46,6 +46,10 @@ try {
     assert.deepEqual(await book("Makers' Winter Tales", [`<h1>MAKERS’ WINTER TALES</h1><h2>by the brothers</h2><p>In the valley</p>`, `<h1>THE BROTHERS MAKER WINTER TALES</h1><h2>THE GATE</h2>${p.repeat(5)}`, ...more]), [['', 'THE GATE', ...LONG], ...rest, ['', 'MAKERS’ WINTER TALES', '#by the brothers', 'In the valley']], 'and a title page stays one');
     assert.deepEqual(await book('Of Gates and the Winter Road', [`<h2>THE WINTER ROAD</h2><h3>and its power</h3>${p.repeat(5)}`, ...more]), [['', 'THE WINTER ROAD', '#and its power', ...LONG], ...rest], 'a chapter that is called like a part of the title keeps its name');
   });
+  await check('And where it is an introduction', async () => {
+    const [first] = await book('On the Weather of the Hill', [`<h1>ON THE WEATHER OF THE HILL</h1><h3>INTRODUCTION.</h3>${p}`, `<h2>CHAPTER I. THE GATE</h2>${p}`]);
+    assert.deepEqual(first, ['', 'INTRODUCTION', ROAD]);
+  });
   await check('A second line under the name of a chapter stays on its page', async () => {
     assert.deepEqual(await book('Of the Hill', [`<h2>MEMB. I</h2><h3>Against the Hill itself.</h3>${p}`, `<h2>HIS SECOND BOOK</h2><h3>concerning the ROAD:</h3><h4>To whom it belongs</h4>${p}`]), [['', 'MEMB. I', '#Against the Hill itself.', ROAD], ['', 'HIS SECOND BOOK', '#concerning the ROAD:', '#To whom it belongs', ROAD]]);
   });
