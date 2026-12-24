@@ -67,7 +67,7 @@ async function make(agent) {
         got = await composeMorning(dir, { day: DAY, agent, runner: async ({ prompt, signal, timeoutMs }) => {
           const call = { ms: Date.now() };
           calls.push(call);
-          rows[i] = { material: shownIn(prompt) };
+          if (prompt.includes('--- Reply ---')) rows[i] = { material: shownIn(prompt) };
           try { return (call.said = await runIsolatedAgentPrompt({ agent, prompt, signal, ...(timeoutMs ? { timeoutMs } : {}), ...(args.includes('--low') ? { whileWriting: true } : { allowContestAgents: true }) })); } finally { call.ms = Date.now() - call.ms; }
         } });
       } catch (e) { got = { status: 'failed', reason: e.message }; }
@@ -77,7 +77,7 @@ async function make(agent) {
     }
   }));
   const ms = rows.flatMap((r) => r.calls.map((c) => c.ms)).sort((a, b) => a - b);
-  return { summary: { agent, mornings: rows.length, made: rows.filter((r) => r.page).length, secondTry: rows.filter((r) => r.calls.length > 1).length, medianMs: ms[ms.length >> 1], maxMs: ms.at(-1) }, rows };
+  return { summary: { agent, mornings: rows.length, made: rows.filter((r) => r.page).length, secondTry: rows.filter((r) => r.calls.length > 2).length, medianMs: ms[ms.length >> 1], maxMs: ms.at(-1) }, rows };
 }
 
 /** What the page shows: the question, and beside it the words it is about, which the app took from the archive. */

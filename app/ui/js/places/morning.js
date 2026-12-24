@@ -218,8 +218,8 @@ export function mount(main, route, ctx) {
     // So many words each: your sentence under the rule, or a mark there, and your sentence where it leads; a passage that leads, and one under the rule; the two that were found.
     const STEPS = [[34, 90, 58, 32, 30], [34, 90, 42, 32, 30], [34, 90, 42, 32, 30, true], [26, 90, 42, 26, 22, true], [26, 70, 30, 22, 22, true], [18, 54, 30, 18, 16, true], [12, 40, 24, 14, 12, true], [12, 30, 18, 12, 12, true]], mine = its && !draft ? 1 : 0;
     // The words a question is about are not set a second time where they stand on the page already.
-    const beside = page.querySelector('.mn-beside'), flat = s => s.replace(/\s+/g, ' ').trim();
-    const there = () => { if (beside) beside.hidden = things.some(el => !el.contains(beside) && flat(el.textContent).includes(flat(beside.firstChild.textContent))); };
+    const cited = page.querySelector('.mn-beside'), flat = s => s.replace(/\s+/g, ' ').trim();
+    const there = () => { if (cited) cited.hidden = things.some(el => !el.contains(cited) && flat(el.textContent).includes(flat(cited.firstChild.textContent))); };
     /** Lays the page out so, and says by how much it is too tall. */
     const over = ([under, first, most, few, ends, full]) => {
       sheet.classList.toggle('is-full', !!full); sheet.classList.remove('is-grown');
