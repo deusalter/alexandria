@@ -6,14 +6,15 @@ import { yarn } from '../studio/strand.js';
 
 /** How far it leans, from -1 (against) to 1 (for). One passage alone moves it less than five do. */
 export const leaning = (a, b) => (a - b) / (a + b + 1);
-const plain = (_name, g, c) => yarn(g, c), svg = (cls) => shape('svg', { class: cls, 'aria-hidden': 'true' });
+/** The yarn's plies reach a little past its ends: here they stop where they are tied. */
+const tight = (g, c) => yarn(g, { ...c, from: c.from + 3 * c.unit, to: c.to - 3 * c.unit }), plain = (_name, g, c) => tight(g, c), svg = (cls) => shape('svg', { class: cls, 'aria-hidden': 'true' });
 /** Another theme's thread may still be on its way: then it is drawn when it is here. */
 const ready = (o, draw) => { const c = o.coming?.('strand'); if (c) c.then(() => draw(o.slot), () => draw(plain)); else draw(o.slot || plain); };
 /** knots: [where, how thick, how long], on a thread that is thin everywhere else. */
 const cord = (slot, into, { x, y, angle, long, thin = .75, knots, seed, u, hits }) => {
   if (long < 3 * u) return; const g = shape('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${angle.toFixed(2)})` });
   const half = (at) => { let m = thin; for (const [where, high, wide] of knots) m = Math.max(m, high * Math.exp(-Math.pow((at - where) / (wide * u), 2) / 2)); return m * u; };
-  slot('strand', g, { from: 0, to: long, hits, half, seed, unit: u, kind: 'people', scale: u }, yarn); into.append(g);
+  slot('strand', g, { from: 0, to: long, hits, half, seed, unit: u, kind: 'people', scale: u }, tight); into.append(g);
 };
 /** Where the letters of an element begin and end, whatever air its lines have: a cord keeps the same distance from each. */
 let pen = null;
