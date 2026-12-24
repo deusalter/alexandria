@@ -18,6 +18,7 @@ import { makeContents } from './contents.js';
 import { hits, makeFind } from './find.js';
 import { makeBeside } from './beside.js';
 import { hiddenIn } from './picture.js';
+import { asShown, signsOf } from './setting.js';
 import { begin } from './begin.js';
 import { draftPage, draftText } from '../aloud/draft.js';
 import { makeReading } from '../aloud/reading.js';
@@ -74,7 +75,7 @@ export function mount(host, route, ctx) {
   const st = () => view.state, now = () => section(st(), indexAt(st(), st().selection.main.head));
   const chapterNo = (i, state) => state.field(places).slice(0, i + 1).filter((e) => e.kind === 'chapter').length;
   const generic = (i, state) => { const s = section(state, i); return s.kind === 'part' ? 'Part ' + (state.field(places).slice(0, i + 1).filter((e) => e.kind === 'part').length) : essay ? 'Untitled' : 'Chapter ' + chapterNo(i, state); };
-  const nameOf = (s, state = st()) => s.title.trim() || generic(s.i, state);
+  const nameOf = (s, state = st()) => { const name = s.title.trim(); return (name && asShown(name, signsOf(name, false)).trim()) || name || generic(s.i, state); };
   function over(i, state) { const s = section(state, i); if (essay || !s.title.trim()) return ''; const g = generic(i, state); return s.title.trim().toLowerCase() === g.toLowerCase() ? '' : g; }
 
   // ---- how long it is ----

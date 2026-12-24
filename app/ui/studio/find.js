@@ -8,10 +8,10 @@ import { pattern } from '../reader/book.js';
 import { indexAt, section, sections } from './text.js';
 import { footnotes } from './sides.js';
 import { hiddenIn, pictureIn } from './picture.js';
-import { LEAD, pieces } from './setting.js';
+import { asShown, signsOf } from './setting.js';
 import { lay, mark as only } from './rows.js';
 
-const MOST = 400, HIT = Decoration.mark({ class: 'ed-hit' }), HERE = Decoration.mark({ class: 'ed-hit here' }), tell = StateEffect.define();
+const MOST = 400, FAR = 400, HIT = Decoration.mark({ class: 'ed-hit' }), HERE = Decoration.mark({ class: 'ed-hit here' }), tell = StateEffect.define();
 // The found words, marked in the text while the panel is open.
 export const hits = StateField.define({
   create: () => Decoration.none,
@@ -34,16 +34,6 @@ export function search(state, q, o = {}) {
   return out;
 }
 
-// The words of a line from one position to another as the page shows them: without the signs of italics, of a quotation,
-// a heading or a list, and without the stroke before a sign that is meant.
-function asShown({ text, from: base }, from, to) {
-  const lead = Object.values(LEAD).map((re) => re.exec(text)?.[0]).find(Boolean) || '', off = [[0, /\d/.test(lead) ? 0 : lead.length]];
-  for (const p of pieces(text.slice(lead.length), lead.length)) if (p.kind === 'esc') off.push([p.from, p.from + 1]); else if (p.a) off.push([p.from, p.from + p.a], [p.to - p.b, p.to]);
-  let out = '', at = from - base; const end = to - base;
-  for (const [a, b] of off.sort((x, y) => x[0] - y[0])) { if (a > at) out += text.slice(at, Math.min(a, end)); at = Math.max(at, b); if (at >= end) return out; }
-  return out + text.slice(at, end);
-}
-
 // o: { host, view, draft, width(), go(pos), back(spot), spot(), nameOf(section), num(n), say(text, act), undo(), onClose(from) }
 export function makeFind(o) {
   const { view } = o, st = () => view.state; let open = false, replacing = false, found = [], rows = [], on = -1, from = null, was = null, wait = 0, moved = false, exact = false, whole = false; const left = new Set();
@@ -57,12 +47,21 @@ export function makeFind(o) {
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
   function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) left.clear(); draw(); if (!keep && rows.length) { const at = was ? was.sel.main.head : 0, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); } mark(); }
   const tidy = (t) => t.replace(/\s*\n\s*/g, ' '), bare = (t) => tidy(t.replace(/<!-- ax-[^\n]*?-->|<!--\s?|\s?-->|\[\^[^\]\s]+\]:?/g, ''));   // without the signs of a note
-  function around(x) { const line = st().doc.lineAt(x.from), last = st().doc.lineAt(x.to), p = pictureIn(line.text), q = pictureIn(last.text), start = line.from + (p?.a || 0), stop = q ? last.from + q.b : last.to, a = Math.max(start, x.from - 42), b = Math.min(stop, x.to + 64); let before = asShown(line, a, x.from), after = asShown(last, x.to, b); if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (/^.*[\uE000-\uE0FF]/.test(before)) before = ''; if (b < stop) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)]; }
+  // The words before and after a found one, as the page shows them. The words of a note stand alone, as in the margin, and
+  // who looks for a sign sees the signs. signs: those of each line, worked out once however many places it has.
+  function around(x, signs) {
+    const { doc } = st(), of = (text) => signs.get(text) || signs.set(text, signsOf(text)).get(text); let one = doc.lineAt(x.from), last = doc.lineAt(x.to), a = pictureIn(one.text)?.a || 0, b = pictureIn(last.text)?.b ?? last.text.length;
+    let inside = one.from === last.from && of(one.text).find((s) => s.mark && s.from <= x.from - one.from && s.to >= x.to - one.from)?.mark; if (inside?.kind === 'note') { const text = one.text.slice(inside.from + 4, inside.to - 3); one = last = { from: one.from + inside.from + 4, text }; a = 0; b = text.length; inside = null; }
+    const seen = (line) => { const all = of(line.text), from = x.from - line.from, to = x.to - line.from; return !all.some((s) => s.from < to && s.to > from) ? all : inside ? all.filter((s) => s.mark !== inside) : []; }, words = (line, from, to) => bare(asShown(line.text, seen(line), from, to));
+    const i = x.from - one.from, j = x.to - last.from; let before = words(one, Math.max(a, i - FAR), i).replace(/^.*[\uE000-\uE0FF]/, ''), after = words(last, j, Math.min(b, j + FAR));
+    if (before.length > 42 || i - FAR > a) { const t = before.slice(-42); before = '…\u00A0' + t.slice(t.indexOf(' ') + 1); } if (after.length > 64 || j + FAR < b) { const t = after.slice(0, 64), n = t.lastIndexOf(' '); after = (n > 0 ? t.slice(0, n) : t) + '\u00A0…'; }   // the dots never stand alone on a line
+    return [before.trimStart(), after.trimEnd()];
+  }
   function draw() {
-    const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
+    const out = [], signs = new Map(); rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {
       if (x.i !== last) { last = x.i; const s = section(st(), x.i); out.push(h('div', { class: 'pp-head', role: 'presentation' }, s ? o.nameOf(s) : '')); }
-      const [a, b] = around(x), key = x.from, off = left.has(key), now = replacing ? suited(x.was, into.value, exact) : null, r = { x, key };
+      const [a, b] = around(x, signs), key = x.from, off = left.has(key), now = replacing ? suited(x.was, into.value, exact) : null, r = { x, key };
       r.el = h('div', { class: 'pp-row words' + (off ? ' off' : ''), role: 'option', id: 'fd-' + rows.length, 'aria-selected': 'false', 'aria-label': now == null || !into.value ? null : `${tidy(x.was)} becomes ${now}: ${a}${tidy(x.was)}${b}`, 'aria-checked': replacing ? String(!off) : null }, h('span', { class: 'pp-line' }, a, replacing && into.value && !off ? [h('s', null, tidy(x.was)), now ? h('b', null, now) : null] : h('b', null, tidy(x.was)), b), replacing ? h('button', { type: 'button', tabindex: '-1', class: 'pp-leave', onmousedown: (e) => e.preventDefault(), onclick: (e) => { e.stopPropagation(); leave(rows.indexOf(e.currentTarget.closest('.pp-row')._r)); if (!el.contains(document.activeElement)) into.focus({ preventScroll: true }); } }, off ? 'Change' : 'Leave') : null); r.el._r = r; rows.push(r); out.push(r.el);
     }
     if (found.length > MOST) out.push(h('p', { class: 'pp-none', role: 'presentation' }, `and ${o.num(found.length - MOST)} more`));

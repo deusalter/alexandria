@@ -87,6 +87,21 @@ export function pieces(text, base = 0, out = []) {
   return out;
 }
 export const LEAD = { h: /^#{1,3}\s+/, q: /^>\s?/, li: LI };
+/** What of a line the page does not show as it is written, in order: the signs of italics, of a quotation, a heading or a
+ * list, a footnote's number before its words, and the stroke before a sign that is meant. mark: a note, a number or a source, where the page shows a mark. */
+export function signsOf(text, begins = true) {
+  const lead = (begins && [DEF, ...Object.values(LEAD)].map((re) => re.exec(text)?.[0]).find(Boolean)) || '', out = lead && !/^\s*\d/.test(lead) ? [{ from: 0, to: lead.length }] : [];
+  for (const p of pieces(text.slice(lead.length), lead.length)) {
+    if (p.kind === 'esc') out.push({ from: p.from, to: p.from + 1 }); else if (p.a) out.push({ from: p.from, to: p.from + p.a }, { from: p.to - p.b, to: p.to });
+    else { const alone = text[p.from - 1] === ' ' && !/[\p{L}\p{N}]/u.test(text[p.to] || ''); out.push({ from: p.from - (alone ? 1 : 0), to: p.to, mark: p }); }   // the space before it goes with it
+  }
+  return out.sort((x, y) => x.from - y.from);
+}
+/** The words of a line from one place to another as the page shows them. signs: what signsOf gave. */
+export function asShown(text, signs = signsOf(text), from = 0, to = text.length) {
+  let out = '', at = from; for (const s of signs) { if (s.to <= at) continue; if (s.from >= to) break; if (s.from > at) out += text.slice(at, s.from); at = s.to; }
+  return at < to ? out + text.slice(at, to) : out;
+}
 
 // ---- drawing ----
 class Sign extends WidgetType {
