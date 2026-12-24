@@ -89,6 +89,14 @@ try {
   await runner.check('sixty claims are all there, readable, none over another, in a wide window and a narrow one', async () => {
     for (const [w, h] of [[1280, 800], [1920, 1080], [600, 800]]) { await size(w, h); await open(); const s = await seen(p), bad = [...amiss(s), ...await pale(s.lines)]; must((await p.locator('.cl').count()) === 60 && await p.locator('.vc-more').count() === 1, `${await p.locator('.cl').count()} claims`); must(!bad.length, `at ${w}: ${bad.slice(0, 6).join('; ')}`); if (w > 1000) must(s.scrolls < h * 1.6, `at ${w} it runs on for ${(s.scrolls / h).toFixed(1)} screens more`); }
   });
+  await runner.check('the wheel goes down to the last word, with letters twice as large as well', async () => {
+    await size(1280, 800); await open();
+    for (const letters of ['', '32px']) {
+      await p.evaluate((s) => { document.documentElement.style.fontSize = s; }, letters); await p.waitForFunction((large) => document.querySelector('.voices').hasAttribute('data-narrow') === large, !!letters); await drawn();
+      const bad = amiss(await seen(p)); must(!bad.length, `letters ${letters || 'as usual'}: ${bad.slice(0, 6).join('; ')}`);
+      await p.mouse.move(640, 500); await p.mouse.wheel(0, 40000); await p.waitForFunction(() => [...document.querySelectorAll('.vc')].at(-1).getBoundingClientRect().bottom <= innerHeight);
+    }
+  });
   await runner.check('an agent that is brought forward is in sight', async () => {
     await size(1280, 800); await open('agent-memory/antigravity'); await p.waitForFunction(() => { const r = document.querySelector('.vc[data-agent=antigravity] h2').getBoundingClientRect(); return r.top >= 0 && r.bottom < innerHeight * .7; });
   });

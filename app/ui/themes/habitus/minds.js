@@ -31,8 +31,8 @@ export function minds(ground, { minds, add, defs, wander, u }) {
     const g = add(ground, 'g', { class: 'hm', 'data-agent': m.agent }), { sure } = m.parts, r = wander(m.seed * 5), y0 = m.box[1] - 1 * u, y1 = m.box[3] + 1 * u, high = y1 - y0, x1 = sure[2] - 10 * u;
     const lay = (d, cls) => { add(g, 'path', { d, class: 'hm-edge', transform: `translate(${1.4 * u} ${2.4 * u})` }); add(g, 'path', { d, class: cls }); }, plate = cut(m.agent, [sure[0], y0, x1, y1], r, u);
     lay(plate, 'hm-plate'); add(add(defs, 'clipPath', { id: 'hm-' + m.agent }), 'path', { d: plate });
-    const all = m.claims.filter((c) => c.part === 'sure').length, named = all > 0, R = Math.min(high * .46, 150 * u) * (named ? .92 : .8), inside = add(g, 'g', { 'clip-path': `url(#hm-${m.agent})` });
-    add(inside, 'path', { d: SPECIMEN[m.agent](named ? x1 - R * .5 : (sure[0] + x1) / 2, named ? y0 + Math.min(high * .5, R * 1.35) : (y0 + y1) / 2, R, r), class: 'hm-form' + (all === 1 ? '' : ' hm-behind'), 'stroke-width': 1.15 * u });
+    const said = m.claims.filter((c) => c.part === 'sure'), R0 = Math.min(high * .46, 150 * u), beside = said.length > 0 || x1 - sure[0] > R0 * 4, R = R0 * (beside ? .92 : .8), at = beside ? x1 - R * .5 : (sure[0] + x1) / 2, clear = beside && said.length < 2 && said.every((c) => c.words[2] < at - R * .4), inside = add(g, 'g', { 'clip-path': `url(#hm-${m.agent})` });
+    add(inside, 'path', { d: SPECIMEN[m.agent](at, beside ? y0 + Math.min(high * .5, R * 1.35) : (y0 + y1) / 2, R, r), class: 'hm-form' + (clear ? '' : ' hm-behind'), 'stroke-width': 1.15 * u });
     for (const c of m.claims) {
       const [a, b, x, y] = c.words;
       if (c.contested) { add(g, 'rect', { x: a - 14 * u, y: b - 7 * u, width: x - a + 32 * u, height: y - b + 15 * u, class: 'hm-yours' }); }

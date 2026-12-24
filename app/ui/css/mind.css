@@ -909,7 +909,8 @@ html .dk-pile .leaf p { text-decoration: none; }
 /* Three minds, each with a body. What an agent is sure of lies on its body, large; what it is fairly sure of further out; what it
    only supposes beyond the edge, small. --k is how much larger the words may be because there is room (js/mind/bodies.js), and
    --parts how wide each part is. What they lie on is the theme's to draw; undrawn, they are ink on the bare ground. */
-.voices { --k: 1; position: relative; isolation: isolate; display: flex; flex-direction: column; gap: calc(18 * var(--u)); padding: calc(30 * var(--u)) max(var(--edge), calc((100% - 1700 * var(--u)) / 2)) calc(30 * var(--u)); overflow-y: auto; }
+.voices { --k: 1; position: relative; isolation: isolate; display: flex; flex-direction: column; gap: calc(18 * var(--u)); padding: calc(30 * var(--u)) max(var(--edge), calc((100% - 1700 * var(--u)) / 2)) calc(30 * var(--u)); }
+.page.voices { overflow: hidden auto; }
 .vc-ground, .vc-over { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .vc-ground { z-index: -1; } .vc-over { z-index: 1; }
 .vc { flex: 1 0 auto; display: grid; grid-template-columns: var(--parts, 1.6fr 1fr .8fr); min-width: 0; }
