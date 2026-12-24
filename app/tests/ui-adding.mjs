@@ -78,6 +78,8 @@ try {
         await waitForCondition(async () => !await line.isVisible(), 'over', 8000).catch(async () => { throw new Error(which + ': it still says ' + await line.innerText()); }); await page.waitForTimeout(500); ok(!await line.isVisible(), which + ': it goes on');
       } finally { answer(); await page.unroute('**/api/import/events', deaf); await page.unroute('**/api/import/queue?**', holds); }
     }
+    // Those that were read before Stop, while the page did not hear, would be told of in the next check.
+    for (const x of await queue()) await fetch(srv.baseUrl + '/api/import/' + x.id, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'dismiss' }) }); ok(!(await queue()).length, 'the queue is not empty');
     ok(!(await works()).some((w) => /^Behind the /.test(w.title)), 'it was added');
   });
   await runner.check('elsewhere you are told when it is over, and nothing moves', async () => {
