@@ -456,7 +456,7 @@ function buildIssuedFromYear(year, yearLabel) {
   if (bc) return { 'date-parts': [[-Number(bc[1])]] };
   const yr = /^(-?\d{1,4})$/.exec(s);
   if (yr) return { 'date-parts': [[Number(yr[1])]] };
-  return { raw: s };
+  return { literal: s };   // "c. 1854" is printed as the book says it
 }
 
 function formatCslNamesPlain(list) {
@@ -655,6 +655,10 @@ const NUMBERED = new RegExp(`^chapter\\s+(${NUMBER})\\b`, 'i');
 const BARE = new RegExp(`^chapter\\s+(${NUMBER})\\s*$`, 'i');
 const TITLED = new RegExp(`^chapter\\s+(${NUMBER})\\s*[:.\\-\\u2013\\u2014]\\s*(.+)$`, 'i');
 
+// "Preface to the Second Edition" is one name, not "Preface" and then "to the Second Edition".
+const carriesLabel = (title, label) => !/(\d|\b[ivxlc]+)\.?$/i.test(label)
+  && title.toLowerCase().startsWith(`${label.toLowerCase()} `) && /^[\p{L}\p{N}]/u.test(title.slice(label.length).trim());
+
 function stripRepeatedLabel(title, label) {
   const ch = String(title || '').trim();
   const lbl = String(label || '').trim();
@@ -679,6 +683,8 @@ function formatChapterLocatorParts(chapter, chapterLabel) {
       : '';
     return { chNum: lblNum[1], extraTitle, sectionLabel: '', sectionTitle: '' };
   }
+
+  if (lbl && carriesLabel(ch, lbl)) return { chNum: '', extraTitle: '', sectionLabel: '', sectionTitle: ch };
 
   if (lbl) {
     const rest = stripRepeatedLabel(ch, lbl);
@@ -782,8 +788,8 @@ export async function formatPassageCitation(archiveDir, params = {}) {
   const parsedLoc = parsePassageLocator(locator);
   const cleanTagPart = (v) => String(v || '').replace(/[\[\];\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
   const citeKey = source.cslRecord?.id || (source.workId ? source.workId.replace(/^w-/, '') : slugify(title || author, 'source'));
-  const cleanChapterTitle = stripRepeatedLabel(chapter, chapterLabel);
-  const displayChapterParts = [chapterLabel, cleanChapterTitle].filter(Boolean);
+  const whole = Boolean(chapterLabel) && carriesLabel(chapter, chapterLabel);
+  const displayChapterParts = (whole ? [chapter] : [chapterLabel, stripRepeatedLabel(chapter, chapterLabel)]).filter(Boolean);
   const tagChapterParts = (!locator || parsedLoc?.label === 'paragraph') ? displayChapterParts : [];
   const locSpec = [...tagChapterParts.map(cleanTagPart), cleanTagPart(locator)].filter(Boolean).join(', ');
   const citeTag = locSpec ? `[@${citeKey}, ${locSpec}]` : `[@${citeKey}]`;

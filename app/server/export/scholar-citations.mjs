@@ -243,7 +243,7 @@ function buildBookCslRecord(meta, fallbackWorkId) {
     rec.issued = { 'date-parts': [[Number(meta.year)]] };
   } else if (typeof meta.yearLabel === 'string' && meta.yearLabel.trim()) {
     const bc = /^(\d{1,4})\s*(?:BC|BCE)$/i.exec(meta.yearLabel.trim());
-    rec.issued = bc ? { 'date-parts': [[-Number(bc[1])]] } : { raw: meta.yearLabel.trim() };
+    rec.issued = bc ? { 'date-parts': [[-Number(bc[1])]] } : { literal: meta.yearLabel.trim() };
   }
   if (meta.publisher) rec.publisher = String(meta.publisher);
   if (meta.edition) rec.edition = String(meta.edition);
