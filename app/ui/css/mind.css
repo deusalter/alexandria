@@ -8,10 +8,10 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .mbt { font: var(--t-2)/1 var(--f-label); height: var(--control-h); padding: 0 var(--s-3); color: inherit; white-space: nowrap; display: inline-flex; align-items: center; text-decoration: none; }
 .mbt:hover { background: var(--wash-1); }
 .mbt:active, .mbt[aria-expanded=true] { background: var(--wash-2); }
-.mbt.main { background: var(--ground-ink); color: var(--ground); padding: 0 var(--s-4); }
-.mbt.main:hover { background: color-mix(in srgb, var(--ground-ink) 86%, var(--ground)); }
-.nt-leaf .mbt.main { background: var(--ink); color: var(--leaf); }
-.nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--ink) 86%, var(--leaf)); }
+.mbt.main { background: var(--act, var(--ground-ink)); color: var(--on-act, var(--ground)); padding: 0 var(--s-4); }
+.mbt.main:hover { background: color-mix(in srgb, var(--act, var(--ground-ink)) 86%, var(--ground)); }
+.nt-leaf .mbt.main { background: var(--act, var(--ink)); color: var(--on-act, var(--leaf)); }
+.nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--act, var(--ink)) 86%, var(--leaf)); }
 .mbt.big { height: var(--action-h); font-size: var(--t-3); padding: 0 var(--s-5); }
 .mind-empty { grid-area: 1 / 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); }
 .mind-empty h1 { font: var(--title-weight, 400) var(--t-7)/1 var(--f-display); font-style: var(--title-style); }
@@ -399,10 +399,13 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-node-head a:hover { text-decoration: underline; text-decoration-color: var(--accent); }
 .cv-node-head + .cv-body > :is(h1, h2):first-child { display: none; } /* it only repeats the name above it */
 .cv-body { flex: 1; min-height: 0; overflow: auto; font: var(--t-3)/1.45 var(--f-you); user-select: text; cursor: default; } .cv-node.is-read .cv-body { cursor: text; }
-.mind .cv-body :is(h1, h2, h3) { font: 600 var(--t-3)/1.3 var(--f-you); margin: 0 0 var(--s-1); }
-.cv-body > :first-child { margin-top: 0; }
+.mind .cv-body :is(h1, h2, h3, h4, h5, h6) { font: 600 var(--t-3)/1.3 var(--f-you); margin: 0 0 var(--s-1); }
+.mind .cv-body > * + * { margin-top: .5em; }
+.mind .cv-body > * + :is(h1, h2, h3, h4, h5, h6) { margin-top: .8em; }
+.cv-body > :first-child, .mind .cv-node-head + .cv-body > :is(h1, h2):first-child + * { margin-top: 0; }
 .cv-body > :last-child { margin-bottom: 0; }
-.cv-img { max-width: 100%; height: auto; display: block; }
+.cv-img { max-width: 100%; display: block; object-fit: contain; }
+.cv-img:not([width][height]) { height: auto; }
 .cv-link a { word-break: break-all; }
 .cv-raw { max-width: 100%; overflow: auto; font: var(--t-2)/1.5 var(--f-mono); text-align: left; }
 .mind .ns.is-pdf:focus-visible { outline-offset: -4px !important; box-shadow: none !important; }
@@ -526,8 +529,8 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-kinds a.on, .fd-kinds a:hover { color: var(--ground-ink); }
 .fd-kinds a.on { box-shadow: 0 2px 0 var(--accent); }
 .fd-kinds .n, .fd-step { font-variant-numeric: tabular-nums; }
-.fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; }
-.fd-what { margin-right: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+.fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; } .fd-look > a { margin-right: var(--s-4); } .fd-look > a > .n:not(:empty) { margin-inline-start: calc(5 * var(--u)); }
+.mbt + .fd-what { margin-left: var(--s-3); } .fd-what { margin-right: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
 /* A narrower window: what can be pressed comes first, and then the foot takes two lines. */
 @media (min-width: 900px) and (max-width: 1099px) { .fd-kinds ~ .fd-look .fd-what { display: none; } }
 @media (max-width: 899px) {
@@ -636,9 +639,11 @@ html[data-surface=graph]:has(.pictures) #toast { --clear: var(--s-3); } /* under
 .gc[hidden] { display: none; }
 .gc-in { display: contents; }
 body.asking :is(.gc, .gc-over) { visibility: hidden; }
-.gc-head { display: grid; justify-items: start; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-4); }
-.mind .gc-head h2 { font: var(--title-weight, 400) var(--t-6)/1.12 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
-.gc-head .mbt.main { background: var(--ink); color: var(--leaf); margin-top: var(--s-2); }
+.gc-head { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-4); }
+.mind .gc-head h2 { justify-self: stretch; font: var(--title-weight, 400) var(--t-6)/1.12 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
+.mind .gc-head h2[data-size=long] { font-size: var(--t-5); } .mind .gc-head h2[data-size=longer], .gc-name[data-size=long] { font-size: var(--t-4); } .gc-name[data-size=longer] { font-size: var(--t-3); }
+.gc [data-size=longer] { overflow-wrap: anywhere; }
+.gc-head .mbt.main { background: var(--act, var(--ink)); color: var(--on-act, var(--leaf)); margin-top: var(--s-2); }
 .gc-ties { list-style: none; margin: 0 calc(8 * var(--u)) 0 0; padding: 0 0 var(--s-4); overflow-y: auto; }
 .gc-ties li.gc-kind { padding: var(--s-2) var(--s-5); }
 .gc-ties button { display: grid; grid-template-columns: calc(64 * var(--u)) minmax(0, 1fr); gap: var(--s-3); align-items: baseline; width: 100%; text-align: left; padding: var(--s-1) var(--s-5); min-height: var(--control-h); color: inherit; }
@@ -646,7 +651,7 @@ body.asking :is(.gc, .gc-over) { visibility: hidden; }
 .gc-tie.same { visibility: hidden; }
 .gc-ties li.first:not(:first-child) { margin-top: var(--s-2); }
 /* A link stands upright: one end, why, the other end, and the thread between them. */
-.gc-end { display: grid; gap: var(--s-1); width: 100%; text-align: left; padding: var(--s-4) var(--s-5); color: inherit; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth); }
+.gc-end { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-1); width: 100%; text-align: left; padding: var(--s-4) var(--s-5); color: inherit; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth); }
 .gc-name { font: var(--title-weight, 400) var(--t-5)/1.15 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
 .gc-why { position: relative; padding: var(--s-4) var(--s-5) var(--s-4) calc(var(--s-5) + 24 * var(--u)); font: var(--t-3)/1.5 var(--f-text); }
 .gc-why::before { content: ""; position: absolute; left: calc(var(--s-5) + 3 * var(--u)); top: 0; bottom: 0; border-left: 2px solid var(--ink-soft); }
@@ -1025,7 +1030,7 @@ html .dk-pile .leaf p { text-decoration: none; }
 .terms { font: var(--t-2)/1.5 var(--f-label); min-height: calc(3em + var(--s-3)); margin-top: var(--s-3); }
 .terms p { margin: 0; }
 .et-rest { opacity: .78; }
-.et-most { font: inherit; color: inherit; padding: 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.et-most { font: inherit; color: inherit; padding: 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; } .et-most > .arrow { margin-inline-start: calc(5 * var(--u)); }
 .dl-slip { display: grid; gap: var(--s-2); font: var(--t-2)/1.4 var(--f-label); }
 .dlg .sl-reads { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
 .sl-what { padding: 0; min-width: 0; text-align: left; white-space: normal; font-weight: 600; }

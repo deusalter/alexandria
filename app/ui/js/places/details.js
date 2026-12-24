@@ -1,10 +1,12 @@
 /* What a book is called, whose it is and how it is bound, for you to put right. Every field keeps itself. */
 import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
+import { marksGo } from '../adding.js';
 import { emit } from '../bus.js';
 import { keyed } from '../commands.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
+import { tell, youSay } from '../read.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
@@ -80,7 +82,8 @@ export function mountDetails(page, app, w) {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); }
+      if (patch.status) youSay(w, patch.status);
+      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
     }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
     writing = done.catch(() => {}); return done;
@@ -172,7 +175,10 @@ export function mountDetails(page, app, w) {
   }
   const made = FIELDS.map(field), clothRow = row('Cloth', cloth), dyed = () => { dyes(); clothRow.firstChild.textContent = w.cover && w.binding !== 'cloth' ? 'Spine' : 'Cloth'; }; // behind a picture only the spine is seen
   const ocrRow = w.machineReading ? row('Text', h('span', { class: 'det-val' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language))) : null;
-  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
+  // Marks that went to their words when the book was read in again.
+  const moved = A.annotations.filter(a => a.was && a.workId === w.id).length;
+  const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' }, h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`), h('button', { type: 'button', class: 'word', onclick: e => { e.target.disabled = true; marksGo([w.id], 'back'); } }, 'Step back'))) : null;
+  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, movedRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
 
   // ----- the book itself, bound as you say -----
   const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
