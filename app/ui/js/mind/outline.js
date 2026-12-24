@@ -56,11 +56,10 @@ export function whereNow(src, i, now) {
   while (above < short && src[above] === now[above]) above++;
   while (below < short - above && src.at(-1 - below) === now.at(-1 - below)) below++;
   const at = me.from + me.words.length <= above ? me.from : me.from >= src.length - below ? me.from + now.length - src.length : null,
-    same = all.filter(x => x.words === me.words),
-    moved = same.filter(x => x.from + x.words.length > above && x.from < now.length - below),
-    line = me.from + /^.*/.exec(me.words)[0].length < above && all.find(x => x.from === me.from && x.level === me.level), // only what stands under it is another
-    only = l => l.length === 1 && l[0];
-  return (all.find(x => x.from === at && x.level === me.level) || only(same) || only(moved) || (line && !was.some(x => x !== me && x.words === line.words) && line))?.i ?? null;
+    moved = all.filter(x => x.words === me.words && x.from + x.words.length > above && x.from < now.length - below), // one that stands where nothing changed is another
+    named = above === now.length || me.from + /^.*/.exec(me.words)[0].length < above,
+    line = named && all.find(x => x.from === me.from && x.level === me.level); // only what stands under it is another
+  return (all.find(x => x.from === at && x.level === me.level) || (moved.length === 1 && moved[0]) || (line && !was.some(x => x !== me && x.words === line.words) && line))?.i ?? null;
 }
 
 /* list: the column. sheet: the page you write on. named: marks a first heading that only says the name of the note. */
@@ -113,15 +112,18 @@ export function outline(list, scroll, sheet, named = () => {}) {
   /** What you press, or are at, stays under your hand: the row of a heading that is still on the page is the button it was.
       Of the others, one you wrote anew is known by what it says, or by its number. */
   function again(had) {
-    const left = () => rows.filter(r => !r.el),
-      free = () => had.filter(x => !rows.some(r => r.el === x.el)),
-      give = (r, x) => x && (r.el = x.el);
-    for (const r of rows) give(r, had.find(x => x.head === r.head));
-    for (const r of left()) give(r, free().find(x => x.says === r.says));
-    if (left().length === free().length) for (const r of left()) give(r, free()[0]);
+    const free = new Set(had),
+      left = () => rows.filter(r => !r.el),
+      give = (r, x) => x && (free.delete(x), (r.el = x.el));
+    const at = new Map(had.map(x => [x.head, x]));
+    for (const r of rows) give(r, at.get(r.head));
+    const says = Map.groupBy(free, x => x.says);
+    for (const r of left()) give(r, says.get(r.says)?.shift());
+    const others = [...free];
+    if (left().length === others.length) left().forEach((r, k) => give(r, others[k]));
     for (const r of left()) r.el = h('button', { type: 'button', 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' });
     for (const r of rows) if (r.el.textContent !== r.says) r.el.textContent = r.says;
-    for (const x of free()) x.el.remove();
+    for (const x of free) x.el.remove();
   }
 
   /* Which block of the note a row names. It is asked for each time: what you write above it moves it on. */
@@ -132,15 +134,13 @@ export function outline(list, scroll, sheet, named = () => {}) {
     if (all.map(x => x.tagName + x.textContent).join('\n') !== reads) draw();
     else for (const r of rows) r.head = all[r.n];
   }
-  /** Ends what you are writing. → the row that was pressed, or stands in its place. */
+  /** Ends what you are writing. → the row that was pressed, or null when its heading is gone with that. */
   function settled(el) {
-    const k = rows.findIndex(r => r.el === el),
-      name = el.textContent,
-      many = rows.length;
-    if (k < 0) return null;
+    const row = () => rows.find(r => r.el === el) || null;
+    if (!row()) return null;
     sheet.close();
     fresh();
-    return rows.find(r => r.el === el) || near(name, k) || (rows.length === many ? rows[k] : null);
+    return row();
   }
   /** The row with this name that is nearest to where one stood. */
   const near = (name, k) =>
