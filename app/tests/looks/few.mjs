@@ -35,7 +35,7 @@ export async function prepare(dir) {
   put(dir, `memory/yours/${day}-entry.md`, `---\nid: h-${day}\ndate: ${day}\ntitle: ${day}\nkind: journal\n---\n\nRead the first chapter on the train and missed the stop.\n`);
 }
 
-export default async ({ page, base, headers, dir }) => {
+export default async ({ page, base, headers, dir, place, shot }) => {
   const send = async (url, body) => {
     const r = await fetch(base + url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error(`${url}: ${r.status} ${(await r.text()).slice(0, 120)}`);
@@ -52,4 +52,25 @@ export default async ({ page, base, headers, dir }) => {
   await send('/api/agent-memory', { agent: 'claude', claim: 'You read at night.', sure: 0.35, kind: 'understanding', evidence: [refs[1]] });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.getElementById('main')?.childElementCount);
+  const go = async hash => {
+    await page.evaluate(async h => (await import('/ui/js/router.js')).go(h), hash);
+    await page.waitForTimeout(700);
+  };
+  const [name, which] = place.split('/');
+  if (name === 'graph' && which) {
+    await go('#settings');
+    await page.evaluate(async g => (await import('/ui/js/store.js')).store.set('graph.' + document.documentElement.dataset.theme, g), which);
+    await go('#graph');
+  }
+  if (name === 'discovery' && !which) {
+    await shot('one');
+    await go('#discovery/new');
+    await shot('all');
+    await go('#discovery/look');
+  }
+  if (name === 'agent-memory' && !which) {
+    await shot('voices');
+    await page.locator('.cl a').first().click();
+    await page.waitForTimeout(700);
+  }
 };
