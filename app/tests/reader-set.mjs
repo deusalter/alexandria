@@ -116,7 +116,7 @@ await check('a speech keeps its speaker whatever else the block is called, a not
 }, ['blk speech', 'Socrates ', 'fnref', 11, 10, true, 5]);
 
 await check('the marks of a typewriter are drawn as a printer sets them; the book keeps its own, and every place in it stays', async () => {
-  const { printed } = await import('/ui/reader/printed.js'), { setBlock, setNote, setOpening } = await import('/ui/reader/set.js'), { runs, offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js');
+  const { printed, setBlock, setNote, setOpening } = await import('/ui/reader/set.js'), { runs, offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js');
   const text = '"\'Tis so," she said, "and \'I know it\' too." He was 6\' 2" in the \'60s.', el = setBlock({ id: 'q', kind: 'p', text, em: [[1, 8]] }, { lang: 'en', soften: (await hyphenatorFor('en')).soften, marks: [{ id: 'm', start: 26, end: 40 }] }), r = runs(el), drawn = r.list.map((x) => x.node.data).join('').replaceAll(SHY, ''); document.body.append(el);
   let lost = 0; for (let i = 0; i < text.length; i++) { const g = rangeOf(el, i, i + 1); if (offsetAt(el, g.startContainer, g.startOffset) !== i) lost++; } el.remove();
   return [drawn, el._text === text, r.length === text.length, lost, setNote({ id: 'n', mark: '1', text: '"So."' }, { lang: 'en' }).textContent, setOpening({ title: "The Dogs' Year", lang: 'en' }).textContent, printed("L'eau d'une \"source\"", 'fr'), setBlock({ kind: 'p', text: '"As it is"' }).textContent, printed('Plato (429-347 B.C.), 1854-55, pp. 7-12; 2026-12-23, F-16, 3-ply, 1-800-5'),
@@ -125,7 +125,7 @@ await check('the marks of a typewriter are drawn as a printer sets them; the boo
   ['Pages 8–12, 98–104, 381–5, 955–1012 and 70–19 B.C.', 'Ring 555-1234 in 1999-05, 5-1.5 or 3-2', '“—and so on,” he resumed', '‘10’ or ‘1984’ or ‘5’, in the ’60s', '“He was 6\' 2" tall,” she said, “in 1842” and “in 1843”', 'a lone " or \' between'], ["l’eau dit 'bonjour' à 'Pierre'", 'un po’ di l’acqua']]);
 
 await t.runner.check('of the marks in real books, set straight and then drawn again, nearly every one comes back', async () => {
-  let all = 0, wrong = 0; for (const c of [...whale, dante[0]]) { const [n, bad] = await p.evaluate(async (blocks) => { const { printed } = await import('/ui/reader/printed.js'); let n = 0, bad = 0; for (const b of blocks) { const was = b.lines ? b.lines.map((l) => l.text ?? l).join('\n') : b.text || '', now = printed(was.replace(/[“”]/g, '"').replace(/[‘’]/g, "'")); [...was].forEach((x, i) => { if (/[“”‘’]/.test(x)) { n++; if ([...now][i] !== x) bad++; } }); } return [n, bad]; }, c.blocks); all += n; wrong += bad; }
+  let all = 0, wrong = 0; for (const c of [...whale, dante[0]]) { const [n, bad] = await p.evaluate(async (blocks) => { const { printed } = await import('/ui/reader/set.js'); let n = 0, bad = 0; for (const b of blocks) { const was = b.lines ? b.lines.map((l) => l.text ?? l).join('\n') : b.text || '', now = printed(was.replace(/[“”]/g, '"').replace(/[‘’]/g, "'")); [...was].forEach((x, i) => { if (/[“”‘’]/.test(x)) { n++; if ([...now][i] !== x) bad++; } }); } return [n, bad]; }, c.blocks); all += n; wrong += bad; }
   ok(all > 200 && wrong / all < .005, `${wrong} of ${all} are wrong`);
 });
 
@@ -202,7 +202,7 @@ const run = async (o = {}, set = {}, from = 2) => {
   await p.evaluate(async ([cs, set, id]) => {
     const { makeFlow } = await import('/ui/reader/flow.js'); const by = new Map(cs.map((c) => [c.id, c]));
     window.flow = makeFlow(document.querySelector('.page-run'), { chapters: cs.map((c) => ({ id: c.id, title: c.title, chars: JSON.stringify(c.blocks).length })), load: async (id) => by.get(id), type: set, items: (P) => window.items?.(P), onPlace: (x) => { window.told = x; } });
-    await document.fonts.ready; await flow.go(id);
+    await document.fonts.ready; await flow.go(id); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));   // its own letters are here too, and the page is set in them
   }, [o.chapters || whale, set, (o.chapters || whale)[from].id]); return p;
 };
 const rest = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
@@ -219,6 +219,17 @@ await Promise.all([
     const p = await run(), id = whale[2].blocks[8].id; await p.evaluate(([t, b]) => flow.go(t, { block: b, top: .02 }), [whale[2].id, id]); await rest(p);
     for (const s of [{ size: 24 }, { turned: true }, { chars: 54 }, { edge: 'ragged' }, { size: 17, turned: false }]) { await p.evaluate((s) => flow.setType(s), s); await rest(p); equal(await block(p), id, JSON.stringify(s)); }
     await p.setViewportSize({ width: 700, height: 600 }); await rest(p); equal(await block(p), id, 'a small window');
+  }),
+  t.runner.check('what you did last stands: the page you scrolled or turned to stays when the window or a face changes in the same moment', async () => {
+    const p = await run({ w: 1280, h: 800 }), b = whale[2].blocks[8].id; await p.evaluate(() => { const s = document.querySelector('.page-run'); window.size = (n) => { s.style.height = n ? `calc(100% - ${n}px)` : ''; }; window.face = () => document.fonts.dispatchEvent(new Event('loadingdone')); });
+    const top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop), held = async () => { await p.evaluate(() => size(0)); await rest(p); await p.evaluate(([t, b]) => flow.go(t, { block: b, top: .02 }), [whale[2].id, b]); await rest(p); return top(); };
+    for (const what of ['size', 'face']) for (const by of [-700, 900]) { const was = await held(); await p.evaluate(([what, by]) => { document.querySelector('.page-run').scrollTop += by; window[what](60); }, [what, by]); await rest(p); const now = await top(); ok(Math.abs(now - was - by) < 40, `${what}, scrolled by ${by}: ${now - was}`); }
+    // Cut short by the browser it is not you who moved: the last words of a book, a window much higher and as high as before.
+    const end = whale.at(-1), last = end.blocks.at(-1).id; await p.setViewportSize({ width: 1280, height: 500 }); await p.evaluate(([t, b]) => flow.go(t, { block: b, top: .02 }), [end.id, last]); await rest(p); const own = await top(); await p.setViewportSize({ width: 1280, height: 1000 }); await rest(p); await p.setViewportSize({ width: 1280, height: 500 }); await rest(p); ok(Math.abs(await top() - own) < 3, 'back at the same words: ' + [own, await top()]);
+    // Turned: a face makes the chapter's name a line lower, and the first words of the page stand at the foot of the one before.
+    await p.setViewportSize({ width: 1280, height: 800 }); await p.evaluate(() => size(0)); await p.evaluate((t) => { flow.setType({ turned: true }); return flow.go(t); }, whale[2].id); await rest(p); const went = [];
+    for (const d of [1, 1, -1]) { await p.evaluate((d) => flow.turn(d), d); for (let i = 0; i < 40 && (await p.evaluate(() => document.querySelector('.column').getAnimations().length)); i++) await rest(p); await p.waitForFunction(() => { const c = flow.active.col, x = c.scrollLeft; return new Promise((r) => setTimeout(() => r(c.scrollLeft === x), 60)); }); const at = await p.evaluate(() => flow.place().sheet); await p.evaluate(() => { const h = flow.active.col.querySelector('.text-title'); h.style.marginTop = h.style.marginTop ? '' : -2 * flow.geo.line + 'px'; face(); }); await rest(p); const now = await p.evaluate(() => { const q = flow.place(), el = flow.active.blocks.get(q.block)?.el, c = flow.active.col.getBoundingClientRect(); return [q.sheet, !!el && [...el.getClientRects()].some((r) => r.right > c.left + 1 && r.left < c.right - 1)]; }); went.push([at, ...now]); }
+    equal(went, went.map(([at]) => [at, at, true]), 'the page you turned to stays open, and the words it tells are on it');
   }),
   t.runner.check('turned pages: two in a wide window, one in a small one, and no line cut', async () => {
     for (const [w, h, spread] of [[1920, 1080, true], [1280, 800, false], [700, 500, false]]) {
@@ -240,7 +251,7 @@ await Promise.all([
   }),
   t.runner.check('a chapter written from right to left turns the other way', async () => {
     const far = { id: 'x-9', title: 'שיר', lang: 'he', dir: 'rtl', blocks: Array.from({ length: 30 }, (_, i) => ({ id: 'x-9:' + i, kind: 'p', text: 'שלום עולם '.repeat(60) })) }, p = await run({ chapters: [far] }, { turned: true }, 0);
-    await p.evaluate(async () => { await flow.turn(1); await flow.turn(1); }); await rest(p); const r = await p.evaluate(() => [flow.place().sheet, flow.active.col.scrollLeft < -100, flow.place().block !== null]); equal(r, [3, true, true], 'third page');
+    await p.evaluate(async () => { await document.fonts.ready; await flow.turn(1); await flow.turn(1); }); await rest(p); const r = await p.evaluate(() => [flow.place().sheet, flow.active.col.scrollLeft < -100, flow.place().block !== null]); equal(r, [3, true, true], 'third page');
     equal(await p.evaluate(async () => { await flow.turn(1); document.fonts.dispatchEvent(new Event('loadingdone')); return flow.place().sheet; }), 4, 'a letter that comes as the page rests'); await p.evaluate(() => flow.turn(-1)); await rest(p);
     equal(await p.evaluate(() => { const l = [...flow.active.blocks.values()].at(-1).el; flow.reveal(flow.active, l); const s = flow.place().sheet; document.fonts.dispatchEvent(new Event('loadingdone')); return [s > 3, flow.place().sheet === s]; }), [true, true], 'and as something is shown'); await p.evaluate(() => { flow.turn(-1); }); await rest(p);
     const b = await block(p); await p.evaluate(async (b) => { await flow.go('x-9'); await flow.go('x-9', { block: b, at: flow.place().at }); }, b); ok(await p.evaluate(() => flow.place().sheet >= 2), 'gone back to');
@@ -314,6 +325,69 @@ await Promise.all([
     q = await run({ w: 1280, h: 480, chapters: full }, { turned: true }, 0); await rest(q); await q.evaluate(() => { for (const x of flow.active.items.right) x.open = true; flow.settle(flow.active); });
     const brim = () => q.evaluate(() => { const m = flow.active.right; return [m.classList.contains('brim'), m.scrollTop]; }); await q.evaluate(() => { flow.active.right.scrollTop = 90; }); equal(await brim(), [true, 90], 'more than the page holds'); await q.evaluate(() => { flow.settle(flow.active); }); equal(await brim(), [true, 90], 'read on where you are'); await q.evaluate(() => flow.turn(1)); await rest(q); equal(await brim(), [true, 0], 'the next page begins with its first');
     q = await run({ w: 1920, h: 1080, chapters: page(30, 1, [2, 3]) }, { turned: false }, 0); await rest(q); is = await look(q); ok(is.folded && is.lines >= 5 && is.ends, 'scrolled, as far as the next one: ' + JSON.stringify(is));
+  }),
+  t.runner.check('a paragraph is set as a whole: its lines are fuller and fewer words are divided, and not a letter or a place of it is another', async () => {
+    const q = await run({ w: 1920, h: 1080 }, { turned: true }); await rest(q);
+    const look = () => q.evaluate(async () => {
+      const { rangeOf } = await import('/ui/reader/offsets.js'), clean = (s) => s.replaceAll('\u00AD', ''), out = { holes: 0, ties: 0, lines: 0, wrong: [], held: 0, places: 0 };
+      for (const { el } of flow.active.blocks.values()) {
+        if (!el.matches('p.blk')) continue; const T = el._text, n = T.length, em = parseFloat(getComputedStyle(el).fontSize); out.held += el.textContent.split('\u00A0').length - T.split('\u00A0').length; out.places += el.textContent.split('\u00AD').length;
+        for (const at of [0, n >> 1, n - 12]) if (at >= 0 && clean(rangeOf(el, at, at + 10).toString()).replaceAll('\u00A0', ' ') !== T.slice(at, at + 10).replaceAll('\u00A0', ' ')) out.wrong.push(T.slice(at, at + 10));
+        if (el.classList.contains('first')) continue; const lines = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
+        for (let x; (x = walk.nextNode());) if (!x.parentElement.closest('[data-x]')) for (const m of x.data.matchAll(/[^\s\u00AD]+\u00AD?/g)) { r.setStart(x, m.index); r.setEnd(x, m.index + m[0].length); const c = [...r.getClientRects()].at(-1), a = lines.at(-1); if (a && c.left > a.x && Math.abs(c.top - a.y) < em / 2) { const gap = c.left - a.x; if (gap > em * .1) a.gaps.push(gap); a.x = c.right; a.tie = m[0].endsWith('\u00AD'); } else lines.push({ y: c.top, x: c.right, gaps: [], tie: m[0].endsWith('\u00AD') }); }
+        for (const l of lines.slice(0, -1)) { out.lines++; out.ties += l.tie; if (l.gaps.sort((a, b) => a - b)[l.gaps.length >> 1] > em * .5) out.holes++; }
+      }
+      return out; });
+    const whole = await look(); await q.evaluate(() => { for (const { el } of flow.active.blocks.values()) { for (const g of el._held || []) if (g.shy) g.node.insertData(g.at, '\u00AD'); else g.node.replaceData(g.at, 1, ' '); el._held = null; } }); const plain = await look();
+    ok(whole.held > 20 && !plain.held && whole.lines > 150, 'spaces that hold: ' + JSON.stringify([whole, plain])); equal([whole.wrong, plain.wrong], [[], []], 'every place where it was'); ok(whole.holes * 2 <= plain.holes && whole.ties <= plain.ties, 'fuller: ' + JSON.stringify([whole, plain]));
+    await q.evaluate(() => { flow.setType({ size: 21 }); }); await rest(q); ok((await look()).held > 20, 'in another size'); await q.evaluate(() => { flow.setType({ edge: 'ragged' }); }); await q.evaluate(() => flow.setType({ turned: false })); await rest(q); const free = await look(); await q.evaluate(() => flow.setType({ edge: 'even' })); await rest(q); const led = await q.evaluate(() => [...flow.active.col.querySelectorAll('p.blk')].reduce((n, el) => n + (el._held || []).filter((g) => g.shy).length, 0)); equal([free.held, free.places], [0, (await look()).places + led], 'with a ragged edge as the book has it');
+    await q.evaluate((id) => { flow.setType({ edge: 'even', turned: true, size: 20 }); return flow.go(id); }, whale[5].id); await rest(q); const one = await q.evaluate(() => { const el = flow.active.col.querySelector('p.first.drop'); return [el._held.length, el.style.getPropertyValue('--open-by')]; }); ok(one[0] > 0, 'the opening paragraph too: ' + one);
+    await q.evaluate(() => { const el = flow.active.col.querySelector('p.first.drop'); flow.replaceBlock(flow.active, el.dataset.block); }); equal(await q.evaluate(() => { const el = flow.active.col.querySelector('p.first.drop'); return [el._held.length, el.style.getPropertyValue('--open-by')]; }), one, 'also when it is marked');
+  }),
+  t.runner.check('every line ends where it was chosen to end, or the paragraph is chosen again or left to the browser; a paragraph with breaks of its own spoils no other', async () => {
+    const q = await run({ w: 1920, h: 1080 }, { turned: true }); await rest(q);
+    const got = await q.evaluate(async () => {
+      const { makeLines } = await import('/ui/reader/lines.js'), L = makeLines(), real = Range.prototype.getClientRects, col = flow.active.col, els = [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk:not(.first)') && el._held);
+      const r = document.createRange(), top = (n, at) => { if (at < 0 || at >= n.length) return null; r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1)?.top; }, out = { all: els.length, led: 0, off: [] };
+      const look = (why) => els.forEach((el, i) => { if (!el._held) return; out.led++; el._ends.forEach(([n, at, skip], k) => { const a = top(n, at - 1), b = top(n, at + skip); if (a != null && b != null && Math.abs(a - b) < 4) out.off.push([why, i, k]); }); });
+      for (let nth = 23; nth < 60; nth += 2) {   // one word in so many is nine points wider than it says
+        Range.prototype.getClientRects = function () {
+          const all = [...real.call(this)], node = this.commonAncestorContainer, box = node.parentElement?.closest('[data-x]'); if (!box) return all; const y = box.getBoundingClientRect().top, list = node.data.split('\n');
+          return all.map((x) => { const i = Math.floor((x.top + x.height / 2 - y) / 80); return { top: x.top, height: x.height, width: x.width - (i % nth || !/\p{L}{4}/u.test(list[i]) ? 0 : 9) }; });
+        };
+        L.set(col, els, 'one in ' + nth); Range.prototype.getClientRects = real; look(nth); L.free(els);
+      }
+      const lines = () => els.map((el) => el._held && el._ends.map(([, at]) => at).join()); L.set(col, els, 'by itself'); const own = lines(); L.free(els);
+      const odd = els[0].cloneNode(true); odd.append('and then\n\n', 'a verse\nof two lines and more'); col.prepend(odd); L.set(col, [odd, ...els], 'beside one with breaks'); out.same = String(lines()) === String(own); out.odd = !!odd._held; L.free(els); odd.remove();
+      return out; });
+    ok(got.all > 20 && got.led > 200, 'lines were led: ' + JSON.stringify(got)); equal([got.off, got.same, got.odd], [[], true, false], 'as chosen');
+  }),
+  t.runner.check('a paragraph folded to a line keeps every letter through other sizes, and is set like the others when it is opened', async () => {
+    const q = await run({ w: 1280, h: 800 }, { turned: false }); await rest(q);
+    const said = (type) => q.evaluate(async (type) => { if (type) { flow.setType(type); await new Promise((r) => setTimeout(r, 60)); } const all = [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk')); return { words: all.map((el) => el.textContent.replaceAll('\u00AD', '').replaceAll('\u00A0', ' ')), raw: all.map((el) => el.textContent), held: all.map((el) => el._held?.length ?? -1), first: all[0].style.getPropertyValue('--open-by') }; }, type);
+    const shut = (on) => q.evaluate((on) => { [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk')).forEach((el, i) => { if (i % 3 === 2) return; el.classList.toggle('shut', on); el.style.fontSize = el.style.lineHeight = on ? '0' : ''; }); }, on);
+    const as = await said({ size: 20, chars: 64 }), bigger = await said({ size: 22, chars: 52 }); equal((await said({ size: 20, chars: 64 })).raw, as.raw, 'the same as before'); ok(as.held.filter((n) => n > 0).length > 5, 'lines were led');
+    await shut(true); equal((await said({ size: 20, chars: 64 })).raw, as.raw, 'nothing moves for being folded'); const then = await said({ size: 22, chars: 52 }); equal(then.words, as.words, 'every letter is there'); ok(then.raw.some((s, i) => s !== as.raw[i]) && then.raw.every((s, i) => i % 3 === 2 || s === as.raw[i]), 'the folded ones wait');
+    await shut(false); await q.evaluate(() => flow.unfold(flow.active)); equal([(await said()).raw, (await said()).first], [bigger.raw, bigger.first], 'set like the others'); equal((await said({ size: 20, chars: 64 })).raw, as.raw, 'and back');
+  }),
+  t.runner.check('words that are marked while their paragraph is set again, and no longer marked when it is set once more, change nothing in it', async () => {
+    const q = await run({ w: 1280, h: 800 }, { turned: true }); await rest(q);
+    const raw = () => q.evaluate(() => [...flow.active.blocks.values()].filter((b) => b.el.matches('p.blk')).map((b) => b.el.textContent)), size = async (type) => { await q.evaluate((t) => flow.setType(t), type); await rest(q); };
+    const mark = () => q.evaluate(() => { const all = [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk')); let n = 0; const cut = flow.active.kept.filter((k) => k.to > 60).map((k) => k.el); for (const el of all) { const g = (el._held || []).filter((g) => g.node === el._held[0].node && g.at > 60).at(-1), node = g?.node || (cut.includes(el) && [...el.childNodes].find((x) => x.nodeType === 3 && x.length > 60)); if (!node) continue; if (cut.includes(el)) window.cuts = (window.cuts || 0) + 1; const r = document.createRange(); r.setStart(node, 20); r.setEnd(node, 50); r.surroundContents(Object.assign(document.createElement('span'), { className: 'asked' })); n++; } return n; }), unmark = () => q.evaluate(() => { for (const m of document.querySelectorAll('.asked')) { const p = m.parentNode; m.replaceWith(...m.childNodes); p.normalize(); } });
+    // Scrolled and with a ragged edge all of it is as the book has it.
+    const as = { turned: false, edge: 'ragged' }, set = { turned: true, edge: 'even' }; let cuts = 0;
+    for (const n of [18, 20, 22]) {
+      await size({ ...set, size: n }); const wide = await raw(); await size(as); const own = await raw(); ok(wide.join() !== own.join() && !/\u00A0/.test(own.join()), 'lines were led'); await size(set); equal(await raw(), wide, 'and are again');
+      ok(await mark() > 3, 'some are marked'); cuts += await q.evaluate(() => window.cuts || 0); await size(as); equal(await raw(), own, 'given back while marked'); await size(set); await unmark(); await size(as); equal(await raw(), own, 'given back when no longer marked'); await size(set); equal(await raw(), wide, 'the same lines as before');
+    }
+    ok(cuts > 0, 'one of them went over the turn whole');
+  }),
+  t.runner.check('a page that begins in the middle of a long word is open again when the text was made larger and smaller', async () => {
+    const words = 'incomprehensibilities notwithstanding counterrevolutionaries misunderstandings characteristically ', q = await run({ w: 1280, h: 700, chapters: [{ id: 'n-1', title: 'Of Words', blocks: Array.from({ length: 14 }, (_, i) => ({ id: 'n-1:' + (i + 1), kind: 'p', text: words.repeat(8 + i % 3) })) }] }, { turned: true }, 0); await rest(q);
+    const r = await q.evaluate(async () => { const out = { moved: [], broken: 0 }, still = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30))); for (const size of [20, 21, 22]) { flow.setType({ size }); await still(); for (let s = 2; s <= Math.min(9, flow.place().sheets); s++) {
+      await flow.go('n-1'); for (let i = 1; i < s; i++) flow.turn(1); for (let i = 0; i < 90 && flow.place().sheet !== s; i++) await still(); const a = flow.place(), text = flow.active.blocks.get(a.block)?.el._text || ''; if (/\p{L}{2}$/u.test(text.slice(0, a.at)) && /^\p{L}/u.test(text.slice(a.at))) out.broken++;
+      for (const x of [size + 1, size]) { flow.setType({ size: x }); await still(); } if (flow.place().sheet !== s) out.moved.push([size, s, flow.place().sheet]); } } return out; });
+    equal(r.moved, [], 'pages that were left'); ok(r.broken > 2, 'some begin in the middle of a word: ' + r.broken);
   }),
   t.runner.check('a chapter that stands ready is set again with the open one', async () => {
     const q = await run({}, {}, 0); await q.evaluate(async ([a, b]) => { window.items = (P) => { const el = document.createElement('div'); el.className = 'note'; el.textContent = 'Mine'; const x = P.blocks.values().next().value; flow.add(P, 'right', { el, anchor: x.el, block: x.b.id, kind: 'yours', id: 'n' + P.id }); }; await flow.go(a); }, [whale[4].id]); await rest(q);

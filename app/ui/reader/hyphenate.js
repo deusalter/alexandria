@@ -2,6 +2,8 @@
 // and justified lines gape without it. The page is set with soft hyphens (U+00AD) at these places;
 // they are never part of the book's text: offsets.js skips them and copying removes them.
 export const SHY = '\u00AD';
+/** Words as the browser gives them, with the letters and spaces they are written with (lines.js holds some lines together). */
+export const asWritten = (s) => s.replaceAll(SHY, '').replaceAll('\u00A0', ' ');
 const OF = '../vendor/hyph-utf8/', LOAD = { en: () => import('../vendor/hyphen/en-us.js') }; for (const id of ['da', 'de', 'el', 'es', 'fr', 'it', 'la', 'nl', 'pl', 'pt']) LOAD[id] = () => import(`${OF}${id}.js`);
 const ready = new Map(), here = new Map();
 
