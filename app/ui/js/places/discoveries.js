@@ -15,7 +15,7 @@ import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf 
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { announce, nowhere, toast, unread } from '../pieces.js';
+import { announce, nothing, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -320,7 +320,7 @@ function show(main, r) {
     return;
   }
   if (known.absent) {
-    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'No discoveries yet')));
+    page.append(nothing('No discoveries yet'));
     return;
   }
   // A few a day, for an agent you haven't said yes to: nothing is sent, and you are asked once.
@@ -552,13 +552,7 @@ const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConne
 /** Nothing new: said once, with what can be done about it. */
 function none(page) {
   page.append(
-    h(
-      'div',
-      { class: 'mind-empty', 'data-empty': 'true' },
-      h('h1', null, 'Nothing new'),
-      b('Look now', () => go('#discovery/look'), 'main big'),
-    ),
-    foot('new', null, true),
+    nothing('Nothing new', b('Look now', () => go('#discovery/look'), 'primary'), foot('new', null, true)),
   );
 }
 
@@ -710,13 +704,7 @@ function choose(page) {
   const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => (c.rawText || (c.text || []).join('')).trim())).length;
   if (books.length + known.notes + drafts < 2) {
     page.append(
-      h(
-        'div',
-        { class: 'mind-empty', 'data-empty': 'true' },
-        h('h1', null, 'Discoveries'),
-        h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books'),
-      ),
-      foot(null),
+      nothing('Discoveries', h('a', { class: 'primary', href: '#library' }, books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books'), foot(null)),
     );
     return;
   }

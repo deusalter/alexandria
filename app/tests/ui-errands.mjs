@@ -396,11 +396,11 @@ try {
     const [{ id: gone, question }] = await errandsNow();
     await fetch(srv.baseUrl + '/api/errands/' + gone, { method: 'DELETE', headers: { 'X-Alexandria-Token': raw.token } });
     await open('#errands/' + gone);
-    await page.locator('.mind-empty', { hasText: 'You removed this errand.' }).getByRole('button', { name: 'Bring it back' }).click();
+    await page.locator('.nothing', { hasText: 'You removed this errand' }).getByRole('button', { name: 'Bring it back' }).click();
     await page.locator('.eo-q', { hasText: question }).waitFor();
     equal((await errandsNow()).length, 3, 'Errands after it was brought back');
     await open('#errands/e-999');
-    await page.locator('.mind-empty', { hasText: 'That errand is not here.' }).waitFor();
+    await page.locator('.nothing', { hasText: 'That errand is not here' }).waitFor();
     await page.route('**/api/errands', r => r.fulfill({ json: { errands: [] } }));
     await open('#errands');
     await page.getByRole('link', { name: 'Send an agent off' }).waitFor();

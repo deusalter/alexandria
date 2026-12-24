@@ -2,7 +2,7 @@
 import { api } from '../archive.js';
 import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
 import { keeps } from './keeping.js';
@@ -29,11 +29,12 @@ export async function templates(P, path, naming) {
       h('span', { class: 'fp-when' }),
       h('span', null, h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null)),
     );
+  if (!all.length) return void P.page.append(nothing('No templates yet'));
   P.leaf.append(
     h(
       'div',
       { class: 'fp scroller' },
-      h('h1', { class: 'ns-title' }, all.length ? 'Templates' : 'No templates yet'),
+      h('h1', { class: 'ns-title' }, 'Templates'),
       KINDS.map(([kind, name, every]) => {
         const some = all.filter(t => t.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
         return some.length ? [h('h2', { class: 'tp-kind' }, name), some.map(t => row(t, every))] : null;
@@ -48,9 +49,7 @@ async function one(P, path, naming) {
     t = (await api('GET', file(path))).template;
   } catch (e) {
     if (!P.page.isConnected) return;
-    P.leaf.append(
-      h('div', { class: 'mind-empty' }, h('p', null, e.status === 404 ? 'This template is not here any more.' : 'This template could not be read.'), h('a', { class: 'mbt main big', href: TEMPLATES }, 'Templates')),
-    );
+    P.page.append(nothing(e.status === 404 ? 'This template is not here any more' : 'This template could not be read', h('a', { class: 'primary', href: TEMPLATES }, 'Templates')));
     return;
   }
   if (!P.page.isConnected) return;

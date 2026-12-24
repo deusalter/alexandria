@@ -5,6 +5,7 @@ import { A, api } from '../archive.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { nothing } from '../pieces.js';
 
 export function mount(main, route, ctx) {
   let styles = [...BUILTIN_STYLES];
@@ -16,7 +17,7 @@ export function mount(main, route, ctx) {
     return changed;
   }).catch(() => false);
   const page = makeSources({
-    host: main, A, api, store, page: true,
+    host: main, A, api, store, page: true, nothing,
     style: () => chosenCitationStyle(store, A),
     styles: () => styles,
     restyle: (id) => { store.set('citation.style', id); },

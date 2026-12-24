@@ -6,7 +6,7 @@ import { inside, none, same, when } from '../beside.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { longDate } from '../mind/daybook.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go } from '../router.js';
 import { forks, together } from '../two.js';
 import { look } from '../versions.js';
@@ -124,7 +124,7 @@ export function mount(main, route, ctx) {
     one = !now;
     if (one) {
       back = null;
-      page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'There is one version now'), h('a', { class: 'mbt main big', href: home() }, c ? 'Open the page' : 'Notes')));
+      page.replaceChildren(nothing('There is one version now', h('a', { class: 'primary', href: home() }, c ? 'Open the page' : 'Notes')));
       return false;
     }
     c = now;

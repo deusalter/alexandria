@@ -73,7 +73,7 @@ try {
   await runner.check('document.title updates per place and route changes announce politely without dropping focus to body', async () => {
     ok((await page.title()) === 'Library — Alexandria', 'Library title was: ' + await page.title());
     await pressShortcut(page, '6', { waitGuard: true });
-    await page.waitForSelector('.page.finds, .mind-empty');
+    await page.waitForSelector('.page.finds');
     ok((await page.title()) === 'Discoveries — Alexandria', 'Discoveries title was: ' + await page.title());
     const state = await page.evaluate(() => ({
       said: document.getElementById('say')?.textContent || '',
