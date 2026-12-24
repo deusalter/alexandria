@@ -342,18 +342,22 @@ function forget(id) {
   if (G.frames[id]) { G.frames[id].frame.remove(); delete G.frames[id]; }
   if (G.gid === id) { G.frame = null; G.gid = null; G.ready = false; }
 }
-on('archive:changed', () => {
+function changed() {
   const open = G.shown && G.gid;
   if (open && (state.about || askOpen())) { old = true; return; }
   drop();
   if (open) G.show(open);
-});
+}
+/** There is nothing in the archive but, perhaps, notes of yours. */
+const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
+on('archive:changed', changed);
+on('notes:changed', () => { if (onlyNotes()) changed(); });
 
 export function mount(main, route, app) {
-  if (!A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length && !written) {
+  if (onlyNotes() && !written) {
     if (written === null) {
       let left = false;
-      api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => false).then(yes => { written = yes; if (!left) app.again(); });
+      api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => false).then(yes => { if (left) return; written = yes; app.again(); }); // what comes after you left is not true of your next visit
       return { late: true, destroy() { left = true; } };
     }
     written = null; // asked again when you come back

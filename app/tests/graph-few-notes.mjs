@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { milkyWay } from '../ui/graphs/celestial/js/yours.js';
 import { lanterns } from '../ui/graphs/murmuration/js/yours.js';
+import { page } from '../ui/graphs/pixelfield/js/yours.js';
 
 const W = 1280, H = 800, CORNER = [370, 72];
 let written = [];
@@ -73,6 +74,21 @@ test('murmuration: no name of a folder lies under the bar at the foot', () => {
 test('celestial: many notes go all along the stretch of their folder', () => {
   const { notes } = drawn('celestial', [200]), turn = notes[0].map(([x, y]) => Math.floor(((Math.atan2(y - H / 2, x - W / 2) + Math.PI) / Math.PI / 2) * 11.999));
   assert.equal(new Set(turn).size, 12);
+});
+test('pixelfield: what is written stands in the middle of the paper, however little it is', () => {
+  for (const names of [['Garden'], ['A long name for a folder'], ['Garden', 'Kitchen']]) {
+    const eye = { x: 0, y: 0, z: 1, w: W, h: H, home: 1 }, papers = [], drawn = [], count = names.length;
+    const pad = { fillRect: (x, y, w, h) => papers.push([x + w / 2, y + h / 2]), drawImage: (_, x, y, w, h) => drawn.push([x, x + w, y + h / 2]) };
+    const of = () => new Float32Array(count), notes = { count, folders: names.map((name, k) => ({ name, notes: [k] })), title: () => 'Leaf mould', x: of(), y: of(), r: of(), seen: new Uint8Array(count) };
+    const letters = () => ({ font: '', measureText(s) { return { width: parseFloat(/([\d.]+)px/.exec(this.font)[1]) * 0.45 * s.length }; }, fillText() {}, strokeText() {}, putImageData() {}, getImageData: () => ({ data: [] }) });
+    globalThis.document = { createElement: () => ({ getContext: letters }) };
+    const sheet = page({ eye: () => eye, clouds: () => [], ink: () => ({ id: 'x', ink: '', paper: '' }), bring() {} })(notes);
+    sheet.step(0, 0, {}); sheet.under(pad); sheet.names(pad, () => 1);
+    const lines = [...drawn, ...[...notes.x].map((x, k) => [x - notes.r[k], x + notes.r[k], notes.y[k]])];
+    const middle = (from, to) => (Math.min(...from) + Math.max(...to)) / 2, x = middle(lines.map((l) => l[0]), lines.map((l) => l[1])), y = middle(lines.map((l) => l[2]), lines.map((l) => l[2]));
+    assert.ok(Math.abs(x - W / 2) < 12 && Math.abs(y - H / 2) < 30, `${names}: it stands around ${Math.round(x)}, ${Math.round(y)}`);
+    assert.ok(Math.abs(papers[0][0] - x) < 30 && Math.abs(papers[0][1] - y) < 30, `${names}: its paper lies around ${papers[0].map(Math.round)}`);
+  }
 });
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);

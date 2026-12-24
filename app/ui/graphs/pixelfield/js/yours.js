@@ -1,7 +1,7 @@
 // yours.js — your notes are a written page in the middle of this field. The books are clouds of blue around it; what you
 // write is set in ink, line by line, a paragraph for each folder and a dash for each note, as long as its title. Come
 // nearer, and the dashes are the titles.
-const HAND = '"La Belle Aurore", "Redaction", cursive';
+const HAND = '"La Belle Aurore", "Redaction", cursive', NAME = 25; // how large the name of a folder is with all in view
 
 /* eye(): { x, y, z, w, h, home } what the window shows: the middle, pixels to a unit, its size, and z with all in view;
    clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free) */
@@ -42,11 +42,12 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
       return Math.max(...tall);
     };
     let lo = 0.2 / z, hi = (all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
-    unit = lo; heads = []; sheet.h = Math.min(sheet.h, set(unit, true));
+    unit = lo; heads = []; sheet.h = Math.min(sheet.h, set(unit)); set(unit, true); // the lines on their paper, however few there are
     if (all.length) return;
     // Alone, what is written stands in the middle, however short its lines are.
-    const v = eye(), left = sheet.x - sheet.w / 2, top = sheet.y - sheet.h / 2; let right = left; for (let k = 0; k < count; k++) right = Math.max(right, X[k] + L[k] / 2);
-    const dx = v.x - (left + right) / 2, dy = v.y - (top + sheet.h / 2); sheet.x += dx; sheet.y += dy; for (let k = 0; k < count; k++) { X[k] += dx; Y[k] += dy; } for (const h of heads) { h.x += dx; h.y += dy; }
+    const left = sheet.x - sheet.w / 2; let right = left; for (let k = 0; k < count; k++) right = Math.max(right, X[k] + L[k] / 2);
+    measure.font = `${NAME}px ${HAND}`; for (const h of heads) right = Math.max(right, h.x + measure.measureText(folders[h.f].name).width / z);
+    const dx = sheet.x - (left + right) / 2; sheet.w = right - left; for (let k = 0; k < count; k++) X[k] += dx; for (const h of heads) h.x += dx;
   }
   const at = (wx, wy) => [view.w / 2 + (wx - view.x) * view.z, view.h / 2 + (wy - view.y) * view.z];
   // the names of folders in your hand, on the same coarse grain as everything here
@@ -85,7 +86,7 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
     names(pen, shade) {
       if (!view) return; pen.imageSmoothingEnabled = false;
       for (const h of heads) {
-        const [a, b] = at(h.x, h.y), px = Math.min(46, 25 * Math.pow(view.z / view.home, 0.7)), c = plate(folders[h.f].name, Math.round(px), ink().ink), k = 1.5;
+        const [a, b] = at(h.x, h.y), px = Math.min(46, NAME * Math.pow(view.z / view.home, 0.7)), c = plate(folders[h.f].name, Math.round(px), ink().ink), k = 1.5;
         pen.globalAlpha = shade(h.f); pen.drawImage(c, Math.round(a - 3), Math.round(b - c.height * k / 2), c.width * k, c.height * k);
       }
       pen.imageSmoothingEnabled = true; pen.globalAlpha = 1;
