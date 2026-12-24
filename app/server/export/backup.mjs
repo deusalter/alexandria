@@ -1353,6 +1353,7 @@ async function streamZipEntry(
         );
       } catch (err) {
         if (err && err.statusCode) throw err;
+        if (err?.code === 'ENOSPC' || err?.code === 'EDQUOT') throw httpError(507, 'The disk is full: there is no room to unpack the backup.');
         throw httpError(400, `Backup entry could not be decompressed (${entry.name}): ${err.message}`);
       }
     }
@@ -2580,7 +2581,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       }
       return result;
     }));
-    await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+    await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base, { anew: true })).catch(() => {});
     return done;
   } finally {
     await source.close();

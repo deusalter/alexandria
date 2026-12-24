@@ -8,6 +8,7 @@ import { chapterIds, coverFile, hashOf, isChapter, isSource, readChapter, source
 import { isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
 const parse = (buf) => { try { return JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, '')); } catch { return null; } };
+const MOST_MORE = 100;
 const holdsSomething = (buf) => buf.subarray(0, 16).some((b) => b !== 0);
 
 /**
@@ -30,8 +31,8 @@ export async function backupsHere(base) {
 /**
  * What each book asked for can have from a backup, for several at once: opening one reads the list of everything in it.
  * A book whose folder is gone gets `whole`, the newest backup from which all of it can be read, or else the one that
- * lacks least: `lacks` of its parts, `without` the files that cannot be read there, and `damaged`, the file it came from
- * when it is not as it was. Any other gets `from`, for each part the newest backup that has it as it was. When the time
+ * lacks least: `lacks` of its parts, `without` the files that cannot be read there, `damaged`, the file it came from
+ * when it is not as it was, and `details`, when the last day in the history has newer ones than the backup. Any other gets `from`, for each part the newest backup that has it as it was. When the time
  * is up one more book is finished, and the rest are `late`.
  */
 export async function findInBackups(base, books, { backups, until = Infinity }) {
@@ -60,8 +61,10 @@ export async function findInBackups(base, books, { backups, until = Infinity }) 
         // The same book: brought in from the same file. A newer edition under the old name has other words.
         if (!meta || (book.hash !== undefined && hashOf(meta) !== book.hash)) continue;
         if (book.whole) {
-          const { rank, ...how } = await lackingIn(backup, book, meta);
-          if (rank < (got.rank ?? Infinity)) Object.assign(got, { whole: file, at, rank, ...how });
+          const { last } = book;
+          const newer = last && (Date.parse(last.at) > new Date(at) || !chapterIds(meta).length);
+          const { rank, ...how } = await lackingIn(backup, book.dir, newer ? last.meta : meta);
+          if (rank < (got.rank ?? Infinity)) Object.assign(got, { whole: file, at, rank, ...how, details: newer ? { obj: last.obj, sha: last.sha } : undefined });
           if (!rank) open.delete(book);
           continue;
         }
@@ -79,13 +82,56 @@ export async function findInBackups(base, books, { backups, until = Infinity }) 
 }
 
 /**
+ * The newest backup that holds each of these files whole, as `sound(path, bytes)` says. By path: { backup, at }. When the
+ * time is up some more are finished, and `left` has the rest.
+ */
+export async function findFilesInBackups(rels, { backups, sound, until = Infinity }) {
+  const { openBackup } = await import('../export/backup.mjs');
+  const found = new Map();
+  const open = new Set(rels);
+  const left = new Set();
+  for (const { file, at } of backups) {
+    if (Date.now() > until) for (const rel of [...open].slice(MOST_MORE)) { left.add(rel); open.delete(rel); }
+    if (!open.size) break;
+    let backup = null;
+    try {
+      backup = await openBackup(file, (rel) => open.has(rel));
+      for (const rel of backup.files.keys()) {
+        const buf = await backup.read(rel).catch(() => null);
+        if (!buf || !sound(rel, buf)) continue;
+        found.set(rel, { backup: file, at });
+        open.delete(rel);
+      }
+    } catch { /* a backup that cannot be read holds nothing */ } finally {
+      await backup?.close().catch(() => {});
+    }
+  }
+  return { found, left };
+}
+
+/** One file as a backup has it, or null when the backup is no longer there. */
+export async function readFromBackup(file, rel) {
+  const { openBackup } = await import('../export/backup.mjs');
+  let backup = null;
+  try {
+    backup = await openBackup(file, (one) => one === rel);
+    return backup.files.has(rel) ? await backup.read(rel) : null;
+  } catch {
+    return null;
+  } finally {
+    await backup?.close().catch(() => {});
+  }
+}
+
+/**
  * What a backup does not have of a whole book, or has only broken: every file of it is read. `rank` is nought when it
  * lacks nothing; a chapter counts for more than anything else.
  */
-async function lackingIn(backup, { dir, ids: known = [] }, meta) {
-  const own = chapterIds(meta);
-  const ids = new Set(own.length ? own : known);
+async function lackingIn(backup, dir, meta) {
+  const order = chapterIds(meta);
+  const ids = new Set(order);
   const total = ids.size;
+  const placed = []; // by name, which chapter it is
   const wanted = new Set();
   const sound = new Set();
   const without = [];
@@ -98,6 +144,7 @@ async function lackingIn(backup, { dir, ids: known = [] }, meta) {
         const chapter = readChapter(await backup.read(rel));
         if (chapter) for (const name of chapter.pictures) wanted.add(`${dir}/assets/${name}`);
         if (chapter) ids.delete(chapter.id);
+        if (chapter && order.includes(chapter.id)) placed.push([path.posix.basename(rel), order.indexOf(chapter.id)]);
       } else if (isSource(rel)) {
         if (await backup.hash(rel) === hashOf(meta) || !hashOf(meta)) sound.add('source');
         else damaged = rel;
@@ -112,7 +159,9 @@ async function lackingIn(backup, { dir, ids: known = [] }, meta) {
   }
   if (coverFile(meta)) wanted.add(`${dir}/${coverFile(meta)}`);
   if (source) wanted.add('source');
-  const others = [...wanted].filter((rel) => !sound.has(rel)).length;
+  placed.sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
+  const astray = placed.some(([, n], i) => i && n < placed[i - 1][1]);
+  const others = [...wanted].filter((rel) => !sound.has(rel)).length + astray;
   let rank = ids.size * 1e6 + others;
   if (total && ids.size === total && !sound.has('source')) rank = Infinity; // nothing of its words
   else if (!total && source) rank += 1e12; // from a file, and yet without a chapter: its details lost them, most likely
@@ -155,7 +204,7 @@ export async function takeFromBackup(stage, file, dir, rels, { without = [], bas
     }
     for (const rel of pictures) {
       if (wanted.has(rel) || await statOrNull(path.join(base, ...rel.split('/')))) continue;
-      if (backup.files.has(rel)) await take(rel).catch(() => {});
+      if (backup.files.has(rel) && holdsSomething(await backup.read(rel).catch(() => Buffer.alloc(0)))) await take(rel).catch(() => {});
       if (out.at(-1)?.rel !== rel) out.push({ rel, lost: true });
     }
   } finally {

@@ -10,8 +10,9 @@ import { broadcastArchiveChange } from '../events.mjs';
 import { atomicWriteFile, copyToTrash, lastWritten, moveToTrash, renameWithRetry, todayIso } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
+import { readFromBackup } from './backups.mjs';
 import { partsStand } from './books.mjs';
-import { statOrNull } from './files.mjs';
+import { isFull, statOrNull } from './files.mjs';
 import { mend } from './mend.mjs';
 import { dayName } from './names.mjs';
 import { clearStaging } from './rebuild.mjs';
@@ -30,8 +31,14 @@ const archives = new Map();
 function of(archiveDir) {
   const key = path.resolve(archiveDir);
   let a = archives.get(key);
-  if (!a) archives.set(key, (a = { dir: key, queue: Promise.resolve(), worker: null, running: 0, timers: [], activeAt: 0, undo: new Map(), stopped: false, isBusy: null }));
+  if (!a) archives.set(key, (a = { dir: key, queue: Promise.resolve(), worker: null, running: 0, timers: [], activeAt: 0, undo: new Map(), stopped: false, isBusy: null, unwritten: null }));
   return a;
+}
+
+/** The list as it was last read or changed. What a full disk would not take is kept here until there is room. */
+const stateOf = async (a) => a.unwritten || readState(a.dir);
+async function keepState(a, state) {
+  a.unwritten = await writeState(a.dir, state).then(() => null, () => state);
 }
 
 /** Everything that reads or writes the list waits its turn. */
@@ -103,9 +110,10 @@ export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   return inTurn(a, async () => {
     if (a.stopped) throw new Error('The check was stopped.');
     const own = ownWritten(a.dir);
-    const result = await inWorker(a, { full, retryMs, synced, own, databases: full ? databasesOf(a.dir) : [] });
+    const result = await inWorker(a, { full, retryMs, synced, own, last: a.unwritten, databases: full ? databasesOf(a.dir) : [] });
+    a.unwritten = result.state || null;
     const later = ownWritten(a.dir);
-    if (Object.keys(later).some((rel) => later[rel][2] !== own[rel]?.[2])) await putWritten(a.dir);
+    if (Object.keys(later).some((rel) => later[rel][2] !== own[rel]?.[2])) await putWritten(a);
     await rebuild(a.dir, result.caches);
     if (result.changed) say(a.dir, result.items);
     if (result.again && !a.stopped) a.timers.push(setTimeout(() => runCheck(a.dir).catch(() => {}), result.again).unref());
@@ -127,7 +135,7 @@ async function stillStands(dir, item) {
 /** The list as it stands: an entry whose file has since changed is read again, not shown as it was. */
 export async function getCheck(archiveDir) {
   const a = of(archiveDir);
-  const state = await readState(a.dir);
+  const state = await stateOf(a);
   const items = [];
   for (const item of state.items) {
     if (await stillStands(a.dir, item)) items.push(item);
@@ -194,11 +202,13 @@ function inItsTurn(dir, rel, work) {
 /** Rules that keep notes from agents follow a note when it moves. One that comes back to an old place may need its own. */
 async function keepPrivate(dir, items) {
   const days = new Map();
+  const packed = new Set(); // from a backup: the last day that knew the note says how private it was
   for (const item of items) {
-    if (item.code !== 'gone' || !item.file.startsWith('memory/notes/') || !item.fix.versionId?.startsWith('snap:')) continue;
-    days.set(item.fix.versionId, [...(days.get(item.fix.versionId) || []), item]);
+    if (item.code !== 'gone' || !item.file.startsWith('memory/notes/')) continue;
+    if (item.fix.backup) packed.add(item);
+    else if (item.fix.versionId?.startsWith('snap:')) days.set(item.fix.versionId, [...(days.get(item.fix.versionId) || []), item]);
   }
-  if (!days.size) return [];
+  if (!days.size && !packed.size) return [];
   const { loadPageVersionBytes, readAllSnapshotManifests } = await import('../history/engine.mjs');
   const { keepNotesPrivate, notesToKeepPrivate } = await import('../history/restore-privacy.mjs');
   const kept = [];
@@ -208,8 +218,15 @@ async function keepPrivate(dir, items) {
       const was = await loadPageVersionBytes(dir, item.file, item.fix.versionId).catch(() => null);
       if (was) back.push({ path: item.file, existedBefore: false, buf: was.buf });
     }
+    for (const item of packed) {
+      if (!record.files.some((f) => f.path === item.file)) continue;
+      packed.delete(item);
+      const buf = await readFromBackup(item.fix.backup, item.file);
+      if (buf) back.push({ path: item.file, existedBefore: false, buf });
+    }
     if (back.length) kept.push(...await notesToKeepPrivate(dir, record, back));
   }
+  for (const item of packed) kept.push(item.file); // no day knows it any more: to be safe
   if (kept.length) await keepNotesPrivate(dir, kept);
   return kept;
 }
@@ -289,10 +306,10 @@ async function act(a, item, made) {
   if (item.fix.kind === 'book') return item.fix.whole ? putBookBack(a, item, made) : makeWhole(a, item, made);
   if (item.fix.kind === 'restore') {
     const { loadPageVersionBytes, readHistoryObject } = await import('../history/engine.mjs');
-    const earlier = await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null);
-    if (!earlier) return null; // that day has since been let go: the next reading offers another
+    const buf = item.fix.backup ? await readFromBackup(item.fix.backup, item.file) : (await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null))?.buf;
+    if (!buf) return null; // that day or that backup has since been let go: the next reading offers another
     return inItsTurn(a.dir, item.file, async () => {
-      let next = earlier.buf;
+      let next = buf;
       let left = 0;
       if (item.code === 'gone') {
         const beforeRename = async () => { if (await statOrNull(from)) throw Object.assign(new Error('It is there again.'), { statusCode: 409 }); };
@@ -306,7 +323,7 @@ async function act(a, item, made) {
       }
       if (item.fix.mend) {
         // What is there now is mended, with whatever was written to it since it was listed.
-        const made = mend(await fs.readFile(from), earlier.buf, item.fix.ids);
+        const made = mend(await fs.readFile(from), buf, item.fix.ids);
         ({ text: next, left } = made);
         let { mended } = made;
         let letGo = 0; // days that are no longer kept
@@ -408,7 +425,7 @@ export async function resolveCheck(archiveDir, body) {
   const ids = Array.isArray(body?.ids) ? body.ids : typeof body?.id === 'string' ? [body.id] : [];
   if (typeof body?.undo !== 'string' && (!ids.length || !ids.every((id) => typeof id === 'string'))) throw httpError(400, 'Say which entry.');
   return inTurn(a, async () => {
-    const state = await readState(a.dir);
+    const state = await stateOf(a);
     if (typeof body.undo === 'string') {
       const back = [];
       const done = [];
@@ -425,7 +442,7 @@ export async function resolveCheck(archiveDir, body) {
         }
       }
       if (!back.length) {
-        if (failure) throw failure;
+        if (failure) throw plainly(failure);
         throw await changedSince(a, state);
       }
       const rules = done.filter((d) => d.madePrivate).map((d) => d.item.file);
@@ -443,9 +460,9 @@ export async function resolveCheck(archiveDir, body) {
         const proof = await damagedSource(a.dir, item.parts?.find((p) => p.is === 'source' && p.why === 'broken')?.rel);
         if (proof) state.books = { ...state.books, [item.dir]: { ...state.books?.[item.dir], proof } };
       }
-      state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id)), ...back].sort(byRisk);
+      state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id || (b.whole && `${i.file}/`.startsWith(`${b.dir}/`)))), ...back].sort(byRisk);
       state.written = joinWritten(state.written, ownWritten(a.dir));
-      await writeState(a.dir, state);
+      await keepState(a, state);
       await tell(a, done);
       const words = stuck.length ? `Taken back, but for ${stuck.length.toLocaleString('en')}.` : 'Taken back.';
       return { items: state.items.map(shown), done: words, undo: stuck.length ? body.undo : null };
@@ -458,19 +475,19 @@ export async function resolveCheck(archiveDir, body) {
       state.left = { ...state.left, ...Object.fromEntries(items.map((i) => [i.id, i.stamp || 0])) };
       for (const item of items) leaveMarks(state, item, true);
       state.items = state.items.filter((i) => !items.includes(i));
-      await writeState(a.dir, state);
+      await keepState(a, state);
       a.undo.set(token, items.map((item) => ({ item, leftSo: true })));
       return { items: state.items.map(shown), done: leftSo(items), undo: token };
     }
     const done = [];
     let failure = null;
-    const madePrivate = new Set(await keepPrivate(a.dir, items)); // before any of them can be read
+    const madePrivate = new Set(await keepPrivate(a.dir, items).catch((err) => { throw plainly(err); })); // before any of them can be read
     const books = items.filter((i) => i.fix.kind === 'book');
-    const made = books.length ? await inWorker(a, { books: books.map((i) => ({ dir: i.dir, rels: i.fix.rels, from: i.fix.from, whole: i.fix.whole, without: i.fix.without })) }) : [];
+    const made = books.length ? await inWorker(a, { books: books.map((i) => ({ dir: i.dir, rels: i.fix.rels, from: i.fix.from, whole: i.fix.whole, without: i.fix.without, details: i.fix.details })) }) : [];
     for (const item of items) {
       // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
       try {
-        const did = await act(a, item, made[books.indexOf(item)]);
+        const did = await act(a, item, partsFor(made[books.indexOf(item)]));
         if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[goneAt(item)] } : {}), ...(state.spoiled?.[item.file] ? { spoiled: state.spoiled[item.file] } : {}) });
         if (did?.damaged) state.books = { ...state.books, [item.dir]: { proof: did.damaged } };
       } catch (err) {
@@ -479,21 +496,31 @@ export async function resolveCheck(archiveDir, body) {
     }
     if (books.length) await clearStaging(a.dir);
     // A backup or a file that no longer gives what it gave is looked at anew, and passed over.
-    for (const item of books) if (!done.some((d) => d.item === item)) item.untried = true;
+    const failed = items.filter((i) => (i.fix.kind === 'book' || i.fix.backup) && !done.some((d) => d.item === i));
+    for (const item of failed) item.untried = true;
     if (!done.length) {
-      if (books.length) await writeState(a.dir, state);
-      if (failure) throw failure;
+      if (failed.length) await keepState(a, state);
+      if (failure) throw plainly(failure);
       throw await changedSince(a, state);
     }
     a.undo.set(token, done);
     state.items = state.items.filter((i) => !done.some((d) => d.item.id === i.id));
     state.written = joinWritten(state.written, ownWritten(a.dir));
-    await writeState(a.dir, state);
+    await keepState(a, state);
     await tell(a, done);
-    if (done.some((d) => d.left) || books.some((i) => i.untried)) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
+    if (done.some((d) => d.left) || failed.length) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
     return { items: state.items.map(shown), done: said(done, items.length), undo: token };
   });
 }
+
+/** What the worker made for a book, or the reason why it made nothing. */
+function partsFor(made) {
+  if (made?.full) throw httpError(507, FULL);
+  return made;
+}
+
+const FULL = 'The disk is full. Nothing was changed. Make some room, then try again.';
+const plainly = (err) => (isFull(err) ? httpError(507, FULL) : err);
 
 // Already in turn: the list is at hand, and asking for it again would wait on ourselves.
 async function changedSince(a, state) {
@@ -523,7 +550,7 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   };
   const look = async () => {
     if (a.running || isBusy() || Date.now() - a.activeAt < IDLE_MS) return;
-    const { fullAt } = await readState(a.dir);
+    const { fullAt } = await stateOf(a);
     if (Date.now() - fullAt >= WEEK_MS) await runCheck(a.dir, { full: true });
   };
   a.timers = [setTimeout(first, START_MS).unref(), setInterval(() => look().catch(() => {}), LOOK_MS).unref()];
@@ -541,21 +568,23 @@ async function stop(a, keep) {
   a.timers = [];
   await a.worker?.terminate();
   await a.queue;
-  if (keep) await putWritten(a.dir).catch(() => {});
+  if (keep) await putWritten(a);
 }
 
 /**
- * What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. Not to be
- * waited for while the archive is locked: what is brought back from the list may be waiting for the lock.
+ * What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. After a
+ * backup was put back (`anew`), what the last reading saw says nothing any more. Not to be waited for while the archive is
+ * locked: what is brought back from the list may be waiting for the lock.
  */
-export async function keepWritten(dir) {
+export async function keepWritten(dir, { anew = false } = {}) {
   const a = of(dir);
-  if (!a.running) await inTurn(a, () => putWritten(a.dir)); // a reading that goes on does it at its end
+  if (anew) a.unwritten = null;
+  if (!a.running) await inTurn(a, () => putWritten(a)); // a reading that goes on does it at its end
 }
 
-async function putWritten(dir) {
-  const own = ownWritten(dir);
-  if (!Object.keys(own).length) return;
-  const state = await readState(dir);
-  await writeState(dir, { ...state, written: joinWritten(state.written, own) });
+async function putWritten(a) {
+  const own = ownWritten(a.dir);
+  if (!a.unwritten && !Object.keys(own).length) return;
+  const state = await stateOf(a);
+  await keepState(a, { ...state, written: joinWritten(state.written, own) });
 }
