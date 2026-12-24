@@ -139,19 +139,12 @@ html[data-theme=selvedge] .k {
   font-family: var(--f-label);
   font-weight: 700;
   font-size: .92em;
-  color: var(--accent-ink);
   border-bottom: 1.5px dashed currentColor;
   padding-bottom: 1px;
 }
 
 /* ── Top navigation: woven selvedge header band (never moved or reordered) ─ */
-/* Head & panel contrast: keep disabled Back, labels, menu subtext, and accent text >= 4.5:1 day & night */
-html[data-theme=selvedge] .fnref,
-html[data-theme=selvedge] .fnmark,
-html[data-theme=selvedge] .he .hw,
-html[data-theme=selvedge] .err {
-  color: var(--accent-ink);
-}
+/* Head & panel contrast: keep disabled Back, labels and menu subtext >= 4.5:1 day & night */
 html[data-theme=selvedge] .he.st-stepped-back,
 html[data-theme=selvedge] .he.st-superseded,
 html[data-theme=selvedge] .he.st-silent,

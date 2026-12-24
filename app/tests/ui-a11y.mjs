@@ -236,6 +236,27 @@ try {
     ok(!weak.length, 'drawn in the accent alone: ' + weak.join('; '));
   });
 
+  await runner.check('Words in the accent colour can be read in every theme, on its leaf and on its ground', async () => {
+    const dir = path.join(import.meta.dirname, '../ui/css'), plain = [];
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.css'))) for (const [, sel, body] of fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (/::first-letter|\.pl-line\.is-threads$/.test(sel.trim())) continue; // a letter three lines high, and a thread that is drawn
+      if (/(?:^|;)\s*color:\s*var\(--accent\)/.test(body)) plain.push(`${f}: ${sel.trim()}`);
+    }
+    ok(!plain.length, 'words in --accent, which is for lines, and not in --accent-ink: ' + plain.join('; '));
+    const faint = await page.evaluate(async (list) => {
+      const { wear } = await import('/ui/js/themes.js'), html = document.documentElement, was = [html.dataset.theme, html.dataset.light], card = document.createElement('div'), out = [];
+      card.innerHTML = '<p style="background: var(--leaf); color: var(--ink)"><b style="color: var(--accent-ink)">a</b></p><p style="background: var(--ground); color: var(--ground-ink)"><b style="color: var(--accent-ink)">a</b></p>'; document.body.append(card);
+      const x = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+      const light = (c) => { x.fillStyle = c; x.fillRect(0, 0, 1, 1); const [r, g, b] = [...x.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= .04045 ? v / 3294.6 : ((v / 255 + .055) / 1.055) ** 2.4)); return .2126 * r + .7152 * g + .0722 * b; };
+      for (const t of list) for (const l of ['day', 'night']) {
+        wear(t, l);
+        for (const [i, p] of [...card.children].entries()) { const [a, b] = [light(getComputedStyle(p.firstChild).color), light(getComputedStyle(p).backgroundColor)], r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05); if (r < 4.5) out.push(`${t} by ${l} on its ${i ? 'ground' : 'leaf'}: ${r.toFixed(1)}`); }
+      }
+      card.remove(); wear(...was); return out;
+    }, ALL_THEMES);
+    ok(!faint.length, 'too faint: ' + faint.join('; '));
+  });
+
   await runner.check('Every cross that closes something is drawn strongly in every theme', async () => {
     const inked = await page.evaluate(async (list) => {
       const card = document.createElement('div'), out = {}, was = document.documentElement.dataset.theme; card.style.fontFamily = 'var(--f-label)';
