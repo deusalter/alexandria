@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteFile, atomicWriteJson, copyToTrash, moveToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { DEFAULT_DISCOVERY_SETTINGS } from '../connections/store.mjs';
 import { hashOf, otherId } from '../given-ids.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { withManuscriptLock } from '../manuscripts/paths.mjs';
@@ -14,6 +15,7 @@ import { researchOf } from './research.mjs';
 import { copyIn } from './pages.mjs';
 
 const PATIENCE_MS = 10 * 60 * 1000;
+const OF_GIT = /\.conflict-\d{8}-\d{6}-git\.json$/;
 const PLACES = [
   ['errand', /^errands\/(e-\d{3,})\.json$/],
   ['discovery', /^discoveries\/(d-\d+)\.json$/],
@@ -43,9 +45,13 @@ const later = (a, b) => {
 };
 const claimsOf = (errand) => [errand.answer, ...(Array.isArray(errand.earlier) ? errand.earlier : [])].flatMap((a) => (Array.isArray(a?.claims) ? a.claims : []));
 
+// How far an errand has come. When it was last touched says less: it is touched when you only look at it.
+const farOf = (e) => [Number(e.calls?.made) || 0, (Array.isArray(e.parts) ? e.parts : []).filter((p) => p?.state === 'read').length, (Array.isArray(e.earlier) ? e.earlier.length : 0) + (e.answer ? 1 : 0)];
+const further = (a, b) => { const [x, y] = [farOf(a), farOf(b)], i = x.findIndex((n, k) => n !== y[k]); return i < 0 ? later(a, b) : x[i] > y[i]; };
+
 /** One errand as two computers have it: the one that is further along, with what you decided and saw on either. */
 export function oneErrand(a, b) {
-  const [first, second] = later(a, b) ? [a, b] : [b, a];
+  const [first, second] = further(a, b) ? [a, b] : [b, a];
   const out = structuredClone(first);
   const seen = [a.seenAt, b.seenAt].filter(Boolean).sort()[0];
   if (seen && out.state === 'done') out.seenAt = seen;
@@ -67,8 +73,38 @@ export function oneDiscovery(a, b) {
   return out;
 }
 
+const DECIDED = ['open', 'left', 'taken'];
+/** What you decided of a claim in `from` is so in `to` too, when nothing was decided there; a claim that was taken stays taken. */
+function decide(to, from) {
+  if (!to || !from || DECIDED.indexOf(from.state) <= DECIDED.indexOf(to.state)) return;
+  to.state = from.state;
+  if (from.proposalId) to.proposalId = from.proposalId;
+}
+
+/** One answer of two agents as two computers have it, or null when something else was said on each. */
+function oneTurn(a, b) {
+  const [x, y] = [String(a?.text || ''), String(b?.text || '')];
+  if (a?.by !== b?.by || (a?.by === 'you' ? x !== y : !x.startsWith(y) && !y.startsWith(x))) return null;
+  const far = (t) => [String(t.text || '').length, t.status === 'done' ? 1 : 0, t.read?.status === 'done' ? 1 : 0], [f, g] = [far(a), far(b)], i = f.findIndex((n, k) => n !== g[k]);
+  const [first, second] = (i < 0 ? JSON.stringify(a) >= JSON.stringify(b) : f[i] > g[i]) ? [a, b] : [b, a], out = structuredClone(first);
+  for (const claim of Array.isArray(out.claims) ? out.claims : []) {
+    const its = (Array.isArray(second.claims) ? second.claims : []).find((c) => c.id === claim.id && c.text === claim.text);
+    decide(claim, its);
+    if (claim.said?.why === its?.said?.why) decide(claim.said, its?.said);
+  }
+  return out;
+}
+
+/** Two agents answer at the same time, and what you take of their answers is kept in them: turn by turn. */
+function oneOfTwo(a, b) {
+  const last = (c) => `${String(c.turns.length).padStart(6, '0')} ${c.updatedAt || ''} ${JSON.stringify(c)}`, [first, second] = last(a) >= last(b) ? [a, b] : [b, a];
+  const turns = first.turns.map((t, i) => (i < second.turns.length ? oneTurn(t, second.turns[i]) : t));
+  return turns.includes(null) ? null : { ...first, turns };
+}
+
 /** One conversation, when one of the two only goes on where the other stops; null when something else was said on each. */
 export function oneConversation(a, b) {
+  if ([a, b].every((c) => Array.isArray(c.two) && Array.isArray(c.turns))) return oneOfTwo(a, b);
   const said = (c) => (Array.isArray(c.turns) ? c.turns : []).map((t) => [t?.by, String(t?.text || '')]);
   const goesOn = (long, short) => long.length >= short.length && short.every(([by, text], i) => long[i][0] === by && (long[i][1] === text || (i === short.length - 1 && long[i][1].startsWith(text))));
   const [x, y] = [said(a), said(b)], [xy, yx] = [goesOn(x, y), goesOn(y, x)];
@@ -83,6 +119,8 @@ const NUMBERED = {
   discovery: { letter: 'd', folder: 'discoveries', same: ['date', 'agent', 'title', 'pairKey'], one: oneDiscovery },
   summon: { letter: 's', folder: 'summons', same: ['createdAt', 'agent', 'prompt'], one: oneConversation },
 };
+// The agent of a conversation with two is whichever of them is writing.
+const its = (thing, key) => (key === 'agent' && Array.isArray(thing.two) ? thing.two.join('+') : thing[key]);
 async function settleNumbered(kind, base, file, mine, theirs, id) {
   const { letter, folder, same, one } = NUMBERED[kind];
   if (theirs.id !== id || (mine && mine.id !== id)) return false;
@@ -92,26 +130,33 @@ async function settleNumbered(kind, base, file, mine, theirs, id) {
     await atomicWriteJson(file, theirs);
     return true;
   }
-  const both = same.every((key) => mine[key] === theirs[key]) ? one(mine, theirs) : null;
+  const both = same.every((key) => its(mine, key) === its(theirs, key)) ? one(mine, theirs) : null;
   if (both) {
     if (JSON.stringify(both) === JSON.stringify(mine)) return true;
     await copyToTrash(base, file);
     await atomicWriteJson(file, both);
     return true;
   }
-  const other = otherId(letter, [same.map((key) => theirs[key] ?? null), kind === 'summon' ? theirs.turns : null]), its = { ...theirs, id: other };
+  const other = otherId(letter, [same.map((key) => its(theirs, key) ?? null), kind === 'summon' ? theirs.turns : null]), named = { ...theirs, id: other };
   const to = safeResolve(base, folder, `${other}.json`), there = await readJsonIfExists(to, null);
-  await atomicWriteJson(to, (there && one(there, its)) || its);
+  await atomicWriteJson(to, (there && one(there, named)) || named);
   return true;
 }
 
 /** Of two settings the one that asks agents less, sends less and asks you first. */
-export function leastOf(a, b) {
+export function leastOf(one, two) {
+  // What a file does not say is as the app takes it then.
+  const said = Object.fromEntries(Object.entries(DEFAULT_DISCOVERY_SETTINGS).filter(([key]) => key in one || key in two)), [a, b] = [{ ...said, ...one }, { ...said, ...two }];
   const out = { ...b, ...a }, less = (x, y) => (typeof x === 'number' && typeof y === 'number' ? Math.min(x, y) : (x ?? y)), modes = ['off', 'ask', 'daily'];
   if (modes.includes(a.mode) && modes.includes(b.mode)) out.mode = modes[Math.min(modes.indexOf(a.mode), modes.indexOf(b.mode))];
   for (const key of ['perDay', 'ceiling']) if (key in out) out[key] = less(a[key], b[key]);
   if (typeof a.idleSeconds === 'number' && typeof b.idleSeconds === 'number') out.idleSeconds = Math.max(a.idleSeconds, b.idleSeconds);
   if (b.respectBattery === true) out.respectBattery = true;
+  if (a.agent && b.agent) out.agent = [a.agent, b.agent].sort()[0];
+  if (isObject(a.localEmbeddings) && isObject(b.localEmbeddings)) {
+    const [x] = [a.localEmbeddings, b.localEmbeddings].sort((p, q) => Number(Boolean(p.enabled)) - Number(Boolean(q.enabled)) || JSON.stringify(p).localeCompare(JSON.stringify(q)));
+    out.localEmbeddings = x;
+  }
   if ('yes' in out && JSON.stringify(a.yes) !== JSON.stringify(b.yes)) out.yes = null;
   const [x, y] = [a.whileWriting, b.whileWriting].map((w) => (isObject(w) ? w : {}));
   if (a.whileWriting || b.whileWriting) {
@@ -141,10 +186,13 @@ async function pictureBeside(base, id, copyName) {
 }
 
 async function settleLook(base, file, mine, theirs, id, copyName) {
-  if (mine && JSON.stringify(mine) === JSON.stringify(theirs)) return true;
   const picture = await pictureBeside(base, id, copyName);
+  if (mine && JSON.stringify(mine) === JSON.stringify(theirs)) {
+    if (picture) await moveToTrash(base, picture);
+    return true;
+  }
   // The look has come and its picture not yet. After a while the picture of the one that is here has to do.
-  if (!picture && copyName && mine) {
+  if (!picture && copyName && mine && !OF_GIT.test(copyName)) { // git leaves only one picture
     const { ctimeMs } = await fs.stat(safeResolve(base, 'compositions', copyName));
     if (Date.now() - ctimeMs < PATIENCE_MS) return false;
   }
@@ -180,8 +228,12 @@ async function settleMorning(base, file, mine, theirs) {
 export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
   const { kind, id } = madeOf(rel) || {};
   if (!kind) return null;
-  if (kind === 'picture') return true; // it goes with its look, and is left alone until that is here
   const file = safeResolve(base, ...rel.split('/'));
+  if (kind === 'picture') { // it goes with its look, and is left alone until that is here, unless it is the same
+    const [one, two] = await Promise.all([file, copyAbs].map((at) => at && fs.readFile(at).catch(() => null)));
+    if (one && two && one.equals(two)) await moveToTrash(base, copyAbs);
+    return true;
+  }
   const written = kind === 'written' ? writtenOf(rel) : null;
   const inTurn = written
     ? (fn) => written.inTurn(base, fn)
@@ -197,13 +249,15 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
     const fits = written?.fits || isObject;
     if (!fits(theirs) || (mine !== null && !fits(mine))) return null;
     if (written && mine !== null && written.both(mine, theirs) === null) return null; // two different things: you say which
+    // What git wrote into one file is two files from here on, so that neither is lost when it cannot be settled now.
     if (sides) {
-      await copyToTrash(base, file);
+      copyAbs = path.join(path.dirname(file), `${path.parse(file).name}.conflict-${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-git.json`);
+      await atomicWriteJson(copyAbs, theirs);
       await atomicWriteJson(file, mine);
     }
     const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { draft: settleDraft, look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
-    if (written ? !(await settleWritten(base, file, mine, theirs, written)) : !(await settle(base, file, mine, theirs, id, copyAbs && path.basename(copyAbs)))) return false;
-    if (copyAbs) await moveToTrash(base, copyAbs);
+    if (written ? !(await settleWritten(base, file, mine, theirs, written)) : !(await settle(base, file, mine, theirs, id, path.basename(copyAbs)))) return Boolean(sides);
+    await moveToTrash(base, copyAbs);
     return true;
   });
 }

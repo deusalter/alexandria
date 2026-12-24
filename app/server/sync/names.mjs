@@ -147,7 +147,8 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'privacy' ||
     top === 'summons' ||
     top === 'errands' ||
-    top === 'mornings'
+    top === 'mornings' ||
+    top === 'compositions'
   );
 }
 

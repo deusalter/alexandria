@@ -31,12 +31,13 @@ function oneChapter(older, newer, rev) {
   return out;
 }
 
-/** The parts of a draft are known by their titles, and count from 1. */
+/** The parts of a draft are known by their titles, and count from 1. One that has another title on each is one when they hold a chapter in common. */
 function bothParts(older, newer) {
   const list = (meta) => (Array.isArray(meta.parts) ? meta.parts : []).filter((p) => p && typeof p === 'object');
+  const held = (meta, n) => chaptersOf(meta).filter((c) => c.part === n).map(nameOf), one = (x, y) => !x.length || !y.length || x.some((name) => y.includes(name));
   const parts = list(newer).map((p) => ({ ...p })), numbers = new Map();
   for (const p of list(older)) {
-    const its = parts.find((x) => plain(x.title) === plain(p.title)) || parts.find((x) => x.n === p.n && !list(older).some((y) => plain(y.title) === plain(x.title)));
+    const its = parts.find((x) => plain(x.title) === plain(p.title)) || parts.find((x) => x.n === p.n && !list(older).some((y) => plain(y.title) === plain(x.title)) && one(held(older, p.n), held(newer, x.n)));
     if (its) { numbers.set(p.n, its.n); continue; }
     const n = Math.max(0, ...parts.map((x) => Number(x.n) || 0)) + 1;
     parts.push({ ...p, n });
@@ -92,10 +93,13 @@ export async function bothDrafts(base, id, a, b, { patient = true } = {}) {
       next += 1;
     }
     const before = theirs.slice(0, theirs.indexOf(c)).reverse().map((x) => pairs.get(x)).find(Boolean);
+    if (before && !given(c.part) && given(before.part)) c.part = before.part;
     out.splice(before ? out.indexOf(before) + 1 : 0, 0, c);
     pairs.set(c, c);
   }
-  const meta = { ...filled(older, newer), parts, chapters: out, nextN: next };
+  // The chapters of a part stand together, and those of none before the first.
+  const inPart = [...new Set(out.map((c) => c.part ?? null))].sort((x, y) => (x === null ? -1 : y === null ? 1 : 0)).flatMap((n) => out.filter((c) => (c.part ?? null) === n));
+  const meta = { ...filled(older, newer), parts, chapters: inPart, nextN: next };
   if (out.every((c) => typeof c.words === 'number')) meta.words = out.reduce((sum, c) => sum + c.words, 0);
   return { meta, moved };
 }
