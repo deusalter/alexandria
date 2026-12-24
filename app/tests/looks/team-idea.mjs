@@ -16,7 +16,7 @@ const seven = (mine) => [
   'Outside the carts had begun. The first of them was already standing at the weigh house with its shafts down, and the horse was eating somebody’s hat.',
 ].join('\n\n');
 const CHAPTERS = [['The Assessor’s Barge', 5], ['White Ground', 3], ['The Tally', 6], ['Tobit', 4], ['A Dinner at the Weigh House', 7], ['Brine', 4], ['The Reckoning House', 0], ['The Morning Cart', 5], ['Inland', 8], ['Letters', 3], ['The Assize', 6], ['Salt', 4]];
-const INES = `Keeper of the tally at Marrow Sound. Thirty. Left-handed, taught to write with the right.
+const INES = (why) => `Keeper of the tally at Marrow Sound. Thirty. Left-handed, taught to write with the right.
 
 ## What she wants
 
@@ -24,19 +24,19 @@ To be the one who counts, so that nobody else can count her.
 
 ## Why she leaves
 
-She found the short measure in her own hand, and she will not swear to it. She does not leave because of Tobit, though he will always think so.
+${why}
 
 ## What she never says
 
 That she knew the boat was overloaded. She had written down the weight.
-`;
+`, WHY = 'She found the short measure in her own hand, and she will not swear to it. She does not leave because of Tobit, though he will always think so.', NOT_YET = 'Not Tobit. Not the money. I don’t know yet.';
 export async function prepare(dir) {
   const put = (file, text) => { const at = path.join(dir, file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, typeof text === 'string' ? text : JSON.stringify(text, null, 2) + '\n'); };
   for (const before of [false, true]) {
   const id = before ? 'ms-salt-before' : 'ms-the-salt-assize', all = CHAPTERS.map(([title, long], i) => ({ id: `${id}/${String(i + 1).padStart(2, '0')}`, n: i + 1, title, file: `${String(i + 1).padStart(2, '0')}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`, long }));
   all.forEach((c) => put(`manuscripts/${id}/${c.file}`, (c.long ? Array(c.long).fill(FILL).join('\n\n') : seven(before ? BEFORE : AFTER)) + '\n'));
   put(`manuscripts/${id}/manuscript.json`, { id, title: 'The Salt Assize', kind: 'novel', parts: [], chapters: all.map(({ long, ...c }) => c) }); }
-  put('memory/notes/The Salt Assize/Characters/Ines Quarrie.md', INES); put('memory/notes/The Salt Assize/Characters/Tobit Quarrie.md', 'Her brother.\n'); put('memory/notes/The Salt Assize/World/The salt law.md', 'A short measure is a hanging matter if it is sworn to.\n');
+  put('memory/notes/The Salt Assize/Characters/Ines Quarrie.md', INES(WHY)); put('memory/notes/Salt/Characters/Ines Quarrie.md', INES(NOT_YET)); put('memory/notes/The Salt Assize/Characters/Tobit Quarrie.md', 'Her brother.\n'); put('memory/notes/The Salt Assize/World/The salt law.md', 'A short measure is a hanging matter if it is sworn to.\n');
 }
 
 const CSS = `
@@ -80,14 +80,15 @@ const draw = async ([scene, A]) => {
   const names = (on) => ['claude', 'codex', 'antigravity'].map((a) => `<b data-agent="${a}" class="${on.includes(a) ? 'on' : 'off'}">${{ claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }[a]}</b>`).join('');
 
   if (scene === 'ask') {
-    const r = find(A.before); if (r) CSS_.highlights.set('tm-about', new Highlight(r)); const p = rel(r), top = p.y - 74 * u, y = top + 58 * u;
+    const r = find(A.before); if (r) CSS_.highlights.set('tm-about', new Highlight(r)); const p = rel(r), top = Math.min(p.y - 74 * u, H - 330 * u), y = top + 58 * u;
     put('Ines', { left: px(left), top: px(top), fontSize: px(34 * u) }, 'name'); const t = strand(left, right, y);
-    path(`M${t.at(.97)} ${y}C${right + 26 * u} ${y} ${right + 10 * u} ${p.y + p.h * .55} ${p.x - 3 * u} ${p.y + p.h * .55}`, 'var(--p-you)');
+    path(`M${t.at(.97)} ${y}C${right + 34 * u} ${y} ${right + 2 * u} ${p.y + p.h * .55} ${p.x - 3 * u} ${p.y + p.h * .55}`, 'var(--p-you)');
     const d = put(`<p class="hand line">Make her reasons for leaving hold up.<span class="caret"></span></p>`, { left: px(left), top: px(y + 24 * u), width: px(wide) });
     const e = put(`<p class="who">${names(['claude'])}</p>`, { left: px(left), top: px(y + 24 * u + d.offsetHeight + 14 * u) });
     put('<p class="soft"><u>Her page</u>, <u>9 chapters</u>, <u>The salt law</u></p>', { left: px(left), top: px(y + 24 * u + d.offsetHeight + 14 * u + e.offsetHeight + 10 * u), width: px(wide) });
   }
   if (scene === 'back') {
+    const first = find(A.after.slice(0, 30)); let sc = first.startContainer.parentElement; while (sc && !(sc.scrollHeight > sc.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement; const by = rel(first).y - H * .36; if (sc && by > 0) { sc.scrollTop += by; await new Promise((ok) => setTimeout(ok, 400)); }
     const r = find(A.after); if (r) CSS_.highlights.set('tm-new', new Highlight(r)); const p = rel(r), top = p.y - 6 * u;
     const say = put(`<p class="who"><b data-agent="claude">Claude</b></p><p class="voice" data-agent="claude" style="margin-top:4px">Now she has a reason she can say aloud, and one she keeps to herself.</p><p style="margin-top:8px;display:flex;gap:14px"><span class="act">Step back</span><span class="act">Answer</span></p>`, { left: px(left), top: px(top), width: px(wide) });
     path(`M${left + say.offsetWidth} ${p.y + p.h * .5}L${p.x - 5 * u} ${p.y + p.h * .5}`, ink('claude'));
@@ -114,26 +115,36 @@ const draw = async ([scene, A]) => {
       svg.style.zIndex = 2;
     } else {
       // Three plies of one thread: twisted where the three hold together, apart where they do not.
-      const yy = 246 * u, parts = [[.27, 74], [.66, 104]], who = ['claude', 'codex', 'antigravity'], open = (x) => parts.reduce((n, [f, h]) => n + h * u * Math.exp(-1 * ((x - (x0 + f * (x1 - x0))) / (92 * u)) ** 4), 0);
+      const yy = 262 * u, parts = [[.27, 92], [.7, 104]], who = ['claude', 'codex', 'antigravity'], open = (x) => parts.reduce((n, [f, h]) => n + h * u * Math.exp(-1 * ((x - (x0 + f * (x1 - x0))) / (92 * u)) ** 4), 0);
       const lines = who.map(() => []); for (let x = x0; x <= x1; x += 2) { const o = open(x), tw = 5.4 * u * (1 - Math.min(1, o / (24 * u))); who.forEach((_, i) => lines[i].push([x, yy + o * (i - 1) * .95 + tw * Math.sin(x / (15 * u) + i * 2.094)])); }
       for (const pass of [0, 1]) who.forEach((a, i) => { let d = '', pen = false; lines[i].forEach(([x, y2], k) => { const front = Math.cos(x / (15 * u) + i * 2.094) > -.2; if (pass && !front && open(x) < 10 * u) { pen = false; return; } d += (pen ? 'L' : 'M') + x.toFixed(1) + ' ' + y2.toFixed(1); pen = true; }); path(d, ink(a), { 'stroke-width': 3.6 * u, 'stroke-linecap': 'round', opacity: pass ? 1 : .8 }); });
       mid.forEach((x, i) => put(String(i + 1), { left: px(x), top: px(118 * u) }, 'num'));
-      const cx = (f) => x0 + f * (x1 - x0); put('Does she know about the boat?', { left: px(cx(.27) - 130 * u), top: px(yy - 11 * u), width: px(260 * u), textAlign: 'center', fontSize: px(18 * u) }, ''); put('Would Tobit let her go?', { left: px(cx(.66) - 130 * u), top: px(yy - 11 * u), width: px(260 * u), textAlign: 'center', fontSize: px(18 * u) }, '');
+      const cx = (f) => x0 + f * (x1 - x0); put('Does she know<br>about the boat?', { left: px(cx(.27) - 90 * u), top: px(yy - 70 * u), width: px(180 * u), textAlign: 'center', fontSize: px(18 * u), lineHeight: 1.25 }, 'name'); put('Would Tobit<br>let her go?', { left: px(cx(.7) - 90 * u), top: px(yy - 75 * u), width: px(180 * u), textAlign: 'center', fontSize: px(18 * u), lineHeight: 1.25 }, 'name');
       const say = (a, x, top, w, words, quote) => put(`<p class="voice" data-agent="${a}">${words}</p>${quote ? `<p style="margin-top:8px;font-family:var(--f-you);font-size:15px;color:var(--ground-soft)">${quote}</p>` : ''}`, { left: px(x), top: px(top), width: px(w * u) });
-      const low = yy + 150 * u, c1 = cx(.27), c2 = cx(.66);
-      say('claude', c1 - 330 * u + 20 * u, low, 196, 'She wrote the weight down. She knows.', '“forty and six”, 3'); say('codex', c1 - 95 * u, low, 190, 'She wrote it and did not read it. That is the wound.', '“did not look at it twice”, 3'); say('antigravity', c1 + 125 * u, low, 180, 'Her page says she knew. The chapter says she did not. Choose one.', 'Ines Quarrie');
-      say('claude', c2 - 176 * u, low, 186, 'He holds the lamp for her. That is his yes.', '“held it for her”, 7'); say('codex', c2 + 40 * u, low, 176, 'He asks about the pans, not about her. He expects her back.', '“And the pans?”, 7'); say('antigravity', c2 + 242 * u, low, 168, 'He is told half. He cannot let go what he does not know.', '9');
-      const row = who.map((a, i) => [a, [c1 - 310 * u, c1 - 95 * u, c1 + 125 * u][i], [c2 - 176 * u, c2 + 40 * u, c2 + 242 * u][i]]); row.forEach(([a, xa, xb], i) => { for (const [c, h, x] of [[c1, 74, xa], [c2, 104, xb]]) { const yl = yy + h * u * (i - 1) * .95; path(`M${c + (i - 1) * 46 * u} ${yl}C${c + (i - 1) * 46 * u} ${yl + 60 * u} ${x + 6 * u} ${low - 60 * u} ${x + 6 * u} ${low - 8 * u}`, ink(a), { 'stroke-width': 1.2 * u, 'stroke-dasharray': `${1 * u} ${4 * u}`, 'stroke-linecap': 'round' }); } });
-      put('<h3 style="font-size:var(--t-5)">Why Ines leaves</h3><p>She found the short measure in her own hand, and she will not swear to it.</p>', { left: px(x0), top: px(H - 128 * u), width: px(x1 - x0), height: px(150 * u), padding: `${22 * u}px ${28 * u}px`, fontSize: px(17 * u) }, 'sheet yours').dataset.agent = 'claude';
+      const low = yy + 158 * u, c1 = cx(.27), c2 = cx(.7), cols = [x0, x0 + 196 * u, x0 + 392 * u].map((x) => x), far = [x1 - 560 * u, x1 - 366 * u, x1 - 172 * u];
+      say('claude', cols[0], low, 172, 'She wrote the weight down. She knows.', '“forty and six”, 3'); say('codex', cols[1], low, 172, 'She wrote it and did not read it.', '“did not look at it twice”, 3'); say('antigravity', cols[2], low, 172, 'Her page says yes, the chapter says no.', 'Ines Quarrie');
+      say('claude', far[0], low, 172, 'He holds the lamp for her. That is his yes.', '“held it for her”, 7'); say('codex', far[1], low, 172, 'He asks about the pans. He expects her back.', '“And the pans?”, 7'); say('antigravity', far[2], low, 172, 'He is told half of it.', '“the half of it”, 9');
+      who.forEach((a, i) => { for (const [c, h, x] of [[c1, 92, cols[i]], [c2, 104, far[i]]]) { const yl = yy + h * u * (i - 1) * .95, xs = c + (i - 1) * 62 * u; path(`M${xs} ${yl}C${xs} ${yl + 70 * u} ${x + 4 * u} ${low - 70 * u} ${x + 4 * u} ${low - 8 * u}`, ink(a), { 'stroke-width': 1.3 * u, 'stroke-dasharray': `${1 * u} ${4 * u}`, 'stroke-linecap': 'round' }); } });
+      put('<h3 style="font-size:var(--t-5)">Why Ines leaves</h3><p><span class="new" data-agent="claude">She found the short measure in her own hand, and she will not swear to it.</span> <span class="new" data-agent="codex">She does not leave because of Tobit, though he will always think so.</span></p>', { left: px(x0), top: px(H - 150 * u), width: px(x1 - x0), height: px(170 * u), padding: `${22 * u}px ${28 * u}px`, fontSize: px(17 * u), lineHeight: 1.5 }, 'sheet yours');
     }
   }
-  if (scene === 'person') {
-    const c = document.querySelector('.nt-col, .nc, .notes-col, .nt-side'), leaf = document.querySelector('.nt-leaf, .ns-leaf, .leafbox') || document.querySelector('.ns-title')?.closest('section, article, div'); if (c) c.style.visibility = 'hidden'; el.dataset.leaf = leaf?.className || '';
+  if (scene === 'person-ask' || scene === 'person-back') {
+    const head = find('Ines Quarrie'), h = rel(head); let leaf = head.startContainer.parentElement; while (leaf && leaf.getBoundingClientRect().width < 480 * u) leaf = leaf.parentElement; const lx = leaf.getBoundingClientRect().left - box.left, l = 52 * u; let r = lx - 34 * u; while (leaf && getComputedStyle(leaf).borderLeftWidth === '0px' && leaf !== host) leaf = leaf.parentElement; if (leaf && leaf !== host) r = leaf.getBoundingClientRect().left - box.left - 30 * u;
+    const w = r - l, y = h.y + h.h * .6, t = strand(l, r, y, 1.15), back = scene === 'person-back'; path(`M${t.at(.97)} ${y}C${r + 30 * u} ${y} ${h.x - 40 * u} ${y + 2 * u} ${h.x - 6 * u} ${y}`, back ? ink('claude') : 'var(--p-you)');
+    if (!back) {
+      const d = put('<p class="hand line">Work out why she leaves. Then make chapter 7 say it.<span class="caret"></span></p>', { left: px(l), top: px(y + 30 * u), width: px(w) }), e = put(`<p class="who">${names(['claude'])}</p>`, { left: px(l), top: px(y + 30 * u + d.offsetHeight + 14 * u) });
+      put('<p class="soft"><u>Her page</u>, <u>9 chapters</u>, <u>The salt law</u></p>', { left: px(l), top: px(y + 30 * u + d.offsetHeight + 14 * u + e.offsetHeight + 10 * u), width: px(w) });
+    } else {
+      for (const f of [.2, .55, .72]) knot(t.at(f), y, 'claude'); const q = find(A.why); CSS_.highlights.set('tm-new', new Highlight(q)); const p = rel(q);
+      const hang = y + 34 * u, pw = w - 26 * u; for (const [f, b] of [[.2, .12], [.55, .88]]) { path(`M${t.at(f)} ${y}L${l + b * pw} ${hang}`, ink('claude'), { 'stroke-width': u }); }
+      put('<h3 style="font-size:var(--t-4)">What Ines knows, and when</h3><p>At nineteen she writes the tally and does not see what it says.</p><p>At the dinner Hale tells her what a short measure is worth.</p>', { left: px(l), top: px(hang), width: px(pw), height: px(Math.max(150 * u, p.y - hang - 26 * u)), padding: '16px 18px', fontSize: px(14.5 * u), lineHeight: 1.45 }, 'sheet theirs').dataset.agent = 'claude'; for (const b of [.12, .88]) knot(l + b * pw, hang, 'claude', 2.6);
+      const say = put('<p class="who"><b data-agent="claude">Claude</b></p><p class="voice" data-agent="claude" style="margin-top:4px">You had the weight written down in chapter 3. It only had to be hers.</p><p style="margin-top:8px;display:flex;gap:14px"><span class="act">Step back</span><span class="act">Answer</span></p>', { left: px(l), top: px(p.y - 4 * u), width: px(w - 26 * u) }); path(`M${r - 20 * u} ${p.y + p.h * .5}L${p.x - 6 * u} ${p.y + p.h * .5}`, ink('claude')); void say;
+    }
   }
 };
 
 export default async ({ page, place, shot }) => {
   await page.addStyleTag({ content: CSS }); await page.evaluate(() => { window.CSS_ = window.CSS; });
-  const A = { before: BEFORE.slice(0, 60), after: AFTER, chapters: CHAPTERS }, scenes = place.startsWith('human-memory') ? ['person'] : (place.includes('salt-before') ? ['ask'] : ['back', 'line', 'plies']);
+  const A = { before: BEFORE.slice(0, 60), after: AFTER, why: WHY, chapters: CHAPTERS }, scenes = place.startsWith('human-memory') ? [place.includes('Assize') ? 'person-back' : 'person-ask'] : (place.includes('salt-before') ? ['ask'] : ['back', 'line', 'plies']);
   for (const scene of scenes) { await page.evaluate(draw, [scene, A]); await page.waitForTimeout(150); await shot(scene); }
 };
