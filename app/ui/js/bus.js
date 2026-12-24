@@ -27,6 +27,18 @@ export function emit(name, detail = {}) {
   }
 }
 
+/** Calls fn a moment after something else wrote files of this kind (`TOLD_OF` in server/index-db.mjs), with this id when one
+    is given, or when some news was missed. Returns a function that stops it. */
+export function onFiles(kind, fn, id = null) {
+  let timer = null; // one saving often touches several files
+  const off = on('elsewhere', ({ changes, own }) => {
+    if (own || (changes && !changes.some(c => c.kind === kind && (id === null || c.id === id)))) return;
+    clearTimeout(timer);
+    timer = setTimeout(fn, 200);
+  });
+  return () => { clearTimeout(timer); off(); };
+}
+
 const DOING = ['pointerup', 'keyup', 'focusin', 'focusout', 'selectionchange'];
 /** Calls fn once, when you have done something, or gone somewhere, and then nothing for so many ms. For what must wait until
     you are done with something: looking again every second whether you are would keep the computer busy while you do nothing. */

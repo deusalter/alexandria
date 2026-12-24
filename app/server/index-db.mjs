@@ -14,6 +14,7 @@ import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { sourceFileChanged } from './scholar/sources.mjs';
 import { watchTree } from './watch-tree.mjs';
 
 export const SCHEMA_VERSION = 6;
@@ -826,6 +827,7 @@ function toPosixRel(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
 }
 
+const SOURCES = 'scholar/sources/';
 // What the index itself does not hold, and a window that shows it wants to be told of: the kind of news, by its place.
 const TOLD_OF = [
   ['rules', /^privacy\/exclusions\.json$/],
@@ -2742,6 +2744,7 @@ export class ArchiveIndex extends EventEmitter {
       if (this._told.has(rel) && this._told.get(rel) === now) continue;
       this._told.set(rel, now);
       this._foundBy.add(takeWriter(file, now ?? undefined));
+      if (rel.startsWith(SOURCES)) await sourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});
       changes.push({ kind, action: st ? 'updated' : 'removed', id, relPath: rel });
     }
     let filesScanned = 0;

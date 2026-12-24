@@ -1,6 +1,7 @@
 // The questions behind a piece of writing. A question has claims; a claim stands across the page, with what speaks for it
 // and what speaks against it in two columns of the same width, so that an empty one is seen as well as a full one.
 // Kept as the research notes of the piece: scholar/projects/<id>/notes/<note>.md, one file for each.
+import { afterYou, onFiles } from '../js/bus.js';
 import { h } from '../js/dom.js';
 import { inBook, makeTable } from './table.js';
 
@@ -49,7 +50,12 @@ export async function makeQuestions(o) {
   // The name of a book that is not in the Library is asked for once, when a passage of it stands here.
   const named = async () => { if (notes.some((n) => (n.links || []).some((l) => l.sourceId && !l.workId && !l.textId && !sources?.has(l.sourceId)))) sources = new Map((await o.api('GET', '/api/sources').catch(() => [])).map((s) => [s.id, s.title])); };
   const add = (note) => { gone = null; return run(async () => { project ||= (await o.api('POST', base, o.ms ? { title: o.ms.title, manuscriptId: o.ms.id } : { title: 'Research' })).project; const made = (await o.api('POST', url(), note)).note; notes.push(made); return made; }); };
-  const change = (n, patch) => { gone = null; return run(async () => { const now = (await o.api('PATCH', url(n.id), patch)).note; notes = notes.map((x) => x.id === n.id ? now : x); }); };
+  const change = (n, patch) => { gone = null; return run(async () => {
+    let now; try { now = (await o.api('PATCH', url(n.id), patch)).note; }
+    catch (e) { const x = notes.find((y) => y.id === n.id); if (e.status !== 404 || !x) throw e; /* taken away elsewhere while you wrote in it: it is there again, with your words */ now = (await o.api('POST', url(), { ...whole(x), ...patch })).note; }
+    notes = notes.map((x) => x.id === n.id ? now : x);
+  }); };
+  const whole = ({ id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds }) => ({ id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds });
   // Taking away a question takes what stands under it, and Undo brings all of it back; so it does a note you emptied.
   const under = (id, seen = new Set([id])) => notes.filter((n) => n.parentId === id && !seen.has(n.id)).flatMap((n) => { seen.add(n.id); return [n, ...under(n.id, seen)]; });
   const offer = (text) => { tell(text); say.querySelector('button')?.focus(); };
@@ -60,7 +66,7 @@ export async function makeQuestions(o) {
   }
   async function undo(back) {
     if (back.busy || back.done) return; gone ||= back; /* leaving a line to press it may have taken away something else */ back.busy = true; let failed = '';
-    try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } while (back.all?.length) { const { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds } = back.all[0]; notes.push((await o.api('POST', url(), { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds })).note); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
+    try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } while (back.all?.length) { notes.push((await o.api('POST', url(), whole(back.all[0]))).note); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
     back.busy = false; if (dead) return; if (failed) { gone = back; draw(); offer(failed); return; } back.done = true; if (gone === back) gone = null; tell(); open = back.was; draw(); if (back.note && document.activeElement === document.body) root.querySelector(`[data-key="evidence:${CSS.escape(back.note.id)}"]`)?.focus();
   }
 
@@ -121,6 +127,24 @@ export async function makeQuestions(o) {
     const from = (n.links || []).filter((l) => l.textId || l.workId || l.sourceId), l = from[0], book = l && (l.textId && o.bookOf(l.textId) || l.workId && o.bookOf(l.workId) || sources?.get(l.sourceId)), where = book + (l?.page ? ', ' + l.page : '');
     const waits = n.status === 'proposed', note = bare(n) && !waits ? noted(n) : null; return h('li', { class: 'ask-one' + (waits ? ' waits' : ''), 'data-agent': n.proposedBy }, note ? note.field : bare(n) ? null : waits ? h('p', { class: 'ask-body' }, n.title) : words(n, '', name), l?.quote ? h('blockquote', null, l.quote) : null, n.body.trim() ? h('p', { class: 'ask-body' }, n.body.trim()) : null, h('div', { class: 'ask-foot' }, !book ? null : l.textId || l.workId ? h('a', { href: l.textId ? inBook(l) : '#library' }, where) : h('span', null, where), n.proposedBy ? h('b', null, o.agentName(n.proposedBy)) : null, waits ? h('span', { class: 'ask-take' }, h('button', { type: 'button', class: 'word', onclick: async () => { try { await change(n, { status: 'verified' }); } catch { return; } again('.ask-side .on', () => true); } }, 'Take'), h('button', { type: 'button', class: 'word', onclick: () => remove(n) }, 'Leave')) : [note?.button, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(n) }, 'Remove')]));
   }
+  // Something else wrote among these notes. They are drawn as they are now, but nothing you are writing in goes meanwhile.
+  let waiting = false;
+  const lacks = (now) => {
+    const there = new Set(now.map((n) => n.id)), went = (id) => notes.some((n) => n.id === id) && !there.has(id), used = [...root.querySelectorAll('textarea[data-key]')].filter((t) => !t.readOnly && (t === document.activeElement || t.value !== t.defaultValue));
+    return used.some((t) => { const k = t.dataset.key, id = k.slice(k.indexOf(':') + 1); return went(id); }) || (used.length > 0 && [open.q, open.c].some(went));
+  };
+  function follow() {
+    if (dead) return; if (table) return table.follow(); if (turning) { setTimeout(follow, 300); return; }
+    const next = (queues.get(scopeId) || Promise.resolve()).then(async () => {
+      if (down) await down; if (dead || table) return; const [p, more, now] = await found(); if (down) await down; if (dead || table) return;
+      if (lacks(now)) { if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); } return; }
+      if (JSON.stringify([p, more, now]) === JSON.stringify([project, others, notes])) return; project = p; others = more; notes = now; await named(); if (dead || table) return;
+      const at = document.activeElement, name = (x) => side.contains(x) + (x.dataset.id ?? x.className + x.textContent), was = root.contains(at) && at.matches('button, a') && name(at), top = main.scrollTop; draw(); main.scrollTop = top;
+      if (was) ([...root.querySelectorAll('button, a')].find((x) => name(x) === was) || side.querySelector('.on'))?.focus({ preventScroll: true });
+    }).catch(() => {}); // with the next news
+    queues.set(scopeId, next);
+  }
+  const heard = onFiles('research', follow);
   // The same questions as a table, against the books: one word turns the page over, and back.
   let table = null, turning = false;
   async function over() {
@@ -155,16 +179,18 @@ export async function makeQuestions(o) {
     main.replaceChildren(...[h('div', { class: 'ask-claim' }, q.title ? h('button', { type: 'button', class: 'ask-up', 'data-id': q.id, onclick: () => goto(q, null) }, called(q)) : null, words(c, 'big', 'Claim', label), c.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(c) }, 'Remove')) : null), unsaid(c), both(c)].filter(Boolean));
   }
   side.addEventListener('keydown', (e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by || !e.target.matches('.ask-q, .ask-c')) return; e.preventDefault(); const all = [...side.querySelectorAll('.ask-q, .ask-c')], to = all[all.indexOf(e.target) + by]; to?.click(); });
-  try {
-    await queues.get(scopeId);
+  // As the archive has it now: [the project of these questions, the others, its notes].
+  async function found() {
     const all = (await o.api('GET', base)).projects;
-    project = o.ms
-      ? all.find((p) => p.manuscriptId === o.ms.id) || null
-      : (o.projectId ? all.find((p) => p.id === o.projectId) : null) || all.find((p) => !p.manuscriptId) || all[0] || null;
-    others = all.filter((p) => p.id !== project?.id && p.noteCount > 0);
-    if (project) { notes = (await o.api('GET', url())).notes; await named(); }
+    const p = o.ms
+      ? all.find((x) => x.manuscriptId === o.ms.id) || null
+      : (o.projectId ? all.find((x) => x.id === o.projectId) : null) || (project && all.find((x) => x.id === project.id)) || all.find((x) => !x.manuscriptId) || all[0] || null;
+    return [p, all.filter((x) => x.id !== p?.id && x.noteCount > 0), p ? (await o.api('GET', `${base}/${encodeURIComponent(p.id)}/notes`)).notes : []];
+  }
+  try {
+    await queues.get(scopeId); [project, others, notes] = await found(); await named();
     if (!dead) draw(); if (!dead && o.store?.get('table.' + scopeId, false) && notes.some((n) => n.kind === 'question')) await over();
   }
   catch (e) { if (!dead) { root.classList.add('empty'); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), say)); say.textContent = 'The questions could not be read. ' + e.message; } }
-  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), destroy() { table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
+  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), destroy() { heard(); table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
 }

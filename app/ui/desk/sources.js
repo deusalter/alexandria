@@ -1,6 +1,7 @@
 // The sources: a page of their own, or beside a piece of writing, where those it cites come first. One line finds them, and
 // takes a DOI, an ISBN, or references pasted from another program. The one chosen opens into its own printed entry, and is
 // mended there. Another service is asked only when you press the line that names it.
+import { afterYou } from '../js/bus.js';
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { match, rowsFrom } from './find-source.js';
@@ -81,6 +82,17 @@ export function makeSources(given) {
   // The citations have been read, or read again. The list is drawn anew, but not under your hand, nor while you write in it.
   let down = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
   function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field && at !== el)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
+  // Something else changed your sources. The rows say so at once; the list is drawn anew as soon as it is not in your hands.
+  let waiting = false; const held = () => { const at = document.activeElement; return down || rows.contains(at) || styled.contains(at); };
+  async function follow() {
+    if (!open || dead) return; const said = new Map(list.map((s) => [s.id, JSON.stringify(s)])); try { await load(); } catch { return; /* with the next news */ }
+    if (open && !dead && (list.length !== said.size || list.some((s) => s !== draft && said.get(s.id) !== JSON.stringify(s)))) catchUp();
+  }
+  function catchUp() {
+    if (!open || dead) return; if (!held()) { const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); return; }
+    for (const s of list) { const it = shown.find((x) => x.r && x.id === s.id); if (it && it.r.s !== s && JSON.stringify(it.r.s) !== JSON.stringify(s)) settle(s.id, s); }
+    if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; catchUp(); }); }
+  }
   // What was missing and no longer is goes, also while you are writing in another one.
   function tidy() { const still = new Set(o.missing().map((k) => 'missing ' + k)), at = shown[on]; shown = shown.filter((x) => { if (!String(x.id).startsWith('missing ') || still.has(x.id)) return true; x.el.remove(); return false; }); on = shown.indexOf(at); }
   function select(i) { shown[on]?.el.setAttribute('aria-selected', 'false'); on = i; const x = shown[on]; if (!x) { field.removeAttribute('aria-activedescendant'); return; } x.el.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', x.el.id); near(x.el); }
@@ -176,5 +188,5 @@ export function makeSources(given) {
   function resize() { if (open && !o.page) el.style.width = o.width() + 'px'; }
   async function show(by, id) { from = by || null; open = true; el.hidden = false; resize(); field.value = ''; field.focus({ preventScroll: true }); try { await load(); } catch (e) { rows.replaceChildren(h('p', { class: 'pp-none' }, e.message)); return; } if (!open) return; id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); draw(id); if (id) entry?.open(); }
   function close() { if (!open || o.page) return; commit(); if (el.contains(document.activeElement)) document.activeElement.blur(); leave(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
-  return { el, show, close, commit, resize, focus: () => field, draw: renew, get open() { return open; }, destroy() { dead = true; removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
+  return { el, show, close, commit, resize, focus: () => field, draw: renew, follow, get open() { return open; }, destroy() { dead = true; removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
 }

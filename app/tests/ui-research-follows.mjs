@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// Sources, questions, their table, templates and the people of a draft: what something else writes to them shows by itself,
+// and what you are writing there stays under your hands.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { equal, ok } from './helpers/bare.mjs';
+
+const only = process.argv[2]; // a word of the checks to run
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-follows-')), { check: each, finish } = createRunner(), check = (name, fn) => (!only || name.includes(only) ? each(name, fn) : null), errors = [];
+const put = (rel, words) => { const at = path.join(root, rel); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, words); };
+put('manuscripts/ms-a/01.md', 'Reyes came down to the quay. Ines called to Reyes. “Where is Will?” said Ines. Will was asleep, and Reyes let Will sleep. Ines laughed at Reyes, and Will woke. [@yates]');
+put('manuscripts/ms-a/manuscript.json', JSON.stringify({ id: 'ms-a', title: 'Salt', kind: 'novel', style: 'apa', parts: [], chapters: [{ id: 'ms-a/01', n: 1, title: 'The Quay', file: '01.md' }] }));
+const server = await startRealServer({ archiveDir: root, keepArchive: true }), browser = await launchBrowser();
+const send = async (method, url, body) => {
+  const res = await fetch(server.baseUrl + url, { method, headers: { ...server.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  ok(res.ok, `${method} ${url} answered ${res.status}`); return res.json();
+};
+try {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, server);
+  await c.addInitScript(() => {
+    const Plain = window.EventSource;
+    window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.listens = true; }); this.addEventListener('change', () => { window.told = (window.told || 0) + 1; }); } };
+  });
+  const open = async (hash) => { const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`, { timeout: 45000 }); await p.waitForFunction(() => window.listens); return p; };
+  /** Something else writes, and this window has been told and has had the time to do something about it. */
+  const elsewhere = async (p, doing) => { const n = await p.evaluate(() => window.told || 0), x = await doing(); await p.waitForFunction((k) => (window.told || 0) > k, n); await p.waitForTimeout(900); return x; };
+  const seen = (p, sel, text, there = true) => p.waitForFunction(([s, t, is]) => [...document.querySelectorAll(s)].some((x) => (x.value || x.textContent).includes(t)) === is, [sel, text, there]).catch(async () => { throw new Error(`${sel} ${there ? 'never said' : 'still says'} “${text}”: ${JSON.stringify(await p.locator(sel).evaluateAll((all) => all.map((x) => x.value || x.textContent)))}`); });
+  const inHand = (p) => p.evaluate(() => { const x = document.activeElement; return x.value || x.textContent; });
+
+  const { source } = await send('POST', '/api/scholar/sources', { id: 'yates', type: 'book', title: 'The Art of Memory', author: [{ family: 'Yates', given: 'Frances' }], issued: { 'date-parts': [[1966]] } });
+  const project = (await send('POST', '/api/scholar/projects', { title: 'Tides' })).project.id, notes = `/api/scholar/projects/${project}/notes`;
+  const note = async (kind, title, parentId = null, more = {}) => (await send('POST', notes, { kind, title, parentId, ...more })).note.id;
+  const q = await note('question', 'Who keeps the light?'), claim = await note('claim', 'The keeper does.', q);
+
+  await check('Sources: one added, changed and removed by something else', async () => {
+    const p = await open('sources'); await seen(p, '.src-what', 'The Art of Memory');
+    await send('POST', '/api/scholar/sources', { id: 'carson', type: 'book', title: 'The Edge of the Sea' }); await seen(p, '.src-what', 'The Edge of the Sea');
+    // An editor of your own writes the file.
+    const at = path.join(root, 'scholar'), file = fs.readdirSync(at, { recursive: true }).map((f) => path.join(at, f)).find((f) => /\.json$/.test(f) && fs.readFileSync(f, 'utf8').includes('The Edge of the Sea'));
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('The Edge of the Sea', 'Under the Sea-Wind')); await seen(p, '.src-what', 'Under the Sea-Wind'); await seen(p, '.src-what', 'The Edge of the Sea', false);
+    await send('DELETE', '/api/scholar/sources/carson'); await seen(p, '.src-what', 'Under the Sea-Wind', false); await p.close();
+  });
+
+  await check('Sources: the part you are writing in stays, the others say what is there now, and the list follows after you', async () => {
+    const p = await open('sources/' + source.id), title = p.locator('.part-title'); await title.waitFor(); await title.click(); await p.keyboard.press('End'); await p.keyboard.type(', again');
+    await elsewhere(p, async () => { await send('PATCH', '/api/scholar/sources/' + source.id, { publisher: 'Routledge', issued: { 'date-parts': [[1967]] } }); await send('POST', '/api/scholar/sources', { id: 'later', type: 'book', title: 'A Later One' }); });
+    equal(await inHand(p), 'The Art of Memory, again', 'what you write'); await seen(p, '.src-when', '1967');
+    await p.keyboard.type('.'); await p.keyboard.press('Enter'); await seen(p, '.src-what', 'A Later One'); await seen(p, '.src-what', 'The Art of Memory, again.');
+    const now = (await send('GET', '/api/scholar/sources')).sources.find((s) => s.id === source.id); equal([now.title, now.publisher, now.issued['date-parts'][0][0]], ['The Art of Memory, again.', 'Routledge', 1967], 'both are kept'); await p.close();
+  });
+
+  await check('a draft prints a citation as its source is now, while the list of sources is shut', async () => {
+    const p = await open('studio/ms-a/01'); await seen(p, '.ed-cite', '1967'); await send('PATCH', '/api/scholar/sources/' + source.id, { issued: { 'date-parts': [[1999]] } }); await seen(p, '.ed-cite', '1999'); await p.close();
+  });
+
+  await check('Questions: one more, other words, and one taken away', async () => {
+    const p = await open('questions/' + project); await seen(p, '.ask-q', 'Who keeps the light?'); await p.locator('.ask-q').first().focus();
+    const other = await note('question', 'Who built it?'); await seen(p, '.ask-q', 'Who built it?'); equal(await inHand(p), 'Who keeps the light?', 'the keyboard is where it was');
+    await send('PATCH', `${notes}/${other}`, { title: 'Who paid for it?' }); await seen(p, '.ask-q', 'Who paid for it?'); await send('DELETE', `${notes}/${other}`); await seen(p, '.ask-q', 'Who paid for it?', false); await p.close();
+  });
+
+  await check('Questions: what you are writing stays where it is, with the caret in it, and goes on being yours', async () => {
+    const p = await open('questions/' + project), field = p.locator('.new-supports'); await p.locator('.ask-c').first().click(); await field.click(); await p.keyboard.type('The log says'); await p.keyboard.press('ArrowLeft');
+    await note('evidence', 'The lamp was cold.', claim, { links: [{ ref: claim, relation: 'contradicts' }] }); await seen(p, '.ask-contradicts textarea', 'The lamp was cold.');
+    equal(await p.evaluate(() => [document.activeElement.value, document.activeElement.selectionStart]), ['The log says', 11], 'your line'); await p.keyboard.press('End'); await p.keyboard.type(' so.'); await p.keyboard.press('Enter'); await seen(p, '.ask-supports textarea', 'The log says so.'); await p.close();
+  });
+
+  await check('Questions: a claim taken away while you write in it is there again, with your words', async () => {
+    const mine = await note('claim', 'Nobody does.', q), p = await open('questions/' + project); await p.locator('.ask-c', { hasText: 'Nobody does.' }).first().click(); await p.locator('.ask-claim textarea').click(); await p.keyboard.press('End'); await p.keyboard.type(' Not any more.');
+    await elsewhere(p, () => send('DELETE', `${notes}/${mine}`)); equal(await inHand(p), 'Nobody does. Not any more.', 'under your hands'); await p.locator('.ask-claim textarea').blur();
+    await waitForCondition(async () => (await send('GET', notes)).notes.some((n) => n.id === mine && n.title === 'Nobody does. Not any more.' && n.parentId === q), 'kept', 10000); await seen(p, '.ask-c', 'Nobody does. Not any more.'); equal(await p.locator('.ask-say').textContent(), '', 'nothing went wrong');
+    // Only looked at, it goes when you are out of it.
+    await p.locator('.ask-claim textarea').click(); await elsewhere(p, () => send('DELETE', `${notes}/${mine}`)); equal(await inHand(p), 'Nobody does. Not any more.', 'you are in it'); await p.locator('.ask-claim textarea').blur(); await seen(p, '.ask-c', 'Nobody does.', false); await p.close();
+  });
+
+  await check('the table: another question stands in it, and the words you look for stay', async () => {
+    const p = await open('questions/' + project); await p.click('.ask-ways button'); await p.waitForSelector('.rt'); await note('question', 'Is it lit in summer?'); await seen(p, '.rt-q', 'Is it lit in summer?');
+    await p.fill('.rt-add', 'Mem'); await p.focus('.rt-add'); await elsewhere(p, () => note('question', 'And in winter?')); equal(await inHand(p), 'Mem', 'what you look for');
+    await p.keyboard.press('Escape'); await p.locator('.rt th[data-q]').first().focus(); await seen(p, '.rt-q', 'And in winter?'); await p.close();
+  });
+
+  const { template } = await send('POST', '/api/templates', { name: 'Walk', kind: 'note', content: 'Where did you go?\n' });
+  await check('Templates: one that comes, and one that has another name', async () => {
+    const p = await open('human-memory/templates'); await seen(p, '.tp-row', 'Walk'); const made = (await send('POST', '/api/templates', { name: 'Tide', kind: 'note', content: 'High or low?\n' })).template; await seen(p, '.tp-row', 'Tide');
+    await p.locator('.tp-row', { hasText: 'Walk' }).focus(); await send('PUT', '/api/templates/file', { id: made.id, expectedRev: made.rev, name: 'Ebb' }); await seen(p, '.tp-row', 'Ebb'); await seen(p, '.tp-row', 'Tide', false); equal((await inHand(p)).trim(), 'Walk', 'the keyboard'); await p.close();
+  });
+
+  await check('a template that is open follows its file, and what you write in it then is kept in it', async () => {
+    const p = await open('human-memory/templates/' + template.id.split('/').map(encodeURIComponent).join('/')); await seen(p, '.ns-body', 'Where did you go?'); const now = (await send('GET', '/api/templates/file?id=' + encodeURIComponent(template.id))).template;
+    await send('PUT', '/api/templates/file', { id: template.id, expectedRev: now.rev, page: 'Where did you go, and with whom?\n' }); await seen(p, '.ns-body', 'and with whom?');
+    await p.locator('.ns-body').getByText('and with whom?').click(); await p.keyboard.press('End'); await p.keyboard.type(' Say.');
+    await waitForCondition(async () => (await send('GET', '/api/templates/file?id=' + encodeURIComponent(template.id))).template.page.includes('and with whom? Say.'), 'kept', 10000); equal((await send('GET', '/api/templates')).templates.length, 2, 'no second one beside it'); await p.close();
+  });
+
+  await check('People: what is said of them elsewhere stands there, but not while you write a name', async () => {
+    const p = await open('studio/ms-a/01'); await p.waitForSelector('.cm-content'); await p.locator('.cm-content').click(); await p.keyboard.press('Alt+o'); await seen(p, '.pl-name', 'Will'); const url = '/api/manuscripts/ms-a/people';
+    const say = async (change) => { const { rev, said } = await send('GET', url); await send('PUT', url, { rev, said: change(said) }); };
+    await say((x) => ({ ...x, not: [...(x.not || []), 'Will'] })); await seen(p, '.pl-name', 'Will', false); await p.click('.pl-line:has(.pl-name:text-is("Reyes")) .pl-name'); await p.locator('.pl-add').fill('The capt');
+    await elsewhere(p, () => say((x) => ({ ...x, not: [] }))); equal([await inHand(p), await p.locator('.pl-name', { hasText: 'Will' }).count()], ['The capt', 0], 'while you write'); await p.locator('.pl-add').fill(''); await seen(p, '.pl-name', 'Will'); await p.close();
+  });
+
+  await check('no script failed', () => equal(errors, [], 'errors'));
+} catch (e) { console.error(e); process.exitCode = 1; } finally { await browser.close(); await server.stop(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+if (finish()) process.exitCode = 1;
