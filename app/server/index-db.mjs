@@ -14,6 +14,7 @@ import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { madeOf } from './sync/made.mjs';
 import { watchTree } from './watch-tree.mjs';
 
 export const SCHEMA_VERSION = 6;
@@ -2604,7 +2605,7 @@ export class ArchiveIndex extends EventEmitter {
           maybeSyncArtifact = true;
           break;
         }
-        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json') {
+        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || madeOf(rel)) {
           try {
             const abs = path.join(this.archiveDir, ...rel.split('/'));
             const st = await safeStat(abs);

@@ -30,6 +30,7 @@ const look = (title, made) => ({ graph: 'planet', title, colours: { fog: '#8d99a
 const morning = (at, title) => ({ day: '2026-05-01', at, agent: 'claude', stands: '', do: [{ verb: 'morning.compose', title }] });
 const jpeg = (n) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, n)]);
 const json = (x) => JSON.stringify(x, null, 2);
+const both = (a, b) => `<<<<<<< HEAD\n${json(a)}\n=======\n${json(b)}\n>>>>>>> other\n`;
 const COPY = '.sync-conflict-20260502-101010-ABCDEFG';
 
 /** An archive with these files; `pass` lets the sync look at it; `files` are the names in a folder. */
@@ -175,11 +176,73 @@ try {
   });
 
   await check('git wrote two into one file: the same', async () => {
-    const both = (a, b) => `<<<<<<< HEAD\n${json(a)}\n=======\n${json(b)}\n>>>>>>> other\n`;
     const a = await made('git', { 'errands/e-001.json': both(errand('Who?'), errand('Where?')), 'mornings/2026-05-01.json': both(morning('2026-05-01T06:00:00.000Z', 'Early'), morning('2026-05-01T08:00:00.000Z', 'Late')) });
     quiet(await a.pass());
     assert.deepEqual((await listErrands(a.dir)).map((e) => e.question).sort(), ['Where?', 'Who?']);
     assert.equal((await readMorning(a.dir, '2026-05-01')).do[0].title, 'Late');
+  });
+
+  await check('git wrote two looks into one file before the picture came: both are there when it has', async () => {
+    const a = await made('git-waits', { 'compositions/harbour.json': both(look('Harbour', '1'), look('Harbour', '2')) });
+    await a.pass();
+    await fs.writeFile(a.at('compositions/harbour.jpg'), jpeg(1));
+    quiet(await a.pass());
+    assert.deepEqual((await listCompositions(a.dir)).map((c) => c.made).sort(), ['1', '2']);
+  });
+
+  await check('looks that iCloud and OneDrive copied: under their own names, whatever the copy is called', async () => {
+    for (const [i, name] of ['harbour 2', 'harbour (1)', 'harbour - Copy', 'harbour-MacBook-Pro'].entries()) {
+      const a = await made(`cloud-${i}`, { 'compositions/harbour.json': look('Harbour', '1'), 'compositions/harbour.jpg': jpeg(1), [`compositions/${name}.json`]: look('Harbour', '2'), [`compositions/${name}.jpg`]: jpeg(2) });
+      quiet(await a.pass());
+      assert.deepEqual((await listCompositions(a.dir)).map((c) => c.made).sort(), ['1', '2'], name);
+      const other = (await a.files('compositions')).find((n) => /-[0-9a-f]{6}\.jpg$/.test(n));
+      assert.ok((await fs.readFile(a.at(`compositions/${other}`))).equals(jpeg(2)), 'its own picture');
+    }
+  });
+
+  await check('an errand that read on is not put back by the other computer, where you only looked at it', async () => {
+    const read = (n) => Array.from({ length: 2 }, (_, i) => ({ id: `p${i + 1}`, state: i < n ? 'read' : 'todo' }));
+    const on = errand('Who?', { at: '2026-05-01T10:05:00.000Z', calls: { planned: 4, made: 4, ceiling: 5 }, parts: read(2), earlier: [{ answered: 'partly', claims: [claim('c1', 'Half')] }], answer: { answered: 'yes', claims: [claim('c2', 'All of it')] } });
+    const looked = errand('Who?', { at: '2026-05-01T10:06:00.000Z', seenAt: '2026-05-01T10:06:00.000Z', calls: { planned: 2, made: 2, ceiling: 5 }, parts: read(1), answer: { answered: 'partly', claims: [claim('c1', 'Half', 'left')] } });
+    const out = [];
+    for (const [i, [here, there]] of [[on, looked], [looked, on]].entries()) {
+      const a = await made(`read-on-${i}`, { 'errands/e-001.json': here, [`errands/e-001${COPY}.json`]: there });
+      quiet(await a.pass());
+      const got = await a.read('errands/e-001.json');
+      assert.deepEqual([got.calls.made, got.answer.claims[0].text, got.earlier[0].claims[0].state], [4, 'All of it', 'left']);
+      out.push(json(got));
+    }
+    assert.equal(out[0], out[1]);
+  });
+
+  await check('two agents asked together: what you took and left on either computer, and one conversation, whoever answered first where', async () => {
+    const c = (id, state, more = {}) => ({ id, text: `Claim ${id}`, evidence: [], state, ...more });
+    const turn = (n, by, claims, status = claims ? 'done' : 'streaming') => ({ id: `turn-${n}`, by, text: (claims || []).map((x) => x.text).join('\n\n'), status, ...(claims ? { claims } : {}) });
+    const two = (agent, first, second) => ({ ...talk(['Who?']), agent, two: ['claude', 'codex'], participants: ['claude', 'codex'], updatedAt: '2026-05-01T12:00:00.000Z', turns: [{ id: 'turn-1', by: 'you', text: 'Who?', status: 'done' }, turn(2, 'claude', first), turn(3, 'codex', second)] });
+    const states = (t) => t.turns.flatMap((x) => (x.claims || []).flatMap((y) => [y.state, y.proposalId, y.said?.state].filter(Boolean)));
+    const said = (state) => ({ said: { by: 'codex', stance: 'disagree', why: 'No.', evidence: [], state } });
+    for (const [i, [one, other, want]] of [
+      [two('claude', [c('c1', 'left'), c('c2', 'open')], [c('c1', 'open')]), two('claude', [c('c1', 'open'), c('c2', 'taken', { proposalId: 'p-1' })], [c('c1', 'open')]), ['left', 'taken', 'p-1', 'open']],
+      [two('claude', [c('c1', 'open', said('left'))], null), two('claude', [c('c1', 'open', said('open'))], null), ['open', 'left']],
+      [two('claude', [c('c1', 'open')], null), two('codex', null, null), ['open']],
+      [two('claude', [c('c1', 'open')], null), two('codex', null, [c('c1', 'left')]), ['open', 'left']],
+    ].entries()) {
+      const out = [];
+      for (const [j, [here, there]] of [[one, other], [other, one]].entries()) {
+        const a = await made(`two-${i}-${j}`, { 'summons/s-01.json': here, [`summons/s-01${COPY}.json`]: there });
+        quiet(await a.pass());
+        assert.deepEqual(await a.files('summons'), ['s-01.json'], `${i}: one conversation`);
+        assert.deepEqual(states(await a.read('summons/s-01.json')), want, String(i));
+        out.push(json(await a.read('summons/s-01.json')));
+      }
+      assert.equal(out[0], out[1], 'whichever lay under the name');
+    }
+  });
+
+  await check('two settings: what one of them does not say is as if it said no, and both computers come to the same', async () => {
+    assert.equal(leastOf({ mode: 'daily', perDay: 3 }, { perDay: 2 }).mode, 'off');
+    const [on, off] = [{ agent: 'codex', localEmbeddings: { enabled: true, model: 'small' } }, { agent: 'claude', localEmbeddings: { enabled: false, model: null } }];
+    for (const least of [leastOf(on, off), leastOf(off, on)]) assert.deepEqual([least.agent, least.localEmbeddings.enabled], ['claude', false]);
   });
 
   await check('a copy that has not come whole is left alone until it has', async () => {
