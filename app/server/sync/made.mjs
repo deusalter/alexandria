@@ -7,6 +7,8 @@ import path from 'node:path';
 import { atomicWriteFile, atomicWriteJson, copyToTrash, moveToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { hashOf, otherId } from '../given-ids.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { withManuscriptLock } from '../manuscripts/paths.mjs';
+import { settleDraft } from './chapters.mjs';
 import { listOfDraft } from './drafts.mjs';
 import { researchOf } from './research.mjs';
 import { copyIn } from './pages.mjs';
@@ -19,6 +21,7 @@ const PLACES = [
   ['settings', /^discoveries\/(settings)\.json$/],
   ['look', /^compositions\/([a-z0-9-]+)\.json$/],
   ['picture', /^compositions\/([a-z0-9-]+)\.jpg$/],
+  ['draft', /^manuscripts\/(ms-[a-z0-9-]+)\/manuscript\.json$/i],
   ['morning', /^mornings\/(\d{4}-\d{2}-\d{2})\.json$/],
 ];
 /** What you and the app write in one file, and where both of two versions can stay. */
@@ -182,6 +185,7 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
   const written = kind === 'written' ? writtenOf(rel) : null;
   const inTurn = written
     ? (fn) => written.inTurn(base, fn)
+    : kind === 'draft' ? (fn) => withManuscriptLock(base, id, fn)
     : (fn) => withArchiveLock(base, NUMBERED[kind] && kind !== 'discovery' ? NUMBERED[kind].folder : /^(?:discovery|settings)$/.test(kind) ? 'connections' : kind, fn);
   return inTurn(async () => {
     let mine, theirs;
@@ -197,7 +201,7 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
       await copyToTrash(base, file);
       await atomicWriteJson(file, mine);
     }
-    const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
+    const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { draft: settleDraft, look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
     if (written ? !(await settleWritten(base, file, mine, theirs, written)) : !(await settle(base, file, mine, theirs, id, copyAbs && path.basename(copyAbs)))) return false;
     if (copyAbs) await moveToTrash(base, copyAbs);
     return true;
