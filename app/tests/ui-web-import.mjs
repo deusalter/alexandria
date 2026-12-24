@@ -10,6 +10,8 @@ import {
   startRealServer,
   launchBrowser,
   createRunner,
+  createSampleEpub,
+  importEpubApi,
   waitForCondition,
 } from './ui-harness.mjs';
 import { importWebPage } from '../server/import/web.mjs';
@@ -207,6 +209,23 @@ try {
     ok(JSON.stringify(afterYesText).includes('Second edition accepted.'), 'Yes must replace with newer copy');
     const corpusAfter = await (await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers })).json();
     ok((corpusAfter.annotations || []).some((a) => a.workId === saved.work.id && a.note === 'My own marginal note.'), 'Personal mark/note must stay intact after Yes');
+  });
+
+  await runner.check('an address you have typed stays when a book comes from elsewhere, and the book is shown when its line is closed', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
+    await page.locator('.lib-from').click();
+    await page.locator('.menu-list [role=menuitem]', { hasText: 'A web page' }).click();
+    const input = page.locator('.adding-url-in'), book = page.locator('.shelf [role=option][aria-label^="Northern Soundings"]');
+    await input.fill('https://example.org/half-an-addr');
+    await page.locator('.shelf').focus(); // the keyboard is elsewhere
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).on('elsewhere', () => { window.__came = true; }));
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Northern Soundings', author: 'Ada Marsh' }), 'soundings.epub', srv.token);
+    await page.waitForFunction(() => window.__came);
+    await page.waitForTimeout(900); // as long as it takes to be read and drawn
+    ok(await input.isVisible() && await input.inputValue() === 'https://example.org/half-an-addr', 'the address is gone');
+    await input.focus();
+    await page.keyboard.press('Escape');
+    await book.waitFor({ state: 'attached' });
   });
 
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

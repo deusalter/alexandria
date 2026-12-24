@@ -132,7 +132,7 @@ export async function bring(first) {
   while (menuOpen() || pressing('#main')) await new Promise(done => setTimeout(done, 150));
   if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
-  if (document.activeElement?.classList.contains('adding-url-in')) return;
+  if (document.querySelector('.adding-url-in:is(:focus, :not(:placeholder-shown))')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
