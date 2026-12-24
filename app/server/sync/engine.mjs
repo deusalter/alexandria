@@ -31,7 +31,6 @@ import {
   parseConflictFilename,
 } from './names.mjs';
 import { copyIn } from './pages.mjs';
-import { unfinishedPair } from '../check/scan.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
@@ -1006,6 +1005,7 @@ async function syncConflict(base, conflictId) {
 
 // An unfinished save the archive check found beside its page: two versions, settled like any other two.
 async function unfinishedConflict(base, id) {
+  const { unfinishedPair } = await import('../check/index.mjs');
   const pair = await unfinishedPair(base, id);
   if (!pair) return null;
   const { item, saved, other } = pair;

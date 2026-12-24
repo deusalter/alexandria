@@ -198,7 +198,7 @@ await check('a cover you chose is not traded for the book’s own', async () => 
   await fs.writeFile(file, JSON.stringify({ ...meta, coverCustom: true }));
   await lose(dir, `${book}/cover.png`);
   const { items } = await run(dir);
-  assert.deepEqual([items[0].problem, items[0].fix.kind], ['Its cover is gone.', 'open']);
+  assert.deepEqual([items[0].problem, items[0].fix.kind], ['Its cover is gone. No copy was found.', 'open']);
   await close(dir);
 });
 
@@ -213,7 +213,7 @@ await check('what cannot be brought back stays listed, and the rest is back', as
   assert.equal((await getCheck(dir)).items[0].fix.label, 'Bring it back');
   assert.equal((await resolveCheck(dir, { id: items[0].id })).done, 'Part of it is back; the rest is still listed.');
   assert.equal((await all(path.join(dir, book)))['text/004.json'], files['text/004.json']);
-  assert.deepEqual((await run(dir)).items.map((i) => i.problem), ['Its cover is gone.']);
+  assert.deepEqual((await run(dir)).items.map((i) => i.problem), ['Its cover is gone. No copy was found.']);
   await close(dir);
 });
 
@@ -249,7 +249,7 @@ await check('a chapter that cannot go back to its own place is not written over,
   }
   // One of that name with other words is no copy of it, and neither is a file that no page is read from.
   await put('002', String(two).replace('Read otherwise then.', 'Read in a third way.')); await put('003', two); await fs.writeFile(path.join(dir, book, 'text/003.json.bak'), two);
-  assert.deepEqual((await run(dir)).items.map((i) => [i.problem, i.fix.kind]), [['The chapter “The Counterpane” is gone.', 'open']]);
+  assert.deepEqual((await run(dir)).items.map((i) => [i.problem, i.fix.kind]), [['The chapter “The Counterpane” is gone. No copy was found.', 'open']]);
   await fs.rm(path.join(dir, book, 'text/003.json.bak'));
   // One book whole again, and one of which only a part comes back.
   const other = await importBuffer(dir, epub({ title: 'The Lighthouse', chapters: CHAPTERS.map(([n, t]) => [`${n} again`, `${t} Once more.`]) }), 'light.epub');
