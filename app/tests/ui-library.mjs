@@ -96,6 +96,20 @@ try {
   });
   await page.close();
 
+  await runner.check('beside the shelf a long name of a group is cut and told whole, and the wheel there moves the shelf', async () => {
+    const p = await open(500, [1280, 800]), names = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'A name that goes on for four lines or more, though it stands over a hundred books and no other', 'Everything that is left'];
+    await p.evaluate(async (names) => { const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id);
+      await window.alexandria.direct([{ agent: 'claude', verb: 'library.group', target: { surface: 'library' }, params: { title: 'By what they look at', groups: names.map((name, i) => ({ name, ids: ids.slice(i * 100, i * 100 + 100) })) }, reason: 'Because.' }]); }, names);
+    await p.waitForFunction(() => /^Voyages/.test(document.querySelector('.lib-index:not([hidden]) button')?.textContent || ''));
+    const list = await p.evaluate(() => { const all = [...document.querySelectorAll('.lib-index button')], nav = document.querySelector('.lib-index'); return { wide: nav.offsetWidth, most: 150 * parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')), said: all.map((b) => b.textContent), titles: all.map((b) => b.title), out: all.filter((b) => b.offsetLeft < 0 || b.offsetLeft + b.offsetWidth > nav.offsetWidth + 1).length }; });
+    ok(list.wide <= list.most + 1 && !list.out, `the names take ${list.wide} of ${list.most} px`); ok(list.said.join('|') === names.join('|'), 'not whole for a screen reader: ' + list.said);
+    ok(list.titles.join('|') === ['', ...names.slice(1)].join('|'), 'the titles are ' + list.titles.join('|'));
+    await p.locator('.shelf').focus(); await p.keyboard.press('Home'); await p.waitForFunction(() => document.querySelector('.shelf').scrollTop < 1);
+    const at = await p.locator('.lib-index button', { hasText: 'Undated' }).boundingBox(); await p.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await p.mouse.wheel(0, 100);
+    let s = 0, h = 1; await waitForCondition(async () => { [s, h] = await p.locator('.shelf').evaluate((e) => [e.scrollTop, e.querySelector('.m-row').getBoundingClientRect().height]); return s > 98 && Math.abs(s / h - Math.round(s / h)) < .02; }, 'the wheel').catch(() => { throw new Error(`one notch over the names went ${s.toFixed(0)} px, ${(s / h).toFixed(2)} rows`); });
+    await p.close();
+  });
+
   await runner.check('which books: all, or one of your collections, and the choice is kept', async () => {
     const p = await open(10, [1280, 800]); await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Sea', exact: true }).click();
     await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 3); ok(!(await wrong(p)).length, (await wrong(p)).join()); await p.close();
