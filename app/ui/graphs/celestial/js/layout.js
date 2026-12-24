@@ -187,7 +187,7 @@ export function buildSky(A, N, seed) {
       rho[c] = Math.max(17 * DEG, Math.min(28 * DEG, rhoP * Math.pow(ratio, 0.25)));
     }
   } else {
-    const few = C <= 5, rhoP = (few ? 34 : C <= 12 ? 26.5 : 25) * DEG; // a few have the sky to themselves
+    const few = C <= 7, rhoP = (few ? 34 : C <= 12 ? 26.5 : 25) * DEG; // a few have the sky to themselves
     rho[P] = rhoP;
     let sumD = 0;
     for (let c = 0; c < C; c++) if (c !== P) {
