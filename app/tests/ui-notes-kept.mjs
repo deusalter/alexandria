@@ -228,6 +228,20 @@ try {
     await waitForCondition(() => page.evaluate(() => /translateY\(-?0px\)/.test(document.querySelector('.mg').style.transform)), 'the margin stayed behind');
   });
 
+  await runner.check('a file that begins with a sign nobody sees shows its properties, and keeps the sign', async () => {
+    put('Garden/Signed.md', '\uFEFF---\nstatus: draft\n---\n\nIts words.\n');
+    put('Garden/Headed.md', '\uFEFF## At the wall\n\nWarm.\n');
+    await at('/n/Garden/Signed.md');
+    await page.locator('.sheet .md-front', { hasText: 'draft' }).waitFor();
+    must(!(await page.textContent('.sheet')).includes('---'), 'its properties stand there as words');
+    await page.locator('.sheet .md-block', { hasText: 'Its words.' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' And more.');
+    await waitForCondition(() => read('Garden/Signed.md') === '\uFEFF---\nstatus: draft\n---\n\nIts words. And more.\n', 'the file is not as it was: ' + JSON.stringify(read('Garden/Signed.md')));
+    await at('/n/Garden/Headed.md');
+    await page.locator('.sheet h3', { hasText: /^At the wall$/ }).waitFor();
+  });
+
   await runner.check('what a line leads to stays beside it while you write in it, and can be pressed from there', async () => {
     const long = 'Words that fill the line before the link comes, so that it is in the second one. ';
     put('Garden/Path.md', long + 'See [[Garden/Seen|what was seen]] there.\n\nThen [[Seen]] again.\n');

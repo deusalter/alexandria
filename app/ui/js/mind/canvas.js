@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
-import { extractBlockSlice, extractHeadingSlice, onlyShown } from './embed.js';
+import { extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
 import { ask, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, opensPage } from './markdown.js';
@@ -264,8 +264,9 @@ function edgeGeometry(from, to, edge) {
   return { d, midX, midY };
 }
 
-function makeReadOnlyCtx(P, currentPath) {
-  const web = s => /^(https?|mailto):/i.test(s);
+/** currentPath: the file the words are written in, which its links are meant from: the canvas, or the note a card shows. */
+function makeReadOnlyCtx(P, currentPath, picture) {
+  const web = s => /^\s*(https?|mailto):/i.test(s);
   const plain = s => {
     try {
       return decodeURIComponent(s);
@@ -273,17 +274,18 @@ function makeReadOnlyCtx(P, currentPath) {
       return s;
     }
   };
-  return {
+  const ctx = {
     link: (target, shown) => {
       const [rawTarget, ...subParts] = String(target || '').split('#');
       const clean = rawTarget.replace(/^\/+/, '');
       const hash = subParts.length ? '?at=' + encodeURIComponent(subParts.join('#')) : '';
-      const fallbackPath = clean ? (/\.[a-z0-9]+$/i.test(clean) ? clean : clean + '.md') : '';
+      const fallbackPath = clean ? (/\.[a-z0-9]+$/i.test(clean) ? clean : clean + '.md') : isNote(currentPath) ? currentPath : '';
+      if (!fallbackPath) return h('span', null, shown); // a heading of the canvas itself, which has none
       return h(
         'a',
         {
           class: 'wl',
-          href: fallbackPath ? toNote(fallbackPath) + hash : '#',
+          href: toNote(fallbackPath) + hash,
           onclick: e => {
             if (!rawTarget) return;
             e.preventDefault();
@@ -292,11 +294,9 @@ function makeReadOnlyCtx(P, currentPath) {
               .then(res => {
                 const resolved = res && res.resolvedPath;
                 if (resolved) go(toNote(resolved) + hash);
-                else if (fallbackPath) go(toNote(fallbackPath) + hash);
+                else go(toNote(fallbackPath) + hash);
               })
-              .catch(() => {
-                if (fallbackPath) go(toNote(fallbackPath) + hash);
-              });
+              .catch(() => go(toNote(fallbackPath) + hash));
           },
         },
         shown,
@@ -317,14 +317,22 @@ function makeReadOnlyCtx(P, currentPath) {
       ),
     address: (href, kids) =>
       web(href)
-        ? h('a', { href, target: '_blank', rel: 'noreferrer noopener' }, kids)
-        : h('span', null, kids),
+        ? h('a', { href: href.trim(), target: '_blank', rel: 'noreferrer noopener' }, kids)
+        : ctx.link(plain(href.trim()), kids.map(k => k.textContent ?? k).join('')),
+    // A picture is shown; anything else is named, and leads there.
     embed: (target, alt) => {
-      const [t] = String(target || '').split('|');
-      return h('span', { class: 'wl' }, alt || plain(t));
+      const it = parseEmbedTarget(target, alt), file = plain(it.filePart), name = it.alt || plain(it.targetPart);
+      if (web(it.targetPart) || !PICTURE.test(file)) return ctx.address(it.targetPart, [name]);
+      const el = ctx.link(file, name);
+      ask('/api/notes/resolve', { target: file, from: currentPath || '' }).then(
+        res => res?.resolvedPath && el.replaceWith(picture(res.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height })),
+        () => {}, // its name stays
+      );
+      return el;
     },
     tick: () => {},
   };
+  return ctx;
 }
 
 function renderMarkdownInto(container, src, ctx) {
@@ -502,7 +510,7 @@ export async function canvasView(P, n, tools, before = null) {
     }
     const at = document.activeElement;
     retire();
-    await canvasView(P, now, tools, { leaf, tx, ty, zoom, moves, focus: at === viewport ? '' : leaf.contains(at) ? at.closest('.cv-node')?.dataset.nodeId : null });
+    await canvasView(P, now, tools, { leaf, tx, ty, zoom, moves, button: buttons().indexOf(at), focus: at === viewport ? '' : leaf.contains(at) ? at.closest('.cv-node')?.dataset.nodeId : null });
   }
   /** The file changed while this is open. */
   async function catchUp() {
@@ -684,7 +692,7 @@ export async function canvasView(P, n, tools, before = null) {
     }
   }
 
-  const mdCtx = makeReadOnlyCtx(P, P.path);
+  const mdCtx = makeReadOnlyCtx(P, P.path, picture);
   const placeNode = nd => {
     nd.el.style.left = `${Math.round(nd.x)}px`;
     nd.el.style.top = `${Math.round(nd.y)}px`;
@@ -770,6 +778,7 @@ export async function canvasView(P, n, tools, before = null) {
       } else if (cleanPath && isNote(cleanPath)) {
         let shown = null,
           asked = 0;
+        const itsCtx = makeReadOnlyCtx(P, cleanPath, picture);
         el.again = (turn = ++asked) => ask('/api/notes/file', { path: cleanPath })
           .then(res => {
             if (!el.isConnected || turn !== asked) return; // an older answer may come after a newer one
@@ -784,7 +793,7 @@ export async function canvasView(P, n, tools, before = null) {
               const found = extractHeadingSlice(slice, subpath.slice(1));
               if (found != null) slice = found;
             }
-            renderMarkdownInto(body, slice, mdCtx);
+            renderMarkdownInto(body, slice, itsCtx);
           })
           .catch(err => {
             if (err?.status !== 404 || turn !== asked) return;
@@ -827,9 +836,14 @@ export async function canvasView(P, n, tools, before = null) {
       reads(false);
     });
 
-    // Pointer drag to move a node (and enclosed children when dragging a group without Alt).
+    // Pointer drag to move a node (and enclosed children when dragging a group without Alt). A link in it is taken hold of
+    // like the rest of the card, and followed when you press it and stay.
+    let dropped = false;
+    el.addEventListener('dragstart', e => e.preventDefault());
+    el.addEventListener('click', e => dropped && (e.preventDefault(), e.stopPropagation()), true);
     el.addEventListener('pointerdown', e => {
-      if (e.button !== 0 || e.target.closest('a, button')) return;
+      if (e.button !== 0 || e.target.closest('button')) return;
+      const onLink = !!e.target.closest('a');
       e.stopPropagation();
       const inWords = !!e.target.closest('.cv-body');
       if (el.classList.contains('is-read')) {
@@ -837,7 +851,7 @@ export async function canvasView(P, n, tools, before = null) {
         getSelection().removeAllRanges();
         reads(false);
       }
-      el.focus({ preventScroll: true });
+      if (!onLink) el.focus({ preventScroll: true });
       const startX = e.clientX;
       const startY = e.clientY;
       const beforeSnap = snapshotPositions();
@@ -864,6 +878,7 @@ export async function canvasView(P, n, tools, before = null) {
         if (!dragging) {
           dragging = true;
           el.classList.add('is-dragging');
+          if (onLink) getSelection().removeAllRanges(), el.focus({ preventScroll: true });
         }
         for (const o of origins) {
           o.nd.x = Math.round(o.x + dx);
@@ -879,6 +894,8 @@ export async function canvasView(P, n, tools, before = null) {
         removeEventListener('pointercancel', onUp);
         el.classList.remove('is-dragging');
         if (dragging) {
+          dropped = true; // the press that ends here is no press on the link
+          setTimeout(() => (dropped = false));
           commitMove(
             beforeSnap,
             origins.map(o => o.nd.id),
@@ -1047,11 +1064,13 @@ export async function canvasView(P, n, tools, before = null) {
   );
 
   const leaf = before?.leaf || h('div', { class: 'ns is-canvas' });
+  const buttons = () => [...leaf.querySelectorAll('.ns-head button')];
   leaf.replaceChildren(h('header', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, titleText), toolbar, moreBtn), viewport);
   if (before) {
     ({ tx, ty, zoom } = before);
     applyTransform();
     if (before.focus != null) (byId.get(before.focus)?.el || viewport).focus({ preventScroll: true });
+    else buttons()[before.button]?.focus({ preventScroll: true });
   } else {
     P.leaf.append(leaf);
     requestAnimationFrame(fitView);
