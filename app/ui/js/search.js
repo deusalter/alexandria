@@ -84,9 +84,9 @@ async function notes(words, signal) {
 }
 /** A note as it is on its page, from the first part that says it. Its links are words here. */
 async function readNote(x, was) {
-  const by = terms, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
-  if (by !== terms) return; // you ask for something else by now
-  x.src = src; if (was?.src === src) { x.drawn = was.drawn; x.dress = was.dress; return; } // as it stood
+  const by = typed, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
+  if (by !== typed) return; // you ask for something else by now
+  x.src = src; if (was?.drawn && was.src === src) { x.drawn = was.drawn; x.dress = was.dress; return; } // as it stood
   if (all[0]?.kind === 'head' && fold(asRead(src.slice(all[0].start, all[0].end))).trim() === fold(x.name).trim()) all.shift(); // its name stands above it
   const at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
@@ -248,11 +248,28 @@ let soon = 0; // the list is a moment behind the typing
 /** Brings the list up to what is typed, now: a key pressed straight after typing is about the new list. */
 function upToDate() { if (!soon) return; clearTimeout(soon); soon = 0; if (!host.hidden) look(); }
 const painted = some => some.map(([t, is]) => (is ? h('mark', null, t) : t)), text = (s, most, by = terms) => painted(marked(s, by, most));
-/** A passage on its one line: what was found is in view, however short the line is. */
-const inLine = s => {
-  const room = list.clientWidth / 8 - 10, whole = marked(s, terms, 150), upTo = whole.slice(0, whole.findIndex(p => p[1]) + 1).map(p => p[0]).join('').length, some = upTo > room ? marked(s, terms, 150, Math.max(6, Math.round(room / 2.3))) : whole; // room: about how many letters stand before its soft end
-  return [some.length && !s.startsWith(some.map(p => p[0]).join('')) ? '…' : '', ...painted(some)];
-};
+/** A passage on its one line, from a little before what was found, or from at most `ahead` letters before it. */
+const inLine = (s, ahead) => { const some = marked(s, terms, 150, ahead); return [some.length && !s.startsWith(some.map(p => p[0]).join('')) ? '…' : '', ...painted(some)]; };
+let wide = 0; // the list, when its lines were cut
+/** What was found is in view, however short the line is and however wide its letters: where it would stand past the soft end, the line begins closer to it. */
+function cutLines(lines) {
+  wide = list.clientWidth; const soft = 32 * (parseFloat(getComputedStyle(list).getPropertyValue('--ax-scale')) || 1);
+  for (let again = 0; again < 3 && lines.length; again++) {
+    const past = [];
+    for (const el of lines) {
+      const at = el.querySelector('mark'); if (!at || (el.dir === 'rtl' && el.scrollWidth <= el.clientWidth + 2)) continue; // one that runs from the right stands at the left while all of it has room
+      const line = el.getBoundingClientRect(), r = at.getBoundingClientRect(), rtl = el.dir === 'rtl', before = rtl ? line.right - r.right : r.left - line.left, room = line.width - soft;
+      if (before <= 0 || before + Math.min(r.width, room / 2) <= room) continue;
+      const read = document.createRange(); read.setStart(el, 0); read.setEndBefore(at);
+      const after = Math.min(Math.max(el.scrollWidth - before, r.width), room * .57); // what comes from there on has its part of the line, and no more than it needs
+      past.push([el, Math.max(2, Math.floor(read.toString().length * (room - after) / before * (again < 2 ? .95 : .5)))]);
+    }
+    for (const [el, ahead] of past) el.replaceChildren(...inLine(lineOf(el), ahead));
+    lines = past.map(p => p[0]);
+  }
+  for (const e of list.querySelectorAll('.fi-line[dir=rtl]')) e.classList.toggle('long', e.scrollWidth > e.clientWidth + 2); // its end fades only when it is cut (a found word reaches a hair past its letters)
+}
+const lineOf = el => rows[el.closest('.fi-hit').dataset.i]?.line || '';
 
 function look(afresh = true) {
   const at = afresh ? 0 : list.scrollTop, was = !afresh && chosen ? rows[chosen] : null, found = find(typed), some = GROUPS.filter(([id]) => found.hits[id].length); terms = found.terms;
@@ -268,7 +285,7 @@ function look(afresh = true) {
     if (id === 'marked') for (const x of all.slice(0, few)) marks.add(x.block);
     return all.length <= few ? all : [...all.slice(0, few), { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }];
   });
-  if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.name === was.name); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
+  if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && (x.name === was.name || (x.note && x.hash))); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
   const drawn = afresh ? 60 : Math.max(60, shown); // as many as you had come past, so that the list stays where it is
   const none = !rows.length && asked.get(typed) !== null;
   // A name a file can have: no second .md, and no longer than a disk allows in any script.
@@ -290,18 +307,21 @@ function keep(held) {
   while (held.nextSibling !== same) list.insertBefore(held.nextSibling, held);
   same.remove();
 }
+const groupName = x => (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1];
 /** Draws the next rows, as far as they are wanted. */
 function more(upTo = shown + 60, loadMore = true) {
+  const first = shown;
   for (; shown < Math.min(rows.length, upTo); shown++) {
     const x = rows[shown], i = shown, before = rows[i - 1];
-    if (!terms.length ? !before || before.group !== x.group : only === 'all' && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1]));
+    const headed = !terms.length || only === 'all'; // the eye has the heading for what kind it is, the ear hears it with each
+    if (headed && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, groupName(x)));
     const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : ''), ...runs(x.line) }, inLine(x.line)) : h('span', { class: 'fi-name', lang: languageOf(x.name) }, x.group === 'New note' ? x.name : text(x.name, Infinity, terms.map(t => ({ ...t, whole: false }))));
-    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false' },
+    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false', 'aria-description': headed ? groupName(x) : null },
       x.work ? h('i', { class: 'fi-cloth', style: { background: x.work.spineColor || null } }) : null,
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line ? joined([x.name, x.under]) : text(x.under)) : null),
       x.key ? h('kbd', null, keyLabel(x.key)) : null));
   }
-  for (const e of list.querySelectorAll('.fi-line[dir=rtl]:not(.long)')) e.classList.toggle('long', e.scrollWidth > e.clientWidth + 2); // its end fades only when it is cut (a found word reaches a hair past its letters)
+  cutLines([...list.querySelectorAll('.fi-line')].filter(el => el.closest('.fi-hit').dataset.i >= first));
   if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
 }
 function mark(into = true) {
@@ -365,7 +385,7 @@ function listOf(some) {
 let standing = null; // { x, typed }: what is shown, and what was typed then
 /** The chosen one, in its place. When something in the archive changed, what stands there stays until it is read again, and you stay where you were in it. */
 function show(x, failed = false) {
-  const was = x && see.firstChild && standing?.typed === typed && ['group', 'hash', 'name', 'block'].every(k => standing.x[k] === x[k]) ? standing.x : null, at = was ? see.scrollTop : 0;
+  const was = x && see.firstChild && standing?.typed === typed && ['group', 'hash', 'name', 'block'].every(k => standing.x[k] === x[k] || (k === 'name' && x.note && x.hash)) ? standing.x : null, at = was ? see.scrollTop : 0;
   if (!x || x.more || (!x.hash && !(x.text || []).length)) { see.replaceChildren(); return; }
   const book = x.work, begins = book && !x.chapter && x.group === 'books', chapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
   const read = chapter && hasWords(chapter.id) ? chapter.blocks : null; // its words, once they are here
@@ -374,12 +394,13 @@ function show(x, failed = false) {
   if (!read && (x.chapter || begins) && (terms.length || moved || chosen)) coming = () => bring(x);
   else if (x.note && !x.drawn) coming = () => readNote(x, was);
   if (coming && !failed) { const then = no => { if (searching() && rows[chosen] === x) show(x, no); }; coming().then(() => then(false), () => was && then(true)).catch(() => {}); if (was) return; }
+  const keys = () => [...see.querySelectorAll('button, a[href]')], held = was ? keys().indexOf(document.activeElement) : -1, hold = () => { const to = keys()[held]; if (!to) return; if (to.matches('.fi-place')) for (const x of to.parentNode.children) x.tabIndex = x === to ? 0 : -1; to.focus({ preventScroll: true }); }; // the keyboard stays on Open, or where it was
   standing = { x, typed }; see.replaceChildren();
   const named = (name) => h('h2', { class: 'fi-title' + (x.asked ? ' mk-you' : x.agent ? ' voice' : ''), 'data-agent': (!x.asked && x.agent) || null, ...capitals(name) }, name); // a question is yours, whoever answered it
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.act || 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
-  if (x.kept) { see.append(header(), ...asKept(x.kept, read)); see.scrollTop = at; return; }
+  if (x.kept) { see.append(header(), ...asKept(x.kept, read)); see.scrollTop = at; hold(); return; }
   let around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const others = around && x.block ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
   if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += Math.min(b.text.length, 700); return fits; }); } // room for them
@@ -392,6 +413,7 @@ function show(x, failed = false) {
     besides.length ? listOf(besides) : null].filter(Boolean));
   see.scrollTop = at; const rest = see.querySelector('.fi-places'); // as many of the other places as you had come past
   for (let n = 0; rest && see.scrollTop < at - 1 && rest.children.length > n;) { n = rest.children.length; rest.more(); see.scrollTop = at; }
+  hold();
   const { theme, light } = document.documentElement.dataset, dress = theme + light;
   if (x.drawn && x.dress !== dress) { x.dress = dress; for (const d of x.drawn.querySelectorAll('[data-mermaid-done]:not([data-mermaid-fallback])')) delete d.dataset.mermaidDone; } // drawn for another theme
   if (x.drawn?.querySelector('[data-math]:not([data-math-done]), [data-lang=mermaid]:not([data-mermaid-done])')) import('./mind/enhance.js').then(m => m.enhance(x.drawn)).catch(() => {});
@@ -430,6 +452,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
     else look();
   });
   see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); });
+  new ResizeObserver(() => { if (!list.clientWidth || list.clientWidth === wide) return; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...inLine(lineOf(el))); cutLines(lines); }).observe(list);
   list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
   let rest = 0;
