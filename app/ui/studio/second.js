@@ -4,7 +4,7 @@ import { EditorState } from '../vendor/codemirror/state.js';
 import { EditorView } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
 import { copied, indexAt, places, section, sectionOf, sections } from './text.js';
-import { presses } from './press.js';
+import { presses } from './editor.js';
 import { setting } from './setting.js';
 
 // o: { place, of(): the state of the page, set: what the page is set with (see setting.js), lang, geo(): its sizes, onPlace(section, titled): its title is in sight, onRest() }
