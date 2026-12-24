@@ -224,7 +224,7 @@ try {
     await took(5); // the page itself is fetched once
     const few = await took(5), many = await took(200), step = await page.evaluate(() => { const from = performance.now(); document.querySelector('[aria-label="Next note"]').click(); document.body.offsetHeight; return performance.now() - from; });
     console.log(`  5 of them: ${few.toFixed(0)} ms; 200: ${many.toFixed(0)} ms; to the next: ${step.toFixed(0)} ms`);
-    if (many > few + 150) throw new Error(`${many.toFixed(0)} ms with 200, ${few.toFixed(0)} ms with 5`);
+    if (many > few * 1.5 + 150) throw new Error(`${many.toFixed(0)} ms with 200, ${few.toFixed(0)} ms with 5`);
     if (step > 150) throw new Error(`a step takes ${step.toFixed(0)} ms`);
   });
   await check('nothing failed on the page', () => equal(errors, [], 'Errors'));

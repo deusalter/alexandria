@@ -5,7 +5,7 @@ import { emit, on } from './bus.js';
 import { h } from './dom.js';
 import { arrow, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
-import { ofErrand } from '../desk/proposed-place.js';
+import { ofErrand } from '../desk/passage.js';
 import { go, hrefFor } from './router.js';
 
 export const errands = { list: null, failed: false };
@@ -200,6 +200,45 @@ export function slip({ book, anchor, agent, question, cancel, gone }) {
   line.look();
   return { el, off, ready, look: line.look, focus: () => what.focus() };
 }
+
+// ---------- notes they proposed ----------
+/* Notes that agents proposed beside a passage: the list as the archive has it, and the way to them. Drawn by places/proposed.js. */
+export const proposed = { list: null, failed: false };
+let reading = null, again = false;
+export function loadProposed() {
+  if (reading) return (again = true), reading; // something changed while it was read: once more after it
+  reading = api('GET', '/api/proposals')
+    .then(
+      r => Object.assign(proposed, { list: r.proposals.filter(p => !ofErrand(p)).reverse(), failed: false }),
+      () => Object.assign(proposed, { failed: true }),
+    )
+    .finally(() => {
+      reading = null;
+      if (again) return (again = false), loadProposed();
+      emit('proposed');
+    });
+  return reading;
+}
+let drawWay = null, // of the link on the page now
+  way = null;
+on('proposed', () => drawWay?.());
+on('proposed:changed', () => (proposed.list || drawWay) && loadProposed());
+/** The way to them, there only while one waits. */
+export function proposedLink() {
+  const el = (way = h('span', { hidden: true }, h('a', { class: 'mbt', href: '#proposed' })));
+  drawWay = () => {
+    const n = (proposed.list || []).filter(p => p.status === 'pending').length;
+    el.hidden = !n;
+    el.firstChild.replaceChildren('Proposed notes\u00a0', h('span', { class: 'n' }, String(n)));
+  };
+  drawWay();
+  loadProposed();
+  return el;
+}
+// An agent in a window of its own writes without a word to this one.
+const back = () => document.visibilityState === 'visible' && way?.isConnected && loadProposed();
+addEventListener('focus', back);
+document.addEventListener('visibilitychange', back);
 
 // ---------- what you took ----------
 /* What you took, a claim from an errand or from two agents or a note an agent proposed, stands in the margin of the book, signed. It is asked for once, and again when one of them changes. */

@@ -38,7 +38,8 @@ import {
 } from '../memory/index.mjs';
 import { getTextById, loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { chapterOfNote, ofErrand, placeOf } from '../../ui/desk/proposed-place.js';
+import { ofErrand } from '../../ui/desk/passage.js';
+import { chapterOfNote, placeOf } from '../../ui/desk/proposed-place.js';
 import {
   getExternalMcpStatus,
   changeExternalLimits,

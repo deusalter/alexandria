@@ -4,11 +4,10 @@
 import { A, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { nameOf, takenAgain } from '../errands.js';
+import { loadProposed, nameOf, proposed, takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
 import { toast } from '../pieces.js';
-import { loadProposed, proposed } from '../proposed.js';
 import { replace } from '../router.js';
 import { besideABook, chapterOfNote, placeOf } from '../../desk/proposed-place.js';
 
