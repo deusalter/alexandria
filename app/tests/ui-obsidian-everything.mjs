@@ -79,7 +79,9 @@ try {
 
   await check('a note that is read stays as it is, and one word written in it changes only that word', async () => {
     const names = Object.keys(NOTES).filter((n) => /^Marks\/(Words|HTML|Callouts folded|Lists|Embeds|Footnotes|Properties)/.test(n)), before = names.map((n) => fs.readFileSync(file(n), 'utf8'));
-    await Promise.all(names.map(async (n, i) => { const src = before[i] + '\nThe last words.\n'; fs.writeFileSync(file(n), src); const p = await open(n), last = p.locator('.sheet > p', { hasText: 'The last words.' }); await last.click(); await p.keyboard.press('End'); await p.keyboard.type(' And more.'); await p.keyboard.press('Escape'); await waitForCondition(() => fs.readFileSync(file(n), 'utf8') === src.replace('The last words.', 'The last words. And more.'), `${n} has changed elsewhere`); await p.close(); fs.writeFileSync(file(n), before[i]); }));
+    // Two pages at a time: each keeps a line to the server open, and a browser has six.
+    const next = [...names.entries()], one = async () => { for (let k; (k = next.shift());) { const [i, n] = k, src = before[i] + '\nThe last words.\n', want = src.replace('The last words.', 'The last words. And more.'); fs.writeFileSync(file(n), src); const p = await open(n); try { await p.locator('.sheet > p', { hasText: 'The last words.' }).click(); await p.keyboard.press('End'); await p.keyboard.type(' And more.'); await p.keyboard.press('Escape'); const now = () => fs.readFileSync(file(n), 'utf8'); await waitForCondition(() => now() === want, `${n} ends ${JSON.stringify(now().slice(-60))}`).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(now().slice(-80))}`); }); } finally { await p.close(); fs.writeFileSync(file(n), before[i]); } } };
+    await Promise.all([one(), one()]);
   });
 
   await check('a width and words can stand together at a picture', async () => {
