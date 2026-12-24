@@ -226,7 +226,7 @@ try {
       settings = () => call('GET', '/api/discoveries/settings');
     await page.click('text=Look between them');
     await question.waitFor();
-    must(/^May Claude Code read up to \d+ things you wrote or marked, and up to \d+ short passages from your books, notes and drafts, each time it looks and when it makes your morning page\? Never private ones\.$/.test(await question.innerText()), 'it does not say what is sent');
+    must(/^May Claude Code read up to \d+ things you wrote or marked, and up to \d+ short passages from your books, notes and drafts, each time it looks or makes your morning page\? Never private ones\.$/.test(await question.innerText()), 'it does not say what is sent');
     await page.keyboard.press('Escape');
     await first.waitFor();
     must((await settings()).asks && !sent.length, 'leaving the question answered it');
