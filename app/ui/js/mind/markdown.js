@@ -1,6 +1,7 @@
 /* Markdown as a page. The source is never rewritten here: it is cut into blocks that remember where they came
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
+import { address as webAddress, entity, HTML, htmlBlock, tinted } from './html.js';
 import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
 
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
@@ -10,6 +11,34 @@ const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
 export const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)/;
 export const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
   NOTE_DEF = /^\[\^([^\]]+)\]:[ \t]?/;
+/** How a callout begins: its kind, whether it folds, and its name. What stands after a line in the brackets is for its look. */
+export const CALL = /^\[!([^\]|\n]+)(?:\|[^\]\n]*)?\]([+-])?[ \t]*(.*)(?:\n|$)/;
+const UNDER = /^ {0,3}(?:={3,}|-{3,})\s*$/, // a line under words makes them a heading, unless they are a sign of something else
+  SIGN = /^\s*(?:[#>*+|-]|\d+\.)/,
+  LINK_DEF = /^ {0,3}\[([^\]^\n][^\]\n]*)\]:[ \t]+(<[^>\n]*>|\S+).*$/;
+
+/** A heading, with signs before it or a line under it: { level, words, at: where its words begin in the block }. */
+export function headOf(b, src) {
+  const text = src.slice(b.start, b.end).replaceAll('\r', ''),
+    m = /^(#{1,6}\s*)(.*?)(?:(?:^|\s+)#+)?\s*$/s.exec(text);
+  if (m) return { level: m[1].trim().length, words: m[2], at: m[1].length };
+  const [line, under] = text.split('\n');
+  return { level: under?.includes('=') ? 1 : 2, words: line.trim(), at: line.length - line.trimStart().length };
+}
+
+/** Where the links by a name lead that a note has at its end: [name]: address */
+let read = ['', new Map()];
+export function linksByName(src) {
+  if (read[0] !== src) {
+    const all = new Map();
+    if (src.includes(']:')) for (const l of src.split(/\r?\n/)) {
+      const m = LINK_DEF.exec(l);
+      if (m && !all.has(m[1].toLowerCase())) all.set(m[1].toLowerCase(), m[2].replace(/^<(.*)>$/, '$1'));
+    }
+    read = [src, all];
+  }
+  return read[1];
+}
 
 const CALLOUT_ALIASES = {
   note: 'note',
@@ -78,6 +107,7 @@ export const fenceIn = line => /^(?:\s+|\s*(?:[-*+]|\d{1,9}[.)])\s+)(`{3,}(?!.*`
 const footSlug = id => String(id).toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
 const jumpBehavior = () => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
+const INDENTED = /^(?: {4}|\t)\s*\S/;
 /** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none. */
 export function blocksOf(src) {
   const lines = [];
@@ -125,7 +155,9 @@ export function blocksOf(src) {
         while (z < lines.length - 1 && !lines[z].text.includes('$$')) z++;
       }
       push('math', i, z);
-    } else if (/^\s*%%/.test(l.text)) {
+    } else if (/^ {0,3}<!--/.test(l.text) && (z = lines.findIndex((x, k) => k >= i && x.text.includes('-->'))) >= 0 && /-->\s*$/.test(lines[z].text)) push('comment', i, z);
+    else if ((z = htmlBlock(lines, i)) >= 0) push('html', i, z);
+    else if ((z = i) >= 0 && /^\s*%%/.test(l.text)) {
       if (!/%%.*%%/.test(l.text)) {
         z = Math.min(i + 1, lines.length - 1);
         while (z < lines.length - 1 && !lines[z].text.includes('%%')) z++;
@@ -171,9 +203,16 @@ export function blocksOf(src) {
         else break;
       }
       push('footnote', i, z);
+    } else if (INDENTED.test(l.text)) {
+      for (let k = i + 1; k < lines.length && (blank(lines[k]) || INDENTED.test(lines[k].text)); k++) if (!blank(lines[k])) z = k;
+      push('indented', i, z);
     } else {
-      while (!blank(lines[z + 1]) && !NOTE_DEF.test(lines[z + 1].text) && !opens(lines[z + 1], lines[z + 2])) z++;
-      push('text', i, z);
+      const under = () => lines[z + 1] && UNDER.test(lines[z + 1].text) && !SIGN.test(lines[z].text);
+      while (!under() && !blank(lines[z + 1]) && !NOTE_DEF.test(lines[z + 1].text) && !opens(lines[z + 1], lines[z + 2])) z++;
+      if (under()) {
+        if (z > i) push('text', i, z - 1);
+        push('head', z, ++z);
+      } else push('text', i, z);
     }
     i = z + 1;
   }
@@ -182,15 +221,17 @@ export function blocksOf(src) {
 
 export const INLINE = new RegExp(
   [
-    /(?<esc>\\[\\`*_{}[\]()#+\-.!|~=$%>])/,
+    /(?<esc>\\[\\`*_{}[\]()#+\-.!|~=$%<>&])/,
     /(?<tick>`+)(?<code>[^`]|[^`][\s\S]*?[^`])\k<tick>(?!`)/,
     /!\[\[(?<embed>[^\]\n]+)\]\]/,
     /\[\[(?<wiki>[^\]\n]+)\]\]/,
-    /!\[(?<alt>[^\]\n]*)\]\((?<img>[^)\n]+)\)/,
-    /\[(?<text>[^\]\n]+)\]\((?<href>[^)\n]+)\)/,
+    /!\[(?<alt>[^\]\n]*)\]\((?<img>(?:[^()\n]|\([^()\n]*\))+|[^)\n]+)\)/,
+    /\[(?<text>[^\]\n]+)\]\((?<href>(?:[^()\n]|\([^()\n]*\))+|[^)\n]+)\)/,
+    /\[(?<named>[^[\]^\n][^[\]\n]*)\]\[(?<name>[^[\]\n]*)\]/,
     /\[\^(?<foot>[^\]\n]+)\]/,
     /\^\[(?<ifoot>(?:\\[\[\]]|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\n]*\)|\[[^[\]\n]*\]|[^\]\n])+)\]/,
     /%%(?<hidden>[\s\S]*?)%%/,
+    ...HTML,
     /(?<!\\)\$\$(?<dmath>[^$\n]+?)\$\$/,
     /(?<!\\|\$)\$(?!\s)(?<math>(?:\\\$|[^$\n])+?)(?<!\s|\\)\$(?!\$|\d)/,
     /\*\*(?=\S)(?<b1>[\s\S]*?\S)\*\*(?!\*)/,
@@ -199,8 +240,8 @@ export const INLINE = new RegExp(
     /==(?=\S)(?<mark>[\s\S]*?\S)==/,
     /\*(?=\S)(?<i1>[^*]*?[^\s*])\*(?!\*)/,
     /(?<![\p{L}\p{N}_])_(?=\S)(?<i2>[^_]*?[^\s_])_(?![\p{L}\p{N}_])/,
-    /(?<url>https?:\/\/[^\s<>)\]]+[^\s<>)\].,;:!?'"”’])/,
-    /(?<=^|\s)#(?<tag>[\p{L}\p{N}_/-]*\p{L}[\p{L}\p{N}_/-]*)/,
+    /(?<url>https?:\/\/(?:[^\s<>()\]]|\([^\s<>()\]]*\))*(?:[^\s<>()\].,;:!?'"”’]|\([^\s<>()\]]*\)))/,
+    /(?<=^|[\s([{"'“‘.,;:!?])#(?<tag>[\p{L}\p{N}_/-]*\p{L}[\p{L}\p{N}_/-]*)/,
     /(?<id>\s\^[A-Za-z0-9-]+)(?=$|\n)/,
     /(?<br>\n)/,
   ]
@@ -216,6 +257,9 @@ export const opensPage = address => {
   return /^(https?|mailto):/i.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u);
 };
 
+/** Where an address in a link leads, without its angles and its title. */
+const led = to => to.split(/\s+["']/)[0].trim().replace(/^<(.*)>$/, '$1');
+
 /** ctx: { link(target, shown) → element, embed(target) → element, tag(name) → element }. */
 export function inline(text, ctx) {
   const out = [];
@@ -230,10 +274,24 @@ export function inline(text, ctx) {
     else if (g.wiki) {
       const [target, ...shown] = g.wiki.split('|');
       out.push(ctx.link(target.trim(), shown.join('|') || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')));
-    } else if (g.img != null) out.push(ctx.embed(g.img.split(/\s+"/)[0], g.alt));
+    } else if (g.img != null) out.push(ctx.embed(led(g.img), g.alt));
     else if (g.href) {
-      const to = g.href.split(/\s+"/)[0];
+      const to = led(g.href);
       out.push(...(opensPage(to) ? [ctx.address(to, inline(g.text, ctx))] : inline(g.text, ctx)));
+    } else if (g.named) {
+      const to = ctx.links?.get((g.name || g.named).toLowerCase());
+      if (to && opensPage(to)) out.push(ctx.address(to, inline(g.named, ctx)));
+      else out.push('[', ...inline(m[0].slice(1), ctx));
+    } else if (g.html) out.push(tinted(g, inline(g.within, ctx), ctx, opensPage));
+    else if (g.angle) out.push(ctx.address(webAddress(g.angle), [g.angle.replace(/^(https?:\/\/(www\.)?|mailto:)/, '')]));
+    else if (g.entity) out.push(entity(g.entity) ?? m[0]);
+    else if (g.picture) {
+      const at = n => new RegExp(`\\s${n}\\s*=\\s*["']?([^"'>]+)`).exec(g.picture)?.[1].trim() || '',
+        wide = parseInt(at('width'), 10);
+      if (at('src')) out.push(ctx.embed(entity(at('src'), true), [at('alt'), wide].filter(Boolean).join('|')));
+    } else if (g.frame) {
+      const to = entity(g.frame, true);
+      if (/^https?:/i.test(to)) out.push(ctx.address(to, [to.replace(/^https?:\/\/(www\.)?/, '')]));
     } else if (g.foot) {
       const id = g.foot;
       out.push(
@@ -284,7 +342,7 @@ export function inline(text, ctx) {
     else if (g.mark) out.push(h('mark', null, inline(g.mark, ctx)));
     else if (g.url) out.push(ctx.address(g.url, [g.url.replace(/^https?:\/\/(www\.)?/, '')]));
     else if (g.tag) out.push(ctx.tag(g.tag));
-    else if (g.br) out.push(h('br'));
+    else if (g.br || g.brk) out.push(h('br'));
   }
   if (at < text.length) out.push(text.slice(at));
   return out;
@@ -682,6 +740,7 @@ function front(src, ctx) {
 
 /** Draws one block, running the way of its first letter. What has none runs as what is before or around it. */
 export function draw(b, src, ctx) {
+  if (!ctx.links) ctx = { ...ctx, links: linksByName(src) };
   const el = drawn(b, src, ctx),
     way = NOT_WORDS.has(b.kind) ? 'ltr' : directionOf(src.slice(b.start, b.end));
   el.runs = b.kind === 'rule' || b.kind === 'front' ? null : way;
@@ -692,12 +751,68 @@ export function draw(b, src, ctx) {
   if (el.lang) for (const x of el.querySelectorAll('*')) if (x.runs && !x.lang) x.lang = '';
   return el;
 }
-const NOT_WORDS = new Set(['code', 'math']);
+const NOT_WORDS = new Set(['code', 'math', 'indented']);
 const inside = (blocks, src, ctx) => {
   const els = blocks.map(k => draw(k, src, ctx));
   direct(els);
   return els;
 };
+
+/** The name of something that folds, to press. */
+function folder(el, name) {
+  const toggle = h(
+    'button',
+    {
+      type: 'button',
+      class: 'md-call-toggle',
+      'aria-expanded': String(!el.classList.contains('is-folded')),
+      onclick: e => {
+        e.stopPropagation();
+        const folded = el.classList.toggle('is-folded');
+        toggle.setAttribute('aria-expanded', String(!folded));
+      },
+    },
+    h('span', { class: 'md-call-name' }, name),
+    h('span', { class: 'md-call-chev', 'aria-hidden': 'true' }),
+  );
+  return h('div', { class: 'md-call-head' }, toggle);
+}
+
+/* HTML that stands by itself. Words in it are read like others; what is made of cells and items is taken over tag by tag. */
+function html(src, ctx, base) {
+  const [, open, tag, more, within] = /^(\s*<([a-z]\w*)([^<>]*)>)([\s\S]*)<\/\2\s*>\s*$/i.exec(src),
+    kind = tag.toLowerCase(),
+    part = from => {
+      const body = within.slice(from);
+      return inside(blocksOf(body), body, { ...ctx, tick: (at, on) => ctx.tick(base + open.length + from + at, on) });
+    };
+  if (kind === 'details') {
+    const name = /^\s*<summary[^<>]*>([\s\S]*?)<\/summary\s*>/i.exec(within),
+      el = h('div', { class: 'md-details' + (/\sopen\b/i.test(more) ? '' : ' is-folded') });
+    el.append(folder(el, name ? inline(name[1].trim(), ctx) : 'Details'), h('div', { class: 'md-call-body' }, part(name ? name[0].length : 0)));
+    return el;
+  }
+  if (/^(table|ul|ol|dl|blockquote|pre|figure)$/.test(kind)) {
+    const doc = new DOMParser().parseFromString(src, 'text/html').body;
+    return h('div', { class: kind === 'table' ? 'md-table' : null }, taken(doc, ctx));
+  }
+  const way = /(?:\salign\s*=\s*["']?|text-align\s*:\s*)(left|center|right|justify)\b/i.exec(more)?.[1].toLowerCase() || (kind === 'center' ? 'center' : null),
+    head = /^h([1-6])$/.exec(kind);
+  return h('div', { style: way ? { textAlign: way } : null }, head ? h('h' + Math.min(6, +head[1] + 1), null, inline(within.trim(), ctx)) : part(0));
+}
+const TAKEN = new Set('table caption thead tbody tfoot tr th td ul ol li dl dt dd blockquote pre code figure figcaption p b strong i em u s del ins sub sup kbd mark small br hr h2 h3 h4 h5 h6'.split(' ')),
+  LEFT = new Set(['script', 'style', 'template', 'title', 'noscript', 'object', 'embed', 'svg', 'math', 'form']);
+const taken = (el, ctx) =>
+  [...el.childNodes].flatMap(x => {
+    if (x.nodeType === 3) return x.data;
+    const tag = x.localName;
+    if (x.nodeType !== 1 || LEFT.has(tag)) return [];
+    if (tag === 'img') return x.getAttribute('src') ? ctx.embed(x.getAttribute('src'), [x.getAttribute('alt'), parseInt(x.getAttribute('width'), 10)].filter(Boolean).join('|')) : [];
+    const kids = taken(x, ctx),
+      to = tag === 'a' && x.getAttribute('href');
+    if (to && opensPage(to)) return ctx.address(to, kids);
+    return TAKEN.has(tag) ? h(tag, { colspan: x.getAttribute('colspan'), rowspan: x.getAttribute('rowspan') }, kids) : kids;
+  });
 
 function drawn(b, src, ctx) {
   const text = src.slice(b.start, b.end).replaceAll('\r', '');
@@ -705,8 +820,8 @@ function drawn(b, src, ctx) {
     case 'front':
       return front(text, ctx);
     case 'head': {
-      const m = /^(#{1,6})\s*(.*?)(?:(?:^|\s+)#+)?\s*$/s.exec(text);
-      return h('h' + Math.min(6, m[1].length + 1), { id: 'h-' + m[2].toLowerCase() }, inline(m[2], ctx));
+      const { level, words } = headOf(b, src);
+      return h('h' + Math.min(6, level + 1), { id: 'h-' + words.toLowerCase() }, inline(words, ctx));
     }
     case 'code': {
       const lines = text.split('\n'),
@@ -715,12 +830,16 @@ function drawn(b, src, ctx) {
         lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
       return h('pre', { 'data-lang': lang || null }, h('code', null, lines.slice(1, closed ? -1 : undefined).join('\n')));
     }
+    case 'indented':
+      return h('pre', null, h('code', null, text.replace(/^(?: {1,4}|\t)/gm, '')));
+    case 'html':
+      return html(src.slice(b.start, b.end), ctx, b.start);
     case 'math': {
       const expr = text.replace(/^\s*\$\$|\$\$\s*$/g, '').trim();
       return h('pre', { class: 'md-math md-math-block', 'data-math': expr }, expr);
     }
     case 'comment':
-      return h('p', { class: 'md-aside' }, text.replace(/^\s*%%|%%\s*$/g, '').trim());
+      return h('p', { class: 'md-aside' }, text.replace(/^\s*(?:%%|<!--)|(?:%%|-->)\s*$/g, '').trim());
     case 'rule':
       return h('hr');
     case 'table':
@@ -798,7 +917,7 @@ function drawn(b, src, ctx) {
           .map(l => l.replace(/\r$/, ''))
           .map(l => l.replace(/^ {0,3}> ?/, ''))
           .join('\n'),
-        call = /^\[!([\w-]+)\]([+-])?[ \t]*(.*)(?:\n|$)/.exec(inner),
+        call = CALL.exec(inner),
         body = call ? inner.slice(call[0].length) : inner;
       let from = b.start,
         to = 0;
@@ -831,23 +950,7 @@ function drawn(b, src, ctx) {
         'data-fold': fold || null,
       });
       if (fold) {
-        const chev = h('span', { class: 'md-call-chev', 'aria-hidden': 'true' });
-        const toggle = h(
-          'button',
-          {
-            type: 'button',
-            class: 'md-call-toggle',
-            'aria-expanded': String(fold !== '-'),
-            onclick: e => {
-              e.stopPropagation();
-              const folded = quoteEl.classList.toggle('is-folded');
-              toggle.setAttribute('aria-expanded', String(!folded));
-            },
-          },
-          h('span', { class: 'md-call-name' }, labelNodes),
-          chev,
-        );
-        quoteEl.append(h('div', { class: 'md-call-head' }, toggle));
+        quoteEl.append(folder(quoteEl, labelNodes));
       } else {
         quoteEl.append(h('p', { class: 'md-call-name' }, labelNodes));
       }
@@ -855,7 +958,7 @@ function drawn(b, src, ctx) {
       return quoteEl;
     }
     default:
-      return h('p', null, inline(text, ctx));
+      return h('p', { class: text.split('\n').every(l => LINK_DEF.test(l)) ? 'md-aside' : null }, inline(text, ctx));
   }
 }
 

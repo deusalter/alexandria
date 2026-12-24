@@ -43,6 +43,44 @@ try {
     const at = await p.evaluate(async (src) => { const { placeIn } = await import('/ui/js/mind/embed.js'), { blocksOf, draw } = await import('/ui/js/mind/markdown.js'), el = document.createElement('div'); el.append(...blocksOf(src).map((b) => draw(b, src, { tick() {} }))); return placeIn(el, src, '^rope').textContent; }, fs.readFileSync(file('Rope.md'), 'utf8')); must(at.startsWith('the rope'), at); await p.close();
   });
 
+  await check('HTML in a line, signs by name, links in every form and a heading with a line under it are read', async () => {
+    const p = await open('Marks/Words.md'), all = await p.locator('.sheet').innerText(), hrefs = Object.fromEntries(await p.locator('.sheet a[target]').evaluateAll((l) => l.map((a) => [a.textContent, a.getAttribute('href')])));
+    for (const said of ['H2O', 'Ctrl + K', '5 < 6 & 7 — done.', '(#inside)']) must(all.replace(/\s+/g, ' ').includes(said), `${said} is not in ${all.slice(0, 900)}`);
+    for (const unsaid of ['<u>', '&lt;', '<!--', '===', '[1][']) must(!all.includes(unsaid), `${unsaid} is seen`);
+    is([hrefs['with brackets'], hrefs['by its number'], hrefs['example.org/a_(b)'], hrefs['example.org/angles']], ['https://example.org/a_(b)', 'https://example.org/one', 'https://example.org/a_(b)', 'https://example.org/angles'], 'links');
+    is(await p.locator('.sheet .md-tag', { hasText: '#inside' }).count(), 1, 'a tag in brackets'); is(await p.locator('.sheet > :is(h2, h3)').evaluateAll((l) => l.filter((x) => !x.classList.contains('is-name')).map((x) => x.tagName + ' ' + x.textContent)), ['H2 Another heading', 'H3 And a smaller one', 'H3 Further down'], 'headings');
+    is(await p.locator('.sheet > pre').allTextContents(), ['indented code'], 'code'); await p.close();
+  });
+
+  await check('HTML that stands by itself folds, stands in the middle, has cells, and runs nothing', async () => {
+    const p = await open('Marks/HTML.md'), first = p.locator('.md-details').first(), box = first.locator('.md-box'); is(await box.isVisible(), false, 'folded'); await first.locator('.md-call-toggle').click(); is(await p.locator('.md-edit').count(), 0, 'the source is open'); await box.click();
+    await waitForCondition(() => fs.readFileSync(file('Marks/HTML.md'), 'utf8') === NOTES['Marks/HTML.md'].replace('- [ ] a task in it', '- [x] a task in it'), 'the task is not done, or more has changed');
+    is(await p.locator('.md-details').nth(1).innerText().then((t) => t.split(/\s*\n\s*/)), ['This one is open', 'Its words.'], 'open'); is(await p.locator('.sheet > div > p').evaluateAll((l) => l.filter((x) => getComputedStyle(x).textAlign === 'center').length), 2, 'in the middle');
+    is(await p.locator('.md-table td').allTextContents(), ['Monday', '3.1 m', 'Both here'], 'cells'); is(await p.locator('.sheet img').evaluateAll((l) => l.map((x) => x.width)), [80], 'picture'); is(await p.locator('.sheet a[href="https://example.org/a_film"]').count(), 1, 'a frame is a link'); is(await p.locator('.sheet :is(iframe, script, style)').count(), 0, 'what runs');
+    for (const said of ['a < b and c > d', 'Map<K, V>', 'AT&T, &nothing;', '<script>alert(1)</script>']) must((await p.locator('.sheet').innerText()).includes(said), said);
+    const light = await p.locator('.md-ink').evaluateAll((l) => l.map((x) => getComputedStyle(x).color !== getComputedStyle(x.parentElement).color)); is(light, [true, true], 'colours'); await p.close();
+  });
+
+  await check('a width and words can stand together at a picture', async () => {
+    const p = await open('Marks/Embeds.md'); is(await p.locator('.sheet > p > .md-embed[data-kind="image"] img').evaluateAll((l) => l.map((x) => [x.getAttribute('width'), x.alt])), [[null, ''], ['200', ''], ['160', ''], [null, 'The harbour at noon'], ['140', 'The harbour'], ['180', 'The harbour at noon'], ['40', '']], 'pictures'); await p.close();
+    const c = await open('Marks/Callouts folded.md'); is(await c.locator('.md-call-name', { hasText: 'With something after a line' }).count(), 1, 'a callout with a sign for its look'); must(!(await c.locator('.sheet').innerText()).includes('[!'), 'a sign of a callout is seen'); await c.close();
+  });
+
+  await check('every letter that is drawn is found in the file, also in HTML and in links', async () => {
+    const p = await open('Marks/Words.md');
+    for (const name of ['Marks/Words.md', 'Marks/HTML.md']) is(await p.evaluate(async (src) => {
+      const { lettersOf, lettersIn } = await import('/ui/js/mind/places.js'), { blocksOf, draw } = await import('/ui/js/mind/markdown.js'), a = (k) => { const x = document.createElement('a'); x.append(...[k].flat()); return x; };
+      const ctx = { tick() {}, link: (t, s) => a(s), address: (t, k) => a(k), tag: (t) => a('#' + t), embed: () => { const x = document.createElement('span'); x.className = 'md-embed'; return x; } };
+      return blocksOf(src).filter((b) => ['text', 'head'].includes(b.kind) && !/<(img|iframe)/.test(src.slice(b.start, b.end))).flatMap((b) => { const want = lettersIn(draw(b, src, ctx)).text, got = lettersOf(b, src), said = got.from.map((x, i) => src.slice(x, got.to[i])).join(''); return got.text === want && [...'abcdefghijklmnopqrstuvwxyz'].every((c) => said.includes(c) || !want.includes(c)) ? [] : [[want, got.text]]; });
+    }, NOTES[name]), [], name); await p.close();
+  });
+
+  await check('a heading with a line under it is found by a link, and stands in the column', async () => {
+    fs.writeFileSync(file('Lines.md'), 'First\n=====\n\nIts words.\n\nSecond\n------\n\nMore words.\nand a last line\n---\n\nThird\n---\n\nEnd.\n');
+    const p = await open('Lines.md'); const got = await p.evaluate(async (src) => { const { extractHeadingSlice } = await import('/ui/js/mind/embed.js'), { sectionsOf, moveSection } = await import('/ui/js/mind/outline.js'); const all = sectionsOf(src); return [extractHeadingSlice(src, 'Second'), all.map((x) => x.level), moveSection(src, all.at(-1).i, all[1].from).includes('Third\n---\n\nEnd.\n\nSecond\n------')]; }, fs.readFileSync(file('Lines.md'), 'utf8'));
+    is(got, ['More words.', [1, 2, 2, 2], true]); await p.close();
+  });
+
   await check('no error on any page', () => is(errors, []));
 } finally {
   if (browser) await browser.close();

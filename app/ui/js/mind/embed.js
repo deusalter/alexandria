@@ -3,15 +3,14 @@
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
-import { blocksOf, draw, fenceIn, shuts } from './markdown.js';
+import { blocksOf, CALL, draw, fenceIn, headOf, linksByName, shuts } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const PDF = /\.pdf$/i;
 const MAX_DEPTH = 4;
 const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
-const PDF_PAGE_RE = /^page=(\d+)$/i;
+const PDF_PLACE_RE = /^(?:page|height)=\d+(?:&\w+=[^&]*)*$/i;
 const ITEM_RE = /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
-const HEAD_RE = /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 
 const noteCache = new Map(); // resolvedPath -> Promise<note>
 /** What is shown of another note is read again, on the page too. (canvas.js: its cards that are notes) */
@@ -56,9 +55,9 @@ function headsOf(src, blocks, above = []) {
   const heads = [];
   const over = above.map(name => ({ startLevel: 0, name }));
   blocks.forEach((b, i) => {
-    const m = b.kind === 'head' && HEAD_RE.exec(src.slice(b.start, b.end).replace(/\r/g, ''));
-    if (!m) return;
-    const head = { startIdx: i, startLevel: m[1].length, name: m[2] };
+    if (b.kind !== 'head') return;
+    const { level, words } = headOf(b, src),
+      head = { startIdx: i, startLevel: level, name: words };
     while (over.length && over.at(-1).startLevel >= head.startLevel) over.pop();
     head.path = [...over.map(x => x.name), head.name];
     over.push(head);
@@ -90,7 +89,7 @@ const quoted = raw =>
     .split(/\r?\n/)
     .map(l => l.replace(/^ {0,3}> ?/, ''))
     .join('\n')
-    .replace(/^\[!([\w-]+)\]([+-])?[ \t]*(.*)(?:\n|$)/, '');
+    .replace(CALL, '');
 
 /** The names over a block. */
 const over = (heads, i, above) => heads.filter(x => x.startIdx < i).at(-1)?.path || above;
@@ -112,10 +111,7 @@ export function extractHeadingSlice(src, headingQuery, above = []) {
   let endIdx = blocks.length;
   for (let i = startIdx + 1; i < blocks.length; i++) {
     const b = blocks[i];
-    if (b.kind !== 'head') continue;
-    const text = src.slice(b.start, b.end).replace(/\r/g, '');
-    const m = HEAD_RE.exec(text);
-    if (m && m[1].length <= startLevel) {
+    if (b.kind === 'head' && headOf(b, src).level <= startLevel) {
       endIdx = i;
       break;
     }
@@ -239,31 +235,35 @@ export function parseEmbedTarget(rawTarget, explicitAlt) {
   const filePart = (hashIdx >= 0 ? targetPart.slice(0, hashIdx) : targetPart).trim();
   const subpath = hashIdx >= 0 ? targetPart.slice(hashIdx + 1).trim() : '';
 
-  const sizeMatch = pipeSuffix ? SIZE_RE.exec(pipeSuffix) : null;
+  // The size is the last of what stands after a line, or all there is: `harbour|140`, `140x60`.
+  const said = String(explicitAlt || pipeSuffix).split('|'),
+    sizeMatch = SIZE_RE.exec(said.at(-1).trim());
+  if (sizeMatch) said.pop();
   const width = sizeMatch ? parseInt(sizeMatch[1], 10) : null;
   const height = sizeMatch && sizeMatch[2] ? parseInt(sizeMatch[2], 10) : null;
-  const alt = explicitAlt || (!sizeMatch && pipeSuffix ? pipeSuffix : '');
+  const alt = said.join('|').trim();
 
   let heading = '';
   let blockId = '';
-  let pdfPage = null;
+  let pdfPage = null,
+    pdfHeight = null;
   if (subpath) {
     if (subpath.startsWith('^')) blockId = subpath.slice(1).trim();
     else {
-      const pm = PDF_PAGE_RE.exec(subpath);
-      if (pm) pdfPage = parseInt(pm[1], 10);
+      const place = PDF_PLACE_RE.test(subpath) ? new URLSearchParams(subpath) : null;
+      if (place) (pdfPage = parseInt(place.get('page'), 10) || null), (pdfHeight = parseInt(place.get('height'), 10) || null);
       else heading = subpath;
     }
   }
 
-  return { raw: rawTarget, targetPart, filePart, subpath, heading, blockId, pdfPage, width, height, alt };
+  return { raw: rawTarget, targetPart, filePart, subpath, heading, blockId, pdfPage, pdfHeight, width, height, alt };
 }
 
 function makePicture(path, { alt = '', width = null, height = null } = {}) {
   const attrs = { alt };
   if (width) attrs.width = width;
   if (height) attrs.height = height;
-  if (width && height) attrs.style = { width: width + 'px', height: height + 'px', objectFit: 'contain' };
+  if (width && height) attrs.style = { width: width + 'px', height: height + 'px', objectFit: 'contain', objectPosition: 'left' };
   const img = h('img', attrs);
   window.__alexandriaLoadImage(img, rawUrl(path));
   return img;
@@ -303,9 +303,8 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   const cleanSrc = src.replace(/\r\n/g, '\n');
   let blocks = blocksOf(cleanSrc).filter(b => b.kind !== 'front');
   if (skipLeadingTitle && blocks[0]?.kind === 'head') {
-    const firstText = cleanSrc.slice(blocks[0].start, blocks[0].end);
-    const m = HEAD_RE.exec(firstText);
-    if (m && m[1].length === 1 && normalizeHeading(m[2]) === normalizeHeading(skipLeadingTitle)) {
+    const { level, words } = headOf(blocks[0], cleanSrc);
+    if (level === 1 && normalizeHeading(words) === normalizeHeading(skipLeadingTitle)) {
       blocks = blocks.slice(1);
     }
   }
@@ -315,6 +314,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
 
   const innerCtx = {
     ...baseCtx,
+    links: linksByName(noteData?.content || cleanSrc),
     tick: () => {}, // read-only inside embeds: never rewrite the embedded note from here
     link: (target, shown) => {
       const l = known.find(target);
@@ -397,7 +397,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   // PDF embed (reuses existing lazy pdf.js viewer)
   if (PDF.test(resolvedPath)) {
     const title = parsed.alt || (parsed.pdfPage ? `${stem(resolvedPath)} · p. ${parsed.pdfPage}` : stem(resolvedPath));
-    const body = h('div', { class: 'md-embed-body' });
+    const body = h('div', { class: 'md-embed-body', style: parsed.pdfHeight ? { maxHeight: parsed.pdfHeight + 'px' } : null });
     const wrap = h(
       'div',
       { class: 'md-embed', 'data-kind': 'pdf' },

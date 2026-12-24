@@ -71,6 +71,51 @@ And a smaller one
 
 Last line.
 `,
+  'Marks/HTML.md': `# HTML
+
+<details>
+<summary>More about the <b>harbour</b></summary>
+
+It folds, and holds what a page holds:
+
+- [ ] a task in it
+- [[Harbour]]
+
+</details>
+
+<details open><summary>This one is open</summary>Its words.</details>
+
+<div align="center">
+
+**In the middle**, with [[Harbour|a link]].
+
+</div>
+
+<center>In the middle too</center>
+
+<h3 style="text-align:right">A heading at the right</h3>
+
+<table>
+  <tr><th>Day</th><th>Height</th></tr>
+  <tr><td>Monday</td><td>3.1 <b>m</b></td></tr>
+  <tr><td colspan="2">Both <a href="https://example.org/both">here</a></td></tr>
+</table>
+
+<ul><li>one</li><li>two<br>lines</li></ul>
+
+<!--
+Not for reading,
+over two lines.
+-->
+
+A picture of its own: <img src="harbour.png" alt="The harbour" width="80">
+
+<iframe width="560" height="315" src="https://example.org/a_film"></iframe>
+
+A <mark style="background: #FFF3A3A6;">yellow mark</mark>, <font color="#c0392b">red words</font>, <span style="color:yellow">yellow words</span> and <span>one <span>in</span> another</span>.
+
+Not HTML: a < b and c > d, Map<K, V>, 3 <b> 2, AT&T, &nothing; and <script>alert(1)</script>.
+`,
   'Marks/Callouts.md': `# Callouts
 
 ${KINDS.map((k) => `> [!${k}]\n> What stands in ${/^[aeiou]/.test(k) ? 'an' : 'a'} ${k}.\n`).join('\n')}

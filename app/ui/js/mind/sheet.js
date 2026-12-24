@@ -5,7 +5,7 @@ import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
-import { blocksOf, draw, sourceOffset } from './markdown.js';
+import { blocksOf, draw, headOf, sourceOffset } from './markdown.js';
 import { samePlace } from './same-place.js';
 
 const calls = d => [d, ...d.querySelectorAll('.md-call')].filter(c => c.dataset.fold);
@@ -230,7 +230,7 @@ export function sheet({ text, ctx, onChange, complete }) {
   /* Opens a stretch of the source for editing in place of `at`, or one cell of the table there (see cells.js). */
   function edit(b, caret, at, cell) {
     const box = h('textarea', {
-      class: 'md-edit is-' + (cell ? 'cell' : b.kind) + (b.kind === 'head' ? ' n' + (/^#+/.exec(src.slice(b.start)) || ['#'])[0].length : ''),
+      class: 'md-edit is-' + (cell ? 'cell' : b.kind) + (b.kind === 'head' ? ' n' + headOf(b, src).level : ''),
       rows: 1,
       spellcheck: 'true',
       'aria-label': 'Your words',

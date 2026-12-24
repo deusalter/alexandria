@@ -230,7 +230,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-text .sheet-end { min-height: calc(12 * var(--u)); margin-top: 0; }
 .md-edit { display: block; width: 100%; border: 0; background: none; color: inherit; font: inherit; resize: none; padding: 0; overflow: hidden; }
 .md-edit:focus { outline: none; } .md-edit.both, .sheet .both { unicode-bidi: plaintext; text-align: start; } /* each line in it runs its own way */
-.md-edit.is-code, .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }
+.md-edit:is(.is-code, .is-indented, .is-html), .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }
 .mind .sheet h2, .md-edit.n1 { font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); }
 .mind .sheet h3, .md-edit.n2 { font: 600 var(--t-4)/1.3 var(--f-you); margin-bottom: 0; }
 .mind .sheet :is(h4, h5, h6), .md-edit:is(.n3, .n4, .n5, .n6) { font: 600 1em/1.5 var(--f-you); margin: 0; }
@@ -277,7 +277,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-call-chev::after { content: ""; display: inline-block; width: .42em; height: .42em; margin-inline-end: .2em; border: solid currentColor; border-width: 0 1.25px 1.25px 0; transform: translateY(-.12em) rotate(-45deg); }
 .md-call-toggle[aria-expanded="true"] .md-call-chev::after { transform: translateY(-.2em) rotate(45deg); }
 .sheet .md-call-body > * + * { margin-top: .6em; }
-.md-call.is-folded > .md-call-body { display: none; }
+:is(.md-call, .md-details).is-folded > .md-call-body { display: none; }
 .sheet pre { margin: 0; font: var(--t-2)/1.55 var(--f-mono); overflow-x: auto; padding: var(--s-3) 0; border-block: 1px solid var(--rule); }
 .sheet code { font: .88em var(--f-mono); }
 .sheet pre code { font: inherit; }
@@ -327,6 +327,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-front span i { color: var(--ink-soft); }
 .md-tag { font: inherit; color: var(--ink-soft); }
 .md-tag:hover { color: inherit; text-decoration: underline; }
+.sheet kbd { font: .84em var(--f-label); padding: 0 .35em; border: 1px solid var(--rule); border-bottom-width: 2px; } .sheet :is(sub, sup) { line-height: 0; }
+.sheet .md-ink { color: color-mix(in oklab, var(--said) 65%, var(--ink)); } .sheet .md-ground { background: color-mix(in srgb, var(--on) 32%, transparent); }
+.md-embed-body .md-aside { display: none; }
 .mind .md-aside { color: var(--ink-soft); font-size: var(--t-2); }
 .mind .md-foot { font-size: var(--t-2); display: flex; gap: var(--s-2); align-items: baseline; }
 .mind .md-foot:focus { outline: 1px solid var(--ink-soft); outline-offset: 2px; }
