@@ -1,10 +1,13 @@
 /* What a book is called, whose it is and how it is bound, for you to put right. Every field keeps itself. */
 import { A, api, coverOf, nameless, newCover, refresh } from '../archive.js';
 import { emit } from '../bus.js';
+import { keyed } from '../commands.js';
 import { h, picture as pictureOf } from '../dom.js';
 import { offer, takesBack } from '../mind/templates.js';
 import { choice, markChoice, roam, toast } from '../pieces.js';
+import { tell, youSay } from '../read.js';
 import { behind, back, go, openTarget } from '../router.js';
+import { capitals } from '../script.js';
 import { state } from '../state.js';
 import { currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
@@ -46,7 +49,7 @@ function ocrLanguageLabel(raw) {
 /** For a theme that cannot draw one book alone. */
 export function plainBook(el, ctx) {
   el._update = () => { const w = ctx.all[0], c = w.spineColor || '#7a6a58', picture = w.cover && w.binding !== 'cloth';
-    el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } }, picture ? pictureOf(coverOf(w)) : [h('b', null, w.short || w.title), h('span', null, w.author)])); };
+    el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } }, picture ? pictureOf(coverOf(w)) : [h('b', capitals(w.short || w.title), w.short || w.title), h('span', null, w.author)])); };
   el._update();
 }
 
@@ -69,7 +72,7 @@ export function mountDetails(page, app, w) {
   const close = () => { const from = behind(); if (from && /^#library(\/|$)/.test(from.hash) && !from.hash.endsWith('/details')) back(); else go('#library/' + w.id, { replace: true }); };
   const shelf = h('div', { class: 'shelf', 'aria-hidden': 'true' }), strip = h('section', { class: 'lib-hand' }), fields = h('div', { class: 'det-fields' });
   page.classList.add('details');
-  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Details'), h('div', { class: 'lib-do' }, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Close'))), h('div', { class: 'det-body' }, shelf, fields), strip);
+  page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Details'), h('div', { class: 'lib-do' }, h('button', { type: 'button', class: 'word', ...keyed('Esc', 'Close'), onclick: close }, 'Close'))), h('div', { class: 'det-body' }, shelf, fields), strip);
 
   // ----- keeping -----
   let writing = Promise.resolve(); // one at a time, in the order you made them
@@ -78,7 +81,8 @@ export function mountDetails(page, app, w) {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); }
+      if (patch.status) youSay(w, patch.status);
+      for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
     }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
     writing = done.catch(() => {}); return done;

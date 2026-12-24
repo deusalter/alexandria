@@ -755,6 +755,17 @@ function changeAgent(archiveDir, agent, launcherDir, fn) {
 
 const saidByCli = (res) => String(res?.stderr || res?.stdout || res?.message || '').trim();
 
+/** What stands under our name in this place, as the agent's own program tells it: { code: 0, entry }, '' without one
+    and where the answer cannot be read, or how it failed. */
+async function entryNow(agent, place, deadline) {
+  const res = await execAgentMcpCli(agent, 'get', agent === 'antigravity' ? ['mcp', 'list'] : ['mcp', 'get', SERVER_NAME], cwdOf(place), deadline).catch((err) => err);
+  if (res.code !== 0) return /no mcp server/i.test(saidByCli(res)) ? { code: 0, entry: '' } : res;
+  const said = String(res.stdout || '');
+  return { code: 0, entry: agent === 'antigravity' ? said.split(/\r?\n/).find((line) => line.split(/\s/)[0] === SERVER_NAME) || '' : /^\s*(command|url):/im.test(said) ? said.trim() : '' };
+}
+/** One of ours: from Settings, or made with the command Settings once offered to copy. */
+const isOurs = (entry) => /server[\\/]mcp[\\/]server\.mjs|alexandria-mcp/.test(entry);
+
 /**
  * The person changed the limits: they hold at once for whoever is written down, and for an agent that is just
  * being connected or taken off as soon as that has ended, well or badly. Then the CLIs are told where their entries belong now.
@@ -853,23 +864,32 @@ async function connectNow(archiveDir, agent, { scope = undefined, projects = und
     if (before.config.agents[agent]) throw httpError(502, before.warnings.map((w) => w.text).join(' '));
     ({ warnings } = before);
   }
+  const another = { code: 1, stderr: `${name} already has another entry named "${SERVER_NAME}". Remove it there, then connect again.` };
+  /** Claude Code refuses a second entry of the same name; the other two would write over it without a word. */
+  const inTheWay = async (place) => {
+    if (agent === 'claude') return null;
+    const now = await entryNow(agent, place, deadline);
+    if (now.code !== 0) return now;
+    return now.entry && !isOurs(now.entry) ? another : null;
+  };
   for (const place of places) {
-    placed.push(place);
-    await writeDown();
-    let res = await cli('add', place);
+    const stopped = await inTheWay(place);
+    if (!stopped) {
+      placed.push(place);
+      await writeDown();
+    }
+    let res = stopped || await cli('add', place);
     if (agent === 'claude' && res.code !== 0 && /already exists/i.test(saidByCli(res))) {
-      // The command Settings once offered to copy left an entry of the same name, without any limits.
-      const old = saidByCli(await execAgentMcpCli(agent, 'get', ['mcp', 'get', SERVER_NAME], cwdOf(place), deadline).catch((err) => err));
-      if (/server[\\/]mcp[\\/]server\.mjs/.test(old) || /alexandria-mcp/.test(old)) {
+      if (isOurs((await entryNow(agent, place, deadline)).entry || '')) {
         const gone = await cli('remove', place);
         res = gone.code === 0 ? await cli('add', place) : gone;
       } else {
-        res = { code: 1, stderr: `${name} already has another entry named "${SERVER_NAME}". Remove it there, then connect again.` };
+        res = another;
       }
     }
     if (res.code === 0) continue;
     // One that was cut off may have written its entry all the same; one that refused has not.
-    if (!res.timedOut) placed.pop();
+    if (!stopped && !res.timedOut) placed.pop();
     const problem = res.statusCode ? res.message : saidByCli(res) || `${name} did not take the archive.`;
     const by = until(UNDO_BUDGET_MS, placed.length);
     const left = [];
@@ -915,6 +935,11 @@ async function disconnectNow(archiveDir, agent) {
   for (const place of places) {
     // Claude Code only removes the entry of a folder from inside that folder.
     if (place !== EVERYWHERE && !fsSync.existsSync(place)) { gone.push(place); continue; }
+    // Somebody else's entry of the same name is not ours to take out. Claude Code starts what it is asked about, so it is only asked where nothing of ours is written down.
+    if (agent !== 'claude' || !prev) {
+      const now = await entryNow(agent, place, deadline);
+      if (now.entry && !isOurs(now.entry)) continue;
+    }
     const args = buildExternalCliArgs({ agent, action: 'remove', launcherPath: getStableLauncherPath(), archiveDir, scope: place === EVERYWHERE ? 'all' : 'projects' });
     const res = await execAgentMcpCli(agent, 'remove', args, cwdOf(place), deadline).catch((err) => err);
     if (isGone(res)) continue;
