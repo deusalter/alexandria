@@ -78,7 +78,8 @@ try {
   await check('the table: another question stands in it, and the words you look for stay', async () => {
     const p = await open('questions/' + project); await p.click('.ask-ways button'); await p.waitForSelector('.rt'); await note('question', 'Is it lit in summer?'); await seen(p, '.rt-q', 'Is it lit in summer?');
     await p.fill('.rt-add', 'Mem'); await p.focus('.rt-add'); await elsewhere(p, () => note('question', 'And in winter?')); equal(await inHand(p), 'Mem', 'what you look for');
-    await p.keyboard.press('Escape'); await p.locator('.rt th[data-q]').first().focus(); await seen(p, '.rt-q', 'And in winter?'); await p.close();
+    await p.keyboard.press('Escape'); await p.locator('.rt th[data-q]').first().focus(); await seen(p, '.rt-q', 'And in winter?');
+    await p.locator('button', { hasText: /^List$/ }).click(); await p.waitForSelector('.ask-q'); await p.close(); // the page remembers which of the two you had
   });
 
   const projectOf = async (title) => (await send('POST', '/api/scholar/projects', { title })).project.id, notesOf = async (id) => (await send('GET', `/api/scholar/projects/${id}/notes`)).notes;
