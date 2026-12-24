@@ -8,6 +8,7 @@
      archive:named    a chapter only its id was known of is here now                   { id }
      errands          the list of errands was read                                     (errands:changed: one of them changed)
      taken            what you took from an errand has changed
+     menu:shut        the menu that was open is closed                                 {}
      selection        you selected words on a page, or let them go                     { page, quote }
      check            the archive's check has something that needs you                 {}
      highlights:wait  highlights came in that wait for their book                      {} */
@@ -26,6 +27,16 @@ export function emit(name, detail = {}) {
     try { fn(detail); } catch (e) { console.error('[' + name + ']', e); }
   }
 }
+
+// A press that is not over. The browser's own :active may stay behind when something was dragged, or a menu came up.
+let pressed = null;
+if (typeof document !== 'undefined') {
+  addEventListener('pointerdown', e => { pressed = e.button ? null : e.target; }, true);
+  for (const what of ['pointerup', 'pointercancel', 'dragend', 'contextmenu']) addEventListener(what, () => { pressed = null; }, true);
+  addEventListener('blur', () => { pressed = null; }); // the window's own
+}
+/** Whether you are pressing something there: drawn again now, it would lose the press. */
+export const pressing = where => !!pressed?.closest?.(where);
 
 const DOING = ['pointerup', 'keyup', 'focusin', 'focusout', 'selectionchange'];
 /** Calls fn once, when you have done something, or gone somewhere, and then nothing for so many ms. For what must wait until

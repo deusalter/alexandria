@@ -1,5 +1,6 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
 import { A, agentName, api, date } from '../archive.js';
+import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
@@ -55,7 +56,8 @@ function named(ref, label, vaults) {
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
-export function mayRead(host) {
+/** changed: called when something was made private, or opened. */
+export function mayRead(host, changed = () => {}) {
   const list = h('div', { class: 'see-list' });
   const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
@@ -72,7 +74,7 @@ export function mayRead(host) {
   }).catch(e => { files = null; toast(e.message); return []; }));
 
   let line = Promise.resolve(); // one after the other, in the order you chose them
-  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw)); };
+  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw).then(changed)); };
   async function put({ ref, name }, may) {
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
@@ -129,6 +131,10 @@ export function mayRead(host) {
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
     for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(f.toLowerCase());
   }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+  // Closed or opened in another window, by the other computer or in Notes: it says so here, after what you chose here meanwhile.
+  return on('elsewhere', ({ changes, own }) => {
+    if (!own && (!changes || changes.some(c => c.kind === 'rules'))) line = line.then(take).then(draw).catch(e => console.error(e));
+  });
 }
 
 // ---------- while you write ----------

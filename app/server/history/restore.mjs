@@ -22,6 +22,7 @@ import {
   collectTrackedArchiveFiles,
   eachAtOnce,
   getMachineHistoryTag,
+  readDay,
   readHistoryObject,
   sha256FileStreaming,
   withHistoryLock,
@@ -96,10 +97,7 @@ async function draftsToLeaveWhole(base, record, leftFiles) {
 }
 
 function formatStamp(nowMs = Date.now()) {
-  return new Date(nowMs)
-    .toISOString()
-    .replace(/\.\d{3}Z$/, 'Z')
-    .replace(/:/g, '-');
+  return new Date(nowMs).toISOString().replace(/[:.]/g, '-'); // to the thousandth: what is written back comes after it
 }
 
 async function safeStat(filePath) {
@@ -259,7 +257,7 @@ export async function restoreArchiveToDay(
   assertValidSnapshotId(snapshotId);
   if (undo) keepNewerFiles = true;
 
-  return withExclusiveArchiveAccess(base, () =>
+  const done = await withExclusiveArchiveAccess(base, () =>
     withHistoryLock(base, async () => {
       // Refuse a new restore if an interrupted one still needs recovery first.
       const jPath = await historyRestoreJournalPath(base);
@@ -276,8 +274,8 @@ export async function restoreArchiveToDay(
       }
 
       const daysDir = safeResolve(base, HISTORY_DIR_NAME, 'days');
-      const record = await readJsonIfExists(safeResolve(daysDir, `${snapshotId}.json`), null);
-      if (!record || !Array.isArray(record.files)) {
+      const record = await readDay(base, snapshotId);
+      if (!record) {
         throw httpError(404, 'That day snapshot was not found.');
       }
       if (undo && !Array.isArray(record.changedByRestore)) {
@@ -670,6 +668,8 @@ export async function restoreArchiveToDay(
       return report;
     })
   );
+  await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+  return done;
 }
 
 export async function restoreArchiveToDaySafe(
