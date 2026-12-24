@@ -2,7 +2,7 @@
 // The mark carries the chapter's number, which is its name in the archive and never changes, wherever the chapter goes.
 // Moving, adding and removing chapters are then ordinary changes of the text, and one undo takes any of them back.
 import { pictureIn } from './picture.js';
-import { Annotation, EditorSelection, EditorState, StateField, Text, Transaction } from '../vendor/codemirror/state.js';
+import { Annotation, EditorSelection, EditorState, Facet, StateField, Text, Transaction } from '../vendor/codemirror/state.js';
 
 // Characters from the private area, so that no search and no reader ever meets them.
 const OPEN = '\uE000', CLOSE = '\uE001', KIND = { part: '\uE002', chapter: '\uE003' }, KEPT = '\uE004', DIGIT = 0xE010;
@@ -10,6 +10,8 @@ const MARK = /^\uE000([\uE002\uE003])([\uE010-\uE019]+)\uE001/, MARKS = /\uE000[
 const LINES = /\r\n?|\n/;
 export const markOf = (kind, n) => OPEN + KIND[kind] + [...String(n)].map((d) => String.fromCharCode(DIGIT + +d)).join('') + CLOSE;
 export const unmarked = (s) => s.replace(MARKS, '');
+// The names of chapters and parts as headings, for a program that sets them.
+export const named = (s) => s.replace(/^\uE000[\uE002\uE003][\uE010-\uE019]+\uE001(.*)$/gm, (m, name) => (name.trim() ? `\n# ${name}\n` : ''));
 // As it leaves by the clipboard: without the marks, but a line of somebody's own that begins like one stays whole.
 export const copied = (s) => s.split('\n').map((l) => /^\uE004+\uE000/.test(l) ? l.slice(1) : unmarked(l)).join('\n');
 const readMark = (line) => { const m = MARK.exec(line); return m && { kind: m[1] === KIND.part ? 'part' : 'chapter', n: Number([...m[2]].map((c) => c.charCodeAt(0) - DIGIT).join('')), len: m[0].length }; };
@@ -64,6 +66,9 @@ export const structure = (state, more = new Map()) => sections(state).map((s) =>
 
 // ---- what typing may not touch ----
 export const structural = Annotation.define();
+// Gives a new chapter its number, which no chapter of this manuscript has had. Without it: the next one after those that are here.
+export const fresh = Facet.define({ combine: (v) => v[0] ?? null });
+const newChapter = (state) => state.facet(fresh)?.() ?? 1 + Math.max(0, ...state.field(places).filter((e) => e.kind === 'chapter').map((e) => e.n));
 // The mark and the line break before it stay; so does the break after a name. When a deletion runs over a whole
 // opening, the name stays too: the words go, the chapters remain.
 function kept(tr) {
@@ -87,7 +92,8 @@ function over(tr) {
 // The caret never stands before a name or inside its mark, a name stays on one line, and no mark comes in with pasted text.
 const clear = (doc, p) => { const l = doc.lineAt(p), m = l.text.charCodeAt(0) === 0xE000 && readMark(l.text); return m ? Math.max(p, l.from + m.len) : p; };
 const cleared = (doc, sel) => sel.ranges.every((r) => clear(doc, r.anchor) === r.anchor && clear(doc, r.head) === r.head) ? null : EditorSelection.create(sel.ranges.map((r) => EditorSelection.range(clear(doc, r.anchor), clear(doc, r.head))), sel.mainIndex);
-// Paragraphs pasted where a chapter has its name are the chapter's words. Only a first line that reads as a name becomes
+// Paragraphs pasted where a chapter has its name are the chapter's words. At the name of a part they are the words of its
+// first chapter, and of a new one when it has none. Only a first line that reads as a name becomes
 // one, and only where there is none yet. -> [the name, the words], or null for a single line, or a name broken over two or three.
 const TITLE = 100;
 function parted(was, empty) {
@@ -110,9 +116,11 @@ const tidy = EditorState.transactionFilter.of((tr) => {
     tr.changes.iterChanges((from, to, _a, _b, ins) => {
       const at = clear(st.doc, from), e = section(st, indexAt(st, at)), named = e && at >= e.name && at <= e.head, was = ins.toString();
       const before = named && st.doc.sliceString(e.name, at).trim(), behind = named && st.doc.sliceString(Math.min(Math.max(at, to), e.head), e.head).trim();
-      const home = named && ins.lines > 1 && (e.kind === 'chapter' ? e : section(st, e.i + 1)), two = home?.kind === 'chapter' && home.body > home.head && parted(was, !before && !behind);
-      const now = two ? two[0] : named ? oneLine(was.replace(before ? /^$/ : /^\s*\n\s*/, '').replace(behind ? /^$/ : /\s*\n\s*$/, '')) : unmarked(was); if (two) { const gap = tr.newDoc.sliceString(tr.changes.mapPos(home.body, -1), tr.changes.mapPos(home.end, 1)).trim() ? '\n\n' : ''; into = { pos: home.body, gap: gap.length }; specs.push({ from: home.body, insert: st.toText(two[1] + gap) }); }
+      const home = named && ins.lines > 1 && (e.kind === 'chapter' ? e : section(st, e.i + 1)), has = home?.kind === 'chapter', two = named && ins.lines > 1 && (!has || home.body > home.head) && parted(was, !before && !behind);
+      const now = two ? two[0] : named ? oneLine(was.replace(before ? /^$/ : /^\s*\n\s*/, '').replace(behind ? /^$/ : /\s*\n\s*$/, '')) : unmarked(was);
+      if (two && has) { const gap = tr.newDoc.sliceString(tr.changes.mapPos(home.body, -1), tr.changes.mapPos(home.end, 1)).trim() ? '\n\n' : ''; into = { pos: home.body, gap: gap.length }; specs.push({ from: home.body, insert: st.toText(two[1] + gap) }); }
       odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
+      if (two && !has) { into = { pos: e.end, gap: 0 }; specs.push({ from: e.end, insert: st.toText('\n' + markOf('chapter', newChapter(st)) + '\n' + two[1]) }); }
     });
     if (!odd) { const right = cleared(tr.newDoc, tr.newSelection); return right ? [tr, { selection: right, sequential: true }] : tr; }
     const changes = st.changes(specs); return { changes, selection: { anchor: into ? changes.mapPos(into.pos, 1) - into.gap : clear(changes.apply(st.doc), changes.mapPos(st.selection.main.to, 1)) }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
@@ -124,7 +132,7 @@ export const manuscript = [places, EditorState.changeFilter.of(kept), tidy];
 // ---- moving things about: each returns a transaction, or null when there is nothing to do ----
 // A caret that would stand in the hidden part of a picture's line stands in its caption.
 const inCaption = (doc, pos) => { const l = doc.lineAt(pos), p = pictureIn(l.text); return p ? Math.min(Math.max(pos, l.from + p.a), l.from + p.b) : pos; };
-function change(state, changes, more) {
+export function change(state, changes, more) {
   const spec = { changes, annotations: structural.of(true), userEvent: 'structure', ...more }, tr = state.update(spec), right = cleared(tr.newDoc, tr.newSelection), { empty, head } = (right || tr.newSelection).main, at = empty ? inCaption(tr.newDoc, head) : head;
   return at !== head ? { ...spec, selection: { anchor: at } } : right ? { ...spec, selection: right } : spec;
 }
@@ -185,6 +193,10 @@ export function putBack(state, { n, title, text, after = [] }) {
   const before = after.map((k) => l.findIndex((e) => e.kind === 'chapter' && e.n === k)).find((i) => i >= 0), i = before ?? (after.length ? l.length - 1 : Math.max(0, l.findIndex((e) => e.kind === 'chapter') - 1));
   return change(state, { from: section(state, i).end, insert: state.toText('\n' + mark) });
 }
+// Only the names, as they stand in an order that has the same parts and chapters in the same places.
+export function retitle(state, order) {
+  const changes = sections(state).flatMap((s) => { const title = oneLine(order[s.i].title); return title === s.title ? [] : [{ from: s.name, to: s.head, insert: title }]; }); return changes.length ? change(state, changes) : null;
+}
 // The whole manuscript in another order or with other words. The caret keeps its chapter, or goes to the one that stands there now.
 export function replace(state, order, texts) {
   const doc = join(order, texts), head = state.selection.main.head, s = section(state, indexAt(state, head)), now = EditorState.create({ doc, extensions: places }), t = s && (sectionOf(now, s.kind, s.n) || section(now, Math.min(s.i, now.field(places).length - 1)));
@@ -198,15 +210,33 @@ export const entries = (order) => order.map((e) => e.n == null ? { kind: 'part',
 export { wordsIn } from './count.js';
 
 // ---- scenes: what stands between two breaks inside a chapter ----
-const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/;
+export const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/;
 export function scenes(state, s) {
-  if (!s || s.kind !== 'chapter' || s.end === s.body) return []; const out = []; let from = -1, to = -1; const shut = () => { if (from >= 0) out.push({ from, to }); from = -1; };
-  for (let l = state.doc.lineAt(s.body); ; l = state.doc.line(l.number + 1)) { if (BREAK.test(l.text)) shut(); else if (l.text.trim() && !/^\[\^[^\]\s]+\]:/.test(l.text)) { if (from < 0) from = l.from; to = l.to; } if (l.to >= s.end || l.number === state.doc.lines) break; }
+  if (!s || s.kind !== 'chapter' || s.end === s.body) return []; const out = []; let from = -1, to = -1, note = false; const shut = () => { if (from >= 0) out.push({ from, to }); from = -1; };
+  for (let l = state.doc.lineAt(s.body); ; l = state.doc.line(l.number + 1)) { if (/^\[\^[^\]\s]+\]:/.test(l.text)) note = true; else if (note && /^(\t| {2,})/.test(l.text)) { /* still that footnote */ } else if (BREAK.test(l.text)) { shut(); note = false; } else if (l.text.trim()) { if (from < 0) from = l.from; to = l.to; note = false; } if (l.to >= s.end || l.number === state.doc.lines) break; }
   shut(); return out;
 }
 // One scene to another place in its chapter. The breaks between them stay where they are.
-export function moveScene(state, s, i, to) {
-  const l = scenes(state, s); if (!l[i] || to < 0 || to >= l.length || to === i) return null; const order = l.map((_, k) => k); order.splice(to, 0, order.splice(i, 1)[0]);
+/** The headings inside a chapter: { from, to: the end of all that is under it, level, text, up: the heading it is under, at: its scene }. */
+export function headings(state, s) {
+  const out = [];
+  scenes(state, s).forEach(({ from, to }, at) => {
+    const open = []; let end = from, note = false; const shut = (level) => { while (open.length && open.at(-1).level >= level) open.pop().to = end; };
+    for (let l = state.doc.lineAt(from); ; l = state.doc.line(l.number + 1)) {
+      const m = /^(#{1,3})\s+(\S.*)$/.exec(l.text); if (m) { shut(m[1].length); const x = { from: l.from, to: l.to, level: m[1].length, text: m[2], up: open.at(-1) || null, at }; out.push(x); open.push(x); }
+      note = /^\[\^[^\]\s]+\]:/.test(l.text) || (note && (!l.text.trim() || /^(\t| {2,})/.test(l.text))); if (l.text.trim() && !note) end = l.to; if (l.to >= to || l.number === state.doc.lines) break;
+    }
+    shut(0);
+  });
+  return out;
+}
+/** Those that can change places with it: as high, and under the same one. */
+export const kin = (l, k) => l.map((x, i) => (x.up === l[k]?.up && x.level === l[k].level && x.at === l[k].at ? i : -1)).filter((i) => i >= 0);
+/** One heading, with all that is under it, d places on among those. */
+export function moveHeading(state, s, k, d) { const l = headings(state, s), near = kin(l, k), i = near.indexOf(k); return i < 0 ? null : reorder(state, near.map((x) => l[x]), i, i + d); }
+export const moveScene = (state, s, i, to) => reorder(state, scenes(state, s), i, to);
+function reorder(state, l, i, to) {
+  if (!l[i] || to < 0 || to >= l.length || to === i) return null; const order = l.map((_, k) => k); order.splice(to, 0, order.splice(i, 1)[0]);
   const changes = order.flatMap((k, at) => k === at ? [] : [{ from: l[at].from, to: l[at].to, insert: state.doc.slice(l[k].from, l[k].to) }]); let anchor = l[0].from;
   for (let at = 0; at < to; at++) anchor = anchor + (l[order[at]].to - l[order[at]].from) + (l[at + 1].from - l[at].to); return change(state, changes, { selection: { anchor }, scrollIntoView: true });
 }

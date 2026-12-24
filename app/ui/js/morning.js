@@ -1,11 +1,16 @@
 /* What can stand on the morning page, and the page the app makes of it by itself. The page is places/morning.js;
    why it is as it is: docs/design/morning.md. Every word here is yours, a book's or an agent's, as it stands in the archive. */
-import { A, date, firstChapterOf } from './archive.js';
+import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
+import { sentences } from '../desk/sentences.js';
+import { closed, NOTES, struck } from '../desk/withheld.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
+import { longDate } from './mind/daybook.js';
+import { stem, toNote } from './mind/folders.js';
+import { allKept } from './mind/keeping.js';
 import { workOf } from './mind/things.js';
 
-export const KINDS = ['writing', 'reading', 'found', 'question'];
+export const KINDS = ['writing', 'reading', 'found', 'marked', 'question'];
 
 /** The day a moment belongs to, 'YYYY-MM-DD'. A day begins at four in the morning. */
 export function dayOf(now = new Date()) {
@@ -14,34 +19,28 @@ export function dayOf(now = new Date()) {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
 }
 
+/** The page an agent made for a day while you were away, or null: { day, agent, do }. */
+export const madeFor = async day => (await api('GET', '/api/morning?day=' + day).catch(() => ({}))).page || null;
+
 /** Whether the app opens on this page: at the first start of a day, once you have read or written something, unless you would rather
-    go where you stopped, or it could only be yesterday's page again. Asked once, at the start. */
-export function opensHere(now = new Date()) {
+    go where you stopped, or it could only be yesterday's page again and no agent made another. Asked once, at the start. */
+export async function opensHere(now = new Date()) {
   const day = dayOf(now), again = store.get('opened', null) === day;
   if (!again) store.set('opened', day);
-  const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length);
+  const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length) || store.get('last.note', null);
   if (again || !begun || store.get('opens', 'morning') !== 'morning') return false;
-  const made = plan(now);
-  return !!made && !made.page.same;
+  const made = plan(now, null, (await Promise.all([comingBack(day), lastNote()]))[0]);
+  return !!made && (!made.page.same || !!(await madeFor(day)));
 }
 
 // ---------- sentences ----------
-const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
-const SHORT = /(^|[\s(“"])(Mr|Mrs|Ms|Dr|St|Prof|Capt|Col|Gen|Rev|Mme|Mlle|M|No|vs|cf|p|pp|vol|ch|[A-Z])\.\s*$/;
-/** The sentences of a text as [from, to], whole and in order. */
-export function sentences(text) {
-  const out = [];
-  for (const { index, segment } of segmenter.segment(text)) {
-    const last = out.at(-1);
-    if (last && SHORT.test(text.slice(...last))) last[1] = index + segment.length;
-    else out.push([index, index + segment.length]);
-  }
-  return out;
-}
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
 /** How long some words are, in words of a language that puts spaces between them. */
 const count = s => (s.match(/\S+/g) || []).length + Math.round((s.match(UNSPACED) || []).length * .4);
 const ENDED = /[.!?…。！？؟।]["”’'»」)\]*_]*$/;
+
+/** What a part is called, unless it is called what the whole is: a book of one chapter often says its title again, in capitals. */
+const partOf = (part, ...whole) => (part && !whole.some(w => w && part.localeCompare(w, undefined, { sensitivity: 'base' }) === 0) ? part : '');
 
 // ---------- the sentence you stopped writing at ----------
 /** Your words as they are read: notes and sources taken out, *italics* marked. at is a place in raw, or null. */
@@ -63,7 +62,9 @@ export function runs(raw, at = null) {
     i += long - 1;
   }
 }
-/** The sentence a place in a text is in, and the one before it: { before, words, at }, at being the place in words, or null when the sentence was finished. */
+const lastOf = text => { const all = sentences(text); return all.length ? text.slice(...all.at(-1)).trim() : ''; };
+/** The sentence a place in a text is in, and the one before it: { before, words, at }, at being the place in words, or null when the sentence was finished.
+    A few words that begin a paragraph would say little alone: before them stands the end of the one above. */
 export function brokenAt(text, at) {
   text = text.replace(/\r\n?/g, '\n');
   at = Math.min(Math.max(0, at), text.length);
@@ -79,104 +80,212 @@ export function brokenAt(text, at) {
   let i = all.findIndex(([, end]) => here < end);
   if (i < 0) i = all.length - 1;
   else if (i > 0 && !para.slice(all[i][0], here).trim()) i--; // between two sentences: the one that was finished
-  const [a, b] = all[i], words = para.slice(a, b).trimEnd();
-  return { before: i > 0 ? para.slice(...all[i - 1]).trim() : '', words, at: ENDED.test(words) ? null : Math.min(here - a, words.length) };
+  const [a, b] = all[i], words = para.slice(a, b).trimEnd(), above = !i && count(words) < 8 ? text.slice(0, from).trimEnd().split('\n').at(-1).replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim() : ''; // a picture says nothing
+  return { before: i > 0 ? para.slice(...all[i - 1]).trim() : !says(above) || above.startsWith('#') ? '' : lastOf(above.replace(/^(>\s?|[-*+]\s+)/, '')), words, at: ENDED.test(words) ? null : Math.min(here - a, words.length) };
 }
 const CLAUSE = /[;:,—–、，；：،؛]\s*(?=\S)/g;
 const wordly = new Intl.Segmenter('en', { granularity: 'word' });
-/** Where a sentence may be cut, best first: after a clause, between words, and in a script without spaces wherever a word ends. */
-const CUTS = [CLAUSE, /\s+/g].map(by => s => [...s.matchAll(by)].map(m => [m.index, m.index + m[0].length])).concat(s => [...wordly.segment(s)].map(w => [w.index, w.index]));
-/** A very long sentence begins at a clause, or else at a word, with so many words at most before the caret. Nothing is put in the place of the rest. */
+const ASIDE = /\[[\^@][^\]\n]*\]/g; // a note or a source among the words: runs() leaves it out
+/** Where a sentence may be cut, best first: after a clause, between words, and in a script without spaces wherever a word ends. Never inside a note or a source. */
+const CUTS = [CLAUSE, /\s+/g].map(by => s => [...s.matchAll(by)].map(m => [m.index, m.index + m[0].length])).concat(s => [...wordly.segment(s)].map(w => [w.index, w.index]))
+  .map(cuts => s => { const asides = [...s.matchAll(ASIDE)].map(m => [m.index, m.index + m[0].length]); return cuts(s).filter(([a, b]) => !asides.some(([from, to]) => a < to && b > from)); });
+/** A very long sentence begins at a clause, or else at a word, and has so many words at most, a third of them after the caret if there are as many. Nothing is put in the place of the rest.
+    One that is only a little longer stays whole: that its beginning is gone would be seen before the room it takes. */
 export function near(words, at, most) {
-  const to = at ?? words.length, over = s => count(s) > most;
+  for (const m of words.matchAll(ASIDE)) if (at > m.index && at < m.index + m[0].length) at = m.index + m[0].length;
+  if (count(words.replace(ASIDE, '')) <= most * 1.3) return { words, at, whole: true };
+  const to = at ?? words.length, rest = words.slice(to), over = s => count(s) > most - Math.min(count(rest), Math.round(most / 3));
   let from = 0;
-  if (over(words.slice(0, to))) for (const cuts of CUTS) from ||= cuts(words.slice(0, to)).map(([, i]) => i).find(i => i < to && !over(words.slice(i, to))) || 0;
-  return { words: words.slice(from, to) + clause(words.slice(to), at == null ? most : Math.max(most / 3, most - count(words.slice(from, to)))), at: at == null ? null : at - from, whole: !from };
+  if (over(words.slice(0, to))) for (const cuts of CUTS) from ||= cuts(words).map(([, i]) => i).find(i => i < to && !over(words.slice(i, to))) || 0;
+  // Begun inside *italics*: they are opened again.
+  const em = (words.slice(0, from).replace(ASIDE, '').match(/\*{1,3}/g) || []).length % 2 ? '*' : '';
+  return { words: em + words.slice(from, to) + clause(rest, (most - count(words.slice(from, to))) / 1.3), at: at == null ? null : at - from + em.length, whole: !from };
 }
 const bodyOf = c => String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
-function writing() {
+/** Takes out of a text, or puts in place of, what `by` finds, and says where a place in it is then. */
+const without = (text, at, by, put = () => '') => {
+  let out = '', from = 0, to = at;
+  for (const m of text.matchAll(by)) {
+    const words = put(m) || '', end = m.index + m[0].length;
+    if (at >= end) to -= m[0].length - words.length; else if (at > m.index) to = out.length + m.index - from + words.length;
+    out += text.slice(from, m.index) + words; from = end;
+  }
+  return [out + text.slice(from), to];
+};
+/** What is not read in a note as words: its front matter, code, tables, comments, pictures, and the marks of lists, boxes and links. */
+const MARKUP = [[/\r/g], [/^---\n[\s\S]*?\n---(\n|$)/g], [/^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))/gm], [/^[ \t]*\|.*$/gm], [/%%[\s\S]*?%%|<!--[\s\S]*?-->/g], [/!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g],
+  [/\[\[(?:[^\]|\n]*\|)?([^\]\n]*)\]\]|\[([^\]\n]*)\]\([^)\n]*\)/g, m => m[1] || m[2]], [/^(?:[ \t]*>[ \t]?)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm], [/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\][ \t]+)?/gm], [/`+|==|~~|[ \t]+\^[\w-]+$/gm]];
+export const plainAt = (text, at = 0) => MARKUP.reduce(([t, i], [by, put]) => without(t, i, by, put), [text, at]);
+let noted = null; // the note or the day you last wrote in, as it is now: { path or day, at, content }
+/** Reads it, once what you wrote there a moment ago is in its file. */
+async function lastNote() {
+  const late = new Promise(done => { setTimeout(done, 2500); });
+  await Promise.race([allKept(), late]);
+  const last = store.get('last.note', null), got = last && await Promise.race([api('GET', last.day ? '/api/memory/' + encodeURIComponent(last.day) : '/api/notes/file?path=' + encodeURIComponent(last.path)).catch(() => null), late]);
+  const content = last?.day ? got?.body : got?.note?.content;
+  noted = typeof content === 'string' ? { ...last, content } : null;
+}
+function inNote() {
+  const found = noted && brokenAt(...plainAt(noted.content, noted.at)), day = noted?.day && (A.get(noted.day) || { id: noted.day, date: noted.date }); if (!found) return null; // the first words of a day are here before the archive has heard of it
+  if (day) return { kind: 'writing', href: '#human-memory/' + day.id, name: date(day.date), part: !day.title || day.title === longDate(day.date) ? '' : partOf(day.title, ''), keys: ['last.note'], mark: `${day.id} ${hash(found.words)}`, ...found };
+  const head = (noted.content.slice(0, noted.at).match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = stem(noted.path);
+  return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(plainAt(head)[0], name), keys: ['last.note'], mark: `${noted.path} ${hash(found.words)}`, ...found };
+}
+/** What you wrote last: in a note or a day, if you have not written in a manuscript since, or in a manuscript. */
+const writing = () => inNote() || inDraft();
+function inDraft() {
   const [id, nn] = String(store.get('last.studio', '') || '').split('/'), drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => bodyOf(c)));
   const ms = drafts.find(m => m.id === id) || drafts.sort((a, b) => (edited(a) < edited(b) ? 1 : -1))[0];
   if (!ms) return null;
-  const kept = store.get('place.' + ms.id, null), isIt = n => c => c.n === n && bodyOf(c);
+  const kept = store.get('place.' + ms.id, null), named = kept && kept.kind !== 'part' ? ms.chapters.findIndex(c => c.n === kept.n && c.title?.trim() && !bodyOf(c)) : -1, isIt = n => c => c.n === n && bodyOf(c);
+  if (named >= 0) { // a chapter you gave its name and nothing else yet
+    const c = ms.chapters[named], above = bodyOf(ms.chapters.slice(0, named).findLast(bodyOf) || {});
+    return stopped(ms, c, { before: brokenAt(above, above.length)?.words || '', words: c.title, at: c.title.length });
+  }
   const c = (kept && kept.kind !== 'part' && ms.chapters.find(isIt(kept.n))) || ms.chapters.find(isIt(Number(nn))) || ms.chapters.findLast(x => bodyOf(x)) || firstChapterOf(ms);
   const body = bodyOf(c);
   // The Studio counts from the head of the chapter: its mark, its name and the line they stand on (ui/studio/text.js).
   let at = kept && kept.kind !== 'part' && kept.n === c.n ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length;
   if (at <= 0) at = body.length; // opened, and nothing written: where the words end
   const found = brokenAt(body, at) || brokenAt(body, body.length); // above the first words: where they end
-  return found && { kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: c.title && c.title !== ms.title ? c.title : '', mark: `${c.id} ${hash(found.words)}`, ...found };
+  return found && stopped(ms, c, found);
 }
+const stopped = (ms, c, found) => ({ kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: c.title === found.words ? '' : partOf(c.title, ms.title), keys: ['last.studio', 'place.' + ms.id], mark: `${c.id} ${hash(found.words)}`, ...found });
 const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.lastEdited : d), '');
 
 // ---------- the page you stopped reading at ----------
-/** From a place in a chapter: the sentence before it, and what comes next, as paragraphs, some fifty words long. */
+/** The sentences of a book: a line of verse is not the end of one. */
+const said = text => sentences(text).reduce((all, s) => { const last = all.at(-1); if (last && !ENDED.test(text.slice(...last).trimEnd())) last[1] = s[1]; else all.push(s); return all; }, []);
+/** Where words that are too long may end all the same, if that leaves enough of them: with a line of verse, or at a semicolon. 0: nowhere. */
+const pause = (s, most) => [...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + (m[0] !== '\n')).findLast(i => count(s.slice(0, i)) <= most * 1.3 && count(s.slice(0, i)) > most / 3) || 0;
+/** What stands in a chapter and is not its words: a picture's caption is not read on from. */
+const APART = /^(h|image|table|break|pdf-page|chapter-marker)$/;
+/** From a place in a chapter: { before, next }. next is what comes from there on, as paragraphs, some fifty words long, to the end of a sentence;
+    before is what you have read of the same sentence, or else the sentence before it. Both begin where a sentence does, or, when that is too far
+    back, with a line of verse or after a semicolon. A sentence there is no room for is passed over, and the next one stands there. */
 export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
-  const say = b => (b && b.kind !== 'h' && b.text) || '';
+  const say = b => (b && !APART.test(b.kind) && b.text) || '', LONG = most * 1.5;
   let i = Math.max(0, blocks.findIndex(b => b.id === blockId));
+  if (!say(blocks[i])) at = 0;
   while (i < blocks.length && !say(blocks[i])) i++;
-  if (i >= blocks.length) return null;
-  const all = sentences(say(blocks[i]));
-  let k = blocks[i].id === blockId ? all.findIndex(([, end]) => at < end) : 0;
-  if (k < 0) { k = 0; if (say(blocks[i + 1])) return readOn(blocks, blocks[i + 1].id, 0, { least, most }); }
-  const before = k > 0 ? say(blocks[i]).slice(...all[k - 1]) : '', next = [];
-  for (let n = 0; i < blocks.length && n < least; i++, k = 0) {
+  if (i >= blocks.length) { const over = blocks.findLast(say); return over ? readOn(blocks, over.id, over.text.length, { least, most }) : null; } // nothing but a picture to come: the last words above it
+  if (blocks[i].id !== blockId) at = 0;
+  const here = say(blocks[i]), all = said(here), word = wordly.segment(here).containing(at);
+  at = word ? word.index : here.length; // the Reader's place may be inside a word
+  let k = all.findIndex(([, end]) => at < end), from = k < 0 ? here.length : at;
+  // A sentence that is as good as read: from the next one on. With nothing after it, it stands whole.
+  if (k >= 0 && from > all[k][0] && count(here.slice(from, all[k][1])) < 4) from = all[k++][1];
+  if (from >= here.length) { const under = blocks.slice(i + 1).find(say); if (under) return readOn(blocks, under.id, 0, { least, most }); k = all.length - 1; from = all[k][0]; }
+  const [start, stop] = all[k], next = [], i0 = i;
+  let before = k > 0 ? here.slice(...all[k - 1]) : '', had = 0, n = 0, whole = false;
+  if (from > start) { // inside a sentence
+    const rest = here.slice(from, stop), room = LONG - count(count(rest) > LONG ? rest.slice(0, pause(rest, most) || rest.length) : rest);
+    before = since(here.slice(start, from), room);
+    if (before) had = count(before); else if (!/(?:\n|[;；؛]\s*)$/.test(here.slice(start, from))) from = stop; // a line of verse, or what comes after a semicolon, may begin it
+  }
+  for (; i < blocks.length && !whole; i++, from = 0) {
     const text = say(blocks[i]);
     if (!text) continue;
-    let part = '';
-    for (const [a, b] of sentences(text).slice(k)) {
-      const s = text.slice(a, b), more = count(s);
-      if (n && n + more > most) { n = least; break; }
-      part += s;
-      if ((n += more) >= least) break;
+    if (!n && i > i0) before = '';
+    let end = from;
+    for (const [, to] of said(text).filter(([, to]) => to > from)) {
+      const s = text.slice(end, to), more = count(s);
+      if (!n && more > LONG) {
+        const cut = pause(s, most);
+        if (cut) { end += cut; n = count(s.slice(0, cut)); whole = true; break; }
+        before = ''; from = end = to;
+        continue;
+      }
+      if (n && had + n + more > (had ? most * 1.3 : most)) { whole = true; break; }
+      n += more; end = to;
+      if (n >= least) { whole = true; break; }
     }
-    if (part.trim()) next.push(clause(part.trimEnd(), most));
+    if (n && end > from) next.push(text.slice(from, end).trimEnd());
   }
-  return next.length ? { before: count(before) <= most ? before.trim() : '', next } : null;
+  if (!next.length) return { before: '', next: [clause(here.slice(start).trimEnd(), most)] }; // nothing in the rest of the chapter is short enough
+  return { before: had ? before : since(before, most * 1.3 - n), next };
 }
-/** One very long sentence ends at a clause, or else at a word, and nothing is put in the place of the rest. */
+/** The end of what comes before a place, for so many words at most: all of it, or from a line of verse or a semicolon on, or nothing. */
+const since = (s, room) => { const at = [0, ...[...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + m[0].length)].find(i => count(s.slice(i)) <= room); return at === undefined ? '' : s.slice(at); };
+/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a semicolon, at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
   if (count(s) <= most * 1.3) return s;
+  const whole = said(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
+  if (whole && count(whole) > most / 2) return whole;
   const [clauses, words, letters] = CUTS, last = (cuts, room, more) => cuts(s).map(([i]) => i + more).findLast(i => i && count(s.slice(0, i)) <= room);
-  return s.slice(0, last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
+  return s.slice(0, pause(s, most) || last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
 }
 /** A book, open at a chapter: its words come when they are asked for (load). */
 function open(kind, w, id, at = {}) {
   const t = { kind, work: w, name: bookName(w.id), part: '', said: () => ({ before: '', next: [] }) };
   t.load = async () => {
     const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [], title = (text && text.title) || '';
-    if (title !== w.title && title !== w.short) t.part = title;
-    if (at.quote) t.said = () => ({ before: '', next: [clause(at.quote, 58)] });
+    t.part = partOf(title, w.title, w.short);
+    if (pictures(w)) { const b = blocks.find(b => b.kind === 'pdf-page' && b.page === at.leaf); t.pictures = true; t.part = at.leaf ? 'Page ' + ((b && b.pageLabel) || at.leaf) : ''; }
+    else if (at.quote) t.said = how => ({ before: '', next: [clause(at.quote, how.most || 58)] });
     else if (blocks.length) t.said = how => readOn(blocks, at.block || blocks[0].id, at.at || 0, how) || { before: '', next: [] };
   };
   return t;
 }
+/** Whether a book is only the pictures of its pages. What stands in it as text is the app's own (server/import/pdf.mjs). */
+const pictures = w => !!w.scanned && !w.machineReading;
 /** Where a book begins to be read: after its title page and its list of contents. */
 const opening = w => ((w.toc || []).find(t => t.chars > 2000) || {}).textId || (w.anchorTexts || [])[0];
+/** Your books. The guide is one of them once you have marked something in it. */
+const books = () => { const marked = new Set(A.annotations.map(a => a.workId)); return A.works.filter(w => !w.guide || marked.has(w.id)); };
 /** The book you were last in, or the last that came. */
 function inHand() {
-  const last = store.get('last.reader', null), was = last && workOf(last), begun = was && String(was.id).startsWith('w-') && A.get(was.id);
-  return { last, begun: !!begun, w: begun || [...A.works].sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
+  const last = store.get('last.reader', null), was = last && workOf(last), been = w => store.when('place.' + w.id);
+  // One that is gone: then the book you were in before it.
+  const begun = (was && String(was.id).startsWith('w-') && A.get(was.id)) || books().filter(been).sort((a, b) => been(b) - been(a))[0];
+  return { last, begun: !!begun, w: begun || books().sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
 }
 function reading() {
   const { last, begun, w } = inHand();
   if (!w) return null;
-  const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') ? last : opening(w));
-  return Object.assign(open('reading', w, id, kept), { href: '#reader/' + (begun && id ? id : w.id), mark: [id, kept.block, kept.at].join(' ') });
+  const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') && workOf(last) === w ? last : opening(w)), leaf = pictures(w) && begun && store.get('leaf.' + w.id, 1);
+  // By its chapter the Reader opens where you stopped only in the book you read last (ui/reader/index.js): one you come back to is opened by its own name.
+  return Object.assign(open('reading', w, id, { ...kept, leaf }), { href: '#reader/' + (begun && id && (id === last || !kept.textId) ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at, leaf || ''].join(' ').trim() });
 }
-/** For a day with nothing new: words you once marked, or the opening of another book of yours. Each comes once in sixty days. */
+/** For a day with nothing new, and no mark that comes back: the opening of another book of yours. Each comes once in sixty days. */
 function shelf(id, day, shown) {
-  const marks = A.annotations.filter(a => count(a.quote || '') > 5 && A.get(a.workId)), now = inHand().w, books = A.works.filter(w => w !== now && opening(w));
-  const from = all => { const free = id ? all.filter(x => x.id === id) : all.filter(x => !shown.has(x.id)); return free[hash(day) % free.length]; }, a = from(marks), w = a ? A.get(a.workId) : from(books);
+  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && !pictures(w) && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
+  return w ? Object.assign(open('shelf', w, opening(w)), { id: w.id, href: hrefFor(w.id) }) : null;
+}
+
+// ---------- what you marked ----------
+/** The passages you marked that come back today, with why (server/scholar/returns.mjs). They are asked for once a day and hold for it. */
+async function comingBack(day) {
+  if (store.get('morning', null)?.page?.day === day) return null;
+  const late = new Promise(done => { setTimeout(done, 2500, { items: [] }); }), got = await Promise.race([api('GET', '/api/scholar/returns?for=today&limit=3').catch(() => ({ items: [] })), late]);
+  return got.items.map(m => ({ id: m.annotationId, work: m.work.id, why: m.reason.kind, said: m.reason.label }));
+}
+/** The end of some words, from a sentence, a clause or a word on. */
+const tail = (s, most, few = 1) => { if (count(s) <= most) return s; for (const cuts of [x => sentences(x), ...CUTS.map(by => x => by(x).map(([, i]) => [i]))]) { const at = cuts(s).map(([i]) => i).find(i => i && i < s.length && count(s.slice(i)) <= most && count(s.slice(i)) >= few); if (at) return s.slice(at); } return s; };
+/** The beginning of some words, to the end of a sentence if one ends soon enough. */
+export const head = (s, most) => { if (count(s) <= most) return s; const ends = sentences(s).map(([, i]) => i), at = ends.findLast(i => count(s.slice(0, i)) <= most) || ends.slice(0, 1).find(i => count(s.slice(0, i)) <= most * 1.6); return at ? s.slice(0, at).trimEnd() : clause(s, most); };
+/** A passage you marked, where it stands in its book: { before, words, after }, with your note. m: { id, work, said, … }, as it is kept for the day. */
+function marked(m) {
+  const a = !m.gone && A.annotations.find(x => x.id === m.id && x.workId === m.work), w = a && a.quote && A.get(m.work);
   if (!w) return null;
-  return Object.assign(open('shelf', w, a ? a.textId : opening(w), a || {}), { id: (a || w).id, href: hrefFor((a || w).id) });
+  const t = { kind: 'marked', id: m.id, work: w, a, kept: m, name: bookName(w.id), part: '', note: a.note || '', href: `#reader/${a.textId}?at=${a.id}`, said: ({ most = 60 } = {}) => ({ before: '', words: clause(a.quote, most), after: '' }) };
+  t.load = async () => {
+    const text = await A.loadText(a.textId).catch(() => null), b = text && (text.blocks || []).find(x => x.id === a.target), all = (b && b.text) || '';
+    if (text && text.title !== w.title && text.title !== w.short) t.part = text.title || '';
+    if (all.slice(a.start, a.end) !== a.quote) return; // it runs over several paragraphs, or the book has changed: only your mark itself
+    t.said = ({ most = 60, round = 22 } = {}) => {
+      const words = clause(a.quote, most);
+      return { before: tail(all.slice(0, a.start), round), words, after: words === a.quote ? head(all.slice(a.end), round) : '' };
+    };
+  };
+  return t;
 }
 
 // ---------- what was found, and a question ----------
-const foundAs = d => {
+export const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
-    ends: nodes.map(n => { const t = A.get(String(n.ref).split(':')[0]), own = workOf(n.ref), name = own.short || own.title || (t && t.title) || ''; return { words: n.quote, name, part: t && t.title && t.title !== name ? t.title : '', yours: !/^[ta]-/.test(n.ref) }; }) };
+    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref) }; }) };
 };
 function found(id, shown) {
   const all = (A.discoveries || []).filter(d => d.id === id || (d.status === 'new' && !shown.has(d.id)));
@@ -188,48 +297,132 @@ export function askedIn(text) {
   const all = sentences(String(text || '')).map(s => text.slice(...s).trim()).filter(s => /[?？؟]["”’')*_]*$/.test(s) && count(s) > 3 && count(s) < 41);
   return all.at(-1) || '';
 }
-function question(id, shown) {
-  const mine = [...A.memories.filter(m => m.voice !== 'correspondent' && m.kind !== 'letter').map(m => ({ id: m.id, date: m.date, text: [].concat(m.text || []).join('\n') })), ...A.annotations.map(a => ({ id: a.id, date: a.date || a.created, text: a.note || '', name: bookName(a.workId) }))];
-  const asked = mine.map(m => ({ ...m, words: askedIn(m.text) })).filter(m => m.words && (m.id === id || !shown.has(m.id)));
+/** What you have asked, in your days and beside your marks. The day you last wrote in is taken as it is now: the archive may not have heard of it yet. */
+function asking() {
+  const last = noted?.day ? [{ id: noted.day, date: noted.date, text: noted.content }] : [];
+  const mine = [...last, ...A.memories.filter(m => m.voice !== 'correspondent' && m.kind !== 'letter' && m.id !== noted?.day).map(m => ({ id: m.id, date: m.date, text: [].concat(m.text || []).join('\n') })), ...A.annotations.map(a => ({ id: a.id, date: a.date || a.created, text: a.note || '', name: bookName(a.workId) }))];
+  return mine.map(m => ({ ...m, words: askedIn(plainAt(m.text)[0]) })).filter(m => m.words);
+}
+/** said: what already stands on the page as what you wrote last is not asked a second time. */
+function question(id, shown, said = '') {
+  const asked = asking().filter(m => !said.includes(m.words) && (m.id === id || !shown.has(m.id)));
   const q = asked.find(m => m.id === id) || asked.sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1))[0];
-  return q ? { kind: 'question', id: q.id, href: hrefFor(q.id), words: q.words, name: q.name || date(q.date), part: q.name ? date(q.date) : '' } : null;
+  return q ? { kind: 'question', id: q.id, href: hrefFor(q.id) || '#human-memory/' + q.id, words: q.words, name: q.name || date(q.date), part: q.name ? date(q.date) : '' } : null;
+}
+
+/** Where the words stand that an agent's question is about: { words, name, part, yours }, or null when they are no longer there as they were. */
+async function standsAt({ about: ref, words }) {
+  const x = A.get(ref) || {}, w = workOf(ref), type = A.typeOf(ref), id = chapterOf(ref), body = s => String(s || '').replace(/\r\n?/g, '\n');
+  if (type === 'chapter') return closed(struck(bodyOf(x), NOTES)).includes(words) ? { words, name: w.title, part: partOf(x.title, w.title), yours: true } : null;
+  if (type === 'memory') return body([].concat(x.text || []).join('\n')).includes(words) ? { words, name: date(x.date), part: '', yours: true } : null;
+  if (type === 'annotation') return body(x.note).includes(words) ? { words, name: bookName(x.workId), part: date(x.date || x.created), yours: true } : null;
+  if (!id) return null;
+  const text = await A.loadText(id).catch(() => null), b = text && (text.blocks || []).find(b => b.id === ref);
+  return b && String(b.text || '').includes(words) ? { words, name: bookName(w.id), part: partOf(text.title, w.title, w.short), yours: false } : null;
+}
+/** The page an agent composed, its question with the words it is about beside it. Where they are not in your archive as they were, it stands without the question. */
+async function withWords(by) {
+  const q = by && by.question;
+  if (!q) return by;
+  const beside = q.words && (await standsAt(q));
+  if (beside) return { ...by, question: { ...q, beside: { ...beside, words: beside.words.replace(/\n\s*\n/g, '\n') } } }; // two paragraphs stand on two lines
+  const [lead, ...order] = [by.lead, ...(by.order || KINDS)].filter(k => k !== 'question');
+  return lead ? { ...by, question: null, lead, order } : null;
 }
 
 // ---------- the page ----------
 const hash = s => { let n = 7; for (const c of s) n = (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0; return n >>> 3; };
+const led = p => p.theirs || p; // what stood there: an agent's page, or the app's
 const other = side => (side === 'l' ? 'r' : 'l');
 /** What leads on a day, the side it takes and the order of the rest. have: the kinds there are; past: earlier pages,
     the last one at the end; last: where you were last, 'writing' or 'reading'. Yesterday's lead waits if anything else is there. */
 export function compose({ day, have, past = [], last = null }) {
-  const turn = hash(day), ago = k => { const i = past.findLastIndex(p => p.lead === k); return i < 0 ? 5 : Math.min(4, past.length - i); };
-  const free = have.length > 1 && past.length ? have.filter(k => k !== past.at(-1).lead) : have;
+  const turn = hash(day), ago = k => { const i = past.findLastIndex(p => led(p).lead === k); return i < 0 ? 5 : Math.min(4, past.length - i); };
+  const free = have.length > 1 && past.length ? have.filter(k => k !== led(past.at(-1)).lead) : have;
   const lead = [...free].sort((a, b) => ago(b) + (b === last ? 1.5 : 0) - ago(a) - (a === last ? 1.5 : 0) || KINDS.indexOf(a) - KINDS.indexOf(b))[0];
-  const was = past.findLast(p => p.lead === lead), rest = KINDS.filter(k => k !== lead), by = turn % rest.length;
+  const was = past.map(led).findLast(p => p.lead === lead), rest = KINDS.filter(k => k !== lead), by = turn % rest.length;
   return { day, lead, side: was ? other(was.side) : turn % 2 ? 'r' : 'l', order: [...rest.slice(by), ...rest.slice(0, by)] };
 }
+const MORNINGS = 3;
+/** Whether a place you stopped at has stood on so many pages just as it is now. Then it rests: it is not brought up again until you have been
+    there. Pages that did not open, because they were yesterday's again, do not count. */
+function left(t, past) {
+  let n = 0;
+  for (let i = past.length - 1; i >= 0 && (past[i].stood || {})[t.kind] === t.mark; i--) if (!past[i].same || past[i].theirs) n++;
+  return n >= MORNINGS;
+}
+/** Where you were in what rests, for the server: a page made ahead leaves it out too, unless you have been there since (server/morning.mjs). */
+const placeOf = t => JSON.stringify(t.keys.map(k => store.get(k, null)));
 /** How today's page stands: { page, things }, or null when there is nothing for one. What was chosen in the morning holds for the day.
-    page.same: there is nothing on it that was not on the last one. */
-function plan(now) {
+    page.same: there is nothing on it that was not on the last one. page.rests: where you stopped, and what the next page lets be. */
+function plan(now, by = null, back = null) {
   const day = dayOf(now), kept = store.get('morning', null) || {}, past = (kept.past || []).slice(-60);
   let page = kept.page || null;
   if (page && page.day !== day) { past.push(page); page = null; }
-  const shown = new Set(past.flatMap(p => [p.found, p.question, p.shelf]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
-  const things = [writing(), reading(), found(page && page.found, shown), question(page && page.question, shown)].filter(Boolean), fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
-  if (!things.length) return null;
+  const shown = new Set(past.flatMap(p => [p.found, p.question, p.asked, p.shelf, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
+  const places = [writing(), reading()].filter(Boolean), resting = places.filter(t => left(t, past));
+  const wrote = places.filter(t => t.kind === 'writing' && !resting.includes(t)).map(t => `${t.before} ${t.words}`).join();
+  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown), question(page && page.question, shown, wrote)].filter(Boolean);
+  if (!places.length && !things.length) return null;
+  const fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
+  // One passage you marked comes back beside what is new; on a day with nothing new as many as there is room for, and they lead.
+  const marks = ((page ? page.marked : back) || []).filter(m => !m.laid).map(marked).filter(Boolean).slice(0, page ? 3 : fresh.length ? 1 : Math.max(1, FULL - things.length));
+  things.push(...marks); if (!page) fresh.push(...marks.slice(0, 1));
   const quiet = page ? page.shelf && shelf(page.shelf, day, shown) : !fresh.length && shelf(null, day, shown);
   if (quiet) things.push(quiet);
+  if (!things.length) things = places; // nothing else in the whole archive: it is there when you ask for the page
   if (!page) {
-    const at = String(store.get('lastPlace', '')), last = at.startsWith('#studio') ? 'writing' : at.startsWith('#reader') ? 'reading' : null;
+    const at = String(store.get('lastPlace', '')), last = /^#(studio|human-memory)/.test(at) ? 'writing' : at.startsWith('#reader') ? 'reading' : null;
     page = compose({ day, have: (quiet ? [quiet] : fresh.length ? fresh : things).map(t => t.kind), past, last });
-    page.stood = Object.fromEntries(things.filter(t => t.mark).map(t => [t.kind, t.mark])); page.same = !fresh.length && !quiet;
+    page.stood = Object.fromEntries(places.map(t => [t.kind, t.mark])); page.same = !fresh.length && !quiet;
+    if (marks.length) page.marked = marks.map(t => t.kept);
   }
-  for (const t of things) if (t.id) page[t.kind] = t.id;
+  // Four things have room. What was found, a mark and an old question of yours take turns when there are more.
+  const own = by ? things : things.filter(t => t.kind !== outOf(page, things));
+  for (const t of own) if (t.id && t.kind !== 'marked') page[t.kind] = t.id;
+  const told = wrote && asking().find(m => wrote.includes(m.words)); // a question that stood there as what you wrote last has been asked
+  if (told) page.asked = told.id;
+  const agents = by && laidBy(by, page, [...new Set([...places, ...things])], shown);
+  if (agents) page.theirs = agents.page; else delete page.theirs;
+  // Today counts: the next page may be made ahead this evening, before this one is over.
+  const next = places.filter(t => left(t, [...past, page]));
+  if (next.length) page.rests = Object.fromEntries(next.map(t => [t.kind, placeOf(t)])); else delete page.rests;
   store.set('morning', { page, past: past.slice(-60) });
-  return { page, things: [page.lead, ...page.order].map(k => things.find(t => t.kind === k)).filter(Boolean) };
+  return agents ? { page: { ...page, ...agents.page }, things: agents.things } : { page, things: [page.lead, ...page.order].flatMap(k => own.filter(t => t.kind === k)) };
 }
-/** Today's page with every word on it. */
-export async function today(now = new Date()) {
-  const made = plan(now);
+const FULL = 4;
+/** The kind that is left off a page that would be too full, or null. It holds for the day. */
+function outOf(page, things) {
+  const turns = ['found', 'marked', 'question'].filter(k => k !== page.lead && things.some(t => t.kind === k));
+  if (things.length > FULL) page.out ||= turns[hash(page.day) % turns.length];
+  return things.length > FULL ? page.out : null;
+}
+/** The page as an agent composed it (morning.compose, mind/laid.js), out of the same things. Its question is its own, in its own voice. */
+function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, page, own, shown) {
+  const things = own.filter(t => t.kind !== 'shelf' && t.kind !== 'marked' && !(t.kind === 'found' && id) && !(t.kind === 'question' && q));
+  if (id) things.push(found(id, shown));
+  const a = s && A.annotations.find(x => x.target === s.ref && x.quote && (x.quote.includes(s.quote) || s.quote.includes(x.quote)));
+  if (a) { // one that did not come back by itself is kept for the day too, with what you do with it, and stands only on this page
+    let m = (page.marked ||= []).find(m => m.id === a.id && m.work === a.workId); if (!m) page.marked.push((m = { id: a.id, work: a.workId, laid: true }));
+    things.push(marked(m));
+  }
+  else if (s) things.push(Object.assign(open('shelf', workOf(s.ref), chapterOf(s.ref), { block: s.ref, quote: s.quote }), { href: hrefFor(s.ref) }));
+  if (q) things.push({ kind: 'question', agent: by, about: q.about, words: q.text, href: hrefFor(q.about), beside: q.beside });
+  const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && (t.kind === k || (k === 'passage' && /^(shelf|marked)$/.test(t.kind))))).filter(Boolean).slice(0, 4);
+  return stand.length ? { page: { lead: stand[0].kind, side: side ? side[0] : page.side, ...(id ? { found: id } : {}) }, things: stand } : null;
+}
+/** What you did with a mark that came back today: change is kept with it, for the day. */
+export function keepMark(t, change) {
+  const kept = store.get('morning', null), m = kept?.page?.marked?.find(x => x.id === t.id && x.work === t.work.id);
+  if (m) { Object.assign(m, change); store.set('morning', kept); }
+}
+/** What stands on the page now, for an agent that is asked to change it: which things, and only of an agent's own what and which. Not a
+    word of yours or of a book is in it: what an agent may read of them, the server gives it (server/morning.mjs). */
+export let standing = null;
+/** Today's page with every word on it. by: how an agent composed it, if one did. */
+export async function today(now = new Date(), by = null) {
+  const made = plan(now, await withWords(by), (await Promise.all([comingBack(dayOf(now)), lastNote()]))[0]);
   if (made) await Promise.all(made.things.map(t => t.load && t.load()));
+  standing = made && { side: made.page.side, things: made.things.map(t => ({ kind: /^(shelf|marked)$/.test(t.kind) ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
   return made && { ...made.page, things: made.things };
 }

@@ -901,6 +901,42 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const listText = listCh.blocks.map((b) => b.text).join('\n');
       assert.ok(listText.includes('The Road') && listText.includes('Cormac McCarthy') && listText.includes('Beloved'), 'Leading Title:/Author: lines must never be dropped from plain text body');
 
+      assert.deepEqual([rList.work.title, rList.work.author], ['Reading List', 'Unknown'], 'A list of books is not shelved as its first one');
+      const rSaid = await importTextBuffer(tmpArchive, Buffer.from('Title: My Notebook\nLanguage: the one she spoke at home\n\nA first entry.\n', 'utf8'), 'notebook.txt');
+      assert.deepEqual([rSaid.work.title, rSaid.work.language], ['My Notebook', 'English'], 'A sentence is not a language');
+      const rFrench = await importTextBuffer(tmpArchive, Buffer.from('Title: Carnet\nLanguage: fr\n\nUne ligne.\n', 'utf8'), 'carnet.txt');
+      assert.equal(rFrench.work.language, 'French');
+      const rTwo = await importTextBuffer(tmpArchive, Buffer.from('Title: Lyrical Ballads\nAuthor: William Wordsworth\nAuthor: Samuel Coleridge\n\nA first poem.\n', 'utf8'), 'ballads.txt');
+      assert.deepEqual([rTwo.work.title, rTwo.work.author], ['Lyrical Ballads', 'William Wordsworth'], 'Two authors of one book');
+      for (const [said, stored] of [['français', 'français'], ['اللغة العربية', 'اللغة العربية'], ['Old Church Slavonic', 'Old Church Slavonic']]) assert.equal((await importTextBuffer(tmpArchive, Buffer.from(`Title: ${said}\nLanguage: ${said}\n\nA line in ${said}.\n`, 'utf8'), 'said.txt')).work.language, stored);
+      const rHeaded = await importTextBuffer(tmpArchive, Buffer.from('Title: On Names\nAuthor: Ada Byron\n\nA first paragraph.\n\nTitle: a word that means much.\n', 'utf8'), 'names.txt');
+      assert.deepEqual([rHeaded.work.title, rHeaded.work.author], ['On Names', 'Ada Byron'], 'A later line is no second book');
+      // A heading underlined and a line like a clipping's do not make a page of your own a file of clippings.
+      const { detectHighlightFormat } = await import('../server/import/highlights.mjs');
+      const kind = (text) => detectHighlightFormat('plan.txt', Buffer.from(text, 'utf8'));
+      assert.equal(kind('The week\n==========\nErrands:\n- bindery | monday\n- post | tuesday\n'), null);
+      assert.equal(kind('==========\nErrands\n- bindery | monday\nand the post\n'), null);
+      assert.equal(kind('Errands\n- bindery | 9 o’clock\n\nThe rest of the week\n==========\nMore of my own.\n'), null);
+      assert.equal(kind('==========\n- bindery | 9 o’clock\n'), null);
+      assert.equal(kind('==========\n- bindery | 9:00\n\nPick up the stitched pages.\n==========\n'), null);
+      assert.equal(kind('Monday\n- bindery | 9:00\n\nThe stitched pages.\n==========\nTuesday\n- post | 10:00\n\nTwo parcels.\n==========\n'), null);
+      for (const meta of ['- Ihre Markierung auf Seite 3 | Hinzugefügt am Montag, 4. Mai 2026 10:00:00', '- 位置No. 34のハイライト | 作成日: 2026年5月4日月曜日 9:05:00', '- Highlight Loc. 34-35 | Added on Monday, May 04, 2011, 10:00 AM']) assert.equal(kind(`Walden (Thoreau)\n${meta}\n\nSimplify.\n==========\n`), 'kindle-clippings', meta);
+      assert.equal(kind('Errands\n- bindery | monday\n\nAnd the post.\n==========\n'), null);
+      assert.equal(kind('Walden (Thoreau)\n- Your Highlight on page 3 | Added on 1 May 2026 10:00:00\n\nSimplify.\n==========\nWalden (Thoreau)\n- Your Bookmark on page 9 | Added on 2 May 2026 10:01:00\n\n\n==========\n'), 'kindle-clippings');
+      assert.equal(kind('\uFEFFWalden (Thoreau)\n- Your Highlight on page 3 | Added on Monday, 4 May 2026 10:00:00\n\nSimplify.\n==========\n'), 'kindle-clippings');
+      // Chinese and Japanese wrapped in a source file go on with no space; Korean and mixed lines keep theirs.
+      const jp = '吾輩は猫である。どこで生れたかとんと見当がつ\nかぬ。', korean = '나는 고양이로소이다. 이름은\n아직 없다.', mixed = 'The word 猫\nmeans cat.';
+      for (const [name, wrap] of [['cat.txt', (t) => `${t}\n`], ['cat.md', (t) => `${t}\n`], ['cat-list.md', (t) => `- ${t.replace('\n', '\n  ')}\n`], ['cat-quote.md', (t) => `> ${t.replace('\n', '\n> ')}\n`], ['cat.html', (t) => `<html><body><p>${t}</p></body></html>`]]) {
+        const said = [];
+        for (const t of [jp, korean, mixed]) {
+          const bring = name.endsWith('.md') ? importMarkdownBuffer : name.endsWith('.html') ? importHtmlBuffer : importTextBuffer;
+          const r = await bring(tmpArchive, Buffer.from(wrap(t), 'utf8'), name, { keepBoth: true });
+          const ch = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+          said.push(ch.blocks.map((b) => b.text).join(' ').replace(/^[-•]\s*/, ''));
+        }
+        assert.deepEqual(said, [jp.replace('\n', ''), korean.replace('\n', ' '), mixed.replace('\n', ' ')], name);
+      }
+
       const txtSlugOnly = 'We sailed north before sunrise and charted the outer shoal.\n';
       const rSlug = await importTextBuffer(tmpArchive, Buffer.from(txtSlugOnly, 'utf8'), 'notes-on-tidal-clocks.txt');
       assert.equal(rSlug.work.title, 'Notes on Tidal Clocks');

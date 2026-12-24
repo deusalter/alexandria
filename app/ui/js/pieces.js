@@ -7,12 +7,12 @@ import { PLACES, hrefFor } from './router.js';
 
 export const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
 
-let toastTimer = null, sayTimer = null;
+let toastTimer = null, sayTimer = null, breath = null;
 /** Speaks once, politely, to screen readers through the always-mounted status region. */
 export function announce(msg) {
-  const el = document.getElementById('say');
-  const text = String(msg || '').replace(/\s+/g, ' ').trim();
+  const el = document.getElementById('say'), text = String(msg || '').replace(/\s+/g, ' ').trim();
   if (!el || !text) return;
+  if (breath) { if (!breath.some(said => said === text || said.endsWith(': ' + text))) breath.push(text); return; }
   clearTimeout(sayTimer);
   if (el.textContent === text) {
     el.textContent = '';
@@ -21,12 +21,33 @@ export function announce(msg) {
     el.textContent = text;
   }
 }
+/** Says first, and everything that is said until work is done, together and once it is: an answer, the page it opened,
+    and what was arranged there. One after the other, only the last would be heard. Work that takes long is not waited for. */
+export async function inOneBreath(first, work) {
+  const mine = breath ||= [];
+  announce(first);
+  const end = () => {
+    clearTimeout(late);
+    if (breath !== mine) return;
+    breath = null;
+    announce(mine.map(said => (/\p{P}$/u.test(said) ? said : said + '.')).join(' '));
+  }, late = setTimeout(end, 2000);
+  try { return await work(); } finally { end(); }
+}
 
+/** As wide as its words: a box whose words break keeps the width at which they broke. */
+function snug(t) {
+  t.style.width = '';
+  const words = document.createRange(), { paddingLeft, paddingRight } = getComputedStyle(t);
+  words.selectNodeContents(t);
+  const wide = words.getBoundingClientRect().width + parseFloat(paddingLeft) + parseFloat(paddingRight) + 1;
+  if (wide < t.clientWidth - 2) t.style.width = Math.ceil(wide + t.offsetWidth - t.clientWidth) + 'px';
+}
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
 export function toast(msg, ms = 2600, action = null) {
   const t = document.getElementById('toast'), hide = () => { t.hidden = true; };
   const acts = [].concat(action || []);
-  t.replaceChildren(msg, ...acts.map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false;
+  t.replaceChildren(msg, ...acts.map(a => h('button', { type: 'button', onclick: () => { hide(); a.run(); } }, a.label))); t.hidden = false; snug(t);
   announce(acts.length ? `${msg} ${acts.map(a => a.label).join('. ')}.` : msg);
   const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.matches(':hover, :focus-within') ? wait() : hide()), ms); };
   wait();
@@ -109,14 +130,19 @@ export function confMeter(c) {
   return h('div', { class: 'conf', style: { '--c': c } }, h('span', { class: 'bar' }, h('i')), h('span', { class: 'cn label' }, 'confidence ' + c.toFixed(2)));
 }
 
+let picked = null, pickedOf = null, pickedFor = null; // the choice you have just made something of, by its name, and how long it may take to be drawn
+/** Whether the keyboard is in no part of the page, only at its beginning. */
+export const nowhere = () => { const at = document.activeElement; return !at || at === document.body || at.id === 'main'; };
 /** A word that opens a menu under it, to put another in its place. options: [[id, label], …] */
 export function pick(name, options, chosen, choose) {
+  const again = picked === name; // it is drawn again because you chose from it: the keyboard stays with it
   const label = (options.find(o => o[0] === chosen) || options[0])[1];
   if (options.length < 2) return h('span', { class: 'menu-word' }, label);
-  const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': name + ': ' + label }, label);
+  const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, h('span', { class: 'sr-only' }, name + ': '), label);
   button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5 4 5.5 7 2.5"/></svg>');
   const root = h('span', { class: 'menu-word' }, button);
-  const open = () => openMenu(button, options.map(([id, text]) => ({ label: text, on: id === chosen, act: () => choose(id) })), { within: root, label: name });
+  const open = () => openMenu(button, options.map(([id, text]) => ({ label: text, on: id === chosen, act: () => { picked = name; pickedOf = id; clearTimeout(pickedFor); pickedFor = setTimeout(() => { picked = null; }, 5000); choose(id); } })), { within: root, label: name });
+  if (again) requestAnimationFrame(() => { if (!button.isConnected || picked !== name) return; if (nowhere()) button.focus({ preventScroll: true }); if (chosen === pickedOf) picked = null; }); // once it shows what you chose, that is done
   button.addEventListener('click', open);
   button.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return root;
@@ -139,4 +165,6 @@ export function roam(row, choose) {
     next.focus({ preventScroll: true }); choose(next.dataset.id);
   });
 }
+/** The yes to a question that has just come up, perhaps in the place of another: the second half of a double click is no yes. */
+export function unread(yes) { yes.style.pointerEvents = 'none'; setTimeout(() => { yes.style.pointerEvents = ''; }, 600); return yes; }
 export function markChoice(row, id) { row.querySelectorAll('[role=radio]').forEach(b => { const is = b.dataset.id === id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; }); }

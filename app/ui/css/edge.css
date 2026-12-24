@@ -38,6 +38,12 @@
 .eg-list:focus-visible { outline: none !important; box-shadow: none !important; }
 .eg-list:focus-visible .eg-row.open[aria-selected=true] { outline: 2px solid var(--focus, var(--accent)); outline-offset: calc(-3 * var(--u)); }
 .page.days.alone .tw-same { color: var(--ground-ink); }
+/* your marks in a book: the passage, and under it what you wrote */
+.tw-chapter { margin: var(--s-5) 0 var(--s-2); font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); } .tw-chapter:first-child { margin-top: 0; }
+.tw-quote { display: block; font-family: var(--f-text); font-style: italic; } .tw-said { display: block; white-space: pre-wrap; } .tw-quote + .tw-said { margin-top: .35em; }
+.tw-long { width: 100%; padding: 0; border: 0; background: none; color: inherit; font-size: inherit; line-height: inherit; text-align: left; white-space: inherit; cursor: pointer; }
+.tw-long[aria-expanded=false] > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.page.days .tw-mark { width: auto; margin: 0; padding: var(--s-2) var(--s-4); } .tw-mark > * { margin: 0; } .tw-mark .tw-quote + .tw-said { margin-top: .35em; }
 /* the whole archive (js/places/all-days.js) */
 .page.days.all { grid-template-rows: auto minmax(0, 1fr); }
 .page.days.all .tw-head h1 { margin: 0; }
@@ -59,3 +65,5 @@ a.ad-row:hover b { text-decoration: underline; text-decoration-color: var(--acce
 .db-day:is(:hover, :focus-within) .db-then { opacity: 1; }
 .db-date .db-then { right: 0; top: calc(-7 * var(--u)); } .db-day:is(:hover, :focus-within) .db-date > span:has(.db-then) { color: transparent; }
 .db-then:hover { color: var(--ink); text-decoration: underline; text-underline-offset: .22em; }
+/* With high contrast the day you are at is framed always (css/shell.css): with the keyboard on the list, by two lines. */
+@media (forced-colors: active) { .eg-list:focus-visible .eg-row[aria-selected=true] { outline: 6px double Highlight !important; outline-offset: -2px !important; } }

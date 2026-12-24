@@ -2,10 +2,11 @@
    while you do something else: the agent writes it, the app draws it out of sight, the agent looks at the picture and mends
    it, and only what is left at the end is shown and kept. */
 import { api, agentName } from '../archive.js';
-import { on } from '../bus.js';
+import { on, onFiles } from '../bus.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
-import { pictures } from './easel.js';
+
+const pictures = (...asked) => import('./easel.js').then(m => m.pictures(...asked)); // fetched with the first one that is painted
 
 /** The graphs an agent can make look another way. */
 export const PAINTED = {
@@ -18,16 +19,20 @@ export const PAINTED = {
 const LOOKS = 2, // how often it sees what it made
   MENDS = 3; // and how often what cannot be drawn goes back to it
 const heard = new Set();
-/** Calls fn when one is kept, thrown away or worn, and at every step of the one being made. Returns how to stop. */
+/** Calls fn when one is kept, thrown away or worn, when something else did that, and at every step of the one being made. Returns how to stop. */
 export const onChange = fn => (heard.add(fn), () => heard.delete(fn));
 const changed = what => heard.forEach(fn => fn(what));
 
 // ---------- the ones that are kept ----------
-let kept = null,
-  reading = null; // the answer that is waited for, or the one that holds
+let kept = null, // those known so far
+  reading = null, // the answer that is waited for, or the one that holds
+  holds = false; // whether those known are what the archive has
 function read() {
+  holds = false;
   const now = (reading = api('GET', '/api/compositions').then(
-    r => now === reading && (kept = r.compositions),
+    r => {
+      if (now === reading) [kept, holds] = [r.compositions, true];
+    },
     e => {
       if (now === reading) reading = null;
       throw e;
@@ -39,21 +44,36 @@ export async function all() {
   for (let now; now !== reading;) await (now = reading || read()); // again, if the archive has changed meanwhile
   return kept;
 }
-// Those known stay known until they are read again: an agent can put one on at any moment.
-on('archive:changed', () => {
+/** The archive has changed. Those known stay known until they are read again: an agent can put one on at any moment. */
+const again = () => {
   reading = null;
   if (kept) all().catch(() => {});
-});
+};
+on('archive:changed', again);
+on('elsewhere', ({ changes }) => { if (!changes || changes.some(c => c.kind === 'composition')) again(); });
+/** One came or went here. A list that was asked for before that does not count any more. */
+const now = list => {
+  kept = list;
+  if (list && holds) reading = Promise.resolve();
+  else again();
+};
 // An agent can be asked to put one on wherever you are.
 setTimeout(() => all().catch(() => {}), 1000);
 /** Those that have been read so far, at once. */
 export const known = () => kept || [];
+// What follows from the new list waits until the files have settled.
+onFiles('composition', async () => {
+  const list = await all().catch(() => null);
+  if (!list) return;
+  if (worn() && !list.some(c => c.id === worn().id)) wear(null); // the one you wear was thrown away
+  changed('elsewhere');
+});
 /** Its address. When it was made is part of it: another one with the same title can have the id of one you threw away. */
 export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/picture?made=${encodeURIComponent(c.made || '')}`;
 
 async function keep(composition, agent, wish, picture) {
   const { composition: c } = await api('POST', '/api/compositions', { composition, agent, wish, picture: await inBase64(picture) });
-  kept = [c, ...(kept || []).filter(x => x.id !== c.id)];
+  now(kept && [c, ...kept.filter(x => x.id !== c.id)]);
   changed('kept');
   return c;
 }
@@ -62,7 +82,7 @@ export async function throwAway(c) {
   const picture = await (await fetch(pictureOf(c))).blob();
   await api('DELETE', `/api/compositions/${encodeURIComponent(c.id)}`);
   if (worn()?.id === c.id) wear(null);
-  kept = (kept || []).filter(x => x.id !== c.id);
+  now(kept && kept.filter(x => x.id !== c.id));
   changed('gone');
   return () => keep(c, c.agent, c.wish, picture);
 }

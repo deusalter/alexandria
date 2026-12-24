@@ -8,7 +8,8 @@ import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, stre
 import { loadArchive } from './archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir, moveToTrash, readJsonIfExists, safeResolve, slugify } from './fs-atomic.mjs';
 import { getCachedGraph } from './graph-cache.mjs';
-import { getExclusions, loadArchiveExclusionMap, matchExclusion, recordOutbound } from './memory/index.mjs';
+import { privateGroups } from './graph-private.mjs';
+import { getExclusions, recordOutbound } from './memory/index.mjs';
 
 const DIR = 'compositions';
 const LONGEST = 16_000; // characters of a composition; the longest an agent made so far was six thousand
@@ -145,19 +146,6 @@ export async function compositionToHandOn(archiveDir, id) {
 }
 
 // ---------- asking for one ----------
-/** The groups of the graph that nothing is said of, by their place: one of their things is kept from agents. */
-async function privateGroups(archiveDir, graph) {
-  const exclusions = await getExclusions(archiveDir),
-    out = new Set();
-  if (!exclusions.items.length) return out;
-  const map = await loadArchiveExclusionMap(archiveDir),
-    shut = ref => Boolean(ref && matchExclusion(exclusions, ref, {}, map));
-  graph.clusters.forEach((c, i) => {
-    if ((c.workIds || []).some(shut) || (c.folders || []).some(f => shut(`note-folder:${f || '.'}`))) out.add(i);
-  });
-  for (const n of graph.nodes) if (!out.has(n.cluster || 0) && shut(n.ref || n.id)) out.add(n.cluster || 0);
-  return out;
-}
 /** Whether a picture for an agent has to be made without the names, because something in the graph is private. */
 export const isNameless = async archiveDir => (await privateGroups(archiveDir, await getCachedGraph(archiveDir))).size > 0;
 
@@ -229,7 +217,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   const prompt =
     before || refused ? again(body.graph, graph, was.made, { ...how, round, rounds, refused: why }) : ask(body.graph, graph, how);
   const told = graph.clusters.map((c, i) => (withheld.has(i) ? null : c.name)).filter(Boolean);
-  await recordOutbound(archiveDir, {
+  const sent = await recordOutbound(archiveDir, {
     agent,
     purpose: 'graph:compose',
     place: 'graph',
@@ -258,6 +246,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
     enough = new AbortController(); // it says more than anybody could use
   const whole = await streamAgentReply({
     agent,
+    outboundId: sent.id,
     prompt,
     typed: wish,
     archiveDir,
