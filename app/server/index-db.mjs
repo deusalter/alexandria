@@ -836,6 +836,7 @@ const TOLD_OF = [
   ['template', /^templates\/.+\.md$/],
   ['research', /^scholar\/.+\.(?:json|md)$/],
   ['people', /^manuscripts\/([^/]+)\/people\.json$/],
+  ['asked', /^manuscripts\/([^/]+)\/asked\/a-\d+\.json$/],
 ];
 /** `{ kind, id }` of such a file, or null. */
 function toldOf(rel) {

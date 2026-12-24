@@ -21,13 +21,18 @@ async function read(archiveDir, id) {
   return { list: [], broken: true };
 }
 const exists = async (archiveDir, id) => { assertManuscriptId(id); try { await fs.access(manuscriptMetaPath(archiveDir, id)); } catch { throw fail(404, `Manuscript "${id}" not found.`); } };
-export async function listSuggestions(archiveDir, id) { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((s) => s.state === 'open'); }
+export async function listSuggestions(archiveDir, id, { all = false } = {}) { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((s) => all || s.state === 'open'); }
 function change(archiveDir, id, fn) {
   return withManuscriptLock(archiveDir, id, async () => {
     const { list, broken } = await read(archiveDir, id), out = fn(list);
     if (broken) await moveToTrash(archiveDir, filePath(archiveDir, id));   // somebody's hand was in it: it is not written over
     await atomicWriteJson(filePath(archiveDir, id), list); return out;
   });
+}
+const nextNo = (list) => 1 + list.reduce((m, o) => Math.max(m, Number(/^s-(\d+)$/.exec(o.id)?.[1]) || 0), 0), idOf = (n) => 's-' + String(n).padStart(4, '0');
+/** Changes that wait beside your words, from work you asked for (`from`). -> their ids */
+export async function addSuggestions(archiveDir, id, items) {
+  await exists(archiveDir, id); const date = new Date().toISOString(); return change(archiveDir, id, (list) => items.map((s) => { const it = { id: idOf(nextNo(list)), date, kind: '', ...s, state: 'open' }; list.push(it); return it.id; }));
 }
 // states: { "<id>": "taken" | "left" | "open" }
 export async function settleSuggestions(archiveDir, id, states) {
@@ -38,7 +43,7 @@ export async function settleSuggestions(archiveDir, id, states) {
 // ---- what is sent ----
 const plain = (t) => t.replace(/\r\n?/g, '\n');
 // Whose words are not the writer's own, or are signs with a meaning: no change may touch these.
-function guarded(text) {
+export function guarded(text) {
   const out = []; const add = (re, from = () => 0) => { for (const m of text.matchAll(re)) out.push([m.index + from(m), m.index + m[0].length]); };
   out.push(...hiddenIn(text));   // a picture stays; its caption is words
   add(HELD); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(/“[^”\n]*”(?=\s*(?:\[[^[\]\n]*@|<!--\s*ax-quote))/g); add(/[\uE000-\uE0FF]/g); return out;
@@ -71,8 +76,8 @@ export function objectsIn(take) {
     }
   };
 }
-const flat = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\u00A0/g, ' ');   // sign for sign, so that places stay
-const curled = (s) => s.replace(/(^|[\s([{—–“‘])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{—–“])'/g, '$1‘').replace(/'/g, '’');
+export const flat = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\u00A0/g, ' ');   // sign for sign, so that places stay
+export const curled = (s) => s.replace(/(^|[\s([{—–“‘])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{—–“])'/g, '$1‘').replace(/'/g, '’');
 const tidy = (s, most) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, most) : '');
 // One proposal as it will be kept, or null: its words have to stand in the text once, exactly, and the change must keep to them.
 export function proposal(raw, text, from, to) {
@@ -114,7 +119,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
       const { s, gone } = await change(archiveDir, id, (list) => {
         const gone = list.filter((o) => { if (o.state !== 'open' || o.chapter !== j.c.n) return false; const i = locate(j.text, o); return i >= 0 && i < b && i + o.words.length > a; }); for (const o of gone) { o.state = 'replaced'; o.settled = at; }
-        const n = 1 + list.reduce((m, o) => Math.max(m, Number(/^s-(\d+)$/.exec(o.id)?.[1]) || 0), 0), s = { id: 's-' + String(n).padStart(4, '0'), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
+        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
       }); added++; tell('suggestion', { suggestion: s, gone });
     };
     const one = async (j) => {
