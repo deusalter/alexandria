@@ -136,7 +136,9 @@ try {
 
   await runner.check('a book added the moment a note has come is taken in hand like any other', async () => {
     const lamp = clip('Harbour Lights (Ida Wren)', 601, 'The lamp was trimmed twice in a night, whatever the weather.'), more = path.join(dir, 'Lamp Clippings.txt'); fs.writeFileSync(more, lamp);
-    await open('#library'); await page.locator('.lib-picker').first().setInputFiles(more);
+    await open('#library'); await until(() => document.querySelector('.lib-hand .lib-title'));
+    await open('#library/' + await page.evaluate(async () => (await import('/ui/js/archive.js')).A.works.find(w => w.title === 'Outward Bound').id));
+    await until(() => document.querySelector('.lib-hand .lib-title')?.textContent === 'Outward Bound'); await page.locator('.lib-picker').first().setInputFiles(more);
     await page.getByRole('button', { name: 'See them' }).click({ timeout: patient(20000) }); await inHand('Harbour Lights');
     // The book reaches the server only once the page was drawn again for the note.
     await page.route(/import\/queue\?name=harbour/, async r => { await until(() => document.querySelector('#main .page') !== window.before); await r.continue(); });
@@ -146,7 +148,7 @@ try {
       add([{ file: new File([note], 'My Clippings.txt') }]);
     }, [createSampleEpub({ title: 'Harbour Lights', author: 'Ida Wren', year: '1911', chapters: [{ title: 'Chapter I', body: ['The lamp was trimmed twice in a night, whatever the weather.'] }] }).toString('base64'),
       lamp + 'Harbour Lights (Ida Wren)\r\n- Your Note on Location 603 | Added on Monday, 2 March 2026 10:06:00\r\n\r\nBy whom?\r\n==========\r\n']);
-    await until(() => location.hash !== '#library/waiting' && document.querySelector('.lib-title')?.textContent === 'Harbour Lights');
+    await until(() => document.querySelector('.lib-hand .lib-title')?.textContent === 'Harbour Lights');
   });
 
   // The same book in a newer edition: one of your marks stands in another chapter now, the words of one stand twice, and those of one nowhere.
