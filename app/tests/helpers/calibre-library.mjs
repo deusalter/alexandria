@@ -18,7 +18,7 @@ export function picture([r, g, b] = [32, 74, 90]) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-/** books: [{ title, author, series?, index?, tags?, cover?, files: { epub: bytes, … } }]. Their ids count from 1. */
+/** books: [{ title, author, series?, index?, tags?, cover?, files: { epub: bytes, … }, marks?: [{ text, note?, user? }] }]. Their ids count from 1. */
 export async function calibreLibrary(dir, books) {
   await fs.mkdir(dir, { recursive: true });
   const db = new DatabaseSync(path.join(dir, 'metadata.db'));
@@ -31,6 +31,7 @@ export async function calibreLibrary(dir, books) {
     CREATE TABLE publishers (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE books_publishers_link (id INTEGER PRIMARY KEY, book INTEGER, publisher INTEGER);
     CREATE TABLE comments (id INTEGER PRIMARY KEY, book INTEGER, text TEXT); CREATE TABLE identifiers (id INTEGER PRIMARY KEY, book INTEGER, type TEXT, val TEXT);
     CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, uncompressed_size INTEGER, name TEXT);
+    CREATE TABLE annotations (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, user_type TEXT, user TEXT, timestamp REAL, annot_id TEXT, annot_type TEXT, annot_data TEXT, searchable_text TEXT DEFAULT '');
     BEGIN`);
   const ids = { authors: new Map(), series: new Map(), tags: new Map() };
   const idOf = (table, name) => {
@@ -45,6 +46,10 @@ export async function calibreLibrary(dir, books) {
     if (b.series) db.prepare('INSERT INTO books_series_link (book, series) VALUES (?, ?)').run(id, idOf('series', b.series));
     for (const tag of b.tags || []) db.prepare('INSERT INTO books_tags_link (book, tag) VALUES (?, ?)').run(id, idOf('tags', tag));
     if (b.cover) await fs.writeFile(path.join(dir, rel, 'cover.png'), picture());
+    for (const [n, m] of (b.marks || []).entries()) {
+      const data = { type: 'highlight', uuid: `u-${id}-${n}`, highlighted_text: m.text, ...(m.note ? { notes: m.note } : {}), timestamp: '2024-03-05T21:14:09.000Z', style: { kind: 'color', type: 'builtin', which: 'yellow' }, start_cfi: '/2/4', end_cfi: '/2/6', spine_index: 0 };
+      db.prepare("INSERT INTO annotations (book, format, user_type, user, timestamp, annot_id, annot_type, annot_data) VALUES (?, 'EPUB', ?, ?, 0, ?, 'highlight', ?)").run(id, m.user ? 'web' : 'local', m.user || 'viewer', data.uuid, JSON.stringify(data));
+    }
     for (const [ext, bytes] of Object.entries(b.files)) {
       await fs.writeFile(path.join(dir, rel, `${name}.${ext}`), bytes);
       db.prepare('INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, ?, ?, ?)').run(id, ext.toUpperCase(), bytes.length, name);
