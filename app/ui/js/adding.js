@@ -277,6 +277,7 @@ export function urlLine(onToggle) {
   const input = h('input', {
     type: 'url',
     class: 'adding-url-in',
+    'data-unsent': '',
     'aria-label': 'Web page address',
     placeholder: 'https://',
     autocomplete: 'off',
