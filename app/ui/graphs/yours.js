@@ -210,7 +210,7 @@ export function yours(archive) {
             came(days) {
               known = days;
               door.came(
-                days && { ...days, edges: days.edges.length === part.whole.edges.length ? part.wholeOfEdge.map(e => days.edges[e]) : [] },
+                days && { ...days, edges: days.edges?.length === part.whole.edges.length ? part.wholeOfEdge.map(e => days.edges[e]) : [] },
               );
               came?.door.came(days);
             },
@@ -284,8 +284,9 @@ export function yours(archive) {
     sched.nudge();
   }
 
-  /** A thread in the window: from, by way of, to. */
+  /** A thread in the window: from, by way of, to. Whoever looks back sees none before its day. */
   function course(t) {
+    if (came.on && known?.edges?.[t.e] + 0.5 > came.at) return [];
     const a = at(t.a),
       b = at(t.b),
       bend = 0.12;
@@ -315,7 +316,7 @@ export function yours(archive) {
 
   function draw() {
     const { w, h, dpr } = size,
-      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1);
+      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1) * came.there(k);
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
     painter.under(pen, dim);

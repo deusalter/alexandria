@@ -1092,7 +1092,7 @@ const joinApp = () => mine.join({
     flyTo(T1, D1, N1);
   },
   freed(free) { S.free = free; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); dirty = true; },
-  at(i) { const d = W.dir(i), p = recP(i); return p[2] > C.near && C.visible(lp(d, W.er[i]), d) ? [p[0], p[1]] : null; },
+  at(i) { if (came?.on && came.there(i) < 0.5) return null; const d = W.dir(i), p = recP(i); return p[2] > C.near && C.visible(lp(d, W.er[i]), d) ? [p[0], p[1]] : null; },
   view: () => ({ T: (S.fly ? S.fly.T1 : C.T).slice(), N: (S.fly ? S.fly.N1 : C.N).slice(), D: S.fly ? S.fly.D1 : C.D }),
   giveBack: (v) => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); flyTo(v.T, v.D, v.N); },
   move(dx, dy) { S.fly = null; C.turn(C.N, dx * C.D); C.turn(cross(C.N, C.T), dy * C.D); dirty = true; },
@@ -1216,6 +1216,7 @@ function labelSet() {
   };
   for (const [k, n] of a.names.entries()) {
     let anchorD = n.d;
+    if (came?.on && n.kind === 'range' && n.c >= 0 && W.massifs[n.c] && !manyOf(W.massifs[n.c])) continue;   // no name before the mountains
     // in orbit mode, offset agent range names gently onto the massif flank so they never merge across the summit triangle with the massif title
     if (n.kind === 'range' && S.mode === 'orbit' && n.c >= 0 && W.massifs[n.c]) {
       const m = W.massifs[n.c];

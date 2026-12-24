@@ -3053,7 +3053,7 @@ const joinApp = () => mine.join({
   graph: g, sched, pickLink,
   choose: (i) => (i >= 0 ? select(i) : deselect()), chooseLink: (e) => { linkEdge = e; syncFocus(); }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
-  at(i) { if (i < 0 || i >= N || !state.view) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
+  at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },

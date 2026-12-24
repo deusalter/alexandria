@@ -1505,6 +1505,12 @@ function placeCaptions(dt) {
       f.cw = 1;
     }
     if (f.aN === undefined || k.gathered < 0.9) { f.aN = 0; f.aL = 0; f.cand = -1; f.pend = -1; f.hold = 0; f.sc = f.so = null; }   // a flock is named once it has gathered
+    if (came.on && (k.shown < 0.5 || k.gathered < 0.9)) {   // until then it has no name, and keeps no place for one
+      for (const [e, key] of [[el.firstChild, '_op1'], [el.lastChild, '_op2']]) if (el[key] !== '0') { e.style.opacity = '0'; el[key] = '0'; }
+      if (leads[c]._op !== '0') { leads[c].style.opacity = '0'; leads[c]._op = '0'; }
+      if (k.shown >= 0.5) captionsFading = true;
+      return;
+    }
     const wf = hasLine ? Math.max(f.wi, f.wb) : f.wi;
     const hf = hasLine ? f.hf : f.hn;
     // obstacles: chrome, captions placed this frame (bigger flocks), and smaller flocks' captions still visible
@@ -1611,6 +1617,7 @@ function placeCaptions(dt) {
       let bd = Infinity, bx = 0, by = 0;
       const nr = R.name;
       for (const i of ownOf[c]) {
+        if (!isThere(i)) continue;
         const px = W / 2 + (rbData[i * 4] - cam.x) * cam.zoom, py = H / 2 - (rbData[i * 4 + 1] - cam.y) * cam.zoom;
         const qx = clamp(px, nr[0], nr[2]), qy = clamp(py, nr[1] + 4, nr[3] - 2), d = Math.hypot(px - qx, py - qy);
         if (d < bd) { bd = d; bx = px - R.x; by = py - R.y; }
@@ -2751,7 +2758,7 @@ function pickLink(x, y) {
   const rz = relZ(), nearG = 0.5 * smooth(5.5, 9, rz), diag = Math.hypot(W, H), foc = focusOn > 0.5;
   for (let e = 0; e < E; e++) {
     const ia = T.edges[e * 2], ib = T.edges[e * 2 + 1];
-    if (!nodeLanded(ia) || !nodeLanded(ib) || (foc && eselD[e] < 0.5)) continue;
+    if (!nodeLanded(ia) || !nodeLanded(ib) || (foc && eselD[e] < 0.5) || (came.on && came.tieThere(e) < 0.5)) continue;
     const kind = T.edgeKind[e], lv = eLevel[e], [ax, ay] = toScreen(homeX[ia], homeY[ia]), [bx, by] = toScreen(homeX[ib], homeY[ib]);
     if (!foc && ((lv >= 1 && kind !== 8 && nearG < 0.02) || ((lv >= 1 || kind === 8) && (ax < 0 || ax > W || ay < 0 || ay > H || bx < 0 || bx > W || by < 0 || by > H)) || (lv >= 1 && Math.hypot(bx - ax, by - ay) > 0.3 * diag))) continue;
     const bend = kind === 8 ? 0.2 : lv === 2 ? 0.08 : 0, cx = 0.5 * (ax + bx) + (by - ay) * bend, cy = 0.5 * (ay + by) - (bx - ax) * bend, pad = Math.abs(bend) * Math.hypot(bx - ax, by - ay) + 8;
@@ -2786,7 +2793,7 @@ if (HOSTED) app = mine.join({
     farX = FIT_X + over(xs, free.x, free.w) / fitZoom; farY = FIT_Y - over(ys, free.y, free.h) / fitZoom;
     flyTo(farX, farY, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7);
   },
-  at(i) { if (i < 0 || i >= N) return null; syncFly(); const L = nodeLanded(i) || fTargetG[i] > 0 || !rbReady, [sx, sy] = toScreen(L ? homeX[i] : rbData[i * 4], L ? homeY[i] : rbData[i * 4 + 1]); return sx >= 0 && sx <= W && sy >= 0 && sy <= H ? [sx, sy] : null; },
+  at(i) { if (i < 0 || i >= N || !isThere(i)) return null; syncFly(); const L = nodeLanded(i) || fTargetG[i] > 0 || !rbReady, [sx, sy] = toScreen(L ? homeX[i] : rbData[i * 4], L ? homeY[i] : rbData[i * 4 + 1]); return sx >= 0 && sx <= W && sy >= 0 && sy <= H ? [sx, sy] : null; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, zoom: cam.zoom }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; chromeDirty = true; flyTo(v.x, v.y, v.zoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * W / cam.zoom; cam.y -= dy * H / cam.zoom; },

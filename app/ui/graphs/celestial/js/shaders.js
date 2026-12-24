@@ -171,6 +171,7 @@ export const EDGE_VS = HEAD + PROJ + `
 layout(location=0) in vec2 aTS;          // t along the edge, side −1|+1
 layout(location=1) in uvec2 aEnds;
 layout(location=2) in vec4 aInfo;        // kind, provenance, confidence, flags (1 constellation, 2 bridge, 4 between constellations)
+layout(location=3) in float aCame;       // while somebody looks back, when it came itself
 uniform sampler2D uPos, uAttr, uFocus; uniform int uTexW;
 uniform float uZoomF, uDpr, uEpoch, uTheme, uFocusOn, uCon, uAster, uInfer, uBridge, uTime, uDeco, uZoomL, uSeg, uHotGain, uKindOn, uMetT, uThin;
 uniform ivec2 uMet; uniform float uCG[48]; uniform float uKG[12];
@@ -227,7 +228,7 @@ void main(){
   float w = (con ? 1.25 : (bridge ? 1.5 : (dotted ? 1.15 : 0.85))) * uDpr;
   w *= mix(1.0, 1.35, hot);
   if (bridge) w *= mix(0.35, 1.6, t);
-  float vis = visTheta(p.z) * clamp(uEpoch - max(PA.w, PB.w) + 0.05, 0.0, 1.0);
+  float vis = visTheta(p.z) * clamp(uEpoch - max(aCame, max(PA.w, PB.w)) + 0.05, 0.0, 1.0);
   float recede = mix(1.0, mix(0.08, 1.0, smoothstep(0.12, 0.5, focusBoth)), uFocusOn);
   float alpha = max(cls * recede, hot * 0.95);
   alpha *= mix(cg * (con ? 1.0 : uKG[kind]), 1.0, step(0.05, hot));

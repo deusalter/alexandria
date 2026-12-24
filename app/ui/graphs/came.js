@@ -74,12 +74,12 @@ export function createCame({ nodes, edges }, sched) {
         list.sort((a, b) => (nodes[b].type === 'work') - (nodes[a].type === 'work') || nodes[b].weight - nodes[a].weight || a - b);
         list.forEach((i, k) => (things[i] = of[i] + ((1 - TAKES) * k) / list.length));
       }
-      const whole = given?.edges.length === edges.length;
+      const whole = given?.edges?.length === edges.length;
       edges.forEach((e, k) => {
         const own = whole ? given.edges[k] : -1,
           ends = Math.max(things[e.source], things[e.target]);
         // A tie comes after its two ends, on its own day.
-        ties[k] = own > ends ? own + (1 - TAKES) * ((k * 0.618034) % 1) : ends;
+        ties[k] = own >= 0 && own > ends ? own + (1 - TAKES) * ((k * 0.618034) % 1) : ends;
       });
       came.version++;
       tell('things');

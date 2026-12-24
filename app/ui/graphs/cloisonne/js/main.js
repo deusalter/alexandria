@@ -1119,6 +1119,7 @@ function placeInscriptions(nameAlpha, panels = []) {
   if (!W.byInR) { W.byInR = Array.from({ length: W.N }, (_, i) => i).sort((a, b) => W.incR[b] - W.incR[a]); }
   if (state.link < 0) for (const i of W.byInR) {
     if (W.incR[i] < rlim) break;
+    if (!isThere(i)) continue;
     const x = W.incX[i], y = W.incY[i], r = W.incR[i];
     if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1) continue;
     if (nameAlpha > 0.4 && W.isHead[i] && W.motifNode[W.cl[i]] === i) continue;
@@ -3184,7 +3185,7 @@ function pickLink(x, y) {
   const list = state.link >= 0 ? (linkSeam ? [linkSeam] : []) : (R.sets.focus && R.sets.focus.alpha > 0.01 ? focusSeams.list : []);
   let best = -1, bd = 49;
   for (const s of list) {
-    const pts = s.pts; if (!pts || pts.length < 2) continue;
+    const pts = s.pts; if (!pts || pts.length < 2 || (came?.on && s.e >= 0 && came.tieThere(s.e) < 0.5)) continue;
     let p0 = toScreen(pts[0][0], pts[0][1]);
     for (let k = 1; k < pts.length; k++) { const p1 = toScreen(pts[k][0], pts[k][1]), vx = p1[0] - p0[0], vy = p1[1] - p0[1], t = Math.max(0, Math.min(1, ((x - p0[0]) * vx + (y - p0[1]) * vy) / (vx * vx + vy * vy || 1e-9))), d2 = (x - p0[0] - vx * t) ** 2 + (y - p0[1] - vy * t) ** 2; if (d2 < bd) { bd = d2; best = s.e; } p0 = p1; }
   }
@@ -3208,7 +3209,7 @@ const joinApp = () => hosted({
     }
     flyTo(mx - ox / z, my + oy / z, z, 0.9);
   },
-  at(i) { if (i < 0 || i >= W.N) return null; const [x, y] = toScreen(W.incX[i], W.incY[i]); return x >= 0 && x <= state.W && y >= 0 && y <= state.H ? [x, y] : null; },
+  at(i) { if (i < 0 || i >= W.N || !isThere(i)) return null; const [x, y] = toScreen(W.incX[i], W.incY[i]); return x >= 0 && x <= state.W && y >= 0 && y <= state.H ? [x, y] : null; },
   view: () => (state.fly && state.fly.dest ? { cx: state.fly.dest[0], cy: state.fly.dest[1], zoom: state.fly.dest[2] } : { cx: state.cx, cy: state.cy, zoom: state.zoom }),
   giveBack: (v) => { hostFree = null; flyTo(v.cx, v.cy, v.zoom, 0.9); },
   move(dx, dy) { state.fly = null; state.anchor = null; state.vx = state.vy = 0; state.cx += dx * state.W / state.zoom; state.cy -= dy * state.H / state.zoom; clampPan(); },

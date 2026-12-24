@@ -135,7 +135,8 @@ function edgeVAO(list, strip) {
   attr(gl, { buf: strip, loc: 0, size: 2 });
   attr(gl, { buf: buffer(gl, ends), loc: 1, size: 2, int: true, divisor: 1 });
   attr(gl, { buf: buffer(gl, info), loc: 2, size: 4, divisor: 1 });
-  return { vao, count: list.length };
+  const came = buffer(gl, new Float32Array(list.length).fill(-1e6)); attr(gl, { buf: came, loc: 3, size: 1, divisor: 1 });
+  return { vao, count: list.length, list, came };
 }
 // bundles: all real relations between each pair of constellations (drawn as one engraved band at the opera glass)
 const bundles = (() => {
@@ -762,7 +763,7 @@ function projectAll() {
     sx[i] = cx + vx * f * m; sy[i] = cy - vy * f; sth[i] = th;
   }
 }
-const epochVis = (i) => st.epochShown - when[i] + 0.05 > 0.5;
+const epochVis = (i) => st.epochShown - when[i] + 0.05 > 0.5, tieVis = (e) => !came?.on || came.tieThere(e) >= 0.5;
 // ------------------------------------------------------------------ looking back (../../came.js)
 // While somebody does, the sky stands by days instead of years: the stars, the figures (from their first star) and the bands
 // between them. DAY of the epoch make one day, so that a star comes in the time a thing takes to come.
@@ -776,12 +777,13 @@ function lookBack() {
     for (let i = 0; i < n; i++) posData[4 * i + 3] = when[i];
     gl.bindTexture(gl.TEXTURE_2D, posTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, texW, texW, gl.RGBA, gl.FLOAT, posData);
     for (let c = 0; c < C; c++) sinceNow[c] = now < 0 ? (c === sky.pole ? -1 : Math.max(0, sky.since[c])) : sky.members[c].reduce((d, i) => Math.min(d, when[i]), EVER) + 0.3;
+    for (const v of [vE, vB]) { gl.bindBuffer(gl.ARRAY_BUFFER, v.came); gl.bufferSubData(gl.ARRAY_BUFFER, 0, Float32Array.from(v.list, (e) => (now < 0 ? -1e6 : came.ties[e] * DAY))); }
     const ties = new Map();
     if (now >= 0) for (let e = 0; e < E; e++) { const a = comm[sky.src[e]], b = comm[sky.dst[e]], k = Math.min(a, b) * 256 + Math.max(a, b); if (a !== b && !(ties.get(k) <= came.ties[e] * DAY)) ties.set(k, came.ties[e] * DAY); }
     for (const bd of bundles) bd.when = now < 0 ? bd.year - 0.5 : ties.get(bd.a * 256 + bd.b);
     st.epochShown = st.epoch;
   }
-  if (now >= 0) st.epochShown = came.at * DAY;
+  if (now >= 0) st.epochShown = came.at * DAY - 0.05;   // by years a star is there a little before its own
 }
 const thetaMax = () => THETA_CHART + (THETA_DOME - THETA_CHART) * cam.k;
 const starR = (i, zf) => 3.5 * Math.pow(0.68, sky.mag[i] - 1) * zf;
@@ -4203,7 +4205,7 @@ function edgeArcPts(e, steps = 48) {
   return out;
 }
 function drawChosenLink(cl, tm, us) {
-  const e = st.link; if (e < 0 || e >= E) return null;
+  const e = st.link; if (e < 0 || e >= E || !tieVis(e)) return null;
   const a = sky.src[e], b = sky.dst[e], pts = edgeArcPts(e, 64).filter((p) => p.th < tm - 0.02);
   if (pts.length >= 2) {
     const kn = KINDS[T.edgeKind[e]], pv = T.edgeProvenance[e], cf = T.edgeConfidence[e];
@@ -4225,7 +4227,7 @@ function drawChosenLink(cl, tm, us) {
 function pickLink(x, y) {
   const tm = thetaMax() - 0.04; let best = -1, bd = 49;
   const test = (e, steps) => {
-    const a = sky.src[e], b = sky.dst[e]; if (!epochVis(a) || !epochVis(b) || (sth[a] > tm && sth[b] > tm)) return;
+    const a = sky.src[e], b = sky.dst[e]; if (!epochVis(a) || !epochVis(b) || !tieVis(e) || (sth[a] > tm && sth[b] > tm)) return;
     const pts = edgeArcPts(e, steps);
     for (let k = 1; k < pts.length; k++) if (pts[k - 1].th <= tm && pts[k].th <= tm) { const d2 = ptSegD2(x, y, pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y); if (d2 < bd) { bd = d2; best = e; } }
   };
