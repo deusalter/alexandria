@@ -193,6 +193,7 @@ kit.registerTheme({
   reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, a short one in Zeyada and a long one in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness and coloured upward only as far as you have read (or drafted, for your manuscripts in ruled blue; reference works use lighter single-pass hatching). Hatching colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read.',
 
   slots: {
+    strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Corpus Libri: books in pen, hatched in the pencil of their kind as far up as you have read. One that faces you shows its beast.
     shelf(el, ctx) {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
@@ -240,7 +241,8 @@ kit.registerTheme({
       const rightR = P.right.getBoundingClientRect();
 
       const top = Math.max(24, bodyR.top - pageR.top + 8);
-      const hgt = Math.max(320, Math.round(bodyR.height - 20));
+      // Turned, the text begins lower than its page and ends lower too: the rules go as far as it does.
+      const hgt = Math.max(320, Math.round(P.page.classList.contains('turned') ? colR.bottom + 8 - pageR.top - top : bodyR.height - 20));
       const leftMarginL = leftR.left - pageR.left;
       const leftMarginR = leftR.right - pageR.left;
       const colL = colR.left - pageR.left;
@@ -248,9 +250,10 @@ kit.registerTheme({
       const rightMarginL = rightR.left - pageR.left;
       const rightMarginR = rightR.right - pageR.left;
 
-      // Place the left hairline clear of paragraph numbers (.pn sits ~6..24px left of colL, scaled by zoom).
-      const pn = P.col.querySelector('.pn');
-      const pnLeft = pn ? (pn.getBoundingClientRect().left - pageR.left - 5) : colL;
+      // Place the left hairline clear of paragraph numbers (.pn sits ~6..24px left of its paragraph, scaled by zoom). How far
+      // out they stand is asked of the first one, which may be on a page that has been turned.
+      const pn = P.col.querySelector('.pn'), beside = pn?.parentElement.getClientRects()[0];
+      const pnLeft = beside ? colL + pn.getBoundingClientRect().left - beside.left - 5 : colL;
       const leftClearRight = Math.min(colL, pnLeft);
       const leftGap = leftClearRight - leftMarginR;
       const leftGutterX = leftGap >= 10 ? Math.round(leftMarginR + leftGap / 2) : null;
@@ -283,14 +286,15 @@ kit.registerTheme({
         });
       }
 
-      // Fathom corner glyph (`┌`) in the left gutter beside the chapter heading (above paragraph numbers)
+      // Fathom corner glyph (`┌`) in the left gutter beside the chapter's number (above paragraph numbers). A chapter without
+      // one has none: beside a large name it looks like a letter gone astray. Nor has a page that comes after the number.
       // clear of the rule: beside the text where there is room, outside the rule where there is not
-      const chap = P.col.querySelector('.chap')?.getBoundingClientRect();
+      const number = P.col.querySelector('.chap'), chap = number && (P.seen ? P.seen(number) : number.getBoundingClientRect());
       const near = colL - Math.round(26 * z), artX = leftGutterX == null || near > leftGutterX + 6 * z ? near : leftGutterX - Math.round(24 * z);
-      if (ctx.surface !== 'studio' && colL - Math.round(28 * z) > leftMarginR + 4) {
+      if (chap && ctx.surface !== 'studio' && colL - Math.round(28 * z) > leftMarginR + 4) {
         const art = svgEl('svg', { class: 'lg-art-mark', width: String(Math.round(16 * z)), height: String(Math.round(38 * z)), viewBox: '0 0 16 38', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round' });
         art.append(svgEl('path', { d: 'M5 35V4M5 10L14 6' }));
-        Object.assign(art.style, { left: artX + 'px', top: Math.round(chap ? chap.top - pageR.top - 6 * z : top + 28 * z) + 'px' });
+        Object.assign(art.style, { left: artX + 'px', top: Math.round(chap.top - pageR.top - 6 * z) + 'px' });
         el.append(art);
       }
 

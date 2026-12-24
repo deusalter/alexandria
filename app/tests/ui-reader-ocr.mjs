@@ -333,6 +333,26 @@ try {
     ok(/machine/i.test(detVal) && /English/i.test(detVal), `Details must name machine and language, got ${JSON.stringify(detVal)}`);
   });
 
+  await runner.check('A scan whose second page tells that it is in Arabic turns from the right from then on, at the page you are at', async () => {
+    const id = frImp.work.textIds[0], api = `**/api/works/${frWorkId}/ocr`; let done = 0;
+    const words = 'كان فيما مضى من قديم الزمان وسالف العصر والأوان ملك من الملوك صاحب جند وأعوان وخدم وحشم. '.repeat(12).trim();
+    const status = () => ({ workId: frWorkId, scanned: true, machineReading: done > 0, ocr: { status: done === 2 ? 'done' : 'running', done, total: 2, completedPages: [1, 2].slice(0, done) }, active: done < 2 });
+    const para = (page, n, text) => ({ id: `${id}:p${page}-b${n}`, type: 'para', kind: 'p', page, pageLabel: String(page), text, machineReading: true });
+    const picture = (page) => ({ id: `${id}:p${page}`, type: 'pdf-page', kind: 'pdf-page', page, pageLabel: String(page), text: '' });
+    await page.route(api, (r) => r.fulfill({ json: status() }));
+    await page.route(`**/api/texts/${id}`, (r) => r.fulfill({ json: { id, workId: frWorkId, title: 'Cahier de Port', machineReading: done > 0, footnotes: [], blocks: [done > 0 ? para(1, 1, 'ألف ليلة') : picture(1), ...(done > 1 ? Array.from({ length: 9 }, (_, i) => para(2, i + 1, words)) : [picture(2)])] } }));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint#reader/${frWorkId}`, { waitUntil: 'load' });
+    await page.waitForSelector('.reading-host.scan .book'); done = 1;
+    await page.waitForSelector('.reading-host:not(.scan) .blk[data-block$="p1-b1"]', { timeout: patient(8000) });
+    await page.evaluate(() => AX.state.page.flow.setType({ turned: true })); await page.waitForSelector('.book.turned');
+    equal(await page.evaluate(() => AX.state.page.flow.rtl), false, 'a few words tell nothing yet'); done = 2;
+    await page.waitForFunction(() => document.querySelectorAll('.book .blk[data-block*=":p2-b"]').length === 9, null, { timeout: patient(8000) });
+    equal(await page.evaluate(() => { const f = AX.state.page.flow; return [f.rtl, f.place().sheet, f.active.sheets > 1]; }), [true, 1, true], 'from the right, where you were');
+    await page.locator('.page-run').focus().catch(() => {}); await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => AX.state.page.flow.place().sheet === 2 && AX.state.page.flow.active.col.scrollLeft < -100, null, { timeout: patient(5000) });
+    await page.unroute(api); await page.unroute(`**/api/texts/${id}`);
+  });
+
   await runner.check('No page or console errors', async () => {
     equal(errors.length, 0, `page errors: ${errors.join('; ')}`);
     const unexpected = consoleErrors.filter((m) => !/400 \(Bad Request\)/.test(m));
