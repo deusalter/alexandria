@@ -183,11 +183,16 @@ try {
     const { ctx, page } = await open('#library');
     let down = true;
     await page.route(/js\/places\/your-memory\.js/, route => (down ? route.abort() : route.continue()));
+    await page.click('#ask');
+    const field = page.locator('.dl-dock textarea, .dl-dock input, .dl-dock [contenteditable]').first();
+    await field.fill('a question not yet sent');
+    const typed = () => field.evaluate(el => el.value ?? el.textContent);
     await page.evaluate(() => window.AX.go('#human-memory'));
     await page.waitForSelector('#main > .err');
     await page.evaluate(() => { window.blank = 0; const main = document.getElementById('main'); new MutationObserver(() => { if (!main.firstChild) window.blank++; }).observe(main, { childList: true }); });
     await page.evaluate(() => new Promise(r => setTimeout(r, 4500)));
     assert.equal(await page.evaluate(() => window.blank), 0, 'what it says stays while it is asked for again');
+    assert.equal(await typed(), 'a question not yet sent', 'what you typed beside it stays');
     down = false;
     await page.waitForSelector('.page.mind');
     await ctx.close();

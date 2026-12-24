@@ -29,6 +29,7 @@ Every part of the answer is optional. To add a place or replace one, change its 
 | `ctx.back()` | One step back. |
 | `ctx.onKey(keys, fn)` | A key for this place, until another is drawn. Never fires while someone types. |
 | `ctx.furniture(page)` | Asks the theme to draw around a reading page again. |
+| `ctx.from` | A place is fetched when first opened. What had the keyboard when it was asked for, so that a place that takes the keyboard can tell whether you have gone to something else meanwhile. |
 
 Something you can do from more than one place, or that Search or a desktop menu should offer, is a command: one line in `everywhere.js`, or `command({ id, name, keys, group, run, when })` from `commands.js`, whose answer takes it away again. Never listen for its key yourself. A key that belongs to one place is given with `ctx.onKey` and named in `PLACE_KEYS`, so that Settings lists it.
 

@@ -93,16 +93,18 @@ let drawing = 0, rested = false, drawn = null; // drawn: the screen that stands 
 /** A screen or a theme that is not here yet. The screen you left goes at once; the one you are on stays as it is.
     Gives the moment everything has been drawn, the screen's own words too. */
 function whenHere(main, name, coming, options) {
-  const mine = drawing;
+  const mine = drawing, from = options.from || document.activeElement; // what had the keyboard when the place was asked for
   const done = coming.then(() => {
     if (mine !== drawing) return;
-    render({ ...options, waited: true });
+    render({ ...options, waited: true, from });
     return state.place.arriving;
   }, e => {
     console.error(e);
     if (mine !== drawing) return;
-    main.replaceChildren(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
-    setTimeout(() => { if (mine === drawing) render({ ...options, retrying: true }); }, 2000); // the server may only have been away; what it says stays meanwhile
+    const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays, with what you have typed in it
+    for (const x of [...main.childNodes]) if (x !== asking) x.remove();
+    main.prepend(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
+    setTimeout(() => { if (mine === drawing) render({ ...options, retrying: true, from }); }, 2000); // the server may only have been away; what it says stays meanwhile
   });
   if (drawn !== name) { if (!options.retrying) leave(main); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
   return done;
@@ -128,6 +130,7 @@ function render(options = {}) {
   const dressing = waited ? null : dress(state.theme); // once: a sheet that will not come does not hold the screen
   if (dressing || !screen(name)) return whenHere(main, name, Promise.all([dressing, fetchScreen(name)]), options);
   drawn = name;
+  ctx.from = options.from || null; // a place that has waited for its files is told, since you may have gone on meanwhile
   // A page of words draws itself again where it stands, and the keyboard stays in it.
   const stays = keepScroll && Boolean(state.place?.again?.());
   if (!stays && waits && atWork()) {
