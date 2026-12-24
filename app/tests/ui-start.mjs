@@ -97,6 +97,20 @@ try {
     await page.context().close();
   });
 
+  await runner.check('you read on and close at once: it opens where you read on to, not where you had rested', async () => {
+    let page = await visit();
+    await page.waitForSelector('.page.reader'); await page.waitForFunction(() => AX.state.page?.flow?.place());
+    await scrollTo(page, 600); const rested = await reading(page);
+    await until('the address has where you rest', async () => (await stateOf(srv)).lastPlaceState?.block === rested);
+    await scrollTo(page, 2400); const there = await reading(page);
+    if (there === rested) throw new Error('it did not move');
+    await page.close({ runBeforeUnload: true });
+    await until('the archive has where you read on to', async () => { const s = await stateOf(srv); return s.lastPlaceState?.block === there && await keptPlace(srv) === there; });
+    await page.context().close();
+    page = await visit(); await page.waitForFunction(b => AX.state.page?.flow?.place()?.block === b, there);
+    await page.context().close();
+  });
+
   await runner.check('on a slow computer a key works as soon as the page is there, and where you have scrolled to is where you stay', async () => {
     const id = (await stateOf(srv))['last.reader'];
     const page = await visit('/ui/index.html#library', async p => {
@@ -150,6 +164,17 @@ try {
     await page.context().close();
   });
 
+  await runner.check('and when you close the Studio at once, it knows where the caret stood', async () => {
+    const made = await (await fetch(`${srv.baseUrl}/api/manuscripts`, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ title: 'The Lamp', kind: 'essay' }) })).json(), id = (made.manuscript || made).id, caret = async () => (await stateOf(srv))['place.' + id]?.at;
+    const page = await visit('/ui/index.html#studio/' + id);
+    await page.click('.cm-content .cm-line:last-child'); await page.keyboard.type('He lit the lamp at dusk.');
+    await until('the archive has the caret', async () => await caret() >= 24); const was = await caret();
+    await page.waitForFunction(() => window.AX.state.page.view.state.selection.main.head > 0);
+    await page.keyboard.press('Control+Home'); await page.close({ runBeforeUnload: true });
+    await until('the archive has the caret where it went last', async () => await caret() < was);
+    await page.context().close();
+  });
+
   await runner.check('a book that is gone, or a state that cannot be read, opens the Library', async () => {
     await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#reader/t-gone-1' }) });
     let page = await visit();
@@ -189,6 +214,8 @@ try {
     await page.waitForSelector('.page.library');
     const keep = () => page.evaluate(async () => {
       const t = performance.now(), root = document.documentElement;
+      for (let i = 0; i < 5; i++) AX.store.set('in-line.' + i, t, { immediate: true });
+      await new Promise(r => setTimeout(r)); // the first is on its way, the others stand in line
       AX.toggleLight(); AX.store.set('place.w-kept', { at: t });
       dispatchEvent(new CustomEvent('alexandria:keep'));
       while (root.dataset.keeping === 'yes') await new Promise(r => setTimeout(r, 20));
@@ -198,6 +225,7 @@ try {
     expect(did.said, 'kept', 'the answer');
     expect(has.light, did.light, 'day or night');
     expect(has['place.w-kept']?.at, did.at, 'the place');
+    for (let i = 0; i < 5; i++) expect(has['in-line.' + i], did.at, 'what stood in line, ' + i);
     held = 6000;
     const again = await keep();
     expect(again.said, 'kept', 'the answer when the archive says nothing: no question is asked');
