@@ -16,6 +16,8 @@ write('Harbours/Whitby.md', 'A pier.\n');
 write('lamp.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
 write('Board.canvas', JSON.stringify({ nodes: [{ id: 'a1', type: 'text', text: '**First** thought', x: 0, y: 0, width: 220, height: 100 }, { id: 'b2', type: 'file', file: 'Harbours/Whitby.md', x: 320, y: 0, width: 220, height: 160 }, { id: 'c3', type: 'text', text: 'Alone', x: 0, y: 260, width: 220, height: 100 }], edges: [{ id: 'e', fromNode: 'a1', toNode: 'b2', label: 'begins at' }] }));
 
+const made = await fetch(srv.baseUrl + '/api/memory', { method: 'POST', headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify({ date: '2025-03-04', title: 'Tide', body: '- [ ] morning tide\n' }) }); ok(made.ok, 'the entry of the Daybook: ' + made.status);
+
 const browser = await launchBrowser({ args: EAR });
 try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -64,6 +66,11 @@ try {
     await go('#human-memory/n/Low%20water.md', '.md-box'); await page.focus('.md-box'); await ear.said(); await page.keyboard.press('Space'); equal((await heard({ quiet: 500, some: true })).filter((l) => l.startsWith('measure')).at(-1), 'measure twice, checkbox, chosen', 'ticked');
     await page.keyboard.press('Space'); await page.waitForFunction(() => document.activeElement.matches('.md-box[aria-checked=false]'));
     await page.fill('.ns-title', 'Ebb'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.nt-leaf').ariaLabel === 'Notes · Ebb');
+  });
+
+  await runner.check('A task in the Daybook leaves you on its box the first time too, and Back puts you in the note', async () => {
+    await go('#human-memory', '.db .md-box'); await page.focus('.db .md-box'); await page.keyboard.press('Space'); await page.waitForFunction(() => document.activeElement.matches('.md-box[aria-checked=true]'));
+    await go('#human-memory/n/Slack.md', 'textarea.ns-title'); await page.waitForTimeout(750); /* two keys nearer than that are typing */ await page.keyboard.press('1'); await page.waitForSelector('.page.library'); await page.keyboard.press('Alt+ArrowLeft'); await page.waitForFunction(() => document.activeElement.matches('.nt-leaf'));
   });
 
   await runner.check('A picture has its name, and a card says what it is and what it is tied to', async () => {

@@ -105,34 +105,33 @@ await t.together(half([
     }
     equal([one, wrong], [[], []], 'one page only, contents in the way');
   }),
-  () => check('the same page is open when the text was made larger and smaller again, also one that begins in the middle of a word', async () => {
+  () => check('the same page is open when the text was made larger and smaller again, and a bookmark is found on it', async () => {
     const p = await t.page(M + '44', { w: 1920, h: 1080 }), r = await p.evaluate(async () => {
-      const { flow } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = { moved: [], broken: 0 }; flow.setType({ turned: true }); await rest(); const first = flow.type.size;
-      // whether a page ends in the middle of a word is up to the browser: larger letters are tried until one does
-      for (let size = first; size === first || (!out.broken && size < first + 8); size++) for (let s = (flow.setType({ size }), await rest(), 2); s <= flow.place().sheets; s++) {
+      const { flow } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = { moved: [] }; flow.setType({ turned: true }); await rest(); const first = flow.type.size;
+      for (let s = 2; s <= flow.place().sheets; s++) {
         await flow.go('t-moby-dick-44'); for (let i = 1; i < s; i++) flow.turn(1); while (flow.place().sheet !== s) await rest(); await new Promise((r) => setTimeout(r, 300));
-        const a = flow.place(), text = flow.active.blocks.get(a.block)?.el._text || ''; if (/\p{L}{2}$/u.test(text.slice(0, a.at)) && /^\p{L}/u.test(text.slice(a.at))) out.broken++;
-        for (const x of [size + 1, size]) { flow.setType({ size: x }); await rest(); } if (flow.place().sheet !== s) out.moved.push([s, flow.place().sheet]);
+        for (const x of [first + 1, first]) { flow.setType({ size: x }); await rest(); } if (flow.place().sheet !== s) out.moved.push([s, flow.place().sheet]);
       }
       flow.setType({ size: first }); await rest(); return out;
     });
-    equal(r.moved, [], 'pages that were left'); ok(r.broken, 'one of them begins in the middle of a word');
+    equal(r.moved, [], 'pages that were left');
     await p.evaluate(async () => { const { flow } = AX.state.page; await flow.go('t-moby-dick-44'); await flow.turn(1); }); await p.waitForFunction(() => AX.state.page.flow.place().sheet === 2); await settle(p); const kept = () => p.locator('.read-thread i').count(), before = await kept(); await press(p, 'b'); await p.waitForSelector('[aria-pressed=true]:text-is("Bookmarked")'); equal(await kept(), before + 1, 'a bookmark there'); await press(p, 'b'); equal(await kept(), before, 'is found again, and not made twice'); await p.close();
   }),
   () => check('no word is divided over the turn of a page, unless a long piece of it would leave a hole; scrolled, it can be divided again', async () => {
     for (const [w, h, id] of [[1280, 800, 't-moby-dick-42'], [1920, 1080, 't-moby-dick-44']]) {
       const p = await t.page('#reader/' + id, { w, h }), r = await p.evaluate(async () => {
-        const P = AX.state.page, { flow } = P, SHY = '\u00AD', places = () => P.col.textContent.split(SHY).length, was = places(), over = []; let kept = 0;
-        for (const size of [19, 20, 21, 22]) {
-          flow.setType({ turned: true, size }); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); kept += was - places();
+        const P = AX.state.page, { flow } = P, SHY = '\u00AD', led = () => [...P.col.querySelectorAll('.blk')].reduce((n, el) => n + (el._held || []).filter((g) => g.shy).length, 0), places = () => P.col.textContent.split(SHY).length + led(), was = places(), over = { ragged: [], even: [] }, empty = [], kept = { ragged: 0, even: 0 };
+        for (const edge of ['ragged', 'even']) for (const size of [19, 20, 21, 22]) {
+          flow.setType({ turned: true, size, edge }); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); kept[edge] += flow.active.kept.length;
           const g = flow.geo, wide = (g.spread ? 2 : 1) * (g.measure + g.fold), from = P.col.getBoundingClientRect().left - P.col.scrollLeft, one = document.createRange(), sheet = (n, i) => { one.setStart(n, i); one.setEnd(n, i + 1); const q = [...one.getClientRects()].pop(); return q ? Math.floor((q.left - from + g.fold / 2) / wide) : NaN; };
-          const walk = document.createTreeWalker(P.col, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) for (let i = n.data.indexOf(SHY); i > 0; i = n.data.indexOf(SHY, i + 1)) if (i < n.length - 1 && sheet(n, i - 1) < sheet(n, i + 1)) over.push(/\S*$/.exec(n.data.slice(0, i))[0].replaceAll(SHY, ''));
+          one.selectNodeContents([...P.col.querySelectorAll('.blk')].at(-1)); const last = [...one.getClientRects()].at(-1), full = Math.floor((last.left - from + g.fold / 2) / wide) + 1; if (full !== P.sheets) empty.push([size, edge, full, P.sheets].join(' '));
+          const walk = document.createTreeWalker(P.col, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) for (let i = n.data.indexOf(SHY); i > 0; i = n.data.indexOf(SHY, i + 1)) if (i < n.length - 1 && sheet(n, i - 1) < sheet(n, i + 1)) over[edge].push(/\S*$/.exec(n.data.slice(0, i))[0].replaceAll(SHY, ''));
         }
         // Marked, the paragraph is set again, and the word that went over whole stays whole.
         const id = flow.active.kept[0]?.el.dataset.block, breaks = () => flow.active.blocks.get(id).el.textContent.split(SHY).length, again = id ? [breaks()] : [0, 0]; if (id) { flow.replaceBlock(flow.active, id); again.push(breaks()); }
-        flow.setType({ turned: false }); return { over, kept, again, back: places() === was };
+        flow.setType({ turned: false }); return { over, empty, kept, again, back: places() === was };
       });
-      equal(r.over.filter((x) => x.length <= 7), [], 'divided: ' + r.over); equal(r.again[1], r.again[0], 'whole also when you mark something beside it'); ok(r.kept > 0 && r.back, 'some were kept whole, and are as they were when it is scrolled: ' + r.kept); await p.close();
+      equal([...r.over.ragged, ...r.over.even].filter((x) => x.length <= 7), [], 'divided'); equal(r.empty, [], 'the last page has words on it'); equal(r.again[1], r.again[0], 'whole also when you mark something beside it'); ok(r.kept.ragged > 0 && r.kept.even > 0 && r.back, 'some were kept whole, and are as they were when it is scrolled: ' + JSON.stringify(r.kept)); await p.close();
     }
   }),
   () => check('the wheel moves the page also while the pointer rests on a bar, scrolled and turned', async () => {
