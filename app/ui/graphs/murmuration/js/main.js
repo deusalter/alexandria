@@ -476,9 +476,11 @@ gl.bindVertexArray(birdVAO);
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, F, false, 0, 0);
-const SEG = 48;
-const ts = new Float32Array((SEG + 1) * 4);
-for (let s = 0; s <= SEG; s++) ts.set([s / SEG, -1, s / SEG, 1], s * 4);
+// Every tie is a curve of so many pieces. A slow computer takes fewer while the camera travels, as it takes fewer pixels.
+// All of them lie in one buffer, one after the other.
+const strips = [48, 16, 8].map((pieces, i, all) => ({ pieces, first: all.slice(0, i).reduce((sum, n) => sum + (n + 1) * 2, 0), points: (pieces + 1) * 2 }));
+const strip = () => strips[grain === 1 ? 0 : grain > 0.6 ? 1 : 2];
+const ts = new Float32Array(strips.flatMap(({ pieces }) => Array.from({ length: pieces + 1 }, (_, s) => [s / pieces, -1, s / pieces, 1]).flat()));
 const tsBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tsBuf); gl.bufferData(gl.ARRAY_BUFFER, ts, gl.STATIC_DRAW);
 const edgeVAO = gl.createVertexArray();
 gl.bindVertexArray(edgeVAO);
@@ -511,7 +513,7 @@ gl.bindVertexArray(null);
 
 let W = 0, H = 0, DPR = 1, uiScale = 1, vpScale = 1, absT = null, skyT = null, initDone = false;
 const finest = () => Math.min(window.devicePixelRatio || 1, 2);
-let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+let grain = 1;   // fewer pixels, and ties of fewer pieces, while it moves, where a computer needs that (../../pace.js)
 function pixels() {
   DPR = finest() * grain; canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
   for (const t of [absT, skyT]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); }
@@ -637,17 +639,19 @@ function syncFocus() {
   focusDirty = true; labelClock = 1;
 }
 function setFocus(i) { if (hasAlone() || i !== focusNode) syncFocus(); }
+let called = false; // some birds have come down for what you chose, though their flock flies
 function updateFocus(dt) {
   if (!focusDirty) return;
   if (!N) { focusDirty = false; return; }
   const kr = REDUCED ? 1 : 1 - Math.exp(-dt / 0.15), kg = REDUCED ? 1 : dt / (HOSTED ? 0.32 : 0.9);    // pins ramp linearly so they reach exactly 1
   let moving = false;
+  called = false;
   for (let i = 0; i < N; i++) {
     const dr = fTargetR[i] - fShownR[i];
     if (Math.abs(dr) > 0.5) { fShownR[i] += dr * kr; moving = true; } else fShownR[i] = fTargetR[i];
     const dg = fTargetG[i] - fShownG[i];
     if (dg !== 0) { fShownG[i] = dg > 0 ? Math.min(fTargetG[i], fShownG[i] + 255 * kg) : Math.max(fTargetG[i], fShownG[i] - 255 * kg * 1.5); moving = true; }
-    focusD[i * 4] = fShownR[i]; focusD[i * 4 + 1] = fShownG[i];
+    focusD[i * 4] = fShownR[i]; focusD[i * 4 + 1] = fShownG[i]; called ||= fShownG[i] > 0;
   }
   gl.bindTexture(gl.TEXTURE_2D, tFocus);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -803,6 +807,9 @@ function render() {
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, made ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
   const rz = relZ();
+  // A tie stands between birds that have landed (settleOf in shaders.js). While all of them fly there is none to draw, and
+  // to find that out for each of many thousand ties takes a small graphics card longer than all the rest.
+  const standing = called || cl.some((k) => k.Se > 0.5);
   // bundles: between landed roosts (mid) and landed flocks (far to mid); thinning as single relations take over
   gl.useProgram(pBun.p);
   bindTex(gl, 4, tClu, pBun.u.uClu);
@@ -813,7 +820,8 @@ function render() {
   gl.uniform1f(pBun.u.uWScale, 0.11);
   gl.uniform1f(pBun.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pBun.u.uTies, made.ties);
   gl.bindVertexArray(bunVAO);
-  if (NBUN) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, NBUN);
+  const tie = strip();
+  if (NBUN && standing) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, tie.first, tie.points, NBUN);
   // single relations
   gl.useProgram(pEdge.p);
   bindCommon(pEdge, st[0].tex);
@@ -824,7 +832,7 @@ function render() {
   gl.uniform1f(pEdge.u.uBridgeG, 0.9 * mix(0.3, 1, smooth(2, 5, rz)));
   gl.uniform1f(pEdge.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pEdge.u.uTies, made.ties);
   gl.bindVertexArray(edgeVAO);
-  if (E > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, E);
+  if (E > 0 && standing) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, tie.first, tie.points, E);
   // birds
   gl.useProgram(pBird.p);
   bindCommon(pBird, st[0].tex);
@@ -2621,7 +2629,13 @@ function frame(now, dt, wind) {
     }
   } else {
     const simScale = (settleBusy || focusDirty || pinSettleT > 0 || choreo.busy() || ui.ambient) ? 1 : wind;
-    if (simScale >= 0.999) {
+    if (grain < 1 && simScale > 0) {
+      // Where the computer is too slow for all of it while the camera travels, the birds take one long step for a picture (two
+      // below 28 pictures a second) and not several short ones: every step costs nearly as much as drawing them.
+      const t = dt * simScale, n = t * 28 > 1 ? 2 : 1;
+      for (let s = 0; s < n; s++) simStep(s === 0 ? 1 : 0, t / n);
+      simAcc = 0;
+    } else if (simScale >= 0.999) {
       simAcc += dt;
       let steps = 0;
       while (simAcc >= SIM_DT && steps < 8) { simStep(steps === 0 ? 1 : 0, SIM_DT); simAcc -= SIM_DT; steps++; }
