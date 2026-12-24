@@ -29,7 +29,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const result = await trashWork(archiveDir, params.id);
       invalidateFallbackSourcesCache(archiveDir);
-      await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
+      await notifyArchiveChanged(archiveDir, [`books/${result.workId}`]).catch(() => {});
       sendJson(res, 200, result);
     },
   },

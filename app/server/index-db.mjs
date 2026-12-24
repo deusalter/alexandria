@@ -1387,10 +1387,11 @@ export class ArchiveIndex extends EventEmitter {
       getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
       setMeta: db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)'),
       allFiles: db.prepare('SELECT rel_path, kind, entity_id, mtime_ms, size FROM files'),
-      fileByPath: db.prepare('SELECT mtime_ms, size FROM files WHERE rel_path = ?'),
-      filesOfBook: db.prepare(
+      fileByPath: db.prepare('SELECT rel_path, kind, entity_id, mtime_ms, size FROM files WHERE rel_path = ?'),
+      filesUnder: db.prepare(
         'SELECT rel_path, kind, entity_id, mtime_ms, size FROM files WHERE rel_path >= ? AND rel_path < ?'
       ),
+      foldersOfBooks: db.prepare("SELECT DISTINCT substr(rel_path, 7, instr(substr(rel_path, 7), '/') - 1) AS dir FROM files WHERE rel_path >= 'books/' AND rel_path < 'books0' AND instr(substr(rel_path, 7), '/') > 1"),
       upsertFile: db.prepare(
         'INSERT OR REPLACE INTO files (rel_path, kind, entity_id, mtime_ms, size) VALUES (?, ?, ?, ?, ?)'
       ),
@@ -1522,7 +1523,7 @@ export class ArchiveIndex extends EventEmitter {
     this._stmts.deleteFile = { run: (rel) => { this._found(rel, null); return deleteFile.run(rel); } };
     this._stmts.deleteFilesByPrefix = {
       run: (folder) => {
-        for (const row of this._stmts.filesOfBook.all(folder, `${folder.slice(0, -1)}0`)) this._found(row.rel_path, null);
+        for (const row of this._stmts.filesUnder.all(folder, `${folder.slice(0, -1)}0`)) this._found(row.rel_path, null);
         return deleteFilesByPrefix.run(folder, folder);
       },
     };
@@ -2297,10 +2298,26 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   _rowsOfBook(dirName) {
+    return this._rowsUnder(`books/${dirName}`);
+  }
+
+  _rowsUnder(folder) {
     if (this.closed || !this.db) return new Map();
-    // '0' is the character after '/', so this is every file of the book and of no other.
-    const rows = this._stmts.filesOfBook.all(`books/${dirName}/`, `books/${dirName}0`);
+    // '0' is the character after '/', so this is every file in the folder and in no other.
+    const rows = this._stmts.filesUnder.all(`${folder}/`, `${folder}0`);
     return new Map(rows.map((row) => [row.rel_path, row]));
+  }
+
+  /**
+   * What is known of every file, for a change of a few. One is looked up by itself, for in a big library all of them take
+   * longer to read than what you save takes to write. They are read when somebody goes through them.
+   */
+  _knownFiles() {
+    let all = null;
+    const open = () => !this.closed && this.db; // it may be closed while a change is still being read from the disk
+    const every = () => (all ||= new Map(open() ? this._stmts.allFiles.all().map((row) => [row.rel_path, row]) : []));
+    const get = (rel) => (all ? all.get(rel) : open() ? this._stmts.fileByPath.get(rel) : undefined);
+    return { get, has: (rel) => Boolean(get(rel)), keys: () => every().keys(), [Symbol.iterator]: () => every()[Symbol.iterator]() };
   }
 
   getRevision() {
@@ -2570,10 +2587,7 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   async _doTargetedSync(dirtySet, t0, clientId = null) {
-    const existingFiles = new Map();
-    for (const row of this._stmts.allFiles.all()) {
-      existingFiles.set(row.rel_path, row);
-    }
+    const existingFiles = this._knownFiles();
 
     const touchedBookDirs = new Set();
     const touchedBookMetaDirs = new Set();
@@ -2782,17 +2796,7 @@ export class ArchiveIndex extends EventEmitter {
           touchedBookDirs.add(row.dir_name);
         }
       }
-      for (const relPath of existingFiles.keys()) {
-        if (relPath.startsWith('books/')) {
-          const slash2 = relPath.indexOf('/', 6);
-          if (slash2 > 6) {
-            const cachedDir = relPath.slice(6, slash2);
-            if (!diskBookSet.has(cachedDir)) {
-              touchedBookDirs.add(cachedDir);
-            }
-          }
-        }
-      }
+      for (const { dir } of this._stmts.foldersOfBooks.all()) if (dir && !diskBookSet.has(dir)) touchedBookDirs.add(dir);
 
       const metaChecks = await mapConcurrent(diskBookDirs, STAT_CONCURRENCY, async (dirName) => {
         const metaRel = `books/${dirName}/meta.json`;
@@ -2944,7 +2948,7 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     const diskNoteSet = new Set(diskNoteFiles);
     const indexedNoteFiles = new Set();
-    for (const [rel, row] of existingFiles) {
+    for (const [rel, row] of this._rowsUnder('notes')) {
       if (row.kind === 'notes') indexedNoteFiles.add(rel.slice('notes/'.length));
     }
     let scanned = 0; let updated = 0; let removed = 0;
@@ -2971,7 +2975,7 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     const diskMsSet = new Set(diskMsDirs);
     const indexedMsDirs = new Set();
-    for (const [rel, row] of existingFiles) {
+    for (const [rel, row] of this._rowsUnder('manuscripts')) {
       if (row.kind === 'ms_meta' || row.kind === 'ms_md') {
         const parts = rel.split('/');
         if (parts.length >= 2) indexedMsDirs.add(parts[1]);
@@ -3008,8 +3012,8 @@ export class ArchiveIndex extends EventEmitter {
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
-    for (const [rel, row] of existingFiles) {
-      if (row.kind === 'memory') indexedMemRels.add(rel);
+    for (const memRelDir of MEMORY_DIRS) {
+      for (const [rel, row] of this._rowsUnder(memRelDir)) if (row.kind === 'memory') indexedMemRels.add(rel);
     }
     let scanned = 0; let updated = 0; let removed = 0;
     const changes = [];
@@ -3034,7 +3038,7 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     const diskSummonSet = new Set(diskSummonFiles);
     const indexedSummonFiles = new Set();
-    for (const [rel, row] of existingFiles) {
+    for (const [rel, row] of this._rowsUnder('summons')) {
       if (row.kind === 'summons') indexedSummonFiles.add(rel.slice('summons/'.length));
     }
     let scanned = 0; let updated = 0; let removed = 0;
@@ -4081,11 +4085,7 @@ export class ArchiveIndex extends EventEmitter {
       if (st && st.isFile()) mdStats.push({ fileName: fn, rel: `manuscripts/${dirName}/${fn}`, st });
     }
 
-    const prefix = `manuscripts/${dirName}/`;
-    const prevRels = [];
-    for (const rel of existingFiles.keys()) {
-      if (rel.startsWith(prefix)) prevRels.push(rel);
-    }
+    const prevRels = [...this._rowsUnder(`manuscripts/${dirName}`).keys()];
 
     if ((!metaStat || !metaStat.isFile()) && mdStats.length === 0) {
       if (prevRels.length === 0 && !this._stmts.getManuscriptByDir.get(dirName)) {
@@ -4512,11 +4512,7 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
-    const prefix = `memory/agents/${agentId}/`;
-    const prevRels = [];
-    for (const rel of existingFiles.keys()) {
-      if (rel.startsWith(prefix)) prevRels.push(rel);
-    }
+    const prevRels = [...this._rowsUnder(`memory/agents/${agentId}`).keys()];
 
     let anyChanged = prevRels.length !== fileStats.length;
     if (!anyChanged) {
@@ -4870,7 +4866,7 @@ export class ArchiveIndex extends EventEmitter {
 
     if (isFullScan) {
       const diskSet = new Set(statted.filter((s) => s.st && s.st.isFile()).map((s) => s.fileRel));
-      for (const [rel, row] of existingFiles) {
+      for (const [rel, row] of this._rowsUnder('memory/notes')) {
         if (row.kind === 'linked_note' && !diskSet.has(rel)) {
           const noteRel = rel.slice('memory/notes/'.length);
           toRemove.push({ rel: noteRel, fileRel: rel });
