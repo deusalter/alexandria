@@ -1,5 +1,5 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
-import { A, agentName, api, date } from '../archive.js';
+import { A, agentName, api, chapterOf, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
@@ -210,7 +210,7 @@ export function sent(host) {
       [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...items.map(passage), ...held(kept)]);
   }
   const under = text => h('p', { class: 'see-under' }, text);
-  const held = kept => (kept.length ? [under('Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []);
+  const held = kept => (kept.length ? [under('Kept from it: ' + [...new Set(kept.map(keptAs))].join(', '))] : []);
 
   /** An agent in its own window: what it asked for, one thing after another. */
   function visit(calls) {
@@ -231,6 +231,12 @@ export function sent(host) {
     };
     if (records.some(x => open.has(x.id))) show(true);
     return h('div', { class: 'see-entry' }, say, body);
+  }
+  /** What was kept back, by its name: words from a book by the book, never by their address. */
+  function keptAs({ ref, matchedExclusion, title }) {
+    const by = [A.get(ref)?.workId, A.get(chapterOf(ref))?.workId, matchedExclusion].find(id => A.typeOf(id) === 'work');
+    const { name } = named(/^t-/.test(ref) && by ? by : ref || matchedExclusion || '', title, new Set());
+    return name === ref && !isFiled(ref) ? 'A passage' : name;
   }
   function passage(x) {
     const href = x.ref && hrefFor(x.ref), name = titled(x);

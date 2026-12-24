@@ -48,6 +48,15 @@ try {
     await turn('Garden', 'Agents may read'); await reads('Garden/Beds.md', true); await turn('Garden', 'Private'); await reads('Garden/Plans/Pond.md', false);
   });
 
+  await check('a folder opened in a private folder follows it again when that one is closed, and is open when it is opened', async () => {
+    await page.fill('.see-find', 'plans'); await row('Plans').waitFor(); await turn('Plans', 'Agents may read'); await reads('Garden/Plans/Pond.md', true);
+    await start(); await row('Plans').waitFor();
+    await turn('Garden', 'Agents may read'); await reads('Garden/Beds.md', true); await turn('Garden', 'Private'); await reads('Garden/Plans/Pond.md', false);
+    await start(); await row('Garden').waitFor(); equal((await shown()).map(x => x[0]), ['Garden'], 'What is private');
+    await turn('Garden', 'Agents may read'); await reads('Garden/Plans/Pond.md', true); equal(await isNoteAllowedForAgents(dir, 'Garden/Letters/Roses.md'), false, 'What was private by itself');
+    await turn('Garden', 'Private'); await reads('Garden/Beds.md', false);
+  });
+
   await check('a book is found, kept from agents by keyboard, and given back', async () => {
     await page.fill('.see-find', 'soundings'); await row('The Northern Soundings').waitFor(); equal(await shown(), [['The Northern Soundings', 'Book by Clara Fenwick', 'Agents may read']], 'Found');
     await row('The Northern Soundings').locator('[aria-checked=true]').focus(); await page.keyboard.press('ArrowLeft'); ok(!await isExcluded(dir, work.id) && (await shown())[0][2] === 'Agents may read', 'an arrow changes what agents may read'); await page.keyboard.press('Enter');
@@ -125,13 +134,14 @@ try {
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {
     const whole = 'The lead found <b>twelve fathoms</b>.\n\n  Over shingle. ' + 'And on. '.repeat(200) + 'The end.';
-    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }] });
+    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }, { ref: `${work.id.replace('w-', 't-')}-1:2`, matchedExclusion: work.id, title: 'Soundings' }, { ref: 't-gone-1:2' }] });
     await recordOutbound(dir, { agent: 'claude', items: [], promptChars: 12 });
+    await recordOutbound(dir, { agent: 'antigravity', items: [{ ref: 'note:Workshop/Bench.md', title: 'Bench', text: 'Words.' }] });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
-    equal(await sent.evaluateAll(all => all.map(x => [x.children[0].textContent, x.children[1].textContent])), [['Claude Code', 'Only your question'], ['Codex', 'The Northern Soundings']], 'Sent');
+    equal(await sent.evaluateAll(all => all.map(x => [x.children[0].textContent, x.children[1].textContent])), [['Antigravity', 'Bench'], ['Claude Code', 'Only your question'], ['Codex', 'The Northern Soundings']], 'Sent');
     ok(!await page.locator('.see-passage').count(), 'the words are there before you ask');
-    await sent.nth(1).focus(); await page.keyboard.press('Enter'); equal(await page.locator('.see-passage p').evaluate(p => p.textContent), whole, 'The words');
-    ok(/Kept from it: Beds$/.test(await page.locator('.see-sent:visible').innerText()), 'it does not say what was kept from it');
+    await sent.nth(2).focus(); await page.keyboard.press('Enter'); equal(await page.locator('.see-passage p').evaluate(p => p.textContent), whole, 'The words');
+    equal((await page.locator('.see-sent:visible').innerText()).split('\n').at(-1), 'Kept from it: Beds, The Northern Soundings, A passage', 'What was kept from it');
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
   });
 
