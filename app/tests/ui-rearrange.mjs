@@ -1085,7 +1085,9 @@ try {
       flow.turn(1);
       await two();
       const c = flow.active.col.getBoundingClientRect(), em = [...flow.active.col.querySelectorAll('em')].filter(e => { const r = e.getClientRects()[0]; return r.left >= c.left && r.right <= c.right; })[2];
-      getSelection().setBaseAndExtent(em.previousSibling, em.previousSibling.length - 7, em.firstChild, em.firstChild.length);
+      let before = em.previousSibling;
+      while (!before.length) before = before.previousSibling;
+      getSelection().setBaseAndExtent(before, before.length - 7, em.firstChild, em.firstChild.length);
     });
     words = await askedHere('words you chose');
     must(words === 'by the third' && sent.anchor.quote === words, `other words: ${words} / ${sent.anchor.quote}`);
