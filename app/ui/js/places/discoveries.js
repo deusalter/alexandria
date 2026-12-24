@@ -423,15 +423,20 @@ function one(page, d) {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         contest();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        swap(false);
       }
     });
     const slip = h(
       'div',
-      { class: 'th-slip', hidden: true },
+      {
+        class: 'th-slip',
+        hidden: true,
+        onkeydown: e => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          swap(false);
+        },
+      },
       why,
       h(
         'div',

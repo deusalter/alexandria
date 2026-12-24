@@ -206,7 +206,7 @@ export function mount(main, r, ctx) {
     if (known.loading) moved++; // you came before, and left while the first list was on its way
     const slow = setTimeout(
       () => {
-        page.append(h('div', { class: 'mind-empty' }, h('p', null, 'Reading the agents’ memory')));
+        page.append(h('div', { class: 'mind-empty' }, h('h1', { class: 'sr-only' }, 'Agents’ memory'), h('p', null, 'Reading the agents’ memory')));
         announce('Reading the agents’ memory');
       },
       600,
@@ -219,6 +219,7 @@ export function mount(main, r, ctx) {
         h(
           'div',
           { class: 'mind-empty', 'data-empty': '' },
+          h('h1', { class: 'sr-only' }, 'Agents’ memory'),
           h('p', null, 'The agents’ memory could not be read.'),
           b('Try again', () => redraw(), 'main big'),
         ),
@@ -459,12 +460,12 @@ function one(page, c, ctx) {
   };
   const acts = h(
     'div',
-    { class: 'th-acts' },
+    { class: 'th-acts', role: 'group', 'aria-label': c.claim }, // so that you hear what you answer when you come to them
     stance('That is right', 'right', right, c.reply ? '' : 'main'),
     stance('Not so', 'not-so', notSo),
     b('Forget it', () => forget(c)),
   );
-  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': c.agent }, h('p', null, c.claim));
+  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': c.agent }, h('p', { role: 'heading', 'aria-level': '1' }, c.claim));
   const longer = [c.text, c.summary].find(t => typeof t === 'string' && t.trim() && t.trim() !== c.claim.trim());
   const middle = h(
     'div',

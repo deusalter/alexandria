@@ -37,7 +37,7 @@ export function mount(main, r) {
   };
 }
 const failed = (page, again) =>
-  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'Your errands could not be read.'), b('Try again', again, 'main big')));
+  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', { class: 'sr-only' }, 'Errands'), h('p', null, 'Your errands could not be read.'), b('Try again', again, 'main big')));
 
 /** "Walden, chapters 3 and 7; Emerson, Essays, chapter 2": what a claim rests on, for who cannot see its strokes. */
 function restsOn(evidence) {
@@ -139,7 +139,7 @@ function one(page, id, chosenId) {
       r => page.isConnected && take(r),
       err => {
         if (!page.isConnected) return;
-        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'That errand is not here.'), h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
+        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', { class: 'sr-only' }, 'Errands'), h('p', null, 'That errand is not here.'), h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
         else if (!e) failed(page, fetchIt);
       },
     );
@@ -417,7 +417,7 @@ function compose(page) {
     }
   }
   drawWho();
-  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, stack, h('div', { class: 'en-ask' }, q, line, h('div', { class: 'en-acts' }, send, who)), canvas);
+  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, h('h1', { class: 'sr-only' }, 'New errand'), stack, h('div', { class: 'en-ask' }, q, line, h('div', { class: 'en-acts' }, send, who)), canvas);
   page.append(spread);
   function tie() {
     canvas.replaceChildren();
