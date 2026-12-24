@@ -11,6 +11,7 @@
 //   Wash.away([what, …], done)           the same without holding the page still: making a context and drawing wait for
 //                                        the graphics card, which may be busy with something else for seconds.
 //                                        done(pictures) comes later, or never without WebGL2. Returns how to call it off.
+//                                        With bare: true only the colour comes, without the sheet it was laid on.
 
 const NOISE = `
 float hash(vec2 p){ uvec2 q=uvec2(ivec2(p))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)*(1./16777215.); }

@@ -137,6 +137,7 @@ export function setting(o = {}) {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; attributes.role = 'heading'; attributes['aria-level'] = '2'; if (label) attributes['data-label'] = label;
         const words = line.text.slice(x.e.len) || o.unnamed?.(i, st) || '', here = !o.still && sel.main.head >= line.from && sel.main.head <= line.to; if (here ? naming?.i !== i : naming?.i === i) naming = here ? { i, words } : null; Object.assign(attributes, capitals(here ? line.text.slice(x.e.len) : words)); if (attributes['data-capitals'] == null) delete attributes['data-capitals'];
         attributes.style = `--fit: ${fitOf(here ? naming.words : words)}`;
+        if (i > 0 && st.field(places)[i - 1].kind !== 'part') cls.push('ed-after');   // behind the words of another chapter
         if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);

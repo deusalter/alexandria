@@ -22,18 +22,6 @@ function through(pts, step = 3) {
   return out;
 }
 
-/** Colour as it lies on the paper of the page, instead of on a white sheet: what is white, or black at night, lets it through. */
-function soak(canvas, picture, night) {
-  canvas.width = picture.width; canvas.height = picture.height; const g = canvas.getContext('2d', { willReadFrequently: true }); g.drawImage(picture, 0, 0); picture.close();
-  const all = g.getImageData(0, 0, canvas.width, canvas.height), d = all.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const a = night ? Math.max(d[i], d[i + 1], d[i + 2]) : 255 - Math.min(d[i], d[i + 1], d[i + 2]); if (a < 12) { d[i + 3] = 0; continue; }
-    for (let k = i; k < i + 3; k++) d[k] = night ? d[k] * 255 / a : 255 - (255 - d[k]) * 255 / a;
-    d[i + 3] = a;
-  }
-  g.putImageData(all, 0, 0);
-}
-
 export function opening(el, ctx) {
   const u = scale, night = ctx.light === 'night', r = G.rng('opens' + ctx.seed), { lines } = ctx.title; if (!lines.length) return;
   const strokes = [], blobs = [], j = (n) => (r() - .5) * 2 * n * u, add = (g) => { strokes.push(...(g.strokes || [g.stroke])); if (g.blobs) blobs.push(...g.blobs); };
@@ -81,6 +69,6 @@ export function opening(el, ctx) {
   const sheet = (name) => { const c = h('canvas', { class: name, style: { left: X + 'px', top: Y + 'px', width: W + 'px', height: H + 'px' } }); c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); return c; };
   const line = sheet('m-line'), g = line.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: INK[night ? 'night' : 'day'], ox: X, oy: Y, h: H }); el.append(line);
   const colour = sheet('m-colour'), layers = Object.entries(PIG).map(([k, color], i) => ({ color, dens: night ? .8 : .72, edge: .34, gran: .3, bloom: .3, wob: 4 * u, soft: .05, seed: i, blobs: blobs.filter((b) => b[7] === k).map((b) => b.slice(0, 7)) }));
-  Wash.away([{ x: X, y: Y, w: W, h: H, dpr, night, seed: G.hashStr(ctx.seed) % 40, sheet: night ? [0, 0, 0] : [1, 1, 1], calm: [{ x0: -9999, y0: -9999, x1: 9999, y1: 9999 }], layers }], ([picture]) => { soak(colour, picture, night); colour.classList.add('is-wet'); });
+  el._off = Wash.away([{ x: X, y: Y, w: W, h: H, dpr, night, bare: true, seed: G.hashStr(ctx.seed) % 40, sheet: night ? [0, 0, 0] : [1, 1, 1], calm: [{ x0: -9999, y0: -9999, x1: 9999, y1: 9999 }], layers }], ([picture]) => { colour.getContext('bitmaprenderer').transferFromImageBitmap(picture); colour.classList.add('is-wet'); });
   el.prepend(colour);
 }

@@ -227,7 +227,7 @@ const WORD = /[\p{L}\p{N}\p{M}][^\s—―]*/gu, SHORT = /^(?:(?:\p{L}\.)*\p{L}|[
 export function begins(text) {
   const own = led(text); if (own) return own; const a = text.search(/\p{L}/u); if (a < 0 || a > 6 || capitals(text) || /[\n]/.test(text.slice(0, a))) return null;
   let to = 0, n = 0; for (const { 0: w, index } of text.slice(a).matchAll(WORD)) {
-    if (/\p{Lo}/u.test(w) || (n > 2 && index + w.length > 28)) break; to = a + index + w.replace(/[^\p{L}\p{N}\p{M}]+$/u, '').length; const end = a + index + w.length;
+    if (/\p{Lo}/u.test(w) || (n > 2 && index + w.length > 30)) break; to = a + index + w.replace(/[^\p{L}\p{N}\p{M}]+$/u, '').length; const end = a + index + w.length;
     if (++n === 5 || (ENDS.test(w) && !SHORT.test(w)) || (n > 1 && (PAUSE.test(w) || /[—―]/.test(text[end] || '')))) break;
   }
   const from = /\p{Lu}/u.test(text[a]) ? a + 1 : a; return to > from ? [from, to] : null;
