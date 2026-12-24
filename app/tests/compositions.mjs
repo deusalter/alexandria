@@ -143,6 +143,10 @@ try {
     answer = JSON.stringify({ ...MADE, land: { colour: 'glow(fog)' } });
     const [[, first]] = (await events(await look())).slice(-1);
     assert.match(first.refused, /land\.colour.*glow/);
+    answer = JSON.stringify({ ...MADE, sea: { colour: 'mix(fog, lamp, 0.02)' }, land: { colour: 'fog' } });
+    const [[, sunk]] = (await events(await look())).slice(-1);
+    assert.match(sunk.refused, /land\.colour: .*nobody would find them/, 'what hides your things goes back to be mended');
+    assert.equal(sunk.attempt.title, MADE.title);
     answer = JSON.stringify(MADE);
     const [[, mended]] = (await events(await look({ ...first, round: 1, rounds: 2 }))).slice(-1);
     assert.equal(mended.composition.title, MADE.title);
@@ -259,6 +263,9 @@ try {
     assert.match(kept, /harbour-in-fog\.jpg/);
     assert.equal((await keep({ land: { colour: 'glow(fog)' } })).status, 400);
     assert.equal((await keep({ evil: { script: 'x' } })).status, 400);
+    const sunk = await keep({ land: { colour: 'fog' }, sea: { colour: 'fog' } }); // from somebody else, it may hide things here
+    assert.equal(sunk.status, 422);
+    assert.match((await sunk.json()).error, /nobody would find them/);
     for (const id of ['..%2f..%2fstate', 'nothing', '%2e%2e']) assert.ok((await call('GET', `/api/compositions/${id}/file`)).status >= 400);
   });
 
@@ -277,7 +284,7 @@ try {
 
   await test('five kept at the same moment under one title are five', async () => {
     const all = await Promise.all(
-      ['#111111', '#222222', '#333333', '#444444', '#555555'].map(fog =>
+      ['#7d99a3', '#8d99a3', '#9d99a3', '#ad99a3', '#bd99a3'].map(fog =>
         call('POST', '/api/compositions', {
           composition: { ...MADE, title: 'Same Name', colours: { ...MADE.colours, fog } },
           agent: 'claude',

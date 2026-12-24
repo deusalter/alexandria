@@ -2,7 +2,7 @@
    compositions/<id>.json and the picture of it on their own graph, <id>.jpg. Asking for one sends the agent what the
    graph is, its groups in numbers, and the picture; the app draws what comes back and asks again with that picture. */
 import fs from 'node:fs/promises';
-import { compose, numbered, PARTS } from '../ui/graphs/composed.js';
+import { compose, facts, hidden, numbered, PARTS } from '../ui/graphs/composed.js';
 import { again, ask } from '../ui/graphs/telling.js';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './agents/cli.mjs';
 import { loadArchive } from './archive.mjs';
@@ -96,6 +96,9 @@ async function keepNow(archiveDir, { composition, agent, wish, picture }) {
     jpeg = readPicture(picture),
     by = normalizeAgentId(agent);
   if (!by) throw refusal(400, 'A composition is signed by the agent who made it: claude, codex or antigravity.');
+  const [graph, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]),
+    lost = hidden(made, facts(graph, archive.works, { kept: made.groups }), graph.nodes);
+  if (lost) throw refusal(422, lost);
   await ensureDir(safeResolve(archiveDir, DIR));
   const base = slugify(made.title, 'untitled');
   let id = base;
@@ -261,7 +264,10 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   if (!made) return { refused: 'It was not one JSON object.', attempt };
   if (made.done && before) return { done: true };
   try {
-    return { composition: { ...readComposition({ ...made, graph: body.graph, groups }), agent, ...(wish ? { wish } : {}) } };
+    const read = readComposition({ ...made, graph: body.graph, groups }),
+      lost = hidden(read, facts(graph, archive.works, { kept: groups }), graph.nodes);
+    if (lost) return { refused: lost, attempt: made };
+    return { composition: { ...read, agent, ...(wish ? { wish } : {}) } };
   } catch (e) {
     return { refused: e.message, ...(lengthOf(made) <= LONGEST ? { attempt: made } : {}) };
   }

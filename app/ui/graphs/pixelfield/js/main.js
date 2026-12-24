@@ -5,7 +5,7 @@ import { createRest } from '../../rest.js';
 import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
-import { composeFor, facts, lettering, moments, hexOf } from '../../composed.js';
+import { composeFor, facts, lettering, moments, hexOf, ON_LIGHT } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { createCame, EVER } from '../../came.js';
@@ -476,7 +476,8 @@ function sizeOf(i, sem, focusOn) {
   let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK) + 2 * Math.floor(fresh * 1.9);
   if (focusOn && f < 0.3) s = 1;
   if (focused) s = Math.max(s, 3);
-  return Math.min(s, 13);
+  // In a composition what you have chosen shows by its filling whose it is: about as large on the glass at 1:1, 1:2 and from afar.
+  return made && focusOn && f > 0.99 ? Math.max(s, sem.sizeMin > 1 ? 17 : sem.sizeK > 3 ? 11 : 7) : Math.min(s, 13);
 }
 function viewFor(P) {
   const pd = Pdev(P), z = zoom(), scale = (z * dpr) / pd;
@@ -509,7 +510,7 @@ function syncFocus() {
     focusNode = -1; focusRel = null; focus.fill(60); focus[src[linkEdge]] = focus[dst[linkEdge]] = 255; focusEdgeList = [linkEdge];
   } else if (selected >= 0 || (!hasAlone() && hover >= 0 && (shownP <= 2 || state.fromNode != null))) {
     const i = selected >= 0 ? selected : hover; focusNode = i; focus.fill(60); focusRel = relationsOf(i);
-    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = 255; focusEdgeList = focusRel.drawn.map((p) => p[1]);
+    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = i === selected ? 255 : 250; focusEdgeList = focusRel.drawn.map((p) => p[1]);
   } else if (litSet) {
     focusNode = -1; focusRel = null; focus.fill(60); for (const j of litSet) focus[j] = 220; focusEdgeList = [];
   } else { focusNode = -1; focusRel = null; focus.fill(128); focusEdgeList = []; }
@@ -566,14 +567,13 @@ function pal() { return made || (!state.original && ARR.st.ink) || PALETTES[palI
 /* What an agent composed (../../composed.js), worn instead of the inks: the palette all names are printed in. */
 let made = null, wears = 0;
 async function wear(composition) {
-  const on = (thing) => composeFor('pixelfield', composition, { plate: { colour: 'printed ? #6d7f99 : #1a2130' }, thing: { colour: thing } });
-  let c = composition && on('#ece6d6');
+  let c = composition && composeFor('pixelfield', composition);
   let look = null, lines = null;
   if (c) {
     const spots = [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.8, -0.4, 0, 0.4, 0.8].map((y) => [x, y]));
     const plate = (land) => moments(c.parts.plate, REDUCED).flatMap((time) => spots.map(([x, y], k) => c.parts.plate.value('colour', { x, y, wx: x, wy: y, time, land, shore: 0, dither: (k * 0.618) % 1, printed: +(land > (k * 0.618) % 1), age: 0.5, ties: 0.5, read: 0.5, crowd: 0.5, group: k % 9, yours: 0, book: 1, agent: 0, one: (k * 0.37) % 1 })));
     const l = lettering(plate(0));
-    if (!l.dark) c = on('#2a2218');   // on a light plate the things it says nothing about are dark
+    if (!l.dark) c = composeFor('pixelfield', composition, ON_LIGHT.pixelfield);
     const dim = l.dark ? [0.62, 0.6, 0.55] : [0.07, 0.06, 0.06];
     const tie = (strength, agent) => [...(c.parts.ties?.value('colour', { strength, agent }) || dim), c.parts.ties?.value('seen', { strength, agent }) ?? 0.8];
     const ties = [tie(0.3, 0), tie(0.3, 1), tie(1, 0)], middle = (list) => hexOf([0, 1, 2].map((q) => list.reduce((s, v) => s + v[q], 0) / list.length)), readable = (light) => hexOf(light.map((v) => (l.dark ? Math.max(v, 0.3) : Math.min(v, 0.16))));
@@ -3202,7 +3202,7 @@ function bringPoints(pts, free, near = z0 * 6.2) {
   flyTo(cx - (fx - Wc / 2) / z, cy - (fy - Hc / 2) / z, z, { ms: 700 });
 }
 const joinApp = () => mine.join({
-  graph: g, sched, pickLink,
+  graph: g, sched, pickLink, ink: () => made && [made.ink, made.paper],
   choose: (i) => { if (i < 0 && linkEdge < 0) lastFree = null; return i >= 0 ? select(i) : deselect(); },
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
