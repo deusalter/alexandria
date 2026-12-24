@@ -77,6 +77,7 @@ const ctx = {
   again: () => render({ restore: landing }),
 };
 let landing = null, booted = false, coming = false; // where the last drawing was to be scrolled to
+let named = ''; // the place last said
 
 function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
@@ -142,12 +143,14 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
       if (mine.leaf && lost()) mine.leaf.focus({ preventScroll: true });
       let told = mine.leaf === document.activeElement && mine.leaf.getAttribute('aria-label') === placeName(r);
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
-      if (!told) announce(placeName(r));
+      const name = placeName(r);
+      if (!told && !(name === named && at && at !== main && main.contains(at))) announce(name);
+      named = name;
       // A place that puts you into a part of it in a moment does that at once: stopping here first, all of the page would be read on the way.
       const stand = () => { if (lost()) main.focus({ preventScroll: true }); };
       if (mine.settling) mine.settling.finally(() => { if (state.place === mine) stand(); }); else if (lost()) stand();
     } else {
-      booted = true;
+      booted = true; named = placeName(r);
     }
   }
 }
