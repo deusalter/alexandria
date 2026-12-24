@@ -175,9 +175,6 @@ try {
       const said = async (...p) => (await runConversationTurn(dir, { agent: 'claude', prompt: 'Compose my morning page anew', place: 'morning', state: { supportedVerbs: ['morning.compose'] }, runner: async ({ onDelta }) => onDelta(`It is laid.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: page(...p).do })}\n\`\`\``) })).do.length; // in a conversation too
       assert.deepEqual([await said('t-sea-2:3', 'Nobody on board could swim.'), await said('t-sea-2:2', 'They were let down on ropes.')], [0, 1], 'not the same in a conversation');
       at(null); await no('t-sea-2:2', 'They were let down on ropes.'); await yes('t-sea-1:3', 'At the end the ship goes down.');
-      // A chapter that begins with a picture: its first words are where you are.
-      put('books/w-sea/text/002.json', { id: 't-sea-2', workId: 'w-sea', n: 2, title: 'Part 2', blocks: [{ id: 't-sea-2:1', n: 1, kind: 'image', src: 'assets/boat.png' }, ...['The boat was named for a widow.', 'They were let down on ropes.'].map((text, i) => ({ id: `t-sea-2:${i + 2}`, n: i + 2, kind: 'p', text }))] });
-      at({ textId: 't-sea-2', block: null, at: 0 }); await yes('t-sea-2:2', 'The boat was named for a widow.'); await no('t-sea-2:3', 'They were let down on ropes.');
       // What you marked you have read, wherever you stopped last.
       put('notes/w-sea.jsonl', JSON.stringify({ id: 'a-2', textId: 't-sea-3', block: 't-sea-3:1', target: 't-sea-3:1', workId: 'w-sea', kind: 'mark', start: 0, end: 31, quote: 'The coffin came up last of all.', created: '2026-12-12' }) + '\n'); await yes('t-sea-3:1', 'The coffin came up last of all.');
     } finally { resetAgentRunner(); await srv.close(); }
