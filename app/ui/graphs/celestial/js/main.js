@@ -6,6 +6,7 @@ import { FIRST_YEAR } from '../../years.js';
 import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
+import { createCame, EVER } from '../../came.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
 import { composeFor, wardrobe, dress, facts, lettering, moments, spots } from '../../composed.js';
@@ -142,7 +143,8 @@ function edgeVAO(list, strip) {
   attr(gl, { buf: strip.buf, loc: 0, size: 2 });
   attr(gl, { buf: buffer(gl, ends), loc: 1, size: 2, int: true, divisor: 1 });
   attr(gl, { buf: buffer(gl, info), loc: 2, size: 4, divisor: 1 });
-  return { vao, count: list.length, strip };
+  const came = buffer(gl, new Float32Array(list.length).fill(-1e6)); attr(gl, { buf: came, loc: 3, size: 1, divisor: 1 });
+  return { vao, count: list.length, list, came, strip };
 }
 // bundles: all real relations between each pair of constellations (drawn as one engraved band at the opera glass)
 const bundles = (() => {
@@ -773,7 +775,28 @@ function projectAll() {
     sx[i] = cx + vx * f * m; sy[i] = cy - vy * f; sth[i] = th;
   }
 }
-const epochVis = (i) => st.epochShown - year[i] + 0.05 > 0.5;
+const epochVis = (i) => st.epochShown - when[i] + 0.05 > 0.5, tieVis = (e) => !came?.on || came.tieThere(e) >= 0.5;
+// ------------------------------------------------------------------ looking back (../../came.js)
+// While somebody does, the sky stands by days instead of years: the stars, the figures (from their first star) and the bands
+// between them. DAY of the epoch make one day, so that a star comes in the time a thing takes to come.
+const DAY = 1 / 0.3;
+let came = null, when = year, stands = -1;
+const sinceNow = Array.from({ length: C }, (_, c) => (c === sky.pole ? -1 : Math.max(0, sky.since[c])));
+function lookBack() {
+  const now = came?.on ? came.version : -1;
+  if (stands !== now) {
+    stands = now; when = now < 0 ? year : came.things.map((d) => d * DAY);
+    for (let i = 0; i < n; i++) posData[4 * i + 3] = when[i];
+    gl.bindTexture(gl.TEXTURE_2D, posTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, texW, texW, gl.RGBA, gl.FLOAT, posData);
+    for (let c = 0; c < C; c++) sinceNow[c] = now < 0 ? (c === sky.pole ? -1 : Math.max(0, sky.since[c])) : sky.members[c].reduce((d, i) => Math.min(d, when[i]), EVER) + 0.3;
+    for (const v of [vE, vB, vC]) { gl.bindBuffer(gl.ARRAY_BUFFER, v.came); gl.bufferSubData(gl.ARRAY_BUFFER, 0, Float32Array.from(v.list, (e) => (now < 0 ? -1e6 : came.ties[e] * DAY))); }
+    const ties = new Map();
+    if (now >= 0) for (let e = 0; e < E; e++) { const a = comm[sky.src[e]], b = comm[sky.dst[e]], k = Math.min(a, b) * 256 + Math.max(a, b); if (a !== b && !(ties.get(k) <= came.ties[e] * DAY)) ties.set(k, came.ties[e] * DAY); }
+    for (const bd of bundles) bd.when = now < 0 ? bd.year - 0.5 : ties.get(bd.a * 256 + bd.b);
+    st.epochShown = st.epoch;
+  }
+  if (now >= 0) st.epochShown = came.at * DAY - 0.05;   // by years a star is there a little before its own
+}
 const thetaMax = () => THETA_CHART + (THETA_DOME - THETA_CHART) * cam.k;
 const starR = (i, zf) => 3.5 * Math.pow(0.68, sky.mag[i] - 1) * zf;
 const ZMAX = 40;
@@ -2144,7 +2167,7 @@ function drawOverlay() {
     // the years along the ecliptic: collected now, drawn after titles only where free
     ctx.font = `italic ${Math.round(12 * us)}px "Old Standard TT"`;
     const firstOfYear = new Map(); yearLabs.length = 0;
-    for (let c = 0; c < C; c++) if (c !== sky.pole) {
+    for (let c = 0; c < C; c++) if (c !== sky.pole && st.epochShown > sinceNow[c]) {
       const v = eqToEcl(sky.centre[c]); const l = Math.atan2(v[1], v[0]);
       const key = ((l - 0.35) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
       const f = firstOfYear.get(sky.since[c]);
@@ -2277,7 +2300,7 @@ function drawOverlay() {
     if (al) alpha *= alC.has(c) ? 0.85 : 0.35;
     else if (st.focusOn > 0.01 && focusNode() >= 0) alpha *= c === comm[focusNode()] ? 1 : 0.45;
     if (R > Math.max(W, H) * 1.45) alpha = 0;
-    if (c !== sky.pole) alpha *= Math.max(0, Math.min(1, (st.epochShown - Math.max(0, sky.since[c]) + 0.1) / 0.6));
+    alpha *= Math.max(0, Math.min(1, (st.epochShown - sinceNow[c] + 0.1) / 0.6));
     if (alpha < 0.02) continue;
     const font = `${fs}px "IM Fell English SC"`;
     const arN = aCur.names[c];
@@ -2408,7 +2431,7 @@ function drawOverlay() {
     for (const bd of bundles) {
       if (drawnB >= 24) break;
       if (bd.n < Math.max(1, maxN * 0.05)) continue;
-      if (st.epochShown < bd.year - 0.5) continue;
+      if (st.epochShown < (bd.when ?? bd.year - 0.5)) continue;
       const inV = (c) => { const q = project(...sky.centre[c], {}); return q.th < tm && q.x > 0 && q.x < W && q.y > 0 && q.y < H; };
       if (!(inV(bd.a) && inV(bd.b))) continue;
       const A_ = sky.centre[bd.a], B_ = sky.centre[bd.b];
@@ -2767,7 +2790,7 @@ function render() {
           const sk = agentSkel[c];
           if (!sk || sk.plan !== 'comet' || show.figA[c] <= 0.002) continue;
           const ag = (arrNow().fig[c] || {}).agent || sk.agent || 'antigravity';
-          const epA = c === sky.pole ? 1 : smooth(-0.1, 0.7, st.epochShown - Math.max(0, sky.since[c]));
+          const epA = smooth(-0.1, 0.7, st.epochShown - sinceNow[c]);
           const focusK = st.focusClusterOn > 0.5 ? (c === st.focusCluster ? 1.15 : 0.45) : 1.0;
           const al = figA * show.figA[c] * show.cg[c] * focusK * epA;
           if (al <= 0.002) continue;
@@ -2822,7 +2845,7 @@ function render() {
   const St = P.star;
   gl.useProgram(St.p); setProj(St); if (made) dress(gl, P, St, mt, reduceMotion, 5);
   gl.uniform1i(St.u.uPos, 0); gl.uniform1i(St.u.uAttr, 1); gl.uniform1i(St.u.uFocus, 2); gl.uniform1i(St.u.uTexW, texW);
-  gl.uniform1f(St.u.uTime, mt); gl.uniform1fv(St.u.uCG, cg48); gl.uniform1f(St.u.uDeco, deco); gl.uniform1f(St.u.uEpoch, st.epochShown);
+  gl.uniform1f(St.u.uTime, mt); gl.uniform1fv(St.u.uCG, cg48); gl.uniform1f(St.u.uDeco, deco); gl.uniform1f(St.u.uEpoch, st.epochShown); gl.uniform1f(St.u.uBack, came?.on ? DAY : 0);
   gl.uniform1f(St.u.uZoomF, zoomF); gl.uniform1f(St.u.uGain, gain); gl.uniform1f(St.u.uTheme, st.theme);
   gl.uniform1f(St.u.uGlyph, smooth(1.6, 3.0, zl)); gl.uniform1f(St.u.uDpr, dpr); gl.uniform1f(St.u.uFocusOn, st.focusOn);
   const starThin = n > 5000 ? Math.min(1, Math.pow(5000 / n, 0.55) + (1 - Math.pow(5000 / n, 0.55)) * wNear) : 1;
@@ -3047,7 +3070,7 @@ function updateArrangement(dt, instant = false) {
   applyOrder();
   for (let c = 0; c < Math.min(C, 48); c++) {
     cg48[c] = show.cg[c];
-    cl48.set([c === sky.pole ? -1 : Math.max(0, sky.since[c]), show.figA[c], a.fig[c] ? AG_IDX[a.fig[c].agent] ?? 0 : (cl48[4 * c + 2] || 0), show.cg[c]], 4 * c);
+    cl48.set([sinceNow[c], show.figA[c], a.fig[c] ? AG_IDX[a.fig[c].agent] ?? 0 : (cl48[4 * c + 2] || 0), show.cg[c]], 4 * c);
   }
 }
 const viewCentreCluster = () => {
@@ -3336,7 +3359,7 @@ function drawCompass(cl, tm, bundA, occ, avoidRects = []) {
   const q = project(cc[0] * Math.cos(rr) + e[0] * Math.sin(rr), cc[1] * Math.cos(rr) + e[1] * Math.sin(rr), cc[2] * Math.cos(rr) + e[2] * Math.sin(rr), {});
   const R = Math.min(Math.max(W, H) * 0.42, Math.hypot(q.x - p.x, q.y - p.y));
   const inV = (c) => { const z = project(...sky.centre[c], {}); return z.th < tm && z.x > 0 && z.x < W && z.y > 0 && z.y < H; };
-  const list = bundles.filter((bd) => (bd.a === fc || bd.b === fc) && st.epochShown >= bd.year - 0.5).map((bd) => ({ o: bd.a === fc ? bd.b : bd.a, n: bd.n, inf: bd.inf })).filter((x) => !inV(x.o));
+  const list = bundles.filter((bd) => (bd.a === fc || bd.b === fc) && st.epochShown >= (bd.when ?? bd.year - 0.5)).map((bd) => ({ o: bd.a === fc ? bd.b : bd.a, n: bd.n, inf: bd.inf })).filter((x) => !inV(x.o));
   if (!list.length) return;
   const maxN = Math.max(...list.map((x) => x.n));
   const ink = st.theme ? 'rgba(70,52,34,' : 'rgba(214,198,150,';
@@ -3414,7 +3437,7 @@ function localToSphere(c, u, v) {
 // bright coma hoods + fine double-burin reticle at the alpha star, straight narrow ion tail, gently curved
 // copperplate dust striae and fading stipple dust, plus the agent's seal beside the leading edge of the coma.
 function drawComet(c, sk, ag, al, tm) {
-  const epA = c === sky.pole ? 1 : smooth(-0.1, 0.7, st.epochShown - Math.max(0, sky.since[c]));
+  const epA = smooth(-0.1, 0.7, st.epochShown - sinceNow[c]);
   const zoomFade = 0.85 * wFar + 1.0 * wMid + 0.42 * wNear;
   const A = al * st.decoShown * show.cg[c] * epA * zoomFade;
   if (A < 0.015) return;
@@ -3938,7 +3961,9 @@ function showProposal(p) {
   proposalEl.hidden = false;
   amb.propAge = 0;
 }
+came = createCame(g, { wake: () => sched.wake() });
 window.graph = {
+  ...mine.through(came.door),
   wear: async (composition) => { const worn = await wear(composition); if (sched) sched.wake(); return worn; },
   direct: (list, opts) => { const r = hand.direct(list, opts); if (sched) sched.wake(); return r; },
   plan: (agent, request, target) => hand.request(agent, request, target ?? viewCentreCluster()),
@@ -4034,6 +4059,7 @@ function frame(now, dt, wind) {
   st.epochShown += (epochT - st.epochShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.12));
   if (st.growT < 2.4) st.epochShown = epochT;
   else if (Math.abs(epochT - st.epochShown) < 0.002) st.epochShown = epochT;
+  lookBack();
   if (st.growT > 1.2) { const ld = $('loading'); if (!ld.hidden) { ld.classList.add('gone'); if (st.growT > 2.6 || EMBED || reduceMotion) ld.hidden = true; } }
 
   applyHover();
@@ -4135,7 +4161,7 @@ function frame(now, dt, wind) {
 function isBusy() {
   if (!reduceMotion && st.growT < 3.45) return true;
   if (Math.abs(st.deco - st.decoShown) > 0.001) return true;
-  if (Math.abs(st.epoch - st.epochShown) > 0.002) return true;
+  if (!came?.on && Math.abs(st.epoch - st.epochShown) > 0.002) return true;
   if (cam.fly || cam.dragging || cam.omega || keys.size > 0) return true;
   if (Math.abs(cam.logST - cam.logS) > 1e-4) return true;
   if (Math.abs((st.dome ? 1 : 0) - cam.k) > 1e-4) return true;
@@ -4169,7 +4195,7 @@ function edgeArcPts(e, steps = 48) {
   return out;
 }
 function drawChosenLink(cl, tm, us) {
-  const e = st.link; if (e < 0 || e >= E) return null;
+  const e = st.link; if (e < 0 || e >= E || !tieVis(e)) return null;
   const a = sky.src[e], b = sky.dst[e], pts = edgeArcPts(e, 64).filter((p) => p.th < tm - 0.02);
   if (pts.length >= 2) {
     const kn = KINDS[T.edgeKind[e]], pv = T.edgeProvenance[e], cf = T.edgeConfidence[e];
@@ -4191,7 +4217,7 @@ function drawChosenLink(cl, tm, us) {
 function pickLink(x, y) {
   const tm = thetaMax() - 0.04; let best = -1, bd = 49;
   const test = (e, steps) => {
-    const a = sky.src[e], b = sky.dst[e]; if (!epochVis(a) || !epochVis(b) || (sth[a] > tm && sth[b] > tm)) return;
+    const a = sky.src[e], b = sky.dst[e]; if (!epochVis(a) || !epochVis(b) || !tieVis(e) || (sth[a] > tm && sth[b] > tm)) return;
     const pts = edgeArcPts(e, steps);
     for (let k = 1; k < pts.length; k++) if (pts[k - 1].th <= tm && pts[k].th <= tm) { const d2 = ptSegD2(x, y, pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y); if (d2 < bd) { bd = d2; best = e; } }
   };
