@@ -22,7 +22,7 @@ export function makePlate(o) {
   const lay = (x, y, k) => { pic.style.transform = `translate(${x}px, ${y}px) scale(${k})`; };
   function put(still) {
     const over = (len, all, at) => len <= all ? (all - len) / 2 : clamp(at, all - room.air - len, room.air); x = over(w * k, room.w, x); y = over(tall * k, room.h, y);
-    pic.classList.toggle('still', !!still); lay(x, y, k); const near = k > 1.01; el.classList.toggle('closer', near); size.textContent = near ? 'Whole' : 'Enlarge';
+    pic.classList.toggle('still', !!still); lay(x, y, k); const near = k > 1.01; el.classList.toggle('closer', near); size.title = `${size.textContent = near ? 'Whole' : 'Enlarge'} (Z)`;
   }
   // What is under the hand stays under it.
   function to(next, px = room.w / 2, py = room.h / 2, still = false) { next = clamp(next, 1, most); x = px - (px - x) * next / k; y = py - (py - y) * next / k; k = next; put(still); }
@@ -39,8 +39,8 @@ export function makePlate(o) {
   }
   // at once: something else is coming in its place.
   function close(once = false) {
-    if (!own) return; const img = own, back = from, had = !once && el.contains(document.activeElement), r = !once && home(), mine = ++turn; hand = null; el.classList.remove('here', 'closer'); pic.classList.remove('still'); if (r) fly(r); own = from = null;
-    const done = () => { img.classList.remove('lent'); if (mine === turn) { el.hidden = true; pic.removeAttribute('src'); } }; if (once) done(); else Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(done);
+    if (!own) return; const img = own, back = from, had = !once && el.contains(document.activeElement), r = !once && home(), mine = ++turn; drop(); el.classList.remove('here', 'closer'); pic.classList.remove('still'); if (r) fly(r); own = from = null;
+    const done = () => { if (img !== own) img.classList.remove('lent'); if (mine === turn) { el.hidden = true; pic.removeAttribute('src'); } }; if (once) done(); else Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(done);
     if (had) o.onClose(back === document.body ? img : back);
   }
 
@@ -61,9 +61,9 @@ export function makePlate(o) {
     return true;
   }
   /** The picture nearest to the middle of what is in sight. */
-  function inSight(scroller) {
+  function inSight(scroller, seen) {   // seen(img): in pages, whether it stands on the page that is open
     const s = scroller.getBoundingClientRect(), far = (r) => Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2);
-    return [...scroller.querySelectorAll('.plate img[role=button]')].map((img) => [img, img.getBoundingClientRect()]).filter(([, r]) => r.width && r.bottom > s.top + 20 && r.top < s.bottom - 20 && r.left >= s.left - 1 && r.right <= s.right + 1).sort((a, b) => far(a[1]) - far(b[1]))[0]?.[0] || null;
+    return [...scroller.querySelectorAll('.plate img[role=button]')].map((img) => [img, img.getBoundingClientRect()]).filter(([, r]) => r.width && r.bottom > s.top + 20 && r.top < s.bottom - 20 && r.left >= s.left - 1 && r.right <= s.right + 1).filter(([img]) => !seen || seen(img)).sort((a, b) => far(a[1]) - far(b[1]))[0]?.[0] || null;
   }
   return { el, show, close, key, inSight, get open() { return !!own; }, destroy() { ro.disconnect(); el.remove(); } };
 }
