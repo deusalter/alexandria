@@ -157,7 +157,7 @@ export function column(P) {
   const top = moving
     ? h(
         'div',
-        { class: 'nc-top' },
+        { class: 'nc-top', role: 'group', 'aria-label': 'Move ' + stem(moving) },
         h('span', { class: 'nc-moving' }, stem(moving)),
         b('Put it here', () => putHere(P), 'main'),
         b('Cancel', () => {
@@ -174,6 +174,7 @@ export function column(P) {
   const here = (state.route.arg || '').split('/')[0],
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
   P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('movein', 'Move in'), foot('templates', 'Templates'), foot('trash', 'Trash')));
+  if (moving) top.querySelector('button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
   const entry = n =>
     h(
       'a',
