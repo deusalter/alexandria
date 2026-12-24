@@ -347,6 +347,13 @@ test('a picture may make a thing faint and may not hide it', () => {
     { graph: 'planet', sea: { colour: '#ffffff', light: '2' }, land: { colour: '#ffffff', light: '2' } },
   ])
     assert.match(of(made), /colour: \d+ of \d+/, made.graph);
+  // where the ground is pale in one part and dark in another, a thing has to be found in both
+  const dawn = { graph: 'celestial', sky: { colour: 'ramp(y * 0.5 + 0.5, #e9e2cc, #e9e2cc, #101830, #101830, #101830)' } };
+  assert.match(of(dawn), /^star\.colour: 60 of 60 things .* in a part of the picture/);
+  assert.match(of({ ...dawn, star: { colour: '#e8e2d2' } }), /^star\.colour: 60 of 60/);
+  assert.equal(of({ ...dawn, star: { colour: '#c04a1a' } }), null);
+  assert.equal(of({ ...dawn, star: { colour: 'y < -0.1 ? #101830 : #e9e2cc' } }), null);
+  assert.equal(of({ ...dawn, sky: { colour: 'y < -0.6 ? #e9e2cc : #101830' } }), null); // a pale rim takes nothing away
   // what moves is looked at more than once: it may dip into the ground, and may not stay there
   const pulse = ink => of({ graph: 'celestial', sky: { colour: '#101828' }, star: { colour: `mix(#101828, #e8e2d2, ${ink})` } });
   assert.equal(pulse('smoothstep(0, 2, abs(time - 59))'), null);

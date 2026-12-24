@@ -616,13 +616,34 @@ export function facts(graph, works = [], { now = Date.now(), kept = {} } = {}) {
   };
   return { data, width: 1024, rows, of: told(data), groups: { data: ofGroups, width: 1024, rows: 1, many, of: told(ofGroups) } };
 }
-/* What a thing is drawn by, what lies around it, and what is true there where things lie, from few of them to many. */
+/* What a thing is drawn by, what lies around it, and what is true at x, y where things lie, from few of them to many. */
+const onSphere = (x, y, far) => {
+  const r = Math.hypot(x, y) || 1e-6;
+  return { gx: (x / r) * Math.sin(r * far), gy: (y / r) * Math.sin(r * far), gz: Math.cos(r * far) };
+};
 const AROUND = {
-  celestial: ['star', 'sky', full => ({ starry: full, outside: 0, gz: 0.5 })],
-  cloisonne: ['pane', 'lead', () => ({ strong: 0.5 })],
-  murmuration: ['bird', 'sky', full => ({ near: full, water: 0, hills: 0 })],
-  pixelfield: ['thing', 'plate', full => ({ land: full, shore: 0, printed: 1 })],
-  planet: ['land', 'sea', () => ({ coast: 1, depth: 0 })],
+  // the chart is a disc of 0.88 that goes 118 degrees down from the pole
+  celestial: [
+    'star',
+    'sky',
+    (x, y, full) => ({
+      x: x * 0.75,
+      y: y * 0.75,
+      starry: full,
+      outside: 0,
+      edge: Math.hypot(x, y) * 0.85,
+      ...onSphere(x * 0.75, y * 0.75, 2.34),
+    }),
+  ],
+  cloisonne: ['pane', 'lead', (x, y) => ({ x: x * 1.4, y: y * 0.9, strong: 0.5 })],
+  // above the water, which begins at -0.72
+  murmuration: [
+    'bird',
+    'sky',
+    (x, y, full) => ({ x: x * 1.4, y: 0.15 + y * 0.7, high: (0.87 + y * 0.7) / 1.72, near: full, water: 0, hills: 0 }),
+  ],
+  pixelfield: ['thing', 'plate', (x, y, full) => ({ x: x * 1.4, y: y * 0.9, wx: x, wy: y, land: full, shore: 0, printed: 1 })],
+  planet: ['land', 'sea', (x, y) => ({ x: x * 0.6, y: y * 0.6, coast: 1, depth: 0, ...onSphere(x * 0.6, y * 0.6, 2) })],
 };
 /** What a light looks like on a screen, as f_knee has it. */
 const onScreen = c => {
@@ -632,6 +653,7 @@ const onScreen = c => {
     white = 0.35 * Math.min(1, Math.max(0, (m - 1) / 2));
   return c.map(v => ((v * to) / m) * (1 - white) + to * white);
 };
+const PLACES = 12;
 const WHOSE = [
   ['book', 'from a book'],
   ['yours', 'the person wrote'],
@@ -639,11 +661,11 @@ const WHOSE = [
 ];
 /** A picture may make things and ties faint or small and may not hide them. What nobody would find in it, in words for
     the agent that made it, or nothing: a thing or a tie so nearly of the colour of what lies around it, most of the time
-    or while it stands still. Asked of what is from a book, the person's and an agent's by themselves, however few they
-    are. truths: facts() of the graph with these nodes. */
+    or while it stands still, in more than a quarter of the picture. Asked of what is from a book, the person's and an
+    agent's by themselves, however few they are. truths: facts() of the graph with these nodes. */
 export function hidden(made, truths, nodes) {
-  const { parts } = composeFor(made.graph, made),
-    [name, around, there] = AROUND[made.graph],
+  let { parts } = composeFor(made.graph, made);
+  const [name, around, there] = AROUND[made.graph],
     groups = made.graph === 'planet', // where the land of a group is what stands for its things
     of = groups ? truths.groups.of : truths.of,
     n = groups ? truths.groups.many.length : nodes.length,
@@ -660,55 +682,64 @@ export function hidden(made, truths, nodes) {
       const light = 1 + (part?.value('light', truth) ?? 0);
       return (part?.value('colour', truth) || plain).map(v => v * light);
     },
-    places = when.map(time =>
-      spots(7, 1).map(([x, y], k) => {
-        const at = { x, y, time, wx: x, wy: y, high: (y + 1) / 2, edge: Math.hypot(x, y), dither: (k * 0.618) % 1 },
-          strong = parts.behind?.value('light', at) ?? 1;
-        const through = parts.behind ? (parts.behind.value('colour', at) || toLight([0.9, 0, 0])).map(v => v * strong) : [1, 1, 1];
-        return { at, through, lies: there(0.4 + 0.1 * k) };
-      }),
+    // so many places, and at each what may differ from one moment and one square pixel to the next: the first moment is the still one
+    pixels = made.graph === 'pixelfield' ? 3 : 1,
+    places = spots(PLACES, 1).map(([x, y], k) =>
+      when.map(time =>
+        Array.from({ length: pixels }, (_, p) => {
+          const at = { ...there(x, y, 0.4 + (0.6 * k) / (PLACES - 1)), time, dither: ((k * pixels + p) * 0.618) % 1 },
+            strong = parts.behind?.value('light', at) ?? 1;
+          const through = parts.behind ? (parts.behind.value('colour', at) || toLight([0.9, 0, 0])).map(v => v * strong) : [1, 1, 1];
+          return { at, through, grounds: new Map() };
+        }),
+      ),
     ),
-    ground = ({ at, lies }, group) =>
-      fromLight(onScreen(lit(parts[around], { ...behind, ...(group ?? {}), ...lies, ...at }, [0.006, 0.006, 0.007]))), // the lead as it is
+    look = ({ at }, group) => onScreen(lit(parts[around], { ...behind, ...(group ?? {}), ...at }, [0.006, 0.006, 0.007])), // the lead as it is
+    ground = (place, group) => {
+      if (!place.grounds.has(group?.group)) place.grounds.set(group?.group, fromLight(look(place, group)));
+      return place.grounds.get(group?.group);
+    },
     apart = (a, b) => (Math.max(a[0], b[0]) < 0.2 ? 0 : Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])), // black on black is nothing
     mostly = far => far.sort((a, b) => a - b)[far.length >> 1] < 0.05,
-    // while it stands still, and whenever else it changes
-    never = far => {
-      const all = places.map(at => at.map(far));
-      return mostly([...all[0]]) || (all.length > 1 && mostly(all.flat()));
+    // in more than so many of the places: while it stands still, or most of the time
+    never = (far, share = 1 / 4) => {
+      const all = places.map(at => at.map(pixels => pixels.map(far))),
+        many = lost => all.filter(lost).length > PLACES * share;
+      return many(at => mostly([...at[0]])) || (when.length > 1 && many(at => mostly(at.flat())));
     },
-    enough = when.length > 1 ? 80 : 250,
+    enough = when.length > 1 ? 40 : 160,
     found = [];
-  // Where it gives them no colour theirs goes by the ground (ON_LIGHT), and is found on any.
-  if (made[name]?.colour !== undefined || !ON_LIGHT[made.graph])
-    for (const [whose, words] of WHOSE) {
-      const all = Array.from({ length: n }, (_, i) => i).filter(i => of(i)[whose] && (!groups || truths.groups.many[i])),
-        some = all.filter((_, k) => k % Math.ceil(all.length / enough) === 0);
-      const lost = some.filter(i => {
-        const truth = of(i),
-          group = groups ? truth : truths.groups.of(nodes[i].cluster || 0);
-        return never(place =>
-          apart(
-            fromLight(onScreen(lit(parts[name], { ...here, ...truth, ...place.at }).map((v, k) => v * place.through[k]))),
-            ground(place, group),
-          ),
-        );
-      }).length;
-      // one of a few may have been given that colour by chance
-      if (some.length)
-        found.push({ words, asked: some.length, lost: lost > Math.max(some.length / 10, some.length < 5 ? 0 : 1) ? lost : 0 });
-    }
+  // Where it gives them no colour theirs goes by the ground, as it will when it is worn.
+  if (ON_LIGHT[made.graph] && !lettering(places.flat(2).map(place => look(place))).dark)
+    ({ parts } = composeFor(made.graph, made, ON_LIGHT[made.graph]));
+  for (const [whose, words] of WHOSE) {
+    const all = Array.from({ length: n }, (_, i) => i).filter(i => of(i)[whose] && (!groups || truths.groups.many[i])),
+      some = all.filter((_, k) => k % Math.ceil(all.length / enough) === 0);
+    const lost = some.filter(i => {
+      const truth = of(i),
+        group = groups ? truth : truths.groups.of(nodes[i].cluster || 0);
+      return never(place =>
+        apart(
+          fromLight(onScreen(lit(parts[name], { ...here, ...truth, ...place.at }).map((v, k) => v * place.through[k]))),
+          ground(place, group),
+        ),
+      );
+    }).length;
+    // one of a few may have been given that colour by chance
+    if (some.length) found.push({ words, asked: some.length, lost: lost > Math.max(some.length / 10, some.length < 5 ? 0 : 1) ? lost : 0 });
+  }
   const gone = found.filter(f => f.lost),
     sum = key => gone.reduce((all, f) => all + f[key], 0);
   if (gone.length)
-    return `${name}.colour: ${sum('lost')} of ${sum('asked')} ${groups ? 'groups' : 'things'}${gone.length < found.length ? ' ' + gone.map(f => f.words).join(' or ') : ''} have so nearly the colour of what lies around them that nobody would find them. They may be faint or small, and may not be hidden.`;
+    return `${name}.colour: ${sum('lost')} of ${sum('asked')} ${groups ? 'groups' : 'things'}${gone.length < found.length ? ' ' + gone.map(f => f.words).join(' or ') : ''} have so nearly the colour of what lies around them that nobody would find them, in a part of the picture or in all of it. They may be faint or small, and may not be hidden.`;
   // over the glass of the window a wire lies on every colour there is, and is never lost on all of them
   if (parts.ties && made.graph !== 'cloisonne')
     for (const agent of [0, 1])
       for (const strength of [1, 0.6, 0.3]) {
         const colour = parts.ties.value('colour', { strength, agent });
-        if (colour && never(place => apart(fromLight(onScreen(colour)), ground(place))))
-          return `ties.colour: ${agent ? 'those an agent supposed' : 'they'} have so nearly the colour of what lies around them that nobody would find them. They may be faint, and may not be hidden.`;
+        if (colour && never(place => apart(fromLight(onScreen(colour)), ground(place)), 1 / 2))
+          // they have one colour everywhere
+          return `ties.colour: ${agent ? 'those an agent supposed' : 'they'} have so nearly the colour of what lies around them that nobody would find them, in a part of the picture or in all of it. They may be faint, and may not be hidden.`;
       }
   return null;
 }
