@@ -57,6 +57,13 @@ await t.together(half([
     for (const [wide, goes] of [[100, one], [900, none]]) { await p.evaluate((w) => { document.querySelector('.try-table')?.remove(); const f = Object.assign(document.createElement('figure'), { className: 'blk table try-table', tabIndex: 0 }); f.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 300px'; f.innerHTML = `<div style="width: ${w}px">1</div>`; AX.state.page.col.append(f); f.focus({ preventScroll: true }); }, wide); await press(p, 'ArrowRight'); await settle(p); equal(await top(), goes, 'in a table ' + wide + ' wide'); if (goes) { await press(p, 'ArrowLeft'); await settle(p); } }
     await p.close();
   }),
+  () => check('while the text scrolls, the foot says which page of the chapter you are at, and the last one is its end', async () => {
+    const p = await t.page(M + '42'), foot = async () => (await p.textContent('.read-place .read-n')).split(' of ').map(Number), rest = () => p.evaluate(() => new Promise((r) => { const s = document.querySelector('.page-run'); let was = -1, n = 0; const f = () => { n = s.scrollTop === was ? n + 1 : 0; was = s.scrollTop; n > 5 ? r() : requestAnimationFrame(f); }; f(); }));
+    const [first, all] = await foot(); equal(first, 1, 'at its beginning'); ok(all > 3 && all < 60, all + ' pages');
+    for (let i = 2; i < all; i++) { await p.keyboard.press('PageDown'); await rest(); equal(await foot(), [i, all], 'one page on'); }
+    await p.keyboard.press('End'); await rest(); equal(await foot(), [all, all], 'at the end');
+    await p.setViewportSize({ width: 800, height: 140 }); await rest(); const [n, of] = await foot(); ok(n > 0 && n <= of, `in a very low window: ${n} of ${of}`); await p.close();
+  }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {
     const p = await t.page(M + '37'); await press(p, 'End', ' ', ' '); await active(p, 't-moby-dick-38'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-38');
     for (let i = 0; i < 6 && await p.evaluate(() => AX.state.page.id) !== 't-moby-dick-39'; i++) await press(p, ' '); await active(p, 't-moby-dick-39'); await p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-40"]')); equal(await p.locator('.book[data-text="t-moby-dick-36"]').count(), 0, 'a chapter far behind is let go'); await press(p, '[', '['); await active(p, 't-moby-dick-37'); await press(p, ']', ']'); await active(p, 't-moby-dick-39');
