@@ -67,6 +67,8 @@ try {
       await page.goto(`${empty.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
       await page.waitForSelector('.shelf[aria-activedescendant]');
       await page.locator('.shelf').focus();
+      await page.keyboard.press('ArrowRight'); // the guide stands before the ten
+      await page.waitForSelector('.lib-act[aria-label^="Add "]');
       const title = (await page.locator('.lib-title').innerText()).trim();
       await ear.said();
       await page.keyboard.press('Enter');

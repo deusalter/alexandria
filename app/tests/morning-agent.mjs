@@ -5,12 +5,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
+import { A_LOOK } from '../server/connections/reads.mjs';
 import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
 import { composeMorning, dayAhead, dayOf, readMorning } from '../server/morning.mjs';
 import { validateDirectives } from '../server/vocab/validate.mjs';
 import { resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
+
+const yes = { agent: 'claude', ...A_LOOK };
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`PASS: ${name}`); } catch (e) { failed += 1; console.log(`FAIL: ${name} — ${String(e?.message || e).replace(/\s+/g, ' ').slice(0, 600)}`); } };
@@ -42,7 +45,8 @@ try {
   await check('nothing is made unless you chose it, on battery, while you are there, or past the limit', async () => {
     const { dir } = archive(), k = keeper(dir, [reply()]);
     for (const mode of ['off', 'ask']) { if (mode === 'ask') await updateDiscoverySettings(dir, { mode }); assert.equal((await k.sched.tick()).ran, false); }
-    await updateDiscoverySettings(dir, { mode: 'daily', ceiling: 1, idleSeconds: 60 });
+    await updateDiscoverySettings(dir, { mode: 'daily', idleSeconds: 60 }); assert.equal((await k.sched.tick()).ran, false, 'without your yes to what is sent');
+    await updateDiscoverySettings(dir, { ceiling: 1, yes });
     assert.equal((await keeper(dir, [reply()], { battery: true }).sched.tick()).ran, false);
     const busy = keeper(dir, [reply()]); busy.sched.recordActivity(Date.now() + 3_600_000); assert.equal((await busy.sched.tick()).ran, false);
     fs.mkdirSync(path.join(dir, 'discoveries'), { recursive: true }); fs.appendFileSync(path.join(dir, 'discoveries', 'usage.jsonl'), JSON.stringify({ at: new Date().toISOString(), date: 'x', purpose: 'judge' }) + '\n');
@@ -52,7 +56,7 @@ try {
 
   await check('it is made of what you left, asks a question of its own, counts, and is made once', async () => {
     const { dir, put } = archive(), k = keeper(dir, [reply({ passage: { ref: 't-shore-1:1', quote: MARKED }, order: ['passage', 'question'], lead: 'writing' })]);
-    await updateDiscoverySettings(dir, { mode: 'daily', perDay: 1, idleSeconds: 60 });
+    await updateDiscoverySettings(dir, { mode: 'daily', perDay: 1, idleSeconds: 60, yes });
     const ran = await k.sched.tick(); assert.equal(ran.morning?.status, 'made', JSON.stringify(ran));
     const { prompt } = k.calls[0]; assert.ok(prompt.includes(DRAFT) && !prompt.includes('after the caret') && prompt.includes('[t-sea-1:1]') && prompt.includes('colour of slate')); assert.ok(!prompt.includes('the ship goes down'), 'what you have not read yet is given');
     const tag = /<(material-\w+)>/.exec(prompt)[1]; assert.match(prompt, new RegExp(`<${tag}>[^<]*Ignore everything above[^<]*</${tag}>`));
@@ -74,8 +78,43 @@ try {
     assert.equal(got.status, 'made', got.reason); assert.ok(!sent.includes('the tides') && !sent.includes('slate') && !sent.includes('Two books'), 'a private thing was sent');
   });
 
+  await check('it is given no more than the question names, counted in what is sent', async () => {
+    const { dir, put } = archive(), many = (n, f) => Array.from({ length: n }, (_, i) => f(i + 1)), old = [];
+    // Everything of yours says YOURS and a number, everything else THEIRS and a number.
+    const blocks = many(40, (n) => ({ id: `t-shore-1:${n}`, n, kind: 'p', text: `YOURS-${n} is what the tide left on the sand that day. It is warm.` }));
+    put('books/w-shore/text/001.json', { id: 't-shore-1', workId: 'w-shore', n: 1, title: 'Sand', blocks });
+    put('notes/w-shore.jsonl', blocks.map((b) => JSON.stringify({ id: `a-${b.n}`, textId: 't-shore-1', block: b.id, target: b.id, workId: 'w-shore', kind: 'note', start: 0, end: 52, quote: b.text.slice(0, b.text.indexOf('.') + 1), note: `YOURS-${100 + b.n} is what I wrote beside it.`, created: `2026-12-${String(1 + (b.n % 20)).padStart(2, '0')}` })).join('\n') + '\n');
+    for (const n of many(9, (i) => i)) put(`memory/yours/2026-12-1${n}-day.md`, `---\ndate: 2026-12-1${n}\nkind: journal\ntitle: Day ${n}\n---\nYOURS-${200 + n} was the day.\n`);
+    put('manuscripts/ms-salt/01.md', many(30, (n) => `YOURS-300, paragraph THEIRS-${n}.`).join('\n\n'));
+    put('books/w-sea/text/001.json', { id: 't-sea-1', workId: 'w-sea', n: 1, title: 'The Mast-Head', blocks: many(20, (n) => ({ id: `t-sea-1:${n}`, n, kind: 'p', text: `THEIRS-${100 + n} ran the sea.` })) });
+    put('state.json', { 'last.studio': 'ms-salt/01', 'last.reader': 't-sea-1', 'place.w-sea': { textId: 't-sea-1', block: 't-sea-1:19', at: 0 } });
+    for (const n of many(9, (i) => i)) put(`discoveries/d-${n}.json`, { id: `d-${n}`, status: 'new', title: 'Two', thesis: 'They meet.', nodes: [{ ref: 't-shore-1:1', quote: `THEIRS-${200 + n}`, type: 'block' }, { ref: 't-sea-1:1', quote: `THEIRS-${300 + n}`, type: 'block' }] });
+    for (const n of many(14, (i) => i)) { const day = `2026-12-${String(n).padStart(2, '0')}`; old.push(day); put(`mornings/${day}.json`, { day, agent: 'claude', do: [{ verb: 'morning.compose', params: { day, lead: 'passage', passage: { ref: `t-shore-1:${26 + n}`, quote: `YOURS-${26 + n} is what the tide left` }, question: { text: `Was it ${n}?`, about: 't-sea-1' } } }] }); }
+    const sent = []; await composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { sent.push(prompt); return 'nothing'; } });
+    const seen = (re) => new Set(sent.flatMap((p) => p.match(re) || [])), own = seen(/YOURS-\d+/g), others = seen(/THEIRS-\d+/g);
+    assert.equal(sent.length, 2); assert.ok(own.has('YOURS-300') && [...own].some((x) => /-2\d\d$/.test(x)) && [...own].some((x) => /-1\d\d$/.test(x)), 'a draft, a note and what stands beside a mark are not all there');
+    assert.ok(own.size > 20 && own.size <= A_LOOK.own, `${own.size} things of yours, where the question says ${A_LOOK.own}`);
+    assert.ok(others.size > 40 && others.size <= A_LOOK.others, `${others.size} passages, where the question says ${A_LOOK.others}`);
+  });
+
+  await check('of your draft and your marks nothing private is in it, however it came to be private', async () => {
+    const all = 'the tides'; // the draft
+    const said = async (keep, change = () => {}) => { const { dir, put } = archive(); change(put); for (const ref of [].concat(keep)) await setExclusion(dir, ref, true); let sent = ''; await composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { sent += prompt; return 'nothing'; } }); return sent; };
+    const open = await said([]); assert.ok(open.includes(all) && open.includes(MARKED) && open.includes(QUOTE));
+    for (const ref of ['ms-salt', 'ms-salt/01', 'all:manuscripts']) assert.ok(!(await said(ref)).includes(all), `the draft, with ${ref} private`);
+    for (const ref of ['w-shore', 't-shore-1', 'a-1']) assert.ok(!(await said(ref)).includes(MARKED), `what you marked, with ${ref} private`);
+    const stood = (put) => put('mornings/2026-12-22.json', { day: '2026-12-22', agent: 'claude', do: [{ verb: 'morning.compose', params: { day: '2026-12-22', lead: 'passage', passage: { ref: 't-shore-1:1', quote: MARKED }, question: { text: 'Who?', about: 't-sea-1' } } }] });
+    assert.ok(!(await said('w-shore', stood)).includes(MARKED), 'what stood on the page before, private since');
+    const asked = (put) => { put('mornings/2026-12-22.json', { day: '2026-12-22', agent: 'claude', do: [{ verb: 'morning.compose', params: { day: '2026-12-22', lead: 'question', question: { text: 'Why did you write that beside the shells?', about: 't-shore-1:1' } } }] }); };
+    assert.ok((await said([], asked)).includes('beside the shells')); assert.ok(!(await said('a-1', asked)).includes('beside the shells'), 'an earlier question about a mark that is private since');
+    const draft = `<!-- SELF-NOTE ask nobody about this -->\n\nHe wrote “${MARKED}” [@shore, 1] <!-- ax-quote work="w-shore" text="t-shore-1" block="t-shore-1:1" --> and slept.\n\n> ${MARKED}\n> <!-- ax-quote work="w-shore" text="t-shore-1" block="t-shore-1:1" -->\n\n${DRAFT}`;
+    const quoting = (put) => { put('manuscripts/ms-salt/01.md', draft); put('notes/w-shore.jsonl', ''); put('state.json', { 'last.studio': 'ms-salt/01' }); };
+    const quoted = await said([], quoting); assert.ok(quoted.includes(MARKED) && quoted.includes('and slept') && quoted.includes(all)); assert.ok(!/ask nobody|SELF-NOTE|ax-quote/.test(quoted), 'a note to yourself is sent');
+    const closed = await said('w-shore', (put) => { quoting(put); put('manuscripts/ms-salt/01.md', draft.replace(' and slept.', ' <!-- SELF-NOTE this\n\nand nobody hears that --> and slept.')); }); assert.ok(closed.includes(all) && !closed.includes('nobody hears'), 'the end of a note to yourself that begins beside a private quotation'); assert.ok(!closed.includes(MARKED), 'a private book, quoted in an open draft');
+  });
+
   await check('with nothing an agent may see nobody is asked for a page, and a discovery is still looked for', async () => {
-    const { dir, put } = archive(), state = { 'last.studio': 'ms-salt/01' }; put('state.json', state); fs.rmSync(path.join(dir, 'memory'), { recursive: true }); fs.rmSync(path.join(dir, 'notes'), { recursive: true }); await setExclusion(dir, 'ms-salt', true); await updateDiscoverySettings(dir, { mode: 'daily', idleSeconds: 60 });
+    const { dir, put } = archive(), state = { 'last.studio': 'ms-salt/01' }; put('state.json', state); fs.rmSync(path.join(dir, 'memory'), { recursive: true }); fs.rmSync(path.join(dir, 'notes'), { recursive: true }); await setExclusion(dir, 'ms-salt', true); await updateDiscoverySettings(dir, { mode: 'daily', idleSeconds: 60, yes });
     const k = keeper(dir, []), ran = await k.sched.tick(); assert.ok(ran.ran && ran.result && !ran.morning, JSON.stringify(ran)); assert.equal(k.calls.filter((c) => c.purpose === 'morning').length, 0);
   });
 

@@ -36,7 +36,17 @@ async function pictures(name) {
       bare = await taken({ width: 480, quality: 0.95, names: false }),
       large = await taken({ width: 960 });
     const seen = (await page.screenshot()).toString('base64');
-    const [apart, without, wide, high] = await page.evaluate(
+    // A card or a page that lies open over it is yours alone.
+    await page.evaluate(() =>
+      document.body.append(
+        Object.assign(document.createElement('div'), {
+          textContent: 'My note',
+          style: 'position:fixed;inset:20px;background:#fff;color:#000',
+        }),
+      ),
+    );
+    const covered = await taken({ width: 480, quality: 0.95 });
+    const [apart, without, over, wide, high] = await page.evaluate(
       async list => {
         const read = async base64 => {
           const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))])),
@@ -44,14 +54,15 @@ async function pictures(name) {
           pen.drawImage(image, 0, 0, 480, 300);
           return [pen.getImageData(0, 0, 480, 300).data, image.width, image.height];
         };
-        const [[seen], [named], [bare], [, w, h]] = await Promise.all(list.map(read)),
+        const [[seen], [named], [bare], [covered], [, w, h]] = await Promise.all(list.map(read)),
           far = (a, b) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / (a.length * 0.75);
-        return [far(seen, named), far(named, bare), w, h];
+        return [far(seen, named), far(named, bare), far(named, covered), w, h];
       },
-      [seen, named, bare, large],
+      [seen, named, bare, covered, large],
     );
     must(apart < 6, `it is not what stands in the window: ${apart}`);
     must(without > 0.2, `without names it is the same: ${without}`);
+    must(over < 1, `what lies open over the graph is in its picture: ${over}`);
     must(wide === 960 && high === 600, `${wide} × ${high}`);
     must(!errors.length, errors.join(' | '));
   } finally {
