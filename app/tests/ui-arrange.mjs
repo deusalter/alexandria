@@ -509,12 +509,13 @@ try {
       reader: ['How many words a day should I write?', 'Does he return to this theme later?', 'Which reading is right?', 'What day is it in the story?', 'Is the style too heavy', 'What do my notes say of the harbour?', 'Could you tell me what the light stands for?', 'Compare the two chapters', '¿Qué significa el color?'],
       studio: ['In what order should these chapters stand?', 'Rewrite this in a quieter style', 'Suggest a better order for these scenes', 'Should the first chapter be smaller?'],
       library: ['Which of these did I read last winter?', 'What should I read tonight?'],
-      morning: ['What day is it?'],
+      morning: ['What day is it?', 'So what is the theme of this week?'],
     };
     const arranged = {
-      reader: ['Make it darker', 'Could you make the page darker?', 'Larger type', 'A warmer light, please', 'Would you put my notes beside the page?'],
-      studio: ['Hide the navigation', 'Can you make this wider?', '500 words a day'],
-      library: ['Newest first', 'Sort by author', 'Show only my notes'],
+      reader: ['Make it darker', 'Could you make the page darker?', 'Larger type', 'A warmer light, please', 'Would you put my notes beside the page?', 'Please could you make the page darker?', 'Hey, can you make it warmer?', 'Can we have larger type?', 'Darker?'],
+      studio: ['Hide the navigation', 'Can you make this wider?', '500 words a day', 'Write 500 words a day'],
+      library: ['Newest first', 'Sort by author', 'Show only my notes', 'What bears on exile?', 'Review order: newest first'],
+      morning: ['Suggest another question', 'Write another question', 'Please could you put the lake first?'],
       graph: ['What is strongest here?'],
     };
     const wrong = await page.evaluate(async ([words, arranged]) => {
