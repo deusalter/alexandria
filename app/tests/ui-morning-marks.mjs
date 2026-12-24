@@ -37,7 +37,7 @@ try {
     if (first) { const whole = await text(p, '.mn-lead .mn-words'); assert.ok(one.text.replace(/\s+/g, ' ').includes(whole) && whole.length > said.length, 'not as it stands in the book: ' + whole); assert.equal(await text(p, '.mn-lead .mn-note'), note.replaceAll('*', '')); assert.equal(await text(p, '.mn-lead .mn-note em'), 'this');
       const far = await p.evaluate(() => Math.abs(document.querySelector('mark.hl').getClientRects()[0].top - document.querySelector('.mn-note').getBoundingClientRect().top)); assert.ok(far < 60, `your note stands ${far} away from the mark`); }
     assert.ok(!/Marked in|Echoes|ago|due/.test(await text(p, '.mn-sheet')), 'it explains itself'); await waitForCondition(() => log().some((e) => e.type === 'shown' && e.surface === 'today'), 'it was not said that it was seen');
-    await p.reload(); await stands(p); await p.waitForTimeout(0); assert.equal(await text(p, '.mn-leaf mark.hl'), said, 'another mark on the same day'); assert.equal(log().filter((e) => e.type === 'shown').length, 1, 'said twice');
+    await kept((s) => s.morning.page.marked?.[0]?.seen, 'it is not kept that it was seen'); await p.reload(); await stands(p); await p.waitForTimeout(0); assert.equal(await text(p, '.mn-leaf mark.hl'), said, 'another mark on the same day'); assert.equal(log().filter((e) => e.type === 'shown').length, 1, 'said twice');
     await p.locator('.mn-leaf .mn-it').click(); await p.waitForFunction(() => /^#reader\/.*a-90/.test(location.hash) && document.querySelector('.reader mark.hl')); await p.context().close();
   });
 
