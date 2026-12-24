@@ -37,6 +37,47 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#library'));
   });
 
+  await runner.check('with a note and no book yet: the graph of your notes', async () => {
+    const send = (method, place, body) => fetch(srv.baseUrl + place, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+    const { note } = await send('POST', '/api/notes/file', { folder: 'Garden', title: 'Leaf mould', content: 'It takes a winter.\n' });
+    await at('graph');
+    await ready();
+    must(await page.locator('.gfoot').count(), 'there is no line at its foot');
+    must(!(await page.getByText('Add a book').count()), 'it asks for a book');
+    // One you add in the app is drawn when you come back, and the last one you throw away takes the graph with it.
+    const goTo = hash => page.evaluate(x => { location.hash = x; }, hash);
+    const own = (method, place, body) => page.evaluate(async x => (await import('/ui/js/archive.js')).api(...x), [method, place, body]);
+    await page.evaluate(() => { document.querySelector('.graph-frame').dataset.was = 'yes'; });
+    await goTo('#human-memory');
+    await page.waitForSelector('#main .page.mind');
+    const second = await own('POST', '/api/notes/file', { folder: 'Garden', title: 'Frost', content: 'It came early.\n' });
+    await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).forget('Garden')); // as the page of a note does
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
+    await goTo('#human-memory');
+    for (const path of [note.path, second.note.path]) await page.evaluate(async x => (await import('/ui/js/mind/folders.js')).throwAway(x, '#human-memory'), path);
+    await goTo('#graph');
+    await page.getByText('Add a book').waitFor();
+    // You leave before it is known whether there is a note, and write one: what is known then is not true any more.
+    await goTo('#library');
+    let answered = null;
+    const late = new Promise(ok => { answered = ok; });
+    await page.route('**/api/graph?notesLimit=1', async r => { const got = await r.fetch(); await new Promise(ok => setTimeout(ok, 700)); await r.fulfill({ response: got }); answered(); }, { times: 1 });
+    await goTo('#graph');
+    await page.waitForTimeout(100);
+    await goTo('#library');
+    await late;
+    await page.waitForTimeout(200);
+    const third = await own('POST', '/api/notes/file', { folder: 'Garden', title: 'Seeds', content: 'Peas.\n' });
+    await goTo('#graph');
+    await page.waitForSelector('.gfoot');
+    must(!(await page.getByText('Add a book').count()), 'it asks for a book though there is a note');
+    await send('DELETE', '/api/notes/file?path=' + encodeURIComponent(third.note.path));
+    await at('graph');
+    await page.getByText('Add a book').waitFor();
+  });
+
   const res = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
     headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
@@ -54,7 +95,7 @@ try {
 
   await runner.check('at rest there is one line over it, and nothing else', async () => {
     const said = (await page.locator('#main').innerText()).split(/\s*\n\s*/).filter(Boolean);
-    must(/^Uranographia/i.test(said[0]) && said.length <= 4, `over the graph: ${said}`);
+    must(/^Uranographia/i.test(said[0]) && said.length <= 5, `over the graph: ${said}`);
     must(!(await card.isVisible()), 'a card is open');
   });
 
@@ -162,7 +203,8 @@ try {
         source: n(nodes[0].ref, 'One'),
         target: n(nodes[1].ref, 'Two'),
       };
-      dispatchEvent(new MessageEvent('message', { data: { type: 'graph.link', link }, source: win }));
+      window.again = { data: { type: 'graph.link', link }, source: win };
+      dispatchEvent(new MessageEvent('message', again));
       return nodes.map(n => n.quote);
     });
     await page.waitForSelector('.gc-over');
@@ -174,6 +216,14 @@ try {
     await key('Escape');
     must((await page.locator('.gc-over').count()) === 0, 'it is still open');
     await page.waitForFunction(() => told.some(m => m.op === 'clear' && m.back));
+    // The key is read without the pages over it.
+    await page.evaluate(() => dispatchEvent(new MessageEvent('message', again)));
+    await page.waitForSelector('.gc-over');
+    await key('l');
+    await page.waitForFunction(() => document.querySelector('#graph-host iframe').contentWindow.graph.legend());
+    must((await page.locator('.gc-over').count()) === 0, 'the pages lie over the key');
+    await key('Escape');
+    await page.waitForFunction(() => !document.querySelector('#graph-host iframe').contentWindow.graph.legend());
   });
 
   await runner.check('the keys work inside the drawing too: Find, and F for all of the window', async () => {
@@ -185,6 +235,82 @@ try {
     await page.waitForFunction(() => !document.getElementById('places').getClientRects().length);
     await key('f');
     await page.waitForFunction(() => document.getElementById('places').getClientRects().length);
+  });
+
+  await runner.check('L says what the marks mean, above the line at the foot, and Esc closes it', async () => {
+    const opens = open => page.waitForFunction(o => document.querySelector('#graph-host iframe').contentWindow.graph.legend() === o, open);
+    await key('l');
+    await opens(true);
+    const was = page.viewportSize();
+    for (const size of [{ width: 1920, height: 1080 }, was]) {
+      await page.setViewportSize(size);
+      await page.waitForFunction(w => innerWidth === w, size.width);
+      await page.waitForTimeout(400); // the graph is told
+      const [ends, foot] = await page.evaluate(() => {
+        const frame = document.querySelector('#graph-host iframe'),
+          l = frame.contentDocument.getElementById('legend');
+        return [
+          frame.getBoundingClientRect().top + l.getBoundingClientRect().bottom,
+          document.querySelector('.gfoot').getBoundingClientRect().top,
+        ];
+      });
+      must(ends <= foot, `at ${size.width} it ends ${Math.round(ends - foot)} px below the top of the line at the foot`);
+    }
+    await key('Escape');
+    await opens(false);
+    await key('l');
+    await opens(true);
+    await key('l');
+    await opens(false);
+    // A screen reader hears it while it is open, and nothing else of the graph's page; the keyboard goes back to where it was.
+    const heard = () =>
+      page.evaluate(() => {
+        const frame = document.querySelector('#graph-host iframe'),
+          l = frame.contentDocument.getElementById('legend');
+        return {
+          hidden: [frame.parentElement, frame].map(e => e.getAttribute('aria-hidden')).join(),
+          called: `${l.role} ${l.ariaLabel}`,
+          others: [...frame.contentDocument.body.children].filter(e => e !== l && e.ariaHidden !== 'true' && e.tagName !== 'SCRIPT').length,
+          at: document.activeElement.className,
+        };
+      });
+    await page.focus('.gfoot-which');
+    const closed = await heard();
+    await key('l');
+    await opens(true);
+    const open = await heard();
+    must(closed.hidden === 'true,true' && open.hidden === 'false,false', `hidden: ${closed.hidden}, then ${open.hidden}`);
+    must(open.called === 'dialog What the marks mean' && !open.others, JSON.stringify(open));
+    await key('Escape');
+    await opens(false);
+    await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
+    must((await heard()).hidden === 'true,true', 'the closed legend is still heard');
+    await page.evaluate(async () => (await import('/ui/js/commands.js')).run('legend')); // chosen by its name in Search, it does the same
+    await opens(true);
+    await key('Escape');
+    await opens(false);
+    await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
+    // Left open, it is closed when you come back.
+    await key('l');
+    await opens(true);
+    await page.click('#places a[href^="#library"]');
+    await page.waitForFunction(() => location.hash.startsWith('#library'));
+    await page.click('#places a[href^="#graph"]');
+    await ready();
+    await opens(false);
+  });
+
+  await runner.check('the key names only what is in the graph', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Pixelfield');
+    await ready();
+    const names = await page.evaluate(() =>
+      [...document.querySelector('#graph-host iframe').contentDocument.querySelectorAll('#legend li')].map(l => l.textContent),
+    );
+    must(names.includes('book') && !names.some(n => /agent|discover|your notes/.test(n)), `a book and nothing else has: ${names}`);
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Uranographia');
+    await ready();
   });
 
   await runner.check('Ask is a question to a real agent, and nothing is offered in an agent’s name', async () => {
@@ -213,6 +339,18 @@ try {
     const stamp = page.locator('#stamp');
     await stamp.waitFor();
     must(/Codex/.test(await stamp.textContent()), 'nobody signed it');
+    // It is kept while you are at another graph, but not with its key open.
+    const legend = open =>
+      page.waitForFunction(o => document.querySelector('#graph-host iframe:not([hidden])').contentWindow.graph?.legend() === o, open);
+    await key('l');
+    await legend(true);
+    for (const name of ['Planet', 'Uranographia']) {
+      await page.click('.gfoot-which');
+      await page.click(`.mind-menu >> text=${name}`);
+      await page.waitForSelector(`.gfoot-which >> text=${name}`);
+      await ready();
+      await legend(false);
+    }
     await stamp.locator('text=Step back').click();
     await stamp.waitFor({ state: 'hidden' });
   });

@@ -777,7 +777,7 @@ export function check(tree, names) {
     }
     if (f === 'name') {
       const is = Object.hasOwn(names, t[1]) && names[t[1]];
-      if (!is) wrong(`There is no “${t[1]}” here. There is: ${Object.keys(names).join(', ')}`);
+      if (!is) wrong(`There is no “${t[1]}” here. ${Object.keys(names).length ? `There is: ${Object.keys(names).join(', ')}` : 'It is one for the whole graph, and knows nothing.'}`);
       return is === 'colour' ? ANY : is === 'number' ? still(0, 1) : is.kind === 'colour' ? is : { ...still(0, 1), ...is };
     }
     const got = parts.map(walk),
