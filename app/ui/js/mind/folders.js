@@ -8,7 +8,7 @@ import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { iso, longDate } from './daybook.js';
-import { announce, toast } from '../pieces.js';
+import { announce, nowhere, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
@@ -145,6 +145,7 @@ export function column(P) {
     oninput: () => {
       sought = P.find.value;
       clearTimeout(timer);
+      clearTimeout(telling); // you have not stopped typing
       timer = setTimeout(draw, 70);
     },
   });
@@ -157,12 +158,12 @@ export function column(P) {
   const top = moving
     ? h(
         'div',
-        { class: 'nc-top', role: 'group', 'aria-label': 'Move ' + stem(moving) },
+        { class: 'nc-top', role: 'group', 'aria-label': 'Move ' + stem(moving) + (P.folder ? ' to ' + stem(P.folder) : '') },
         h('span', { class: 'nc-moving' }, stem(moving)),
         b('Put it here', () => putHere(P), 'main'),
         b('Cancel', () => {
           moving = null;
-          redraw();
+          drawnAgain();
         }),
       )
     : h(
@@ -486,8 +487,13 @@ async function putHere(P) {
     await move(from, (P.folder ? P.folder + '/' : '') + name, movingFolder);
   } catch (e) {
     failed(e);
-    redraw();
+    drawnAgain();
   }
+}
+/** The buttons for moving are gone: the keyboard goes to what stands in their place. */
+function drawnAgain() {
+  redraw();
+  if (nowhere()) document.querySelector('.nc-find')?.focus({ preventScroll: true });
 }
 export async function throwAway(path, then) {
   const from = openPage;
