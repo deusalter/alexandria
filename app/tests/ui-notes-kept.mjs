@@ -598,7 +598,7 @@ try {
     refuse = false;
     await kept('Rushes/Morning thought.md', 'Morning thought, and more');
     const all = fs.readdirSync(path.join(root, 'Rushes')).sort().join();
-    must(all === 'Dry.md,Moved.md,Morning thought.md' && !has('Reeds'), 'there are others: ' + all);
+    must(all === 'Dry.md,Morning thought.md,Moved.md' && !has('Reeds'), 'there are others: ' + all);
     await page.unroute('**/api/notes/file');
   });
 
