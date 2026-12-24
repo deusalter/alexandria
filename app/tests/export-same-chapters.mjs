@@ -8,6 +8,8 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { loadManuscriptForExport } from '../server/export/markdown-ast.mjs';
 import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
+import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
 import { trashChapterFile } from '../server/manuscripts/trash.mjs';
 import { createManuscript } from '../server/writes.mjs';
@@ -56,11 +58,12 @@ async function assertSame(dir, id, words) {
 }
 
 /** As an import from Obsidian leaves a draft when it is cut off while it gives the chapters their new names. */
-async function cutOff({ dir, id, at }) {
-  const [file] = (await fs.readdir(at)).filter((name) => /^01-.*\.md$/.test(name));
-  const tmpFile = '.reorg-4242-0-0a1b2c3d.md.tmp';
-  await fs.rename(path.join(at, file), path.join(at, tmpFile));
-  const renames = [{ oldFile: file, tmpFile, newFile: '01-the-first.md', newId: `${id}/01`, newN: 1, relPath: 'Book/01 The first.md' }];
+async function cutOff({ id, at }, names = { '01-one.md': '01-the-first.md' }) {
+  const renames = Object.entries(names).map(([oldFile, newFile], i) => {
+    const newN = Number(newFile.slice(0, 2));
+    return { oldFile, tmpFile: `.reorg-4242-${i}-0a1b2c3d.md.tmp`, newFile, newId: `${id}/0${newN}`, newN, relPath: `Book/${oldFile}` };
+  });
+  for (const r of renames) await fs.rename(path.join(at, r.oldFile), path.join(at, r.tmpFile));
   await fs.writeFile(path.join(at, '.reorg-plan.json'), JSON.stringify({ reorgId: 'reorg-1', msId: id, phase: 'phase-b', renames }));
 }
 
@@ -120,6 +123,18 @@ try {
     } finally {
       await close();
     }
+  });
+  await check('and after you go back to the day before, every chapter has its own words', async () => {
+    const { dir, id, at } = await draftWith({});
+    const { texts } = await getDraft(dir, id);
+    await saveDraft(dir, id, { base: { '01': texts['01'].rev }, order: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }], texts: { '02': 'Two.\n' } });
+    const own = [[1, 'One', 'One.\n'], [2, 'Two', 'Two.\n']];
+    const day = await captureArchiveSnapshot(dir, { force: true });
+    await cutOff({ id, at }, { '01-one.md': '02-one.md', '02-two.md': '01-two.md' });
+    assert.deepEqual(await exportHolds(dir, id), [[2, 'One', 'One.\n'], [1, 'Two', 'Two.\n']], 'the new order');
+    await restoreArchiveToDaySafe(dir, day.id ?? day.snapshot?.id, { keepNewerFiles: false });
+    assert.deepEqual(await exportHolds(dir, id), own, 'the export');
+    assert.deepEqual((await studioShows(dir, id)), own, 'the Studio');
   });
 } finally {
   await fs.rm(root, { recursive: true, force: true });
