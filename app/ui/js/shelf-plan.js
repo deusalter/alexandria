@@ -141,20 +141,26 @@ export function standAgain(p, was, s) {
     Returns what holds it still, for whoever moves the shelf otherwise. */
 export function restOnRows(el, plan) {
   let was = el.scrollTop, down = true, wait = 0, frame = 0; el._rest?.abort(); el._rest = new AbortController();
+  let bound = null, past = null; // where a glide is going; and where one was going that a notch of the wheel broke into
   const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); };
   const later = (ms) => { clearTimeout(wait); wait = setTimeout(rest, ms); };
-  on('wheel', (e) => { if (e.deltaY) still(); }); on('pointerdown', still); on('pointerup', () => later(80)); // held still under the hand, and on its way again when you let go
+  const forget = () => (bound = past = null);
+  // A notch that comes while it glides goes a row beyond where that glide was going: by its own 100 px it might not pass it.
+  on('wheel', (e) => { if (!e.deltaY) return; still(); past = Math.abs(e.deltaY) >= 50 && e.deltaY > 0 === down ? bound ?? past : null; bound = null; });
+  on('pointerdown', () => { still(); forget(); }); on('pointerup', () => later(80)); // held still under the hand, and on its way again when you let go
   on('scroll', () => { clearTimeout(wait); const s = el.scrollTop; if (s !== was) down = s > was; was = s; });
   on('scrollend', () => later(80)); // a trackpad stops many times on its way
   function rest() {
-    const p = plan(), s = el.scrollTop, end = el.scrollHeight - el.clientHeight;
+    const p = plan(), s = el.scrollTop, end = el.scrollHeight - el.clientHeight, over = past; past = null;
     if (!p?.scrolls || !el.isConnected || s < 2 || s > end - 2) return; // the browser rounds: a pixel is no way
-    const at = (s - p.over) / p.rowH, near = Math.round(at); if (near > 0 && Math.abs(at - near) * p.rowH < 2) return;
-    const m = down ? Math.max(1, Math.ceil(at)) : Math.floor(at), to = Math.min(end, m > 0 ? p.over + m * p.rowH : 0), t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240;
-    const step = () => { const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; el.scrollTop = k < 1 ? s + (to - s) * (1 - (1 - k) ** 3) : to; if (k < 1) frame = requestAnimationFrame(step); };
+    const at = (s - p.over) / p.rowH, near = Math.round(at); if (over == null && near > 0 && Math.abs(at - near) * p.rowH < 2) return;
+    let m = down ? Math.max(1, Math.ceil(at)) : Math.floor(at);
+    if (over != null) { const row = Math.round((over - p.over) / p.rowH); m = down ? Math.max(m, row + 1) : Math.min(m, row - 1); }
+    const to = Math.min(end, m > 0 ? p.over + m * p.rowH : 0), t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240;
+    const step = () => { const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; bound = k < 1 ? to : null; el.scrollTop = k < 1 ? s + (to - s) * (1 - (1 - k) ** 3) : to; if (k < 1) frame = requestAnimationFrame(step); };
     cancelAnimationFrame(frame); step();
   }
-  return still;
+  return () => { still(); forget(); };
 }
 
 /** The book straight above (by = -1) or below (by = 1) this one, or null. */

@@ -57,7 +57,7 @@ function withoutSavedPageFrames(files) {
 const queue = new Map();  // id → { id, filename, state, same, error }, as the server says
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
-let added = [], stopped = false, events = null, closing = 0, fresh = 0;
+let added = [], stopped = false, events = null, closing = 0, fresh = 0, told = Promise.resolve();
 const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, names: 0, named: 0, noted: 0, removed: 0, works: new Set() });
 let hlSummary = noHighlights();
 let hlDirty = false;
@@ -170,11 +170,13 @@ function settle() {
     if (waiting()) return;
     if (events) { events.abort(); events = null; }
     // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
-    const there = !!line, drawn = show(), n = added.length, heard = hlSummary, marks = again;
+    const before = told, drawn = show(), n = added.length, heard = hlSummary, marks = again;
+    let said; told = new Promise(done => (said = done));
     added = []; shown = 0; again = { moved: 0, waiting: 0, works: [] };
     hlSummary = noHighlights();
-    await drawn;
-    const elsewhere = !there && !line, left = asked().length;
+    await Promise.all([before, drawn]); // one batch is spoken of after the other, however long its shelf takes
+    said();
+    const elsewhere = !line, left = asked().length; // you may have left before the books were drawn
     const hlNote = highlightsLine(heard), wait = heard.waiting || marks.waiting;
     const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, marksLine(marks), (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : marks.moved ? { label: 'Step back', run: () => marksGo(marks.works, 'back') } : null);
