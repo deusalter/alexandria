@@ -410,10 +410,10 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       },
       parsed.alt || parsed.targetPart,
     );
-    // A picture that the note's own links do not name: it was written a moment ago.
-    if (PICTURE.test(parsed.filePart))
+    // A picture or another file that the note's own links do not name: it was written a moment ago.
+    if (/\.\w{2,6}$/.test(parsed.filePart))
       ask('/api/notes/resolve', { target: parsed.filePart, from: currentPath || '' }).then(
-        x => PICTURE.test(x?.resolvedPath || '') && lost.isConnected && lost.replaceWith(pictureOf(x.resolvedPath, parsed)),
+        x => x?.resolvedPath && lost.isConnected && lost.replaceWith(renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })),
         () => {},
       );
     return lost;
