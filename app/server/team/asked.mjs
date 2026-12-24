@@ -182,7 +182,7 @@ async function newPage(archiveDir, rel, content) {
   for (let i = 1; ; i++) try { return await createNote(archiveDir, { path: i > 1 ? rel.replace(/\.md$/, ` ${i}.md`) : rel, content }); } catch (e) { if (e.statusCode !== 409 || i > 30) throw e; }
 }
 const nameOfVersion = (r) => short(`Before ${AGENT_DISPLAY_NAME[r.agent]}: ${r.ask}`, 90);
-const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words: c.words, after: c.after, at: c.at, instead: c.instead, state }); delete e.asked; };
+const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words: c.words, after: c.after, at: c.at, instead: c.instead, ...(c.now && { now: c.now }), state }); delete e.asked; };
 
 async function put(archiveDir, ms, id, got, was) {
   await apart(archiveDir, ms, async () => {
