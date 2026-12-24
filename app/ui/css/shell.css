@@ -119,6 +119,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .manuscript .blk { margin-bottom: 0; }
 .manuscript .unwritten { color: var(--ink-soft); font-style: italic; margin-top: 1em; }
 .studio .column { caret-color: var(--p-you); }
+.caret-rests :focus { caret-animation: manual; } /* js/caret.js */
 
 /* agents, left — default mark (each theme replaces it with its own) */
 .mk-agent { --a: var(--p-claude); --ag: var(--g-claude); font-family: var(--f-claude); }
