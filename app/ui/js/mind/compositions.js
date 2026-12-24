@@ -18,18 +18,43 @@ export const onChange = fn => (heard.add(fn), () => heard.delete(fn));
 const changed = what => heard.forEach(fn => fn(what));
 
 // ---------- the ones that are kept ----------
-let kept = null, // null: they are asked for when they are wanted next
-  turn = 0; // counts what happens to them: a list that was asked for before is not kept
-export async function all() {
-  if (kept) return kept;
-  const asked = turn,
-    { compositions } = await api('GET', '/api/compositions');
-  if (asked === turn) kept = compositions;
-  return compositions;
+let kept = null, // those known so far
+  reading = null, // the answer that is waited for, or the one that holds
+  holds = false; // whether those known are what the archive has
+function read() {
+  holds = false;
+  const now = (reading = api('GET', '/api/compositions').then(
+    r => {
+      if (now === reading) [kept, holds] = [r.compositions, true];
+    },
+    e => {
+      if (now === reading) reading = null;
+      throw e;
+    },
+  ));
+  return now;
 }
-const now = list => ((kept = list), turn++);
-on('archive:changed', () => now(null));
-on('elsewhere', ({ changes }) => { if (!changes || changes.some(c => c.kind === 'composition')) now(null); });
+export async function all() {
+  for (let now; now !== reading;) await (now = reading || read()); // again, if the archive has changed meanwhile
+  return kept;
+}
+/** The archive has changed. Those known stay known until they are read again: an agent can put one on at any moment. */
+const again = () => {
+  reading = null;
+  if (kept) all().catch(() => {});
+};
+on('archive:changed', again);
+on('elsewhere', ({ changes }) => { if (!changes || changes.some(c => c.kind === 'composition')) again(); });
+/** One came or went here. A list that was asked for before that does not count any more. */
+const now = list => {
+  kept = list;
+  if (list && holds) reading = Promise.resolve();
+  else again();
+};
+// An agent can be asked to put one on wherever you are.
+setTimeout(() => all().catch(() => {}), 1000);
+/** Those that have been read so far, at once. */
+export const known = () => kept || [];
 /** Its address. When it was made is part of it: another one with the same title can have the id of one you threw away. */
 export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/picture?made=${encodeURIComponent(c.made || '')}`;
 
@@ -43,15 +68,10 @@ async function keep(composition, agent, wish, picture) {
 export async function throwAway(c) {
   const picture = await (await fetch(pictureOf(c))).blob();
   await api('DELETE', `/api/compositions/${encodeURIComponent(c.id)}`);
-  const was = worn()?.id === c.id;
-  if (was) wear(null);
+  if (worn()?.id === c.id) wear(null);
   now(kept && kept.filter(x => x.id !== c.id));
   changed('gone');
-  return async () => {
-    const back = await keep(c, c.agent, c.wish, picture);
-    if (was) wear(back);
-    return back;
-  };
+  return () => keep(c, c.agent, c.wish, picture);
 }
 /** The file to hand to somebody else, and one that somebody handed to you: it is drawn on your graph, and kept. */
 export const toHandOn = async c =>
