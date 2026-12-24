@@ -8,7 +8,7 @@ import { tree } from '../ui/desk/questions.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ask-')), { check, finish } = createRunner(), browser = await launchBrowser(), errors = [];
 const piece = (id, title) => { const at = path.join(root, 'manuscripts', id); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, '01.md'), 'It began.'); fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id, title, kind: 'essay', parts: [], chapters: [{ id: id + '/01', n: 1, title: '', file: '01.md' }] })); };
-piece('ms-a', 'The Shelf'); piece('ms-b', 'The River'); piece('ms-c', 'The Weir'); const server = await startRealServer({ archiveDir: root, keepArchive: true });
+piece('ms-a', 'The Shelf'); piece('ms-b', 'The River'); piece('ms-c', 'The Weir'); piece('ms-d', 'The Ford'); const server = await startRealServer({ archiveDir: root, keepArchive: true });
 const notes = () => { const at = path.join(root, 'scholar', 'projects'); if (!fs.existsSync(at)) return []; return fs.readdirSync(at).flatMap((p) => { const n = path.join(at, p, 'notes'); return fs.existsSync(n) ? fs.readdirSync(n).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(n, f), 'utf8')) : []; }); };
 const until = (what, say) => waitForCondition(what, say, 10000);
 try {
@@ -110,6 +110,10 @@ try {
     on = await slowly(full); await line.fill('No question'); await line.press('Enter'); await go('The town'); await says('.ask-up', 'No question'); await on(); await says('.ask-up', 'Who built it?');
     await p.click('.ask-up'); equal(await line.inputValue(), 'No question', 'your words wait in their line'); await line.press('Escape'); equal(await line.inputValue(), 'Who built it?', 'until you let them go'); await go('The monks'); await line.press('Escape');
     on = await slowly(); await line.fill('The monks, fifth'); await line.press('Enter'); await go('The town'); await go('The monks'); await on(); await until(() => notes().some((f) => f.includes('The monks, fifth')), 'it was not kept'); await line.fill('No'); await line.press('Escape'); equal(await line.inputValue(), 'The monks, fifth', 'the newest that was kept');
+  });
+  await check('news that comes while a line is being kept does not hold you up on the way to the next', async () => {
+    await open('ms-d'); await p.waitForFunction(() => document.querySelector('.asking h1')?.textContent === 'The Ford'); const slow = async (r) => { await new Promise((x) => setTimeout(x, 200)); await r.continue(); }; await p.route('**/api/scholar/**', slow);
+    await p.focus('.new-question'); await write('Who crossed?'); await focused('.new-claim'); await write('The miller.'); await focused('.new-supports'); await write('He was wet.'); await focused('.new-supports'); await write('So was his mule.'); await p.waitForFunction(() => document.querySelectorAll('.ask-supports li').length === 2); await p.unrouteAll({ behavior: 'wait' });
   });
   await check('it is found from the page you write on', async () => {
     await p.evaluate(() => { location.hash = '#studio'; }); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Alt+c'); await p.click('.pp-out >> text=Questions'); await p.waitForSelector('.asking'); equal(await p.evaluate(() => location.hash.split('/')[0]), '#questions', 'from the contents'); await p.keyboard.press('Escape'); await p.waitForSelector('.writing-page .cm-content'); await p.keyboard.press('Control+k'); await p.keyboard.type('questions'); await p.locator('[role=option]:has-text("Questions")').first().click(); await p.waitForSelector('.asking');

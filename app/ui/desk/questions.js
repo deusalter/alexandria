@@ -144,12 +144,14 @@ export async function makeQuestions(o) {
     const there = new Set(now.map((n) => n.id)), went = (id) => notes.some((n) => n.id === id) && !there.has(id), used = [...root.querySelectorAll('textarea[data-key]')].filter((t) => !t.readOnly && (t === document.activeElement || t.value !== t.defaultValue));
     return used.some((t) => { const k = t.dataset.key, id = k.slice(k.indexOf(':') + 1); return went(id); }) || (used.length > 0 && [open.q, open.c].some(went));
   };
+  // A line of yours that is being kept leads you on to the next one when it is. Drawn before that, it could not.
+  let undrawn = false; const underWay = () => [...root.querySelectorAll('textarea')].some((t) => going.has(t));
   function follow() {
     if (dead) return; if (table) return table.follow(); if (turning) { setTimeout(follow, 300); return; }
     const next = (queues.get(scopeId) || Promise.resolve()).then(async () => {
       if (down) await down; if (dead || table) return; const [p, more, now] = await found(); if (down) await down; if (dead || table) return; const other = Boolean(project) && p?.id !== project.id; // the open one is gone: these are the questions of another
-      if (lacks(now, other)) { if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); } return; }
-      if (JSON.stringify([p, more, now]) === JSON.stringify([project, others, notes])) return; if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p); await named(); if (dead || table) return;
+      if (underWay()) return void follow(); if (lacks(now, other)) { if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); } return; }
+      if (!undrawn && JSON.stringify([p, more, now]) === JSON.stringify([project, others, notes])) return; if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p); undrawn = true; await named(); if (dead || table) return; if (underWay()) return void follow(); undrawn = false;
       const at = document.activeElement, name = (x) => side.contains(x) + (x.dataset.id ?? x.className + x.textContent), was = root.contains(at) && at.matches('button, a') && name(at), top = main.scrollTop; draw(); main.scrollTop = top;
       if (was) ([...root.querySelectorAll('button, a')].find((x) => name(x) === was) || side.querySelector('.on'))?.focus({ preventScroll: true });
     }).catch(() => {}); // with the next news
