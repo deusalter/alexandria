@@ -11,6 +11,7 @@ import { exportManuscriptMarkdown } from '../server/export/markdown.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
 import { trashChapterFile } from '../server/manuscripts/trash.mjs';
 import { createManuscript } from '../server/writes.mjs';
+import { startServer } from '../server/index.mjs';
 
 let failed = 0;
 let made = 0;
@@ -54,6 +55,15 @@ async function assertSame(dir, id, words) {
   assert.deepEqual(await exportHolds(dir, id), shown, 'the export');
 }
 
+/** As an import from Obsidian leaves a draft when it is cut off while it gives the chapters their new names. */
+async function cutOff({ dir, id, at }) {
+  const [file] = (await fs.readdir(at)).filter((name) => /^01-.*\.md$/.test(name));
+  const tmpFile = '.reorg-4242-0-0a1b2c3d.md.tmp';
+  await fs.rename(path.join(at, file), path.join(at, tmpFile));
+  const renames = [{ oldFile: file, tmpFile, newFile: '01-the-first.md', newId: `${id}/01`, newN: 1, relPath: 'Book/01 The first.md' }];
+  await fs.writeFile(path.join(at, '.reorg-plan.json'), JSON.stringify({ reorgId: 'reorg-1', msId: id, phase: 'phase-b', renames }));
+}
+
 try {
   await check('the other version of a chapter, from another computer, is not in the book beside it', async () => {
     const { dir, id } = await draftWith({
@@ -84,6 +94,32 @@ try {
     meta.chapters.push({ n: 2, title: 'Épilogue', file: 'Épilogue.md'.normalize('NFC') });
     await fs.writeFile(file, JSON.stringify(meta));
     await assertSame(dir, id, ['One.', 'The end.']);
+  });
+  await check('a draft in a folder that you named yourself is exported too', async () => {
+    const { dir, id, at } = await draftWith({});
+    await fs.rename(at, path.join(dir, 'manuscripts', 'coast'));
+    assert.deepEqual((await exportHolds(dir, 'coast')).map((c) => c[2]), ['One.\n'], id);
+  });
+
+  await check('a chapter that waits for its new name, because an import was cut off, is in the book', async () => {
+    const draft = await draftWith({});
+    await cutOff(draft);
+    assert.deepEqual((await exportHolds(draft.dir, draft.id)).map((c) => c[2]), ['One.\n']);
+    await assertSame(draft.dir, draft.id, ['One.']);
+  });
+
+  await check('and it has its name when the server has started, before anything reads the folder', async () => {
+    const draft = await draftWith({});
+    await cutOff(draft);
+    const { close } = await startServer({ archiveDir: draft.dir, port: 0 });
+    try {
+      const names = (await fs.readdir(draft.at)).filter((name) => /\.md(\.tmp)?$/.test(name));
+      assert.deepEqual(names, ['01-the-first.md']);
+      const meta = JSON.parse(await fs.readFile(path.join(draft.at, 'manuscript.json'), 'utf8'));
+      assert.deepEqual(meta.chapters.map((c) => [c.n, c.file]), [[1, '01-the-first.md']]);
+    } finally {
+      await close();
+    }
   });
 } finally {
   await fs.rm(root, { recursive: true, force: true });
