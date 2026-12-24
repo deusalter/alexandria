@@ -97,13 +97,17 @@ try {
   });
 
   await runner.check('the first words of today make its file, and it goes on in the same one', async () => {
+    await page.waitForFunction(() => document.querySelectorAll('.fe i').length === 3); // a line for each day with words, and none for today yet
     let fail = 1;
     await page.route('**/api/memory', r => (r.request().method() === 'POST' && fail-- > 0 ? r.abort() : r.continue()));
     await page.locator('.today .db-write').click();
     await page.waitForSelector('.db-write:focus');
     await page.keyboard.type('Rain all day. ', { delay: 5 });
     await page.waitForFunction(() => !document.getElementById('toast').hidden); // the first try did not get through
+    await page.waitForFunction(() => document.querySelectorAll('.fe i').length === 4 && document.querySelector('.fe i').classList.contains('on')); // today has its line as soon as it has words
+    const long = await page.evaluate(() => document.querySelector('.fe i').offsetWidth);
     await page.keyboard.type('Then it stopped.', { delay: 60 });
+    await page.waitForFunction(was => document.querySelector('.fe i').offsetWidth > was, long); // and it grows with them
     for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
     must(newest().length === 1, `files for today: ${newest()}`);
     await file(newest()[0], t => t.endsWith('\n\nRain all day. Then it stopped.'));
@@ -248,6 +252,21 @@ try {
       note: 'Compare the tide tables.',
     });
     must(made.status < 300, JSON.stringify(made));
+    // Under what you write today there is as much air as between any two entries, also while it grows.
+    await at();
+    const under = pick => page.evaluate(pick => { const rows = [...document.querySelectorAll('.db-day')], i = rows.findIndex(r => r.matches(pick)), words = [...rows[i].lastElementChild.querySelectorAll('.md-block, .md-edit, .db-text p')].at(-1); return [Math.round(rows[i + 1].getBoundingClientRect().top - rows[i].getBoundingClientRect().bottom), words.getBoundingClientRect().bottom <= rows[i].getBoundingClientRect().bottom + 1]; }, pick);
+    const [any] = await under('[data-id="h-2025-03-05"]');
+    must(await page.locator('.db-day.today + .db-day.today .db-note').count(), 'the note does not follow what you wrote today');
+    await page.locator('.today .sheet-end').first().click();
+    await page.waitForSelector('.today .md-edit:focus');
+    for (const words of ['', 'The lamps were lit at four, and the water stood so low that the old posts could be counted from the wall. '.repeat(4)]) {
+      await page.keyboard.insertText(words);
+      const [air, within] = await under('.today');
+      must(air === any && air > 0 && within, `${air} px under today, ${any} px under another day`);
+    }
+    await page.evaluate(() => document.querySelector('.md-edit').select());
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Escape');
     await at('/notes');
     must((await page.locator('.db-day').count()) === 1, 'more than the notes in books are shown');
     must((await page.textContent('.db-note .mk-you')) === 'Compare the tide tables.', 'the note is not there');
@@ -255,6 +274,15 @@ try {
     await page.locator('.db-note').first().hover();
     const [edit, del] = await page.locator('.db-note').first().locator('.live-note-act').evaluateAll(all => all.map(e => e.getBoundingClientRect()).map(r => [r.left, r.right]));
     must(del[0] - edit[1] >= 10, `Edit and Delete stand ${del[0] - edit[1]} apart`);
+    // However long the name of the book is, they stay beside its first line.
+    const [name, act, two] = await page.locator('.db-note').first().evaluate(row => {
+      const from = row.querySelector('.db-from'), was = from.textContent;
+      from.textContent = 'The Life and Strange Surprizing Adventures of Robinson Crusoe, of York, Mariner, Who Lived Eight and Twenty Years All Alone in an Un-inhabited Island · I Go to Sea';
+      const line = from.getClientRects()[0], it = row.querySelector('.live-note-act').getBoundingClientRect(), high = from.offsetHeight > parseFloat(getComputedStyle(from).lineHeight) * 1.5;
+      from.textContent = was;
+      return [[line.top, line.right], [it.top, it.left], high];
+    });
+    must(two && act[1] > name[1] && Math.abs(act[0] - name[0]) < 12, `beside a long name: ${JSON.stringify([name, act, two])}`);
     await page.click('.db-quote');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });

@@ -21,12 +21,14 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
     const h = home(), top = h.horizon + Math.max(Math.min(34, (H - h.horizon) * 0.3), H * 0.045), deep = H - 10 - top, letters = Math.round(Math.max(20, Math.min(30, H * 0.029)));
     names = []; let from = 18; measure.font = font(letters);
     folders.forEach((f, k) => {
-      const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, half = Math.min(wide / 2, measure.measureText(text).width / 2 + 10), at = top + deep * (k % 2 ? 0.62 : 0.4);
+      const wide = (W - 36) * share[k] / all, mid = from + wide / 2, text = f.name, half = Math.min(wide / 2, measure.measureText(text).width / 2 + 10);
+      const under = mid - half < corner[0] && top + deep * 0.62 + letters > H - corner[1], at = top + deep * (k % 2 && !under ? 0.62 : 0.4);
+      const held = Math.min(wide, 150 + 70 * f.notes.length), left = mid - held / 2;   // a few alone on a wide water keep near their name
       names.push({ text, px: letters, at: onWater(mid, at, h), fits: half < wide / 2 + 8 });
       let q = 0, n = 0;
       while (n < f.notes.length) {
         q++; const room = q < f.notes.length * 5 + 60;   // in a very small window they lie where they can
-        const u = (0.5 + q * 0.7548776662466927) % 1, v = ((0.5 + q * 0.5698402909980532) % 1) ** 1.18, away = Math.min(26, wide * 0.09), sx = from + away / 2 + u * (wide - away) + (rnd(q, 1) + rnd(q, 2) - 1) * away * (0.5 + v), sy = top + Math.max(0, Math.min(1, v + (rnd(q, 3) - 0.5) * 0.05)) * deep;
+        const u = (0.5 + q * 0.7548776662466927) % 1, v = ((0.5 + q * 0.5698402909980532) % 1) ** 1.18, away = Math.min(26, held * 0.09), sx = left + away / 2 + u * (held - away) + (rnd(q, 1) + rnd(q, 2) - 1) * away * (0.5 + v), sy = top + Math.max(0, Math.min(1, v + (rnd(q, 3) - 0.5) * 0.05)) * deep;
         if (room && Math.abs(sx - mid) < half && Math.abs(sy - at + letters * 0.12) < letters * 0.62) continue;   // calm water around its name
         if (room && sx < corner[0] && sy > H - corner[1]) continue;
         const [a, d] = onWater(sx, sy, h), i = f.notes[n++]; px[i] = a; pd[i] = d;
