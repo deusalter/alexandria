@@ -219,11 +219,12 @@ async function putOn(rec, c) {
 /** Until the graph stands there, its picture does, or its name if it wears none. */
 let shown = null; // the one the veil has
 function veiled(gid) {
-  veil.querySelector('.gv-name').textContent = due(gid) ? '' : GRAPHS[gid].name;
-  shows(due(gid));
+  const flown = !due(gid) && shown === `plain-${gid}`; // you chose it from its picture, and that is there still
+  veil.querySelector('.gv-name').textContent = due(gid) || flown ? '' : GRAPHS[gid].name;
+  if (!flown) shows(due(gid));
 }
 function shows(c, src) {
-  const old = veil.querySelector('.gv-pic'), id = c && pictureOf(c);
+  const old = veil.querySelector('.gv-pic'), id = c && (c.plain ? c.id : pictureOf(c));
   if (id && id === shown) return old;
   shown = id;
   const pic = src ? h('img', { class: 'gv-pic', alt: '', src }) : id ? picture(id, { class: 'gv-pic' }) : null;
@@ -237,8 +238,9 @@ function takesOff() {
 }
 /** You put a picture on: that comes before what agents did to its graph, and before what one of them put there. */
 function puts(c, img) {
+  if (c.plain) store.set('graph.' + state.theme, c.graph); // one of the five as it is
   hand.graphChosen();
-  wear(c);
+  wear(c.plain ? null : c);
   if (hand.graphHeld(c.graph)) {
     hand.userSuperseded('graph.direct', null, { graph: c.graph, noRender: true });
     forget(c.graph);
@@ -392,6 +394,7 @@ const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.
 heed('archive:changed', changed);
 heed('notes:changed', () => { if (onlyNotes()) changed(); });
 
+const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
 export function mount(main, route, app) {
   if (onlyNotes() && !written) {
     if (written === null) {
@@ -411,14 +414,13 @@ export function mount(main, route, app) {
   }
   if (state.route.arg === 'pictures') {
     G.hide();
-    if (pictures) return pictures.picturesPlace(main, { dressed, puts, takesOff, fly });
+    if (pictures) return pictures.picturesPlace(main, { dressed, shown: shownNow, puts, takesOff, fly });
     let left = false;
     picturesHere().then(() => left || app.again(), e => { console.error(e); if (!left) main.append(h('p', { class: 'err', role: 'alert' }, 'This place failed to draw: ' + e.message)); });
     return { late: true, destroy() { left = true; } };
   }
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
-  const wanted = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph()); // an agent may have laid out another
-  const gid = wanted(), made = due(gid) ? dressed() : null;
+  const gid = shownNow(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
@@ -450,7 +452,7 @@ export function mount(main, route, app) {
     focus: () => which,
     /** Day or night comes to the graph you are looking at: what you chose and the whole window stay. */
     again() {
-      if (state.theme !== theme || state.light === light || wanted() !== gid) return false;
+      if (state.theme !== theme || state.light === light || shownNow() !== gid) return false;
       light = state.light;
       G.show(gid);
       return true;

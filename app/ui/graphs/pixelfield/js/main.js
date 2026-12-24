@@ -1035,9 +1035,13 @@ function drawOverlay(v, sem, now) {
       const rawB = v.P >= 4 ? makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, '"Tiny5"', 8, 'tab', pal().ink) : makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, LABEL_FONT, offPx, 'tab', pal().ink);
       const bw = Math.ceil((rawB.w * sc) / K), bh = Math.ceil((rawB.h * sc) / K);
       if (bw > x1 - x0) continue;
-      const x = Math.round(clamp(ex - bw / 2, x0, x1 - bw)), y = Math.round(clamp(ey - bh / 2, y0, y1 - bh));
-      const q = [x - 1, y - 1, x + bw + 1, y + bh + 1];
-      if (hit(q)) continue;
+      const px = clamp(ex - bw / 2, x0, x1 - bw), py = clamp(ey - bh / 2, y0, y1 - bh), page = own?.map((n) => n * dpr / v.pd);
+      // beside the page of your notes, where it would lie on that
+      const places = [[px, py], ...(page ? [[page[0] - bw - 2, py], [page[2] + 2, py], [px, page[1] - bh - 2], [px, page[3] + 2]] : [])];
+      const q = places.filter(([a, b]) => a >= x0 && b >= y0 && a + bw <= x1 && b + bh <= y1).map(([a, b]) => [Math.round(a), Math.round(b)])
+        .map(([a, b]) => [a - 1, b - 1, a + bw + 1, b + bh + 1]).find((r) => !hit(r));
+      if (!q) continue;
+      const x = q[0] + 1, y = q[1] + 1;
       occ.push(q); letterOcc.push(q); state.atEdge.push(q);
       if (K > 1) {
         octx.setTransform(1, 0, 0, 1, 0, 0);
