@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
+import { brokenWords } from './narrow.mjs';
 import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -128,6 +129,16 @@ try {
     await page.waitForSelector('.ns');
   });
 
+  await runner.check('in the smallest window a note and the daybook have room to be read', async () => {
+    await page.setViewportSize({ width: 600, height: 800 });
+    for (const [where, sel] of [['', '.nt-leaf .db'], ['/f/Garden', '.nt-leaf .fp'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
+      await at(where); await page.waitForSelector(sel);
+      const wide = await page.locator('.nt-leaf').evaluate((el) => el.clientWidth), broken = await brokenWords(page, '.nts');
+      must(wide > 320 && !broken.length, `${sel}: ${wide} wide, ${broken.join(', ')}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await runner.check('a new note has no file until it is written on, then takes its name and links', async () => {
     const files = fs.readdirSync(path.join(root, 'Garden')).length;
     await pressShortcut(page, 'n');
@@ -190,6 +201,22 @@ try {
     await page.click('.nc-foot >> text=Trash');
     await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
     await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');
+  });
+
+  await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
+    const broken = await page.evaluate(async () => {
+      const { themeOrder, wear } = await import('/ui/js/themes.js');
+      const { theme, light } = document.documentElement.dataset, out = [];
+      for (const id of themeOrder) {
+        wear(id, light);
+        const words = [...document.querySelectorAll('.nc-foot > *')], face = getComputedStyle(words[0]);
+        await document.fonts.load(`${face.fontSize} ${face.fontFamily}`, words.map(el => el.textContent).join(''));
+        if (new Set(words.map(el => el.offsetTop)).size !== 1) out.push(id);
+      }
+      wear(theme, light);
+      return out;
+    });
+    must(!broken.length, `in ${broken.join(', ')} they take two lines`);
   });
 
   await runner.check('a note changed somewhere else is kept, and so is what you wrote', async () => {
