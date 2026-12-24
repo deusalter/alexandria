@@ -1144,7 +1144,7 @@ const loneNumber = (t) => { const s = cleanHeadingTitle(t); return LONE_NUMBER_R
  * - a leaf with a drawing gives the name of the story that follows it, or "STAVE TWO" and the next leaf that stave's name, every time.
  */
 function joinPieces(secs) {
-  const words = (sec) => wordsIn(sec.bodyItems), names = (sec) => (sec.heads || []).map((h) => h.text), gone = new Set();
+  const words = (sec) => wordsIn(sec.bodyItems), names = (sec) => (sec.heads || []).map((h) => h.text), called = (sec) => names(sec)[0] || sec.tocTitle || '', gone = new Set();
   const into = (first, sec, body) => { first.bodyItems = body; for (const id of sec.matchedFrags || []) first.matchedFrags.add(id); gone.add(sec); };
   const stories = [];
   secs.forEach((sec, i) => {
@@ -1163,16 +1163,17 @@ function joinPieces(secs) {
       for (const part of parts) into(sec, part, [...sec.bodyItems, ...part.heads, ...part.bodyItems]);
     }
   }
-  const leaf = (sec) => names(sec).length > 0 && !gone.has(sec) && words(sec) < SOME_WORDS && sec.bodyItems.some((it) => it.kind === 'image');
+  const leaf = (sec) => called(sec) && !gone.has(sec) && words(sec) < SOME_WORDS && sec.bodyItems.some((it) => it.kind === 'image');
   const units = secs.map((sec, i) => (leaf(sec) && names(sec).length === 1 && UNIT_ALONE_RE.test(names(sec)[0].trim()) ? i : -1)).filter((i) => i >= 0);
   const staves = units.length > 2 && units.every((i, n) => (!n || i - units[n - 1] === 2) && secs[i + 1] && names(secs[i + 1]).length && !UNIT_ALONE_RE.test(names(secs[i + 1])[0].trim()));
   secs.forEach((sec, i) => {
     const next = secs[i + 1]; if (!next || next.fullPath !== sec.fullPath || !leaf(sec) || words(next) < SOME_WORDS) return;
-    const same = lettersOf(names(sec)[0]) === lettersOf(names(next)[0]);
+    const same = lettersOf(called(sec)) === lettersOf(called(next));
     if (!same && !(staves && units.includes(i))) return;
-    if (!same) sec.heads = [...sec.heads, ...next.heads];
+    const drawing = sec.bodyItems.filter((it) => it.kind === 'image' || lettersOf(it.text) !== lettersOf(called(sec)));   // not its name once more
+    sec.heads = same && next.heads.length ? next.heads : [...sec.heads, ...next.heads];
     sec.leadingHeadings = names(sec);
-    into(sec, next, [...sec.bodyItems.filter((it) => it.kind === 'image' || lettersOf(it.text) !== lettersOf(names(sec)[0])), ...(same ? next.heads.slice(1) : []), ...next.bodyItems]);
+    into(sec, next, [...drawing, ...next.bodyItems]);
   });
   return secs.filter((sec) => !gone.has(sec));
 }
