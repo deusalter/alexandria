@@ -298,9 +298,15 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
    * wrapped. `beside`: what else says what a [label] in it points at. A quotation may be cut in the middle of a link.
    */
   async function sayer() {
+    const chapters = new Map();
+    const definedAt = async (textId) => {
+      if (!chapters.has(textId)) chapters.set(textId, definedIn(await getTextById(resolvedArchiveDir, textId) || {}));
+      return chapters.get(textId);
+    };
     const names = await closedNames(resolvedArchiveDir);
     const say = (text, beside = '', whole = true) => withoutNames(names, String(text ?? ''), { beside, whole });
-    say.quote = (text) => say(text, '', false);
+    // A quotation, and the note on it: a [label] in them may be the chapter's.
+    say.on = async (textId, text, whole = true) => say(text, names && textId && /\[/.test(text || '') ? await definedAt(textId) : '', whole);
     say.wrapped = (ref, provenance, title, text, beside = '') => wrapMaterial(ref, provenance, say(title, `${text}\n${beside}`), say(text, beside));
     return say;
   }
@@ -803,7 +809,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         matchExclusion(exclusions, ann.id, { workId: ann.workId, textId: ann.textId, kind: 'note' }, archiveMap) ||
         (ann.target ? matchExclusion(exclusions, ann.target, { workId: ann.workId, textId: ann.textId }, archiveMap) : null);
       if (ex) return await blockAndLog(ann.id, ex, 'This note is marked private and will not be sent to agents.');
-      const body = [ann.quote ? `Quote: "${say.quote(ann.quote)}"` : null, ann.note ? `Note: ${say(ann.note)}` : null].filter(Boolean).join('\n');
+      const body = [ann.quote ? `Quote: "${await say.on(ann.textId, ann.quote, false)}"` : null, ann.note ? `Note: ${await say.on(ann.textId, ann.note)}` : null].filter(Boolean).join('\n');
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:read_passage',
@@ -864,7 +870,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
           excluded.push({ ref: a.id, matchedExclusion: ex.ref, reason: ex.reason || 'Marked never to be sent.' });
           continue;
         }
-        const body = [a.quote ? `Quote: "${say.quote(a.quote)}"` : null, a.note ? `Note: ${say(a.note)}` : null].filter(Boolean).join('\n');
+        const body = [a.quote ? `Quote: "${await say.on(a.textId, a.quote, false)}"` : null, a.note ? `Note: ${await say.on(a.textId, a.note)}` : null].filter(Boolean).join('\n');
         entries.push({
           ref: a.id,
           workId: a.workId,
@@ -983,6 +989,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const baseTextId = target.includes('#') ? target.split('#')[0] : (target.includes(':') ? target.split(':')[0] : target);
       const t = baseTextId ? await getTextById(resolvedArchiveDir, baseTextId) : null;
       if (t) {
+        beside = definedIn(t);
         if (t.id === target) {
           const visibleBlocks = (t.blocks || []).filter(
             (b) => !matchExclusion(exclusions, b.id, { workId: t.workId, textId: t.id, kind: 'block' }, archiveMap)
@@ -994,7 +1001,6 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
           const blk = (t.blocks || []).find((b) => b.id === target);
           if (blk) {
             targetText = blockPlainText(blk);
-            beside = definedIn(t);
             resolvedWorkId = t.workId;
             resolvedTextId = t.id;
           } else {

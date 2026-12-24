@@ -299,11 +299,34 @@ await check('words in brackets stay as you wrote them, also when a private page 
     ['obsidian://open?file=vault%2Fquiet%2FShown%2FPlain%20page…March', 'obsidian://…'],
   ]) assert.equal(withoutNames(all, text), sent);
   // An address that brings along an address that brings along an address takes no longer the deeper it goes.
-  let nested = 'Harbour and [[Harbour]]';
-  for (let n = 0; n < 9; n += 1) nested = `obsidian://new?a=1&amp;content=${encodeURIComponent(nested)}&amp;a=1!`;
-  const from = performance.now();
-  withoutNames(all, nested);
-  assert.ok(performance.now() - from < 1000, `${Math.round(performance.now() - from)} ms`);
+  const nested = (deep) => { let text = 'Harbour and [[Harbour]]'; for (let n = 0; n < deep; n += 1) text = `obsidian://new?a=1&amp;content=${encodeURIComponent(text)}&amp;a=1!`; return text; };
+  // How it grows, not how long it takes: that depends on what else the computer does. It was four times as long with each.
+  const best = (text) => Math.min(...[1, 2, 3].map(() => { const from = performance.now(); withoutNames(all, text); return performance.now() - from; }));
+  const four = best(nested(4)), seven = best(nested(7));
+  assert.ok(seven < four * 30, `four deep ${Math.round(four)} ms, seven deep ${Math.round(seven)} ms`);
+});
+
+await check('a private file goes by its name without its ending, whatever kind it is; a title with a dot does not', async () => {
+  for (const file of ['Tax.xlsx', 'CV.pptx', 'Old.7z', 'Sums.tar.gz', 'Space File.xlsx', 'Budget.xlsx']) await note(`vault/quiet/${file}`, 'Sums.\n');
+  await note('vault/open/Budget.md', 'Open.\n');
+  await syncNoteIndex(dir);
+  await setExclusion(dir, 'w-node', true, { label: 'Node.js' });
+  const all = await closedNames(dir);
+  for (const whole of [false, true]) {
+    for (const file of ['Tax.xlsx', 'CV.pptx', 'Old.7z', 'Sums.tar.gz', 'Space File.xlsx', 'Unwritten.xlsx']) {
+      const name = file.split('.')[0], at = `../quiet/${file}`;
+      for (const [text, sent] of [
+        [`[${name}](${at}) [about ${name}](<${at}>) [[quiet/${file}|${name}]]`, '[…](…) […](…) [[…]]'],
+        [`<a href="${at}">about ${name}</a>`, '<a href="…">…</a>'],
+        [`See [${name}] and [about ${name}][a].\n\n[${name}]: ${at}\n[a]: ${at} "${name}"\n`, 'See […] and […][a].\n\n[…]: …\n[a]: …\n'],
+        ...(name === 'Unwritten' ? [] : [[`[[${file}]] and [${name}]\n\n[${name}]:\n  ${file}\n`, '[[…]] and […]\n\n[…]:\n  …\n']]),
+      ]) assert.equal(withoutNames(all, text, { whole }), sent);
+    }
+    // What is open, or only looks like it, stays.
+    for (const text of ['See [[Budget]] and [Budget](Budget.md).', 'See [[Node]] and [Node](Node).', 'They said "[ME]: March" and left.', '[ME]: March and April.xlsx', 'Said [ME]: Tax', 'Tax, CV and Old are words. [Tax] too.']) assert.equal(withoutNames(all, text, { whole }), text);
+    assert.equal(withoutNames(all, 'See [[Node.js]].', { whole }), 'See [[…]].');
+  }
+  await setExclusion(dir, 'w-node', false);
 });
 
 await check('whatever way a link is written, neither its target nor its words say a closed name', async () => {
