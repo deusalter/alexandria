@@ -303,8 +303,8 @@ export function makeFlow(scroller, o) {
   // They are put back before anything is set again. A long piece stays where it is, or its line would gape; and so does a word of two facing pages.
   // A paragraph set as a whole is chosen anew instead, with a divided word at the end of a page costing more: all its lines make room for it.
   const PIECE = 7, TURN = 200, FACING = 40;
-  function divide(P) { for (const { el, node, at } of (P.kept || []).reverse()) { el._turns = null; if (node && at <= node.length) node.insertData(at, SHY); } P.kept = []; }
-  function whole(P, el, off) { if (Array.isArray(off)) { el._turns = off; P.kept.push({ el, off }); return; } const { startContainer: node, startOffset: at } = rangeOf(el, off, off + 1), word = /^\S+/.exec(node.data.slice(at))?.[0] || ''; for (let i = word.length - 1; i >= 0; i--) if (word[i] === SHY) { node.deleteData(at + i, 1); P.kept.push({ el, off, node, at: at + i }); } }
+  function divide(P) { for (const { el, to } of P.kept || []) { el._turns = null; const r = to === undefined ? null : rangeOf(el, to, to + 1); if (r?.startContainer.nodeType === 3) r.startContainer.insertData(r.startOffset, SHY); } P.kept = []; }   // by its letter: words of it may have been marked since
+  function whole(P, el, off) { if (Array.isArray(off)) { el._turns = off; P.kept.push({ el, off }); return; } const { startContainer: node, startOffset: at } = rangeOf(el, off, off + 1), word = /^\S+/.exec(node.data.slice(at))?.[0] || ''; for (let i = word.length - 1; i >= 0; i--) if (word[i] === SHY) { P.kept.push({ el, off, to: offsetAt(el, node, at + i) }); node.deleteData(at + i, 1); } }
   function keepWhole(P) {
     if (P.kept?.length) compose(P); if (rtl(P)) return;
     const all = [...P.blocks.values()].map((x) => x.el); let start = 0;   // what stands before the first change stays as it is
