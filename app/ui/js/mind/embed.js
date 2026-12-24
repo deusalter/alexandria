@@ -70,19 +70,20 @@ function headsOf(src, blocks, above = []) {
 
 /** The heading that a path means (`Section` or `Parent#Child`). Headings in between can be left out, and a # may be part of a name. */
 function headingAt(heads, query) {
-  const parts = String(query || '')
-    .split('#')
-    .filter(p => normalizeHeading(p));
+  const all = String(query || '').split('#'),
+    parts = all.filter(p => normalizeHeading(p));
   if (!parts.length) return null;
+  // Two # together, or one at the end, stand first of all for a name that ends in one: C#.
+  const ends = all.reduce((to, p) => (normalizeHeading(p) ? [...to, p] : to.length ? [...to.slice(0, -1), to.at(-1) + '#'] : to), []);
 
   const same = (a, b) => normalizeHeading(a) === normalizeHeading(b);
   const alike = (a, b) => withoutHash(a) === withoutHash(b);
   // The last name takes the last part, or several when it has a # itself; what is left is for the names above it.
-  const leads = eq => {
+  const leads = (eq, parts) => {
     const to = (path, rest) => rest.some((_, k) => eq(path.at(-1), rest.slice(k).join('#')) && (!k || path.some((_, i) => i && to(path.slice(0, i), rest.slice(0, k)))));
     return head => to(head.path, parts);
   };
-  return heads.find(head => same(head.name, query)) || heads.find(leads(same)) || heads.find(leads(alike)) || null;
+  return heads.find(head => same(head.name, query)) || heads.find(leads(same, ends)) || heads.find(leads(same, parts)) || heads.find(leads(alike, parts)) || null;
 }
 
 /** What stands in a quotation or a callout, without its marks and its title. */
@@ -297,19 +298,13 @@ const plain = s => {
   }
 };
 
-/** The links of a note. [[Beds]], Beds.md#Soil and ./Beds.md are one note, however the link is written, unless ./Beds.md and Beds lead to two. */
+/** The links of a note. [[Beds]] and Beds.md#Soil are one note, however the link is written; ./Beds.md is the one in the same folder, and can be another. */
 export function linksOf(links) {
   const found = new Map(),
-    written = t => plain(t).split('#')[0].replace(/\.md$/i, ''),
-    named = t => written(t).replace(/^\.\//, '');
-  const learn = all => {
-    for (const l of all || []) {
-      found.set(written(l.target), l);
-      if (!found.get(named(l.target))?.resolvedPath) found.set(named(l.target), l);
-    }
-  };
+    written = t => plain(t).split('#')[0].replace(/\.md$/i, '');
+  const learn = all => (all || []).forEach(l => found.set(written(l.target), l));
   learn(links);
-  return { learn, find: t => found.get(written(t)) || found.get(named(t)) };
+  return { learn, find: t => found.get(written(t)) };
 }
 
 /** Render a block list read-only inside an embed container. */
