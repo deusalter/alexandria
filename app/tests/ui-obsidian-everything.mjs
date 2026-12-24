@@ -12,7 +12,7 @@ let srv = null, browser = null;
 try {
   srv = await startRealServer(); await prepare(srv.archiveDir);
   const root = path.join(srv.archiveDir, 'memory', 'notes'), file = (name) => path.join(root, name);
-  fs.writeFileSync(file('Rope.md'), '- one\n  ```\n  - not an item\n  ```\n  > - nor this\n- the rope ^rope\n\n  Its paragraph.\n- after\n'); fs.writeFileSync(file('Shows.md'), '![[Rope#^rope]]\n');
+  fs.writeFileSync(file('Rope.md'), '- one\n  ```\n  - not an item\n  ```\n  > - nor this\n- the rope ^rope\n\n  Its paragraph.\n- after\n'); fs.writeFileSync(file('Odd.md'), '- ---\n  between\n  ---\n- code ^far\n  ```\nfar left\n      ```\n\n- [ ] \n  under its box\n\n> ---\n> quoted\n> ---\n'); fs.writeFileSync(file('Shows.md'), '![[Rope#^rope]]\n');
   browser = await launchBrowser(); const context = await browser.newContext({ viewport: { width: 1280, height: 1400 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
   const open = async (name) => { const p = await context.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${name.split('/').map(encodeURIComponent).join('/')}`); await p.waitForSelector('.sheet .md-block', { state: 'attached' }); return p; };
 
@@ -22,7 +22,7 @@ try {
     const p = await open('Marks/Lists.md'), item = (words) => p.locator('.sheet > .md-block li', { hasText: words }).last();
     is(await item('An item with a paragraph').locator('p').allTextContents(), ['Its second paragraph.'], 'paragraph'); is(await item('An item with code').locator('pre[data-lang="js"] code').allTextContents(), ['const a = 1;'], 'code');
     is(await item('An item with a quotation').locator('blockquote').allTextContents(), ['said in a list'], 'quotation'); is(await item('An item with a table').locator('td').allTextContents(), ['1', '2'], 'table'); is(await item('An item with a picture').locator('img').count(), 1, 'picture');
-    is(await p.locator('.sheet > .md-block ol').evaluateAll((l) => l.map((x) => [x.start, x.children.length])), [[1, 5], [1, 2], [1, 2], [1, 2]], 'a list with other signs begins anew'); await p.close();
+    is(await p.locator('.sheet > .md-block ol').evaluateAll((l) => l.map((x) => [x.start, x.children.length])), [[1, 3], [1, 2], [7, 2], [1, 2], [1, 2]], 'a list with other signs begins anew'); await p.close();
   });
 
   await check('a task under another is set in under its words, and a box with a sign of its own shows it', async () => {
@@ -36,6 +36,11 @@ try {
     const p = await open('Boxes.md'); is(await p.locator('.md-box').count(), 3, 'boxes'); is(await p.locator('.sheet pre code').textContent(), '- [ ] no box\n\n\nstill code', 'code');
     let now = words; for (const name of ['quoted', 'under', 'numbered']) { await p.locator('.md-task', { hasText: name }).last().locator('.md-box').click(); now = now.replace(`[ ] ${name}`, `[x] ${name}`); await waitForCondition(() => fs.readFileSync(file('Boxes.md'), 'utf8') === now, `${name}: ${JSON.stringify(fs.readFileSync(file('Boxes.md'), 'utf8'))}`); }
     await p.close();
+  });
+
+  await check('lines across an item hide nothing, and code in it is shown to its end', async () => {
+    const p = await open('Odd.md'), all = await p.locator('.sheet').innerText(); for (const said of ['between', 'far left', 'quoted']) must(all.includes(said), said); must(!all.includes('```'), 'the end of the code is seen'); const [box, words] = await Promise.all([p.locator('.md-box'), p.locator('li > p', { hasText: 'under its box' })].map((x) => x.boundingBox())); must(Math.abs(box.y - words.y) < 16, `the box is ${words.y - box.y} above its words`);
+    is(await p.evaluate(async (src) => (await import('/ui/js/mind/embed.js')).extractBlockSlice(src, '^far'), fs.readFileSync(file('Odd.md'), 'utf8')), '- code ^far\n  ```\nfar left\n      ```', 'shown elsewhere'); await p.close();
   });
 
   await check('a link to an item, and an item shown in another note, find the right one with code and quotations between', async () => {

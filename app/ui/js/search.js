@@ -87,10 +87,10 @@ async function readNote(x, was) {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
   for (const n of said) {
     const parts = text(n.data), at = n.parentElement;
-    if (parts.some(p => p.nodeType)) for (let c = at.closest('.md-call-body'); c; c = c.parentElement.closest('.md-call-body')) c.closest('.md-call').classList.remove('is-folded'); // what was found is not folded away
+    if (parts.some(p => p.nodeType)) for (let c = at.closest('.md-call-body'); c; c = c.parentElement.closest('.md-call-body')) c.parentElement.classList.remove('is-folded'); // what was found is not folded away
     if (!at.closest('[data-math], [data-lang=mermaid]')) n.replaceWith(...parts);
   }
-  for (const n of el.querySelectorAll('button')) n.replaceWith(h('span', { class: n.className }, ...n.childNodes));
+  for (const n of el.querySelectorAll('button')) n.replaceWith(h('span', { class: n.className, 'data-task': n.dataset.task }, ...n.childNodes));
   x.drawn = h('div', { class: 'mind fi-note' }, el);
 }
 function cancelAsking() {

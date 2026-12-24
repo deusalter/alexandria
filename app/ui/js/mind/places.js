@@ -114,7 +114,7 @@ function block(b, text, out) {
       rest = call[0].length;
     }
     const body = cut(inner, rest, inner.length, where);
-    for (const k of blocksOf(body.s)) if (!['text', 'head', 'list', 'quote'].includes(k.kind) || !block(k, body, out)) return false;
+    for (const k of blocksOf(body.s, true)) if (!['text', 'head', 'list', 'quote'].includes(k.kind) || !block(k, body, out)) return false;
   } else return false;
   return true;
 }

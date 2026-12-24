@@ -108,8 +108,9 @@ const footSlug = id => String(id).toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
 const jumpBehavior = () => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
 const INDENTED = /^(?: {4}|\t)\s*\S/;
-/** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none. */
-export function blocksOf(src) {
+/** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none.
+    part: it is what stands in an item, a quotation or a footnote, and has no properties of its own. */
+export function blocksOf(src, part) {
   const lines = [];
   for (let i = 0; i <= src.length;) {
     let j = src.indexOf('\n', i);
@@ -121,7 +122,7 @@ export function blocksOf(src) {
     blank = l => !l || !l.text.trim(),
     push = (kind, a, z) => out.push({ kind, start: lines[a].at, end: lines[z].at + lines[z].text.length });
   let i = 0;
-  if (lines[0] && lines[0].text === '---') {
+  if (!part && lines[0] && lines[0].text === '---') {
     const z = lines.findIndex((l, k) => k > 0 && /^(---|\.\.\.)\s*$/.test(l.text));
     if (z > 0) {
       push('front', 0, z);
@@ -434,7 +435,7 @@ function list(src, ctx, base) {
   /** The lines of an item: its first words stand beside its sign, whatever follows stands under them. */
   const said = (lines, first) => {
     const body = lines.map(l => l.text).join('\n'),
-      blocks = blocksOf(first && ITEM.test(lines[0].text) ? 'x'.repeat(lines[0].text.length) + body.slice(lines[0].text.length) : body),
+      blocks = blocksOf(first && ITEM.test(lines[0].text) ? 'x'.repeat(lines[0].text.length) + body.slice(lines[0].text.length) : body, true),
       starts = [];
     let to = 0;
     for (const l of lines) {
@@ -781,7 +782,7 @@ function details(src, ctx, base) {
     el = h('div', { class: 'md-details' + (shown ? '' : ' is-folded'), 'data-fold': shown ? '+' : '-' });
   el.append(
     folder(el, name ? inline(name[1].trim(), ctx) : 'Details'),
-    h('div', { class: 'md-call-body' }, inside(blocksOf(body), body, { ...ctx, tick: (at, on) => ctx.tick(base + open.length + from + at, on) })),
+    h('div', { class: 'md-call-body' }, inside(blocksOf(body, true), body, { ...ctx, tick: (at, on) => ctx.tick(base + open.length + from + at, on) })),
   );
   return el;
 }
@@ -797,8 +798,8 @@ function drawn(b, src, ctx) {
     }
     case 'code': {
       const lines = text.split('\n'),
-        closed = lines.length > 1 && FENCE.test(lines.at(-1)),
         fenceMatch = FENCE.exec(lines[0]),
+        closed = lines.length > 1 && shuts(lines.at(-1), fenceMatch[1]),
         lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
       return h('pre', { 'data-lang': lang || null }, h('code', null, lines.slice(1, closed ? -1 : undefined).join('\n')));
     }
@@ -842,7 +843,7 @@ function drawn(b, src, ctx) {
         const hit = starts.findLast(([a]) => a <= at);
         if (hit) ctx.tick(hit[1] + at - hit[0], on);
       };
-      const bodyBlocks = blocksOf(bodySrc);
+      const bodyBlocks = blocksOf(bodySrc, true);
       const back = h(
         'a',
         {
@@ -904,7 +905,7 @@ function drawn(b, src, ctx) {
           [a, z] = starts.findLast(([a]) => a <= here);
         ctx.tick(z + here - a, on);
       };
-      const kids = inside(blocksOf(body), body, { ...ctx, tick });
+      const kids = inside(blocksOf(body, true), body, { ...ctx, tick });
       if (!call) {
         return h('blockquote', null, kids);
       }

@@ -168,6 +168,8 @@ ${KINDS.map((k) => `> [!${k}]\n> What stands in ${/^[aeiou]/.test(k) ? 'an' : 'a
    2. and next
 3. third
 
+Between them.
+
 7. begins at seven
 8. eight
 

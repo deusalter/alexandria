@@ -209,12 +209,22 @@ export function extractBlockSlice(src, blockId) {
       if (idx >= 0) {
         const baseIndent = (lines[idx].match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
         const picked = [lines[idx]];
+        let code = fenceIn(lines[idx]);
+        if (code && !lines.slice(idx + 1).some(l => shuts(l, code))) code = null;
         for (let k = idx + 1; k < lines.length; k++) {
+          // Code in it goes on to its end, however far its lines are set in.
+          if (code) {
+            if (shuts(lines[k], code)) code = null;
+            picked.push(lines[k]);
+            continue;
+          }
           // An empty line belongs to it when what comes after it does.
           const next = lines.slice(k).find(l => l.trim()) || '',
             ind = (next.match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
-          if (ind > baseIndent) picked.push(lines[k]);
-          else break;
+          if (ind <= baseIndent) break;
+          picked.push(lines[k]);
+          const fence = fenceIn(lines[k]);
+          if (fence && lines.slice(k + 1).some(l => shuts(l, fence))) code = fence;
         }
         return picked.join('\n');
       }
