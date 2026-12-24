@@ -62,6 +62,20 @@ try {
     const before = (await works()).length; await files.setInputFiles(Array.from({ length: 40 }, (_, i) => put(`many/Paper ${i + 1}.md`, words(`Paper ${i + 1}`)))); await reads(/^Adding, \d+ left\s+Stop$/, 'the count'); await page.locator('.adding .word', { hasText: 'Stop' }).click();
     await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on', 20000); const n = (await works()).length; await page.waitForTimeout(500); ok((await works()).length === n && n < before + 40, `${n - before} of 40 were added`);
   });
+  await runner.check('Stop stops, also when the server has let a file go before it answers that it has it', async () => {
+    // The one that is read, the one that waits behind it, and one the page has not heard of when it is let go: it hears the queue again only later.
+    for (const [which, name] of [['read', 'Large'], ['waits', 'Behind it'], ['unheard', 'Large']]) {
+      const large = put(`${which}/Large.md`, words('Large') + Array.from({ length: 60000 }, (_, i) => `Line ${i} of a paper that takes its time.\n`).join('\n')), behind = put(`${which}/Behind it.md`, words('Behind it'));
+      let answer; const held = new Promise((r) => { answer = r; });
+      const holds = async (route) => { const said = await route.fetch(); if (decodeURIComponent(route.request().url()).includes(name)) await held; await route.fulfill({ response: said }); }, deaf = (route) => route.abort();
+      if (which === 'unheard') await page.route('**/api/import/events', deaf); await page.route('**/api/import/queue?**', holds);
+      await files.setInputFiles([large, behind]); await waitForCondition(async () => (await queue()).some((x) => x.filename === name + '.md' && x.state === (name === 'Large' ? 'reading' : 'waiting')), which + ': the server does not have it');
+      await page.locator('.adding .word', { hasText: 'Stop' }).click(); await waitForCondition(async () => (await queue()).length === 0, which + ': the server goes on', 20000); await page.waitForTimeout(200);
+      const heard = page.waitForResponse((r) => r.url().includes('/api/import/queue?')); answer(); await heard; await page.unroute('**/api/import/events', deaf);
+      await waitForCondition(async () => !await line.isVisible(), which + ': it says that it goes on', 8000).catch(async (e) => { throw new Error(e.message + ': ' + await line.innerText()); }); await page.waitForTimeout(500); ok(!await line.isVisible(), which + ': it goes on'); await page.unroute('**/api/import/queue?**', holds);
+    }
+    ok(!(await works()).some((w) => /^(Large|Behind it)$/.test(w.title)), 'one was added');
+  });
   await runner.check('elsewhere you are told when it is over, and nothing moves', async () => {
     await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory')); await files.setInputFiles(put('Later.md', words('Later'))); await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.evaluate(() => location.hash.startsWith('#human-memory')), 'it went away');
   });
