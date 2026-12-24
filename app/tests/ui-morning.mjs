@@ -25,12 +25,13 @@ try {
     const p = await start(null, '#library'), r = await p.evaluate(async () => {
       const m = await import('/ui/js/morning.js'), at = (s) => { const i = s.indexOf('|'); return m.brokenAt(s.replace('|', ''), i); };
       return {
-        open: at('One. Two is here. They ran over|'), done: at('One. Two is here.|'), between: at('One. | Two is here.'), inside: at('One. Two is| here.'), empty: at('First words.\n\nThen more.\n\n|'), rule: at('A last line.\n\n***|'), name: at('He met Mr. Smith at the gate|'),
+        open: at('One. Two is here. They ran over|'), done: at('One. Two is here.|'), between: at('One. | Two is here.'), inside: at('One. Two is| here.'), empty: at('First words.\n\nThen more.\n\n|'), rule: at('A last line.\n\n***|'), name: at('He met Mr. Smith at the gate|'), few: at('The tower turned. It stood.\n\nIt took|'), under: at('The tower turned.\n\n# Channel\n\nIt took|'), drawn: at('![The pier](pier.png)\n\nIt took|'), item: at('- bread\n- milk|'), many: at('It stood.\n\nThey carried the stones up for eleven summers|'),
         head: at('# A heading of yours|'), middle: at('They ran| over into'), said: at('“Is it?” Yes. “It is.”|'), han: at('他合上了书。海是灰色的|'), arabic: at('أغلق الكتاب. كان البحر|'), none: at('|'), above: [at('\n|\nFirst words.'), at('|\n\nFirst words.'), at('\n***\n|\nFirst words.')], runs: m.runs('It was *his* log[^2], he said', 11), end: m.runs('And so', 6),
         day: [m.dayOf(new Date(2027, 2, 2, 3, 59)), m.dayOf(new Date(2027, 2, 2, 4, 0)), m.dayOf(new Date(2027, 0, 1, 1, 0))], asked: [m.askedIn('Slate. Why does it end with a book?\nI do not know.'), m.askedIn('Really?'), m.askedIn('No question here.')],
       };
     });
     assert.deepEqual(r.open, { before: 'Two is here.', words: 'They ran over', at: 13 }); assert.deepEqual(r.done, { before: 'One.', words: 'Two is here.', at: null }); assert.equal(r.between.words, 'One.'); assert.deepEqual(r.inside, { before: 'One.', words: 'Two is here.', at: null });
+    assert.deepEqual(r.few, { before: 'It stood.', words: 'It took', at: 7 }, 'two words alone'); assert.deepEqual([r.under.before, r.drawn.before, r.item.before, r.many.before], ['', '', 'bread', '']);
     assert.equal(r.empty.words, 'Then more.'); assert.equal(r.rule.words, 'A last line.'); assert.equal(r.name.words, 'He met Mr. Smith at the gate'); assert.equal(r.head.words, 'A heading of yours'); assert.equal(r.none, null); assert.deepEqual(r.above, [null, null, null], 'nothing stands above the caret');
     assert.equal(r.middle.at, 8); assert.equal(r.said.at, null); assert.deepEqual(r.han, { before: '他合上了书。', words: '海是灰色的', at: 5 }); assert.equal(r.arabic.words, 'كان البحر'); assert.ok(r.arabic.at);
     assert.equal(await p.evaluate(async () => { const { near } = await import('/ui/js/morning.js'), w = Array.from({ length: 40 }, (_, i) => 'word' + i).join(' '); return near(w, w.length, 34).words === w; }), true, 'a sentence a few words longer has lost its beginning');
@@ -279,7 +280,8 @@ try {
       await waitForCondition(() => p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'), { sectionOf } = await import('/ui/studio/text.js'), st = window.AX.state.page.view.state, at = store.get('place.' + id); return sectionOf(st, at.kind, at.n).pos + at.at === st.selection.main.head; }, ms.id), 'the caret was not kept'); };
     await write(' He hung the lamp in the upper'); await p.keyboard.press('Alt+0'); await stands(p); assert.match(await text(p, '.mn-writing .mn-words'), /He hung the lamp in the upper/, 'the words from before');
     await p.goBack(); await write(' window and'); await waitForCondition(async () => /upper window and/.test(await (await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/draft`, { headers: srv.headers })).text()), 'not saved');
-    assert.match(await p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words; }), /upper window and/, 'kept, and not known to the page'); await p.context().close();
+    // The Studio hears of it a moment after the disk has it.
+    await waitForCondition(() => p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words.includes('upper window and'); }), 'kept, and not known to the page'); await p.context().close();
   });
 
   await runner.check('what you wrote last may be a note: it stands without its marks, and once you write in the Studio your draft is back', async () => {
@@ -324,6 +326,36 @@ try {
     await p.click('.mn-reading'); await p.waitForSelector('.reading-host .page'); const told = () => p.evaluate(async ([id, w]) => { const { store } = await import('/ui/js/store.js'); return store.get('last.reader', null) === id && [store.get('place.' + w, null)?.block]; }, [at(work.id), work.id]);
     await waitForCondition(told, 'the book did not open'); assert.deepEqual(await told(), [first.id], 'it opens at the head of the chapter, and your place in it is lost'); await p.context().close();
   });
+  await runner.check('a chapter that has only its name stands by its name, and a question that stood as what you wrote is not asked again', async () => {
+    const words = '.mn-writing .mn-words', p = await start('2027-07-05T20:00:00Z', '#studio/' + ms.id), again = async () => { await p.keyboard.press('Alt+0'); await stands(p); }; await p.waitForSelector('.cm-content'); await p.focus('.cm-content'); await p.keyboard.press('Control+End');
+    await p.keyboard.press('Control+Enter'); await p.keyboard.type('Bread in a Cloth'); await again(); assert.deepEqual([await text(p, words), await text(p, '.mn-writing .mn-of')], ['Bread in a Cloth', ms.title]); assert.ok((await text(p, '.mn-writing .mn-before')).length > 3, 'without what stands before it');
+    await p.click('.mn-writing'); await p.waitForFunction((id) => location.hash === `#studio/${id}/02`, ms.id); await p.waitForSelector('.cm-content'); await p.focus('.cm-content'); await p.keyboard.press('Control+End'); await p.keyboard.type('She came on the thirtieth day'); await again(); assert.equal(await text(p, words), 'She came on the thirtieth day'); assert.match(await text(p, '.mn-writing .mn-of'), /Bread in a Cloth$/);
+    const asked = await p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'), { store } = await import('/ui/js/store.js'), on = async (d) => (await today(new Date(2027, 6, d, 9))).things.filter((t) => t.kind === 'question').map((t) => t.id).join(), out = []; store.set('morning', null); store.set('last.note', null); out.push(await on(6)); store.set('morning', null);
+      store.set('last.note', { day: 'h-2027-06-03', date: '2027-06-03', at: 9999 }); out.push(await on(7)); store.set('last.note', null); out.push(await on(8));
+      // Also when the archive has not heard of that day yet, and with a link in it.
+      const { A } = await import('/ui/js/archive.js'), all = A.memories.splice(0); store.set('morning', null); store.set('last.note', { day: 'h-2027-06-03', date: '2027-06-03', at: 9999 }); out.push(await on(7)); store.set('last.note', null); A.memories.push(...all); out.push(await on(8));
+      const day = A.memories.find((m) => m.id === 'h-2027-06-03'), was = day.text; day.text = ['Who lit the [[Lamp|lamp]] before he came?']; store.set('morning', null); const plain = (await today(new Date(2027, 6, 7, 9))).things.find((t) => t.kind === 'question').words; day.text = was; if (plain !== 'Who lit the lamp before he came?') out.push('h-2027-06-03 as ' + plain); return out; });
+    assert.equal(asked[0], 'h-2027-06-03', 'it is the newest you asked'); assert.ok(!asked.slice(1).includes('h-2027-06-03'), 'asked again: ' + asked); await p.context().close();
+  });
+  await runner.check('what you wrote while the archive was being read again is on the page, and stays there', async () => {
+    const p = await start('2027-05-05T20:00:00Z', `#studio/${ms.id}`), type = async (words) => { await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.type(words); };
+    const onDisk = (words) => waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/draft`, { headers: srv.headers })).text()).includes(words), `not saved: ${words}`);
+    // The archive is read now, and what was read comes when it is let go; so does what is sent to be saved.
+    const gate = () => { let open; const shut = new Promise((r) => { open = r; }); return { open, shut, met: 0 }; }; let read = null, save = null;
+    await p.route('**/api/corpus.js*', async (r) => { const g = read; if (!g) return r.continue(); const response = await r.fetch({ headers: { ...r.request().headers(), ...srv.headers } }); g.met++; await g.shut; await r.fulfill({ response }); });
+    await p.route('**/api/manuscripts/*/draft', async (r) => { const g = save; if (!g || r.request().method() !== 'PUT') return r.continue(); g.met++; await g.shut; await r.continue(); });
+    await p.evaluate(async () => { const { on } = await import('/ui/js/bus.js'); window.times = 0; on('archive:changed', () => { window.times++; }); });
+    const known = () => p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words; });
+    const older = async () => { const g = read, n = await p.evaluate(() => window.times); read = null; g.open(); await p.waitForFunction((n) => window.times > n, n); };
+    // You leave, come back before all has been read, and write on.
+    await type(' The clock struck'); await onDisk('clock struck'); read = gate(); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => read.met, 'not read again');
+    await p.goBack(); await type(' twice'); await onDisk('struck twice'); await older(); assert.match(await known(), /struck twice/, 'the older words came back while the Studio stood open');
+    // You leave again before that, with words that are still on their way.
+    await type(' and'); await onDisk('twice and'); read = gate(); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => read.met, 'not read again');
+    await p.goBack(); save = gate(); await type(' stopped'); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => save.met, 'not sent'); await older(); assert.match(await known(), /twice and stopped/, 'the older words came back when you had left');
+    const g = save; save = null; g.open(); await onDisk('twice and stopped'); await p.context().close();
+  });
+
   await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);
