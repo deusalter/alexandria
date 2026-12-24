@@ -483,7 +483,8 @@ async function run() {
         await titled('Sea Ledger, a Sixth Book');
         await notifyArchiveChanged(tmpArchive, ['books']);
       });
-      assert.equal(await toldOf('w-sea', start), undefined, 'one file, written by a window and then by the server');
+      // Looked at between the two, the first is rightly told of as the window's own; what the server wrote after it is not.
+      await sse1.waitFor((e) => e.event === 'change' && !e.data.clientId && e.data.changes.some((c) => c.id === 'w-sea'), 5_000, start);
     });
 
     // 4. Last-Event-ID replays missed events across reconnects
