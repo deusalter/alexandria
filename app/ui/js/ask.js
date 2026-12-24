@@ -46,14 +46,18 @@ function usualAgent(map) {
 }
 
 // ---------- what the question is about ----------
+/** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
+const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
 /** The words in el as a range, if they lie in one run of text. */
 function rangeOf(el, words) {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  words = written(words || '');
   while (words && walk.nextNode()) {
-    const at = walk.currentNode.data.indexOf(words);
+    const n = walk.currentNode, at = written(n.data).indexOf(words);
     if (at < 0) continue;
+    const place = k => { let i = 0; for (; i < n.length && (k > 0 || n.data[i] === '\u00AD'); i++) if (n.data[i] !== '\u00AD') k--; return i; };
     const r = document.createRange();
-    r.setStart(walk.currentNode, at); r.setEnd(walk.currentNode, at + words.length);
+    r.setStart(n, place(at)); r.setEnd(n, place(at + words.length));
     return r;
   }
   return null;
@@ -94,7 +98,7 @@ function passage() {
     const range = s.getRangeAt(0), from = range.startContainer;
     const el = from.nodeType === 1 ? from : from.parentElement;
     const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && getComputedStyle(number).userSelect !== 'none' && range.intersectsNode(number); // the paragraph's number is not its words, where it can be selected with them
-    const quote = (counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
+    const quote = written(counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
     if (quote && !el.closest('textarea, input')) return { ...about(el, quote, range), chosen: true };
   }
   // An editor says itself what is selected in it: { el, quote, block, textId }. near: nothing is, and it is the sentence you are in.
