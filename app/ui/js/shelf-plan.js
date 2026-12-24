@@ -26,6 +26,18 @@ export function linesOf(title, px, length, measure) {
   return n;
 }
 
+/** How many lines a name takes in so much room. parts: what of it stays together, each part its letters, each letter as
+    [from, to] on one line. A part that is wider than the room is broken where the room ends. */
+export function linesIn(parts, room) {
+  let n = 1, from = 0;
+  for (const part of parts) {
+    if (part.at(-1)[1] - from <= room) continue;
+    if (part[0][0] > from) { n++; from = part[0][0]; }
+    for (const [a, b] of part) if (b - from > room && a > from) { n++; from = a; }
+  }
+  return n;
+}
+
 /** books: [{ id, title, mm, thick, reading, marks, times, came, least }], least: how wide its cover has to be to face you, for one without a picture; groups: [{ name, ids }] in order.
     W, H: the room, and caseH: the room for a case, which leaves a smaller strip below it; u: one unit; chosen: an id; still: the chosen book does not change who faces you;
     air: the room above the books, in units; apart: the room between two groups. With little air a case has as many rows as
@@ -169,9 +181,9 @@ export function beside(p, id, by) {
     in a grid that scrolls when they would be smaller than they can be read. In units: least and most, a cell's width; tall(w),
     its height, which may grow so many times when there is room; good(w, h), how good a cell is when wider is not simply
     better; across and down, the gaps; head, the room above a row; middle, whether a single row that is not full stands in the middle. The same shape as plan() returns, and roomy when the cells are so large
-    that the chosen book may have its full strip below. nameWide says how wide some words of a name are: one that would run over the next name,
-    or over the edge, stands in two lines or three. */
-export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, grow = 1, good, across = 20, down = 20, head = 0, middle = true, nameWide = () => 0 }) {
+    that the chosen book may have its full strip below. partsOf(name) says what of a name stays together (see linesIn): one that
+    would run over the next name, or over the edge, stands in two lines or three, and what is longer still is cut. */
+export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, grow = 1, good, across = 20, down = 20, head = 0, middle = true, partsOf = () => [] }) {
   const known = new Set(books.map((b) => b.id)), sets = groups.map((g) => ({ name: g.name, ids: g.ids.filter((id) => known.has(id)) })).filter((g) => g.ids.length);
   const begins = []; let n = 0; for (const g of sets) { begins.push(n); n += g.ids.length; }
   const gy = down * u, over = 10 * u, gx = across * u, named = sets.length > 1, line = 20 * u;
@@ -179,10 +191,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   const pitch = (c, w) => w + (n > c && c > 1 ? Math.max(gx, Math.min(w * .7, (W - c * w) / (c - 1))) : gx);
   // A name has the width up to the next one in its row, or up to the edge and a little of the margin.
   const wide = (j, c, w) => { const s = begins[j], next = begins[j + 1]; return next < s - s % c + c ? (next - s) * pitch(c, w) - 8 * u : W - (s % c) * pitch(c, w) + 10 * u; };
-  function lines(name, room) {
-    if (!name || nameWide(name) <= room) return 1;
-    let k = 1, said = ''; for (const word of name.split(' ')) { const more = said ? said + ' ' + word : word; if (said && nameWide(more) > room) { k++; said = word; } else said = more; } return k;
-  }
+  const lines = (name, room) => (name ? linesIn(partsOf(name), room - .5) : 1); // half a pixel: letters stand a hair apart on another line
   const linesOver = (c, w) => Math.min(3, Math.max(1, ...sets.map((g, j) => lines(g.name, wide(j, c, w)))));
   const top = (c, w) => head * u + (named ? 4 * u + line * linesOver(c, w) : 0);
   let foot = 0; const under = (c) => (c >= n ? 14 * u : foot); // a row alone does not stand on the line below it
@@ -222,7 +231,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     const x = (i % at.c) * pitch(at.c, at.w);
     if (i % at.c === 0) rows.push({ books: [], names: [], runs: [], end: 0 });
     const r = rows.at(-1);
-    if (k === 0 && g.name) { const w = wide(j, at.c, at.w), own = Math.min(3, lines(g.name, w)); r.names.push({ x, name: g.name, y: (deep - own) * line, w: own > 1 ? w : 0 }); } // all of them end just above their books
+    if (k === 0 && g.name) { const w = wide(j, at.c, at.w), all = lines(g.name, w), own = Math.min(3, all); r.names.push({ x, name: g.name, y: (deep - own) * line, w: own > 1 ? w : 0, cut: all > 3 }); } // all of them end just above their books
     if (k === 0 || i % at.c === 0) r.runs.push({ x });
     r.books.push({ id, x, w: at.w, h, px: 0, lines: 1, face: false });
     r.end = r.runs.at(-1).end = x + at.w; i++;
