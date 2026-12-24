@@ -223,6 +223,14 @@ try {
     await p.keyboard.press('Alt+0'); await stands(p); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'left'))); await leave(8, '#library'); await back(p); await still(p, '#library', 'you had chosen where you stopped'); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'morning'))); await kept((s) => s.opens === 'morning', 'not kept'); await p.context().close();
   });
 
+  await runner.check('what you wrote a moment ago is on the page, straight from the Studio and while it stands open', async () => {
+    const p = await start('2027-05-03T20:00:00Z', `#studio/${ms.id}`), write = async (words) => { await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.type(words);
+      await waitForCondition(() => p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'), { sectionOf } = await import('/ui/studio/text.js'), st = window.AX.state.page.view.state, at = store.get('place.' + id); return sectionOf(st, at.kind, at.n).pos + at.at === st.selection.main.head; }, ms.id), 'the caret was not kept'); };
+    await write(' He hung the lamp in the upper'); await p.keyboard.press('Alt+0'); await stands(p); assert.match(await text(p, '.mn-writing .mn-words'), /He hung the lamp in the upper/, 'the words from before');
+    await p.goBack(); await write(' window and'); await waitForCondition(async () => /upper window and/.test(await (await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/draft`, { headers: srv.headers })).text()), 'not saved');
+    assert.match(await p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words; }), /upper window and/, 'kept, and not known to the page'); await p.context().close();
+  });
+
   await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);
