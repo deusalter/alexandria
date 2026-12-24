@@ -1877,7 +1877,10 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
 }
 
 /** The names of the books in Apple Books, by what a mark calls them, as far as they were ever brought in. */
-const appleNames = (archiveDir) => readJsonIfExists(safeResolve(archiveDir, APPLE_NAMES_REL), {}).catch(() => ({}));
+const appleNames = async (archiveDir) => {
+  const names = await readJsonIfExists(safeResolve(archiveDir, APPLE_NAMES_REL), {}).catch(() => null);
+  return names && typeof names === 'object' && !Array.isArray(names) ? names : {};
+};
 
 /**
  * Apple Books keeps the names of its books in a file of their own. Marks that wait get them, and are looked for again;

@@ -56,6 +56,14 @@ try {
     must(String(await words()) === String(was), 'It came back in another place: ' + await words());
   });
 
+  await runner.check('a note that comes later stands under its highlight at once, on the page you are on', async () => {
+    await turnTo('Middlemarch');
+    await page.evaluate(text => { const d = new DataTransfer(); d.items.add(new File([text], 'My Clippings.txt')); document.querySelector('.page.library').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); },
+      clip('Middlemarch (George Eliot)', 303, 'we should die of that roar which lies on the other side of silence') + 'Middlemarch (George Eliot)\r\n- Your Note on Location 305 | Added on Monday, 2 March 2026 10:05:00\r\n\r\nRead this one aloud.\r\n==========\r\n');
+    await page.getByText('Read this one aloud.').waitFor({ timeout: patient(15000) });
+    must((await waits()).total === 4 && (await words()).length === 2, 'It stands there twice: ' + await words());
+  });
+
   await runner.check('the book is added from the page, and its highlight stands in it', async () => {
     await turnTo('The Northern Soundings');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Add the book' }).click()]);

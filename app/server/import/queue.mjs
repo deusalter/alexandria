@@ -614,7 +614,10 @@ export class ImportQueue extends EventEmitter {
   }
 
   async _hasSource(rec) {
-    return Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath)) || (await this._waitsForDisk(rec));
+    if (rec.sourceUrl || (await fileExists(rec.stagedPath))) return true;
+    if (!(await fileExists(rec.sourcePath))) return this._waitsForDisk(rec);
+    this._isThere(rootOf(rec));
+    return true;
   }
 
   async enqueueBuffer(buffer, filename, { collections = [] } = {}) {
@@ -756,9 +759,7 @@ export class ImportQueue extends EventEmitter {
     for (const rec of added) {
       this._emitItem(rec);
     }
-    if (added.length > 0) {
-      this._kickWorker();
-    }
+    if (this._next()) this._kickWorker(); // also when nothing new was in it: others may have waited for it
 
     return {
       collection,

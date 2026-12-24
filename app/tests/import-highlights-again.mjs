@@ -203,6 +203,7 @@ await check('a text with an underlined heading and a list is a text', async () =
   assert.equal(detectHighlightFormat('plans.txt', Buffer.from(text)), null);
   assert.equal(detectHighlightFormat('plans.txt', Buffer.from('Shopping list\n- Milk | monday\n\nPlans\n==========\n')), null);
   assert.equal(detectHighlightFormat('plans.txt', Buffer.from('Plans\n==========\n\n- Task 1 | monday\n- Task 2 | tuesday\n\nAnd then the sea.\n')), null);
+  assert.equal(detectHighlightFormat('notes.txt', Buffer.from('Shopping Notes\n\n- Buy 2 loaves | bakery\n- Buy 3 apples | market\n\n==========\nEnd of list.\n')), null);
   assert.equal(detectHighlightFormat('My Clippings.txt', Buffer.from('\uFEFF' + clip(1))), 'kindle-clippings');
 });
 
