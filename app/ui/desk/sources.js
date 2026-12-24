@@ -46,7 +46,7 @@ export function makeSources(given) {
   // The list is asked for in line with what is written: what you add or take away while it is on its way comes after it,
   // and a late answer never puts it back as it was before. (Not through keep(): nothing is being written.)
   const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; if (draft) list.push(draft); };
-  const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
+  const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), by: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || [n.family, n.given].filter(Boolean).join(', ')).join('; '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
   const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
 
   // On a page of its own an entry is set large, and what is missing is written where it is missing, as one who reads proofs does.
@@ -57,7 +57,7 @@ export function makeSources(given) {
   const set = (r) => {
     const gaps = missingIn(r.s), [whole, era] = [String(r.year), / BC$/.test(r.year)], here = (...f) => lack(gaps.filter((g) => f.includes(g))), given = full(r.s), name = who(r.names), long = Math.max(0, ...name.split(/[\s-]/).map((w) => w.length)); // a long word is set smaller, never broken
     return [h('span', { class: 'src-who' }, r.names.length ? h('b', { style: { fontSize: long > 13 ? Math.max(.5, 13 / long) + 'em' : null } }, name) : null, given ? h('small', null, h('span', { class: 'sr-only' }, ', '), given) : null, here('author', 'editor')),
-      h('span', { class: 'src-when' }, era ? [whole.slice(0, -3), h('small', null, ' BC')] : whole, here('year')),
+      h('span', { class: 'src-when' }, era ? [whole.slice(0, -3), h('small', null, ' BC')] : whole.length > 5 ? h('span', { class: 'src-spell', style: { fontSize: Math.min(.62, 4.6 / Math.max(...whole.split(/\s/).map((w) => w.length))) + 'em' } }, whole) : whole, here('year')),
       h('span', { class: 'src-what' }, r.title, lack(gaps.filter((g) => !['author', 'editor', 'year'].includes(g)))),
       gaps.length ? h('span', { class: 'src-gaps sr-only' }, 'no ' + gaps.join(', ')) : null, book(r)].filter(Boolean);
   };
@@ -94,13 +94,13 @@ export function makeSources(given) {
   }
   // Several by one author stand under one name. The years stand along one line, broken where an entry is open.
   const line = o.page ? shape('svg', { class: 'src-axis', 'aria-hidden': 'true' }) : null; let drawing = 0;
-  function same() { if (!line) return; let was = null; for (const x of shown) { if (!x.r) { was = null; continue; } x.el.classList.toggle('again', !!x.r.author && x.r.author === was); was = x.r.author; } if (shown.some((x) => x.r)) rows.prepend(line); for (const x of shown) tall.observe(x.el); axis(); }
+  function same() { if (!line) return; let was = null; for (const x of shown) { if (!x.r) { was = null; continue; } x.el.classList.toggle('again', !!x.r.by && x.r.by === was); was = x.r.by; } if (shown.some((x) => x.r)) rows.prepend(line); for (const x of shown) tall.observe(x.el); axis(); }
   function axis() { if (line && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; const c = o.coming?.('strand'); if (c) c.then(axis, () => trace(yarnOnly)); else trace(o.slot); }); }
   const yarnOnly = (_n, g, c, plain) => plain(g, c);
   function trace(slot) {
     if (dead || !line.isConnected) return; const top = rows.getBoundingClientRect(), wide = line.getBoundingClientRect().width, u = wide / 24, parts = []; let part = null, x = 0;
     for (const it of shown) { const when = it.r && !it.el.classList.contains('open') && it.el.querySelector('.src-when'), b = it.el.getBoundingClientRect(), y = b.top - top.top + rows.scrollTop; if (!when) { part = null; continue; } if (!part) parts.push(part = { from: y, to: y, hits: [] }); part.to = y + b.height; const w = when.getBoundingClientRect(); x ||= w.right - top.left + wide / 2; if (it.r.year !== '') { const f = document.createRange(); f.selectNodeContents(when); const t = f.getClientRects()[0] || w; part.hits.push(t.top + t.height / 2 - top.top + rows.scrollTop); } }
-    if (rows.dataset.many === 'few' && parts.length === 1 && shown.every((it) => !it.el.classList.contains('open'))) { parts[0].from = 0; parts[0].to = rows.clientHeight; }
+    if (rows.dataset.many === 'few' && parts.length === 1 && shown.every((it) => it.r && !it.el.classList.contains('open'))) { parts[0].from = 0; parts[0].to = rows.scrollHeight; }
     drawAxis(line, { x: 0, parts, unit: u, slot }); line.style.left = x + 'px';
   }
   const tall = new ResizeObserver(() => { for (const [, b] of bound) if (b?.isConnected) b._settle?.(); axis(); });
