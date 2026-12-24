@@ -43,6 +43,11 @@ const checks = [
     for (const [key, at] of [['Control+z', 2], ['Control+z', 1], ['Control+y', 2]]) { await keys(p, key); equal([await chosen(p), (await names(p)).indexOf('The gull came first.')], ['The gull came first.', at], key); }
     await p.locator(ROW + '.chapter', { hasText: 'Two' }).click(); await p.waitForSelector(ROW + '.head'); await keys(p, 'ArrowDown', 'Alt+ArrowDown'); equal([await chosen(p), (await names(p)).slice(-2)], ['Bow', ['Stern', 'Bow']], 'a heading'); await keys(p, 'Control+z'); equal([await chosen(p), (await names(p)).slice(-2)], ['Bow', ['Bow', 'Stern']], 'and back');
   }),
+  () => check('Contents: a scene carried from chapter to chapter stays the one that is chosen, however often you take it back', async () => {
+    const { a, p } = await open([['One', SCENES], ['Two', 'Two here.'], ['Three', 'Three here.']]), where = async () => { const l = await names(p), at = l.indexOf('The gull came first.'); return [await chosen(p), l.slice(0, at).findLast((x) => /^(One|Two|Three)$/.test(x))]; }; await contents(p); await keys(p, 'ArrowDown');
+    for (const [key, at] of [['Alt+PageDown', 'Two'], ['Alt+PageDown', 'Three'], ['Control+z', 'Two'], ['Control+z', 'One'], ['Control+y', 'Two'], ['Control+y', 'Three'], ['Control+z', 'Two'], ['Alt+PageUp', 'One'], ['Control+z', 'Two'], ['Control+z', 'One']]) { await keys(p, key); equal(await where(), ['The gull came first.', at], key + ' to ' + at); }
+    await within(() => a.files()['01'] === SCENES && a.files()['02'] === 'Two here.' && a.files()['03'] === 'Three here.', 'all as it was');
+  }),
   () => check('Contents: Esc leads back to your word, also when another scene was moved past it', async () => {
     const { a, p } = await open([['One', SCENES]]); await put(p, 'The boat'); await contents(p); await keys(p, 'ArrowDown', 'ArrowDown', 'Alt+ArrowDown'); await within(() => a.files()['01'] === 'The gull came first.\n\n***\n\nThe boat came third.\n\n***\n\nThe tide came second.\n', 'moved past it'); await keys(p, 'Escape'); equal(await before(p), 'e boat', 'where you were');
   }),
