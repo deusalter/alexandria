@@ -96,6 +96,7 @@ function toPublicItem(rec) {
   if (rec.sourceUrl) out.sourceUrl = rec.sourceUrl;
   if (rec.work) out.work = rec.work;
   if (rec.highlights) out.highlights = rec.highlights;
+  if (rec.marks) out.marks = rec.marks;
   if (rec.same) out.same = rec.same;
   if (rec.same && rec.sameReason) out.sameReason = rec.sameReason;
   if (rec.error) out.error = rec.error;
@@ -218,6 +219,9 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
   await walk(rootDir, '');
   return discovered.sort((a, b) => orderInFolder(a.filename) - orderInFolder(b.filename));
 }
+
+/** Where a book that came is, for the index. Its marks too: read in again, they go along with their words, or wait for them. */
+export const placesOf = (work) => (work?.id ? [`books/${work.id}`, `notes/${work.id}.jsonl`] : ['books', 'notes']);
 
 export class ImportQueue extends EventEmitter {
   constructor(archiveDir) {
@@ -1089,7 +1093,7 @@ export class ImportQueue extends EventEmitter {
           if (updated) finalWork = updated;
         }
         this._recordWorkInDupIndex(finalWork, { isNewDir: false });
-        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        await notifyArchiveChanged(this.archiveDir, placesOf(finalWork)).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
         rec.work = compactWorkSummary(finalWork);
@@ -1156,7 +1160,7 @@ export class ImportQueue extends EventEmitter {
         if (webRes && webRes.work && webRes.work.id) {
           this._recordWorkInDupIndex(webRes.work, { isNewDir: rec.mode !== 'replace' });
         }
-        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        await notifyArchiveChanged(this.archiveDir, placesOf(webRes?.work)).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
         rec.work = compactWorkSummary(webRes.work);
@@ -1217,6 +1221,7 @@ export class ImportQueue extends EventEmitter {
         ...(isHighlights && rec.sourcePath ? { sourcePath: rec.sourcePath } : {}),
         ...(rec.mode === 'replace' && rec.replaceWorkId ? { replaceWorkId: rec.replaceWorkId } : {}),
         ...(rec.mode === 'keep-both' ? { forceNewId: true } : {}),
+        ...(rec.mode === 'normal' ? { sourceIsNew: true } : {}), // asked above, and once more before it is written
         onBeforeWrite: async (workMeta) => {
           if (controller.signal.aborted || rec.state !== 'reading') {
             throw makeAbortError();
@@ -1258,8 +1263,8 @@ export class ImportQueue extends EventEmitter {
       }
 
       // Once committed, notify the index, mark 'done', persist, and unlink staged file ONLY after persist succeeds.
-      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
-      await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
+      // Only this book is named: to look through all of them for each one that comes takes longer the more there are.
+      await notifyArchiveChanged(this.archiveDir, res?.kind === 'highlights' ? ['notes'] : placesOf(finalWork)).catch(() => {});
 
       const oldStaged = rec.stagedPath;
       rec.state = 'done';
@@ -1277,6 +1282,7 @@ export class ImportQueue extends EventEmitter {
       } else {
         rec.work = compactWorkSummary(finalWork);
         rec.highlights = undefined;
+        rec.marks = res?.marks; // of yours, when it was read in again: { moved, waiting }
       }
       rec.calibreMeta = null;
       rec.same = undefined;
