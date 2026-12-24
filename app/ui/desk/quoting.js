@@ -4,7 +4,7 @@
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendor/codemirror/view.js';
 import { keyLabel } from '../js/commands.js';
-import { h } from '../js/dom.js';
+import { h, quoted } from '../js/dom.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
 import { opened } from '../studio/caret.js';
 
@@ -108,7 +108,7 @@ export function makeQuoting(room) {
     let at = state.selection.main.to, gap = '', insert; if (at < s.body) ({ at, gap } = opened(state, s)); const cite = `[@${key}]${mark}`;
     if (long) { gap = ''; at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.trimEnd().split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + ' ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
     else insert = (/[\p{L}\p{N},;:.]/u.test(state.sliceDoc(Math.max(s.body, at - 1), at)) ? ' ' : '') + `“${text}” ${cite}`;
-    view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.taken?.(); ask(0);
+    view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.announce?.(`Quoted from ${work.title}: ${quoted(text)}`); room.taken?.(); ask(0);
   }
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-from'); if (!el || e.button) return false; const m = view.state.field(marks).find((x) => x.from === Number(el.dataset.at)); if (!m) return false; e.preventDefault(); read(m); return true; } });
   // Whose words the caret stands in, or just after.

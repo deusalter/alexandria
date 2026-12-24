@@ -102,7 +102,10 @@ export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   a.running++;
   return inTurn(a, async () => {
     if (a.stopped) throw new Error('The check was stopped.');
-    const result = await inWorker(a, { full, retryMs, synced, own: ownWritten(a.dir), databases: full ? databasesOf(a.dir) : [] });
+    const own = ownWritten(a.dir);
+    const result = await inWorker(a, { full, retryMs, synced, own, databases: full ? databasesOf(a.dir) : [] });
+    const later = ownWritten(a.dir);
+    if (Object.keys(later).some((rel) => later[rel][2] !== own[rel]?.[2])) await putWritten(a.dir);
     await rebuild(a.dir, result.caches);
     if (result.changed) say(a.dir, result.items);
     if (result.again && !a.stopped) a.timers.push(setTimeout(() => runCheck(a.dir).catch(() => {}), result.again).unref());
@@ -527,23 +530,31 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
 }
 
 /** Stopped once: who stops it again waits for the same end, so that nothing is written after the app has closed. */
-export async function stopCheckScheduler(archiveDir) {
+export async function stopCheckScheduler(archiveDir, { keep = true } = {}) {
   const a = archives.get(path.resolve(archiveDir));
-  if (a) await (a.stopping ??= stop(a));
+  if (a) await (a.stopping ??= stop(a, keep));
 }
 
-async function stop(a) {
+async function stop(a, keep) {
   a.stopped = true;
   for (const t of a.timers) clearTimeout(t);
   a.timers = [];
   await a.worker?.terminate();
   await a.queue;
-  await keepWritten(a.dir).catch(() => {});
+  if (keep) await putWritten(a.dir).catch(() => {});
 }
 
-/** What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. */
+/**
+ * What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. Not to be
+ * waited for while the archive is locked: what is brought back from the list may be waiting for the lock.
+ */
 export async function keepWritten(dir) {
-  const own = ownWritten(path.resolve(dir));
+  const a = of(dir);
+  if (!a.running) await inTurn(a, () => putWritten(a.dir)); // a reading that goes on does it at its end
+}
+
+async function putWritten(dir) {
+  const own = ownWritten(dir);
   if (!Object.keys(own).length) return;
   const state = await readState(dir);
   await writeState(dir, { ...state, written: joinWritten(state.written, own) });
