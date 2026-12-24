@@ -150,23 +150,32 @@ export function standAgain(p, was, s) {
 
 /** Let go between two rows, a shelf that scrolls glides on to the next whole one, the way you were going. (The browser's own
     snapping pulls a single notch of the wheel back, and its own gliding swallows the next one.) plan(): how the books lie now.
-    Returns what holds it still, for whoever moves the shelf otherwise. */
+    The page hears of a notch before the shelf has moved by it. Where the page is busy the glide went on in between, and wrote
+    over that notch. So where the wheel asks it to go is reckoned here, and that is where it comes to rest. Returns what holds
+    it still, for whoever moves the shelf otherwise. */
 export function restOnRows(el, plan) {
-  let was = el.scrollTop, down = true, wait = 0, frame = 0; el._rest?.abort(); el._rest = new AbortController();
-  const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); };
-  const later = (ms) => { clearTimeout(wait); wait = setTimeout(rest, ms); };
-  on('wheel', (e) => { if (e.deltaY) still(); }); on('pointerdown', still); on('pointerup', () => later(80)); // held still under the hand, and on its way again when you let go
-  on('scroll', () => { clearTimeout(wait); const s = el.scrollTop; if (s !== was) down = s > was; was = s; });
-  on('scrollend', () => later(80)); // a trackpad stops many times on its way
+  let was = el.scrollTop, down = true, wait = 0, frame = 0, goal = null, lay = null, glides = false; el._rest?.abort(); el._rest = new AbortController(); // goal: where the wheel asks it to go, until it rests; lay: how the books lay then
+  const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); glides = false; };
+  const later = (ms, fn = rest) => { clearTimeout(wait); wait = setTimeout(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => fn()); }, ms); }; // by the next frame the shelf has moved by what the page has heard of
+  const short = () => goal !== null && (down ? goal - el.scrollTop : el.scrollTop - goal) > 2; // short: it is not yet where the wheel asked it to go
+  const hold = () => { still(); goal = null; was = el.scrollTop; };
+  on('wheel', (e) => {
+    if (!e.deltaY || e.ctrlKey) return;
+    still(); const p = plan(); if (goal === null || lay !== p) { goal = was; lay = p; }
+    goal = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, goal + e.deltaY)); down = e.deltaY > 0; later(160); // if it does not move at all
+  });
+  on('pointerdown', hold); on('pointerup', () => later(80)); // held still under the hand, and on its way again when you let go
+  on('scroll', () => { if (goal !== null) return later(160, () => { if (short()) rest(); }); clearTimeout(wait); const s = el.scrollTop; if (s !== was) down = s > was; was = s; });
+  on('scrollend', () => { if (!glides) later(80); }); // a trackpad stops many times on its way
   function rest() {
-    const p = plan(), s = el.scrollTop, end = el.scrollHeight - el.clientHeight;
-    if (!p?.scrolls || !el.isConnected || s < 2 || s > end - 2) return; // the browser rounds: a pixel is no way
-    const at = (s - p.over) / p.rowH, near = Math.round(at); if (near > 0 && Math.abs(at - near) * p.rowH < 2) return;
-    const m = down ? Math.max(1, Math.ceil(at)) : Math.floor(at), to = Math.min(end, m > 0 ? p.over + m * p.rowH : 0), t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240;
-    const step = () => { const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; el.scrollTop = k < 1 ? s + (to - s) * (1 - (1 - k) ** 3) : to; if (k < 1) frame = requestAnimationFrame(step); };
+    const p = plan(), s = el.scrollTop, end = el.scrollHeight - el.clientHeight, from = lay === p && short() ? goal : s; goal = null; was = s;
+    if (!p?.scrolls || !el.isConnected) return;
+    const at = (from - p.over) / p.rowH, near = Math.round(at), whole = near > 0 && Math.abs(at - near) * p.rowH < 2, m = whole ? near : down ? Math.max(1, Math.ceil(at)) : Math.floor(at); // the browser rounds: a pixel is no way
+    const to = from < 2 || from > end - 2 ? from : Math.min(end, m > 0 ? p.over + m * p.rowH : 0), t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240; if (Math.abs(to - s) < 2) return;
+    const step = () => { const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; el.scrollTop = k < 1 ? s + (to - s) * (1 - (1 - k) ** 3) : to; was = el.scrollTop; glides = k < 1; if (glides) frame = requestAnimationFrame(step); };
     cancelAnimationFrame(frame); step();
   }
-  return still;
+  return hold;
 }
 
 /** The book straight above (by = -1) or below (by = 1) this one, or null. */
