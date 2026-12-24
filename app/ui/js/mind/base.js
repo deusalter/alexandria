@@ -83,7 +83,7 @@ function drawn(all, view, rows, self, ctx) {
       const row = noteAt(v.to);
       return row ? h('a', { class: 'wl', href: toNote(row.path) }, wordsOf(v)) : wordsOf(v);
     }
-    if (isDay(v)) return dayAs(v);
+    if (isDay(v)) return h('span', { class: 'md-base-day' }, dayAs(v));
     if (typeof v === 'boolean') return v ? 'Yes' : 'No';
     return typeof v === 'string' ? inline(v, ctx) : wordsOf(v);
   };
