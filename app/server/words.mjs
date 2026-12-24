@@ -47,7 +47,7 @@ export async function listWords(archiveDir) {
  */
 export async function keepWord(archiveDir, { workId, textId, block, start, end } = {}) {
   if (![workId, textId].every((id) => typeof id === 'string' && ID.test(id)) || typeof block !== 'string' || !Number.isInteger(start) || !Number.isInteger(end)) throw httpError(400, 'Which word, and where?');
-  const chapter = await chapterOf(safeResolve(archiveDir, 'books', workId, 'text'), textId), at = [...(chapter?.blocks || []), ...(chapter?.footnotes || [])].find((b) => b.id === block), words = wordsOf(at);
+  const chapter = await chapterOf(safeResolve(archiveDir, 'books', workId, 'text'), textId), at = [...(chapter?.blocks || []), ...(chapter?.footnotes || [])].find((b) => b.id === block), words = wordsOf(at?.paragraphs ? { lines: at.paragraphs } : at); // a printed note is its paragraphs
   if (!at || start < 0 || end > words.length) throw httpError(404, 'That is not in the book.');
   const taken = words.slice(start, end); if (!/[\p{L}\p{N}]/u.test(taken)) throw httpError(400, 'Which word?');
   start += /^[^\p{L}\p{N}]*/u.exec(taken)[0].length; end -= /[^\p{L}\p{M}\p{N}]*$/u.exec(taken)[0].length; // a space or a quotation mark taken along

@@ -43,9 +43,11 @@ export async function words(P, ctx) {
     turn.forEach((b, i) => { const no = i ? at === end : !at; if (no && b === document.activeElement) turn[1 - i].focus(); b.disabled = no; b.hidden = !end; });
   }
   const again = () => { if (!gone && page.isConnected) { whole(); to(at); } };
+  // An entry too short to leave three lines before the end of a column and two after it, with its book, stays whole: a browser asked for more than it has gives way.
   // No word is divided over the end of a column: an entry that goes over it has whole words only. What comes after it may move, and is looked at again.
   function whole() {
     for (const el of run.querySelectorAll('.wd.over')) el.classList.remove('over');
+    const all = [...run.querySelectorAll('.wd')], few = all.map(el => !el.classList.contains('open') && el.querySelector('.wd-said').getClientRects().length < 5); all.forEach((el, i) => el.classList.toggle('few', few[i]));
     for (let n = 0; n < 6; n++) { const more = [...run.querySelectorAll('.wd:not(.over)')].filter(el => el.getClientRects().length > 1); if (!more.length) return; for (const el of more) el.classList.add('over'); }
   }
 

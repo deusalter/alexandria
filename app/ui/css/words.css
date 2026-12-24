@@ -9,7 +9,7 @@
 .wd-run { min-height: 0; margin-top: var(--s-4); columns: 2; column-gap: var(--s-6); column-fill: auto; column-rule: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); overflow: hidden; orphans: 3; widows: 3; font-family: var(--f-text); hyphens: auto; }
 .mind .wd-run h2 { margin: var(--s-5) 0 var(--s-3); font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); break-after: avoid; }
 .mind .wd-run h2:first-child { margin-top: 0; }
-.wd.over { hyphens: manual; }
+.wd.over { hyphens: manual; } .wd.few { break-inside: avoid; }
 /* As in a dictionary: the word stands out at the left, and what belongs to it goes on under it. */
 .wd { padding-left: var(--s-4); margin-bottom: var(--s-4); font-size: var(--t-3); line-height: var(--l-prose); }
 .mind .wd h3 { display: inline; margin: 0; font: inherit; }
