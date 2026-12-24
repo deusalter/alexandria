@@ -119,6 +119,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .manuscript .blk { margin-bottom: 0; }
 .manuscript .unwritten { color: var(--ink-soft); font-style: italic; margin-top: 1em; }
 .studio .column { caret-color: var(--p-you); }
+.caret-rests :focus { caret-animation: manual; } /* js/caret.js */
 
 /* agents, left — default mark (each theme replaces it with its own) */
 .mk-agent { --a: var(--p-claude); --ag: var(--g-claude); font-family: var(--f-claude); }
@@ -241,6 +242,10 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-w); }
 .graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .2s ease; }
 #graph-host[data-state=ready] .graph-veil { opacity: 0; }
+/* The picture it wears stands there until the graph itself does, and goes once that has come over it. */
+.gv-pic { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+#graph-host[data-state=ready] .graph-veil:has(.gv-pic) { transition-delay: .4s; }
+.easel { position: fixed; left: 0; top: 0; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
 .gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; }
 #graph-host.on[data-state=loading] .gv-name { animation: gv-breathe 3.2s ease-in-out infinite; } /* only while you wait: behind the drawing it would keep the window busy */
 @keyframes gv-breathe { 50% { opacity: .14; } }
@@ -269,9 +274,12 @@ body { --hand-w: min(calc(340 * var(--u)), 60vw); }
 .he .hw { color: var(--accent); }
 .he:not(.st-applied) .hs { color: var(--ink-soft); } .he.st-refused .hs { text-decoration: line-through; text-decoration-color: var(--accent); }
 .hand-part { padding-top: var(--s-5); font-size: var(--t-2); font-weight: 400; line-height: var(--l-2); color: var(--ink-soft); }
-.views { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--s-1); } .views .word { height: auto; min-height: var(--control-h); white-space: normal; text-align: left; }
+.views { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--s-1); } .views .word { height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 body.holding .hand-was { background: var(--wash-2); }
-#toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); font-size-adjust: .47; padding: var(--s-2) var(--s-4); max-width: calc(760 * var(--u)); }
+/* A short message stands clear of the row at the foot of a place, and of a path you are on. */
+#toast { --clear: var(--s-6); position: fixed; left: 50%; bottom: calc(var(--path-h, 0px) + var(--clear)); transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); font-size-adjust: .47; padding: var(--s-2) var(--s-4); width: max-content; max-width: min(760 * var(--u), 100vw - 2 * var(--edge)); text-align: center; text-wrap: balance; }
+html[data-surface=graph] #toast { --clear: calc(var(--s-6) + var(--s-4)); }
+@media (max-width: 1199px) { html[data-surface=human-memory] #toast { --clear: calc(var(--s-7) + var(--s-4)); } }
 #toast button { margin-left: var(--s-4); color: inherit; font: inherit; font-size-adjust: inherit; text-decoration: underline; text-underline-offset: .22em; }
 .err { padding: 40px; color: var(--accent); }
 
@@ -302,7 +310,7 @@ html[data-surface=graph] #main { pointer-events: none; }
 
 /* one focus ring, the skeleton's: every theme, every condition; never the selected look */
 :focus-visible { outline: 2px solid var(--focus, var(--accent)) !important; outline-offset: 2px !important; box-shadow: 0 0 0 4px var(--focus-halo, color-mix(in srgb, var(--leaf) 85%, transparent)) !important; }
-#main:focus-visible, .manuscript:focus-visible, .graph-frame:focus-visible { outline: none !important; box-shadow: none !important; }
+#main:focus-visible, .nt-leaf:focus-visible, .manuscript:focus-visible, .graph-frame:focus-visible { outline: none !important; box-shadow: none !important; }
 
 /* targets: every control at least 28 px tall */
 #hand button,
@@ -383,13 +391,26 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 @media (forced-colors: active) {
   #ornament { display: none; }
   :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; box-shadow: none !important; }
-  .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after { background: Highlight; forced-color-adjust: none; }
+  .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after, .nc-list a.on::before, .pp-row.here::before, .ea-row.new::before, .press-at { background: Highlight !important; forced-color-adjust: none; }
+  .nc-list a.on::before { width: calc(4 * var(--u)) !important; }
   html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
-  ::highlight(page-find), ::highlight(page-line), ::highlight(page-came) { background-color: Mark; color: MarkText; }
+  .book::highlight(page-find), .book::highlight(page-line), .came::highlight(page-came) { background-color: Mark; color: MarkText; }
   .primary { border: 2px solid ButtonText; }
   .menu, .menu-list, #hand, #toast, .dlg, .page-panel, .desk-panel, .gc, .summon.composer, .summon.changed { border: 2px solid CanvasText; }
   .mi.on, .dl.on, .menu-list .on, .pp-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   #skip:focus { border: 2px solid Highlight; }
   .tether { stroke: CanvasText; }
+  /* What a wash or a coloured edge says elsewhere: the one that is chosen, in a list and in a row of words. */
+  [aria-selected="true"]:not([role=tab]), .bring-row.on, .back-list li.on, .ask-side .on, .plain-shelf .on, .set-nav a.on, .press-kinds [aria-checked="true"], :is(.tw-side, .du-say, .ec-say, .src-lacking)[aria-pressed="true"] { outline: 2px solid Highlight !important; outline-offset: -2px !important; }
+  :is([aria-pressed="true"], [role=radio][aria-checked="true"], [role=tab][aria-selected="true"], .read-foot [aria-expanded="true"], .fd-kinds a.on, .nc-foot [aria-current], .nc-heads .on):not(.choice *, .press-kinds *, .det-cloth *, .tw-side, .du-say, .ec-say, .src-lacking) { text-decoration: underline 2px Highlight !important; text-underline-offset: 5px !important; }
+  .det-cloth [aria-checked="true"] { outline: 3px solid Highlight !important; }
+  /* The chosen one with the keyboard on it: two lines, not one. */
+  :is([aria-selected="true"]:not([role=tab]), .bring-row.on, .back-list li.on, .ask-side .on, .plain-shelf .on, .set-nav a.on, .press-kinds [aria-checked="true"], :is(.tw-side, .du-say, .ec-say, .src-lacking)[aria-pressed="true"], .det-cloth [aria-checked="true"]):focus-visible { outline: 6px double Highlight !important; }
+  /* And what is nothing but its colour: a box that is ticked, the cloth of a book, the chapters that are read, the days you wrote. */
+  .md-box { forced-color-adjust: none; --ink: CanvasText; --ink-soft: CanvasText; --leaf: Canvas; --ground-ink: CanvasText; --ground-soft: CanvasText; --ground: Canvas; }
+  .det-cloth button, .fi-cloth { forced-color-adjust: none; border: 1px solid CanvasText; }
+  :is(.eg, .lvs, .fe, .eg-line) :is(i, u) { forced-color-adjust: none; --thread: CanvasText; --ground-ink: CanvasText; --ground-soft: CanvasText; --accent: Highlight; --eg-tone: CanvasText; }
+  .press-tick { background: CanvasText !important; forced-color-adjust: none; }
+  .pa-bead::before { forced-color-adjust: none; --bead: CanvasText; --ground: Canvas; }
 }
 
