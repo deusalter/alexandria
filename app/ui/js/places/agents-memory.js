@@ -133,7 +133,7 @@ async function reply({ id }, stance, text = '') {
     status: stance === 'not-so' ? 'contested' : 'held',
     reply: stance ? { stance, text } : null,
   });
-  redraw();
+  answered();
   const last = () => latest.get(id) === mine,
     there = () => known.items.some(x => x.id === id); // you may have forgotten it since
   try {
@@ -145,7 +145,14 @@ async function reply({ id }, stance, text = '') {
     failed(e);
   }
   if (last()) latest.delete(id);
-  if (here() && !typing()) redraw();
+  if (here() && !typing()) answered();
+}
+/** Drawn again after an answer, and the keyboard is on the same answer as before. */
+function answered() {
+  const answers = () => [...document.querySelectorAll('.claim .th-acts button')],
+    held = answers().find(x => x === document.activeElement)?.textContent;
+  redraw();
+  if (held) answers().find(x => x.textContent === held)?.focus({ preventScroll: true });
 }
 async function forget(c) {
   const all = claimsOf(c.agent),
@@ -403,7 +410,16 @@ function one(page, c, ctx) {
       settle();
     };
   const said = c.reply && c.reply.text ? h('p', { class: 'cl-reply mk-you' }, c.reply.text) : null;
-  const slip = h('div', { class: 'cm-slip', hidden: true });
+  let close = null;
+  const slip = h('div', {
+    class: 'cm-slip',
+    hidden: true,
+    onkeydown: e => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      close();
+    },
+  });
   const stance = (label, value, act, cls = '') =>
     b(label, act, cls + (stanceOf(c) === value ? ' on' : ''), {
       'aria-pressed': String(stanceOf(c) === value),
@@ -422,13 +438,13 @@ function one(page, c, ctx) {
     });
     const had = (stanceOf(c) === 'not-so' && c.reply.text) || '';
     box.value = had;
-    const close = () => {
+    close = () => {
       slip.hidden = true;
       acts.hidden = false;
       slip.replaceChildren();
       if (said) said.hidden = false;
       settle();
-      acts.querySelector('button').focus();
+      acts.children[1].focus(); // on Not so, where you began
     };
     const save = () => {
       const text = box.value.trim() ? box.value : '';
@@ -445,9 +461,6 @@ function one(page, c, ctx) {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         save();
-      } else if (e.key === 'Escape') {
-        e.stopPropagation();
-        close();
       }
     });
     slip.replaceChildren(box, h('div', { class: 'th-acts' }, b('Save', save, 'main'), b('Cancel', close)));

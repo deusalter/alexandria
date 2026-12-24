@@ -35,6 +35,16 @@ try {
     await page.focus('.fd-step button:last-child'); await page.keyboard.press(']'); await page.waitForSelector('.claim[data-id=am-2]'); equal(await headings(), [CLAIMS[1]], 'the next one');
   });
 
+  await runner.check('What you answer to a claim is said, and the keyboard stays with it', async () => {
+    await go('#agent-memory/claude/am-1', '.claim'); const on = () => page.evaluate(() => document.activeElement.textContent), press = async (name) => { await page.getByRole('button', { name, exact: true }).focus(); await ear.said(); await page.keyboard.press('Enter'); return ear.said({ quiet: 700, some: true }); };
+    const heard = await press('That is right'); equal(await on(), 'That is right', 'after That is right'); ok(await page.$eval('.th-acts .on', (e) => e.ariaPressed === 'true'), 'pressed'); ok(!twice(heard).length, 'twice: ' + JSON.stringify(heard));
+    await press('Not so'); await page.keyboard.type('Only at night.'); await page.keyboard.press('Tab'); equal(await on(), 'Save', 'the next'); await page.keyboard.press('Escape'); await page.waitForSelector('.cm-slip', { state: 'hidden' }); equal(await on(), 'Not so', 'after Escape');
+  });
+
+  await runner.check('An index of discoveries, and discoveries that cannot be read, have a heading', async () => {
+    await go('#discovery/new', '.ix'); equal(await headings(), ['New'], 'the index');
+  });
+
   await runner.check('A new errand, an errand and a conversation that are not there have a heading', async () => {
     for (const [hash, sel, name] of [['#errands/new', '.en-ask', 'New errand'], ['#errands/e-gone', '.mind-empty', 'That errand is not here.'], ['#two/c-gone', '.mind-empty', 'That conversation is not here.']]) { await go(hash, sel); equal(await headings(), [name], hash); }
   });
@@ -46,12 +56,14 @@ try {
   });
 
   await runner.check('All of an agent\'s memory can be reached, with letters twice as large as well', async () => {
+    const above = () => page.evaluate(() => { const v = document.querySelector('.voices'); v.scrollTop = 0; return [...v.querySelectorAll('h2, .mbt')].filter((x) => x.getBoundingClientRect().top < v.getBoundingClientRect().top - 1).length; });
     for (const size of ['', '32px']) for (const hash of ['#agent-memory', '#agent-memory/claude', '#agent-memory/codex']) {
-      await page.evaluate((s) => { document.documentElement.style.fontSize = s; }, size); await go(hash, '.vc-read'); await page.mouse.move(640, 500); await page.mouse.wheel(0, 20000);
+      await page.evaluate((s) => { document.documentElement.style.fontSize = s; }, size); await go(hash, '.vc-read'); equal(await above(), 0, 'above ' + hash + ' ' + size); await page.mouse.move(640, 500); await page.mouse.wheel(0, 20000);
       const cut = () => page.evaluate(() => { const v = document.querySelector('.voices'), last = [...v.querySelectorAll('.vc')].reduce((m, x) => Math.max(m, x.lastElementChild.getBoundingClientRect().bottom), 0);
         return { below: last > innerHeight, wide: [...v.querySelectorAll('.cl-say > span, .vc-read')].filter((x) => x.getBoundingClientRect().right > x.closest('.vc').getBoundingClientRect().right + 1).length }; });
       await page.waitForFunction(() => { const v = document.querySelector('.voices'); return v.scrollHeight - v.clientHeight - v.scrollTop < 2; }); equal(await cut(), { below: false, wide: 0 }, hash + ' ' + size);
     }
+    await go('#agent-memory/claude/am-1', '.claim'); const sides = await page.$$eval('.cm-side', (l) => l.map((x) => x.clientWidth)); ok(sides.length === 2 && sides.every((w) => w > 200), 'room for what speaks for a claim: ' + sides);
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
   });
 
