@@ -595,7 +595,7 @@ function resolveArchiveIndex(opts) {
   return buildArchiveRefIndex(raw);
 }
 
-function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused) {
+function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused, unread = null) {
   if (verb === 'passages.gather') {
     const passages = Array.isArray(cleanParams.passages) ? cleanParams.passages : [];
     const kept = [];
@@ -690,6 +690,22 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
       return false;
     }
     cleanParams.stops = kept;
+    return true;
+  }
+
+  if (verb === 'morning.compose') {
+    const { day, lead, passage, question } = cleanParams;
+    const refuse = (param, value, reason) => { refused.push({ index, verb, param, value, reason }); return false; };
+    if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return refuse('day', day, 'A day is written YYYY-MM-DD.');
+    if (lead === 'passage' && !passage) return refuse('passage', null, 'A passage leads the page, but none was given.');
+    if (passage && archiveIdx) {
+      const res = archiveIdx.checkSpan(passage.ref, { quote: passage.quote, allowedTypes: new Set(['block']) });
+      if (!res.ok) return refuse('passage', passage, res.reason);
+      if (unread?.(passage)) return refuse('passage', passage, `"${passage.ref}" comes after the place where they stopped reading this book. Set nothing on the page from there.`);
+    }
+    if (question && !/[?？؟]["”’')»]*$/.test(question.text.trim())) return refuse('question', question.text, 'The question has to be a question: one sentence that ends in a question mark.');
+    if (question && archiveIdx && !archiveIdx.has(question.about)) return refuse('question', question.about, `“${question.about}” is not in this archive, so the question would open nothing.`);
+    if (cleanParams.order) cleanParams.order = [...new Set(cleanParams.order)].filter((k) => k !== lead && (k !== 'passage' || passage));
     return true;
   }
 
@@ -804,6 +820,18 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
       return false;
     }
     cleanParams.groups = keptGroups;
+    return true;
+  }
+
+  if (verb === 'draft.aim') {
+    const refuse = (param, reason) => { refused.push({ index, verb, param, value: cleanParams[param], reason }); return false; };
+    const { manuscript, words, until, day } = cleanParams;
+    if (!/^ms-[^/]+$/.test(manuscript) || (archiveIdx && !archiveIdx.has(manuscript))) return refuse('manuscript', `Manuscript "${manuscript}" does not exist in this archive.`);
+    if (words === undefined && day === undefined) return refuse('words', 'draft.aim needs words, or day.');
+    if (until !== undefined && words === undefined) return refuse('until', 'draft.aim needs words to have by that day.');
+    const at = until === undefined ? null : new Date(until + 'T00:00:00Z');
+    if (at && (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== until)) return refuse('until', 'until must be a day like 2027-03-01.');
+    for (const k of ['words', 'day']) if (cleanParams[k] !== undefined) cleanParams[k] = Math.round(cleanParams[k]);
     return true;
   }
 
@@ -1285,9 +1313,11 @@ export function validateDirectives(list, options = {}) {
         verb === 'page.fold' ||
         verb === 'library.group' ||
         verb === 'desk.set' ||
+        verb === 'morning.compose' ||
+        verb === 'draft.aim' ||
         (verb === 'library.pull' && Array.isArray(cleanParams.ids)))
     ) {
-      const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused);
+      const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused, opts.unread);
       if (!okSemantics) continue;
     }
 

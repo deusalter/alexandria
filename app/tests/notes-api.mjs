@@ -172,6 +172,23 @@ async function run() {
       assert.equal(tasks.json.tasks.length, 1);
     });
 
+    await check('a name is found with a slip or letters left out, names that have it as typed always first', async () => {
+      for (const [p, content] of [['Near/Low water.md', 'The slip is bare.'], ['Near/Lamps on bridges.md', 'Lit at dusk.'], ['Near/Lobsters.md', 'In pots.'], ['Near/From the pier.md', 'A view.'], ['Near/Masonry.md', 'The form of an arch.']]) {
+        assert.equal((await apiJson(base, 'POST', '/api/notes/file', { path: p, content })).status, 201);
+      }
+      const named = async (q) => (await apiJson(base, 'GET', `/api/notes/list?q=${encodeURIComponent(q)}`)).json.notes.map((n) => n.path.replace(/^Near\/|\.md$/g, ''));
+      for (const q of ['lwo watr', 'lw watre']) assert.deepEqual((await named(q)).slice(0, 1), q === 'lw watre' ? [] : ['Low water'], q);
+      for (const q of ['lmp brdg', 'lamsp', 'lam bri', 'bridges lamps']) assert.equal((await named(q))[0], 'Lamps on bridges', q);
+      assert.deepEqual(await named('lob'), ['Lobsters', 'Lamps on bridges']);
+      // The name with nothing left over comes first, however many longer ones are newer.
+      for (let i = 1; i <= 22; i++) await apiJson(base, 'POST', '/api/notes/file', { path: `Near/Low water log ${i}.md`, content: 'Read at the post.' });
+      assert.equal((await named('lwo watr'))[0], 'Low water');
+      // A slip is not forgiven while something says what you typed.
+      assert.deepEqual(await named('form'), ['Masonry']);
+      assert.deepEqual(await named('zzqx'), []);
+      assert.deepEqual(await named('"lwo watr"'), [], 'quoted words are taken as they are');
+    });
+
     // 4. Issue #38 blocking regression: moving a note into an existing folder with `#` or `[`
     //    must keep path-style wiki-links working (bare stem when unique; skip without corrupting if colliding)
     await check('a note is found without its accents and vowel signs, and is quoted as it was written', async () => {
@@ -210,6 +227,25 @@ async function run() {
       assert.match((await find('the whale'))[0].match.text, /the white whale/, 'a word that is everywhere does not hide the other');
       assert.equal(quoted((await find('harbour'))[0]), 'harbour', 'after two long runs without a space');
       assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
+    });
+
+    await check('what a note says is quoted from the note, and its front matter only where the words stand nowhere else', async () => {
+      const front = '---\ncreated: 2025-01-04\ntags: [january, water]\nsource: https://example.org/pond\n---\n';
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Fronted', title: 'Pond', content: front + 'The pond froze in January.\n' });
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Fronted', title: 'Étang', content: front + 'L’étang a gelé en January.\n' });
+      for (const [q, title, text, said] of [
+        ['january', 'Pond', 'The pond froze in January.', 'January'],
+        ['froze', 'Pond', 'The pond froze in January.', 'froze'],
+        ['gele', 'Étang', 'L’étang a gelé en January.', 'gelé'],
+        ['example.org', 'Pond', 'source: https://example.org/pond', 'example.org'],
+      ]) {
+        const { notes } = (await apiJson(base, 'GET', `/api/notes/list?folder=Fronted&q=${encodeURIComponent(q)}`)).json;
+        const { match } = notes.find((n) => n.title === title);
+        assert.equal(match.text.trim(), text, q);
+        assert.equal(match.text.slice(match.start, match.end), said, q);
+        const { results } = (await apiJson(base, 'GET', `/api/notes/search?folder=Fronted&q=${encodeURIComponent(q)}`)).json;
+        assert.equal(results.find((n) => n.title === title).snippet.trim(), text.replace(said, `[[${said}]]`), q);
+      }
     });
 
     await check('in a long note the words are found as quickly as in a short one, also where two pieces of it meet', async () => {
