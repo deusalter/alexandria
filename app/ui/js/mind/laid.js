@@ -112,7 +112,7 @@ export const LAID = {
       if (!kinds.includes(lead) || !Array.isArray(order) || order.length > 3 || order.some(k => !kinds.includes(k))) return `The page holds up to four of these: ${kinds.join(', ')}.`;
       if (found && A.typeOf(found) !== 'discovery') return `“${found}” is not a discovery of yours.`;
       if (s ? !real(s.ref) || !String(s.quote || '').trim() : lead === 'passage') return 'That passage is not in your archive.';
-      return q && !(String(q.text || '').trim() && hrefFor(q.about)) ? 'That question is about nothing in your archive.' : null;
+      return q && !(String(q.text || '').trim() && String(q.words || '').trim() && hrefFor(q.about)) ? 'That question is about nothing in your archive.' : null;
     },
     said: () => 'composed the morning page',
     short: () => 'the morning page',
