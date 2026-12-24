@@ -3,6 +3,9 @@
 import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
+import { longDate } from './mind/daybook.js';
+import { stem, toNote } from './mind/folders.js';
+import { allKept } from './mind/keeping.js';
 import { workOf } from './mind/things.js';
 
 export const KINDS = ['writing', 'reading', 'found', 'marked', 'question'];
@@ -22,9 +25,9 @@ export const madeFor = async day => (await api('GET', '/api/morning?day=' + day)
 export async function opensHere(now = new Date()) {
   const day = dayOf(now), again = store.get('opened', null) === day;
   if (!again) store.set('opened', day);
-  const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length);
+  const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length) || store.get('last.note', null);
   if (again || !begun || store.get('opens', 'morning') !== 'morning') return false;
-  const made = plan(now, null, await comingBack(day));
+  const made = plan(now, null, (await Promise.all([comingBack(day), lastNote()]))[0]);
   return !!made && (!made.page.same || !!(await madeFor(day)));
 }
 
@@ -107,7 +110,38 @@ export function near(words, at, most) {
   return { words: em + words.slice(from, to) + clause(rest, (most - count(words.slice(from, to))) / 1.3), at: at == null ? null : at - from + em.length, whole: !from };
 }
 const bodyOf = c => String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
-function writing() {
+/** Takes out of a text, or puts in place of, what `by` finds, and says where a place in it is then. */
+const without = (text, at, by, put = () => '') => {
+  let out = '', from = 0, to = at;
+  for (const m of text.matchAll(by)) {
+    const words = put(m) || '', end = m.index + m[0].length;
+    if (at >= end) to -= m[0].length - words.length; else if (at > m.index) to = out.length + m.index - from + words.length;
+    out += text.slice(from, m.index) + words; from = end;
+  }
+  return [out + text.slice(from), to];
+};
+/** What is not read in a note as words: its front matter, code, tables, comments, pictures, and the marks of lists, boxes and links. */
+const MARKUP = [[/\r/g], [/^---\n[\s\S]*?\n---(\n|$)/g], [/^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))/gm], [/^[ \t]*\|.*$/gm], [/%%[\s\S]*?%%|<!--[\s\S]*?-->/g], [/!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g],
+  [/\[\[(?:[^\]|\n]*\|)?([^\]\n]*)\]\]|\[([^\]\n]*)\]\([^)\n]*\)/g, m => m[1] || m[2]], [/^(?:[ \t]*>[ \t]?)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm], [/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\][ \t]+)?/gm], [/`+|==|~~|[ \t]+\^[\w-]+$/gm]];
+export const plainAt = (text, at = 0) => MARKUP.reduce(([t, i], [by, put]) => without(t, i, by, put), [text, at]);
+let noted = null; // the note or the day you last wrote in, as it is now: { path or day, at, content }
+/** Reads it, once what you wrote there a moment ago is in its file. */
+async function lastNote() {
+  const late = new Promise(done => { setTimeout(done, 2500); });
+  await Promise.race([allKept(), late]);
+  const last = store.get('last.note', null), got = last && await Promise.race([api('GET', last.day ? '/api/memory/' + encodeURIComponent(last.day) : '/api/notes/file?path=' + encodeURIComponent(last.path)).catch(() => null), late]);
+  const content = last?.day ? got?.body : got?.note?.content;
+  noted = typeof content === 'string' ? { ...last, content } : null;
+}
+function inNote() {
+  const found = noted && brokenAt(...plainAt(noted.content, noted.at)), day = noted?.day && (A.get(noted.day) || { id: noted.day, date: noted.date }); if (!found) return null; // the first words of a day are here before the archive has heard of it
+  if (day) return { kind: 'writing', href: '#human-memory/' + day.id, name: date(day.date), part: !day.title || day.title === longDate(day.date) ? '' : partOf(day.title, ''), keys: ['last.note'], mark: `${day.id} ${hash(found.words)}`, ...found };
+  const head = (noted.content.slice(0, noted.at).match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = stem(noted.path);
+  return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(plainAt(head)[0], name), keys: ['last.note'], mark: `${noted.path} ${hash(found.words)}`, ...found };
+}
+/** What you wrote last: in a note or a day, if you have not written in a manuscript since, or in a manuscript. */
+const writing = () => inNote() || inDraft();
+function inDraft() {
   const [id, nn] = String(store.get('last.studio', '') || '').split('/'), drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => bodyOf(c)));
   const ms = drafts.find(m => m.id === id) || drafts.sort((a, b) => (edited(a) < edited(b) ? 1 : -1))[0];
   if (!ms) return null;
@@ -231,9 +265,10 @@ export function askedIn(text) {
   const all = sentences(String(text || '')).map(s => text.slice(...s).trim()).filter(s => /[?？؟]["”’')*_]*$/.test(s) && count(s) > 3 && count(s) < 41);
   return all.at(-1) || '';
 }
-function question(id, shown) {
+/** said: what already stands on the page as what you wrote last is not asked a second time. */
+function question(id, shown, said = '') {
   const mine = [...A.memories.filter(m => m.voice !== 'correspondent' && m.kind !== 'letter').map(m => ({ id: m.id, date: m.date, text: [].concat(m.text || []).join('\n') })), ...A.annotations.map(a => ({ id: a.id, date: a.date || a.created, text: a.note || '', name: bookName(a.workId) }))];
-  const asked = mine.map(m => ({ ...m, words: askedIn(m.text) })).filter(m => m.words && (m.id === id || !shown.has(m.id)));
+  const asked = mine.map(m => ({ ...m, words: askedIn(m.text) })).filter(m => m.words && !said.includes(m.words) && (m.id === id || !shown.has(m.id)));
   const q = asked.find(m => m.id === id) || asked.sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1))[0];
   return q ? { kind: 'question', id: q.id, href: hrefFor(q.id), words: q.words, name: q.name || date(q.date), part: q.name ? date(q.date) : '' } : null;
 }
@@ -269,7 +304,8 @@ function plan(now, by = null, back = null) {
   if (page && page.day !== day) { past.push(page); page = null; }
   const shown = new Set(past.flatMap(p => [p.found, p.question, p.shelf, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
   const places = [writing(), reading()].filter(Boolean), resting = places.filter(t => left(t, past));
-  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown), question(page && page.question, shown)].filter(Boolean);
+  const wrote = places.filter(t => t.kind === 'writing' && !resting.includes(t)).map(t => `${t.before} ${t.words}`).join();
+  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown), question(page && page.question, shown, wrote)].filter(Boolean);
   if (!places.length && !things.length) return null;
   const fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
   // One passage you marked comes back beside what is new; on a day with nothing new as many as there is room for, and they lead.
@@ -279,7 +315,7 @@ function plan(now, by = null, back = null) {
   if (quiet) things.push(quiet);
   if (!things.length) things = places; // nothing else in the whole archive: it is there when you ask for the page
   if (!page) {
-    const at = String(store.get('lastPlace', '')), last = at.startsWith('#studio') ? 'writing' : at.startsWith('#reader') ? 'reading' : null;
+    const at = String(store.get('lastPlace', '')), last = /^#(studio|human-memory)/.test(at) ? 'writing' : at.startsWith('#reader') ? 'reading' : null;
     page = compose({ day, have: (quiet ? [quiet] : fresh.length ? fresh : things).map(t => t.kind), past, last });
     page.stood = Object.fromEntries(places.map(t => [t.kind, t.mark])); page.same = !fresh.length && !quiet;
     if (marks.length) page.marked = marks.map(t => t.kept);
@@ -326,7 +362,7 @@ export function keepMark(t, change) {
 export let standing = null;
 /** Today's page with every word on it. by: how an agent composed it, if one did. */
 export async function today(now = new Date(), by = null) {
-  const made = plan(now, by, await comingBack(dayOf(now)));
+  const made = plan(now, by, (await Promise.all([comingBack(dayOf(now)), lastNote()]))[0]);
   if (made) await Promise.all(made.things.map(t => t.load && t.load()));
   standing = made && { side: made.page.side, things: made.things.map(t => ({ kind: /^(shelf|marked)$/.test(t.kind) ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
   return made && { ...made.page, things: made.things };

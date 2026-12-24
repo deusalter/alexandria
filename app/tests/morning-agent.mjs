@@ -79,6 +79,26 @@ try {
     assert.equal(got.status, 'made', got.reason); assert.ok(!sent.includes('the tides') && !sent.includes('slate') && !sent.includes('Two books'), 'a private thing was sent');
   });
 
+  await check('what you wrote last may be a note: it can lead the page, and none of its words are sent', async () => {
+    const { dir, put } = archive(), state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), note = 'The green ones were never painted twice, and'; put('memory/notes/Sea/Buoys.md', note + '\n'); let sent = '';
+    const made = async (more) => { put('state.json', { ...state, ...more }); sent = ''; return composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { sent += prompt; return reply({ lead: 'writing', order: ['reading', 'question'], question: { text: 'What do you see from up there?', about: 't-sea-1' } }); } }); };
+    const last = { 'last.note': { path: 'Sea/Buoys.md', at: note.length } }, got = await made(last); assert.equal(got.status, 'made', got.reason); assert.match(sent, /writing:/); assert.ok(!/green ones|Buoys/.test(sent), 'the words of a note are sent'); assert.ok(!sent.includes(DRAFT), 'the draft is told as what you wrote last');
+    // In a folder you keep from agents, and on a day you keep from them: not for a page made ahead, not for one you ask for, not in a conversation, and not in the record of what was sent.
+    const day = 'Only the gulls heard it, and'; put('memory/yours/2026-12-22-gulls.md', `---\ndate: 2026-12-22\nkind: journal\ntitle: Gulls\n---\n${day}\n`);
+    const srv = await startServer({ archiveDir: dir, port: 0 }), send = async (method, to, body) => { const r = await fetch(`http://127.0.0.1:${srv.port}/api/${to}`, { method, headers: { 'X-Alexandria-Token': srv.token, 'content-type': 'application/json' }, body: JSON.stringify(body) }); assert.ok(r.ok, `${to}: ${r.status}`); return r.text(); }; try {
+      await send('PUT', 'notes/privacy', { folder: 'Sea', allowAgents: false }); await setExclusion(dir, 'h-2026-12-22', true); let told = '';
+      setAgentRunner(async ({ prompt }) => { told += prompt; return JSON.stringify({ say: '', do: [] }); });
+      for (const where of [last, { 'last.note': { day: 'h-2026-12-22', date: '2026-12-22', at: day.length } }]) {
+        assert.equal((await made(where)).status, 'made'); told += sent;
+        await send('POST', 'arrange', { agent: 'codex', request: 'Lead with what I wrote last', place: 'morning', state: { supportedVerbs: ['morning.compose'], morningPage: { side: 'l', things: [{ kind: 'writing' }] } } });
+        await runConversationTurn(dir, { agent: 'claude', prompt: 'Lead with what I wrote last', place: 'morning', state: { supportedVerbs: ['morning.compose'] }, runner: async ({ prompt, onDelta }) => { told += prompt; onDelta('Yes.'); } });
+      }
+      assert.ok(told.split(/writing:/).length > 4, 'an agent is not told that you wrote something'); const record = fs.readFileSync(path.join(dir, 'privacy', 'outbound.jsonl'), 'utf8');
+      for (const [name, text] of [['an agent is told', told], ['the record of what was sent has', record]]) assert.ok(!/green ones|Buoys|Sea\/|gulls heard|Gulls/.test(text), `${name} ${/.{0,60}(green ones|Buoys|Sea\/|gulls heard|Gulls).{0,40}/.exec(text)?.[0]}`);
+    } finally { resetAgentRunner(); await srv.close(); }
+    fs.rmSync(path.join(dir, 'manuscripts'), { recursive: true }); assert.equal((await made(last)).status, 'made'); assert.equal((await made({})).status, 'none', 'there is nothing you wrote');
+  });
+
   await check('it is given no more than the question names, counted in what is sent', async () => {
     const { dir, put } = archive(), many = (n, f) => Array.from({ length: n }, (_, i) => f(i + 1)), old = [];
     // Everything of yours says YOURS and a number, everything else THEIRS and a number.
