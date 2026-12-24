@@ -3,7 +3,7 @@
 import { A, agentName, api } from './archive.js';
 import { emit, on } from './bus.js';
 import { h } from './dom.js';
-import { openMenu } from './menu.js';
+import { arrow, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
 import { go } from './router.js';
 
@@ -31,6 +31,8 @@ on('errands:changed', async () => {
   loadErrands();
 });
 
+let drawLink = null; // of the link on the page now. One listener for all of them, so that a page you have left is let go
+on('errands', () => drawLink?.());
 /** The way to them, with how many are back that you have not looked at. */
 export function errandsLink() {
   const n = h('span', { class: 'n' }),
@@ -40,7 +42,7 @@ export function errandsLink() {
     n.textContent = back || '';
     el.setAttribute('aria-label', back ? `Errands, ${back} back` : 'Errands');
   };
-  const stop = on('errands', () => (el.isConnected ? draw() : stop()));
+  drawLink = draw;
   if (!errands.list) loadErrands();
   draw();
   return el;
@@ -92,7 +94,7 @@ export function terms({ ask, ready }) {
           ),
       },
       `${ceiling} at most`,
-      h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
+      ' ', arrow(),
     );
   async function read(mine) {
     const { agent, works } = ask();
@@ -164,7 +166,7 @@ export function slip({ book, agent, question, cancel, gone }) {
     line = terms({ ask: () => ({ agent: agent(), works: reads.works }), ready: p => ((plan = p), ready()) });
   const el = h('div', { class: 'dl-slip' }, h('p', { class: 'sl-reads' }, 'Reads ', what), line, h('div', { class: 'sl-acts' }, send, b('Cancel', cancel)));
   const draw = () => {
-    what.replaceChildren(reads.name, h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'));
+    what.replaceChildren(reads.name, ' ', arrow());
     what.setAttribute('aria-label', 'Reads ' + reads.name);
   };
   const ready = () => {

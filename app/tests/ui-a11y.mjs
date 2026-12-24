@@ -5,7 +5,7 @@
 // PENDING is what is still missing. It only ever gets shorter: a gap that is not in it fails here.
 import fs from 'node:fs';
 import path from 'node:path';
-import { EAR, listen, twice } from './ear.mjs';
+import { EAR, listen, stillReading, twice } from './ear.mjs';
 import {
   ALL_THEMES,
   MOCK_AGENTS,
@@ -22,12 +22,11 @@ const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 // The gaps of #256 that are not mended yet.
 const PENDING = {
-  NO_H1: new Set(['studio', 'graph']),
-  MULTI_H1: new Set(['reader']),
+  NO_H1: new Set(['graph']),
+  MULTI_H1: new Set(),
   TRAPS: new Set(['graph']),
-  SAID: new Set(['reader']),
+  SAID: new Set(),
   INVISIBLE_FOCUS: {
-    studio: ['.cm-content'],
     graph: ['.graph-frame'],
   },
 };
@@ -73,7 +72,9 @@ async function tabAudit(page, placeKey, maxTabs = 20) {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       const line = el.matches('input') && getComputedStyle(el.parentElement).boxShadow; // a field may show it on the line it stands on
-      const hasRing = (cs.outlineStyle !== 'none' && (parseFloat(cs.outlineWidth) || 0) >= 1) || (cs.boxShadow && cs.boxShadow !== 'none') || (line && line !== 'none');
+      const caret = el.isContentEditable && getSelection().rangeCount && getSelection().focusNode; // a page of text shows the caret, and nothing round itself
+      const written = caret && (caret.nodeType === 1 ? caret : caret.parentElement).getBoundingClientRect();
+      const hasRing = (written && written.bottom > 0 && written.top < window.innerHeight && written.height > 0) || (cs.outlineStyle !== 'none' && (parseFloat(cs.outlineWidth) || 0) >= 1) || (cs.boxShadow && cs.boxShadow !== 'none') || (line && line !== 'none');
       const inView = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
       const allowed = allow.some(sel => el.matches(sel));
       const sig = `${el.tagName}#${el.id}.${String(el.className || '').split(/\s+/).slice(0, 2).join('.')}[${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 24)}]`;
@@ -181,6 +182,7 @@ try {
     ['studio', `#studio/${msId}/01`, '.writing-page .cm-content'],
     ['export', `#export/${msId}`, '.page'],
     ['bring-in', '#bring-in', '.page'],
+    ['errands', '#errands', '.page h1, .mind-empty h1'],
     ['sources', '#sources', '.page'],
     ['questions', `#questions/${msId}`, '.page'],
     ['human-memory', '#human-memory', '.page.nts'],
@@ -197,7 +199,7 @@ try {
     for (const [key, hash, sel] of places) {
       await ear.said({ quiet: 40 });
       await nav(hash, sel);
-      const heard = await ear.said();
+      const heard = (await ear.said()).filter(l => !stillReading(l));
       const again = [...twice(heard), ...heard.filter(l => l.includes('(unheard)'))];
       if (!heard.length) problems.push(`${key}: nothing is said on arriving`);
       if (again.length && !PENDING.SAID.has(key)) problems.push(`${key}: said twice or not heard: ${again.join('; ')}`);

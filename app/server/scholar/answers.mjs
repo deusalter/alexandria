@@ -110,8 +110,9 @@ function wordsOf(shelf, text) {
 }
 
 // The lines of an index or of a table of contents have no verb between them: "Difficulties on the theory of descent. Transitions."
+// Nor does anybody call out or ask there, as in a poem: "O Captain! my Captain!"
 const SAYS = /\b(?:is|are|was|were|be|been|am|has|have|had|do|does|did|will|would|shall|should|can|could|may|might|must|i|we|he|it|they|you|who|which|that)\b/i;
-const isIndex = (sentences) => sentences.length >= 5 && sentences.filter((s) => SAYS.test(s)).length < sentences.length / 4;
+const isIndex = (sentences) => sentences.length >= 5 && sentences.filter((s) => SAYS.test(s) || /[!?]["'”’)\]]*\s*$/.test(s)).length < sentences.length / 4;
 
 // A sentence, two when the first is short, or a long part of one.
 function statementsOf(shelf, text, { pairs }) {

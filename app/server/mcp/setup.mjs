@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -25,6 +26,23 @@ export function getMcpServerEntrypoint() {
   return path.resolve(HERE, 'server.mjs');
 }
 
+/** Whether the guard, started as Antigravity starts it, refuses a file it has to refuse. */
+function guardRefuses(command, cwd, file) {
+  return new Promise((done) => {
+    const child = spawn(command, { cwd, shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    let said = '';
+    const late = setTimeout(() => child.kill(), 30_000);
+    const end = (yes) => { clearTimeout(late); done(yes); };
+    child.on('error', () => end(false));
+    child.on('close', () => {
+      try { end(JSON.parse(said).decision === 'deny'); } catch { end(false); }
+    });
+    child.stdout.on('data', (c) => { said += c; });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify({ toolCall: { name: 'view_file', args: { AbsolutePath: file } } }));
+  });
+}
+
 function quoteShellArg(arg, platform = process.platform) {
   const s = String(arg);
   if (/^[a-zA-Z0-9_./:@\\-]+$/.test(s)) return s;
@@ -39,120 +57,6 @@ function normalizeAgent(raw) {
   const s = raw.trim().toLowerCase();
   if (s === 'claude-code') return 'claude';
   return VALID_AGENTS.includes(s) ? s : 'claude';
-}
-
-function needsElectronNodeEnv(nodeBin) {
-  if (!process.versions || !process.versions.electron) return false;
-  if (!nodeBin || !process.execPath) return false;
-  const a = path.resolve(String(nodeBin));
-  const b = path.resolve(String(process.execPath));
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
-}
-
-/**
- * Build one copyable command per coding agent CLI (Claude Code, Codex, Antigravity)
- * so the person can register the Alexandria MCP server outside the app in one paste.
- */
-export function buildMcpCommands(archiveDir, { platform = process.platform, nodeBin = undefined, serverName = 'alexandria' } = {}) {
-  const resolvedArchive = path.resolve(archiveDir);
-  const entrypoint = getMcpServerEntrypoint();
-  const packagedAsar = Boolean(process.versions?.electron && entrypoint.includes('.asar'));
-  const effectiveNodeBin = nodeBin !== undefined ? nodeBin : (packagedAsar ? process.execPath : 'node');
-  const electronNode = needsElectronNodeEnv(effectiveNodeBin);
-  const safeName = /^[a-z0-9_-]+$/i.test(serverName) ? serverName : 'alexandria';
-
-  const makeEntry = (agent, cliPrefix) => {
-    const args = [entrypoint, '--archive', resolvedArchive, '--agent', agent];
-    const envFlags = electronNode ? ['--env', 'ELECTRON_RUN_AS_NODE=1'] : [];
-    const cmdTokens = [
-      ...cliPrefix,
-      safeName,
-      ...envFlags,
-      '--',
-      quoteShellArg(effectiveNodeBin, platform),
-      ...args.map((a) => quoteShellArg(a, platform)),
-    ];
-    const stdio = {
-      command: effectiveNodeBin,
-      args,
-    };
-    if (electronNode) {
-      stdio.env = { ELECTRON_RUN_AS_NODE: '1' };
-    }
-    return {
-      agent,
-      serverName: safeName,
-      command: cmdTokens.join(' '),
-      stdio,
-    };
-  };
-
-  return {
-    archiveDir: resolvedArchive,
-    entrypoint,
-    claude: makeEntry('claude', ['claude', 'mcp', 'add']),
-    codex: makeEntry('codex', ['codex', 'mcp', 'add']),
-    antigravity: makeEntry('antigravity', ['agy', 'mcp', 'add']),
-  };
-}
-
-/**
- * Build per-invocation CLI flags that attach Alexandria's MCP server to a spawned agent
- * process (read-only towards the person's archive files).
- */
-export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = process.execPath } = {}) {
-  const agent = normalizeAgent(rawAgent);
-  const resolvedArchive = path.resolve(archiveDir);
-  const entrypoint = getMcpServerEntrypoint();
-  const serverArgs = [entrypoint, '--archive', resolvedArchive, '--agent', agent];
-
-  if (agent === 'claude') {
-    const configJson = JSON.stringify({
-      mcpServers: {
-        alexandria: {
-          command: nodeBin,
-          args: serverArgs,
-          env: { ELECTRON_RUN_AS_NODE: '1' },
-        },
-      },
-    });
-    return {
-      args: [
-        '--strict-mcp-config',
-        '--mcp-config', configJson,
-        '--allowedTools', ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS.join(','),
-      ],
-      serverArgs,
-      inlineSupported: true,
-    };
-  }
-
-  if (agent === 'codex') {
-    const tomlStr = (s) => JSON.stringify(String(s));
-    const tomlArgs = `[${serverArgs.map(tomlStr).join(',')}]`;
-    return {
-      args: [
-        '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
-        '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
-        '-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"',
-        '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
-      ],
-      serverArgs,
-      inlineSupported: true,
-    };
-  }
-
-  if (agent === 'antigravity') {
-    // Antigravity does not accept an inline per-invocation MCP server flag via --settings;
-    // users register Alexandria once via `agy mcp add` (returned by GET /api/mcp/commands).
-    return {
-      args: [],
-      serverArgs,
-      inlineSupported: false,
-    };
-  }
-
-  return { args: [], serverArgs, inlineSupported: false };
 }
 
 /**
@@ -251,8 +155,12 @@ export async function prepareIsolatedMcpInvocation(
           '      return;',
           '    }',
           '    if (one && (name === "read_file" || name === "view_file")) {',
-          '      const asked = args.Path || args.AbsolutePath || args.path;',
-          '      if (typeof asked === "string" && same(path.resolve(path.dirname(one), asked), one)) {',
+          '      // whatever else it is given may name a file too, by a name we have not heard of',
+          '      const harmless = (k, v) => v === null || typeof v === "boolean" || typeof v === "number" || /^(toolSummary|toolAction|explanation|description|reason)$/i.test(k);',
+          '      const words = (v) => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(words) : [];',
+          '      const looks = (k, v) => /^ImageOptions$/i.test(k) && typeof v === "object" && words(v).every((w) => /^[\\w -]*$/.test(w));', // how finely it looks at the picture
+          '      const paths = Object.entries(args).filter(([k, v]) => !harmless(k, v) && !looks(k, v)).map(([, v]) => v);',
+          '      if (paths.length && paths.every((p) => typeof p === "string" && same(path.resolve(path.dirname(one), p), one))) {',
           '        process.stdout.write(JSON.stringify({ decision: "allow" }));',
           '        return;',
           '      }',
@@ -294,7 +202,7 @@ export async function prepareIsolatedMcpInvocation(
                     {
                       type: 'command',
                       command: hookCommand,
-                      timeout: 10,
+                      timeout: one ? 60 : 10, // late counts as allowed
                     },
                   ],
                 },
@@ -303,6 +211,11 @@ export async function prepareIsolatedMcpInvocation(
           }),
           { encoding: 'utf8', mode: 0o600 }
         );
+        // Antigravity takes a guard that cannot run for a yes, and with a picture to look at nothing else keeps it from
+        // other files. So the guard is tried first, and without it nothing is asked.
+        if (one && !(await guardRefuses(hookCommand, agentsDir, settingsPath))) {
+          throw new Error('Antigravity was not asked: what keeps it from opening other files than the picture does not run here.');
+        }
 
         if (attachMcp) {
           tokenPath = path.join(os.tmpdir(), `alex-mcp-tok-${token}.json`);
