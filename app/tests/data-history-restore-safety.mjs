@@ -360,6 +360,32 @@ try {
     assert.equal(await read(dir, note('2')), 'now 2\n');
   });
 
+  await check('a day that is back is back, also when the rule of a page cannot be taken away; that is done with the next', async () => {
+    const dir = await archive('rule-stays', { [note('Journal')]: JOURNAL, [note('1')]: 'day 1\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await fs.mkdir(abs(dir, 'memory/notes/Private'), { recursive: true });
+    await setFolderAgentAccess(dir, 'Private', false);
+    await moveNoteOrFolder(dir, 'Journal.md', 'Private/Journal.md');
+    await write(dir, note('1'), 'now 1\n');
+    const there = await restoreArchiveToDaySafe(dir, day.id);
+    assert.deepEqual(there.madePrivate, [note('Journal')]);
+    setAtomicFsHooks({
+      sleep: async () => {},
+      rename: (src, dst) =>
+        dst === abs(dir, 'privacy/exclusions.json') ? Promise.reject(Object.assign(new Error('held'), { code: 'EBUSY' })) : fs.rename(src, dst),
+    });
+    const back = await restoreArchiveToDaySafe(dir, there.checkpointId, { undo: true });
+    resetAtomicFsHooks();
+    assert.equal(await read(dir, note('1')), 'now 1\n');
+    assert.equal(back.warnings.length, 1);
+    assert.equal((await getHistoryRestoreStatus(dir)).pendingPhase, 'committed');
+    const rules = async () => JSON.parse(await read(dir, 'privacy/exclusions.json')).items.map((x) => x.ref);
+    assert.ok((await rules()).some((ref) => /journal/i.test(ref) && !/private/i.test(ref)), 'the rule was taken away');
+    await restoreArchiveToDaySafe(dir, day.id, { createCheckpoint: false, keepNewerFiles: true }).then((x) => assert.equal(x.ok, true));
+    assert.equal(await read(dir, note('1')), 'day 1\n');
+    assert.equal((await getHistoryRestoreStatus(dir)).pendingRecovery, false);
+  });
+
   await check('a restore that fails before it changes anything leaves nothing behind', async () => {
     const dir = await archive('no-staging', { [note('1')]: 'day 1\n' });
     const day = await captureArchiveSnapshot(dir, daysOf);
