@@ -14,15 +14,16 @@
 .mind .wd h3 { display: inline; margin: 0; font: inherit; }
 .wd-word { display: inline; margin-left: calc(-1 * var(--s-4)); padding: 0; border: 0; background: none; color: var(--ink); font: 700 1.12em/1 var(--f-text); text-align: start; cursor: pointer; overflow-wrap: anywhere; }
 .wd-word:hover, .wd-word[aria-expanded=true] { color: var(--accent); }
-.wd-said { display: inline; margin: 0 0 0 .6em; overflow-wrap: anywhere; } .wd-said b { font-weight: inherit; font-style: italic; } .wd-line { color: var(--ink-soft); }
-.wd.open .wd-said { display: block; margin: var(--s-2) 0 0; }
-.wd-from { display: flex; align-items: baseline; gap: var(--s-3); margin: 2px 0 0; font: var(--t-2)/1.45 var(--f-text); color: var(--ink-soft); break-before: avoid; }
+.wd .wd-said { display: inline; margin: 0 0 0 .6em; overflow-wrap: anywhere; } .wd-said b { font-weight: inherit; font-style: italic; } .wd-line { color: var(--ink-soft); }
+.wd.open .wd-said { display: block; margin: var(--s-1) 0 0; }
+.wd .wd-from { display: flex; align-items: baseline; gap: var(--s-3); margin: 2px 0 0; font: var(--t-2)/1.45 var(--f-text); color: var(--ink-soft); break-before: avoid; }
 .wd-from a { color: inherit; text-decoration: none; min-width: 0; } .wd-from a:hover { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
 .wd-by { font-variant-caps: small-caps; }
 .wd-out { margin-left: auto; flex: none; padding: 0; border: 0; background: none; color: inherit; font: var(--t-1)/1.5 var(--f-label); opacity: 0; cursor: pointer; }
 .wd:hover .wd-out, .wd:focus-within .wd-out { opacity: 1; } .wd-out:hover { color: var(--ink); text-decoration: underline; }
 @media (hover: none) { .wd-out { opacity: 1; } }
-.wd-means { margin: var(--s-1) 0 0; } .wd-means .lw-ipa { margin: 0; font-size: var(--t-2); }
+.wd-means { margin: var(--s-1) 0 0; break-before: avoid; } .wd-ipa { margin-left: .6em; font-size: var(--t-2); } .wd-means .lw-pos { break-after: avoid; } .wd-means li { break-inside: avoid; }
 .wd-means .lw-entry { padding: 0 0 var(--s-2); } .wd-means .lw-none { padding: 0; } .wd-means .lw-body { overflow: clip; }
+.wd-blank { height: 1px; break-before: column; }
 .wd-foot { display: flex; justify-content: space-between; min-height: var(--action-h); align-items: center; margin: 0 calc(-1 * var(--s-3)); } .wd-foot .mbt:disabled { opacity: .35; } .wd-foot .mbt[hidden] { display: none; }
 @media (max-width: 1019px) { .wd-run { columns: 1; } .wd-page { padding-inline: var(--s-5); } }
