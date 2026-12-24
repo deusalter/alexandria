@@ -105,7 +105,7 @@ try {
     must((await page.textContent('.mg-to .mg-title')) === 'South wall', await page.textContent('.mg-to'));
     must((await page.textContent('.mg-to .mg-say')) === 'Warm by noon.', 'it does not say how that note begins');
     await page.waitForFunction(() => document.querySelector('.mg path'));
-    must(await level(), 'it is not level with its line');
+    await waitForCondition(level, 'it is not level with its line');
     await page.click('.sheet .md-block', { position: { x: 4, y: 8 } });
     await page.waitForSelector('.md-edit:focus');
     await page.keyboard.press('Escape');
@@ -127,7 +127,8 @@ try {
     await page.waitForFunction(() => document.querySelector('.mg path'));
     await page.evaluate(() => { const s = document.querySelector('.ns.scroller'); s.scrollTop = s.scrollHeight; });
     await page.focus('.mg-to');
-    const where = () => page.evaluate(() => Math.round(document.querySelector('.ns.scroller').scrollTop));
+    // What you see stays: the last line's place. Not the scroll position, which moves as paragraphs above are measured.
+    const where = () => page.evaluate(() => Math.round([...document.querySelectorAll('.sheet > .md-block')].at(-1).getBoundingClientRect().top));
     await page.waitForFunction(() => new Promise(done => { const s = document.querySelector('.ns.scroller'), was = s.scrollTop; requestAnimationFrame(() => requestAnimationFrame(() => done(was > 500 && s.scrollTop === was))); }));
     const was = await where();
     // Asked in the same moment as it is drawn: a note is level with its line then too, not only a frame later.
@@ -135,7 +136,7 @@ try {
     come();
     await page.waitForSelector('.mg-named');
     const now = await page.evaluate(async () => { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return [document.activeElement.className.split(' ')[0], window.__level]; });
-    must(Math.abs((await where()) - was) < 2, `the page went from ${was} to ${await where()}`);
+    must(Math.abs((await where()) - was) < 2, `the last line went from ${was} to ${await where()}`);
     must(now[0] === 'mg-to', 'the keyboard went to ' + now[0]);
     must(now[1].length && now[1].every(Boolean), 'drawn again, it was not level: ' + now[1]);
     await page.unroute(mentions);

@@ -6,29 +6,38 @@ import { ask, b, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
-    together where there is room for them. A thread runs from the edge of the page, never over your words. */
-export function margin(P, n, scroll, body) {
+    together where there is room for them. A thread runs from the edge of the page, never over your words.
+    written: as in sheet.js, for the line you are writing in. */
+export function margin(P, n, scroll, body, written = () => null) {
   const box = h('div', { class: 'mg' }),
     lines = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   let out = [],
     into = [],
     frame = 0,
+    held = false, // the mouse is down here: nothing moves, and nothing is drawn anew
+    waits = false,
     own = 0, // how far it has been turned beyond the end of the page
     redrawn = false; // the keyboard is being put back after all of it was drawn again
   const later = () => (frame ||= requestAnimationFrame(place));
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
     last = now;
+    if ((waits = held)) return;
     if (body && P.path && calledBy() !== asked) {
       named = []; // a new name is written in other places
       mentions();
     }
-    const seen = new Set();
+    const seen = new Map();
     out = [];
     for (const l of body ? now.outgoingLinks || [] : []) {
       const path = l.resolvedPath;
-      if (!path || path === P.path || !isNote(path) || seen.has(path) || /embed/.test(l.kind)) continue;
-      seen.add(path);
+      if (!path || path === P.path || !isNote(path) || /embed/.test(l.kind)) continue;
+      if (seen.has(path)) {
+        seen.get(path).push(l.raw);
+        continue;
+      }
+      const ways = [l.raw];
+      seen.set(path, ways);
       const href = toNote(path),
         el = h(
           'a',
@@ -38,7 +47,7 @@ export function margin(P, n, scroll, body) {
         ),
         lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
       for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
-      out.push({ href, el });
+      out.push({ href, el, ways });
     }
     const all = now.backlinks || [];
     into = (all.length > FEW + 1 && !more ? all.slice(0, FEW) : all).map(l => ({
@@ -83,9 +92,9 @@ export function margin(P, n, scroll, body) {
         }, 'mg-more'),
       });
     // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
-    const held = document.activeElement,
-      at = [...box.querySelectorAll('a, button')].indexOf(held),
-      was = at < 0 ? null : [called(held), held.textContent];
+    const had = document.activeElement,
+      at = [...box.querySelectorAll('a, button')].indexOf(had),
+      was = at < 0 ? null : [called(had), had.textContent];
     box.replaceChildren(lines, ...into.map(x => x.el), ...out.map(x => x.el)); // Tab goes to what leads here first
     // At once, not in the next frame: until then all of it stands at the head of the margin, for whoever asks where it is.
     if (box.isConnected) place();
@@ -140,24 +149,36 @@ export function margin(P, n, scroll, body) {
     say({ ...last, backlinks: note.backlinks });
     await mentions();
   }
-  const linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => a.getAttribute('href').split('?')[0] === href) : []);
+  const hrefOf = a => a.getAttribute('href').split('?')[0],
+    linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => hrefOf(a) === href) : []);
   function place() {
     frame = 0;
-    if (!box.isConnected) return;
+    if (!box.isConnected || held) return;
     if (body) sameName(body, P);
+    if (!box.offsetWidth) return; // it is not shown
     const top = P.side.getBoundingClientRect().top,
       gone = scroll.scrollTop,
       u = box.offsetWidth / 244,
       gap = 24 * u,
       taken = [],
-      threads = [];
+      threads = [],
+      now = written(out.map(x => x.ways)),
+      field = now?.box.getBoundingClientRect().top,
+      drawn = Map.groupBy(body && out.length ? body.querySelectorAll('a.wl') : [], hrefOf);
     let end = 30 * u;
-    for (const x of out) {
-      const a = linksTo(x.href)[0],
-        r = a && a.getClientRects()[0];
+    for (const [i, x] of out.entries()) {
+      // A link you are changing stays where it was until it is saved, and known again.
+      x.at = now && (now.lines[i] || (x.at?.box === now.box ? x.at : null));
+      if (x.at) x.at.box = now.box;
+      const a = drawn.get(x.href)?.find(a => a.getClientRects().length),
+        here = x.at && !(a && a.compareDocumentPosition(now.box) & 4), // 4: the field comes after it
+        r = here ? { top: field + x.at.y, height: x.at.high } : a?.getClientRects()[0];
       x.el.hidden = !r;
-      if (!r) continue;
-      const line = r.top + r.height / 2 - top + gone,
+      x.line = r && r.top + r.height / 2 - top + gone;
+    }
+    // The first link to a note can be folded away, and the next one stand further down: they go by where they stand.
+    for (const x of out.filter(x => x.line != null).sort((a, b) => a.line - b.line)) {
+      const { line } = x,
         want = line - 14 * u;
       x.el.classList.remove('short');
       if (end - want > 90 * u) x.el.classList.add('short'); // a line with many links: their names are enough
@@ -216,8 +237,20 @@ export function margin(P, n, scroll, body) {
     grows.observe(body);
     grows.observe(P.side);
     drawn.observe(body, { childList: true });
+    body.addEventListener('input', later);
     P.stop.push(() => (grows.disconnect(), drawn.disconnect(), cancelAnimationFrame(frame)));
   }
+  // When you press something here, the words you were writing in are drawn. What you pressed holds still until you let go.
+  box.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    held = true;
+    const free = () => {
+      held = false;
+      for (const over of LET_GO) removeEventListener(over, free);
+      setTimeout(() => box.isConnected && (waits ? say(last) : later())); // after the press has been taken
+    };
+    for (const over of LET_GO) addEventListener(over, free);
+  });
   scroll.addEventListener('scroll', follow, { passive: true });
   P.side.addEventListener('wheel', e => move(e.deltaY), { passive: true });
   P.leaf.addEventListener('wheel', e => (e.deltaY > 0 ? left() < 1 : scroll.scrollTop < 1) && turn(e.deltaY), { passive: true });
@@ -238,6 +271,7 @@ function sameName(body, P) {
   for (const x of body.querySelectorAll('.is-name')) if (x !== first || !same) x.classList.remove('is-name');
   if (same) first.classList.add('is-name');
 }
+const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
 /** A sentence with the words in it that lead here, or could. */
