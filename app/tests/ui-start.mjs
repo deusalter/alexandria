@@ -167,9 +167,8 @@ try {
   await runner.check('and when you close the Studio at once, it knows where the caret stood', async () => {
     const made = await (await fetch(`${srv.baseUrl}/api/manuscripts`, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ title: 'The Lamp', kind: 'essay' }) })).json(), id = (made.manuscript || made).id, caret = async () => (await stateOf(srv))['place.' + id]?.at;
     const page = await visit('/ui/index.html#studio/' + id);
-    await page.click('.cm-content .cm-line:last-child'); await page.keyboard.type('He lit the lamp at dusk.');
+    await page.click('.cm-content'); await page.keyboard.type('He lit the lamp at dusk.');
     await until('the archive has the caret', async () => await caret() >= 24); const was = await caret();
-    await page.waitForFunction(() => window.AX.state.page.view.state.selection.main.head > 0);
     await page.keyboard.press('Control+Home'); await page.close({ runBeforeUnload: true });
     await until('the archive has the caret where it went last', async () => await caret() < was);
     await page.context().close();
