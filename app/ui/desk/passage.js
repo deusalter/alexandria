@@ -38,3 +38,7 @@ export function runs(words, instead) {
   return out;
 }
 export const reworded = (words, list) => { let out = '', at = 0; for (const r of list) { out += words.slice(at, r.from) + r.insert; at = r.to; } return out + words.slice(at); };
+
+/** A claim you took from an errand or from two agents is kept among the notes agents proposed, with its passage from there.
+    It is no such note. */
+export const ofErrand = p => !p.source && /^[es]-\d+: /.test(p.reason || '');

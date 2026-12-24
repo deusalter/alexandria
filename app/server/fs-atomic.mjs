@@ -330,7 +330,7 @@ export async function untilKept(work) {
 // What this app itself wrote last of each page and each list of records: how it was on disk then, when that was, and of
 // marks the bytes, and when it last wrote those that are no longer among them. The archive's check tells by it what
 // something else did to a file, a program that stopped while writing perhaps, from what you did here.
-const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/]notes|manuscripts|scholar|summons)[\\/]|[\\/](?:books[\\/][^\\/]+[\\/]meta|state)\.json$/i;
+const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/](?:notes|agents)|manuscripts|scholar|summons|discoveries|privacy|proposals)[\\/]|[\\/](?:books[\\/][^\\/]+[\\/]meta|state)\.json$/i;
 const COPY_RE = /[\\/]\.?trash[\\/]/;
 const MARKS_RE = /[\\/]notes[\\/][^\\/]+\.jsonl$/i;
 const written = new Map();
@@ -526,6 +526,22 @@ export async function copyToTrash(archiveDir, targetPath, opts = {}) {
   delete writeOpts.beforeRename;
   await atomicWriteFile(trashPath, buf, writeOpts);
   return trashPath;
+}
+
+/**
+ * Write over a file, with a copy of what was there in the trash: the path of that copy. When the file cannot be written
+ * and still is as it was, the copy goes again: it would say that somebody wrote over it.
+ */
+export async function writeOver(archiveDir, file, write) {
+  const kept = await copyToTrash(archiveDir, file);
+  try {
+    await write();
+  } catch (err) {
+    const [now, was] = await Promise.all([file, kept].map((f) => f && fs.readFile(f).catch(() => null)));
+    if (now && was?.equals(now)) await fs.rm(kept).catch(() => {});
+    throw err;
+  }
+  return kept;
 }
 
 /**

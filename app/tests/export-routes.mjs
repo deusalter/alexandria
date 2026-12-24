@@ -607,6 +607,37 @@ try {
     });
     assert.equal(restRes.status, 200);
   });
+
+  await check('Why the backup of the day could not be made is told until that is over', async () => {
+    const folder = path.join(tmpRoot, 'one a day'), away = folder + ' elsewhere';
+    const ask = async (method, at, body) => (await fetch(emptyUrl + at, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })).json();
+    const set = (body) => ask('PUT', '/api/backup/settings', body), told = async () => [(await ask('GET', '/api/backup/settings')).failed?.error, !!(await ask('GET', '/api/archive/check')).noBackup], GONE = ['The folder is not there.', true], OVER = [undefined, false];
+    await set({ folder });
+    assert.ok((await ask('POST', '/api/backup', { save: true })).filename, 'it holds one');
+    await fs.rename(folder, away);
+    await fs.writeFile(path.join(emptyArchiveDir, 'backup-settings.json'), JSON.stringify({ enabled: false, folder, lastBackupAt: '2026-01-02T03:04:05.000Z' }));
+    assert.equal((await set({ enabled: true, runNow: true })).failed.error, GONE[0]);
+    assert.deepEqual(await told(), GONE, 'also when you come back');
+    await fs.rename(away, folder);
+    assert.deepEqual(await told(), OVER, 'the folder is there again');
+    await fs.rename(folder, away);
+    assert.deepEqual(await told(), GONE, 'and away again');
+    await set({ folder: away });
+    assert.deepEqual(await told(), OVER, 'another folder was chosen');
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      const shut = path.join(tmpRoot, 'nothing gets in'), SHUT = ['Nothing can be written in the folder.', true];
+      await set({ folder: shut, enabled: false });
+      await fs.chmod(shut, 0o555);
+      assert.equal((await set({ enabled: true, runNow: true })).failed.error, SHUT[0]);
+      assert.deepEqual(await told(), SHUT, 'it stays so');
+      await set({ enabled: false });
+      assert.deepEqual(await told(), OVER, 'none is due');
+      await set({ enabled: true });
+      await fs.chmod(shut, 0o755);
+      assert.equal((await set({ enabled: true, runNow: true })).scheduled.ran, true, 'and now it is made');
+      assert.deepEqual(await told(), OVER);
+    }
+  });
 } finally {
   if (srv) await srv.close().catch(() => {});
   if (emptySrv) await emptySrv.close().catch(() => {});

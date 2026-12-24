@@ -473,19 +473,44 @@ export async function discoverUnlistedChapters(
   return discovered;
 }
 
+/** Which file a chapter has: `chapters` are those of the draft now, and `give` tells of a name that one gets. */
+export function fileOwners(chapters) {
+  const key = (name) => name.normalize('NFC').toLowerCase(), owners = new Map();
+  for (const c of chapters) if (typeof c?.file === 'string' && c.file && !owners.has(key(c.file))) owners.set(key(c.file), Number(c.n));
+  return { give: (name, n) => owners.set(key(name), Number(n)), another: (name, n) => (owners.get(key(name)) ?? Number(n)) !== Number(n) };
+}
+
 /**
- * The name for the file of a chapter: what its title says (`wanted`), unless a file of yours has that name. Then the chapter
- * keeps its own until that one is gone. What an interrupted save left under the name has the chapter's words, those it had
- * or those it gets now (`next`), and is not in the way.
+ * The name for the file of a chapter: what its title says (`wanted`), unless a file of yours has that name, or another chapter
+ * (`theirs`), whatever is in it. Then the chapter keeps its own until that one is gone. What an interrupted save left under the
+ * name has the chapter's words, those it had or those it gets now (`next`), and is not in the way. One that comes back has none
+ * now: it gets the one it had then (`had`), or, when that is taken too, one with a number behind.
  */
-export async function chapterNameBeside(msDir, wanted, own, next = null) {
-  if (!own || isSameFileName(own, wanted)) return wanted;
+export async function chapterNameBeside(msDir, wanted, own, { next = null, had = null, theirs = () => false } = {}) {
   const read = (name) => fs.readFile(safeResolve(msDir, name)).catch((err) => {
     if (err?.code === 'ENOENT') return null;
     throw err;
   });
-  const [there, mine] = [await read(wanted), await read(own)];
-  return !there || !mine || there.equals(mine) || next?.equals(there) ? wanted : own;
+  if (own && !theirs(own)) {
+    if (isSameFileName(own, wanted)) return wanted;
+    if (theirs(wanted)) return own;
+    const there = await read(wanted);
+    if (!there || next?.equals(there)) return wanted;
+    const mine = await read(own);
+    return !mine || there.equals(mine) ? wanted : own;
+  }
+  const free = async (name) => {
+    if (theirs(name)) return false;
+    const there = await read(name);
+    return !there || Boolean(next?.equals(there));
+  };
+  if (!own && !had && !theirs(wanted)) return wanted;
+  if (await free(wanted)) return wanted;
+  if (had && await free(had)) return had;
+  for (let i = 2; ; i++) {
+    const name = wanted.replace(/\.md$/i, `-${i}.md`);
+    if (await free(name)) return name;
+  }
 }
 
 /**
@@ -509,7 +534,7 @@ export async function trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile
 }
 
 /**
- * The chapters of a draft as the Studio shows them, in the order of the book: `[{ id, n, file }]`. First those that
+ * The chapters of a draft as the Studio shows them, in the order of the book: `[{ id, n, title, file }]`. First those that
  * `manuscript.json` names (`file` is null when it is missing), then the files that you put there yourself.
  */
 export async function chapterFilesOf(archiveDir, msId, meta) {
@@ -523,8 +548,9 @@ export async function chapterFilesOf(archiveDir, msId, meta) {
     if (!ch || typeof ch !== 'object') continue;
     const found = await findChapterFileOnDisk(msDir, ch, entries);
     if (found) used.add(found.file);
-    chapters.push({ id: ch.id || null, n: ch.n != null ? Number(ch.n) : null, file: found?.file || null });
+    const n = Number(ch.n) >= 1 ? Number(ch.n) : null;
+    chapters.push({ id: ch.id || (Number.isInteger(n) ? formatChapterId(msId, n) : null), n, title: ch.title || '', file: found?.file || null });
   }
   const own = await discoverUnlistedChapters(archiveDir, msId, msDir, chapters, used, mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1);
-  return [...chapters, ...own.map(({ id, n, file }) => ({ id, n, file }))];
+  return [...chapters, ...own.map(({ id, n, title, file }) => ({ id, n, title, file }))];
 }

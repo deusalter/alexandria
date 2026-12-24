@@ -784,6 +784,37 @@ export function noteIdsBefore(ref) {
 }
 
 /**
+ * Before the marks of an earlier day come back (`then`) in place of those of now, both the text of their file: one that
+ * has got another id since, and is private under that one, is private under its old id too.
+ */
+export async function keepPrivateBack(archiveDir, now, then) {
+  const { items } = await getExclusions(archiveDir);
+  const renamed = items.filter((x) => noteIdsBefore(x.ref).length);
+  if (!renamed.length) return;
+  const marks = (text) => String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).flatMap((line) => {
+    try {
+      const m = JSON.parse(line);
+      return typeof m?.id === 'string' ? [m] : [];
+    } catch {
+      return [];
+    }
+  });
+  const here = marks(now);
+  const kin = (a, b) => Boolean(a.uids?.some((u) => b.uids?.includes(u)));
+  const same = (a, b) => a.id === b.id && a.quote === b.quote && a.note === b.note;
+  for (const m of marks(then)) {
+    if (items.some((x) => x.ref === m.id) || here.some((x) => same(x, m))) continue; // it says itself what it is
+    const hidden = renamed.filter((x) => noteIdsBefore(x.ref).includes(m.id)).map((x) => x.ref);
+    if (!hidden.length) continue;
+    // Two versions of one mark were both kept, and one is private: who can say which of the two these words became. It is
+    // open only when each private one is here and is another mark. Of one that was thrown away nobody can say that.
+    const another = (id) => here.some((x) => x.id === id) && here.every((x) => x.id !== id || (x.uids?.length && !kin(x, m)));
+    if (here.some((x) => x.id === m.id && kin(x, m)) && hidden.every(another)) continue;
+    await setExclusion(archiveDir, m.id, true, { kind: 'note', label: String(m.note || m.quote || '').trim().slice(0, 80) });
+  }
+}
+
+/**
  * The rule that keeps a page private because of another one it may be a copy of, or null:
  * - a note whose name a sync program gives to copies, when the note of that name is private, also when that
  *   note is gone;
