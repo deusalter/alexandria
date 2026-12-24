@@ -175,7 +175,8 @@ try {
   await runner.check('the key of a place leads into its page from everything in the bar', async () => {
     for (const from of ['#to-search', '#ask', '#to-settings', '.wordmark']) for (const [key, place] of [['1', 'library'], ['Alt+5', null]]) {
       if (!place && from !== '#ask') continue; // held with Alt it is the same key
-      await open(page, '#settings'); await page.locator(from).focus(); await page.keyboard.press(key);
+      await open(page, '#settings'); await page.keyboard.press('Tab'); // two figures in a row would be typing
+      await page.locator(from).focus(); await page.keyboard.press(key);
       await page.waitForFunction((was) => document.documentElement.dataset.surface !== 'settings' && (!was || document.documentElement.dataset.surface === was), place);
       await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), `from ${from} with ${key} the keyboard is still in the bar`);
     }
