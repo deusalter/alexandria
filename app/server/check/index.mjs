@@ -510,6 +510,7 @@ export function noteCheckActivity(archiveDir) {
 export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   const a = of(archiveDir);
   a.stopped = false;
+  a.stopping = null;
   a.isBusy = isBusy;
   clearStaging(a.dir);
   const first = () => {
@@ -524,9 +525,13 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   a.timers = [setTimeout(first, START_MS).unref(), setInterval(() => look().catch(() => {}), LOOK_MS).unref()];
 }
 
+/** Stopped once: who stops it again waits for the same end, so that nothing is written after the app has closed. */
 export async function stopCheckScheduler(archiveDir) {
   const a = archives.get(path.resolve(archiveDir));
-  if (!a) return;
+  if (a) await (a.stopping ??= stop(a));
+}
+
+async function stop(a) {
   a.stopped = true;
   for (const t of a.timers) clearTimeout(t);
   a.timers = [];
