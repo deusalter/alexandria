@@ -91,9 +91,9 @@ const GENERAL_ARRANGE_RE = new RegExp(
 // Place-specific short commands on non-reading surfaces (library, memory, discovery).
 const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
 // On the morning page: what leads it, and what stands on it. A question is answered in words, unless it only asks politely.
-const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out|put\b.*\b(?:first|last|top|away|aside|lead|before|after|beside))\b/i;
+const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out)\b/i;
 // Said straight out, where a thing on it goes. "I want to move the storm to chapter two" is about your book, and "take me back" about you.
-const MOVES_RE = /^\s*(?:(?:please|now|and|then|(?:can|could|would|will)\s+you)\s+)*(?:put|move|set|bring|take)\s+(?!me\b|us\b).*\b(?:first|last|top|bottom|foot|head|left|right|under|below|above|over|next\s+to|up|down|off|away|aside|lead|before|after|beside|back)\b/i;
+const MOVES_RE = /^\s*(?:(?:please|now|and|then|(?:can|could|would|will)\s+you)[\s,]+)*(?:put|move|set|bring|take)\s+(?!me\b|us\b).*\b(?:first|last|top|bottom|foot|head|left|right|under|below|above|over|next\s+to|up|down|off|away|aside|lead|before|after|beside|back)\b/i;
 const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:tell|explain|define|translate|is|are|was|were|am|do|does|did|have|has|had|should|which|what|whose|how)\b)/is;
 
 // A target for a manuscript: "ninety thousand words by March", "500 words a day".

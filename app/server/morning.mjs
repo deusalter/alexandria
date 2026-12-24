@@ -64,6 +64,14 @@ function forAgents(body, open) {
   // Each is found in the words as they stand: a note may begin in a paragraph that is left out, and end below it.
   return struck(body, NOTES).replace(/[^\0]+/g, (part, at) => quoted.slice(at, at + part.length));
 }
+/** What stands in a chapter and is not its words: a caption is not read on from, and neither is a heading. */
+const NOT_WORDS = /^(h|image|table|break|pdf-page|chapter-marker)$/;
+/** The paragraph you are at in a chapter: the one under it, if you stopped at a picture or a heading, or have only just opened it. */
+function paragraphAt(blocks, place) {
+  const at = Math.max(0, blocks.findIndex((b) => b.id === place?.block)), words = (b) => b.text && !NOT_WORDS.test(b.kind);
+  const under = blocks.findIndex((b, i) => i >= at && words(b));
+  return under < 0 ? { at, here: blocks.slice(0, at).reverse().find(words) } : { at: under, here: blocks[under] };
+}
 /** Whether words lie further on in a book you have opened than where you stopped in it. What you marked you have read. No agent sets such a passage on your page, made ahead or asked for. */
 const furtherOn = (archive, state) => ({ ref, quote } = {}) => {
   const texts = archive.texts || [], text = texts.find((t) => (t.blocks || []).some((b) => b.id === ref)), last = String(state['last.reader'] || '');
@@ -71,9 +79,7 @@ const furtherOn = (archive, state) => ({ ref, quote } = {}) => {
   const book = texts.filter((t) => t.workId === text.workId), place = state[`place.${text.workId}`];
   const begun = book.find((t) => t.id === place?.textId) || book.find((t) => t.id === last) || (last === text.workId ? book[0] : null);
   if (!begun || (archive.annotations || []).some((a) => a.target === ref && whole(a.quote || '', String(quote || '').trim()))) return false;
-  const nth = (t, id) => Math.max(0, t.blocks.findIndex((b) => b.id === id));
-  // Opened, and nowhere in it yet: you are at its first words, which may stand under a picture.
-  return text === begun ? nth(text, ref) > (place?.block ? nth(text, place.block) : text.blocks.findIndex((b) => b.text)) : book.indexOf(text) > book.indexOf(begun);
+  return text === begun ? text.blocks.findIndex((b) => b.id === ref) > paragraphAt(text.blocks, place).at : book.indexOf(text) > book.indexOf(begun);
 };
 /** The same for whoever checks a page you asked for (server/arrange.mjs, server/agents/threads.mjs): null when no passage is set on it. */
 export async function unreadIn(archiveDir, directives) {
@@ -102,8 +108,8 @@ async function gather(archiveDir, archive, state, day) {
   const place = work && state[`place.${work.id}`], text = work && ((archive.texts || []).find((t) => t.id === place?.textId) || inHand || archive.texts.find((t) => t.workId === work.id));
   if (text) {
     kinds.push('reading');
-    const blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.findIndex((b) => b.id === place?.block));
-    if (open(text.id) && open(work.id)) items.push({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, text: blocks.slice(Math.max(0, i - 4), i + 1).map((b) => `[${b.id}] ${b === blocks[i] ? round(b.text, place?.at || 0, 900) : cut(b.text, 700)}`).join('\n'), what: `The page they stopped reading at, in [${blocks[i]?.id}]` });
+    const { here } = paragraphAt(text.blocks || [], place), blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.indexOf(here));
+    if (open(text.id) && open(work.id)) items.push({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, text: blocks.slice(Math.max(0, i - 4), i + 1).map((b) => `[${b.id}] ${b === blocks[i] ? round(b.text, (b.id === place?.block && place.at) || 0, 900) : cut(b.text, 700)}`).join('\n'), what: `The page they stopped reading at, in [${blocks[i]?.id}]` });
   }
   const finds = all.filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
   if (finds.length) kinds.push('found');
