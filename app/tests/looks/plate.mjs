@@ -9,7 +9,11 @@ export async function prepare(dir) {
 }
 export default async ({ page, shot }) => {
   const id = 't-on-the-origin-of-species-by-means-of-natural-selection-4';
-  await page.evaluate((id) => AX.state.page.flow.go(id, { block: id + ':901', top: .1 }), id); await page.waitForFunction(() => document.querySelectorAll('.plate img[role=button]').length > 1);
+  const inView = () => page.evaluate(() => { const i = document.querySelector('.plate img[role=button]'), b = i?.getBoundingClientRect(); return { top: b && Math.round(b.top), tall: b && Math.round(b.height), chapter: AX.state.page?.flow?.active?.id, place: AX.state.page?.flow?.place()?.block, plates: document.querySelectorAll('.plate img[role=button]').length }; });
+  const tell = [await inView()];
+  const went = await page.evaluate((id) => AX.state.page.flow.go(id, { block: id + ':901', top: .1 }).then(() => 'went', (e) => e.message), id); tell.push(went, await inView());
+  await page.waitForFunction(() => document.querySelectorAll('.plate img[role=button]').length > 1); tell.push(await inView());
+  if (!(tell.at(-1).top > 0 && tell.at(-1).top < 700)) { await new Promise((r) => setTimeout(r, 1500)); tell.push(await inView()); await page.evaluate((id) => AX.state.page.flow.go(id, { block: id + ':901', top: .1 }), id); tell.push('again', await inView()); if (!(tell.at(-1).top > 0 && tell.at(-1).top < 700)) throw new Error(JSON.stringify(tell)); console.log('SECOND TIME', JSON.stringify(tell)); }
   await shot('page'); const box = await page.locator('.plate img[role=button]').first().boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   const rest = () => page.waitForFunction(() => { const e = document.querySelector('.near-plate'); return !e.getAnimations({ subtree: true }).length; }); await rest(); await shot('whole');
   const b = await page.locator('.near-pic').boundingBox(); await page.mouse.click(b.x + b.width * .3, b.y + b.height * .3); await rest(); await shot('closer');
