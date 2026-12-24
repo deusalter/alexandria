@@ -1,5 +1,6 @@
 /* The words you looked up in your books, set as a leaf of a dictionary: the newest first, each with the sentence it stood in.
    A press on a word gives its meaning again; the book under it leads to its place. The leaf turns, and never scrolls. */
+import { printed } from '../../reader/printed.js';
 import { fold, meaning } from '../../reader/word.js';
 import { A, api } from '../archive.js';
 import { h } from '../dom.js';
@@ -10,10 +11,12 @@ const month = d => d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric
 const escaped = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 let left = null; // the word you went to its book from: Back brings its leaf
 
-/** The sentence as it stands in the book, with the word in it set apart. */
-function said(w) {
-  const lines = String(w.quote || '').replace(/ …$/, '\u00a0…').split('\n'), met = w.met && new RegExp(`(?<![\\p{L}\\p{N}])(${escaped(w.met).replace(/\s+/g, '\\s+')})(?![\\p{L}\\p{N}])`, 'gu');
-  return lines.flatMap((l, i) => [i ? h('span', { class: 'wd-line' }, ' / ') : null, ...(met ? l.split(met).map((part, k) => (k % 2 ? h('b', null, part) : part)) : [l])]);
+/** The sentence as it stands in the book, drawn with a printer's marks, with the word in it set apart. One mark stands for one mark: the word is found in the book's own letters. */
+function said(w, lang) {
+  const own = String(w.quote || ''), shown = printed(own, lang).replace(/ …$/, '\u00a0…'), met = w.met && new RegExp(`(?<![\\p{L}\\p{N}])${escaped(w.met).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'gu'), out = []; let at = 0;
+  const plain = to => { shown.slice(at, to).split('\n').forEach((l, i) => out.push(i ? h('span', { class: 'wd-line' }, ' / ') : null, l)); at = to; };
+  for (const m of met ? own.matchAll(met) : []) { plain(m.index); at += m[0].length; out.push(h('b', null, shown.slice(m.index, at))); }
+  plain(shown.length); return out;
 }
 
 export async function words(P, ctx) {
@@ -39,7 +42,12 @@ export async function words(P, ctx) {
     guide.forEach((el, i) => { el.textContent = here.at(i ? -1 : 0)?.textContent || ''; });
     turn.forEach((b, i) => { const no = i ? at === end : !at; if (no && b === document.activeElement) turn[1 - i].focus(); b.disabled = no; b.hidden = !end; });
   }
-  const again = () => { if (!gone && page.isConnected) to(at); };
+  const again = () => { if (!gone && page.isConnected) { whole(); to(at); } };
+  // No word is divided over the end of a column: an entry that goes over it has whole words only. What comes after it may move, and is looked at again.
+  function whole() {
+    for (const el of run.querySelectorAll('.wd.over')) el.classList.remove('over');
+    for (let n = 0; n < 6; n++) { const more = [...run.querySelectorAll('.wd:not(.over)')].filter(el => el.getClientRects().length > 1); if (!more.length) return; for (const el of more) el.classList.add('over'); }
+  }
 
   async function open(w, el, b) {
     const was = el.querySelector('.wd-means'); if (was) { was.remove(); el.querySelector('.wd-ipa')?.remove(); el.classList.remove('open'); b.setAttribute('aria-expanded', 'false'); return again(); }
@@ -50,7 +58,7 @@ export async function words(P, ctx) {
       const ipa = entries.flatMap(e => e.groups || []).flatMap(g => g.ipa || [])[0]?.value, means = h('div', { class: 'wd-means' }, entries.length ? entries.map(e => meaning(e, true)) : h('p', { class: 'lw-none' }, 'Not in the dictionary.'));
       el.querySelector('h3').after(ipa ? h('span', { class: 'lw-ipa wd-ipa' }, `/${ipa}/`) : '', means); el.classList.add('open'); b.setAttribute('aria-expanded', 'true');
       for (const one of means.querySelectorAll('.lw-entry')) fold(one);
-      to(leafOf(b));
+      whole(); to(leafOf(b));
     } catch (e) { toast(e.message, 6000); } finally { b.ariaBusy = null; }
   }
 
@@ -65,9 +73,9 @@ export async function words(P, ctx) {
   function entry(w) {
     const book = A.get(w.workId), by = book?.author || '', called = book ? book.short || book.title : w.title, last = by.split(' ').at(-1), name = last && called.startsWith(last + ', ') ? called.slice(last.length + 2) : called;
     // "Emerson, Essays" is Essays, after the author's name.
-    const from = [by ? h('span', { class: 'wd-by' }, by) : null, by ? ', ' : null, h('cite', null, name)];
-    const el = h('article', { class: 'wd', 'data-id': w.id }, h('h3', null, h('button', { type: 'button', class: 'wd-word', 'aria-expanded': 'false', ...runs(w.word), onclick: e => open(w, el, e.currentTarget) }, w.word)),
-      h('p', { class: 'wd-said', ...runs(w.quote || '') }, said(w)),
+    const lang = /^en/i.test(book?.lang || book?.language || 'en') ? 'en' : 'und', from = [by ? h('span', { class: 'wd-by' }, by) : null, by ? ', ' : null, h('cite', null, printed(name, lang))];
+    const el = h('article', { class: 'wd', 'data-id': w.id }, h('h3', null, h('button', { type: 'button', class: 'wd-word', 'aria-expanded': 'false', ...runs(w.word), onclick: e => open(w, el, e.currentTarget) }, printed(w.word, lang))),
+      h('p', { class: 'wd-said', ...runs(w.quote || '') }, said(w, lang)),
       h('p', { class: 'wd-from' }, book ? h('a', { href: `#reader/${w.textId}?at=${w.target}&start=${w.start}&end=${w.end}`, onclick: () => { left = w.id; } }, from) : from, h('button', { type: 'button', class: 'wd-out', 'aria-label': `Take out ${w.word}`, onclick: () => out(w, el) }, 'Take out')));
     return el;
   }
@@ -78,7 +86,7 @@ export async function words(P, ctx) {
     P.leaf.querySelector('.mind-empty')?.remove(); let was = '';
     run.replaceChildren(...all.flatMap(w => { const m = w.date ? month(new Date(w.date)) : was, head = m === was ? null : h('h2', null, was = m); return [head, entry(w)].filter(Boolean); }));
     if (!page.isConnected) P.leaf.append(page);
-    to(at);
+    again();
   }
 
   P.leaf.append(h('h1', { class: 'sr-only' }, 'Words')); draw();
