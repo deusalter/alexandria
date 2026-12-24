@@ -49,21 +49,16 @@ function fitHead() {
   }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery' }; // screens of a place, marked in the bar as that place
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery', proposed: 'discovery' }; // screens of a place, marked in the bar as that place
 const DAYS_OF = { notes: 'reader', manuscripts: 'studio' }; // an earlier day of a page is marked as the place of that page
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
-let drawnFor = null; // the address the bar was last drawn for
 function drawHead() {
-  // Drawn again where you are, the keyboard stays on the place in the bar it was on. When you go somewhere, it goes to the page.
-  const on = drawnFor === state.route.hash && document.activeElement?.closest?.('#places a')?.getAttribute('href');
-  drawnFor = state.route.hash;
-  const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
-  const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
-  const bar = document.getElementById('places'), now = h('nav', null, PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name), p.id === (surface === 'days' && !state.route.arg ? null : (surface === 'days' && DAYS_OF[state.route.arg.split('/')[0]]) || WITHIN[surface] || surface))));
-  if (bar.innerHTML !== now.innerHTML || (!on && bar.contains(document.activeElement))) bar.replaceChildren(...now.childNodes); // the same bar is not said again
-  if (on) document.querySelector(`#places a[href="${on}"]`)?.focus({ preventScroll: true });
+  const surface = state.route.surface, prev = behind(), b = document.getElementById('back'), bar = document.getElementById('places');
+  const here = (el, on) => { if (on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
+  // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
+  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
+  PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : (surface === 'days' && DAYS_OF[state.route.arg.split('/')[0]]) || WITHIN[surface] || surface)));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
@@ -83,6 +78,7 @@ const ctx = {
   again: () => render({ restore: landing }),
 };
 let landing = null, booted = false, coming = false; // where the last drawing was to be scrolled to
+let named = ''; // the place last said
 
 function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
@@ -143,14 +139,19 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
     if (booted) {
       const at = document.activeElement;
       // A place that has put you into a part of it that goes by its own name has said where you are.
-      let told = false;
+      const lost = () => { const on = document.activeElement; return !on || on === document.body || !on.isConnected; }, mine = state.place;
+      // One that you came to for a page in it, such as a note, gives the keyboard to that page, past the list beside it.
+      if (mine.leaf && (lost() || at === main)) mine.leaf.focus({ preventScroll: true });
+      let told = mine.leaf === document.activeElement && mine.leaf.getAttribute('aria-label') === placeName(r);
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
-      if (!told) announce(placeName(r));
+      const name = placeName(r);
+      if (!told && !(name === named && at && at !== main && main.contains(at))) announce(name);
+      named = name;
       // A place that puts you into a part of it in a moment does that at once: stopping here first, all of the page would be read on the way.
-      const lost = () => { const on = document.activeElement; return !on || on === document.body || !on.isConnected; }, stand = () => { if (lost()) main.focus({ preventScroll: true }); }, mine = state.place;
+      const stand = () => { if (lost()) main.focus({ preventScroll: true }); };
       if (mine.settling) mine.settling.finally(() => { if (state.place === mine) stand(); }); else if (lost()) stand();
     } else {
-      booted = true;
+      booted = true; named = placeName(r);
     }
   }
 }
@@ -242,7 +243,10 @@ export async function start() {
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
   hand.start();
   wireHead();
-  on('route', o => (o.waits ? drawAgain(o) : render(o)));
+  on('route', o => {
+    if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
+    if (o.waits) drawAgain(o); else render(o);
+  });
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
