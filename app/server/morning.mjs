@@ -64,6 +64,21 @@ function forAgents(body, open) {
   // Each is found in the words as they stand: a note may begin in a paragraph that is left out, and end below it.
   return struck(body, NOTES).replace(/[^\0]+/g, (part, at) => quoted.slice(at, at + part.length));
 }
+/** Whether words lie further on in a book you have opened than where you stopped in it. What you marked you have read. No agent sets such a passage on your page, made ahead or asked for. */
+const furtherOn = (archive, state) => ({ ref, quote } = {}) => {
+  const texts = archive.texts || [], text = texts.find((t) => (t.blocks || []).some((b) => b.id === ref)), last = String(state['last.reader'] || '');
+  if (!text) return false;
+  const book = texts.filter((t) => t.workId === text.workId).sort((a, b) => a.n - b.n), place = state[`place.${text.workId}`];
+  const begun = book.find((t) => t.id === place?.textId) || book.find((t) => t.id === last) || (last === text.workId ? book[0] : null);
+  if (!begun || (archive.annotations || []).some((a) => a.target === ref && whole(a.quote || '', String(quote || '').trim()))) return false;
+  const nth = (t, id) => Math.max(0, t.blocks.findIndex((b) => b.id === id));
+  return text === begun ? nth(text, ref) > nth(text, place?.block) : book.indexOf(text) > book.indexOf(begun);
+};
+/** The same for whoever checks a page you asked for (server/arrange.mjs, server/agents/threads.mjs): null when no passage is set on it. */
+export async function unreadIn(archiveDir, directives) {
+  const sets = (directives || []).some((d) => typeof d?.verb === 'string' && d.verb.trim() === 'morning.compose' && d.params?.passage);
+  return sets ? furtherOn(...(await Promise.all([loadArchive(archiveDir), theState(archiveDir)]))) : null;
+}
 
 /** Whether you stopped at a place mornings ago and have not been there since: the page has let it rest (ui/js/morning.js), and so does one made ahead. */
 const rests = (state, kind, ...keys) => state.morning?.page?.rests?.[kind] === JSON.stringify(keys.map((k) => state[k] ?? null));
@@ -127,7 +142,7 @@ function brief({ items, kinds, before, lastLed = null, now = '' }) {
     '- Lead with what is most alive in what follows, and let the rest answer it. Three things that belong together are better than four that do not.',
     lastLed && can.length ? `- Not ${lastLed}: it led the last page.` : null,
     passages ? '- A passage only when it speaks to something else on the page. Copy it exactly, whole sentences, from what they marked.' : null,
-    '- They have not read on from where they stopped: ask nothing that gives away what comes after it, also when you know the book.',
+    '- They have not read on from where they stopped: ask nothing that gives away what comes after it, also when you know the book, and set no passage from there.',
     '- Always ask one question. It is yours and is signed with your name: the question a friend would ask who has read all this. One plain sentence of at most 25 words, to them as "you", about something particular in it, that only they can answer. No greeting, praise or advice, nothing a teacher would ask about a text, nothing that claims to know how they feel, and no person, thing or event that is not in what follows.',
     '- Never write in their voice, and never finish, mend or quote wrongly what they wrote.',
     '- "about" and "ref" are ids from below, in square brackets. Nothing else exists.',
@@ -153,7 +168,7 @@ function promptFor({ day, wrong, ...what }) {
 /** Whether these words stand in what was marked, and neither begin nor end inside a word. */
 const whole = (marked, words) => { const at = words ? marked.indexOf(words) : -1; return at >= 0 && !/[\p{L}\p{N}]{2}/u.test(marked.slice(Math.max(0, at - 1), at + 1)) && !/[\p{L}\p{N}]{2}/u.test(marked.slice(at + words.length - 1, at + words.length + 1)); };
 /** The reply as a directive the page can carry out, or why not. */
-async function check(raw, { agent, day, archive, items, kinds, before, lastLed }) {
+async function check(raw, { agent, day, archive, unread, items, kinds, before, lastLed }) {
   const got = extractJsonObjectWithPredicate(raw, (o) => typeof o.lead === 'string');
   if (!got.ok) return { wrong: `it was not the JSON object asked for (${got.error}).` };
   const { lead, side, order, found, passage, question, why } = got.value;
@@ -170,7 +185,7 @@ async function check(raw, { agent, day, archive, items, kinds, before, lastLed }
   if (lead === lastLed && kinds.length) return { wrong: `“${lead}” led the last page. Let something else lead.` };
   const params = { day, lead, ...(['left', 'right'].includes(side) ? { side } : {}), order: [...shown].slice(1, 4), ...(shown.has('found') ? { found } : {}), ...(shown.has('passage') ? { passage: { ref: passage.ref, quote: passage.quote } } : {}), question: { text: question.text.trim(), about: question.about } };
   if (!shown.has('question')) params.order = [...params.order.slice(0, 2), 'question'];
-  const { valid, refused } = await validateDirectives([{ agent, verb: 'morning.compose', target: { surface: 'morning' }, params, why: typeof why === 'string' ? why.trim().slice(0, 240) : '' }], { scope: 'shell', agent, archiveIndex: buildArchiveRefIndex(archive) });
+  const { valid, refused } = await validateDirectives([{ agent, verb: 'morning.compose', target: { surface: 'morning' }, params, why: typeof why === 'string' ? why.trim().slice(0, 240) : '' }], { scope: 'shell', agent, archiveIndex: buildArchiveRefIndex(archive), unread });
   return refused.length || !valid.length ? { wrong: refused[0]?.reason || 'it could not be used.' } : { directive: valid[0] };
 }
 
@@ -221,7 +236,7 @@ export async function composeMorning(archiveDir, { day, agent = 'claude', date, 
       if (e?.dispatched === false) await releaseUsageSlot(archiveDir, slot.slotId);
       throw e;
     }
-    const got = await check(raw, { agent, day, archive, items, kinds, before, lastLed });
+    const got = await check(raw, { agent, day, archive, unread: furtherOn(archive, state), items, kinds, before, lastLed });
     if (got.directive) {
       const page = { day, at: new Date(now).toISOString(), agent, stands: stands(state), do: [got.directive] };
       await ensureDir(safeResolve(archiveDir, 'mornings'));
