@@ -98,6 +98,7 @@ function say(dir, items) {
 export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   const a = of(archiveDir);
   a.stopped = false;
+  a.stopping = null;
   a.running++;
   return inTurn(a, async () => {
     if (a.stopped) throw new Error('The check was stopped.');
@@ -510,6 +511,7 @@ export function noteCheckActivity(archiveDir) {
 export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   const a = of(archiveDir);
   a.stopped = false;
+  a.stopping = null;
   a.isBusy = isBusy;
   clearStaging(a.dir);
   const first = () => {
@@ -524,15 +526,18 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   a.timers = [setTimeout(first, START_MS).unref(), setInterval(() => look().catch(() => {}), LOOK_MS).unref()];
 }
 
-export async function stopCheckScheduler(archiveDir) {
+/** Closing asks for it twice, and waits only once: what is written then is written the first time. */
+export function stopCheckScheduler(archiveDir) {
   const a = archives.get(path.resolve(archiveDir));
-  if (!a) return;
+  if (!a) return Promise.resolve();
   a.stopped = true;
-  for (const t of a.timers) clearTimeout(t);
-  a.timers = [];
-  await a.worker?.terminate();
-  await a.queue;
-  await keepWritten(a.dir).catch(() => {});
+  return (a.stopping ||= (async () => {
+    for (const t of a.timers) clearTimeout(t);
+    a.timers = [];
+    await a.worker?.terminate();
+    await a.queue;
+    await keepWritten(a.dir).catch(() => {});
+  })());
 }
 
 /** What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. */
