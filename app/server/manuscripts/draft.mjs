@@ -25,7 +25,6 @@ import {
   formatChapterId,
   formatChapterKey,
   hashBytes,
-  isManuscriptId,
   isSameFileName,
   listDirSafe,
   lastNumberIn,
@@ -535,12 +534,8 @@ async function buildDraftResponse(archiveDir, msId) {
   return { manuscript, texts, nextN, undo, orderRev: orderRevOf(meta) };
 }
 
-/**
- * Give the chapters of a draft the names that an import from Obsidian had for them when it was cut off. Until then the
- * words of such a chapter are in a file that nothing else reads: not an export, a backup, a kept day or the search.
- */
-export async function finishRenames(archiveDir, msId) {
-  if (!isManuscriptId(msId) || isObsidianImportRunning(archiveDir)) return;
+async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
+  if (isObsidianImportRunning(archiveDir)) return;
   const msDir = manuscriptDir(archiveDir, msId);
   const planPath = safeResolve(msDir, '.reorg-plan.json');
   const exists = await fs.stat(planPath).catch(() => null);
@@ -551,19 +546,12 @@ export async function finishRenames(archiveDir, msId) {
   });
 }
 
-/** The same for every draft, when the app starts. One that a locked file holds up is tried again when it is opened. */
-export async function finishAllRenames(archiveDir) {
-  for (const entry of await listDirSafe(safeResolve(archiveDir, 'manuscripts'))) {
-    if (entry.isDirectory()) await finishRenames(archiveDir, entry.name).catch(() => {});
-  }
-}
-
 /**
  * GET /api/manuscripts/:id/draft
  */
 export async function getDraft(archiveDir, msId) {
   assertManuscriptId(msId);
-  await finishRenames(archiveDir, msId);
+  await recoverManuscriptReorgIfIdle(archiveDir, msId);
   return buildDraftResponse(archiveDir, msId);
 }
 

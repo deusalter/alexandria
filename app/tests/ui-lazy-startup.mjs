@@ -104,6 +104,22 @@ try {
     await ctx.close();
   });
 
+  await runner.check('the frame’s own parts have their looks from the start, and any screen but the first waits for every sheet', async () => {
+    const { ctx, page } = await open('#library');
+    // The tab that says a page has two versions is the frame's: it stands on any screen.
+    assert.equal(await page.evaluate(() => {
+      const tab = Object.assign(document.createElement('p'), { id: 'two' });
+      document.getElementById('main').before(tab);
+      const stands = getComputedStyle(tab).position;
+      tab.remove();
+      return stands;
+    }), 'fixed');
+    await page.evaluate(() => window.AX.go('#studio'));
+    await drawn(page, 'studio');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('link[data-lazy^="css/"]')].filter(l => !l.sheet).map(l => l.dataset.lazy)), []);
+    await ctx.close();
+  });
+
   await runner.check('a screen that does not say what it needs still works', async () => {
     const { ctx, page } = await open('#library');
     await page.evaluate(async () => {

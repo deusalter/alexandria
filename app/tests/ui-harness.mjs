@@ -479,8 +479,9 @@ export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs
   throw new Error(lastErr ? `${message} (${lastErr.message})` : message);
 }
 
-/** Brings every theme's sheet, for a check that puts data-theme on the page by hand (ui/js/loader.js keeps the others back). */
-export const dressAll = (page) => page.evaluate(async () => {
-  const [{ dress }, { themeOrder }] = await Promise.all([import('/ui/js/loader.js'), import('/ui/js/themes.js')]);
-  await Promise.all(themeOrder.map(dress));
-});
+/** Every sheet that waits to be wanted (ui/js/loader.js), themes and screens: for a test that reads at once what it puts on. */
+export const dressAll = (page) => page.evaluate(() => Promise.all([...document.querySelectorAll('link[data-lazy]')].map((link) => link.sheet || new Promise((done, fail) => {
+  link.addEventListener('load', done, { once: true });
+  link.addEventListener('error', () => fail(new Error(link.dataset.lazy + ' did not come')), { once: true });
+  if (!link.getAttribute('href')) link.href = link.dataset.lazy;
+}))).then(() => {}));

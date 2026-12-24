@@ -31,13 +31,14 @@ export function dress(theme) {
   return link ? sheet(link) : null;
 }
 
-/** The sheets a screen wants. One that does not say which gets them all: slower, never bare. */
+/** The sheets a screen waits for: all of them, but for the two the app can open on, which name theirs. A screen uses what
+    another one styles more often than anybody would remember to write down. One given as its module gets the themes too. */
 function wanted(name) {
   const spec = places[name];
   return links().filter(l => {
     const href = l.dataset.lazy;
-    if (href.startsWith('themes/')) return spec.themes || !spec.css;
-    return !spec.css || spec.css.includes(href.slice('css/'.length, -'.css'.length));
+    if (href.startsWith('themes/')) return spec.themes || !spec.load;
+    return !spec.only || spec.only.includes(href.slice('css/'.length, -'.css'.length));
   });
 }
 

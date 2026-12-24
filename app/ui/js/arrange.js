@@ -23,7 +23,7 @@ const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'li
 export const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
 
 // ---------- is it about how things are shown, or a question about the words? ----------
-// Strong interface-arrangement commands that always route to /api/arrange, unless they stand in a question.
+// Strong interface-arrangement commands that always route to /api/arrange even if phrased as a question.
 const STRONG_ARRANGE_RE = new RegExp(
   [
     '\\bwhat\\s+bears\\s+on\\b',
@@ -98,27 +98,16 @@ const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:t
 const AIM_RE = /\b(?:target|goal)\b.*\bwords\b|\bwords\b.*\b(?:target|goal|(?:a|per|every|each) day|daily|by (?:the |next |new |end|\d|jan|feb|mar|apr|may|june|july|aug|sep|oct|nov|dec|spring|summer|autumn|fall|winter|christmas|easter))/i;
 const ASKS_RE = /^(?:how|what|which|who|when|where|why|did|do|does|have|has|is|are|am|was|were|will|can i|should)\b/i;
 
-// Before a request these say nothing: "please could you", "hey, can you".
-const FIRST_RE = /^(?:(?:please|hey|hi|hello|ok|okay|so|and|now|then)\b[\s,]*)+(?=\S)/i;
-// Asked for, though it reads as a question: "can we have larger type?", "darker?", and in a list "what bears on exile?".
-const WISH_RE = /^(?:can|could|may)\s+(?:i|we)\s+have\b|^(?:an?\s+(?:bit|little)\s+)?(?:darker|lighter|warmer|cooler|bigger|larger|smaller|wider|narrower|quieter|calmer)\b/i;
-const PULL_RE = /^what\s+bears\s+on\b/i;
-// Asked for words: "rewrite this in a quieter style", "could you tell me how old the light is".
-const WORDS_RE = /^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(?:tell|explain|say|define|translate|describe|compare|summari[sz]e|remind|write|rewrite|rephrase|suggest|quote|name|review|critici[sz]e|comment)\b/i;
-
-/** True when a request is about how things are shown, not a question for an answer in words. What names a theme, a
-    light or an order may be about the book: a question is answered, and with its answer the agent can still arrange. */
+/** True when a request is about how things are shown, not a question for an answer in words. */
 export function shouldArrange(request, place) {
   const line = withoutHandle(request);
   if (!line) return false;
   if (place === 'graph') return true;
-  const own = place === 'reader' || place === 'studio', plain = line.replace(FIRST_RE, ''), asks = QUESTION_RE.test(plain) && !WISH_RE.test(plain) && (own || !PULL_RE.test(plain));
-  if (place === 'studio' && !asks && AIM_RE.test(line) && !ASKS_RE.test(line) && !LITERARY_QUESTION_RE.test(line)) return true;
-  if (asks || (own && WORDS_RE.test(plain))) return false; // elsewhere "suggest another question" and "review order" are about what stands there
   if (STRONG_ARRANGE_RE.test(line)) return true;
   if (LITERARY_QUESTION_RE.test(line)) return false;
-  if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line))) return true;
-  return !own && LIST_SURFACE_RE.test(line);
+  if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line) && !QUESTION_RE.test(line))) return true;
+  if (place === 'studio' && AIM_RE.test(line) && !ASKS_RE.test(line)) return true;
+  return place !== 'reader' && place !== 'studio' && LIST_SURFACE_RE.test(line);
 }
 
 // ---------- what the agent is told ----------
