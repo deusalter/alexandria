@@ -323,15 +323,20 @@ async function bring(x) {
 function asKept(a, read) {
   const at = read ? read.findIndex(b => b.id === a.target) : -1, here = at < 0 ? '' : read[at].text;
   const from = !a.quote ? -1 : here.slice(a.start, a.end) === a.quote ? a.start : here.indexOf(a.quote), to = from + (a.quote || '').length;
-  const p = (...of) => h('p', { class: 'fi-text' }, ...of), paint = (...of) => h('mark', { class: 'hl k-' + a.kind }, ...of);
-  const words = from < 0 ? paras(a.quote).map(q => p(paint(text(q)))) : [p(text(here.slice(0, from)), paint(text(a.quote)), text(here.slice(to))), ...read.slice(at + 1, at + 8).map(b => p(text(b.text)))];
+  const p = (...of) => h('p', { class: 'fi-text' }, ...of), paint = (...of) => h('mark', { class: 'hl k-' + a.kind }, ...of), begin = startFor(here, from, 300);
+  const words = from < 0 ? paras(a.quote).map(q => p(paint(text(q)))) : [p(begin ? '…\u00A0' : null, text(here.slice(begin, from)), paint(text(a.quote)), text(here.slice(to))), ...read.slice(at + 1, at + 8).map(b => p(text(b.text)))];
   return [...paras(a.note).map(n => h('p', { class: 'fi-text mk-you fi-beside' }, text(n))), ...words];
+}
+/** Where a paragraph begins to be shown, for the words at `at` to stand near: with a sentence at most `before` letters ahead of them, or at its beginning when they are not far down in it. */
+function startFor(s, at, before) {
+  if (at <= before * 1.5) return 0;
+  const from = at - before, ahead = s.slice(from, at), next = /[.!?…]["”’»)\]]*\s+/.exec(ahead) || /\s+/.exec(ahead);
+  return next ? from + next.index + next[0].length : from - (/[\uDC00-\uDFFF]/.test(s[from]) ? 1 : 0);
 }
 /** A paragraph as it is shown: from a sentence at most `before` letters ahead of your words where they stand further down in it, and about `most` letters of it. */
 function excerpt(s, before, most = Infinity) {
   const folded = fold(s), telling = terms.filter(t => !COMMON.has(t.s)), at = Math.min(...(telling.length ? telling : terms).map(t => seek(folded, t)).filter(i => i >= 0), s.length);
-  let from = 0, to = s.length;
-  if (at < s.length && at > before * 1.5) { from = at - before; const ahead = s.slice(from, at), next = /[.!?…]["”’»)\]]*\s+/.exec(ahead) || /\s+/.exec(ahead); if (next) from += next.index + next[0].length; }
+  const from = at < s.length ? startFor(s, at, before) : 0; let to = s.length;
   if (to - from > most * 1.3) { const end = s.slice(from, from + most).search(/\s\S*$/); to = from + (end > (at < s.length ? at - from : 0) ? end : most); if (/[\uDC00-\uDFFF]/.test(s[to])) to++; } // where no space follows your words, as in Japanese, it ends anywhere
   return (from ? '…\u00A0' : '') + s.slice(from, to) + (to < s.length ? '\u00A0…' : '');
 }
@@ -347,10 +352,17 @@ function listOf(some) {
   el.more = () => { const n = el.children.length; el.append(...some.slice(n, n + FEW).map((x, i) => h('button', { type: 'button', class: 'fi-place', tabindex: n + i ? '-1' : null, onclick: () => open(x) }, h('span', { ...runs(x.b.text) }, text(excerpt(x.b.text, 80, 180)))))); };
   el.more(); return el;
 }
-let standing = null; // { x, typed }: what is shown, and what was typed then
+let standing = null; // { x, typed, at }: what is shown, what was typed then, and how far down it was put
+/** Brings the first of your words into view in what stands beside the list, when they are further down than it shows. Where you have moved in it yourself, it stays. */
+function inSight() {
+  const telling = terms.filter(t => !COMMON.has(t.s)), by = telling.length ? telling : terms, says = m => { const s = fold(m.textContent); return by.some(t => seek(s, t) >= 0); };
+  const word = ([...see.querySelectorAll('mark:not(.hl)')].find(says) || see.querySelector('mark.hl'))?.getClientRects()[0], box = see.getBoundingClientRect();
+  if (word) see.scrollTop += Math.max(0, Math.min(word.bottom + word.height - box.bottom, word.top - box.top));
+  standing.at = see.scrollTop;
+}
 /** The chosen one, in its place. When something in the archive changed, what stands there stays until it is read again, and you stay where you were in it. */
 function show(x, failed = false) {
-  const was = x && see.firstChild && standing?.typed === typed && ['group', 'hash', 'name', 'block'].every(k => standing.x[k] === x[k]) ? standing.x : null, at = was ? see.scrollTop : 0;
+  const was = x && see.firstChild && standing?.typed === typed && ['group', 'hash', 'name', 'block'].every(k => standing.x[k] === x[k]) ? standing.x : null, at = was ? see.scrollTop : 0, still = !was || at === standing.at;
   if (!x || x.more || (!x.hash && !(x.text || []).length)) { see.replaceChildren(); return; }
   const book = x.work, begins = book && !x.chapter && x.group === 'books', chapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
   const read = chapter && hasWords(chapter.id) ? chapter.blocks : null; // its words, once they are here
@@ -364,7 +376,7 @@ function show(x, failed = false) {
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.act || 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
-  if (x.kept) { see.append(header(), ...asKept(x.kept, read)); see.scrollTop = at; return; }
+  if (x.kept) { see.append(header(), ...asKept(x.kept, read)); see.scrollTop = at; if (still) inSight(); return; }
   let around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const others = around && x.block ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
   if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += Math.min(b.text.length, 700); return fits; }); } // room for them
@@ -377,6 +389,7 @@ function show(x, failed = false) {
     besides.length ? listOf(besides) : null].filter(Boolean));
   see.scrollTop = at; const rest = see.querySelector('.fi-places'); // as many of the other places as you had come past
   for (let n = 0; rest && see.scrollTop < at - 1 && rest.children.length > n;) { n = rest.children.length; rest.more(); see.scrollTop = at; }
+  if (still) inSight();
   const { theme, light } = document.documentElement.dataset, dress = theme + light;
   if (x.drawn && x.dress !== dress) { x.dress = dress; for (const d of x.drawn.querySelectorAll('[data-mermaid-done]:not([data-mermaid-fallback])')) delete d.dataset.mermaidDone; } // drawn for another theme
   if (x.drawn?.querySelector('[data-math]:not([data-math-done]), [data-lang=mermaid]:not([data-mermaid-done])')) import('./mind/enhance.js').then(m => m.enhance(x.drawn)).catch(() => {});

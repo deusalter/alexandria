@@ -401,6 +401,25 @@ try {
     ok((await under()).some((r) => r.startsWith('Marked | Ask the locksmith. Your note, The Cordwainers, Awls')), 'your note in the margin is not found: ' + (await under()).join(' / '));
     await waitForCondition(async () => /Ask the locksmith\.\s+The tumblers of the lock were filed by hand/.test(await seen()), 'your note does not stand over the words: ' + (await seen()));
   });
+  await runner.check('words far down in a long paragraph stand in sight beside the list, and the list stays where it is', async () => {
+    const wall = 'Rope lay coiled along the loft and nobody moved it. '.repeat(60), said = `${wall}There the bollard stood, and the gulls had it. ${'Tar was boiled below the loft on Fridays. '.repeat(60)}`;
+    const made = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Chandlers', author: 'Ann Last', chapters: [{ title: 'Lofts', body: ['Before it.', said] }, { title: 'Yards', body: ['Another one.'] }] }), 'chand.epub');
+    const textId = made.texts[0], chapter = await (await fetch(srv.baseUrl + '/api/texts/' + textId, { headers: srv.headers })).json(), block = (chapter.text || chapter).blocks.find((b) => b.text.includes('bollard')), start = block.text.indexOf('the bollard stood');
+    await post('/api/annotations', { textId, block: block.id, start, end: start + 'the bollard stood'.length, quote: 'the bollard stood', kind: 'mark' });
+    await post('/api/annotations', { textId, block: block.id, start: 0, end: wall.length + 60, quote: block.text.slice(0, wall.length + 60), kind: 'note', note: 'All of this, up to the seabirds.' });
+    await post('/api/notes/file', { path: 'Coast/Fender.md', content: `${'Straw and old net were sewn into a bag. '.repeat(70)}The fender hung from it. ${'It was wet by noon. '.repeat(60)}\n\nAnd ==so on==.\n` });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.page.library');
+    const out = (what) => page.evaluate((what) => { const m = [...document.querySelectorAll('.fi-see mark')].filter((x) => x.textContent.includes(what)).sort((a, b) => a.textContent.length - b.textContent.length)[0], a = m?.getClientRects()[0], b = document.querySelector('.fi-see').getBoundingClientRect(); return !a ? 'not marked' : a.top < b.top || a.bottom > b.bottom ? `${Math.round(a.top)} to ${Math.round(a.bottom)}, seen from ${Math.round(b.top)} to ${Math.round(b.bottom)}` : ''; }, what), at = (what) => page.locator(what).evaluate((el) => Math.round(el.scrollTop));
+    for (const size of [{ width: 1280, height: 800 }, { width: 700, height: 660 }]) {
+      await page.setViewportSize(size); const wide = size.width > 760, name = size.width + ' wide: ';
+      await type('bollard'); await page.locator('#finder .fi-hit', { hasText: 'the bollard stood' }).filter({ hasNotText: 'gulls' }).first().hover(); await waitForCondition(async () => /…\s?Rope[^]*nobody moved it\. There the bollard stood, and the gulls/.test(await seen()), 'x').catch(async () => { throw new Error(name + 'the mark is not shown in its paragraph: ' + (await rows()).join(' / ').slice(0, 600) + ' || ' + (await seen()).slice(0, 500)); }); ok(!await out('the bollard stood'), name + 'the mark is out of sight: ' + await out('the bollard stood'));
+      if (wide) ok(await at('.fi-see') === 0, 'its name and Open went out of sight for it');
+      await type('gulls'); await waitForCondition(async () => !await out('gulls'), name + 'a word far down in what you marked is out of sight'); ok(await at('.fi-list') === 0, name + 'the list moved');
+      await type('fender'); await page.waitForSelector('.fi-note mark'); await waitForCondition(async () => !await out('fender'), name + 'a word far down in a note is out of sight'); ok(await at('.fi-see') > 200, name + 'it was not brought there');
+    }
+    await page.locator('.fi-see').evaluate((el) => { el.scrollTop = 30; }); await page.evaluate(async () => (await import('/ui/js/archive.js')).refresh()); await page.waitForFunction(() => document.querySelector('.fi-list').getAttribute('aria-busy') === 'false'); await page.waitForTimeout(400); ok(await at('.fi-see') === 30, 'where you moved in it yourself does not stay: ' + await at('.fi-see'));
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
   await runner.check('a name that finds nothing becomes a note with Enter', async () => {
     await type('Kelp: drying/racks');
     await page.keyboard.press('Enter'); await page.waitForSelector('.ns-title');
