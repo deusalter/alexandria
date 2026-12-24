@@ -37,7 +37,7 @@ const oneLine = (t) => t.replace(/\s*\n\s*/g, ' ').replace(/\u00A0/g, ' ');
 export function makeSides(o) {
   const { view } = o, SVG = 'http://www.w3.org/2000/svg';
   const left = h('div', { class: 'margin left' }), col = h('div', { class: 'column', 'aria-hidden': 'true' }), right = h('div', { class: 'margin right' }), tethers = document.createElementNS(SVG, 'svg'); tethers.setAttribute('class', 'tethers'); tethers.setAttribute('aria-hidden', 'true');
-  const layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), openings = makeOpenings(o), body = h('div', { class: 'reading-body desk-sides' }, layer, tethers, left, col, right), furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }); o.page.prepend(furniture); view.scrollDOM.append(openings.layer, body);
+  const layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), openings = makeOpenings(o), body = h('div', { class: 'reading-body desk-sides' }, layer, tethers, left, col, right), furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }); o.page.prepend(furniture); view.scrollDOM.append(body, openings.layer);
   const P = { view, page: o.page, furniture, body, col, left, right, tethers, items: { left: [], right: [] }, progress: 0, title: '' };
   let mine = [], said = [], frame = 0, dead = false;
   const at = (it) => ({ nodeType: 1, isConnected: true, closest: () => null, matches: () => false, getClientRects() { const r = view.coordsAtPos(Math.min(it.from, view.state.doc.length), 1); return r ? [new DOMRect(r.left, r.top, 1, r.bottom - r.top)] : []; } });
