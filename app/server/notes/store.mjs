@@ -36,11 +36,13 @@ import {
   querySearchNotes,
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
+import { wrote } from '../writers.mjs';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
   updatePrivacyForMove,
 } from './privacy.mjs';
+import { movedInApp } from './moved-outside.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 // OS-illegal characters (always refused)
@@ -455,6 +457,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs) {
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(srcAbs, destAbs);
       await fsp.rename(srcAbs, destAbs);
       return;
     } catch (err) {
@@ -1564,6 +1567,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
     markInAppPath(archiveDir, fromPath);
     markInAppPath(archiveDir, toPath);
+    await movedInApp(archiveDir, fromPath, toPath, isDir);
     if (isCaseOnlyRename) {
       const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
       await moveFileOrDirAtomic(srcAbs, tmpAbs);

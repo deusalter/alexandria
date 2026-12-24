@@ -92,7 +92,7 @@ export async function findSpoiled(base, { files, past, known = {}, own = {}, lef
       if (!then || (page ? !hasWords(then) : nothing(then))) continue;
       const code = await compare({ rel, page, was, now, is, then });
       // Written over by you, with a copy kept. One that is older than what the app wrote last says nothing of what came after.
-      if (!code || (await past.trash()).knows(rel, Math.max(since(was), when + 1))) continue;
+      if (!code || (await past.trash()).knows(rel, Math.max(since(was), when + 1), { copies: true })) continue;
       spoiled[rel] = { code, ...entry(was), stamp, ...(after ? { after } : {}) };
       break;
     }

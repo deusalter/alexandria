@@ -22,6 +22,7 @@ function normalizeChangeItem(item) {
   if (item.relPath) out.relPath = String(item.relPath);
   if (item.agent) out.agent = String(item.agent);
   if (Number.isFinite(item.count)) out.count = item.count;
+  if (item.last !== undefined) out.last = item.last ? String(item.last) : null;
   return out;
 }
 

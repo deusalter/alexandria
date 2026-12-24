@@ -127,7 +127,7 @@ try {
       ok(geom.globeTris === 27648, `software GL globe tris unexpected: ${geom.globeTris}`);
       ok(geom.patchTris === 12800, `software GL patch tris unexpected: ${geom.patchTris}`);
       ok(geom.resC === 512, `software GL chain texture unexpected: ${geom.resC}`);
-      ok(geom.dpr === 1, `software GL should cap dpr to 1, got ${geom.dpr}`);
+      ok(geom.dpr > 0 && geom.dpr <= 1, `software GL should cap dpr to 1, got ${geom.dpr}`); // less while the globe still turns: ui/graphs/pace.js
     } else {
       ok(geom.globeTris === 307200, `hardware GPU globe mesh changed: ${geom.globeTris}`);
       ok(geom.patchTris === 180000, `hardware GPU patch mesh changed: ${geom.patchTris}`);

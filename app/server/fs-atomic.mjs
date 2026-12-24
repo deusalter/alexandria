@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { UNFINISHED_AGE_MS, UNFINISHED_RE, isSyncedFolder, processIsGone, weighUnfinished } from './check/files.mjs';
+import { wrote, wroteAs, wroteNot } from './writers.mjs';
 
 const DEFAULT_MAX_RENAME_ATTEMPTS = 8;
 const DEFAULT_RETRY_BASE_MS = 15;
@@ -255,6 +257,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     fh = null;
     await ops.close(handleToClose);
 
+    wroteAs(filePath, await fs.stat(tmpPath).catch(() => null));
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
@@ -292,16 +295,42 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
       try { await ops.close(handleToClose); } catch {}
     }
     if (tmpCreated && tmpPath) {
+      wroteNot(filePath);
       try { await ops.unlink(tmpPath); } catch {}
     }
     throw translateWriteError(err);
   }
 }
 
+/** At one go, so that nothing comes between this last look and the rename. */
+const readNow = (filePath) => { try { return readFileSync(filePath, 'utf8'); } catch (err) { if (err.code === 'ENOENT') return null; throw err; } };
+const ANEW = Symbol('written by another program meanwhile');
+
+/** Whether the file holds `raw` still, or is still not there when that is null. Else `untilKept` begins anew. */
+export async function stillHolds(filePath, raw) {
+  if (readNow(filePath) === raw) return;
+  throw Object.assign(new Error('Another program is writing this file. Your changes were not saved; try again.'), { statusCode: 503, [ANEW]: true });
+}
+
+/**
+ * For a file that is read, changed and written back whole: `work` does all of that, and writes with `stillHolds` as its
+ * beforeRename. When another program wrote the file meanwhile, it is done anew with what is there now, so that no line is lost.
+ */
+export async function untilKept(work) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await work();
+    } catch (err) {
+      if (!err?.[ANEW] || tries === 6) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 20 * tries));
+    }
+  }
+}
+
 // What this app itself wrote last of each page and each list of records: how it was on disk then, when that was, and of
 // marks the bytes, and when it last wrote those that are no longer among them. The archive's check tells by it what
 // something else did to a file, a program that stopped while writing perhaps, from what you did here.
-const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/]notes|manuscripts|scholar[\\/]files)[\\/]/i;
+const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/](?:notes|agents)|manuscripts|scholar|summons|discoveries|privacy|proposals)[\\/]|[\\/](?:books[\\/][^\\/]+[\\/]meta|state)\.json$/i;
 const COPY_RE = /[\\/]\.?trash[\\/]/;
 const MARKS_RE = /[\\/]notes[\\/][^\\/]+\.jsonl$/i;
 const written = new Map();
@@ -380,6 +409,8 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
       : DEFAULT_RETRY_BASE_MS;
   const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
 
+  wrote(srcPath, dstPath);
+  let moved = false;
   try {
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -388,6 +419,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
           await beforeRename({ attempt, srcPath, dstPath });
         }
         await ops.rename(srcPath, dstPath);
+        moved = true;
         lastErr = null;
         break;
       } catch (err) {
@@ -415,6 +447,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
       await ops.syncDir(srcDir);
     }
   } catch (err) {
+    if (!moved) wroteNot(srcPath, dstPath);
     throw translateWriteError(err);
   }
 }
@@ -441,13 +474,18 @@ export function trashNameReadsTwoWays(rel) {
   return parts[0] !== 'manuscripts' && parts.some((p) => /__|^_|_$/.test(p));
 }
 
-function buildTrashFileName(rel) {
-  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
-  const unique = crypto.randomBytes(4).toString('hex');
+/**
+ * How a name in `.trash/` begins: the time and a few letters of its own. Those say `copy` when the file itself stayed
+ * where it was, so that the check can tell it from one that was put here.
+ */
+export const trashNameStart = (copy = false) => `${new Date().toISOString().replace(/[-:.]/g, '')}-${copy ? 'copy' : ''}${crypto.randomBytes(4).toString('hex')}-`;
+
+function buildTrashFileName(rel, copy) {
+  const start = trashNameStart(copy);
   const flatRel = rel.replace(/[\\/]+/g, '__');
   // `F__a.md` would read as `F/a.md`, and pass for a copy of that page.
   if (!trashNameReadsTwoWays(rel) && Buffer.byteLength(flatRel, 'utf8') <= MAX_TRASH_REL_BYTES) {
-    return `${timestamp}-${unique}-${flatRel}`;
+    return `${start}${flatRel}`;
   }
   const pathHash = crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
   const rawExt = path.extname(rel);
@@ -455,11 +493,11 @@ function buildTrashFileName(rel) {
   const rawBase = path.basename(rel, ext).replace(/[\\/]+/g, '_');
   const maxBaseBytes = Math.max(12, MAX_TRASH_REL_BYTES - 12 - Buffer.byteLength(ext, 'utf8'));
   const shortBase = truncateUtf8(rawBase, maxBaseBytes);
-  return `${timestamp}-${unique}-${pathHash}-${shortBase}${ext}`;
+  return `${start}${pathHash}-${shortBase}${ext}`;
 }
 
 /**
- * Atomically copy an existing file into <archive>/.trash/<timestamp>-<unique>-<relative-path>
+ * Atomically copy an existing file into <archive>/.trash/<timestamp>-copy<unique>-<relative-path>
  * without modifying or removing the source file.
  * Returns the trash path if copied, or null if the source file did not exist.
  */
@@ -482,7 +520,7 @@ export async function copyToTrash(archiveDir, targetPath, opts = {}) {
   }
 
   const trashDir = safeResolve(base, '.trash');
-  const trashPath = safeResolve(trashDir, buildTrashFileName(rel));
+  const trashPath = safeResolve(trashDir, buildTrashFileName(rel, true));
 
   const writeOpts = opts && typeof opts === 'object' ? { ...opts } : {};
   delete writeOpts.beforeRename;
@@ -563,6 +601,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
 
   try {
     await ops.mkdir(trashDir, { recursive: true });
+    wrote(resolvedTarget);
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
@@ -570,6 +609,7 @@ export async function moveToTrash(archiveDir, targetPath, opts = {}) {
         lastErr = null;
         break;
       } catch (err) {
+        wroteNot(resolvedTarget);
         if (err && err.code === 'ENOENT') {
           return null;
         }

@@ -19,7 +19,7 @@
         "role": "Demands justice now at any cost"
       },
       {
-        "ref": "t-essays-by-ralph-waldo-emerson-4:14",
+        "ref": "t-essays-by-ralph-waldo-emerson-6:14",
         "start": 173,
         "end": 246,
         "quote": "Though no checks to a new evil appear, the checks exist, and will appear.",
@@ -28,7 +28,7 @@
     ],
     "motifs": [],
     "signal": "argument-parallel",
-    "pairKey": "t-essays-by-ralph-waldo-emerson-4:14@d3b341fa37e4\u0000t-walden-and-on-the-duty-of-civil-disobedience-20:11@154c2a8c578a",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-6:14@d3b341fa37e4\u0000t-walden-and-on-the-duty-of-civil-disobedience-20:11@154c2a8c578a",
     "answers": []
   },
   {
@@ -44,7 +44,7 @@
     "wrongIf": "The claim fails if Whitman's wish to escape is only a passing flourish and his poem really settles on staying among the lilacs, as Thoreau stays with the grass.",
     "nodes": [
       {
-        "ref": "t-leaves-of-grass-200:1",
+        "ref": "t-leaves-of-grass-201:1",
         "start": 1159,
         "end": 1199,
         "quote": "O to escape, to sail forth as in a ship!",
@@ -60,7 +60,7 @@
     ],
     "motifs": [],
     "signal": "rare-phrase",
-    "pairKey": "t-leaves-of-grass-200:1@ee436e78d729\u0000t-walden-and-on-the-duty-of-civil-disobedience-18:13@56ed16989459",
+    "pairKey": "t-leaves-of-grass-201:1@ee436e78d729\u0000t-walden-and-on-the-duty-of-civil-disobedience-18:13@56ed16989459",
     "answers": []
   },
   {
@@ -236,7 +236,7 @@
     "wrongIf": "The claim fails if Emerson's law of exchange is meant only for nature and was never meant to bear on moral desert, so that Browne's point about heaven leaves it untouched.",
     "nodes": [
       {
-        "ref": "t-essays-by-ralph-waldo-emerson-4:25",
+        "ref": "t-essays-by-ralph-waldo-emerson-6:25",
         "start": 886,
         "end": 976,
         "quote": "certifying that the law is fatal; that in nature nothing can be given, all things are sold",
@@ -252,7 +252,7 @@
     ],
     "motifs": [],
     "signal": "argument-parallel",
-    "pairKey": "t-essays-by-ralph-waldo-emerson-4:25@c14c6a2d21b5\u0000t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:69@a4d4585c9c26",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-6:25@c14c6a2d21b5\u0000t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:69@a4d4585c9c26",
     "answers": []
   },
   {
@@ -275,7 +275,7 @@
         "role": "Ascent by accumulating the past"
       },
       {
-        "ref": "t-essays-by-ralph-waldo-emerson-4:54",
+        "ref": "t-essays-by-ralph-waldo-emerson-6:54",
         "start": 242,
         "end": 335,
         "quote": "We do not believe there is any force in to-day to rival or recreate that beautiful yesterday.",
@@ -284,7 +284,7 @@
     ],
     "motifs": [],
     "signal": "argument-parallel",
-    "pairKey": "t-essays-by-ralph-waldo-emerson-4:54@5cc0527ba351\u0000t-walden-and-on-the-duty-of-civil-disobedience-4:6@45ed3bcb8004",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-6:54@5cc0527ba351\u0000t-walden-and-on-the-duty-of-civil-disobedience-4:6@45ed3bcb8004",
     "answers": []
   },
   {
@@ -300,7 +300,7 @@
     "wrongIf": "The claim fails if Browne's \"rock of nature\" does not mean inborn temperament, or if Emerson's league of nature with virtue already covers a person's inner disposition.",
     "nodes": [
       {
-        "ref": "t-essays-by-ralph-waldo-emerson-4:40",
+        "ref": "t-essays-by-ralph-waldo-emerson-6:40",
         "start": 0,
         "end": 90,
         "quote": "The league between virtue and nature engages all things to assume a hostile front to vice.",
@@ -316,7 +316,7 @@
     ],
     "motifs": [],
     "signal": "argument-parallel",
-    "pairKey": "t-essays-by-ralph-waldo-emerson-4:40@2ceac4a50dba\u0000t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:72@405f44f6917c",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-6:40@2ceac4a50dba\u0000t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:72@405f44f6917c",
     "answers": []
   },
   {
@@ -332,7 +332,7 @@
     "wrongIf": "The claim fails if Thoreau's refusal has nothing to do with how the state approaches him, so that he would resist just as firmly if it appealed to his moral sense.",
     "nodes": [
       {
-        "ref": "t-essays-by-ralph-waldo-emerson-10:17",
+        "ref": "t-essays-by-ralph-waldo-emerson-12:17",
         "start": 1060,
         "end": 1154,
         "quote": "Trust men and they will be true to you; treat them greatly and they will show themselves great",
@@ -348,7 +348,7 @@
     ],
     "motifs": [],
     "signal": "argument-parallel",
-    "pairKey": "t-essays-by-ralph-waldo-emerson-10:17@c6e81fd3b172\u0000t-walden-and-on-the-duty-of-civil-disobedience-20:31@06e424a88b4b",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-12:17@c6e81fd3b172\u0000t-walden-and-on-the-duty-of-civil-disobedience-20:31@06e424a88b4b",
     "answers": []
   },
   {
@@ -396,7 +396,7 @@
     "wrongIf": "The claim fails if Emerson's rose is only a figure for unselfconscious presence and implies nothing about whether plants are actually self-sufficient or satisfied.",
     "nodes": [
       {
-        "ref": "t-essays-by-ralph-waldo-emerson-5:27",
+        "ref": "t-essays-by-ralph-waldo-emerson-7:27",
         "start": 182,
         "end": 289,
         "quote": "These roses under my window make no reference to former roses or to better ones; they are for what they are",
@@ -412,7 +412,7 @@
     ],
     "motifs": [],
     "signal": "semantic",
-    "pairKey": "t-essays-by-ralph-waldo-emerson-5:27@bf32fcabe504\u0000t-on-the-origin-of-species-by-means-of-natural-selection-3:5@423462fa112c",
+    "pairKey": "t-essays-by-ralph-waldo-emerson-7:27@bf32fcabe504\u0000t-on-the-origin-of-species-by-means-of-natural-selection-3:5@423462fa112c",
     "answers": []
   }
 ]
