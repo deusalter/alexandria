@@ -636,12 +636,16 @@ export function sheet({ text, ctx, onChange, complete }) {
     /** While you write, a link there is not drawn. For each list of ways a link is written: on which line of the words under
         your hands the first of them stands, from the top of their field. */
     written(links) {
-      if (!open || CODE.has(open.kind)) return null;
-      const { box } = open,
-        first = raw => {
-          let at = raw ? box.value.indexOf(raw) : -1;
-          while (at > 0 && box.value[at - 1] === '!') at = box.value.indexOf(raw, at + 1); // that one is shown, not led to
-          return at;
+      if (!open || ['code', 'math', 'comment'].includes(open.kind)) return null;
+      const { box, cell } = open,
+        blank = s => s.replace(DEAD, m => ' '.repeat(m.length)),
+        live = blank(box.value),
+        first = way => {
+          const raw = way && (cell ? way.replaceAll('\\|', '|') : way), // in a cell the upright line needs no sign
+            seen = raw && blank(raw);
+          if (!seen?.trim()) return -1;
+          for (let at = live.indexOf(seen); at >= 0; at = live.indexOf(seen, at + 1)) if (box.value[at - 1] !== '!' && box.value.startsWith(raw, at)) return at; // after ! it is shown, not led to
+          return -1;
         },
         places = links.map(ways => ways.map(first).filter(at => at >= 0)).map(ats => (ats.length ? Math.min(...ats) : -1)),
         parts = [],
@@ -744,6 +748,8 @@ function twin(box) {
   return m;
 }
 /** The words of a field, laid out as it lays them, so that a place in them can be measured. Whoever asks takes it away. */
+/** What looks like a link and is none: in code, in a comment, after a backslash. */
+const DEAD = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|%%[\s\S]*?%%|\\[[!]/g;
 function copyOf(box, into, ...words) {
   const m = twin(box);
   m.append(...words);

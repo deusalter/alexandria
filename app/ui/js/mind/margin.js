@@ -139,11 +139,13 @@ export function margin(P, n, scroll, body, written = () => null) {
     say({ ...last, backlinks: note.backlinks });
     await mentions();
   }
-  const linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => a.getAttribute('href').split('?')[0] === href) : []);
+  const hrefOf = a => a.getAttribute('href').split('?')[0],
+    linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => hrefOf(a) === href) : []);
   function place() {
     frame = 0;
     if (!box.isConnected || held) return;
     if (body) sameName(body, P);
+    if (!box.offsetWidth) return; // it is not shown
     const top = P.side.getBoundingClientRect().top,
       gone = scroll.scrollTop,
       u = box.offsetWidth / 244,
@@ -151,18 +153,22 @@ export function margin(P, n, scroll, body, written = () => null) {
       taken = [],
       threads = [],
       now = written(out.map(x => x.ways)),
-      field = now?.box.getBoundingClientRect().top;
+      field = now?.box.getBoundingClientRect().top,
+      drawn = Map.groupBy(body && out.length ? body.querySelectorAll('a.wl') : [], hrefOf);
     let end = 30 * u;
     for (const [i, x] of out.entries()) {
       // A link you are changing stays where it was until it is saved, and known again.
       x.at = now && (now.lines[i] || (x.at?.box === now.box ? x.at : null));
       if (x.at) x.at.box = now.box;
-      const a = linksTo(x.href).find(a => a.getClientRects().length),
+      const a = drawn.get(x.href)?.find(a => a.getClientRects().length),
         here = x.at && !(a && a.compareDocumentPosition(now.box) & 4), // 4: the field comes after it
         r = here ? { top: field + x.at.y, height: x.at.high } : a?.getClientRects()[0];
       x.el.hidden = !r;
-      if (!r) continue;
-      const line = r.top + r.height / 2 - top + gone,
+      x.line = r && r.top + r.height / 2 - top + gone;
+    }
+    // The first link to a note can be folded away, and the next one stand further down: they go by where they stand.
+    for (const x of out.filter(x => x.line != null).sort((a, b) => a.line - b.line)) {
+      const { line } = x,
         want = line - 14 * u;
       x.el.classList.remove('short');
       if (end - want > 90 * u) x.el.classList.add('short'); // a line with many links: their names are enough
@@ -225,14 +231,15 @@ export function margin(P, n, scroll, body, written = () => null) {
     P.stop.push(() => (grows.disconnect(), drawn.disconnect(), cancelAnimationFrame(frame)));
   }
   // When you press something here, the words you were writing in are drawn. What you pressed holds still until you let go.
-  box.addEventListener('pointerdown', () => {
+  box.addEventListener('pointerdown', e => {
+    if (e.button) return;
     held = true;
     const free = () => {
       held = false;
-      for (const over of ['pointerup', 'pointercancel']) removeEventListener(over, free);
-      setTimeout(() => (waits ? say(last) : later())); // after the press has been taken
+      for (const over of LET_GO) removeEventListener(over, free);
+      setTimeout(() => box.isConnected && (waits ? say(last) : later())); // after the press has been taken
     };
-    for (const over of ['pointerup', 'pointercancel']) addEventListener(over, free);
+    for (const over of LET_GO) addEventListener(over, free);
   });
   scroll.addEventListener('scroll', follow, { passive: true });
   P.side.addEventListener('wheel', e => move(e.deltaY), { passive: true });
@@ -253,6 +260,7 @@ function sameName(body, P) {
   for (const x of body.querySelectorAll('.is-name')) if (x !== first || !same) x.classList.remove('is-name');
   if (same) first.classList.add('is-name');
 }
+const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
 /** A sentence with the words in it that lead here, or could. */
