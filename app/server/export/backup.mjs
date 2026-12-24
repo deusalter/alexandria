@@ -362,7 +362,7 @@ export async function ensureBackupFolder(folder, { make = true } = {}) {
   } catch {
     // It cannot be made: said below.
   }
-  throw httpError(409, 'The folder is not there.');
+  throw Object.assign(httpError(409, 'The folder is not there.'), { away: true });
 }
 
 export const sameFolder = (a, b) => isSameOrInsideSync(a, b) && isSameOrInsideSync(b, a);
@@ -1779,8 +1779,10 @@ export async function createArchiveBackup(archiveDir, options = {}) {
           err?.code === 'EBUSY' ||
           err?.code === 'EPERM' ||
           /changed (?:size )?while reading|file changed during backup/i.test(msg);
-        if (!isTransient || attempt >= maxAttempts) {
-          throw options.destDir ? whyNotWritten(err, writtenPath) : err;
+        // What another program holds for a moment is free again soon. A folder nothing can be written in stays so.
+        const why = options.destDir ? whyNotWritten(err, writtenPath) : err;
+        if (!isTransient || attempt >= (why === err ? maxAttempts : 2)) {
+          throw why;
         }
         await new Promise((resolve) => setTimeout(resolve, attempt * 40));
       }
@@ -3066,18 +3068,31 @@ export function startBackupScheduler(
   let stopped = false;
   let running = false;
   let failed = null;
+  let last = Promise.resolve();
 
-  const tick = async () => {
-    if (stopped || running) return;
-    running = true;
+  /** Makes the backup of the day if it is due, one at a time, and remembers why there is none. */
+  const make = async () => {
+    const { folder } = await getBackupSettings(archiveDir);
     try {
       const result = await runScheduledBackupIfDue(archiveDir);
       failed = null;
       if (result.ran && typeof onBackup === 'function') {
         onBackup(result);
       }
+      return result;
     } catch (err) {
-      failed = { at: new Date().toISOString(), error: err.message };
+      failed = { at: new Date().toISOString(), error: err.message, folder, away: !!err.away };
+      throw err;
+    }
+  };
+  const run = () => (last = last.catch(() => {}).then(make));
+
+  const tick = async () => {
+    if (stopped || running) return;
+    running = true;
+    try {
+      await run();
+    } catch (err) {
       if (typeof onError === 'function') {
         onError(err);
       }
@@ -3095,7 +3110,8 @@ export function startBackupScheduler(
   }
 
   return {
-    /** The last daily backup that was due and could not be made, or null. */
+    run,
+    /** The last daily backup that was due and could not be made, or null: { at, error, folder, away }. */
     get failed() {
       return failed;
     },

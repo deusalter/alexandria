@@ -54,16 +54,21 @@ export function ensureBackupScheduler(archiveDir) {
   return entry.handle;
 }
 
-/** A daily backup that was due and could not be made, and none was made since: { at, error }. */
-function failedBackup(archiveDir, settings) {
-  const failed = activeSchedulers.get(path.resolve(archiveDir))?.handle.failed;
-  return failed && settings.enabled && !(settings.lastBackupAt > failed.at) ? failed : null;
+const schedulerOf = (archiveDir) => activeSchedulers.get(path.resolve(archiveDir))?.handle;
+
+/** A daily backup that was due and could not be made, and none was made since: { at, error }. What went wrong with
+ *  another folder, or while this one was away, is over. */
+async function failedBackup(archiveDir, settings) {
+  const failed = schedulerOf(archiveDir)?.failed;
+  if (!failed || !settings.enabled || settings.lastBackupAt > failed.at || !settings.folder || !sameFolder(failed.folder, settings.folder)) return null;
+  const back = failed.away && (await ensureBackupFolder(settings.folder, { make: false }).then(() => true, () => false));
+  return back ? null : { at: failed.at, error: failed.error };
 }
 
 /** When the daily backup could not be made: { last }, the time of the last one or null. */
 export async function noBackup(archiveDir) {
   const settings = await getBackupSettings(archiveDir);
-  return failedBackup(archiveDir, settings) ? { last: settings.lastBackupAt || null } : null;
+  return (await failedBackup(archiveDir, settings)) ? { last: settings.lastBackupAt || null } : null;
 }
 
 export function stopBackupScheduler(archiveDir) {
@@ -583,7 +588,7 @@ export const routes = [
       } catch {
         interruptedRestore = false;
       }
-      const failed = failedBackup(archiveDir, settings);
+      const failed = await failedBackup(archiveDir, settings);
       sendJson(res, 200, { settings, interruptedRestore, ...(failed ? { failed } : {}) });
     },
   },
@@ -606,7 +611,7 @@ export const routes = [
       let scheduled = null, failed = null;
       if (runNow && settings.enabled && settings.folder) {
         // What was asked for is kept, also when today's backup cannot be made.
-        scheduled = await runScheduledBackupIfDue(archiveDir).catch((err) => { failed = { at: new Date().toISOString(), error: err.message }; });
+        scheduled = await (schedulerOf(archiveDir)?.run() ?? runScheduledBackupIfDue(archiveDir)).catch((err) => { failed = { at: new Date().toISOString(), error: err.message }; });
       }
       sendJson(res, 200, { settings: scheduled?.settings || settings, ...(scheduled ? { scheduled } : {}), ...(failed ? { failed } : {}) });
     },
