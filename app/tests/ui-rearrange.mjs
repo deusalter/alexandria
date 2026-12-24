@@ -398,6 +398,9 @@ try {
       await is(one);
       await page.waitForSelector('.desk-beside [data-block]');
       must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
+      await page.waitForTimeout(400); // the book would take the keyboard once it can be read
+      await page.keyboard.type('So it is. ');
+      must((await page.locator('.cm-content').first().innerText()).includes('So it is.'), 'the book took the keyboard from your draft');
       // The window was closed in between: the book still comes back, though not over the draft where there is no room for both.
       const again = async () => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#studio/${two}`); await page.waitForSelector('.cm-content'); };
       for (const width of [1280, 900]) {
