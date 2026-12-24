@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { bare, bareWithPlaces, plain } from '../bare.mjs';
-import { WORD } from '../../ui/js/match.js';
+import { bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
+import { spelled, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
@@ -309,7 +309,9 @@ export function markInAppPath(archiveDir, relPath) {
 async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
   const root = notesRootDir(archiveDir);
   const now = Date.now();
-  const lookupStmt = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ? OR lower(path) = ? LIMIT 1');
+  const exact = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
+  const anyCase = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE lower(path) = ? LIMIT 1');
+  const lookup = (rel) => exact.get(rel) || anyCase.get(rel.toLowerCase()); // the second reads every row: only when the first finds nothing
   for (const rel of pendingFiles) {
     const keyLower = rel.toLowerCase();
     const exp = entry.recentInAppPaths?.get(keyLower);
@@ -328,7 +330,7 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
     }
     if (!st) {
       // File removed on disk: self-echo only if already removed from index
-      const row = lookupStmt.get(rel, keyLower);
+      const row = lookup(rel);
       if (row) return false;
       continue;
     }
@@ -345,7 +347,7 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
         if (!ent.isFile()) continue;
         if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
         const childRel = rel ? `${rel}/${ent.name}` : ent.name;
-        const childRow = lookupStmt.get(childRel, childRel.toLowerCase());
+        const childRow = lookup(childRel);
         if (!childRow) return false;
         let childSt;
         try {
@@ -360,7 +362,7 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
       continue;
     }
     if (!st.isFile()) return false;
-    const row = lookupStmt.get(rel, keyLower);
+    const row = lookup(rel);
     if (!row) return false;
     if (Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) {
       return false;
@@ -1760,10 +1762,10 @@ function buildFtsMatchExpr(rawQuery) {
   while ((m = phraseRe.exec(rawQuery)) !== null) {
     if (m[1]) {
       const clean = m[1].replace(/"/g, '""').trim();
-      if (clean) tokens.push(`"${clean}"`);
+      if (clean) tokens.push(forIndex(clean));
     } else if (m[2]) {
       const clean = m[2].replace(/["*():^]/g, '').trim();
-      if (clean) tokens.push(`"${clean}"*`);
+      if (clean) tokens.push(forIndex(clean, true));
     }
   }
   return tokens.join(' AND ');
@@ -1772,7 +1774,7 @@ function buildFtsMatchExpr(rawQuery) {
 /** All the words of a query one after another, for FTS5; null where that says no more than the query itself. */
 function asTypedExpr(rawQuery) {
   const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [];
-  return parts.length > 1 && words.length > 1 ? `"${words.join(' ')}"${/"$/.test(parts.at(-1)) ? '' : '*'}` : null;
+  return parts.length > 1 && words.length > 1 ? forIndex(words.join(' '), !/"$/.test(parts.at(-1))) : null;
 }
 
 const WORDS = new RegExp(`[${WORD}]+`, 'gu');
@@ -1794,7 +1796,7 @@ const NEAR = 100, MANY = 300; // words so close stand together; of a word that i
 function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
   const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
-  const where = (words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'gu');
+  const where = (words) => new RegExp(`(?<![${WORD}])${words.map((w, i) => spelled(w, i === words.length - 1)).join(`[^${WORD}]+`)}`, 'gu');
   let first = asked.length > 1 ? where(asked.flat()).exec(text) : null;
   if (!first) {
     const all = asked.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();

@@ -31,3 +31,15 @@ export function bareWithPlaces(text) {
   }
   return { text: out, at, end };
 }
+
+/**
+ * The words of a phrase as FTS5 is asked for them. An index keeps æ, œ and ß as they are printed, and people type Caesar:
+ * each way of writing them counts. `grows`: the last word may go on.
+ */
+export function forIndex(words, grows) {
+  const two = words.replace(/æ/gi, 'ae').replace(/œ/gi, 'oe').replace(/ß/gi, 'ss');
+  const said = [two, two.replace(/ae/gi, 'æ').replace(/oe/gi, 'œ'), two.replace(/ss/gi, 'ß')];
+  if (grows && /[aos]$/i.test(two)) said.push(...said.map((s) => s.replace(/[aos]$/i, (c) => ({ a: 'æ', o: 'œ', s: 'ß' })[c.toLowerCase()]))); // half typed: vertebra, of vertebræ
+  const all = [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`);
+  return all.length > 1 ? `(${all.join(' OR ')})` : all[0];
+}
