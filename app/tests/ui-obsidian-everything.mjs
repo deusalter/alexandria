@@ -118,7 +118,7 @@ try {
   });
 
   await check('a canvas stands in a note as a whole, and cannot be moved there', async () => {
-    const p = await open('Marks/Files.md'), still = p.locator('.cv-still'); await p.waitForSelector('.cv-still .cv-node:has-text("They come twice a day")', { state: 'attached' }); is(await still.locator('.cv-node').count(), 5, 'cards'); is(await still.locator('.cv-edge').count(), 2, 'lines');
+    const p = await open('Marks/Files.md'), still = p.locator('.cv-still'); await p.waitForSelector('.cv-still .cv-node:has-text("They come twice a day")', { state: 'attached' }); await p.waitForSelector('.cv-stage[style*="scale("]', { state: 'attached' }); is(await still.locator('.cv-node').count(), 5, 'cards'); is(await still.locator('.cv-edge').count(), 2, 'lines');
     const out = await still.evaluate((s) => { const a = s.getBoundingClientRect(); return [...s.querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom; }).length; }); is(out, 0, 'cards outside'); is(await still.evaluate((s) => s.inert), true, 'only shown');
     await p.close();
   });
