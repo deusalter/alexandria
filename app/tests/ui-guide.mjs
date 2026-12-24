@@ -65,13 +65,19 @@ try {
     await mac.keyboard.press('m'); await mac.waitForSelector('.page.reader mark.hl .key'); await waitForCondition(() => fs.existsSync(path.join(own.archiveDir, 'notes', work.id + '.jsonl')), 'the mark is not kept'); const kept = JSON.parse(fs.readFileSync(path.join(own.archiveDir, 'notes', work.id + '.jsonl'), 'utf8').trim().split('\n')[0]); assert.equal(kept.quote, quote); assert.equal(kept.start, 0); assert.equal(kept.end, quote.length); await mac.context().close();
   });
 
+  await runner.check('on a Mac the sentence you choose is said with the keys of a Mac', async () => {
+    const own = await server(); await api(own, 'POST', '/api/guide'); const mac = await open(own, '#reader/t-the-guide-3', { init: "Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })" }); await mac.waitForSelector('.page.reader .key'); let said = '';
+    for (let i = 0; i < 12 && !/screen reader/.test(said); i++) { const was = said; await mac.keyboard.press('j'); await waitForCondition(async () => { said = await mac.evaluate(() => document.getElementById('say').textContent); return said && said !== was; }, 'nothing is said after ' + was, 8000); }
+    assert.equal(said, 'If a screen reader keeps the letters for itself, ⌃⌘ J, ⌃⌘ K, ⌃⌘ M and ⌃⌘ N do the same.'); await mac.context().close();
+  });
+
   await runner.check('after the app itself is new the guide is new too: your bookmark and your place go along with the words', async () => {
     const one = await server(), { work } = await api(one, 'POST', '/api/guide'), book = path.join(one.archiveDir, 'books', work.id), first = path.join(book, 'text', '001.json'), t = JSON.parse(fs.readFileSync(first, 'utf8')), meta = JSON.parse(fs.readFileSync(path.join(book, 'meta.json'), 'utf8')), p = await open(one, '#library');
     await waitForCondition(() => p.evaluate(() => !!window.AX.store.get('guide', null)), 'the app does not remember which guide it has seen'); // from now on, only a newer app looks again
     t.blocks = [{ ...t.blocks[0], text: 'Once there was another beginning here.' }, ...t.blocks].map((b, i) => ({ ...b, id: `${t.id}:${i + 1}`, n: i + 1 })); fs.writeFileSync(first, JSON.stringify(t));
     const said = createHash('sha256').update(fs.readdirSync(path.join(book, 'text')).sort().map((n) => fs.readFileSync(path.join(book, 'text', n), 'utf8')).join('\n')).digest('hex').slice(0, 12); fs.writeFileSync(path.join(book, 'meta.json'), JSON.stringify({ ...meta, guide: 'older', guideText: said, sourceHash: '0'.repeat(64) }));
     const was = t.blocks.find((b) => b.text?.startsWith('To add books')).id; await p.evaluate(([id, block]) => { const { store } = window.AX; store.set('bookmarks.' + id, [{ textId: block.split(':')[0], block, at: 0, frac: 0.4, quote: 'To add books' }]); store.set('guide', '0.0.1'); }, [work.id, was]); await p.waitForTimeout(700);
-    await p.reload(); await waitForCondition(async () => JSON.parse(fs.readFileSync(path.join(book, 'meta.json'), 'utf8')).guide === meta.guide, 'the older one is still there'); const now = JSON.parse(fs.readFileSync(first, 'utf8')).blocks.find((b) => b.text?.startsWith('To add books')).id; assert.notEqual(now, was);
+    await p.reload(); await waitForCondition(async () => JSON.parse(fs.readFileSync(path.join(book, 'meta.json'), 'utf8')).guide === meta.guide, 'the older one is still there'); const now = JSON.parse(fs.readFileSync(first, 'utf8')).blocks.find((b) => b.text?.startsWith('To add books')).id; assert.equal(now, was, 'the paragraph has another number');
     await waitForCondition(() => p.evaluate(([id, block]) => window.AX.store.get('bookmarks.' + id, [])[0]?.block === block, [work.id, now]), 'the bookmark hangs at other words'); await p.context().close();
   });
 

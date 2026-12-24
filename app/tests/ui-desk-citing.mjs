@@ -1,6 +1,7 @@
 // Citing while writing, in the running app: a few letters and Enter, the note beside the line, the works at the end, the
 // style of the whole piece, and a source mended where it is listed. Every check has its own archive.
 import fs from 'node:fs';
+import { signsApart } from './helpers/lines.mjs';
 import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const t = await openStudio(), { check } = t.runner;
@@ -49,6 +50,11 @@ const checks = [
   () => check('two numbers in a row have a comma between them, whichever kind they are', async () => {
     const { p } = await open('One [@plato-phaedrus] [@melville-moby-dick]. Two[^1][^2]. Three [@plato-phaedrus][^3]. Four[^4] [@melville-moby-dick]. Five [@plato-phaedrus].\n\n[^1]: a\n[^2]: b\n[^3]: c\n[^4]: d', [PLATO, MELVILLE]); const marks = () => p.evaluate(() => [...document.querySelectorAll('.writing-page .cm-content :is(.cite-no, .ed-ref)')].map((x) => ['::before', '::after'].map((s) => getComputedStyle(x, s).content.replace(/"|none|normal/g, '')).join(x.textContent)).join(' '));
     await within(async () => await marks() === '1 ,2 3 ,4 5, 6 7 ,8 9', 'commas').catch(async (e) => { throw new Error(e.message + ': ' + await marks()); });
+  }),
+  () => check('the number of a source stays on the line of its word and its stop, at any width', async () => {
+    const { p } = await open('Thoreau keeps accounts the way other people keep a diary [@yates-1966, 31]. The nails are there, and the lime.\n\nHe said “so it goes” [@plato-phaedrus], and more of it later [@melville-moby-dick, 42]; and then an end[^1]. He told it [@yates-1966] twice.\n\nThe words went over the hill and then, as @plato-phaedrus says in his book, came home. Three [@plato-phaedrus][^1]. Then two *at once* [@plato-phaedrus, 275a] [@melville-moby-dick, 42]. A thought<!-- to myself --> [@yates-1966]. And more, which @long-1900 had said before.\n\n[^1]: a', [PLATO, MELVILLE, YATES, { id: 'long-1900', type: 'book', title: 'A Life', author: [{ family: 'Featherstonehaugh Cholmondeley', given: 'A.' }], issued: y(1900) }]); await within(() => p.evaluate(() => document.querySelectorAll('.writing-page .cm-content :is(.cite-no, .ed-ref, .ed-mark)').length === 13), 'thirteen signs');
+    const whole = async (style) => { const [n, bad] = await signsApart(p); ok(n > 100, n + ' signs seen'); ok(!bad.length, style + ': ' + bad.length + ' of ' + n + ', such as ' + bad.slice(0, 4).join(', ')); }; await whole('as notes');
+    await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.one'); await p.click('.src-style button'); await p.click('[role=menuitemradio]:has-text("MLA")'); await within(() => p.evaluate(() => [...document.querySelectorAll('.ed-cite')].some((x) => /\(Plato/.test(x.textContent))), 'in the line'); await p.keyboard.press('Escape'); await whole('in the line');
   }),
   () => check('notes and footnotes are numbered in one run, and the works are listed after the words', async () => {
     const { p } = await open(); await within(async () => (await beside(p)).length === 3, 'three notes'); const n = await beside(p); equal(n.map((x) => x[0]), ['1', '2', '3'], 'numbers'); ok(/Plato/.test(n[0]) && /As I do/.test(n[1]) && /Yates/.test(n[2]), 'in the order they are read: ' + n.join(' | '));

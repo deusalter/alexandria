@@ -40,6 +40,7 @@ await put(yours('Bread'), withId('h-bread', 'Bread', 'Rye.'));
 await put(note('Tide'), 'High.\n');
 await put(note('Moor'), 'Peat.\n');
 await put(note('Setup'), 'Every computer.\n');
+await put(note('Setup-list'), 'What to buy.\n'); // one that comes at the moment a private one goes is closed too
 
 let srv = null;
 let base = '';
