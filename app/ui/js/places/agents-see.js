@@ -2,8 +2,9 @@
 import { A, agentName, api, date } from '../archive.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
-import { choice, markChoice, pick, roam, toast } from '../pieces.js';
+import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
+import * as looks from '../discoveries-yes.js';
 import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
@@ -56,7 +57,7 @@ const LIMIT = 12, MORE = 200; // how many stand there at first, and how many com
 
 export function mayRead(host) {
   const list = h('div', { class: 'see-list' });
-  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
+  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
   let rules = null, vaults = new Set(), files = null;
   const upTo = { all: LIMIT, found: LIMIT };
@@ -152,9 +153,29 @@ export function writing(host) {
     if (wanted === false) draw({ ...last, allowed: false }, held);   // a no is so at once; it goes back only when it could not be kept
     if (change.allowed === false && waiting) send().catch(() => {});   // nor does it wait for what is slow; it is sent again after that
     waiting++;
-    return going = going.then(send).then(settle).catch(e => { toast(e.message, 6000); return whileWriting().catch(() => last).then(settle); }).finally(() => { waiting--; });   // another agent may have been chosen since
+    return going = going.then(send).then(settle).catch(e => { toast(e.message, 6000); return whileWriting().catch(() => last).then(settle).then(() => unread(host.querySelector('[data-id=yes]'))); }).finally(() => { waiting--; });   // another agent may have been chosen since
   };
   whileWriting().then(now => { last = now; wanted = now.allowed; draw(now); }).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+}
+
+// ---------- discoveries ----------
+const MODES = [['off', 'Off'], ['ask', 'When you ask'], ['daily', 'A few a day']];
+export function discoveries(host) {
+  let s = null;
+  const draw = held => {
+    const mode = looks.modeNow(s);
+    const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
+      h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
+    roam(answer, () => {});
+    host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, s.asks ? looks.question(s) : looks.statement(s)), answer));
+    if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
+  };
+  const read = () => api('GET', '/api/discoveries/settings').then(now => { s = now; });
+  const set = id => api('PUT', '/api/discoveries/settings', { mode: id, ...(id === 'off' ? {} : { yes: looks.yes(s) }) }).then(now => { s = now; draw(id); }, async e => {
+    toast(e.message, 6000); await read(); draw(id);
+    if (s.asks) host.querySelectorAll('[role=radio]:not([data-id=off])').forEach(unread);   // it may ask something else now
+  });
+  read().then(() => draw()).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
 // ---------- what was sent ----------
@@ -173,15 +194,17 @@ export function sent(host) {
   }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', () => load())); });
 
   function entry(r) {
-    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.map(titled).filter(Boolean))];
+    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '')).map(titled).filter(Boolean))];
+    const no = (r.excluded || []).filter(x => r.tool && x.ref === r.tool), kept = (r.excluded || []).filter(x => !no.includes(x)); // a call that was refused holds nothing back: it was never let in
+    const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...names].filter(Boolean);
     const body = h('div', { class: 'see-sent', hidden: true });
     const say = h('button', { type: 'button', class: 'see-row see-open', 'aria-expanded': 'false', onclick: () => show(body.hidden) },
       h('span', { class: 'see-agent voice', 'data-agent': id }, agentName(id)),
-      h('span', { class: 'see-name' }, names.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages')),
+      h('span', { class: 'see-name' }, what.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages')),
       h('span', { class: 'see-when' }, date(dayOf(r)) + '  ' + clock(r.at)));
     const show = on => {
       body.hidden = !on; say.setAttribute('aria-expanded', String(on)); if (on) open.add(r.id); else open.delete(r.id);
-      if (on && !body.firstChild) body.append(...items.map(passage), ...((r.excluded || []).length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(r.excluded.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []));
+      if (on && !body.firstChild) body.append(...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(why => h('p', { class: 'see-under' }, why)), ...items.map(passage), ...(kept.length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []));
       if (on && !body.firstChild) body.append(h('p', { class: 'see-under' }, 'No passages'));
     };
     if (open.has(r.id)) show(true);

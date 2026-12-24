@@ -6,9 +6,9 @@ import { bothWays, direct, directionOf, languageOf, runs, speak } from '../scrip
 const FENCE = /^ {0,3}(`{3,}|~{3,})/,
   HEAD = /^#{1,6}(\s|$)/,
   RULE = /^ {0,3}([-*_])( *\1){2,} *$/,
-  ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)/,
   QUOTE = /^ {0,3}>/;
-const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
+export const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)/;
+export const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
   NOTE_DEF = /^\[\^([^\]]+)\]:[ \t]?/;
 
 const CALLOUT_ALIASES = {
@@ -57,7 +57,7 @@ const CALLOUT_TONES = {
   quote: 'quote',
 };
 
-const TASK_MARK = /^\[([ xX/\-><?!*"lbiSIpcfkwud])\](\s+|$)/;
+export const TASK_MARK = /^\[([ xX/\-><?!*"lbiSIpcfkwud])\](\s+|$)/;
 const TASK_LABELS = {
   ' ': 'Not done',
   x: 'Done',
@@ -76,7 +76,8 @@ const jumpBehavior = () => (typeof matchMedia === 'function' && matchMedia('(pre
 /** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none. */
 export function blocksOf(src) {
   const lines = [];
-  for (let i = 0; i <= src.length;) {
+  // Some programs begin a file with a sign nobody sees. It belongs to no block, and stays.
+  for (let i = src[0] === '\uFEFF' ? 1 : 0; i <= src.length;) {
     let j = src.indexOf('\n', i);
     if (j < 0) j = src.length;
     lines.push({ at: i, end: j, text: src.slice(i, j).replace(/\r$/, '') });
@@ -175,7 +176,7 @@ export function blocksOf(src) {
   return out;
 }
 
-const INLINE = new RegExp(
+export const INLINE = new RegExp(
   [
     /(?<esc>\\[\\`*_{}[\]()#+\-.!|~=$%>])/,
     /(?<tick>`+)(?<code>[^`]|[^`][\s\S]*?[^`])\k<tick>(?!`)/,

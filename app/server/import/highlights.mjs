@@ -8,9 +8,12 @@ import {
   safeResolve,
   ensureDir,
   atomicWriteFile,
+  atomicWriteJson,
   readJsonIfExists,
   slugify,
+  stillHolds,
   todayIso,
+  untilKept,
 } from '../fs-atomic.mjs';
 import {
   httpError,
@@ -20,10 +23,12 @@ import {
 import { assertSafeDomDepth } from '../import-guard.mjs';
 import { enqueueWrite, archiveQueueKey } from '../writes.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
+import { parseReaderFile, readAppleFile, readerFormat, READER_FORMATS, sourceOf } from './readers.mjs';
 import { noteIds } from '../note-ids.mjs';
 
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'ascii');
 const WAITING_REL = path.join('highlights', 'waiting.jsonl');
+const APPLE_NAMES_REL = path.join('highlights', 'apple-books.json');
 const TRASH_HIGHLIGHTS_REL = path.join('trash', 'highlights');
 const MAX_HIGHLIGHT_FILE_BYTES = 128 * 1024 * 1024; // 128 MB cap (covers large KoboReader.sqlite)
 
@@ -32,6 +37,7 @@ export const HIGHLIGHT_FORMATS = new Set([
   'kindle-html',
   'kobo-sqlite',
   'readwise-csv',
+  ...READER_FORMATS,
 ]);
 
 export function isHighlightFormat(fmt) {
@@ -102,8 +108,8 @@ function makeBookGroupKey(title, author) {
   return `hb-${digest}`;
 }
 
-function makeImportKey({ bookTitle, quote, note }) {
-  const t = normalizeBookTitleForMatch(stripSubtitle(bookTitle || ''));
+function makeImportKey({ bookTitle, bookRef, quote, note }) {
+  const t = bookRef || normalizeBookTitleForMatch(stripSubtitle(bookTitle || '')); // the name of its book may only come later
   const q = normMatchKey(quote || '');
   const n = normSpace(note || '');
   return (
@@ -246,20 +252,16 @@ export function parseReaderDate(raw) {
 
 function looksLikeKindleClippingsText(text) {
   if (!text || !text.includes('==========')) return false;
-  const lines = text.split(/\r?\n/);
-  let sepCount = 0;
-  let validMetaPairs = 0;
-  for (let i = 0; i < lines.length && i < 400; i++) {
-    const line = stripBom(lines[i]).trim();
-    if (/^={8,}$/.test(line)) sepCount++;
-    if (/^[-–—]\s*.*\|/.test(line) && i > 0) {
-      const prev = stripBom(lines[i - 1]).trim();
-      if (prev && !/^={8,}$/.test(prev) && !/^[-–—]\s*.*\|/.test(prev)) {
-        validMetaPairs++;
-      }
-    }
-  }
-  return sepCount >= 1 && validMetaPairs >= 1;
+  const lines = text.split(/\r?\n/).map((line) => stripBom(line).trim());
+  // Every clipping is the book's name, then "- … | …" with the year and the time it was made, an empty line, the words,
+  // and a line of "=". A file of clippings begins with one, and after that line comes the next one or nothing. In every
+  // language the Kindle writes the year and the time in figures; a page of your own with dashes and bars seldom has both.
+  const next = (from) => { while (from < lines.length && !lines[from]) from++; return from; };
+  const clippingAt = (i) => !!lines[i] && !/^={8,}$/.test(lines[i]) && /^[-–—](?=.*\|)(?=.*(?:19|20)\d\d)(?=.*\d[:.h]\d\d)/.test(lines[i + 1] || '') && lines[i + 2] === '';
+  const first = next(0);
+  if (!clippingAt(first)) return false;
+  const end = lines.findIndex((line, i) => i > first + 2 && /^={8,}$/.test(line));
+  return end > 0 && (next(end + 1) === lines.length || clippingAt(next(end + 1)));
 }
 
 function looksLikeKindleHtmlText(text) {
@@ -281,6 +283,8 @@ function looksLikeReadwiseCsvText(text) {
 export function detectHighlightFormat(filename = '', buffer = null) {
   const ext = path.extname(String(filename || '')).toLowerCase();
   const buf = Buffer.isBuffer(buffer) ? buffer : null;
+  const other = buf && readerFormat(filename, buf);
+  if (other) return other;
 
   if (buf && buf.length >= 16 && buf.subarray(0, 16).equals(SQLITE_MAGIC)) {
     return 'kobo-sqlite';
@@ -490,7 +494,8 @@ export function parseKindleClippings(rawText) {
 
     if (cur.entryKind === 'note') {
       // Collect candidate highlights from the same book: up to 3 recent previous highlights and the immediate next highlight.
-      // An exact containing location match (in either direction) always wins over a near match.
+      // An exact containing location match (in either direction) always wins over a near match. The file only grows at
+      // its end: a note written days later stands far below its highlight, which is any earlier one at its very place.
       const next = i + 1 < parsed.length ? parsed[i + 1] : null;
       const nextSame =
         next &&
@@ -516,12 +521,14 @@ export function parseKindleClippings(rawText) {
         }
       };
 
-      for (let j = out.length - 1; j >= Math.max(0, out.length - 3); j--) {
+      const samePage = [];
+      for (let j = out.length - 1; j >= 0; j--) {
         const prev = out[j];
-        if (prev._bookKey === curBookKey && prev.quote) {
-          consider('prev', prev);
-        }
+        if (prev._bookKey !== curBookKey || !prev.quote) continue;
+        if (j >= out.length - 3 || locationsContain(prev, cur)) consider('prev', prev);
+        else if (locationDistance(prev, cur) === Infinity && locationsOverlapOrNear(prev, cur)) samePage.push(prev);
       }
+      if (!bestTarget && samePage.length === 1) consider('prev', samePage[0]); // a page says which only when it has one
       if (nextSame) {
         consider('next', nextSame);
       }
@@ -621,7 +628,10 @@ function nodeText(node) {
 }
 
 export function parseKindleHtml(rawHtml) {
-  const doc = parseDocument(stripBom(rawHtml || ''));
+  // Some Kindle programs close these two the wrong way round: <h3 class="noteHeading">…</div><div class="noteText">…</h3>.
+  const doc = parseDocument(stripBom(rawHtml || '')
+    .replace(/(<h3\b[^>]*\bnoteHeading\b[^>]*>(?:(?!<\/?(?:h3|div)\b)[\s\S])*)<\/div>/gi, '$1</h3>')
+    .replace(/(<div\b[^>]*\bnoteText\b[^>]*>(?:(?!<\/?(?:h3|div)\b)[\s\S])*)<\/h3>/gi, '$1</div>'));
   assertSafeDomDepth(doc);
 
   let bookTitle = '';
@@ -874,7 +884,9 @@ async function readKoboFromCopiedPath(copyDbPath) {
   }
 }
 
-export async function parseKoboSqliteBuffer(buffer, sourcePath = null) {
+export const parseKoboSqliteBuffer = (buffer, sourcePath = null) => fromCopy(buffer, sourcePath, readKoboFromCopiedPath);
+
+async function fromCopy(buffer, sourcePath, read) {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-kobo-'));
   const copyPath = path.join(tmpDir, 'KoboReader.sqlite');
   try {
@@ -902,7 +914,7 @@ export async function parseKoboSqliteBuffer(buffer, sourcePath = null) {
     if (!copiedFromPath) {
       await fs.writeFile(copyPath, buffer);
     }
-    return await readKoboFromCopiedPath(copyPath);
+    return await read(copyPath);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -1658,6 +1670,22 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
 
 // ---------- Persistence Helpers (Atomic Plain JSONL) ----------
 
+/** Writes the marks of a book anew: `change` makes the new lines of those that are there. */
+async function changeMarks(archiveDir, name, change) {
+  const file = safeResolve(archiveDir, 'notes', name);
+  await untilKept(async () => {
+    const raw = await fs.readFile(file, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+    const lines = (raw || '').split(/\r?\n/).filter((line) => line.trim());
+    await atomicWriteFile(file, change(lines).join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(file, raw) });
+  });
+}
+
+/** Adds these marks to the files of their books, after every line that is there. */
+async function addMarks(archiveDir, byWork) {
+  await ensureDir(safeResolve(archiveDir, 'notes'));
+  for (const [workId, marks] of byWork) await changeMarks(archiveDir, `${workId}.jsonl`, (lines) => [...lines, ...marks.map((mark) => JSON.stringify(mark))]);
+}
+
 async function readJsonlFile(filePath) {
   let raw = '';
   try {
@@ -1678,10 +1706,26 @@ async function readJsonlFile(filePath) {
   return items;
 }
 
+const addKeys = (set, obj) => { for (const key of [obj?.importKey, ...(Array.isArray(obj?.importKeys) ? obj.importKeys : [])]) if (typeof key === 'string' && key) set.add(key); };
+
+/** The highlight that is here as it came, when this one is the same with more to its note: you wrote on after that. */
+function cameWithLess(came, item) {
+  const parts = item.note ? item.note.split('\n\n') : [];
+  for (let n = parts.length - 1; n >= 0; n--) {
+    const note = parts.slice(0, n).join('\n\n');
+    const was = makeImportKey({ ...item, note });
+    const its = came.get(was);
+    if (its && normSpace(its.has) === normSpace(note)) return { ...its, was };
+  }
+  return null;
+}
+
 async function scanExistingImportState(archiveDir) {
   const seenKeys = new Set();
   const seenExact = new Set();
   const seenAnnIds = new Set();
+  const came = new Map(); // highlights by their key, with the note they have: a later file may bring what you wrote since
+  const removed = new Set(); // what you took out here: the next file has it still
 
   const notesDir = safeResolve(archiveDir, 'notes');
   let noteFiles = [];
@@ -1702,7 +1746,9 @@ async function scanExistingImportState(archiveDir) {
       }
       if (typeof obj.importKey === 'string' && obj.importKey) {
         seenKeys.add(obj.importKey);
+        came.set(obj.importKey, { id: obj.id, file: fn, has: obj.note || '' });
       }
+      for (const key of Array.isArray(obj.importKeys) ? obj.importKeys : []) seenKeys.add(key);
       if (obj.workId && obj.target && typeof obj.quote === 'string') {
         const sig = `${obj.workId}\0${obj.target}\0${obj.start ?? 0}\0${obj.end ?? 0}\0${normMatchKey(obj.fullQuote || obj.quote)}\0${normSpace(obj.note || '')}`;
         seenExact.add(sig);
@@ -1726,7 +1772,9 @@ async function scanExistingImportState(archiveDir) {
     }
     if (typeof obj.importKey === 'string' && obj.importKey) {
       seenKeys.add(obj.importKey);
+      came.set(obj.importKey, { id: obj.id, has: obj.note || '' });
     }
+    for (const key of Array.isArray(obj.importKeys) ? obj.importKeys : []) seenKeys.add(key);
   }
 
   // Also scan trash/highlights/ so trashed waiting-highlight IDs are never reused or overwritten.
@@ -1756,7 +1804,15 @@ async function scanExistingImportState(archiveDir) {
         if (Number.isFinite(n) && n > maxWaitNum) maxWaitNum = n;
       }
     }
+    addKeys(removed, obj);
   }
+  // A mark you removed lies in the trash as a line of its own, or as its book's file when it was the last one there.
+  const loose = (await fs.readdir(safeResolve(archiveDir, '.trash')).catch(() => [])).filter((n) => /-notes__.+\.jsonl$/.test(n));
+  for (const fn of loose) {
+    const rows = await readJsonlFile(safeResolve(archiveDir, '.trash', fn)).catch(() => []);
+    if (rows.length === 1) addKeys(removed, rows[0].obj);
+  }
+  for (const key of seenKeys) removed.delete(key);
 
   const allocAnnotationId = noteIds(seenAnnIds);
 
@@ -1772,7 +1828,7 @@ async function scanExistingImportState(archiveDir) {
     return cand;
   };
 
-  return { seenKeys, seenExact, waitingRows, waitingPath, allocAnnotationId, allocWaitingId };
+  return { seenKeys, seenExact, came, removed, waitingRows, waitingPath, allocAnnotationId, allocWaitingId };
 }
 
 // ---------- Public Import, List, Reconcile, and Trash APIs ----------
@@ -1788,7 +1844,14 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
 
   const fmt = detectHighlightFormat(filename, buf);
   if (!fmt) {
-    throw httpError(400, 'Unrecognised highlights file. Use Kindle, Kobo, or Readwise exports.');
+    throw httpError(400, 'There are no highlights in this file that can be read.');
+  }
+  if (fmt === 'apple-books' || fmt === 'apple-library') {
+    const read = await fromCopy(buf, sourcePath, (file) => readAppleFile(file, fmt));
+    return { format: fmt, source: sourceOf(fmt), ...(fmt === 'apple-library' ? { items: [], titles: read } : { items: read }) };
+  }
+  if (sourceOf(fmt)) {
+    return { format: fmt, source: sourceOf(fmt), items: parseReaderFile(fmt, buf, sourcePath || filename) };
   }
 
   if (fmt === 'kobo-sqlite') {
@@ -1807,7 +1870,33 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
     return { format: fmt, source: 'readwise', items: parseReadwiseCsv(text) };
   }
 
-  throw httpError(400, 'Unrecognised highlights file. Use Kindle, Kobo, or Readwise exports.');
+  throw httpError(400, 'There are no highlights in this file that can be read.');
+}
+
+/** The names of the books in Apple Books, by what a mark calls them, as far as they were ever brought in. */
+const appleNames = (archiveDir) => readJsonIfExists(safeResolve(archiveDir, APPLE_NAMES_REL), {}).catch(() => ({}));
+
+/**
+ * Apple Books keeps the names of its books in a file of their own. Marks that wait get them, and are looked for again;
+ * for marks that come later the names are kept.
+ */
+async function nameWaitingBooks(archiveDir, titles) {
+  const named = await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    if (titles.size) await atomicWriteJson(safeResolve(archiveDir, APPLE_NAMES_REL), { ...(await appleNames(archiveDir)), ...Object.fromEntries(titles) });
+    const waitingPath = safeResolve(archiveDir, WAITING_REL);
+    const rows = await readJsonlFile(waitingPath);
+    let count = 0;
+    const lines = rows.map(({ raw, obj }) => {
+      const book = obj && !obj.bookTitle && titles.get(obj.bookRef);
+      if (!book) return raw;
+      count++;
+      return JSON.stringify({ ...obj, bookTitle: book.title, bookAuthor: book.author, key: makeBookGroupKey(book.title, book.author) });
+    });
+    if (count) await atomicWriteFile(waitingPath, lines.join('\n') + '\n', 'utf8');
+    return count;
+  });
+  const { placed, works } = named ? await reconcileWaitingHighlights(archiveDir) : { placed: 0, works: [] };
+  return { named, placed, works };
 }
 
 export async function importHighlightsBuffer(archiveDir, buffer, filename = '', options = {}) {
@@ -1820,7 +1909,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     throw err;
   }
 
-  const { format, source, items: parsedItems } = await parseHighlightsBuffer(buffer, filename, {
+  const { format, source, items: parsedItems, titles } = await parseHighlightsBuffer(buffer, filename, {
     sourcePath: options.sourcePath || null,
   });
 
@@ -1828,6 +1917,16 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     const err = new Error('Import was cancelled.');
     err.name = 'AbortError';
     throw err;
+  }
+
+  if (titles) {
+    options.onCommit?.();
+    const { named, placed, works: found } = await nameWaitingBooks(archiveDir, titles);
+    return { ok: true, kind: 'highlights', format, source, total: 0, placed, waiting: 0, duplicates: 0, names: titles.size, named, fromWaiting: placed, works: found };
+  }
+  if (parsedItems.some((item) => item.bookRef && !item.bookTitle)) {
+    const names = await appleNames(archiveDir);
+    for (const item of parsedItems) if (!item.bookTitle && names[item.bookRef]) Object.assign(item, { bookTitle: names[item.bookRef].title, bookAuthor: names[item.bookRef].author });
   }
 
   // Phase 1 (read-only, OUTSIDE the write lock, yielding between highlights so the app stays responsive):
@@ -1851,6 +1950,16 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
       planned.push({ duplicate: true });
       continue;
     }
+    if (initialState.removed.has(importKey)) {
+      batchSeenKeys.add(importKey);
+      planned.push({ removed: true });
+      continue;
+    }
+    if (cameWithLess(initialState.came, item)) {
+      batchSeenKeys.add(importKey);
+      planned.push({ duplicate: false, item, importKey, noted: true });
+      continue;
+    }
     batchSeenKeys.add(importKey);
     const res = await placeHighlightInWorks(archiveDir, item, works, chapterCache);
     planned.push({ duplicate: false, item, importKey, res });
@@ -1870,6 +1979,8 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     let placed = 0;
     let waiting = 0;
     let duplicates = 0;
+    let removed = 0;
+    const noted = new Map(); // the id of a highlight that is here -> the note it gets
     const touchedWorks = new Set();
 
     // Process exact matches before fuzzy matches so an exact highlight claims its passage
@@ -1885,7 +1996,20 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
         duplicates++;
         continue;
       }
-      const { item, importKey, res } = entry;
+      if (entry.removed) {
+        removed++;
+        continue;
+      }
+      const { item, importKey } = entry;
+      const its = entry.noted && cameWithLess(state.came, item);
+      if (its) {
+        state.came.delete(its.was);
+        state.seenKeys.add(importKey);
+        noted.set(its.id, { ...its, note: item.note, importKey });
+        continue;
+      }
+      // The highlight it belonged to was changed or removed in this very moment.
+      const res = entry.res || (await placeHighlightInWorks(archiveDir, item, works, chapterCache));
       if (state.seenKeys.has(importKey)) {
         duplicates++;
         continue;
@@ -1895,7 +2019,8 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
         state.seenKeys.add(importKey);
         newWaiting.push({
           id: state.allocWaitingId(),
-          key: makeBookGroupKey(item.bookTitle, item.bookAuthor),
+          key: makeBookGroupKey(item.bookTitle || item.bookRef, item.bookAuthor),
+          ...(item.bookRef ? { bookRef: item.bookRef } : {}),
           bookTitle: item.bookTitle || '',
           bookAuthor: item.bookAuthor || '',
           source: item.source || source,
@@ -1961,22 +2086,27 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
       options.onCommit();
     }
 
+    // What you wrote since, each on the highlight that is here already, unless another program changed that one meanwhile
+    const withNote = (raw) => {
+      let obj = null;
+      try { obj = JSON.parse(raw); } catch { /* a torn line stays as it is */ }
+      const it = noted.get(obj?.id);
+      if (!it || obj.importKey !== it.was || (obj.note || '') !== it.has) return raw;
+      return JSON.stringify({ ...obj, kind: 'note', note: it.note, importKey: it.importKey, importKeys: [...(Array.isArray(obj.importKeys) ? obj.importKeys : []), it.was] });
+    };
+    for (const fn of new Set([...noted.values()].map((n) => n.file).filter(Boolean))) {
+      await changeMarks(archiveDir, fn, (lines) => lines.map(withNote));
+    }
+
     // Write newly placed highlights atomically per workId
     if (newByWork.size > 0) {
-      await ensureDir(safeResolve(archiveDir, 'notes'));
-      for (const [workId, anns] of newByWork.entries()) {
-        const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-        const existing = await readJsonlFile(notesPath);
-        const lines = existing.map((x) => x.raw);
-        for (const a of anns) lines.push(JSON.stringify(a));
-        await atomicWriteFile(notesPath, lines.join('\n') + '\n', 'utf8');
-      }
+      await addMarks(archiveDir, newByWork);
     }
 
     // Write newly waiting highlights atomically
-    if (newWaiting.length > 0) {
+    if (newWaiting.length > 0 || [...noted.values()].some((n) => !n.file)) {
       await ensureDir(path.dirname(state.waitingPath));
-      const lines = state.waitingRows.map((x) => x.raw);
+      const lines = state.waitingRows.map(({ raw }) => withNote(raw));
       for (const w of newWaiting) lines.push(JSON.stringify(w));
       await atomicWriteFile(state.waitingPath, lines.join('\n') + '\n', 'utf8');
     }
@@ -1990,6 +2120,8 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
       placed,
       waiting,
       duplicates,
+      ...(noted.size ? { noted: noted.size } : {}),
+      ...(removed ? { removed } : {}),
       works: [...touchedWorks],
     };
   });
@@ -2189,6 +2321,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
           links: [],
           source: item.source || 'kindle',
           importKey,
+          ...(Array.isArray(item.importKeys) ? { importKeys: item.importKeys } : {}),
           ...(hit.match.fullQuote ? { fullQuote: hit.match.fullQuote } : {}),
         };
         if (!newByWork.has(hit.workId)) newByWork.set(hit.workId, []);
@@ -2235,14 +2368,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
     }
 
     if (newByWork.size > 0) {
-      await ensureDir(safeResolve(archiveDir, 'notes'));
-      for (const [wid, anns] of newByWork.entries()) {
-        const notesPath = safeResolve(archiveDir, 'notes', `${wid}.jsonl`);
-        const existing = await readJsonlFile(notesPath);
-        const lines = existing.map((x) => x.raw);
-        for (const a of anns) lines.push(JSON.stringify(a));
-        await atomicWriteFile(notesPath, lines.join('\n') + '\n', 'utf8');
-      }
+      await addMarks(archiveDir, newByWork);
     }
 
     if (changed) {
@@ -2328,6 +2454,11 @@ export async function restoreWaitingHighlight(archiveDir, id) {
     }
     const { trashedAt, ...rawItem } = trashed;
     const state = await scanExistingImportState(archiveDir);
+    const same = rawItem.importKey && state.waitingRows.find((r) => r.obj && r.obj.importKey === rawItem.importKey)?.obj;
+    if (same) {
+      await fs.unlink(trashPath).catch(() => {}); // it came again with a later file
+      return { ok: true, item: same };
+    }
     const exists = state.waitingRows.some((r) => r.obj && r.obj.id === rawItem.id);
     const item = exists ? { ...rawItem, id: state.allocWaitingId() } : rawItem;
     await ensureDir(path.dirname(state.waitingPath));
