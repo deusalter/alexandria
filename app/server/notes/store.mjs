@@ -41,6 +41,8 @@ import {
   readPrivacyDoc,
   evaluateAgentAccess,
   updatePrivacyForMove,
+  closeAsBefore,
+  rulesIn,
 } from './privacy.mjs';
 import { movedInApp } from './moved-outside.mjs';
 
@@ -104,11 +106,17 @@ const MIME_TYPES = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.aac': 'audio/aac',
+  '.3gp': 'audio/3gpp',
   '.m4a': 'audio/mp4',
   '.flac': 'audio/flac',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
   '.mov': 'video/quicktime',
+  '.ogv': 'video/ogg',
+  '.mkv': 'video/x-matroska',
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
   '.xml': 'application/xml; charset=utf-8',
@@ -1839,6 +1847,7 @@ export async function trashPath(archiveDir, relPath) {
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
@@ -1849,6 +1858,7 @@ export async function trashPath(archiveDir, relPath) {
       trashRelPath,
       isDir,
       trashedAt: new Date().toISOString(),
+      ...(was.closed || was.items.length ? { rules: was } : {}),
     };
 
     const entries = await readTrashEntries(archiveDir);
@@ -1872,7 +1882,8 @@ export async function listTrash(archiveDir) {
 }
 
 /**
- * Restore a trashed note or folder back into `memory/notes/` without overwriting.
+ * Restore a trashed note or folder back into `memory/notes/` without overwriting. When another has its name now, it
+ * comes back beside that one ("Ideas 2"), as private as it was.
  */
 export async function restoreTrash(archiveDir, trashId, { targetPath = null } = {}) {
   if (typeof trashId !== 'string' || !/^tr-[a-z0-9-]+$/i.test(trashId)) {
@@ -1887,20 +1898,31 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
 
     const entry = entries[idx];
     const root = notesRootDir(archiveDir);
-    const destRel = await canonicalizeExistingSegments(
+    let destRel = await canonicalizeExistingSegments(
       root,
       validateRelPath(targetPath || entry.originalPath),
       { includeFinal: false }
     );
     const srcAbs = safeResolve(archiveDir, 'trash', 'notes', ...entry.trashRelPath.split('/'));
-    const destAbs = await assertNoSymlinkEscape(root, destRel);
+    let destAbs = await assertNoSymlinkEscape(root, destRel);
 
     if (!(await pathStat(srcAbs))) {
       throw httpError(404, 'Trashed file is no longer on disk.');
     }
-    if (await pathStat(destAbs)) {
-      throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+    const there = await pathStat(destAbs);
+    if (there) {
+      if (targetPath) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+      const { dir, name, ext } = path.posix.parse(destRel);
+      const [called, kind] = entry.isDir ? [name + ext, ''] : [name, ext];
+      if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
+        throw httpError(409, `“${called}” is there already, word for word.`);
+      }
+      for (let n = 2; await pathStat(destAbs); n++) {
+        destRel = path.posix.join(dir, `${called} ${n}${kind}`);
+        destAbs = await assertNoSymlinkEscape(root, destRel);
+      }
     }
+    await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
 
     markInAppPath(archiveDir, destRel);
     await moveFileOrDirAtomic(srcAbs, destAbs);
