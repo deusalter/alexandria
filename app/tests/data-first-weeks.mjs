@@ -20,7 +20,7 @@ async function check(name, fn) {
   try { await fn(); console.log(`PASS: ${name}`); } catch (err) { failed += 1; console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim()}`); }
 }
 
-const BONES = '# Bones\n\nThe vertebræ of Cæsar passed the Straße, says Œdipus.\n\nNobody read O’Brien’s page. We read on, and she looked away from the press.\n';
+const BONES = '# Bones\n\nThe vertebræ of Cæsar passed the Straße, says Œdipus.\n\nWhat does Cæsar think of the Schlossstraße?\n\nNobody read O’Brien’s page. We read on, and she looked away from the press.\n';
 const DAYS = {
   '2025-03-01.md': ['---\ntitle: ""\n---\n', '2025-03-01'],
   '2025-03-02.md': ['---\ntitle:\n---\n', '2025-03-02'],
@@ -45,7 +45,8 @@ async function run() {
     const inNotes = async (q) => JSON.parse(await get(`/api/notes/list?q=${encodeURIComponent(q)}`)).notes.map((note) => note.title);
 
     await check('Search finds letters printed as one by the two you type, half typed too, and the other way about', async () => {
-      for (const q of ['caesar', 'Cæsar', 'cae', 'vertebra', 'vertebrae', 'verte', 'strasse', 'stras', 'straße', 'oedipus', 'caesar passed', '"vertebrae of caesar"', 'vertebrae of cae']) assert.ok((await inBooks(q)).length, q);
+      for (const q of ['caesar', 'Cæsar', 'cae', 'vertebra', 'vertebrae', 'verte', 'strasse', 'stras', 'straße', 'oedipus', 'caesar passed', '"vertebrae of caesar"', 'vertebrae of cae',
+        '"does caesar"', '"passed the strasse"', '"strasse says oedipus"', 'schlossstrasse', '"does Cæsar"', '"Cæsar passed the Straße"']) assert.ok((await inBooks(q)).length, q);
       for (const q of ['casar', 'vertebre', '"caes"', '"vertebra"']) assert.equal((await inBooks(q)).length, 0, q);
     });
 
@@ -61,9 +62,24 @@ async function run() {
       assert.equal(match.text.slice(match.start, match.end), 'vertebræ', 'and shown where it says it');
     });
 
+    await check('a note called so comes before those that only say it', async () => {
+      await write('memory/notes/Rome/Cæsar.md', 'Notes on the old city.\n');
+      await write('memory/notes/Rome/Untitled.md', 'Caesar is named here. Caesar, and Caesar again.\n');
+      for (let i = 0; i < 100 && (await inNotes('old city')).length < 1; i++) await new Promise((done) => setTimeout(done, 100));
+      const { notes } = JSON.parse(await get('/api/notes/list?folder=Rome&q=caesar'));
+      assert.deepEqual(notes.map((note) => note.title), ['Cæsar', 'Untitled']);
+      assert.ok(!notes[0].match, 'by its name, not by its words');
+    });
+
+    await check('a chapter is found by its name', async () => {
+      await importBuffer(dir, Buffer.from('# The Death of Cæsar\n\nHe fell.\n\n# On Æsthetics\n\nWhat pleases.\n\n# The Straße\n\nA road.\n'), 'roads.md');
+      const named = async (q) => JSON.parse(await get(`/api/texts?q=${encodeURIComponent(q)}`)).texts.map((text) => text.title);
+      for (const [q, title] of [['caesar', 'The Death of Cæsar'], ['Cæsar', 'The Death of Cæsar'], ['aesthet', 'On Æsthetics'], ['strasse', 'The Straße']]) assert.deepEqual(await named(q), [title], q);
+    });
+
     await check('what was found is marked as it is printed', () => {
       const said = 'Julius Cæsar crossed; vertebræ of the Œdipus kind, Straße, and Caesar too. The press.';
-      const found = (q) => marked(said, termsOf(q)).filter((part) => part[1]).map((part) => part[0]);
+      const found = (q, text = said) => marked(text, termsOf(q)).filter((part) => part[1]).map((part) => part[0]);
       assert.deepEqual(found('caesar'), ['Cæsar', 'Caesar']);
       assert.deepEqual(found('cæsar'), ['Cæsar', 'Caesar']);
       assert.deepEqual(found('vertebra'), ['vertebræ']);
@@ -71,6 +87,9 @@ async function run() {
       assert.deepEqual(found('"julius caesar"'), ['Julius Cæsar']);
       assert.deepEqual(found('press'), ['press']);
       assert.deepEqual(found('casar'), []);
+      const signed = 'In a cafe\u0301 Julius Cæsar sat, with vertebræ, on the Straße.'; // its accent is a sign of its own
+      for (const [q, word] of [['caesar', 'Cæsar'], ['vertebra', 'vertebræ'], ['strasse', 'Straße'], ['cafe', 'cafe\u0301'], ['"julius caesar"', 'Julius Cæsar']]) assert.deepEqual(found(q, signed), [word], q);
+      assert.deepEqual(found('caes ', signed), []);
     });
 
     await check('a day without a title is called by its date', async () => {

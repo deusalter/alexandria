@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
+import { apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
 import { spelled, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
@@ -1876,7 +1876,7 @@ export function queryListSearch(
   { folder = '', recursive = true, tag = null, kind = null, limit = 100, offset = 0 } = {}
 ) {
   const q = String(rawQuery || '').trim();
-  const qLower = q.toLowerCase();
+  const qLower = apart(q.toLowerCase());
   const cap = Math.max(1, Math.min(500, Number(limit) || 100));
   const off = Math.max(0, Number(offset) || 0);
 
@@ -1907,17 +1907,19 @@ export function queryListSearch(
   // 1. Title matches first (exact, prefix, then substring)
   const likeSub = `%${qLower.replace(/[%_\\]/g, '\\$&')}%`;
   const likePre = `${qLower.replace(/[%_\\]/g, '\\$&')}%`;
+  // As apart() has it; lower() of SQLite knows only a to z.
+  const named = (column) => [['æ', 'ae'], ['Æ', 'ae'], ['œ', 'oe'], ['Œ', 'oe'], ['ß', 'ss']].reduce((x, [one, two]) => `replace(${x}, '${one}', '${two}')`, `lower(${column})`);
   const titleRows = db.prepare(`
     SELECT
       f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
       f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
       CASE
-        WHEN lower(f.title) = ? THEN 0
-        WHEN lower(f.title) LIKE ? ESCAPE '\\' THEN 1
+        WHEN ${named('f.title')} = ? THEN 0
+        WHEN ${named('f.title')} LIKE ? ESCAPE '\\' THEN 1
         ELSE 2
       END AS title_rank
     FROM files f
-    WHERE (lower(f.title) LIKE ? ESCAPE '\\' OR f.stem_lower LIKE ? ESCAPE '\\')
+    WHERE (${named('f.title')} LIKE ? ESCAPE '\\' OR ${named('f.stem_lower')} LIKE ? ESCAPE '\\')
       ${scopeSql}
     ORDER BY title_rank ASC, f.mtime_ms DESC, f.path ASC
     LIMIT 500

@@ -32,14 +32,23 @@ export function bareWithPlaces(text) {
   return { text: out, at, end };
 }
 
+/** Letters that are printed as one, as the two that people type: Caesar, of Cæsar. */
+const TWO = { æ: 'ae', œ: 'oe', ß: 'ss' }, ONE = { ae: 'æ', oe: 'œ', ss: 'ß' }, GROWN = { a: 'æ', o: 'œ', s: 'ß' };
+export const apart = (text) => String(text || '').replace(/[æœß]/gi, (c) => TWO[c.toLowerCase()]);
+
 /**
- * The words of a phrase as FTS5 is asked for them. An index keeps æ, œ and ß as they are printed, and people type Caesar:
- * each way of writing them counts. `grows`: the last word may go on.
+ * The words of a phrase as FTS5 is asked for them. An index keeps æ, œ and ß as they are printed: each of them may stand
+ * for the two letters, wherever these are (the first five times; a phrase that has more is asked for as it was typed
+ * too). `grows`: the last word may go on.
  */
 export function forIndex(words, grows) {
-  const two = words.replace(/æ/gi, 'ae').replace(/œ/gi, 'oe').replace(/ß/gi, 'ss');
-  const said = [two, two.replace(/ae/gi, 'æ').replace(/oe/gi, 'œ'), two.replace(/ss/gi, 'ß')];
-  if (grows && /[aos]$/i.test(two)) said.push(...said.map((s) => s.replace(/[aos]$/i, (c) => ({ a: 'æ', o: 'œ', s: 'ß' })[c.toLowerCase()]))); // half typed: vertebra, of vertebræ
+  let said = [''];
+  for (const part of apart(words).split(/(ae|oe|ss)/i)) {
+    const one = said.length < 32 && ONE[part.toLowerCase()];
+    said = said.flatMap((s) => (one ? [s + part, s + one] : [s + part]));
+  }
+  said.push(words);
+  if (grows) said.push(...said.filter((s) => /[aos]$/i.test(s)).map((s) => s.slice(0, -1) + GROWN[s.at(-1).toLowerCase()])); // half typed: vertebra, of vertebræ
   const all = [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`);
   return all.length > 1 ? `(${all.join(' OR ')})` : all[0];
 }

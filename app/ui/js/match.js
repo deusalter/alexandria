@@ -11,10 +11,15 @@ const LETTER = new RegExp(`[${WORD}]`, 'u'), BETWEEN = new RegExp(`[^${WORD}]+`,
 const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5\\u05c7\\u0610-\\u061a\\u0640\\u064b-\\u065f\\u0670\\u06d6-\\u06ed]', SIGNS = new RegExp(SIGN, 'g'), SIGNED = new RegExp(SIGN);
 
 /** Letters that are printed as one: Cæsar is found as Caesar, and the other way about. */
-const JOINED = /[æœß]|ae|oe|ss/g, ONE = /[æœß]/, OTHER = { 'æ': 'ae', 'œ': 'oe', 'ß': 'ss', ae: 'æ', oe: 'œ', ss: 'ß' };
+const JOINED = /([æœß]|ae|oe|ss)/, ONE = /[æœß]/, OTHER = { 'æ': 'ae', 'œ': 'oe', 'ß': 'ss', ae: 'æ', oe: 'œ', ss: 'ß' };
 const HALF = /[aos]$/, GROWN = { a: 'æ', o: 'œ', s: 'ß' }; // vertebra, on the way to vertebræ
-/** A word as a regular expression finds it, however those letters are printed. grows: it may be half typed. */
-export const spelled = (w, grows) => { const said = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(JOINED, x => `(?:${x}|${OTHER[x]})`); return grows ? said.replace(HALF, x => `(?:${x}|${GROWN[x]})`) : said; };
+/** A word as a regular expression finds it, however those letters are printed. grows: it may be half typed. sign: what may
+    stand between its letters. */
+export const spelled = (w, grows, sign = '') => {
+  const as = s => [...s].map(c => c.replace(/[.*+?^${}()|[\]\\]/, '\\$&')).join(sign);
+  return w.split(JOINED).filter(Boolean).map((x, i, all) => OTHER[x] ? `(?:${as(x)}|${as(OTHER[x])})`
+    : grows && i === all.length - 1 && HALF.test(x) ? as(x.slice(0, -1)) + (x.length > 1 ? sign : '') + `(?:${x.at(-1)}|${GROWN[x.at(-1)]})` : as(x)).join(sign);
+};
 
 /** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
 export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
@@ -31,7 +36,7 @@ export function termsOf(typed) {
 /** Where a term next stands in folded text: [from, to], or null. */
 function span(text, { s, whole }, from = 0) {
   if (SIGNED.test(text) && !CJK.test(s)) {
-    const letters = s.split(BETWEEN).map(w => [...w].join(SIGN + '*')).join(`(?:[^${WORD}]|${SIGN})+`), rx = new RegExp(`(?<![${WORD}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[${WORD}])` : ''}`, 'gu');
+    const letters = s.split(BETWEEN).map((w, i, all) => spelled(w, !whole && i === all.length - 1, SIGN + '*')).join(`(?:[^${WORD}]|${SIGN})+`), rx = new RegExp(`(?<![${WORD}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[${WORD}])` : ''}`, 'gu');
     rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length];
   }
   const phrase = s.includes(' ');

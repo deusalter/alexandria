@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { COMMON } from '../ui/js/match.js';
-import { bare, forIndex } from './bare.mjs';
+import { apart, bare, forIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
 import { closed, NOTES, struck } from '../ui/desk/withheld.js';
@@ -58,13 +58,11 @@ const LATIN_CHAR_RE = /\p{Script=Latin}/u;
 const COMBINING_MARK_RE = /\p{M}/u;
 export const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
-const JOINED = { æ: 'ae', œ: 'oe', ß: 'ss' }; // Cæsar is found as Caesar, the way it is typed
 function normalizeCharLower(cluster) {
   // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
   // Arabic, Hebrew and ё, composing the rest of the NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が) to NFC lowercase.
   if (LATIN_CHAR_RE.test(cluster)) {
-    const plain = cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    return JOINED[plain] || plain;
+    return apart(cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
   }
   return bare(cluster.normalize('NFC')).toLowerCase();
 }
