@@ -11,6 +11,7 @@ import { startServer } from '../server/index.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { setTwoFreeMemory } from '../server/agents/two.mjs';
 import { byline } from '../ui/js/byline.js';
+import { marksOnWords } from './helpers/marks.mjs';
 import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
@@ -54,7 +55,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id), version: '1' })) }));
-  const open = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForSelector('#main .page'); };
+  const open = async (hash, theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`); await page.waitForSelector('#main .page'); };
   const ask = async () => { await open('#reader/t-harbour-1?at=t-harbour-1:2'); await page.locator('[data-block="t-harbour-1:2"]').waitFor(); await page.evaluate(() => { const at = document.querySelector('[data-block="t-harbour-1:2"]'); getSelection().selectAllChildren(at); }); await page.keyboard.press('a'); if (!(await page.locator('.dl-line').count())) await page.getByRole('button', { name: 'Ask', exact: true }).first().click(); await page.locator('.dl-line').fill('Who put the lamp out?'); await page.locator('.dl-who button').first().waitFor({ state: 'attached' }); };
   const text = async sel => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
   const names = () => page.locator('.dl-who button').allInnerTexts();
@@ -156,6 +157,13 @@ try {
     ok((await page.evaluate(() => location.hash)).endsWith('?claim=turn-2/c2'), 'The address says which');
   });
 
+  await check('in every theme the marks before the chosen claim keep clear of its words', async () => {
+    const marks = await marksOnWords(theme => open('#two/' + id, theme), page, '.du-point.on .du-say.mk-agent');
+    await open('#two/' + id);
+    await settled();
+    equal(marks, [], 'Marks that reach the words');
+  });
+
   await check('both whole answers are one press away, as they were given', async () => {
     await page.getByRole('button', { name: 'Whole answers' }).click();
     equal(await page.locator('.du-whole').evaluateAll(all => all.map(x => [x.getAttribute('aria-label'), [...x.children].map(p => p.textContent)])), [['Claude Code', ['claude: nobody was told.', 'The keeper put the lamp out.', 'claude finds no reason given.']], ['Codex', ['codex: nobody was told.', 'The wind put the lamp out.', 'codex finds no reason given.']]], 'The answers');
@@ -248,6 +256,25 @@ try {
     await page.unroute('**/api/two/*/go-on');
   });
 
+  await check('a claim taken while your reply is on its way does not hide the reply', async () => {
+    const answers = hold();
+    mood = { claude: answers.until, codex: answers.until };
+    let sent = null;
+    await page.route('**/api/two/*/go-on', async r => { await sent; await r.continue(); });
+    await page.getByRole('button', { name: 'Reply to both' }).click();
+    await page.keyboard.type('And the lamp?');
+    // The claim is taken, and the page has asked again, before the reply arrives.
+    sent = page.waitForResponse(x => x.request().method() === 'PUT').then(() => page.waitForResponse(x => x.request().method() === 'GET' && x.url().endsWith('/api/two/' + id)));
+    await page.keyboard.press('Enter');
+    await page.locator('.du-point.on').getByRole('button', { name: 'Take' }).first().evaluate(x => x.click());
+    await page.locator('.du-q', { hasText: 'And the lamp?' }).waitFor();
+    await page.locator('.duo').getByRole('button', { name: 'Stop' }).waitFor();
+    answers.letGo();
+    await settled();
+    await page.unroute('**/api/two/*/go-on');
+    mood = {};
+  });
+
   await check('when one gives no answer the other’s stands, and the empty side says why in a line and asks again', async () => {
     mood = { fails: 'codex' };
     await ask();
@@ -302,10 +329,12 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.locator('.du-point.on').getByRole('button', { name: 'Take' }).first().click({ trial: true });
     const more = page.getByRole('button', { name: 'Whole question' });
-    await more.click();
+    await more.press('Enter');
+    equal(await page.evaluate(() => document.activeElement.textContent), 'Whole question', 'The keyboard');
     equal(await page.locator('.du-q').evaluate(x => { x.scrollTop = x.scrollHeight; return [x.textContent.length, x.scrollTop + x.clientHeight >= x.scrollHeight - 2]; }), [long.length, true], 'All of it can be reached');
     await page.getByRole('button', { name: 'Whole answers' }).click();
     equal(await page.locator('.du-whole').count(), 2, 'And the answers');
+    ok(await page.locator('.du-q').evaluate(x => x.scrollTop > 0), 'The question stays where you read it');
     await page.getByRole('button', { name: 'Whole answers' }).click();
     await more.click();
     await page.setViewportSize({ width: 800, height: 1100 });

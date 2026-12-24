@@ -213,7 +213,7 @@ html[data-theme=habitus] .column {
   letter-spacing: 0.004em;
 }
 /* First paragraph flush with small-caps lead line, true to 02-tafel */
-html[data-theme=habitus] .reader .text-head + p.first::first-line {
+html[data-theme=habitus] .reader .text-head ~ p.first::first-line {
   text-transform: uppercase;
   font-size: 0.84em;
   letter-spacing: calc(.07em + var(--open-by, 0em));
@@ -419,10 +419,6 @@ html[data-theme=habitus] mark.hl.lit {
   text-decoration-color: var(--p-you);
   text-decoration-thickness: 2.2px;
   background: var(--hb-carmine-wash);
-}
-html[data-theme=habitus] .flash {
-  outline: 0;
-  box-shadow: -12px 0 0 -10px var(--p-you);
 }
 
 /* Your notes (RIGHT margin — never swapped!): Special Elite directly on the leaf */
@@ -1189,5 +1185,7 @@ html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
 /* The leaf runs on under your margin: what stands there keeps off its edge. */
 html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16px; }
 
+/* People: the leaf is as wide as the lines on it */
+html[data-theme=habitus] .writing-page.names .hb-leaf { top: calc(10 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(12 * var(--u)) !important; right: calc(12 * var(--u)); width: auto !important; }
 /* the slip is narrow: its three words keep to one line */
 html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }
