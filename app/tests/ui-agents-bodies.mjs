@@ -85,8 +85,9 @@ try {
 
   const SAY = ['You quote a writer most often when you disagree.', 'You would rather have the letter than the life.', 'You read prefaces last.', 'You keep the first sentence of a book by heart, and seldom the last.', 'You leave the margins of poems empty.', 'You believe a list can be an argument.', 'You begin chapters in the evening and end them before breakfast.', 'You ask of every city who cleans it.'];
   for (const agent of ['claude', 'codex', 'antigravity']) await Promise.all(Array.from({ length: 18 }, (_, i) => add(agent, `${SAY[i % 8]} ${i > 7 ? 'Again.' : ''}`.trim(), [.9, .85, .74, .7, .66][i] ?? .5 - i * .015)));
+  // twenty of each agent, and a line for the one more
   await runner.check('sixty claims are all there, readable, none over another, in a wide window and a narrow one', async () => {
-    for (const [w, h] of [[1280, 800], [1920, 1080], [600, 800]]) { await size(w, h); await open(); const s = await seen(p), bad = [...amiss(s), ...await pale(s.lines)]; must((await p.locator('.cl').count()) === 60 && await p.locator('.vc-more').count() === 1, `${await p.locator('.cl').count()} claims`); // twenty of each, and one line for the one more must(!bad.length, `at ${w}: ${bad.slice(0, 6).join('; ')}`); if (w > 1000) must(s.scrolls < h * 1.6, `at ${w} it runs on for ${(s.scrolls / h).toFixed(1)} screens more`); }
+    for (const [w, h] of [[1280, 800], [1920, 1080], [600, 800]]) { await size(w, h); await open(); const s = await seen(p), bad = [...amiss(s), ...await pale(s.lines)]; must((await p.locator('.cl').count()) === 60 && await p.locator('.vc-more').count() === 1, `${await p.locator('.cl').count()} claims`); must(!bad.length, `at ${w}: ${bad.slice(0, 6).join('; ')}`); if (w > 1000) must(s.scrolls < h * 1.6, `at ${w} it runs on for ${(s.scrolls / h).toFixed(1)} screens more`); }
   });
   await runner.check('an agent that is brought forward is in sight', async () => {
     await size(1280, 800); await open('agent-memory/antigravity'); await p.waitForFunction(() => { const r = document.querySelector('.vc[data-agent=antigravity] h2').getBoundingClientRect(); return r.top >= 0 && r.bottom < innerHeight * .7; });
