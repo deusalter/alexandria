@@ -4,7 +4,7 @@ import { Transaction } from '../vendor/codemirror/state.js';
 import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
 import { altKey, macsPress, keyed, optionWrites } from '../js/commands.js';
-import { looks } from '../js/dom.js';
+import { looks, quoted } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
 import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
@@ -101,12 +101,14 @@ export function mount(host, route, ctx) {
 
   // ---- the foot ----
   let telling = 0, sayTimer = 0; const told = (name, n) => place.replaceChildren(h('bdi', { class: 'read-name' }, name), h('span', { class: 'read-n' }, n));
+  /** Your place, for the next time and for the morning page. */
+  const keepPlace = (s) => { store.set(PLACE, { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }); if (s.kind === 'chapter') store.set('last.studio', ms.id + '/' + two(s.n)); };
   function tell() {
     if (telling) return; telling = setTimeout(() => {
       telling = 0; if (dead || !view) return; const s = now(); if (!s) return; const t = s.kind === 'chapter' && draft.more.get(s.n)?.target, bits = [], some = chosen(); if (some) bits.push(`${num(some)} chosen`);
       if (s.kind === 'chapter') { const n = words(s); bits.push(t ? `${num(n)} of ${num(t)}` : `${num(n)} ${n === 1 ? 'word' : 'words'}`); } const d = share(); if (d && today() !== null) bits.push(`${num(today())} of ${num(d)} today`);
       if (!days?.open) told(nameOf(s), bits.join('  ·  ')); paint();
-      const at = { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }; store.set(PLACE, at); if (s.kind === 'chapter') { store.set('last.studio', ms.id + '/' + two(s.n)); ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`); }
+      keepPlace(s); if (s.kind === 'chapter') ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`);
     }, 250);
   }
   // What the foot offers goes away with its message: a keyboard that stood on it goes into the panel or line that is open, and to the text when none is.
@@ -203,7 +205,7 @@ export function mount(host, route, ctx) {
     const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); let gap = ''; if (at < s.body) ({ at, gap } = begun(st(), s)); let insert = '“' + text + '”';
     if (long) { gap = ''; at = Math.max(s.body, st().doc.lineAt(at).to); const before = st().sliceDoc(Math.max(s.body, at - 2), at), after = st().sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => l.trim() ? '> ' + l : '>').join('\n') + (after && !after.startsWith('\n') ? '\n\n' : ''); }
     else if (/[\p{L}\p{N},;:.]/u.test(st().sliceDoc(Math.max(s.body, at - 1), at))) insert = ' ' + insert;
-    view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus();
+    view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); ctx.announce?.('Quoted ' + quoted(text));
   }
 
   // An agent may open the contents, or close them.
@@ -295,7 +297,7 @@ export function mount(host, route, ctx) {
   return {
     ready, key, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, only: onlyPage, clear() { asked = null; for (const x of [contents, people, find, versions, days, desk?.sources]) if (x?.open) x.close(); }, beside: { readAt, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand }, get book() { return beside; },
     show(r) { const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at')) landing({ ...r, fresh: true }); } return true; },
-    commit() { if (view) contents?.commit(); }, again() { if (!view) return; aloud?.draw(); contents?.commit(); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); ctx.only?.(!!only); }, retune() { if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); const more = desk?.pictures.still(); return more ? draft.last().then(() => more).then(() => draft.last()) : draft.last(); },
+    leave() { if (view) contents?.commit(); if (view && telling && !dead && now()) keepPlace(now()); }, again() { if (!view) return; aloud?.draw(); contents?.commit(); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); ctx.only?.(!!only); }, retune() { if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); const more = desk?.pictures.still(); return more ? draft.last().then(() => more).then(() => draft.last()) : draft.last(); },
     destroy() { if (view) contents?.commit(); removeEventListener('pagehide', going, true); dead = true; const closed = draft?.close(), late = desk?.pictures.leave(closed), left = late ? Promise.all([closed, late]).then(([ok]) => ok) : closed; cancelAnimationFrame(aiming); cancelAnimationFrame(drawing); aloud?.destroy(); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(asking); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('mousedown', onDown, true); document.removeEventListener('click', onTap, true); clearTimeout(waking); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); full.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); people?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
   };
 }
