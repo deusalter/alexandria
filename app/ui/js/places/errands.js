@@ -21,6 +21,7 @@ const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agent
 const busy = e => e.state === 'running' || e.state === 'waiting';
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
 
+const DONE = { taken: 'Taken.', left: 'Left.', open: 'Undone.' };
 let leave = [];
 export function mount(main, r) {
   const page = h('div', { class: 'page mind errands even' });
@@ -193,7 +194,7 @@ function one(page, id, chosenId) {
   const whichPassage = () => `Passage ${passage + 1} of ${chosen.evidence.length}, ${chosen.evidence[passage].title}`;
   const decide = state => {
     if (!chosen?.state || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
-    ask('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r), takenAgain()), sorry);
+    ask('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r), (spoken.textContent = DONE[state]), takenAgain()), sorry);
   };
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -220,7 +221,7 @@ function one(page, id, chosenId) {
             { class: 'ec-acts' },
             x.state === 'open'
               ? [n ? b('Take', () => decide('taken'), 'main') : null, b('Leave', () => decide('left'))]
-              : [h('span', { class: 'th-verdict', role: 'status' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide('open'))],
+              : [h('span', { class: 'th-verdict' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide('open'))],
           )
         : null,
     );
