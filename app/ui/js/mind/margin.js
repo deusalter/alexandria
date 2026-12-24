@@ -13,7 +13,8 @@ export function margin(P, n, scroll, body) {
   let out = [],
     into = [],
     frame = 0,
-    own = 0; // how far it has been turned beyond the end of the page
+    own = 0, // how far it has been turned beyond the end of the page
+    redrawn = false; // the keyboard is being put back after all of it was drawn again
   const later = () => (frame ||= requestAnimationFrame(place));
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
@@ -58,7 +59,6 @@ export function margin(P, n, scroll, body) {
         el: b(`${all.length - FEW} more`, () => {
           more = true;
           say(now);
-          place(); // before it has the focus, so that it is known where it stands
           box.querySelectorAll('.mg-from')[FEW]?.focus();
         }, 'mg-more'),
       });
@@ -79,16 +79,25 @@ export function margin(P, n, scroll, body) {
         el: b(`${named.length - FEW} more`, () => {
           allNamed = true;
           say(last);
-          place();
           box.querySelectorAll('.mg-at')[FEW]?.focus();
         }, 'mg-more'),
       });
-    // Drawn again, the keyboard stays where it was.
-    const at = [...box.querySelectorAll('a, button')].indexOf(document.activeElement);
+    // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
+    const held = document.activeElement,
+      at = [...box.querySelectorAll('a, button')].indexOf(held),
+      was = at < 0 ? null : [called(held), held.textContent];
     box.replaceChildren(lines, ...into.map(x => x.el), ...out.map(x => x.el)); // Tab goes to what leads here first
-    if (at >= 0) box.querySelectorAll('a, button')[at]?.focus({ preventScroll: true });
-    later();
+    // At once, not in the next frame: until then all of it stands at the head of the margin, for whoever asks where it is.
+    if (box.isConnected) place();
+    else later();
+    if (!was) return;
+    const items = [...box.querySelectorAll('a, button')],
+      same = items.filter(x => called(x) === was[0]);
+    redrawn = true;
+    (same.find(x => x.textContent === was[1]) || same[0] || items[at])?.focus({ preventScroll: true });
+    redrawn = false;
   }
+  const called = x => [x.classList[0], x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent].join();
   let more = false,
     allNamed = false,
     named = [], // where its name is written in other notes without a link
@@ -213,6 +222,7 @@ export function margin(P, n, scroll, body) {
   P.leaf.addEventListener('wheel', e => (e.deltaY > 0 ? left() < 1 : scroll.scrollTop < 1) && turn(e.deltaY), { passive: true });
   // What has the focus is in sight.
   box.addEventListener('focusin', e => {
+    if (redrawn) return;
     const at = e.target.getBoundingClientRect(),
       room = P.side.getBoundingClientRect();
     if (at.bottom > room.bottom - 24) move(at.bottom - room.bottom + 24);
