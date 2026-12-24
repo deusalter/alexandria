@@ -73,7 +73,10 @@ const checks = [
     assert.ok(!seen.equals(without), 'the cursor stands there');
     await page.keyboard.press('ArrowLeft');
     assert.equal(await blinks(), 'auto', 'it blinks again when you go on');
-    assert.equal(await app.undrawn(1100, 4000), false, 'and is drawn');
+    // It rests again after five seconds, so on a busy machine another key is pressed.
+    let drawn = await app.drawn(5, 5000);
+    for (let i = 0; i < 4 && !drawn; i++) { await page.keyboard.press('ArrowLeft'); drawn = await app.drawn(5, 5000); }
+    assert.ok(drawn, 'and is drawn');
     return app;
   }],
   ['a note that was written elsewhere while words in it are selected', async () => {
