@@ -275,13 +275,15 @@ function keep(held) {
   while (held.nextSibling !== same) list.insertBefore(held.nextSibling, held);
   same.remove();
 }
+const groupName = x => (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1];
 /** Draws the next rows, as far as they are wanted. */
 function more(upTo = shown + 60, loadMore = true) {
   for (; shown < Math.min(rows.length, upTo); shown++) {
     const x = rows[shown], i = shown, before = rows[i - 1];
-    if (!terms.length ? !before || before.group !== x.group : only === 'all' && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1]));
+    const headed = !terms.length || only === 'all'; // the eye has the heading for what kind it is, the ear hears it with each
+    if (headed && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, groupName(x)));
     const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : ''), ...runs(x.line) }, inLine(x.line)) : h('span', { class: 'fi-name', lang: languageOf(x.name) }, x.group === 'New note' ? x.name : text(x.name, Infinity, terms.map(t => ({ ...t, whole: false }))));
-    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false' },
+    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false', 'aria-description': headed ? groupName(x) : null },
       x.work ? h('i', { class: 'fi-cloth', style: { background: x.work.spineColor || null } }) : null,
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line ? joined([x.name, x.under]) : text(x.under)) : null),
       x.key ? h('kbd', null, keyLabel(x.key)) : null));
