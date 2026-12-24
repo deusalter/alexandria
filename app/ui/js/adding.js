@@ -119,7 +119,7 @@ let shown = 0, newly = true; // newly: the next that comes is taken in hand, the
 async function show() {
   clearTimeout(fresh); fresh = 0;
   if (shown === added.length && !hlDirty) return;
-  const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
+  const first = newly && added[shown]; if (first) newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
   await bring(first);
 }

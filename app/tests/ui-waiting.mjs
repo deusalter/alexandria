@@ -134,6 +134,21 @@ try {
     await open('#library/waiting'); await inLibrary();
   });
 
+  await runner.check('a book added the moment a note has come is taken in hand like any other', async () => {
+    const lamp = clip('Harbour Lights (Ida Wren)', 601, 'The lamp was trimmed twice in a night, whatever the weather.'), more = path.join(dir, 'Lamp Clippings.txt'); fs.writeFileSync(more, lamp);
+    await open('#library'); await page.locator('.lib-picker').first().setInputFiles(more);
+    await page.getByRole('button', { name: 'See them' }).click({ timeout: patient(20000) }); await inHand('Harbour Lights');
+    // The book reaches the server only once the page was drawn again for the note.
+    await page.route(/import\/queue\?name=harbour/, async r => { await until(() => document.querySelector('#main .page') !== window.before); await r.continue(); });
+    await page.evaluate(async ([book, note]) => {
+      const { add } = await import('/ui/js/adding.js'), { on } = await import('/ui/js/bus.js'); window.before = document.querySelector('#main .page');
+      const off = on('highlights:wait', () => { off(); add([{ file: new File([Uint8Array.from(atob(book), c => c.charCodeAt(0))], 'harbour-lights.epub') }]); });
+      add([{ file: new File([note], 'My Clippings.txt') }]);
+    }, [createSampleEpub({ title: 'Harbour Lights', author: 'Ida Wren', year: '1911', chapters: [{ title: 'Chapter I', body: ['The lamp was trimmed twice in a night, whatever the weather.'] }] }).toString('base64'),
+      lamp + 'Harbour Lights (Ida Wren)\r\n- Your Note on Location 603 | Added on Monday, 2 March 2026 10:06:00\r\n\r\nBy whom?\r\n==========\r\n']);
+    await until(() => location.hash !== '#library/waiting' && document.querySelector('.lib-title')?.textContent === 'Harbour Lights');
+  });
+
   // The same book in a newer edition: one of your marks stands in another chapter now, the words of one stand twice, and those of one nowhere.
   const soundings = [['Chapter I. On Benchmarks', ['Every coast begins with a cut.', 'The surveyors worked in calm weather, measuring twice across the grey channel before they wrote a figure down.', 'When fog settled over the outer skerries, the chart held nothing but white paper.']],
     ['Chapter II. White Paper', ['Nothing on a nautical chart speaks louder than an empty bay where soundings stop.', 'A conscientious hydrographer leaves doubt visible rather than inventing a shoal.', STONE, 'There was a date in pencil, and under it a date in pencil.']]];
