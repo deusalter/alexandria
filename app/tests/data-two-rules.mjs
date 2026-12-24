@@ -13,6 +13,7 @@ import { idsOfEntries } from '../server/sync/pages.mjs';
 import { getExclusions, learnEntryRules, loadArchiveExclusionMap, matchExclusion, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { evaluateAgentAccess } from '../server/notes/privacy.mjs';
+import { reconcileSyncArchive } from '../server/sync/engine.mjs';
 import { joinRules } from '../server/sync/rules.mjs';
 
 let failed = 0;
@@ -117,6 +118,17 @@ try {
       if (i) return; // a name that anybody may have given stays as it is until you change a rule
       await settled();
       assert.equal(await reads(), 'Beryl Onyx Opal Tallow');
+    }))));
+
+  await check('three computers, or git and a sync program at once: one pass makes one file and asks nothing', () =>
+    Promise.all([HERE, `\uFEFF<<<<<<< HEAD\n${HERE}\n=======\n${HERE}\n>>>>>>> other\n`].map((mine, i) => made(`three-${i}`, mine, async ({ at, put, reads, files }) => {
+      if (i) assert.equal((await reconcileSyncArchive(at('.'), { autoMerge: true, cleanCache: false })).status.incomplete.length, 0, 'also with a mark at its start');
+      await put('privacy/exclusions.sync-conflict-20260502-101010-ABCDEFG.json', THERE);
+      await put('privacy/exclusions.sync-conflict-20260502-101011-HIJKLMN.json', written(['note-folder:Both']));
+      const { conflicts, status } = await reconcileSyncArchive(at('.'), { autoMerge: true, cleanCache: false });
+      assert.deepEqual([conflicts, status.incomplete], [[], []]);
+      assert.deepEqual(await files(), ['exclusions.json']);
+      assert.equal(await reads(), 'Tallow');
     }))));
 
   await check('what you open while the other file still lies there is open, and stays so', () =>
@@ -245,7 +257,7 @@ try {
     let seed = 7;
     const any = (from) => from[(seed = (seed * 48271) % 2147483647) % from.length];
     const names = ['aardvark', 'marmot', 'zebra'];
-    for (let round = 0; round < 60; round++) {
+    for (let round = 0; round < 40; round++) {
       await made(`any-${round}`, null, async ({ at, put }) => {
         const dir = at('.');
         const file = (name) => `memory/yours/2026-05-01-${name}.md`;

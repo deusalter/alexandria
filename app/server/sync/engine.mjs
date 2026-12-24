@@ -686,6 +686,7 @@ export async function reconcileSyncArchive(
         const cls = classifyArchiveFile(primaryRel);
 
         const conflictInfo = await inspectFileIntegrity(fullPath, name, st);
+        if (conflictInfo.status === 'missing') continue; // put away since, with another one
         if (conflictInfo.status === 'incomplete') {
           incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: conflictInfo.reason });
           continue;
