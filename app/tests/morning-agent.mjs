@@ -173,6 +173,12 @@ try {
     const { text } = await morningBrief(dir); assert.ok(text.includes(QUOTE) && /writing:[\s\S]*reading:/.test(text), 'asked for, and not there');
   });
 
+  await check('of a book of scanned pages no words are sent until they have been read out of the pictures', async () => {
+    const { dir, put } = archive(), meta = JSON.parse(fs.readFileSync(path.join(dir, 'books/w-sea/meta.json'), 'utf8')), told = async (more) => { put('books/w-sea/meta.json', { ...meta, ...more }); let all = ''; await composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { all += prompt; return 'nothing'; } }); return all; };
+    let all = await told({ scanned: true }); assert.ok(!all.includes(QUOTE), 'what the app says of a scan is told as the book’s words'); assert.match(all, /reading:/, 'the book cannot stand on the page');
+    all = await told({ scanned: true, machineReading: true }); assert.ok(all.includes(QUOTE), 'words read out of the pictures are missing');
+  });
+
   await check('with one book and nothing else, the second morning is not led by what led the first', async () => {
     const { dir, put } = archive(); for (const d of ['manuscripts', 'memory', 'notes', 'books/w-shore']) fs.rmSync(path.join(dir, d), { recursive: true, force: true });
     const read = { 'last.reader': 't-sea-1', 'place.w-sea': { textId: 't-sea-1', block: 't-sea-1:1', at: 0 } }, ask = (text) => ({ text, about: '@There you stand' }), told = []; put('state.json', { ...read, morning: { page: { day: '2026-12-22', lead: 'writing', theirs: { lead: 'reading' } }, past: [] } });
