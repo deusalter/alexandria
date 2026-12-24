@@ -519,7 +519,7 @@ export async function chapterFilesOf(archiveDir, msId, meta) {
     if (!ch || typeof ch !== 'object') continue;
     const found = await findChapterFileOnDisk(msDir, ch, entries);
     if (found) used.add(found.file);
-    const n = ch.n != null ? Number(ch.n) : null;
+    const n = Number(ch.n) >= 1 ? Number(ch.n) : null;
     chapters.push({ id: ch.id || (Number.isInteger(n) ? formatChapterId(msId, n) : null), n, title: ch.title || '', file: found?.file || null });
   }
   const own = await discoverUnlistedChapters(archiveDir, msId, msDir, chapters, used, mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1);

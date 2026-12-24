@@ -1849,10 +1849,6 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
     // A file that you added has the number that the Studio shows, whatever it is called.
     const yours = (await chapterFilesOf(base, msId, meta)).find((c) => c.n === chNum && c.file);
     if (yours) return chapterPath(msId, yours.file);
-    const msDir = safeResolve(base, 'manuscripts', msId);
-    const entries = await safeReadDir(msDir);
-    const match = entries.find((e) => e.isFile() && new RegExp(`^0*${chNum}(?:-.*)?\\.md$`, 'i').test(e.name));
-    if (match) return normalizePosix(`manuscripts/${msId}/${match.name}`);
     throw httpError(404, 'Manuscript chapter not found.');
   }
   if (r.startsWith('h-')) {

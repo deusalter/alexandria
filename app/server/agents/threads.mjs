@@ -8,8 +8,9 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { stateForAgents } from '../graph-private.mjs';
-import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
-import { copyOfChapter } from '../sync/pages.mjs';
+import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
+import { originalNameOf } from '../sync/names.mjs';
+import { besideWhichKept, copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
@@ -648,39 +649,52 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     const mdFiles = top.filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md')).map((d) => d.name)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     const numberOf = new Map(); // file name -> number
-    const hadName = new Map(); // a name that a chapter's file had before -> the numbers of those that had it
-    const nameKey = (name) => name.normalize('NFC').toLowerCase();
+    const called = new Map(); // a name that a chapter's file has or had -> { name, numbers } of all that had it
+    const calls = (name, chNum) => {
+      const key = name.normalize('NFC').toLowerCase();
+      if (!called.has(key)) called.set(key, { name, numbers: new Set() });
+      called.get(key).numbers.add(chNum);
+    };
     const declared = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((ch) => ch && typeof ch === 'object');
     for (const ch of declared) {
-      for (const name of Array.isArray(ch.formerFiles) ? ch.formerFiles : []) {
-        if (typeof name === 'string') hadName.set(nameKey(name), [...(hadName.get(nameKey(name)) || []), String(ch.n).padStart(2, '0')]);
+      for (const name of [ch.file, ...(Array.isArray(ch.formerFiles) ? ch.formerFiles : [])]) {
+        if (typeof name === 'string' && name && Number.isFinite(Number(ch.n))) calls(name, String(ch.n).padStart(2, '0'));
       }
       const found = await findChapterFileOnDisk(msDir, ch, top).catch(() => null);
       if (!found) continue;
       numberOf.set(found.file, Number.isFinite(Number(ch.n)) ? String(ch.n).padStart(2, '0') : found.file.replace(/\.md$/i, ''));
+      calls(found.file, numberOf.get(found.file));
       addTarget(found.fullPath, numberOf.get(found.file));
     }
     for (const u of await discoverUnlistedChapters(archiveDir, msId, msDir, declared, new Set(numberOf.keys()), mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1).catch(() => [])) {
       numberOf.set(u.file, u.nn);
+      calls(u.file, u.nn);
       addTarget(u.fullPath, u.nn);
     }
 
-    // A copy belongs to the chapter it was made from, also when that one's file has another name by now, or was a copy itself.
-    const numbersOfCopy = (name) => {
-      const from = copyOfChapter(name, mdFiles)?.originalName;
-      if (!from || from === name) return [];
-      return numberOf.has(from) ? [numberOf.get(from)] : hadName.get(nameKey(from)) || numbersOfCopy(from);
+    // A copy belongs to every chapter that has or had the name it was made from, whether that file is still there or not,
+    // and the one of a copy to those of that copy. What was kept from Obsidian goes by its number too.
+    const names = [...new Set([...mdFiles, ...[...called.values()].map((c) => c.name)])];
+    const numbersOfCopy = (name, seen = new Set()) => {
+      if (seen.has(name)) return [];
+      seen.add(name);
+      const kept = isKeptFromObsidian(name);
+      const from = [originalNameOf(name), kept && besideWhichKept(name), copyOfChapter(name, names)?.originalName].filter((f) => f && f !== name);
+      const n = kept && numberInName(besideWhichKept(name));
+      return [...(n ? [String(n).padStart(2, '0')] : []), ...from.flatMap((f) => [...numbersOfName(f), ...numbersOfCopy(f, seen)])];
     };
+    const numbersOfName = (name) => [...(called.get(name.normalize('NFC').toLowerCase())?.numbers || [])];
 
-    // The rest is no chapter, but may hold the words of one: another version of it, what a rename left, and the files in an old chapters/.
+    // The rest is no chapter, but may hold the words of one: another version of it, what a rename left, and the files in an old
+    // chapters/. A copy that is shown as a chapter, because the first has another name by now, is its own and that one's.
     for (const dir of [msDir, safeResolve(msDir, 'chapters')]) {
       const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const ent of entries) {
         if (!ent.isFile() || !ent.name.toLowerCase().endsWith('.md') || /^readme\.md$/i.test(ent.name)) continue;
-        if (dir === msDir && numberOf.has(ent.name)) continue;
-        const its = dir === msDir ? numbersOfCopy(ent.name) : [];
+        const shown = dir === msDir && numberOf.has(ent.name);
+        const its = dir === msDir ? [...(shown ? [] : numbersOfName(ent.name)), ...numbersOfCopy(ent.name)] : [];
         const numMatch = /^(\d+)/.exec(ent.name);
-        if (!its.length) its.push(numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, ''));
+        if (!its.length && !shown) its.push(numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, ''));
         for (const chNum of its) addTarget(path.join(dir, ent.name), chNum);
       }
     }

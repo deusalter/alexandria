@@ -96,7 +96,7 @@ try {
   });
 
   await check('the history of a file of your own is found under the number that you see', async () => {
-    await draft('ms-days', { 'epilogue.md': 'The end.\n' });
+    await draft('ms-days', { 'epilogue.md': 'The end.\n', "04-old (Desk's conflicted copy 2025-03-01).md": 'Theirs.\n' });
     assert.equal(await resolveRefToArchivePath(dir, { ref: 'ms-days/03' }), 'manuscripts/ms-days/epilogue.md');
     assert.equal(await resolveRefToArchivePath(dir, { ref: 'ms-days/02' }), 'manuscripts/ms-days/02-two.md');
     await assert.rejects(resolveRefToArchivePath(dir, { ref: 'ms-days/04' }), { statusCode: 404 });

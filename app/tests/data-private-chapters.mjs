@@ -85,6 +85,77 @@ try {
     await setExclusion(dir, `${id}/03`, true);
     assert.deepEqual(await sentAgain(dir), ['two']);
   });
+  /** The chapter that you closed is saved from the Studio under the title "The End", with other words. */
+  const savedAnew = async (dir, id) => {
+    const { manuscript, texts } = await getDraft(dir, id);
+    await saveDraft(dir, id, { base: Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, v.rev])), order: manuscript.chapters.map(({ n, title }) => ({ n, title: n === 2 ? 'The End' : title })), texts: { '02': 'It is written anew.\n' } });
+  };
+
+  // Those that count as copies only while the file they were made from is there, and one that is kept by its number.
+  for (const [name, copy] of [
+    ['epilogue.md', 'epilogue-DESKTOP-ABC1234.md'],
+    ['2025-03-05-third.md', '2025-03-05-third-LAPTOP-12345678.md'],
+    ['epilogue.md', 'epilogue (from Obsidian 2025-03-01).md'],
+    ['02-old.md', '02-old (from Obsidian 2025-03-01).md'],
+  ]) {
+    await check(`and as ${copy}, also when it is shown as a chapter once the first is saved`, async () => {
+      const { dir, id, chapter } = await draftWith(name);
+      const at = path.join(dir, 'manuscripts', id);
+      await fs.rename(path.join(at, name), path.join(at, copy));
+      await fs.writeFile(path.join(at, name), 'Short.\n');
+      await setExclusion(dir, chapter.id, true);
+      assert.deepEqual(await sentAgain(dir), ['two'], 'before');
+      await savedAnew(dir, id);
+      if (copy.includes('02-old')) await fs.writeFile(path.join(at, '02-earlier.md'), 'What a rename left.\n');
+      assert.deepEqual(await sentAgain(dir), ['two'], 'after');
+    });
+  }
+
+  await check('and when it arrives only after the first was saved under another name', async () => {
+    for (const copy of ['epilogue-MacBook-Pro.md', 'epilogue-DESKTOP-ABC1234.md', "epilogue (Desk's conflicted copy 2025-03-01).md"]) {
+      const { dir, id, chapter } = await draftWith('epilogue.md');
+      await setExclusion(dir, chapter.id, true);
+      await savedAnew(dir, id);
+      assert.deepEqual(await sentAgain(dir), ['one', 'two'], 'the words are nowhere');
+      await fs.writeFile(path.join(dir, 'manuscripts', id, copy), `${SHUT}\n`);
+      assert.deepEqual(await sentAgain(dir), ['two'], copy);
+    }
+  });
+
+  await check('a new file with the name that a closed chapter had takes neither its copy nor its earlier words from it', async () => {
+    const { dir, id, chapter } = await draftWith('epilogue.md');
+    const at = path.join(dir, 'manuscripts', id);
+    await fs.copyFile(path.join(at, 'epilogue.md'), path.join(at, "epilogue (Desk's conflicted copy 2025-03-01).md"));
+    await setExclusion(dir, chapter.id, true);
+    await savedAnew(dir, id);
+    await fs.writeFile(path.join(at, 'epilogue.md'), `${OPEN}\n`);
+    assert.equal((await getDraft(dir, id)).manuscript.chapters[2].file, 'epilogue.md');
+    assert.deepEqual(await sentAgain(dir), ['two'], 'the new one itself is open');
+  });
+
+  await check('what a rename left, or a sync program brought back, belongs to the chapter that had that name', async () => {
+    for (const name of ['epilogue.md', '2025-03-05-second.md']) {
+      const { dir, id, chapter } = await draftWith(name);
+      await setExclusion(dir, chapter.id, true);
+      await savedAnew(dir, id);
+      await fs.writeFile(path.join(dir, 'manuscripts', id, name), `${SHUT}\n`);
+      assert.equal((await getDraft(dir, id)).manuscript.chapters.length, 2);
+      assert.deepEqual(await sentAgain(dir), ['two'], name);
+    }
+  });
+
+  await check('a copy beside a chapter whose own file is gone, or is written with other capitals', async () => {
+    for (const there of [null, 'epilogue.md']) {
+      const { dir, id } = await draftWith("epilogue (Desk's conflicted copy 2025-03-01).md");
+      const at = path.join(dir, 'manuscripts', id), file = path.join(at, 'manuscript.json');
+      if (there) await fs.writeFile(path.join(at, there), 'Short.\n');
+      const meta = JSON.parse(await fs.readFile(file, 'utf8'));
+      meta.chapters.push({ id: `${id}/02`, manuscriptId: id, n: 2, title: 'Epilogue', file: 'Epilogue.md' });
+      await fs.writeFile(file, JSON.stringify({ ...meta, nextN: 3 }));
+      await setExclusion(dir, `${id}/02`, true);
+      assert.deepEqual(await sentAgain(dir), ['two'], `beside ${there}`);
+    }
+  });
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }
