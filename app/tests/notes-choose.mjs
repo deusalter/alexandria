@@ -73,6 +73,10 @@ await Promise.all([
     await drag(p, 'words', 'starts'); await keys(p, 'Delete'); equal(await now(p), L.replace('words.\n\nSecond one starts', ''), 'below');
     for (const [text, a, b, want] of [['My Setext\n=========\n\nBody.\n', 'Setext', 'Setext', 'My \n=========\n\nBody.\n'], ['My Setext\n---\n\nBody.\n', 'My', 'Setext', 'Body.\n'], ['# Top line\n\nMy Setext\n===\n\nBody.\n', 'line', 'My', '# Top  Setext\n\nBody.\n'], ['> Its words\n>\n> My Setext\n> ===\n\nBody.\n', 'Setext', 'Setext', '> Its words\n>\n> My \n> ===\n\nBody.\n'], ['Top line.\n\nMy Setext\n===\n\nBody.\n', 'line', 'Setext', 'Top \n\nBody.\n']]) { await p.evaluate((t) => lay(t), text); await drag(p, a, b); await keys(p, 'Delete'); equal((await now(p)).replace(/^\n+/, '\n'), want, JSON.stringify([text, a])); }
   }),
+  t.runner.check('what is copied from behind a heading leaves the line under it there', async () => {
+    const p = await lay('');
+    for (const line of ['===', '---']) equal(await p.evaluate(async (line) => { await lay('My Setext\n' + line + '\n\nThe body.\n'); const s = document.querySelector('.sheet'), [a, b] = ['h2, h3', 'p'].map((x) => { const w = document.createTreeWalker(s.querySelector(x), NodeFilter.SHOW_TEXT); return w.nextNode(); }), data = new DataTransfer(); s.focus(); getSelection().setBaseAndExtent(a, a.length, b, 3); s.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })); return data.getData('text/plain').trim(); }, line), 'The', line);
+  }),
   t.runner.check('two thousand choices at random: what goes is what was chosen, what is copied is the same, and undo is exact', async () => {
     const p = await lay(''), out = await p.evaluate(async ([seed, many]) => {
       const { sheet } = await import('/ui/js/mind/sheet.js'), { lettersIn } = await import('/ui/js/mind/places.js');
