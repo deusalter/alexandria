@@ -232,11 +232,11 @@ export function mount(main, route, ctx) {
     const marks = made.things.map((t, i) => [t, things[i]]).filter(([t], i) => i && t.kind === 'marked');
     const say = (el, t, big, most) => (el.matches('.mn-it') ? el : el.querySelector('.mn-it')).replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
     const open = rest.flatMap((el, i) => (el.matches('.mn-reading') ? [[el, made.things[i + 1]]] : [])); // books under the rule: only their words are drawn again
-    // So many words each: your sentence under the rule, or a mark there, and your sentence where it leads; a passage that leads, and one under the rule; the two that were found.
-    const STEPS = [[34, 90, 58, 32, 30], [34, 90, 42, 32, 30], [34, 90, 42, 32, 30, true], [26, 90, 42, 26, 22, true], [26, 70, 30, 22, 22, true], [18, 54, 30, 18, 16, true], [12, 40, 24, 14, 12, true], [12, 30, 18, 12, 12, true]], mine = its && !draft ? 1 : 0;
+    // So many words each: your sentence under the rule, or a mark there, and your sentence where it leads; a passage that leads, and one under the rule; the two that were found. At last what leads has less room.
+    const STEPS = [[34, 90, 58, 32, 30], [34, 90, 42, 32, 30], [34, 90, 42, 32, 30, true], [26, 90, 42, 26, 22, true], [26, 70, 30, 22, 22, true], [18, 54, 30, 18, 16, true], [12, 40, 24, 14, 12, true], [12, 30, 18, 12, 12, true], [12, 30, 18, 12, 12, true, true]], mine = its && !draft ? 1 : 0;
     /** Lays the page out so, and says by how much it is too tall. */
-    const over = ([under, first, most, few, ends, full]) => {
-      sheet.classList.toggle('is-full', !!full); sheet.classList.remove('is-grown');
+    const over = ([under, first, most, few, ends, full, tight]) => {
+      sheet.classList.toggle('is-full', !!full); sheet.classList.toggle('is-tight', !!tight); sheet.classList.remove('is-grown');
       if (its) draft ? say(draft, its, false, under) : say(lead, its, true, first);
       for (const [t, el] of marks) { say(el, t, false, under); el.querySelectorAll('.mn-note').forEach(x => x._most(under)); }
       if (find) say(find, had, false, ends);
