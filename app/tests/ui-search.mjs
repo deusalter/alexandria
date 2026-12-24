@@ -57,6 +57,12 @@ try {
     await page.keyboard.press('Control+k'); await same('it is still drawn for the theme before'); await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
     await type('gravitas'); await page.waitForSelector('.fi-note .md-call:not(.is-folded) .md-math math'); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
   });
+  await runner.check('a note is read beside the list also when the books answer while it is still being read', async () => {
+    const late = (ms) => async (r) => { await new Promise((s) => setTimeout(s, ms)); await r.continue().catch(() => {}); }, books = late(250), file = late(500);
+    await page.route('**/api/search?*', books); await page.route('**/api/notes/file?*', file);
+    try { await type('here gravitas'); await page.waitForSelector('.fi-note .md-call:not(.is-folded) .md-math math', { timeout: 10000 }); }
+    finally { await page.unroute('**/api/search?*', books); await page.unroute('**/api/notes/file?*', file); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); }
+  });
   await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
     const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
     await page.click('.ns-title'); await page.keyboard.press('Control+a'); await page.keyboard.type('King tides'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /King%20tides/.test(location.hash));
@@ -189,6 +195,14 @@ try {
     const seen = await page.evaluate(async () => { const all = [], l = document.querySelector('.fi-list'), o = new MutationObserver(() => all.push([document.querySelector('.fi-hit[aria-selected=true]')?.textContent, l.scrollTop])); o.observe(l, { childList: true }); (await import('/ui/js/bus.js')).emit('archive:changed'); await new Promise((r) => setTimeout(r, 30)); while (l.getAttribute('aria-busy') !== 'false') await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 30)); o.disconnect(); return all; });
     ok(JSON.stringify(await where()) === JSON.stringify(was), JSON.stringify([was, await where()])); ok(seen.length && seen.every(([on, top]) => on === was[0] && top === was[1]), 'it moved on the way: ' + JSON.stringify(seen)); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
   });
+  await runner.check('what was found shows in its line however wide its letters are, and when the window is made narrower', async () => {
+    const was = page.viewportSize(), hidden = () => page.evaluate(() => [...document.querySelectorAll('.fi-line')].filter((l) => { const m = l.querySelector('mark'); return !m || m.getBoundingClientRect().right > l.getBoundingClientRect().right - 8; }).map((l) => l.textContent.slice(0, 40)));
+    for (const [name, content] of [['Capitals', 'MOWN WHEAT AND WARM WEATHER WHEN WE WENT HOME, farolim behind us.'], ['Harbour', '港の灯台は夜ごとに海を照らし船は静かに入ってくる朝の霧の中へ出て farolim を見た。'], ['Shore', 'We went down to the shore in the evening and stood a while at the farolim.']]) await post('/api/notes/file', { path: `Coast/${name}.md`, content: content + '\n' });
+    await page.setViewportSize({ width: 600, height: 800 }); await type('farolim'); await page.waitForSelector('.fi-line mark'); ok(await page.locator('.fi-line').count() === 3, 'not all three are found'); ok(!(await hidden()).length, 'at 600: ' + await hidden()); ok(await page.evaluate(() => [...document.querySelectorAll('.fi-line')].filter((l) => /^…/.test(l.textContent)).every((l) => { const r = document.createRange(); r.selectNodeContents(l); return r.getBoundingClientRect().width > l.clientWidth * .6; })), 'a line that begins later leaves its room empty');
+    await page.setViewportSize({ width: 1280, height: 800 }); await type('quay'); await type('farolim'); await page.waitForSelector('.fi-line mark'); const long = await page.locator('.fi-line').allInnerTexts(); ok(!(await hidden()).length, 'at 1280: ' + await hidden());
+    await page.setViewportSize({ width: 600, height: 480 }); await waitForCondition(async () => !(await hidden()).length, 'made narrower, a line hides it'); await page.setViewportSize({ width: 1280, height: 800 }); await waitForCondition(async () => String(await page.locator('.fi-line').allInnerTexts()) === String(long), 'made wide again, the lines are not what they were');
+    await page.setViewportSize(was); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
+  });
   await runner.check('what you read beside the list stands still while the archive is read again, and says what is new when it changed itself', async () => {
     const path = 'Coast/Capstan.md', long = (end) => ['The capstan stands on the mole.', ...Array.from({ length: 24 }, (_, i) => `Turn ${i + 1} of the rope is laid by hand, and none crosses another. ${'Heave, and walk it round again. '.repeat(8)}`), end].join('\n\n') + '\n', top = () => page.evaluate(() => document.querySelector('.fi-see').scrollTop);
     await post('/api/notes/file', { path, content: long('Let go.') }); await post('/api/notes/file', { path: 'Coast/Windlass.md', content: 'A capstan lying down.\n' });
@@ -198,13 +212,17 @@ try {
       for (let i = 0; i < 200 && (!i || list.getAttribute('aria-busy') !== 'false'); i++) await wait(20); await wait(300); look(); o.disconnect(); return all;
     }, [what, to]), still = (all) => ok(all[0][0] > 0 && all[0][1] > 0 && all.length > 2 && all.every((x) => String(x) === String(all[0])), 'it went away or moved: ' + JSON.stringify(all));
     await type('capstan'); await page.waitForSelector('.fi-note p >> nth=25'); still(await watch('.fi-note p', 700));
-    ok((await fetch(srv.baseUrl + '/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify({ path, content: long('Belay.') }) })).ok, 'the note is not saved'); await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('notes:changed')); await waitForCondition(async () => /Belay/.test(await seen()), 'it still says what it said before'); ok(await top() === 700, 'it moved when its end changed: ' + await top());
+    await page.locator('.fi-go .primary').focus(); await watch('.fi-note p', 700); ok(await page.evaluate(() => document.activeElement === document.querySelector('.fi-go .primary')), 'the keyboard left Open'); await page.locator('#finder input').focus();
+    const put = async (content) => ok((await fetch(srv.baseUrl + '/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify({ path, content }) })).ok, 'the note is not saved');
+    await put(long('Belay.')); await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('notes:changed')); await waitForCondition(async () => /Belay/.test(await seen()), 'it still says what it said before'); ok(await top() === 700, 'it moved when its end changed: ' + await top());
+    await put('# Capstan and pawl\n\n' + long('Belay.')); await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('notes:changed')); await waitForCondition(async () => await page.locator('.fi-title').innerText() === 'Capstan and pawl', 'its new name is not shown'); ok(await top() === 700, 'it moved when its name changed: ' + await top());
     await page.keyboard.press('ArrowDown'); await waitForCondition(async () => /lying down/.test(await seen()), 'the next is not shown'); await page.keyboard.press('ArrowUp'); await waitForCondition(async () => /Belay/.test(await seen()), 'the first is not shown'); ok(await top() === 0, 'come back to, it does not begin at its beginning: ' + await top());
     await page.setViewportSize({ width: 1280, height: 500 }); await type('anchorage'); await waitForCondition(async () => await page.locator('.fi-see .fi-text').count() === 8, 'the passage is not shown in its place'); still(await watch('.fi-text', 60));
     await page.setViewportSize({ width: 1280, height: 800 }); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' });
   });
   await runner.check('a phrase is marked from its first letter to its last, whatever stands between', () => {
     const said = (text, typed) => marked(text, termsOf(typed)).filter((p) => p[1]).map((p) => p[0]).join('|');
+    const from = (text, ahead) => marked(text, termsOf('farolim'), 150, ahead).map((p) => p[0]).join(''); ok(from('船は静かに入ってくる farolim', 5) === 'ってくる farolim', from('船は静かに入ってくる farolim', 5)); ok(from('We stood at the farolim', 9) === 'at the farolim', from('We stood at the farolim', 9));
     ok(said('See a, — b here.', '"a b"') === 'a, — b', said('See a, — b here.', '"a b"')); ok(said('See a b here.', '"a, — b"') === 'a b', said('See a b here.', '"a, — b"'));
   });
   await runner.check('a Hindi word is not marked for another that differs only in its vowels, and is marked to its end; Thai, Khmer and what follows an emoji are found', () => {

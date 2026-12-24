@@ -1047,7 +1047,7 @@ export async function canvasView(P, n, tools, before = null) {
   );
 
   const leaf = before?.leaf || h('div', { class: 'ns is-canvas' });
-  leaf.replaceChildren(h('header', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, titleText), toolbar, moreBtn), viewport);
+  leaf.replaceChildren(h('header', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, titleText), h('div', { class: 'cv-end' }, toolbar, moreBtn)), viewport);
   if (before) {
     ({ tx, ty, zoom } = before);
     applyTransform();
