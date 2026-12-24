@@ -18,18 +18,24 @@ export const onChange = fn => (heard.add(fn), () => heard.delete(fn));
 const changed = what => heard.forEach(fn => fn(what));
 
 // ---------- the ones that are kept ----------
-let kept = null;
+let kept = null, // null: they are asked for when they are wanted next
+  turn = 0; // counts what happens to them: a list that was asked for before is not kept
 export async function all() {
-  return (kept ??= (await api('GET', '/api/compositions')).compositions);
+  if (kept) return kept;
+  const asked = turn,
+    { compositions } = await api('GET', '/api/compositions');
+  if (asked === turn) kept = compositions;
+  return compositions;
 }
-on('archive:changed', () => (kept = null));
-on('elsewhere', ({ changes }) => { if (!changes || changes.some(c => c.kind === 'composition')) kept = null; });
+const now = list => ((kept = list), turn++);
+on('archive:changed', () => now(null));
+on('elsewhere', ({ changes }) => { if (!changes || changes.some(c => c.kind === 'composition')) now(null); });
 /** Its address. When it was made is part of it: another one with the same title can have the id of one you threw away. */
 export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/picture?made=${encodeURIComponent(c.made || '')}`;
 
 async function keep(composition, agent, wish, picture) {
   const { composition: c } = await api('POST', '/api/compositions', { composition, agent, wish, picture: await inBase64(picture) });
-  kept = [c, ...(kept || []).filter(x => x.id !== c.id)];
+  now(kept && [c, ...kept.filter(x => x.id !== c.id)]);
   changed('kept');
   return c;
 }
@@ -39,7 +45,7 @@ export async function throwAway(c) {
   await api('DELETE', `/api/compositions/${encodeURIComponent(c.id)}`);
   const was = worn()?.id === c.id;
   if (was) wear(null);
-  kept = (kept || []).filter(x => x.id !== c.id);
+  now(kept && kept.filter(x => x.id !== c.id));
   changed('gone');
   return async () => {
     const back = await keep(c, c.agent, c.wish, picture);
