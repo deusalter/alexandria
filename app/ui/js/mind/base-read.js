@@ -52,6 +52,7 @@ function one(s) {
       const m = KEY.exec(p.includes(': ') ? p : p + ': ');
       return m ? [one(m[1]), one(p.slice(m[0].length))] : [p, null];
     }));
+  if (/^(?:\[[^\]]*|\{[^}]*)$/s.test(s)) unknown(s); // a list that never ends
   if (/^(?:null|~|)$/i.test(s)) return null;
   if (/^(?:true|false)$/i.test(s)) return s.toLowerCase() === 'true';
   return /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : s;

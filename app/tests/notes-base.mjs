@@ -12,7 +12,7 @@ const at = (r = rows[0], formulas = {}, self = null) => ({ row: r, rows, formula
 
 check('the text of a base: lists, names in quotes, remarks, long lines and lists at the edge', () => {
   assert.deepEqual(yamlOf('filters:\r\n  or:\r\n  - "a == \\"b\\"" # a remark\r\n  - and: [x, "y, z"]\r\nformulas:\r\n  "two words": if(a,\r\n    b, c)\r\n  it: \'it\'\'s #1\'\r\nviews:\r\n- type: table\r\n  order:\r\n  - file.name\r\n  limit: 5\r\n- type: cards\r\n'), { filters: { or: ['a == "b"', { and: ['x', 'y, z'] }] }, formulas: { 'two words': 'if(a, b, c)', it: "it's #1" }, views: [{ type: 'table', order: ['file.name'], limit: 5 }, { type: 'cards' }] });
-  assert.deepEqual(yamlOf(''), {}); assert.throws(() => yamlOf('- a\nb: 1\n  c'), Unknown);
+  assert.deepEqual(yamlOf(''), {}); assert.throws(() => yamlOf('- a\nb: 1\n  c'), Unknown); for (const s of [': : [', 'views: [a, b', 'filters:\n  and: {x']) assert.throws(() => yamlOf(s), Unknown, s);
 });
 check('sums, comparisons and what is missing', () => {
   for (const [said, want] of [['1 + 2 * 3', 7], ['(1 + 2) * 3', 9], ['10 - 2 - 3', 5], ['-height + 3.1', 0], ['0.1 + 0.2', '0.3'], ['height > 3 && height <= 3.1', true], ['!missing || nothing()', true], ['missing + 1', null], ['missing > 1', false], ['missing < 1', false], ['missing == null', true], ['1 / 0', null], ['"a" + 1', 'a1'], ['if(height > 3, "high")', 'high'], ['if(missing, 1)', null], ['height.round()', 3], ['(2.345).toFixed(1)', '2.3'], ['max(1, height, 2)', 3.1]]) assert.equal(typeof want === 'string' ? words(said) : of(said), want, said);
