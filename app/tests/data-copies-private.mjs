@@ -40,6 +40,7 @@ await put(yours('Bread'), withId('h-bread', 'Bread', 'Rye.'));
 await put(note('Tide'), 'High.\n');
 await put(note('Moor'), 'Peat.\n');
 await put(note('Setup'), 'Every computer.\n');
+await put(note('Setup-list'), 'What to buy.\n'); // one that comes at the moment a private one goes is closed too
 
 let srv = null;
 let base = '';
@@ -899,7 +900,6 @@ try {
     await put(note(tide), 'Low.\n');
     await put(note(moor), 'Heather.\n');
     await put(note('Setup-iMac'), 'Only this one.\n');
-    await put(note('Setup-list'), 'What to buy.\n');
     await fs.unlink(at(note('Tide')));
     await ask('GET', '/api/notes/list?sync=1');
     await ask('POST', '/api/notes/move', { from: 'Moor.md', to: 'Land/Moorland.md' });

@@ -224,6 +224,26 @@ try {
     await slip.waitFor();
   });
 
+  await runner.check('while you write, Ctrl K and the keys held with Alt answer as in any field, and the page keeps its own', async () => {
+    const line = page.locator('.dlg .dl-line'), writing = () => page.evaluate(() => document.activeElement.matches('.dlg .dl-line'));
+    await line.fill('Not sent yet');
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder input');
+    await page.keyboard.press('Escape');
+    must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'Search does not give the line back');
+    const light = () => page.evaluate(() => document.documentElement.dataset.light), was = await light();
+    for (const turn of [x => x !== was, x => x === was]) {
+      await page.keyboard.press('Alt+d');
+      for (const end = Date.now() + 5000; !turn(await light()); ) {
+        must(Date.now() < end, 'the light is the same');
+        await page.waitForTimeout(50);
+      }
+    }
+    await page.keyboard.press('Alt+n'); // a note of the Reader's
+    must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'you were taken from your line');
+    await line.fill('');
+  });
+
   let letCome;
   await runner.check('Esc stops an answer and keeps what had come; trying again asks for that turn', async () => {
     next = {
