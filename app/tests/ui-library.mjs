@@ -74,6 +74,18 @@ try {
     const at = () => page.locator('.shelf [aria-selected=true]').evaluate((e) => e.getBoundingClientRect().top), before = await at();
     await page.keyboard.press('ArrowDown'); await waitForCondition(async () => await at() > before + 60, 'down did not go down a row');
   });
+  await runner.check('at the end of the shelf a larger window keeps the book you chose in sight, and a jump leaves no empty shelf', async () => {
+    const at = await open(500, [1920, 980], { libSort: 'author' }), set = (height, width = 1920) => at.setViewportSize({ width, height });
+    const larger = async (height, width) => { await at.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await set(height, width); await at.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 }); };
+    const end = async () => { await at.locator('.shelf').focus(); await at.keyboard.press('End'); await waitForCondition(async () => !(await wrong(at)).length, 'the end'); return title(at); };
+    let last = await end(); await larger(1080); let bad = await wrong(at); ok(!bad.length && await title(at) === last, 'a hundred higher: ' + bad.join('; '));
+    // By its corner: a step, and the next before you have done anything.
+    await larger(800, 1280); last = await end(); for (const [h, w] of [[856, 1408], [912, 1536], [968, 1664], [1024, 1792], [1080, 1920]]) await larger(h, w);
+    bad = await wrong(at); ok(!bad.length && await title(at) === last, 'larger by its corner: ' + bad.join('; '));
+    await at.keyboard.press('Home'); await waitForCondition(async () => !(await wrong(at)).length, 'the beginning');
+    const seen = await at.evaluate(() => { const shelf = document.querySelector('.shelf'); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })); const S = shelf.getBoundingClientRect(); return [shelf.scrollTop, [...shelf.querySelectorAll('[role=option]')].filter((b) => { const B = b.getBoundingClientRect(); return B.top > S.top - 3 && B.bottom < S.bottom + 3; }).length]; });
+    ok(seen[0] > 1000 && seen[1] > 20, `right after a jump to ${seen[0]} the shelf shows ${seen[1]} books`); await at.close();
+  });
   await runner.check('no notch of the wheel is lost, also one that comes while the shelf still glides, and it rests on whole rows', async () => {
     const moving = await open(500, [1280, 800], { libSort: 'author' }); await moving.emulateMedia({ reducedMotion: 'no-preference' }); await moving.locator('.shelf').focus(); await moving.keyboard.press('Home'); await moving.waitForFunction(() => document.querySelector('.shelf').scrollTop < 1);
     const at = () => moving.locator('.shelf').evaluate((e) => [e.scrollTop, e.querySelector('.m-row').getBoundingClientRect().height]); await moving.mouse.move(640, 420);
