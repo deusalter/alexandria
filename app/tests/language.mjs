@@ -19,6 +19,7 @@ const ALLOWED = [
   /^const PERSONS = 'i\|you\|he\|she\|it\|/,
   /= list\([`'](i i'm|a an the) /,
   /^\s*'he her him his she ' \+$/,
+  /^const SMALL = new Set\(`i me my mine he him his she her hers it /,
 ];
 
 let failed = 0;
