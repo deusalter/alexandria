@@ -337,9 +337,11 @@ await Promise.all([
   t.runner.check('every line ends where it was chosen to end, or the paragraph is chosen again or left to the browser; a paragraph with breaks of its own spoils no other', async () => {
     const q = await run({ w: 1920, h: 1080 }, { turned: true }); await rest(q);
     const got = await q.evaluate(async () => {
-      const { makeLines } = await import('/ui/reader/lines.js'), L = makeLines(), real = Range.prototype.getClientRects, col = flow.active.col, els = [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk:not(.first)') && el._held);
-      const r = document.createRange(), top = (n, at) => { if (at < 0 || at >= n.length) return null; r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1)?.top; }, out = { all: els.length, led: 0, off: [] };
-      const look = (why) => els.forEach((el, i) => { if (!el._held) return; out.led++; el._ends.forEach(([n, at, skip], k) => { const a = top(n, at - 1), b = top(n, at + skip); if (a != null && b != null && Math.abs(a - b) < 4) out.off.push([why, i, k]); }); });
+      const { makeLines } = await import('/ui/reader/lines.js'), { rangeOf, offsetAt } = await import('/ui/reader/offsets.js'), L = makeLines(), real = Range.prototype.getClientRects, col = flow.active.col, els = [...flow.active.blocks.values()].map((b) => b.el).filter((el) => el.matches('p.blk:not(.first)') && el._held);
+      // Words set apart, every other one: a line may end before the first letter of them, or behind the last.
+      for (const el of els) { L.free([el]); for (const n of [...el.childNodes]) if (n.nodeType === 3) for (let x = n; x.data.length > 60;) { const m = /^\s?\S+ /.exec(x.data); if (!m) break; const w = x.splitText(m[0].length), e = document.createElement('em'), end = w.data.search(/ |$/); x = w.splitText(end); w.replaceWith(e); e.append(w); } }
+      const top = (el, at) => at < 0 || at >= el._text.length ? null : [...rangeOf(el, at, at + 1).getClientRects()].at(-1)?.top, out = { all: els.length, led: 0, off: [] };
+      const look = (why) => els.forEach((el, i) => { if (!el._held) return; out.led++; el._ends.forEach(([n, at, skip], k) => { const o = offsetAt(el, n, at), a = top(el, o - 1), b = top(el, o + skip); if (a != null && b != null && Math.abs(a - b) < 4) out.off.push([why, i, k]); }); });
       for (let nth = 23; nth < 60; nth += 2) {   // one word in so many is nine points wider than it says
         Range.prototype.getClientRects = function () {
           const all = [...real.call(this)], node = this.commonAncestorContainer, box = node.parentElement?.closest('[data-x]'); if (!box) return all; const y = box.getBoundingClientRect().top, list = node.data.split('\n');

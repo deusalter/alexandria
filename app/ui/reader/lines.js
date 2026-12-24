@@ -106,7 +106,13 @@ export function makeLines() {
       for (const b of boxes) b[1].remove(); all = els.map((el) => placesIn(el, ask));
     }
     const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), P: all[i], less: shorter(el, parseFloat(c.textIndent) || 0) }; }).filter((x) => x?.W > 0 && x.em > 0);
-    const r = document.createRange(), letter = (n, at) => { if (at < 0 || at >= n.length) return null; r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1); };
+    const r = document.createRange(), letter = (el, n, at) => {
+      if (at < 0 || at >= n.length) {                      // beside words that are set apart it is in another piece
+        const on = at >= n.length, walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (x) => x.length && !x.parentElement.closest('[data-x]') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP); walk.currentNode = n; if (!(on ? walk.nextNode() : walk.previousNode())) return null;
+        n = walk.currentNode; at = on ? 0 : n.length - 1; if (n.data[at] === SHY || n.data[at] === ' ') return null;
+      }
+      r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1);
+    };
     const lead = (jobs, hair) => {
       const done = [];
       for (const job of jobs) {
@@ -118,7 +124,7 @@ export function makeLines() {
         el._lines = ends.length; el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; }); done.push(job);
       }
       // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
-      const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(n, at - 1), b = letter(n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el)); return odd;
+      const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(el, n, at - 1), b = letter(el, n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el)); return odd;
     };
     // A word is a hair wider or narrower than its pieces where two letters join. Those are chosen once more, with nothing so close
     // that it matters; and what does not come out even then keeps the browser's own lines, which are better than half of each.
