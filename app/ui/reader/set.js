@@ -1,7 +1,7 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
 import { SHY } from './hyphenate.js';
-import { canRun, capitals as legible, differing, directionOf } from '../js/script.js';
+import { canRun, capitals as legible, differing, directionOf, fitOf } from '../js/script.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
@@ -185,14 +185,26 @@ export function turn(el, b, way) {
 }
 
 // The opening of a chapter: its number, its name, then the text. Nothing else stands between them.
-export function setOpening({ label, title, lang, way }) {
+// The first page of a book also says whose it is and what it is called, above, unless the book says so there itself (bookOn).
+// Where it brings a picture of its own, that is its opening, and none is drawn (theirs).
+export const theirs = (blocks) => { const i = blocks.findIndex((b) => !['h', 'image'].includes(b.kind || 'p')); return blocks.slice(0, i < 0 ? 1 : i).some((b) => b.kind === 'image'); };
+export function bookOn(book, { blocks }, title) {
+  const plain = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), [, main = book?.title?.trim(), rest] = /^(.{3,}?)[;:]\s+(.+)$/su.exec(book?.title?.trim() || '') || [], name = plain(main); if (!name || theirs(blocks)) return null;
+  if (blocks.slice(0, 8).some((b) => { const t = plain(textOf(b)); return t.length < 160 && t.startsWith(name); })) return null;
+  return { by: book.author, ...(plain(title) !== name && plain(title) !== plain(book.title) && { main, rest }) };
+}
+export function setOpening({ label, title, lang, way, book, drawn = true }) {
   if (lang) [label, title] = [label, title].map((x) => x && printed(x, way?.lang || lang));
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
-  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), ...way },
+  const name = title || label || '', caps = capitals(name);
+  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), style: `--fit: ${fitOf(name)}`, ...way },
+    drawn ? h('div', { class: 'opens', 'aria-hidden': 'true' }) : null,
+    book?.by ? h('div', { class: 'chap label book-by', 'data-x': '' }, book.by) : null,
+    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: `--fit: ${fitOf(book.main)}`, ...legible(book.main) }, book.main) : null,
+    book?.rest ? h('div', { class: 'book-rest', 'data-x': '' }, book.rest) : null,
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title' + (capitals(title || label || '') ? ' capitals' : ''), 'aria-level': 2, ...legible(title || label) }, title || label || ''));
+    h('h1', { class: 'text-title' + (caps ? ' capitals' : ''), 'aria-level': 2, ...legible(name) }, name));
 }
-
 // In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first words,
 // and in the date and the signature of a letter. Soft hyphens of the book's own are letters of its text: they stay, unseen.
 const lettersOf = (el) => document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('[data-x]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
@@ -210,12 +222,12 @@ export function led(text) {
   return /^[IVXLCDM]+$/.test(run.slice(from)) && /^[.)]/.test(text.slice(run.length)) ? null : [from + 1, run.length];
 }
 // Otherwise its first five, and fewer when a sentence ends before, or, behind the second, a part of one: Call me Ishmael. The phantoms, for so
-// they then seemed. What is short for something (Mr. Bennet, J. R. Smith) ends none.
-const WORD = /[\p{L}\p{N}\p{M}][^\s—―]*/gu, SHORT = /^(?:\p{L}|[ivxlcdm]+|m(?:rs?|me|lle|essrs)|dr|st|sect?|prof|rev|hon|capt|col|gen|lieut|lt|sgt|vol|ch(?:ap)?)\.$/iu, ENDS = /[.!?…][”’"')\]]*$/u, PAUSE = /[,;:][”’"')\]]*$/u;
+// they then seemed. Long words make fewer: left whole, they would drive the words of a narrow first line apart. What is short for something (Mr. Bennet, J. R. Smith) ends none.
+const WORD = /[\p{L}\p{N}\p{M}][^\s—―]*/gu, SHORT = /^(?:(?:\p{L}\.)*\p{L}|[ivxlcdm]+|m(?:rs?|me|lle|essrs)|dr|st|sect?|prof|rev|hon|capt|col|gen|lieut|lt|sgt|vol|ch(?:ap)?)\.$/iu, ENDS = /[.!?…][”’"')\]]*$/u, PAUSE = /[,;:][”’"')\]]*$/u;
 export function begins(text) {
   const own = led(text); if (own) return own; const a = text.search(/\p{L}/u); if (a < 0 || a > 6 || capitals(text) || /[\n]/.test(text.slice(0, a))) return null;
   let to = 0, n = 0; for (const { 0: w, index } of text.slice(a).matchAll(WORD)) {
-    if (/\p{Lo}/u.test(w)) break; to = a + index + w.replace(/[^\p{L}\p{N}\p{M}]+$/u, '').length; const end = a + index + w.length;
+    if (/\p{Lo}/u.test(w) || (n > 2 && index + w.length > 28)) break; to = a + index + w.replace(/[^\p{L}\p{N}\p{M}]+$/u, '').length; const end = a + index + w.length;
     if (++n === 5 || (ENDS.test(w) && !SHORT.test(w)) || (n > 1 && (PAUSE.test(w) || /[—―]/.test(text[end] || '')))) break;
   }
   const from = /\p{Lu}/u.test(text[a]) ? a + 1 : a; return to > from ? [from, to] : null;
@@ -233,6 +245,7 @@ export function markOpening(blocks) {
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
   if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
   opening(first, 'first');
+  if (blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('.plate'))) return;   // it may be its first letter
   if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’']/u.test(first._text)) first.classList.add('drop');
 }
 

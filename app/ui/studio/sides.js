@@ -9,6 +9,7 @@ import { directionOf, languageOf, speak } from '../js/script.js';
 import { directionAt, lines, pieces } from './setting.js';
 import { agentName } from '../js/archive.js';
 import { opened } from './caret.js';
+import { makeOpenings } from './openings.js';
 
 const REF = /\[\^([^\]\s]+)\]/g, DEF = /^\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
 // The footnotes of one chapter: { no: id -> number in order of reading, cites: position -> number, defs: id -> { from, to, text } }.
@@ -36,7 +37,7 @@ const oneLine = (t) => t.replace(/\s*\n\s*/g, ' ').replace(/\u00A0/g, ' ');
 export function makeSides(o) {
   const { view } = o, SVG = 'http://www.w3.org/2000/svg';
   const left = h('div', { class: 'margin left' }), col = h('div', { class: 'column', 'aria-hidden': 'true' }), right = h('div', { class: 'margin right' }), tethers = document.createElementNS(SVG, 'svg'); tethers.setAttribute('class', 'tethers'); tethers.setAttribute('aria-hidden', 'true');
-  const layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), body = h('div', { class: 'reading-body desk-sides' }, layer, tethers, left, col, right), furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }); o.page.prepend(furniture); view.scrollDOM.append(body);
+  const layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), openings = makeOpenings(o), body = h('div', { class: 'reading-body desk-sides' }, layer, tethers, left, col, right), furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }); o.page.prepend(furniture); view.scrollDOM.append(body, openings.layer);
   const P = { view, page: o.page, furniture, body, col, left, right, tethers, items: { left: [], right: [] }, progress: 0, title: '' };
   let mine = [], said = [], frame = 0, dead = false;
   const at = (it) => ({ nodeType: 1, isConnected: true, closest: () => null, matches: () => false, getClientRects() { const r = view.coordsAtPos(Math.min(it.from, view.state.doc.length), 1); return r ? [new DOMRect(r.left, r.top, 1, r.bottom - r.top)] : []; } });
@@ -109,7 +110,7 @@ export function makeSides(o) {
     cancelAnimationFrame(frame); frame = 0; if (dead) return; const st = view.state, narrow = o.narrow(), want = collect(), old = new Map(mine.map((it) => [it.key, it])), next = [];
     for (const x of want) { const it = old.get(x.key); if (it) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
-    mine = next; body.style.height = view.contentDOM.offsetHeight + 'px';
+    mine = next; body.style.height = view.contentDOM.offsetHeight + 'px'; openings.place();
     for (const it of mine) { const docked = narrow && it.open; if (docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : right, it.el); it.el.style.top = ''; it.el.hidden = false; } } const all = [...new Set([...P.items.left, ...said])], open = all.find((it) => talk(it) && it.el.isConnected); if (!narrow || open || !all.some((it) => named(it) === told)) told = null;
     for (const it of all) { const docked = narrow && (talk(it) || (told && named(it) === told)); if (it.el && (said.includes(it) && !talk(it) || (it.el.isConnected && (talk(it) || named(it)))) && docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : left, it.el); it.el.style.top = ''; it.el.hidden = false; } } o.dock.hidden = !o.dock.childElementCount;
     const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left && !talk(it)) it.el.remove(); it.on = show || talk(it); it.anchor = at(it); }
@@ -178,5 +179,5 @@ export function makeSides(o) {
   // Pressing a mark in the text goes to its words.
   view.contentDOM.addEventListener('mousedown', (e) => { const m = e.target.closest?.('.ed-mark, .ed-ref'); if (!m) return; const pos = view.posAtDOM(m), it = mine.find((x) => x.from === pos) || mine.find((x) => x.id === m.dataset.id && x.what === 'foot'); if (it) { e.preventDefault(); focus(it); } });
   remarks();
-  return { P, place, soon, update, remarks, note, foot, hush, still, get open() { return mine.some((x) => x.open); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
+  return { P, place, soon, update, remarks, note, foot, hush, still, get open() { return mine.some((x) => x.open); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); openings.clear(); openings.place(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); openings.clear(); openings.layer.remove(); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
 }
