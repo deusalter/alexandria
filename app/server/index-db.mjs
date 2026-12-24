@@ -2473,6 +2473,18 @@ export class ArchiveIndex extends EventEmitter {
     return result;
   }
 
+  /** These were told of by whoever wrote them, `[{ kind, id }]`: the watcher finds their files, and says nothing of them. */
+  toldBy(changes) {
+    for (const { kind, id } of changes) {
+      const rel = kind === 'errand' ? `errands/${id}.json` : kind === 'discovery' ? `discoveries/${id}.json` : '';
+      if (!id || !toldOf(rel)) continue;
+      try {
+        const st = fs.statSync(path.join(this.archiveDir, rel), { throwIfNoEntry: false });
+        this._told.set(rel, st ? stateOf(st.mtimeMs, st.size) : null);
+      } catch {} // then it is told of twice
+    }
+  }
+
   /** Tells of these files, as far as no table holds them. `others` are paths in the archive already. */
   async tellOf(files, others = []) {
     const rels = files.map((file) => toPosixRel(path.relative(this.archiveDir, file))).filter(toldOf);
@@ -2599,13 +2611,14 @@ export class ArchiveIndex extends EventEmitter {
         const base = path.posix.basename(rel);
         const lower = base.toLowerCase();
         if (
+          /^privacy\/exclusions.+\.json$/i.test(rel) ||
           /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
           / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
         ) {
           maybeSyncArtifact = true;
           break;
         }
-        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || madeOf(rel)) {
+        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || rel === 'privacy/exclusions.json' || madeOf(rel)) {
           try {
             const abs = path.join(this.archiveDir, ...rel.split('/'));
             const st = await safeStat(abs);

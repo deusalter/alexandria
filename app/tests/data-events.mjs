@@ -8,9 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
-import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation, notifyArchiveChanged } from '../server/archive.mjs';
+import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation, flushArchiveWatchChanges, notifyArchiveChanged } from '../server/archive.mjs';
 import { flushAndCloseNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { broadcastArchiveChange } from '../server/events.mjs';
 import { answerFor } from '../server/writers.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
@@ -401,6 +402,22 @@ async function run() {
       const { data } = await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'rules'), 10_000, from);
       assert.equal(data.clientId, 'win-rules');
       await fetch(`${base}/api/privacy/exclusions?ref=w-sea`, { method: 'DELETE' });
+    });
+
+    await check('what the app told of itself, as the steps of an errand, is not told again when its file is found', async () => {
+      const file = (id) => path.join(tmpArchive, 'errands', `${id}.json`);
+      const from = sse1.events.length;
+      for (const step of [1, 2]) {
+        await fs.writeFile(file('e-710'), JSON.stringify({ step }));
+        broadcastArchiveChange(tmpArchive, [{ kind: 'errand', action: 'change', id: 'e-710' }]);
+      }
+      await flushArchiveWatchChanges(tmpArchive);
+      await fs.writeFile(file('e-711'), '{}'); // this one nobody has told of
+      const said = (id) => (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'errand' && c.id === id);
+      await sse1.waitFor(said('e-711'), 10_000, from);
+      assert.equal(sse1.events.slice(from).filter(said('e-710')).length, 2);
+      await fs.writeFile(file('e-710'), '{"step":"by hand"}');
+      await sse1.waitFor((e) => said('e-710')(e) && e.data.changes.some((c) => c.relPath === 'errands/e-710.json'), 10_000, from);
     });
 
     await check('what somebody else writes at the same moment does not bear the name of a window, in whatever folder', async () => {
