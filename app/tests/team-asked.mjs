@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok } from './helpers/bare.mjs';
-import { check, end, MS, ONE, open, PAGE, TWO } from './helpers/novel.mjs';
+import { check, end, LAW, MS, ONE, open, PAGE, THREE, TWO } from './helpers/novel.mjs';
 import { setConversationRunner } from '../server/agents/cli.mjs';
 import { listOutbound, setExclusion } from '../server/memory/index.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';

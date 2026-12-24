@@ -111,7 +111,7 @@ export async function together({ r, nonce, fence, textOf, call, save, signal }) 
       } catch (e) { stopped(); part.state = 'failed'; part.problem = tidy(e?.message || '', 300) || 'No answer came.'; } await save(parts, dropped);
     }
     if (part.state === 'worked') {
-      try { Object.assign(part, readDoubts(await inTurn(part.asks, (room) => toQuestion(part, nonce, fence, room)) || '', nonce, part, textOf)); part.state = part.doubts.length ? 'questioned' : 'done'; } catch (e) { stopped(); part.unasked = tidy(e?.message || '', 300) || 'No answer came.'; part.state = 'done'; } await save(parts, dropped);
+      try { Object.assign(part, readDoubts(await inTurn(part.asks, (room) => toQuestion(part, nonce, fence, room)) || '', nonce, part, textOf)); part.state = part.doubts.length ? 'questioned' : 'done'; if (part.doubts.length) part.doubted = part.doubts.length; } catch (e) { stopped(); part.unasked = tidy(e?.message || '', 300) || 'No answer came.'; part.state = 'done'; } await save(parts, dropped);
     }
     if (part.state === 'questioned') { let raw = null; try { raw = await inTurn(part.by, (room) => toAnswer(part, nonce, fence, room)) || ''; } catch { stopped(); } dropped.push(...settle(part, raw, nonce)); part.state = 'done'; await save(parts, dropped); }
   }));
