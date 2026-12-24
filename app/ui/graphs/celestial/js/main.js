@@ -6,6 +6,7 @@ import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
 
@@ -1166,12 +1167,14 @@ let down = null;
 const wheelGesture = { lastT: -1e9, startLogS: 0 };
 canvas.addEventListener('pointerleave', () => { pointer.near = false; });
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   noteInput(); clearHover(); canvas.setPointerCapture(e.pointerId);
   basis();
   down = { x: e.clientX, y: e.clientY, w: unproject(e.clientX, e.clientY), t: performance.now(), moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now() };
   cam.fly = null; cam.anchor = null; cam.omega = null; cam.dragging = true; canvas.classList.add('dragging');
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!down) {
     if (st.ambient && (Math.abs(e.movementX) + Math.abs(e.movementY)) > 2) noteInput();
     hoverAt(e.clientX, e.clientY); return;
@@ -1188,6 +1191,7 @@ canvas.addEventListener('pointermove', (e) => {
   down.lt = now;
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.dragging = false; canvas.classList.remove('dragging');
   if (down && !down.moved) {
     cam.omega = null;
@@ -1199,7 +1203,7 @@ canvas.addEventListener('pointerup', (e) => {
       if (c >= 0 && zl < 2.2) goCluster(c);
       else if (st.sel >= 0) backOut();
     }
-  } else if (cam.omega && performance.now() - down.lt > 80) cam.omega = null;
+  } else if (down && cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
 });
 // A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
@@ -2456,7 +2460,7 @@ function drawOverlay() {
   const hitsLink = (x0, y0, x1, y1) => { if (!linkPts) return false; for (const p of linkPts) if (p.x > x0 - 4 && p.x < x1 + 4 && p.y > y0 - 4 && p.y < y1 + 4) return true; return false; };
   const tryName = (i, force) => {
     if (!inView(i) || next.has(i)) return false;
-    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = g.nodes[i].ref ? fontName : fontIt, txt = short(nodeLabel(i), zl > 3.8 || st.link >= 0 ? 44 : 32);
+    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = g.nodes[i].ref ? fontName : fontIt, txt = fitName((alone() ? nodeLabel(i) : ownName(nodeLabel(i), clusterName[comm[i]])).replace(/\*/g, ''), st.link >= 0 ? 60 : zl > 3.8 || st.lit ? 48 : 38);
     const w = measure(font, txt), h = Math.ceil(fsName * 1.12), padX = 5, padY = 4;
     const base = [[sx[i] + r, sy[i] + h * 0.32, 1], [sx[i] - r - w, sy[i] + h * 0.32, -1], [sx[i] + r * 0.6, sy[i] - r - 3, 1], [sx[i] - w - r * 0.6, sy[i] - r - 3, -1], [sx[i] + r * 0.6, sy[i] + r + h * 0.9, 1], [sx[i] - w - r * 0.6, sy[i] + r + h * 0.9, -1]];
     const cands = st.link >= 0 ? [[sx[i] - w / 2, sy[i] - r - 5, 0], [sx[i] - w / 2, sy[i] + r + h * 1.05, 0], ...base.slice(2), ...base.slice(0, 2)] : base;
