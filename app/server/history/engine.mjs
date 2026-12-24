@@ -18,7 +18,7 @@ import { httpError } from '../http.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
 import { asPutBack, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
-import { daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
+import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
@@ -1167,7 +1167,7 @@ export async function captureArchiveSnapshotUnlocked(
     };
   });
   const files = found.filter(Boolean);
-  await noteFirstDays(base, files, prevManifests, dayStr);
+  await noteFirstDays(base, files, prevManifests, dayStr, id);
 
   const { counts, totalBytes } = computeSnapshotCounts(files);
 
@@ -1200,15 +1200,12 @@ export async function captureArchiveSnapshotUnlocked(
 }
 
 /** Every file of a new copy says since when it is there, so that thinning out the older copies loses no day. */
-async function noteFirstDays(archiveDir, files, manifests, day) {
+async function noteFirstDays(archiveDir, files, manifests, day, name) {
   const days = daysOfCopies(await draftsFromObsidian(archiveDir));
-  const copies = [...manifests.map((m) => [m._fileName, m]), ...manifests._unreadable.map((name) => [name, null])];
-  for (const [name, rec] of copies.sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
-    days.copy(name, rec);
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+  const copies = new Map([...manifests.map((m) => [m._fileName, m]), ...manifests._unreadable.map((name) => [name, null])]);
+  for await (const [name, rec] of copiesInOrder([...copies.keys()], (name) => copies.get(name))) days.copy(name, rec);
   const former = await namesWithoutNumber(archiveDir, new Set(files.map((f) => normalizePosix(f.path))));
-  const since = days.now(new Map(files.map((f) => [normalizePosix(f.path), printOf(f)])), { day, former });
+  const since = days.now(new Map(files.map((f) => [normalizePosix(f.path), printOf(f)])), { day, name, former });
   for (const f of files) f.since = since.get(normalizePosix(f.path));
 }
 
