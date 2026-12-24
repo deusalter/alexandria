@@ -426,7 +426,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   if (!restoring && !(await restoresUnderway(base))) {
     const settled = (rel) => [rel, rel.replace(/\/meta\.json$/, '')].some((r) => itemId('gone', r) in left);
     const past = await readPast(base, { known: gone, settled, since: before.checkedAt, inCloud });
-    gone = await findGone(base, { files: all, unread, past, known: gone, settled, wasRead: (rel) => rel in before.files, inCloud, now });
+    gone = await findGone(base, { files: all, unread, past, known: gone, settled, wasRead: (rel) => rel in before.files, own: written, inCloud, now });
     spoiled = await findSpoiled(base, { files: all, past, known: spoiled, own: written, leftSo: leftMarks, inCloud });
     // What a day of the history holds as it was written says no more than the day does.
     written = Object.fromEntries(Object.entries(written).filter(([rel, [, , when]]) => all.has(rel) && !(when < Date.parse(past.versions.get(rel)?.at(-1).at))));

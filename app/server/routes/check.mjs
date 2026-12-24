@@ -1,5 +1,6 @@
 import { getCheck, resolveCheck, runCheck } from '../check/index.mjs';
 import { getVectors, missingFromApp } from '../vectors-fetch.mjs';
+import { noBackup } from './export.mjs';
 
 /** What needs you, and apart from it what is missing from the app itself. */
 const listed = async (archiveDir) => ({ ...(await getCheck(archiveDir)), app: await missingFromApp(archiveDir) });
@@ -9,7 +10,8 @@ export const routes = [
     method: 'GET',
     path: '/api/archive/check',
     async handler(_req, res, { archiveDir, sendJson }) {
-      sendJson(res, 200, await listed(archiveDir));
+      const none = await noBackup(archiveDir);
+      sendJson(res, 200, { ...(await listed(archiveDir)), ...(none ? { noBackup: none } : {}) });
     },
   },
   {

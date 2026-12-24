@@ -22,12 +22,14 @@ import {
   collectTrackedArchiveFiles,
   eachAtOnce,
   getMachineHistoryTag,
+  readDay,
   readHistoryObject,
   sha256FileStreaming,
   withHistoryLock,
 } from './engine.mjs';
 import { forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
 import { bringingBack } from '../sync/removed.mjs';
+import { asPutBack } from '../manuscripts/paths.mjs';
 
 const JOURNAL_RE = /^\.history-restore-in-progress-[0-9a-f]{12}\.json$/;
 export const HISTORY_RESTORE_REPORT_REL = '.alexandria/last-history-restore.json';
@@ -255,7 +257,7 @@ export async function restoreArchiveToDay(
   assertValidSnapshotId(snapshotId);
   if (undo) keepNewerFiles = true;
 
-  return withExclusiveArchiveAccess(base, () =>
+  const done = await withExclusiveArchiveAccess(base, () =>
     withHistoryLock(base, async () => {
       // Refuse a new restore if an interrupted one still needs recovery first.
       const jPath = await historyRestoreJournalPath(base);
@@ -272,8 +274,8 @@ export async function restoreArchiveToDay(
       }
 
       const daysDir = safeResolve(base, HISTORY_DIR_NAME, 'days');
-      const record = await readJsonIfExists(safeResolve(daysDir, `${snapshotId}.json`), null);
-      if (!record || !Array.isArray(record.files)) {
+      const record = await readDay(base, snapshotId);
+      if (!record) {
         throw httpError(404, 'That day snapshot was not found.');
       }
       if (undo && !Array.isArray(record.changedByRestore)) {
@@ -333,14 +335,15 @@ export async function restoreArchiveToDay(
           }
           return;
         }
-        const buf = await readHistoryObject(base, f.obj, f.sha256);
-        if (!buf) {
+        const then = await readHistoryObject(base, f.obj, f.sha256);
+        if (!then) {
           throw httpError(
             409,
             `Cannot restore day "${snapshotId}": historical content for "${rel}" is missing or damaged.`
           );
         }
         const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
+        const buf = asPutBack(rel, then, curBuf);
         if (curBuf && curBuf.equals(buf)) {
           unchangedFiles += 1;
           return;
@@ -648,7 +651,6 @@ export async function restoreArchiveToDay(
       await forgetRestoreRules(base, journal.rulesToForget);
       await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
       await fs.unlink(jPath).catch(() => {});
-      await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
 
       await refreshLiveIndexes(base);
       notifyArchiveChanged(base, {
@@ -666,6 +668,8 @@ export async function restoreArchiveToDay(
       return report;
     })
   );
+  await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+  return done;
 }
 
 export async function restoreArchiveToDaySafe(

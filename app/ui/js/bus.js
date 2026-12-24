@@ -6,6 +6,8 @@
                       anything is read again. changes: null when some were missed.
                       own: this window wrote it, though another may have in the same moment  { changes: [{ kind, action, id, relPath }], own? }
      archive:named    a chapter only its id was known of is here now                   { id }
+     errands          the list of errands was read                                     (errands:changed: one of them changed)
+     taken            what you took from an errand has changed
      selection        you selected words on a page, or let them go                     { page, quote }
      check            the archive's check has something that needs you                 {}
      highlights:wait  highlights came in that wait for their book                      {} */
@@ -23,4 +25,29 @@ export function emit(name, detail = {}) {
   for (const fn of [...(listeners.get(name) || [])]) {
     try { fn(detail); } catch (e) { console.error('[' + name + ']', e); }
   }
+}
+
+// A press that is not over. The browser's own :active may stay behind when something was dragged, or a menu came up.
+let pressed = null;
+if (typeof document !== 'undefined') {
+  addEventListener('pointerdown', e => { pressed = e.button ? null : e.target; }, true);
+  for (const what of ['pointerup', 'pointercancel', 'dragend', 'contextmenu']) addEventListener(what, () => { pressed = null; }, true);
+  addEventListener('blur', () => { pressed = null; }); // the window's own
+}
+/** Whether you are pressing something there: drawn again now, it would lose the press. */
+export const pressing = where => !!pressed?.closest?.(where);
+
+const DOING = ['pointerup', 'keyup', 'focusin', 'focusout', 'selectionchange'];
+/** Calls fn once, when you have done something, or gone somewhere, and then nothing for so many ms. For what must wait until
+    you are done with something: looking again every second whether you are would keep the computer busy while you do nothing. */
+export function afterYou(ms, fn) {
+  let timer = null;
+  const did = () => { clearTimeout(timer); timer = setTimeout(done, ms); };
+  const off = on('route', did);
+  const done = () => {
+    off();
+    for (const what of DOING) removeEventListener(what, did, true);
+    fn();
+  };
+  for (const what of DOING) addEventListener(what, did, true);
 }

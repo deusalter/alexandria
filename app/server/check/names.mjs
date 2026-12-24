@@ -77,9 +77,10 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
     const meta = json((await read(path.join(base, 'manuscripts', id, 'manuscript.json'), inCloud)).text);
     const title = (typeof meta?.title === 'string' && meta.title.trim()) || plain(id);
     if (parts[2] === 'manuscript.json') return `The chapters of ${title}`;
-    const n = Number(/^\d+/.exec(stem)?.[0]);
+    const chapters = Array.isArray(meta?.chapters) ? meta.chapters : [];
+    const n = chapters.find((c) => c?.file === parts[2])?.n || Number(/^\d{1,3}(?!\d)/.exec(stem)?.[0]);   // more digits are a year or a date
     if (!n) return null;
-    const chapter = Array.isArray(meta?.chapters) ? meta.chapters.find((c) => c?.n === n)?.title : null;
+    const chapter = chapters.find((c) => c?.n === n)?.title;
     return chapter ? `${chapter}, in ${title}` : `Chapter ${n} of ${title}`;
   }
   return null;
