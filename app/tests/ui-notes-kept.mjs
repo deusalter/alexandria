@@ -358,14 +358,23 @@ try {
       await new Promise(s => setTimeout(s, slow));
       await r.continue();
     });
-    const go = async name => (await row('.nc-note', name).click(), await open('Garden/' + name + '.md'));
+    const go = async name => {
+      await row('.nc-note', name).click();
+      await open('Garden/' + name + '.md').catch(async () => {
+        throw new Error(`${name} did not open: ${JSON.stringify(await shown())}`);
+      });
+    };
     const write = async words => {
       await page.locator('.sheet .md-block', { hasText: 'Once.' }).first().click();
       await page.waitForSelector('.md-edit:focus');
       await page.keyboard.press('Control+End');
       await page.keyboard.type(words);
     };
-    const says = words => page.waitForFunction(w => document.querySelector('.sheet')?.textContent.trim() === w, words);
+    const shown = () => page.evaluate(() => [decodeURIComponent(location.hash), ...[...document.querySelectorAll('.sheet .md-block, .sheet textarea')].map(e => e.value ?? e.textContent)]);
+    const says = words =>
+      page.waitForFunction(w => [...document.querySelectorAll('.sheet .md-block')].map(e => e.textContent.trim()).join('|') === w, words).catch(async () => {
+        throw new Error(`the page does not say ${JSON.stringify(words)}: ${JSON.stringify(await shown())}`);
+      });
     slow = 900; // it is on its way
     await write(' Twice.');
     await go('Seen');
