@@ -144,6 +144,15 @@ test('nothing an agent wrote reaches the shader as it was written', () => {
   for (const word of ['hidden', 'unused_secret', '$&', '#ff7a2f', 'ember', 'define X']) assert.ok(!out.includes(word), word);
   assert.ok(out.includes('float n_0 = ') && out.includes('#define HAS_BIRD') && !out.includes('MADE_BIRD'));
 });
+test('a long reason ends with a whole sentence, a whole word or at least a whole letter', () => {
+  const kept = reason => compose(made({ reason })).reason;
+  assert.equal(kept('The sea is dark. ' + 'It goes on and on '.repeat(30)), 'The sea is dark.');
+  assert.match(kept('It goes on and on '.repeat(30)), /^It goes .{250,}(It|goes|on|and)$/);
+  assert.equal(kept('海が暗い。' + 'と'.repeat(400)), '海が暗い。');
+  assert.equal(kept('と'.repeat(400)).length, 300);
+  const drawn = kept('a' + '🌊'.repeat(300));
+  assert.ok(drawn.length <= 300 && !/[\ud800-\udbff](?![\udc00-\udfff])/.test(drawn), 'it ends with half a letter');
+});
 test('no name an agent chose becomes a word of the shader', () => {
   const source = '#version 300 es\nMADE_TOOLS\nvoid main(){\nMADE_BIRD\n}';
   const c = compose(
@@ -303,4 +312,5 @@ test('names get a firm halo where the ground alone would not let them be read, a
     assert.ok(against(l.ink, l.halo) > 7, `${colour}: ${against(l.ink, l.halo)}`);
   }
 });
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);

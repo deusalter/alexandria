@@ -4,13 +4,13 @@ import { openReader, equal, ok } from './helpers/reader.mjs';
 const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, BOOK = 'w-moby-dick';
 const go = (p, hash) => p.evaluate((h) => { location.hash = h; }, hash), says = (p) => p.evaluate((id) => { const w = ALEXANDRIA.works.find((x) => x.id === id); return [w.status, Math.round(w.progress * 100)]; }, BOOK);
 const shelf = async (p) => { await go(p, '#library'); await p.waitForSelector('.page.library .shelf [role=option]'); };
-const which = async (p) => { await p.locator('[aria-label^="Which books"]').first().click(); const names = await p.locator('.menu-list button').allInnerTexts(); await p.keyboard.press('Escape'); return names.map((x) => x.trim()); };
+const which = async (p) => { await p.getByRole('button', { name: /^Which books/ }).click(); const names = await p.locator('.menu-list button').allInnerTexts(); await p.keyboard.press('Escape'); return names.map((x) => x.trim()); };
 
 await check('a book you read in is being read, and the shelf can show those alone; one that you only opened is not', async () => {
   const p = await t.page('#reader/t-phaedrus-1'); await p.waitForFunction(() => AX.store.get('place.w-phaedrus', null)); await shelf(p); ok(!(await which(p)).includes('Being read'), 'nothing is read yet');
   await go(p, '#reader/t-moby-dick-62'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.textId === 't-moby-dick-62', BOOK); const far = await p.evaluate((b) => Math.round(AX.store.get('place.' + b).book * 100), BOOK); ok(far > 30 && far < 70, 'at ' + far);
-  await shelf(p); equal(await says(p), ['reading', far], 'the book'); ok((await which(p)).includes('Being read'), 'it is offered'); await p.locator('[aria-label^="Which books"]').first().click(); await p.locator('.menu-list button', { hasText: 'Being read' }).click();
-  await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 1); await p.locator('[aria-label^="Which books"]').first().click(); await p.locator('.menu-list button', { hasText: 'All books' }).click(); await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 2); await p.close();
+  await shelf(p); equal(await says(p), ['reading', far], 'the book'); ok((await which(p)).includes('Being read'), 'it is offered'); await p.getByRole('button', { name: /^Which books/ }).click(); await p.locator('.menu-list button', { hasText: 'Being read' }).click();
+  await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 1); await p.getByRole('button', { name: /^Which books/ }).click(); await p.locator('.menu-list button', { hasText: 'All books' }).click(); await p.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 2); await p.close();
 });
 await check('the themes draw it: a ribbon in Legenda, as far as you are in Glossa, the note that sounds in Tacet', async () => {
   const p = await t.page('#library', { ready: '.shelf [role=option]' }), far = (await says(p))[1], wear = async (theme) => { await p.evaluate((x) => AX.userSetTheme(x, { quiet: true }), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.shelf [role=option]'), theme); };
