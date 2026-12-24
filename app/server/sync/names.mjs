@@ -148,7 +148,8 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'summons' ||
     top === 'errands' ||
     top === 'mornings' ||
-    top === 'compositions'
+    top === 'compositions' ||
+    /^scholar\/(?:sources|projects)(?:\/|$)/.test(norm)
   );
 }
 

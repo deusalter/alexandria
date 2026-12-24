@@ -36,7 +36,7 @@ const LISTS = {
   disagreements: { fits: Array.isArray, both: (a, b) => bothLists(a, b, ['agent', 'date', 'name', 'about', 'first', 'second']) },
   people: { fits: isRecord, both: bothSaid },
 };
-const PLACE = /^manuscripts\/([^/]+)\/(suggestions|disagreements|people)\.json$/;
+const PLACE = /^manuscripts\/(ms-[a-z0-9-]+)\/(suggestions|disagreements|people)\.json$/i;
 
 /** `{ id, inTurn, fits, both }` of a list beside a draft's chapters, or null. */
 export function listOfDraft(rel) {

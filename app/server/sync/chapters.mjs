@@ -4,9 +4,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, copyToTrash } from '../fs-atomic.mjs';
-import { MAX_CHAPTER_N, formatChapterId, hashBytes, lastNumberIn, manuscriptDir } from '../manuscripts/paths.mjs';
-import { trashedChapters } from '../manuscripts/trash.mjs';
-import { getExclusions, setExclusion } from '../memory/privacy.mjs';
+import { hashOf } from '../given-ids.mjs';
+import { MAX_CHAPTER_N, formatChapterId, formatChapterKey, hashBytes, lastNumberIn, listDiskChapterNs, manuscriptDir } from '../manuscripts/paths.mjs';
+import { joinShared } from '../manuscripts/shared-numbers.mjs';
+import { listTrashedChapterNs, trashedChapters } from '../manuscripts/trash.mjs';
 
 const PATIENCE_MS = 10 * 60 * 1000;
 const given = (x) => x !== undefined && x !== null && x !== '' && !(Array.isArray(x) && !x.length);
@@ -22,10 +23,11 @@ function inOrder(a, b) {
   return rank(a) <= rank(b) ? [a, b] : [b, a];
 }
 
-/** One chapter as two lists have it: as the one that knows the words that are there, else the later one. */
-function oneChapter(older, newer, rev) {
+/** One chapter as two lists have it: as the one that knows the words that are there, else the later one; with the title of the one that gave it another (`named`). */
+function oneChapter(older, newer, rev, named) {
   const knows = (c) => c.rev && c.rev === rev;
   const [less, more] = knows(older) && !knows(newer) ? [newer, older] : [older, newer], out = filled(less, more);
+  if (named && given(named.title)) out.title = named.title;
   const former = [...new Set([less, more].flatMap((c) => [...(Array.isArray(c.formerFiles) ? c.formerFiles : []), c.file]))].filter((name) => typeof name === 'string' && nameOf({ file: name }) !== nameOf(out));
   if (former.length) out.formerFiles = former;
   return out;
@@ -46,7 +48,7 @@ function bothParts(older, newer) {
   return { parts, numbers };
 }
 
-/** `{ meta, moved: [[old number, new number]] }`, or null while the words of a chapter have not come yet. */
+/** The list, or null while the words of a chapter have not come yet. */
 export async function bothDrafts(base, id, a, b, { patient = true } = {}) {
   const [older, newer] = inOrder(a, b), dir = manuscriptDir(base, id), revs = new Map();
   for (const name of await fs.readdir(dir)) if (/\.md$/i.test(name)) revs.set(name.normalize('NFC').toLowerCase(), hashBytes(await fs.readFile(path.join(dir, name))));
@@ -70,7 +72,7 @@ export async function bothDrafts(base, id, a, b, { patient = true } = {}) {
     if (other && here(other) && here(c) && (was(other, c) || was(c, other))) late = true;
     const alike = theirs.find((x) => !pairs.has(x) && nameOf(x) === nameOf(c)) || (other && (here(other) && here(c) ? revOf(other) === revOf(c) : was(other, c) || was(c, other)) ? other : null);
     if (alike) {
-      const file = here(alike) && (!here(c) || was(c, alike)) ? alike : c, one = oneChapter(alike, c, revOf(file));
+      const file = here(alike) && (!here(c) || was(c, alike)) ? alike : c, named = was(c, alike) === was(alike, c) ? null : was(c, alike) ? alike : c, one = oneChapter(alike, c, revOf(file), named);
       const entry = { ...one, file: file.file, n: c.n, id: c.id || formatChapterId(id, c.n) };
       if (Array.isArray(entry.formerFiles)) entry.formerFiles = [...new Set([...entry.formerFiles, alike.file, c.file])].filter((name) => nameOf({ file: name }) !== nameOf(entry));
       if (!here(entry)) late = true;
@@ -81,14 +83,18 @@ export async function bothDrafts(base, id, a, b, { patient = true } = {}) {
   const extra = theirs.filter((c) => !pairs.has(c) && stays(c));
   if (late && patient) return null;
   // Two under one number: the one whose file has the first name keeps it, on both computers.
-  let next = Math.max(lastNumberIn(a), lastNumberIn(b)) + 1;
-  const moved = [], clash = (c) => out.find((x) => Number(x.n) === Number(c.n));
+  // Its new number is one that no chapter has or had, also none that you put into the folder yourself.
+  let next = Math.max(lastNumberIn(a), lastNumberIn(b), ...(await listDiskChapterNs(dir)), ...(await listTrashedChapterNs(base, id))) + 1;
+  let shared = joinShared(older.shared, newer.shared);
+  const clash = (c) => out.find((x) => Number(x.n) === Number(c.n));
   for (const c of [...extra].sort((x, y) => (nameOf(x) < nameOf(y) ? -1 : 1))) {
     const other = clash(c);
     if (other) {
       const second = nameOf(c) < nameOf(other) ? other : c;
       if (next > MAX_CHAPTER_N) return null;
-      moved.push([Number(second.n), next]);
+      // What you said to agents of either stays said of both.
+      const [was, now] = [Number(second.n), next].map(formatChapterKey), marks = [...(shared[was] || []), `${was}-${hashOf([nameOf(c), nameOf(other)].sort()).slice(0, 6)}`];
+      shared = joinShared(shared, { [was]: marks, [now]: marks });
       Object.assign(second, { n: next, id: formatChapterId(id, next) });
       next += 1;
     }
@@ -99,9 +105,9 @@ export async function bothDrafts(base, id, a, b, { patient = true } = {}) {
   }
   // The chapters of a part stand together, and those of none before the first.
   const inPart = [...new Set(out.map((c) => c.part ?? null))].sort((x, y) => (x === null ? -1 : y === null ? 1 : 0)).flatMap((n) => out.filter((c) => (c.part ?? null) === n));
-  const meta = { ...filled(older, newer), parts, chapters: inPart, nextN: next };
+  const meta = { ...filled(older, newer), parts, chapters: inPart, nextN: next, ...(Object.keys(shared).length ? { shared } : {}) };
   if (out.every((c) => typeof c.words === 'number')) meta.words = out.reduce((sum, c) => sum + c.words, 0);
-  return { meta, moved };
+  return meta;
 }
 
 /** Makes the draft's list right. False while something has not come yet. */
@@ -114,11 +120,8 @@ export async function settleDraft(base, file, mine, theirs, id, copyName) {
   const since = copyName ? (await fs.stat(path.join(path.dirname(file), copyName))).ctimeMs : 0;
   const both = await bothDrafts(base, id, mine, theirs, { patient: Date.now() - since < PATIENCE_MS });
   if (!both) return false;
-  // What you closed to agents stays closed under either number: who can say which of the two you meant.
-  const { items } = await getExclusions(base);
-  for (const [from, to] of both.moved) if (items.some((x) => x.ref === formatChapterId(id, from))) await setExclusion(base, formatChapterId(id, to), true);
-  if (JSON.stringify(both.meta) === JSON.stringify(mine)) return true;
+  if (JSON.stringify(both) === JSON.stringify(mine)) return true;
   await copyToTrash(base, file);
-  await atomicWriteJson(file, both.meta);
+  await atomicWriteJson(file, both);
   return true;
 }

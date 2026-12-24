@@ -23,7 +23,7 @@ export function bothSources(a, b) {
 }
 
 export function bothProjects(a, b) {
-  if (!alike(a.title, b.title) && a.created !== b.created) return null;
+  if (!alike(a.title, b.title) && !(given(a.created) && a.created === b.created)) return null;
   const [older, newer] = inOrder(a, b, (x) => x.updated), out = filled(older, newer), created = first(a.created, b.created);
   if (created) out.created = created;
   if (a.tableSources || b.tableSources) out.tableSources = once([older.tableSources, newer.tableSources]);

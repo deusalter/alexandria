@@ -17,12 +17,12 @@ const book = (more = {}, updated = '2026-05-01T10:00:00.000Z', own = {}) => ({ i
 const project = (more = {}) => ({ id: 'proj-tides', title: 'Tides', description: '', manuscriptId: null, created: '2026-04-01T10:00:00.000Z', updated: '2026-05-01T10:00:00.000Z', ...more });
 
 /** The same file on two computers, each with the other's beside its own. Both are looked at. */
-async function apart(rel, mine, theirs) {
+async function apart(rel, mine, theirs, suffix = '.sync-conflict-20260502-101010-ABCDEFG') {
   const sides = [];
   for (const [here, there] of [[mine, theirs], [theirs, mine]]) {
     const dir = path.join(tmp, String((made += 1))), at = path.join(dir, ...rel.split('/')); await fs.mkdir(path.dirname(at), { recursive: true });
     await fs.writeFile(at, json(here)); await listSources(dir); // the app has read it already
-    await fs.writeFile(at.replace(/\.json$/, '.sync-conflict-20260502-101010-ABCDEFG.json'), json(there));
+    await fs.writeFile(at.replace(/\.json$/, `${suffix}.json`), json(there));
     const said = await reconcileSyncArchive(dir, { autoMerge: true, cleanCache: false });
     sides.push({ dir, said, names: (await fs.readdir(path.dirname(at))).sort(), now: JSON.parse(await fs.readFile(at, 'utf8')) });
   }
@@ -44,6 +44,16 @@ try {
   await check('a project: the later title, and the books in its table from both', async () => {
     const sides = await apart('scholar/projects/proj-tides/project.json', project({ title: 'Tides and lamps', updated: '2026-05-03T10:00:00.000Z', tableSources: ['source:yates-1966'], tableChecks: [{ rowKey: 'a', questionId: 'rn-001', found: false }] }), project({ manuscriptId: 'ms-salt', description: 'For the second part.', tableSources: ['work:w-pilots', 'source:yates-1966'] }));
     const now = settled(sides); assert.deepEqual([now.title, now.manuscriptId, now.description, [...now.tableSources].sort(), now.tableChecks.length], ['Tides and lamps', 'ms-salt', 'For the second part.', ['source:yates-1966', 'work:w-pilots'], 1]); assert.equal((await getProject(sides[0].dir, 'proj-tides')).title, 'Tides and lamps');
+  });
+  await check('whatever a sync program calls the copy, nothing written on either is lost, and there are not two of it', async () => {
+    for (const suffix of [' 2', ' (1)', ' - Copy', '-MacBook-Pro', '-DESKTOP-AB12CD3']) {
+      const sides = await apart('scholar/sources/yates-1966.json', book({ publisher: 'Routledge' }), book({ ISBN: '9780226950013' }), suffix), now = settled(sides); assert.deepEqual([now.publisher, now.ISBN, (await listSources(sides[0].dir)).length], ['Routledge', '9780226950013', 1], suffix);
+      const tides = settled(await apart('scholar/projects/proj-tides/project.json', project({ description: 'For the second part.' }), project({ manuscriptId: 'ms-salt' }), suffix)); assert.deepEqual([tides.description, tides.manuscriptId], ['For the second part.', 'ms-salt'], suffix);
+    }
+  });
+  await check('two projects of which nobody knows when they were made, with other titles, are two', async () => {
+    const { created, ...bare } = project();
+    for (const x of await apart('scholar/projects/proj-tides/project.json', { ...bare, title: 'Alpha' }, { ...bare, title: 'Beta' })) assert.deepEqual([x.said.conflicts.length, x.names.length], [1, 2]);
   });
   await check('notes written on two computers at one moment have numbers of their own, and stand in the order you wrote them', async () => {
     const all = [];
