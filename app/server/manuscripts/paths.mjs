@@ -3,7 +3,7 @@ import path from 'node:path';
 import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
-import { listTrashedChapterRevs } from './trash.mjs';
+import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 
@@ -37,6 +37,31 @@ export function assertPlainObject(value, label = 'Request body') {
 export function assertValidUnicode(str, label = 'Text') {
   if (typeof str === 'string' && !str.isWellFormed()) {
     throw httpError(400, `${label} contains invalid Unicode (lone surrogate).`);
+  }
+}
+
+/** The highest chapter number that a `manuscript.json` knows to have been given out. A count that no chapter can have was once taken from a date. */
+export function lastNumberIn(meta) {
+  let last = Number.isInteger(meta?.nextN) && meta.nextN >= 1 && meta.nextN <= MAX_CHAPTER_N ? meta.nextN - 1 : 0;
+  for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
+    if (ch && Number.isInteger(Number(ch.n)) && Number(ch.n) > last) last = Number(ch.n);
+  }
+  return last;
+}
+
+/**
+ * The bytes of a file as they go back in the place of `now`. An older `manuscript.json` knows nothing of the chapters that
+ * came after it, so its `nextN` stays where it is now, and no new chapter gets the number of one of them.
+ */
+export function asPutBack(relPath, older, now) {
+  if (!now || !/^manuscripts\/[^/]+\/manuscript\.json$/i.test(relPath)) return older;
+  try {
+    const meta = JSON.parse(older.toString('utf8'));
+    const last = lastNumberIn(JSON.parse(now.toString('utf8')));
+    if (!meta || typeof meta !== 'object' || last <= lastNumberIn(meta)) return older;
+    return Buffer.from(`${JSON.stringify({ ...meta, nextN: last + 1 }, null, 2)}\n`, 'utf8');
+  } catch {
+    return older;
   }
 }
 
@@ -329,15 +354,16 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
   const ns = new Set();
   for (const d of entries) {
     if (!d.isFile() || !d.name.toLowerCase().endsWith('.md')) continue;
-    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(d.name);
-    if (m) {
-      const num = parseInt(m[1], 10);
-      if (Number.isInteger(num) && num >= 1 && num <= MAX_CHAPTER_N) {
-        ns.add(num);
-      }
-    }
+    const n = numberInName(d.name);
+    if (n !== null) ns.add(n);
   }
   return ns;
+}
+
+/** The number at the front of a chapter's file, as the app writes it there, or null. More than three digits are a year or a date. */
+export function numberInName(fileName) {
+  const m = /^(\d{1,3})(?:-.*)?\.md$/i.exec(fileName);
+  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
 }
 
 /** What the name of a file added by hand says: its number, if it begins with one, and the title in the rest. */
@@ -384,8 +410,7 @@ export async function discoverUnlistedChapters(
     if (/^readme\.md$/i.test(fileName)) continue;
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName)) continue;
     if (copyOfChapter(fileName, mdFiles) !== null) continue;
-    const ours = /^(\d+)(?:-.*)?\.md$/i.exec(fileName);
-    if (ours && declaredNs.has(parseInt(ours[1], 10)) && !isKeptFromObsidian(fileName)) {
+    if (declaredNs.has(numberInName(fileName)) && !isKeptFromObsidian(fileName)) {
       // Leftover from an interrupted rename: this chapter number is already listed under another file.
       continue;
     }
@@ -404,7 +429,7 @@ export async function discoverUnlistedChapters(
     usedNums.add(c.n);
     nOf.set(c.fileName, c.n);
   }
-  let nextFree = Math.max(nextNHint, 1, ...[...usedNums].map((n) => n + 1));
+  let nextFree = Math.max(nextNHint <= MAX_CHAPTER_N ? nextNHint : 1, 1, ...[...usedNums, ...(await listTrashedChapterNs(archiveDir, msId))].map((n) => n + 1));
   const discovered = [];
 
   for (const { fileName, title: named } of candidates) {

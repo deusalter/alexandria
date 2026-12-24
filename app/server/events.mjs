@@ -22,6 +22,7 @@ function normalizeChangeItem(item) {
   if (item.relPath) out.relPath = String(item.relPath);
   if (item.agent) out.agent = String(item.agent);
   if (Number.isFinite(item.count)) out.count = item.count;
+  if (item.last !== undefined) out.last = item.last ? String(item.last) : null;
   return out;
 }
 
@@ -239,6 +240,14 @@ export function attachArchiveEvents(archiveDir) {
   const hub = getOrCreateHub(archiveDir);
   hub.attach({ pin: true });
   return hub;
+}
+
+/**
+ * The last change told of so far, as a Last-Event-ID; null when nobody has listened yet.
+ */
+export function lastArchiveEvent(archiveDir) {
+  const hub = hubs.get(path.resolve(archiveDir));
+  return hub ? `${hub.epoch}:${hub.seq}` : null;
 }
 
 /**

@@ -8,6 +8,9 @@ function stableCanonicalJson(value) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableCanonicalJson(value[k])}`).join(',')}}`;
 }
 
+/** What a line says, whatever the order of its fields. */
+export const linePrint = (obj) => crypto.createHash('sha256').update(stableCanonicalJson(obj)).digest('hex');
+
 function shortHash(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 6);
 }
@@ -97,20 +100,48 @@ function mergeAnnotationPair(a, b) {
   return { conflict: false, merged };
 }
 
+/** The steps of an agent's entry. Every change adds one at the end; by hand they may be a single text, or under the other name. */
+const listOf = (x) => (Array.isArray(x) ? x : x == null || x === '' ? [] : [x]);
+function stepsOf(e) {
+  const [history, revisions] = [listOf(e.history), listOf(e.revisions)];
+  return { history: history.length ? history : revisions, revisions: revisions.length ? revisions : history };
+}
+/** Whether an entry was made from `before`: its next step says so. That two steps look the same says nothing. */
+function goesOnFrom(entry, before) {
+  const [steps, had] = [stepsOf(entry).history, stepsOf(before).history];
+  return steps.length > had.length && steps[had.length]?.madeFrom === linePrint(before);
+}
+
+/** Your answers on both computers. One that you took back on either stays taken back. */
+function mergeReplies(a, b) {
+  const said = ({ cleared, clearedAt, ...r }) => stableCanonicalJson(r);
+  const isRecord = (r) => r && typeof r === 'object';
+  const back = new Map([...listOf(a), ...listOf(b)].filter((r) => isRecord(r) && r.cleared).map((r) => [said(r), r]));
+  const now = (list) => listOf(list).map((r) => (isRecord(r) && back.get(said(r))) || r);
+  return mergeArrayUnion(now(a), now(b));
+}
+
+const GROWS = new Set(['history', 'revisions', 'replies', 'evidence', 'updated']);
 function mergeAgentMemoryPair(a, b) {
-  if (
-    String(a.claim ?? '') !== String(b.claim ?? '') ||
-    String(a.status ?? '') !== String(b.status ?? '') ||
-    String(a.reply ?? '') !== String(b.reply ?? '')
-  ) {
+  // One was changed after the other: it has everything of it, except what was taken away on purpose.
+  if (goesOnFrom(a, b)) return { conflict: false, merged: a };
+  if (goesOnFrom(b, a)) return { conflict: false, merged: b };
+  const said = (x) => (x == null || x === '' || (Array.isArray(x) && !x.length) ? null : x);
+  const differs = (key) => stableCanonicalJson(said(a[key])) !== stableCanonicalJson(said(b[key]));
+  if (String(a.claim ?? '') !== String(b.claim ?? '') || String(a.status ?? '') !== String(b.status ?? '')) {
     return { conflict: true, merged: null };
   }
+  // Changed on both, or by hand, or nobody can say: never guess which is meant.
+  if (Object.keys({ ...a, ...b }).some((key) => !GROWS.has(key) && differs(key))) return { conflict: true, merged: null };
+  const [stepsA, stepsB] = [stepsOf(a), stepsOf(b)];
   const merged = {
     ...a,
     ...b,
-    history: mergeArrayUnion(a.history, b.history),
-    replies: mergeArrayUnion(a.replies, b.replies),
-    evidence: mergeArrayUnion(a.evidence, b.evidence),
+    history: mergeArrayUnion(stepsA.history, stepsB.history),
+    ...(a.revisions != null || b.revisions != null ? { revisions: mergeArrayUnion(stepsA.revisions, stepsB.revisions) } : {}),
+    replies: mergeReplies(a.replies, b.replies),
+    evidence: mergeArrayUnion(listOf(a.evidence), listOf(b.evidence)),
+    ...(a.updated || b.updated ? { updated: [a.updated, b.updated].filter(Boolean).sort().at(-1) } : {}),
   };
   return { conflict: false, merged };
 }
@@ -128,10 +159,19 @@ function mergeAgentMemoryPair(a, b) {
  * - When both computers edited the SAME annotation with different non-empty note text, flags a
  *   `recordConflicts` entry instead of silently picking one.
  * - Preserves unparseable lines verbatim.
+ * - `removed` holds the prints of lines that were taken out on purpose (`removed.mjs`): one that stands
+ *   in only one of the two copies stays out.
  */
-export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotations' } = {}) {
-  const primaryRecords = parseJsonlRecords(primaryRaw);
-  const incomingRecords = parseJsonlRecords(conflictRaw);
+export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotations', removed = null } = {}) {
+  const allPrimary = parseJsonlRecords(primaryRaw);
+  const allIncoming = parseJsonlRecords(conflictRaw);
+  const without = (records, others) => {
+    if (!removed?.size) return records;
+    const there = new Set(others.map((r) => r.canon));
+    return records.filter((r) => !r.obj || there.has(r.canon) || !removed.has(linePrint(r.obj)));
+  };
+  const primaryRecords = without(allPrimary, allIncoming);
+  const incomingRecords = without(allIncoming, allPrimary);
 
   const out = [];
   const byId = new Map(); // id -> index in `out`
@@ -142,7 +182,7 @@ export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotatio
   let reidCount = 0;
   let duplicateCount = 0;
   const recordConflicts = [];
-  let changed = false;
+  let changed = primaryRecords.length !== allPrimary.length;
 
   for (const rec of primaryRecords) {
     if (seenCanon.has(rec.canon)) {
@@ -275,10 +315,10 @@ export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotatio
 /**
  * Resolve git in-file conflict markers inside a `.jsonl` file by merging both sides by record.
  */
-export function mergeGitConflictedJsonl(rawText, { domain = 'annotations' } = {}) {
+export function mergeGitConflictedJsonl(rawText, { domain = 'annotations', removed = null } = {}) {
   const markers = detectGitConflictMarkers(rawText);
   if (!markers) return null;
-  return mergeJsonlContent(markers.oursText, markers.theirsText, { domain });
+  return mergeJsonlContent(markers.oursText, markers.theirsText, { domain, removed });
 }
 
 const ADDITIVE_STATE_MAPS = new Set([
