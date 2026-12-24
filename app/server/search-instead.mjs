@@ -2,20 +2,32 @@
 // a letter from yours (two, in a word of eight letters or more), a letter missing, added, changed or two swapped.
 // Only words from the books and your own writing are offered, so nothing is looked for that is not in them.
 
-const LONG = 8, SHORTEST = 3, LONGEST = 40, RARE = 2, OFTENER = 10, EACH = 5, WORDS = 4, TRIES = 30, KEPT = 30_000;
+const LONG = 8, SHORTEST = 3, LONGEST = 40, RARE = 2, OFTENER = 10, EACH = 5, WORDS = 4, TRIES = 30, KEPT = 30_000, PAGE = 10_000;
 const LETTERS = /^[\p{L}\p{M}]+$/u, UNSPACED = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\u0e00-\u0e7f]/u;
 
 /** The index's own words, in order, and in how many places each stands. Read again when the archive has changed, though
  *  not sooner than half a minute after: while much is being written into it, a list a moment old offers as well. */
 export function vocabulary(idx) {
   const was = idx._words;
-  if (was && was.db === idx.db && (was.revision === idx.getRevision() || Date.now() - was.read < KEPT)) return was;
-  idx.db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.search_words USING fts5vocab(main, search_fts, 'row')");
+  if (was && was.db === idx.db && (was.revision === idx.getRevision() || Date.now() - was.read < KEPT)) return Promise.resolve(was);
+  return (idx._reading ||= readWords(idx).finally(() => { idx._reading = null; }));
+}
+
+/** A page of words at a time, a few thousandths of a second each, so that whoever else is asking is heard between them. */
+async function readWords(idx) {
+  const db = idx.db, revision = idx.getRevision(), words = [], places = [];
+  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.search_words USING fts5vocab(main, search_fts, 'row')");
   // One long string is read in a third of the time that a row for every word takes.
-  const all = idx.db.prepare("SELECT group_concat(term || ' ' || doc, char(10)) AS words FROM temp.search_words").get().words;
-  const lines = all ? all.split('\n') : [], words = new Array(lines.length), places = new Int32Array(lines.length);
-  lines.forEach((line, i) => { const space = line.lastIndexOf(' '); words[i] = line.slice(0, space); places[i] = Number(line.slice(space + 1)); });
-  return (idx._words = { db: idx.db, revision: idx.getRevision(), read: Date.now(), words, places });
+  const page = db.prepare(`SELECT group_concat(term || ' ' || doc, char(10)) AS words, max(term) AS last, COUNT(*) AS n
+    FROM (SELECT term, doc FROM temp.search_words WHERE term > ? LIMIT ${PAGE})`);
+  for (let after = ''; ;) {
+    const got = page.get(after);
+    for (const line of got.words ? got.words.split('\n') : []) { const space = line.lastIndexOf(' '); words.push(line.slice(0, space)); places.push(Number(line.slice(space + 1))); }
+    if (got.n < PAGE) break;
+    after = got.last;
+    await new Promise((go) => setImmediate(go));
+  }
+  return (idx._words = { db, revision, read: Date.now(), words, places });
 }
 
 let rows = [new Int16Array(LONGEST + 4), new Int16Array(LONGEST + 4), new Int16Array(LONGEST + 4)];
@@ -50,14 +62,21 @@ function meant(list, word, growing, count) {
   // A word that is there is left alone, unless hardly anything has it (the search, we know, came to hardly anything).
   // So is the beginning of one, while you are still typing it.
   if (have > RARE || (!have && growing && count(word) > 0)) return [];
-  const max = [...word].length >= LONG ? 2 : 1, some = [];
+  const max = [...word].length >= LONG ? 2 : 1, some = [], letters = [...word].sort().join('');
   for (let i = 0; i < words.length; i++) {
     if (have && places[i] < have * OFTENER) continue;
     const d = apart(word, words[i], max, growing);
     if (d > max || words[i] === word || !LETTERS.test(words[i])) continue;
-    some.push({ word: words[i], d, places: places[i] });
+    some.push({ word: words[i], d, places: places[i], other: missed(word, words[i]) || [...words[i]].sort().join('') === letters ? 0 : 1 });
   }
-  return some.sort((a, b) => a.d - b.d || b.places - a.places).slice(0, EACH);
+  // A letter left out, or two swapped, is likelier than a wrong one: "lmp" is "lamp" before it is "lip", however common.
+  return some.sort((a, b) => a.d - b.d || a.other - b.other || b.places - a.places).slice(0, EACH);
+}
+/** Whether all your letters are in the word, in your order: you only left some out. */
+function missed(yours, word) {
+  let i = 0;
+  for (let j = 0; j < word.length && i < yours.length; j++) if (word[j] === yours[i]) i++;
+  return i === yours.length;
 }
 
 /**
@@ -65,12 +84,12 @@ function meant(list, word, growing, count) {
  * writes a word. count(q): how many things a search finds (it need not count past a few). Returns { words, changed } or null;
  * words is what you typed with those words put right, and what you set in quotes is left as it is.
  */
-export function otherWords(idx, typed, found, { fold, count }) {
+export async function otherWords(idx, typed, found, { fold, count }) {
   const text = String(typed || '').slice(0, 200).normalize('NFC');
   if (UNSPACED.test(text)) return null;
   const quoted = [...text.matchAll(/["\u201c][^"\u201d]*["\u201d]?/g)].map((q) => [q.index, q.index + q[0].length]);
   const tokens = [...text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)];
-  const list = vocabulary(idx), doubtful = [];
+  const list = await vocabulary(idx), doubtful = [];
   tokens.forEach((t, i) => {
     const word = fold(t[0]), length = [...word].length;
     if (length < SHORTEST || length > LONGEST || !LETTERS.test(word) || quoted.some(([a, z]) => t.index >= a && t.index < z)) return;
@@ -80,8 +99,8 @@ export function otherWords(idx, typed, found, { fold, count }) {
   });
   if (!doubtful.length) return null;
   // The nearest and commonest together first; the first that finds more than you found is taken.
-  let tries = [{ picks: [], d: 0, weight: 0 }];
-  for (const word of doubtful) tries = tries.flatMap((t) => word.some.map((c) => ({ picks: [...t.picks, c.word], d: t.d + c.d, weight: t.weight + Math.log(1 + c.places) }))).sort((a, b) => a.d - b.d || b.weight - a.weight).slice(0, TRIES);
+  let tries = [{ picks: [], d: 0, other: 0, weight: 0 }];
+  for (const word of doubtful) tries = tries.flatMap((t) => word.some.map((c) => ({ picks: [...t.picks, c.word], d: t.d + c.d, other: t.other + c.other, weight: t.weight + Math.log(1 + c.places) }))).sort((a, b) => a.d - b.d || a.other - b.other || b.weight - a.weight).slice(0, TRIES);
   for (const { picks } of tries) {
     let words = '', from = 0;
     doubtful.forEach((word, i) => { words += text.slice(from, word.at) + picks[i]; from = word.at + word.was.length; });

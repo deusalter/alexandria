@@ -1400,7 +1400,7 @@ export async function searchForgiving(archiveDir, opts = {}) {
 /** Reads the index's words before they are first wanted, once an answer is away: the first word put right is then as
  *  quick as the rest. */
 export function readyWords(archiveDir) {
-  setTimeout(() => withArchiveIndex(archiveDir, async (idx) => { if (!idx._words && !idx.isColdIndexing()) vocabulary(idx); }).catch(() => {}), 250).unref();
+  setTimeout(() => withArchiveIndex(archiveDir, async (idx) => { if (!idx._words && !idx.isColdIndexing()) await vocabulary(idx); }).catch(() => {}), 20).unref();
 }
 
 // ---------- what an agent asks for ----------
