@@ -6,7 +6,7 @@ import { rng, sheet } from '../../js/opening.js';
 export function opening(el, ctx) {
   const { lines } = ctx.title; if (!lines.length) return;
   const u = scale, night = ctx.light === 'night', r = rng(ctx.seed), ink = night ? '207,200,184' : '27,26,23', red = night ? '#E8735A' : '#9E2813', L = -ctx.room.left + 18 * u, R = ctx.room.right - 18 * u, H = Math.max(ctx.head.h, (ctx.text?.y ?? 0) - 10 * u), g = sheet(el, 'gl-rings', L - 18 * u, 0, R - L + 36 * u, H);
-  const x0 = Math.min(...lines.map((l) => l.x)) - 34 * u, x1 = Math.max(...lines.map((l) => l.x + l.w)) + 34 * u, y0 = lines[0].y - (ctx.title.above || 34 * u), y1 = lines.at(-1).y + lines.at(-1).h + 12 * u, mid = (x0 + x1) / 2;
+  const x0 = Math.min(...lines.map((l) => l.x)) - 34 * u, x1 = Math.max(...lines.map((l) => l.x + l.w)) + 34 * u, y0 = lines[0].y - 64 * u, y1 = lines.at(-1).y + lines.at(-1).h + 12 * u, mid = (x0 + x1) / 2;
   /** Lines of a commentary in a column that is wide above and narrow beside the title: they begin with a word set heavier. */
   const column = ([a, b, top, foot], [c, d], turn, gap, w, alpha, begin) => {
     let first = true, y = top + gap, n = 0; const all = Math.floor((foot - top) / gap); if (b - a < 16 * u && d - c < 16 * u) return;
