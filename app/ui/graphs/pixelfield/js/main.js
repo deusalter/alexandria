@@ -1194,6 +1194,7 @@ canvas.addEventListener('wheel', (e) => {
   }
 }, { passive: false });
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   exitAmbient(); cam.fly = null;
   down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
   cam.drag = true; cam.vx = cam.vy = 0; cam.anchor = null; cam.tLogZ = cam.logZ;
@@ -1201,6 +1202,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   if (state.ambient && performance.now() - state.ambientSince > 1500 && (Math.abs(e.movementX) + Math.abs(e.movementY) > 2)) exitAmbient();
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (down) {
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
     if (down.moved) {
@@ -1216,13 +1218,16 @@ canvas.addEventListener('pointermove', (e) => {
   lastMove = performance.now();
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.drag = false;
   if (down && !down.moved) click(e.clientX, e.clientY);
   if (down && down.moved && performance.now() - lastMove > 60) { cam.vx = cam.vy = 0; }
   down = null;
 });
-canvas.addEventListener('pointercancel', () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; });
-addEventListener('blur', () => { cam.drag = false; down = null; cam.keys.clear(); state.loupe = false; });
+// A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
+const letGo = () => { cam.drag = false; down = null; cam.vx = cam.vy = 0; cam.keys.clear(); };
+canvas.addEventListener('pointercancel', letGo);
+addEventListener('blur', () => { letGo(); state.loupe = false; });
 canvas.addEventListener('pointerleave', () => { state.pointer = null; state.loupe = false; });
 canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const i = pickNode(e.clientX, e.clientY); if (i >= 0) { if (app) app.opened(i); else { select(i); openPage(i); } } });
 function click(sx, sy) {

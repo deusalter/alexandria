@@ -33,7 +33,7 @@ export function makeSecond(o) {
   box.addEventListener('scroll', () => { clearTimeout(rest); rest = setTimeout(o.onRest, 400); requestAnimationFrame(() => { if (view.dom.isConnected) tell(); }); }, { passive: true });
   function go(pos) {
     caught(); pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body; spot = pos;
-    view.dispatch({ effects: EditorView.scrollIntoView(opening ? s.pos : pos, { y: 'start', yMargin: opening ? Math.round(o.geo().line * 1.5) : box.clientHeight * .3 }) }); requestAnimationFrame(() => { if (view.dom.isConnected) tell(); });
+    view.dispatch({ effects: EditorView.scrollIntoView(opening ? s.pos : pos, { y: 'start', yMargin: opening ? Math.round(o.geo().line * 1.5) : box.clientHeight * .3 }) }); requestAnimationFrame(() => { if (view.dom.isConnected) { tell(); o.onRest(); } });   // a place gone to is kept at once, not when the scrolling has rested
   }
   const step = (d) => { const l = sections(st()).filter((s) => s.kind === 'chapter'), i = l.findLastIndex((s) => s.pos <= top()), s = l[Math.max(0, i + d)]; if (s) go(s.body); return true; };
   // The place you pressed, or came to, while it is in sight; else what stands at the head of the pane.
