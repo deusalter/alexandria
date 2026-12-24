@@ -7,6 +7,7 @@ const sending = new Set();   // saves on their way, also those of a book you hav
 const known = new Set();     // what this page itself has kept: it knows whether it was sent
 const ours = new Map();      // the last revision of each note that this window itself has put into the archive
 const flying = new Set();    // what has been sent and not been answered: the archive may have it already
+const said = new Map();      // a print of all the words that each new note of this window was sent with
 const me = Math.random().toString(36).slice(2);   // this window, until it is closed or loaded again
 let locked = false, last = Promise.resolve();
 // It holds a lock with its name for as long as it is there.
@@ -23,6 +24,11 @@ let away = () => false;      // as it was when last asked: until then nobody is 
 // Its quote does, since the page may find it elsewhere in the paragraph than the archive has it written down.
 const sameNote = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && (w.quote && a.quote ? w.quote === a.quote : a.start === w.start && a.end === w.end);
 const sameSpot = (w, a) => a.textId === w.textId && (a.target ?? a.block) === w.block && a.start === w.start && a.end === w.end;
+const isNew = (id) => !/^a-/.test(id);
+function print(words) { let a = 7, b = 11; for (let i = 0; i < words.length; i++) { const c = words.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2654435761); } return [words.length, a >>> 0, b >>> 0].join(' '); }
+// Whether a note in the archive may be the new one that some words were kept for: it has words that were sent for it. If it
+// has others, somebody has written in it since. An older version of this page did not keep what it had sent.
+const itsOwn = (w, a) => sameSpot(w, a) && (w.sent ? w.sent.includes(print(a.note || '')) || (a.note || '') === w.note : w.note.startsWith(a.note || ''));
 
 export function makeKeep(ctx) {
   const { local } = ctx;
@@ -39,9 +45,14 @@ export function makeKeep(ctx) {
   function put(id, words, replaceKey) {
     const k = mine(id); if (!local || aside(id, words) === null) return k;
     known.add(k);
-    if (keepEntry(local, k, { ...words, id, from: me, at: Date.now() }) && replaceKey && replaceKey !== k) dropEntry(local, replaceKey);
+    if (keepEntry(local, k, { ...words, id, from: me, at: Date.now(), ...(isNew(id) ? { sent: said.get(k) || [] } : {}) }) && replaceKey && replaceKey !== k) dropEntry(local, replaceKey);
     ctx.unsaved?.();
     return k;
+  }
+  // Told before a new note is sent, for the answer may never come.
+  function sends(id, note) {
+    const k = mine(id), sent = [...new Set([...(said.get(k) || []), print(note || '')])], w = ownEntry(id);
+    said.set(k, sent); if (w) keepEntry(local, k, { ...w, sent });
   }
   function drop(id, extraKey, spot) {
     if (!local) return;
@@ -81,7 +92,7 @@ export function makeKeep(ctx) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
       const still = () => rawOf(local, key) === raw;
       const taken = !still() && [key, mine(w.id)].map((k) => ({ k, r: rawOf(local, k) })).find(({ r }) => { const x = parsed(r); return x?.conflict && x.note === w.note; }); if (taken) { key = taken.k; raw = taken.r; w = parsed(raw); }
-      const same = (list) => list.find((a) => a.id === w.id && sameNote(w, a)) || list.find((a) => sameSpot(w, a) && w.note.startsWith(a.note || ''));
+      const same = (list) => list.find((a) => a.id === w.id && sameNote(w, a)) || list.find((a) => itsOwn(w, a));
       const theirs = w.from !== me, whose = { theirs, was: w.id };   // was: the name it had here before the archive gave it one
       if (!still()) { const a = same(ctx.A.annotations); if (a && a.note === w.note) done.push({ ...a, ...whose }); continue; }   // it arrived while we waited
       const newer = now.get(w.id), was = newer && sameNote(w, newer) ? newer : same(there);
@@ -90,11 +101,15 @@ export function makeKeep(ctx) {
       if (w.conflict && was && (was.note || '') !== w.note) { known.add(key); done.push({ conflict: true, key, id: was.id, textId: w.textId, note: w.note, rev: w.rev || null, current: was }); continue; }
       const send = (asked) => theirs ? asked : fly(asked);
       try {
-        let a = was;
-        if (!was) a = (await send(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: w.rev ? `${key} ${w.at}` : key }))).annotation;
+        let a = was; const named = w.rev ? `${key} ${w.at}` : key;
+        if (!was) {
+          const beside = (w.sent ? w.sent.length : isNew(w.id)) && there.find((x) => sameSpot(w, x))?.id;   // it may have been in that one, until somebody wrote in it
+          if (!theirs && isNew(w.id)) { const unsent = still(); sends(w.id, w.note); if (unsent) { raw = rawOf(local, key); w = parsed(raw); } }
+          a = (await send(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: named, ...(beside ? { beside } : {}) }))).annotation;
+        }
         if ((a.note || '') !== w.note) {
           const kind = w.note ? 'note' : 'mark', id = a.id;
-          const patch = (rev) => send(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(id), { note: w.note, kind, ...(rev ? { rev } : {}) })).catch(async (e) => {
+          const patch = (rev) => send(ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(id), { note: w.note, kind, key: named, ...(rev ? { rev } : {}) })).catch(async (e) => {
             const cur = e.status === 409 && e.data?.annotation; if (cur && cur.rev !== rev && !theirs && !w.conflict && await own(cur) && still()) return patch(cur.rev); throw e;   // its own later words; those of another window wait for you
           });
           a = (await patch((was && w.rev) || a.rev)).annotation || { ...a, note: w.note, kind };
@@ -114,5 +129,5 @@ export function makeKeep(ctx) {
     }
     return { done, refused };
   }
-  return { put, drop, find, words: (id, spot) => { const w = ownEntry(id); return w && sameNote(w, spot) ? w.note : undefined; }, drafts, fly, own, during, recover, name: mine };
+  return { put, drop, sends, find, words: (id, spot) => { const w = ownEntry(id); return w && sameNote(w, spot) ? w.note : undefined; }, drafts, fly, own, during, recover, name: mine };
 }
