@@ -21,6 +21,8 @@ const ALLOWED = [
   /^\s*'he her him his she ' \+$/,
   /^const SMALL = new Set\(`i me my mine he him his she her hers it /,
   /^\s*en: 'the and of to a in that is it was i he for /,
+  /^const BOOK = \/\\b\(\?:he\|she\|/,
+  /^const BEGINS = new Set\('what which who /,
 ];
 
 let failed = 0;
