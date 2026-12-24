@@ -47,7 +47,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
     for (const x of on) {
       node = x.as ? h(x.tag, { class: x.cls, 'data-as': x.s === s ? x.as : null }, h('span', { 'aria-hidden': 'true' }, node)) : h(x.tag, { class: x.cls, ...x.data }, node);
     }
-    if (text.includes(SHY) && on.some((x) => x.cls === 'sc')) entire(node, Infinity, true);
+    if (text.includes(SHY) && on.some((x) => x.cls === 'sc' || x.cls === 'says')) entire(node, Infinity, true);
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
     const d = spans.find((q) => q.holds && q.s === s); if (d) (over?.el || parent).append((held = { el: h(d.tag, { class: d.cls }), d }).el);
     (held?.el || over?.el || parent).append(node); if (held?.d.e === e) held = null; if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
@@ -191,25 +191,37 @@ export function setOpening({ label, title, lang, way }) {
     h('h1', { class: 'text-title' + (capitals(title || label || '') ? ' capitals' : ''), 'aria-level': 2, ...legible(title || label) }, title || label || ''));
 }
 
-// In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first line,
+// In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first words,
 // and in the date and the signature of a letter. Soft hyphens of the book's own are letters of its text: they stay, unseen.
-const LINE = 90;
+const lettersOf = (el) => document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('[data-x]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
 function entire(el, left = Infinity, own = el.dataset.shy === 'own') {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), all = []; for (let n; left > 0 && (n = walk.nextNode()); left -= n.length) if (!n.parentNode.hidden) all.push([n, n.data.slice(0, left), n.data.slice(left)]);
+  const walk = lettersOf(el), all = [], upTo = (s) => { let i = 0; for (; i < s.length && left > 0; i++) if (own || s[i] !== SHY) left--; return i; };
+  for (let n; left > 0 && (n = walk.nextNode());) { const i = upTo(n.data); if (!n.parentNode.hidden) all.push([n, n.data.slice(0, i), n.data.slice(i)]); }
   for (const [n, s, rest] of all) if (s.includes(SHY)) { if (own) n.replaceWith(...s.split(SHY).flatMap((x, i) => i ? [h('span', { hidden: '' }, SHY), x] : [x]).concat(rest).filter((x) => x !== '')); else n.data = s.replaceAll(SHY, '') + rest; }
 }
-export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); if (el.matches('p') && is.includes('first')) lead(el); }
-// Old books print the first words of a chapter in capitals (CERTAINLY that man was): after its first letter they stand in small ones,
-// as the line does. Not a number (IV. Of), not initials (J. R.), and not what is in capitals to its end.
+export function opening(el, ...is) { el.classList.add(...is); if (el.matches('p') && is.includes('first')) lead(el); }
+// A chapter begins in small capitals, after its first letter. Old books have those words in capitals (CERTAINLY that man was): then it is
+// those. Not a number (IV. Of), not initials (J. R.), and not what is in capitals to its end.
 const LED = /^\P{L}{0,3}\p{Lu}[\p{Lu}\p{M}’'-]*(?:,? \p{Lu}[\p{Lu}\p{M}’'-]*)*(?![\p{L}\p{M}])/u;
 export function led(text) {
   const run = LED.exec(text)?.[0].replace(/(?:,? \p{Lu})+$/u, ''), from = run?.search(/\p{L}/u); if (!run || run.length > 60 || !/^\p{Lu}(?:\p{Lu}|[ ’']\p{Lu}{2})/u.test(run.slice(from)) || capitals(text)) return null;
   return /^[IVXLCDM]+$/.test(run.slice(from)) && /^[.)]/.test(text.slice(run.length)) ? null : [from + 1, run.length];
 }
+// Otherwise its first five, and fewer when a sentence ends before, or, behind the second, a part of one: Call me Ishmael. The phantoms, for so
+// they then seemed. What is short for something (Mr. Bennet, J. R. Smith) ends none.
+const WORD = /[\p{L}\p{N}\p{M}][^\s—―]*/gu, SHORT = /^(?:\p{L}|[ivxlcdm]+|m(?:rs?|me|lle|essrs)|dr|st|sect?|prof|rev|hon|capt|col|gen|lieut|lt|sgt|vol|ch(?:ap)?)\.$/iu, ENDS = /[.!?…][”’"')\]]*$/u, PAUSE = /[,;:][”’"')\]]*$/u;
+export function begins(text) {
+  const own = led(text); if (own) return own; const a = text.search(/\p{L}/u); if (a < 0 || a > 6 || capitals(text) || /[\n]/.test(text.slice(0, a))) return null;
+  let to = 0, n = 0; for (const { 0: w, index } of text.slice(a).matchAll(WORD)) {
+    if (/\p{Lo}/u.test(w)) break; to = a + index + w.replace(/[^\p{L}\p{N}\p{M}]+$/u, '').length; const end = a + index + w.length;
+    if (++n === 5 || (ENDS.test(w) && !SHORT.test(w)) || (n > 1 && (PAUSE.test(w) || /[—―]/.test(text[end] || '')))) break;
+  }
+  const from = /\p{Lu}/u.test(text[a]) ? a + 1 : a; return to > from ? [from, to] : null;
+}
 function lead(el) {
-  const [from, to] = led(el._text || '') || []; if (!to || el.querySelector('.says')) return;
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('[data-x]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)), all = []; for (let n, at = 0; at < to && (n = walk.nextNode()); at += n.data.length) all.push([n, at]);
-  for (const [n, at] of all) { const a = Math.max(from - at, 0), b = Math.min(to - at, n.data.length); if (b <= a) continue; const own = a ? n.splitText(a) : n; if (b - a < own.data.length) own.splitText(b - a); const s = h('span', { class: 'led' }); own.replaceWith(s); s.append(own); }
+  const text = el._text || '', [from, to] = begins(text) || []; if (!to || el.querySelector('.says')) return; entire(el, to); const cls = 'led' + (led(text) ? ' caps' : '');
+  const walk = lettersOf(el), all = []; for (let n, at = 0; at < to && (n = walk.nextNode()); at += n.data.length) all.push([n, at]);
+  for (const [n, at] of all) { const a = Math.max(from - at, 0), b = Math.min(to - at, n.data.length); if (b <= a) continue; const own = a ? n.splitText(a) : n; if (b - a < own.data.length) own.splitText(b - a); const s = h('span', { class: cls }); own.replaceWith(s); s.append(own); }
 }
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
