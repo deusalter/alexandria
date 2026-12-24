@@ -8,9 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
-import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation, notifyArchiveChanged } from '../server/archive.mjs';
+import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation, flushArchiveWatchChanges, notifyArchiveChanged } from '../server/archive.mjs';
 import { flushAndCloseNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { broadcastArchiveChange } from '../server/events.mjs';
 import { answerFor } from '../server/writers.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
@@ -375,6 +376,48 @@ async function run() {
         ({ status } = await theRest());
       }
       assert.equal(status, 200);
+    });
+
+    await check('what no table holds is told of too, with its kind: once for each change, and by the name of the window that wrote it', async () => {
+      const files = {
+        'privacy/exclusions.json': ['rules', ''], 'discoveries/d-700.json': ['discovery', 'd-700'], 'errands/e-700.json': ['errand', 'e-700'],
+        'compositions/c-700.json': ['composition', 'c-700'], 'mornings/2026-05-01.json': ['morning', '2026-05-01'], 'templates/note/Plan.md': ['template', ''],
+        'scholar/sources/s-700.json': ['research', ''], 'scholar/projects/p-700/notes/rn-700.md': ['research', ''],
+      };
+      const of = (rel) => (e) => e.event === 'change' && e.data.changes.some((c) => c.relPath === rel);
+      const write = async (rel, words) => { const file = path.join(tmpArchive, ...rel.split('/')); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, words); };
+      const start = sse1.events.length;
+      await Promise.all(Object.keys(files).map((rel) => write(rel, '{}')));
+      for (const [rel, [kind, id]] of Object.entries(files)) {
+        const { data } = await sse1.waitFor(of(rel), 10_000, start);
+        const said = data.changes.find((c) => c.relPath === rel);
+        assert.deepEqual([said.kind, said.id, said.action, data.clientId], [kind, id, 'updated', undefined], rel);
+      }
+      await fs.rm(path.join(tmpArchive, 'errands', 'e-700.json'));
+      await sse1.waitFor((e) => of('errands/e-700.json')(e) && e.data.changes.some((c) => c.kind === 'errand' && c.action === 'removed'), 10_000, start);
+      // Written in a window: that one knows.
+      const from = sse1.events.length;
+      const res = await fetch(`${base}/api/privacy/exclusions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Client': 'win-rules' }, body: JSON.stringify({ ref: 'w-sea' }) });
+      assert.equal(res.status, 200);
+      const { data } = await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'rules'), 10_000, from);
+      assert.equal(data.clientId, 'win-rules');
+      await fetch(`${base}/api/privacy/exclusions?ref=w-sea`, { method: 'DELETE' });
+    });
+
+    await check('what the app told of itself, as the steps of an errand, is not told again when its file is found', async () => {
+      const file = (id) => path.join(tmpArchive, 'errands', `${id}.json`);
+      const from = sse1.events.length;
+      for (const step of [1, 2]) {
+        await fs.writeFile(file('e-710'), JSON.stringify({ step }));
+        broadcastArchiveChange(tmpArchive, [{ kind: 'errand', action: 'change', id: 'e-710' }]);
+      }
+      await flushArchiveWatchChanges(tmpArchive);
+      await fs.writeFile(file('e-711'), '{}'); // this one nobody has told of
+      const said = (id) => (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'errand' && c.id === id);
+      await sse1.waitFor(said('e-711'), 10_000, from);
+      assert.equal(sse1.events.slice(from).filter(said('e-710')).length, 2);
+      await fs.writeFile(file('e-710'), '{"step":"by hand"}');
+      await sse1.waitFor((e) => said('e-710')(e) && e.data.changes.some((c) => c.relPath === 'errands/e-710.json'), 10_000, from);
     });
 
     await check('what somebody else writes at the same moment does not bear the name of a window, in whatever folder', async () => {
