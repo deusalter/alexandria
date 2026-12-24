@@ -290,7 +290,7 @@ kit.registerTheme({
       // Fathom corner glyph (`┌`) in the left gutter beside the chapter's number (above paragraph numbers). A chapter without
       // one has none: beside a large name it looks like a letter gone astray. Nor has a page that comes after the number.
       // clear of the rule: beside the text where there is room, outside the rule where there is not
-      const number = P.col.querySelector('.chap'), chap = number && (P.seen ? P.seen(number) : number.getBoundingClientRect());
+      const number = P.col.querySelector('.chap:not(.book-by)'), chap = number && (P.seen ? P.seen(number) : number.getBoundingClientRect());
       const near = colL - Math.round(26 * z), artX = leftGutterX == null || near > leftGutterX + 6 * z ? near : leftGutterX - Math.round(24 * z);
       if (chap && ctx.surface !== 'studio' && colL - Math.round(28 * z) > leftMarginR + 4) {
         const art = svgEl('svg', { class: 'lg-art-mark', width: String(Math.round(16 * z)), height: String(Math.round(38 * z)), viewBox: '0 0 16 38', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round' });

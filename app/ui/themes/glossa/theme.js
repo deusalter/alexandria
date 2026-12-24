@@ -144,7 +144,7 @@ kit.registerTheme({
       el.append(svg);
 
       // Quiet monumental chapter numeral in left margin ONLY when completely clear of any left gloss
-      const chapEl = P.col.querySelector('.chap');
+      const chapEl = P.col.querySelector('.chap:not(.book-by)');
       const chapMatch = chapEl && (chapEl.textContent || '').match(/\b(\d+)\b/);
       if (chapMatch && leftR.width >= 185) {
         const leftKids = [...P.left.children].filter(k => k.offsetHeight > 0);

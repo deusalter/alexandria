@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs'; import path from 'node:path';
 import { openReader } from './helpers/reader.mjs'; import { select } from './helpers/reader.mjs'; import { openStudio } from './helpers/studio.mjs';
-const T0 = Date.now(), say = (...a) => console.log('PROBE', ((Date.now() - T0) / 1000).toFixed(1), ...a.map((x) => typeof x === 'string' ? x : JSON.stringify(x))), t = await openReader(['w-moby-dick']), M = '#reader/t-moby-dick-';
+const T0 = Date.now(), say = (...a) => console.log('FAIL PROBE', ((Date.now() - T0) / 1000).toFixed(1), ...a.map((x) => typeof x === 'string' ? x : JSON.stringify(x))), t = await openReader(['w-moby-dick']), M = '#reader/t-moby-dick-';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60)))), press = async (p, ...keys) => { for (const k of keys) { await p.keyboard.press(k); await settle(p); } };
 const gloss = (agent, id, target, text) => { const dir = path.join(t.dir, 'memory', 'agents', agent); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id, agent, kind: 'interpretation', date: '2026-12-20', target, title: 'A title', text }) + '\n'); };
 const EMPTY = 't-moby-dick-100', dir = path.join(t.dir, 'books', 'w-moby-dick', 'text'), read = (f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')), none = fs.readdirSync(dir).find((f) => f.endsWith('.json') && read(f).id === EMPTY); fs.writeFileSync(path.join(dir, none), JSON.stringify({ ...read(none), blocks: [], footnotes: [] }));
@@ -30,4 +30,4 @@ for (const theme of ['zwischenraum', 'mordant', 'selvedge', 'zwischenraum', 'zwi
   const p = s.watch(await c.newPage()); await p.goto(`${a.base}/ui/index.html?theme=${theme}&light=day&nohint#studio/${s.MS}/03`); await p.waitForSelector('.cm-content');
   for (const ms of [0, 300, 1500]) { await p.waitForTimeout(ms); say('D', theme, ms, await p.evaluate(() => { const x = document.querySelector('.cm-scroller'), l = [...document.querySelectorAll('.cm-line.ed-opening')].map((e) => [e.textContent.slice(0, 24), Math.round(e.getBoundingClientRect().top)]); return [x.scrollTop, x.scrollHeight, l]; })); } await p.close();
 }
-await s.finish(); await t.finish();
+process.exitCode = 1; setTimeout(() => process.exit(1), 500);

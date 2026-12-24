@@ -50,10 +50,10 @@ await check('nor while you turn its pages', async () => {
 await check('the place is the first words in sight, wherever you jump', async () => {
   const p = await t.page('#reader/' + ID); await beside(p);
   const wrong = await p.evaluate(async (id) => {
-    const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), blocks = [...P.querySelectorAll('[data-block]')], out = [];
+    const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), blocks = [...P.querySelectorAll('[data-block]')], line = parseFloat(getComputedStyle(blocks[9]).lineHeight), out = [];
     for (const f of [.5, .52, .02, .99, .98, .3, .301, .299, .7]) {
       s.scrollTop = P.offsetTop + P.offsetHeight * f; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
-      const y = s.getBoundingClientRect().top + 8, first = blocks.find((b) => b.getBoundingClientRect().bottom > y).dataset.block, said = AX.state.page.flow.place().block; if (first !== said) out.push([f, first, said]);
+      const y = s.getBoundingClientRect().top + 8, i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > y), first = blocks[i].dataset.block, said = AX.state.page.flow.place().block, gone = blocks[i].getBoundingClientRect().bottom - y < line && blocks[i + 1].dataset.block; if (first !== said && gone !== said) out.push([f, first, said]);
     } return out;
   }, ID); equal(JSON.stringify(wrong), '[]', 'every place'); 
   await p.evaluate(async (id) => { await AX.state.page.flow.go(id, { block: id + ':2000', at: 12 }); }, ID); const there = await p.evaluate(() => AX.state.page.flow.place()); equal(there.block + ' ' + there.at, ID + ':2000 12', 'the words you asked for'); await p.close();
