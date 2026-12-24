@@ -3,7 +3,7 @@
 import { EditorSelection } from '../vendor/codemirror/state.js';
 import { EditorView, ViewPlugin } from '../vendor/codemirror/view.js';
 import { beginIn } from './blank.js';
-import { beginning } from './caret.js';
+import { beginning, ending } from './caret.js';
 import { indexAt, section } from './text.js';
 
 const FAR = 4;
@@ -32,12 +32,12 @@ function inAir(view, y) {
   const st = view.state, block = view.lineBlockAtHeight(y - view.documentTop), i = indexAt(st, block.from), s = section(st, i); if (!s || st.doc.lineAt(block.from).from !== s.pos) return null;
   const at = view.domAtPos(s.name).node, line = (at.nodeType === 1 ? at : at.parentElement)?.closest('.cm-line'); if (!line) return null; const r = line.getBoundingClientRect(), css = getComputedStyle(line);
   if (y > r.bottom - parseFloat(css.paddingBottom)) return s.kind === 'chapter' ? beginIn(st, s) ?? beginning(st, s) : null;
-  const before = y < r.top + parseFloat(css.paddingTop) && section(st, i - 1); return before && before.kind === 'chapter' ? before.end : null;
+  const before = y < r.top + parseFloat(css.paddingTop) && section(st, i - 1); return before && before.kind === 'chapter' ? ending(st, before) : null;
 }
 const airs = EditorView.mouseSelectionStyle.of((view, e) => {
-  if (e.button || e.shiftKey) return null; let start = inAir(view, e.clientY); if (start == null) return null;
+  if (e.button) return null; const there = inAir(view, e.clientY); if (there == null) return null; let start = e.shiftKey ? view.state.selection.main.anchor : there;
   return {
-    get: (now) => EditorSelection.single(start, now === e ? start : view.posAtCoords({ x: now.clientX, y: now.clientY }, false)),
+    get: (now) => EditorSelection.single(start, inAir(view, now.clientY) ?? view.posAtCoords({ x: now.clientX, y: now.clientY }, false)),
     update(u) { if (u.docChanged) start = u.changes.mapPos(start); },
   };
 });

@@ -5,7 +5,7 @@ import { EditorState, Prec, StateEffect, StateField } from '../vendor/codemirror
 import { Decoration, EditorView, keymap, WidgetType } from '../vendor/codemirror/view.js';
 import { offer, OPEN, SPOT, withName } from '../js/mind/templates.js';
 import { h } from '../reader/set.js';
-import { lets } from './caret.js';
+import { beginning, lets } from './caret.js';
 import { indexAt, section, sectionOf, structural } from './text.js';
 
 // The chapter at a place in the draft, while nothing is written in it.
@@ -62,7 +62,12 @@ export function blank(meta) {
   class Names extends WidgetType {
     constructor(n, here) { super(); this.n = n; this.here = here; }
     eq(other) { return other.n === this.n && other.here === this.here; }
-    toDOM(view) { const box = h('div', { class: 'ed-under' }); this.updateDOM(box, view); return box; }
+    toDOM(view) {
+      const box = h('div', { class: 'ed-under' });
+      // Around the templates it is empty page: a press there is one in the chapter, not in its name.
+      box.addEventListener('mousedown', (e) => { const s = e.button || e.target.closest('button, a') ? null : emptyHere(view.state); if (!s) return; e.preventDefault(); e.stopPropagation(); view.dispatch({ selection: { anchor: beginning(view.state, s) ?? s.body }, userEvent: 'select.pointer' }); view.focus(); }, true);
+      this.updateDOM(box, view); return box;
+    }
     updateDOM(box, view) {
       const el = lying(view); if (this.here) el.sync();
       box.classList.toggle('kept', !this.here); box.replaceChildren(this.here ? el : room()); return true;
