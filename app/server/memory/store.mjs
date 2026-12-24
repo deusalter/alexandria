@@ -335,37 +335,38 @@ const listOf = (x) => (Array.isArray(x) ? x : x == null || x === '' ? [] : [x]);
 /** The steps of an entry as its line has them. They stand under one name or the other. */
 const stepsOf = (rawEntry) => (listOf(rawEntry.history).length ? listOf(rawEntry.history) : listOf(rawEntry.revisions));
 
+/** What a step was made from is for a sync alone. */
+const asShown = ({ madeFrom, ...step }) => step;
+
 function hydrateHistory(rawEntry, fallbackSure) {
-  return hydrateSteps(rawEntry, stepsOf(rawEntry).filter(isRecord), fallbackSure);
-}
-
-/**
- * `history` and `revisions` of an entry with one more step. An agent or a person may have written the ones before by hand:
- * what is no record of a step stays as it is, and so do two lists that say different things.
- */
-function withStep(rawEntry, kind, fallbackSure, step) {
-  const grown = (list) => [...list.map((h) => (isRecord(h) ? hydrateSteps(rawEntry, [h], fallbackSure)[0] : h)), step];
-  const steps = stepsOf(rawEntry);
-  const others = listOf(rawEntry.revisions);
-  const history = grown(steps);
-  if (others.length && JSON.stringify(others) !== JSON.stringify(steps)) return { history, revisions: grown(others) };
-  return { history, ...(rawEntry.revisions != null || kind !== 'hypothesis' ? { revisions: history } : {}) };
-}
-
-function hydrateSteps(rawEntry, steps, fallbackSure) {
-  return steps
+  return stepsOf(rawEntry)
+    .filter(isRecord)
     .map((h) => {
       const sure = typeof h.sure === 'number' && Number.isFinite(h.sure)
         ? h.sure
         : (typeof h.confidence === 'number' && Number.isFinite(h.confidence) ? h.confidence : fallbackSure);
       return {
-        ...h,
+        ...asShown(h),
         date: typeof h.date === 'string' && h.date ? h.date : (rawEntry.updated || rawEntry.date || rawEntry.created || todayIso()),
         sure,
         confidence: sure,
         note: typeof h.note === 'string' ? h.note : '',
       };
     });
+}
+
+/**
+ * `history` and `revisions` of an entry with one more step. The ones before stay as they were written, by the app, an agent
+ * or a person, and so do two lists that say different things. The new one says what it was made from (`madeFrom`, a print of the
+ * whole line): by that a sync knows which of two copies came after the other. Only the file has it.
+ */
+function withStep(rawEntry, kind, said) {
+  const step = { ...said, madeFrom: linePrint(rawEntry) };
+  const steps = stepsOf(rawEntry);
+  const others = listOf(rawEntry.revisions);
+  const history = [...steps, step];
+  if (others.length && JSON.stringify(others) !== JSON.stringify(steps)) return { history, revisions: [...others, step] };
+  return { history, ...(rawEntry.revisions != null || kind !== 'hypothesis' ? { revisions: history } : {}) };
 }
 
 function hydrateReply(rawEntry) {
@@ -433,7 +434,7 @@ function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
     confidence: sure,
     evidence,
     history,
-    revisions: Array.isArray(rawEntry.revisions) ? given(rawEntry.revisions) : history,
+    revisions: Array.isArray(rawEntry.revisions) ? given(rawEntry.revisions).map((h) => (isRecord(h) ? asShown(h) : h)) : history,
     ...(rawEntry.sources !== undefined && { sources: sourcesOf(rawEntry.sources) }),
     ...(rawEntry.findings !== undefined && { findings: given(rawEntry.findings) }),
     status: normalizedStatus,
@@ -871,7 +872,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       note: revisionNote,
       ...(prevHydrated.claim !== (next.claim || prevHydrated.claim) ? { previousClaim: prevHydrated.claim } : {}),
     };
-    Object.assign(next, withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem));
+    Object.assign(next, withStep(raw, prevHydrated.kind, historyItem));
     next.updated = today;
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
@@ -933,7 +934,7 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
       updated: today,
       withdrawnAt: today,
       withdrawnReason: note,
-      ...withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem),
+      ...withStep(raw, prevHydrated.kind, historyItem),
     };
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
@@ -1029,7 +1030,7 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
       human: reply
         ? { date: reply.date, stance: canonicalStance || nextNormalized, text: reply.text }
         : (raw.human || { date: today, stance: canonicalStance || nextNormalized, text: '' }),
-      ...withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem),
+      ...withStep(raw, prevHydrated.kind, historyItem),
     };
     delete next.statusBeforeWithdraw;
     delete next.withdrawnAt;
@@ -1099,7 +1100,7 @@ async function restoreFromTrashUnlocked(archiveDir, id, note) {
       agent: agentId,
       status: typeof snap.entry.rawStatus === 'string' && snap.entry.rawStatus ? snap.entry.rawStatus : snap.entry.status,
       updated: today,
-      ...withStep(snap.entry, kind, restoredSure, historyItem),
+      ...withStep(snap.entry, kind, historyItem),
     };
     delete next.rawStatus;
     rows.push({ raw: JSON.stringify(next), obj: next });
@@ -1191,7 +1192,7 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       updated: today,
       reply: clearReply ? null : prevHydrated.reply,
       replies: nextReplies,
-      ...withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem),
+      ...withStep(raw, prevHydrated.kind, historyItem),
     };
     delete next.statusBeforeWithdraw;
     if (clearReply) {
