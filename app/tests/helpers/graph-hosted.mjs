@@ -363,10 +363,10 @@ async function letsGo() {
     await say({ op: 'go', id: 'note:a' });
     app.pressed(-1, 500, 500);
     see();
-    // A long thread is taken anywhere along it.
+    // A long thread is taken anywhere along it, close to its ends too.
     [where.x[0], where.seen[0]] = [2000, 1];
     let missed = 0;
-    for (let s = 0.2; s < 0.8; s += 0.0137) {
+    for (let s = 0.03; s < 0.97; s += 0.0137) {
       await say({ op: 'go', id: 'note:a' });
       const had = taken.length;
       app.pressed(-1, 2000 * (1 - s), 2 * s * (1 - s) * 240);
