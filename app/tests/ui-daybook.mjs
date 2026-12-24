@@ -302,6 +302,9 @@ try {
     must(named.length === 2 && places[0] === 0 && places[1] === 1, 'each chapter is not named once, in the order of the book: ' + JSON.stringify(rows));
     must(rows.at(-2).said.includes(last.text.slice(2, 22)) && rows.at(-1).said.includes('Read this chapter again.'), 'the last words of the book do not stand last: ' + JSON.stringify(rows));
     must(rows.every(r => r.link), 'a note does not lead to its book: ' + JSON.stringify(rows));
+    // The note that quotes nothing belongs to the chapter it is in, and names its book in line with what can be done.
+    const set = await page.locator('.db-day', { hasText: 'Read this chapter again.' }).evaluate(d => [getComputedStyle(d).marginTop, ...['.db-from', 'button'].map(x => { const r = d.querySelector('.db-do ' + x).getBoundingClientRect(); return r.top + r.height / 2; })]);
+    must(set[0] === '0px' && Math.abs(set[1] - set[2]) < 2, 'it does not stand as the others do: ' + set);
   });
 
   await runner.check('an agent can put the days in another order', async () => {
