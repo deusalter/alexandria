@@ -3,7 +3,7 @@
 import { coverOf, h, onBoard, picture } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { beside, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
+import { beside, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } };
 const PIGMENT = { a: [.93, .66, .12], b: [.86, .24, .12], c: [.62, .28, .1], d: [.95, .5, .08], e: [.5, .42, .12] };
@@ -173,7 +173,7 @@ export function shelf(el, ctx) {
   function layout() {
     known.clear();
     const u = unit(), css = getComputedStyle(el), W = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight };
-    const books = now.all.map((w) => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
+    const books = now.all.map((w) => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired, least: hasPicture(w) ? 0 : 62 * u + Math.max(longest(titleOf(w), (word) => widthOf(word, 16 * u, 'cover')), longest(w.author || '', (word) => widthOf(word, 15 * u, 'cover'))) }));
     look = { u, night: night(), index: 0 };
     const at = (wide) => plan({ books, groups: now.groups || [{ name: '', ids: books.map((b) => b.id) }], W: wide, H: room.row, caseH: room.case, u, chosen: now.selected, still: now.still, air: now.bare ? 60 : 130, measure: widthOf, nameWide });
     p = at(W);
@@ -279,7 +279,7 @@ export function shelf(el, ctx) {
     const was = now, same = c.all === was.all && c.groups === was.groups; const before = el._chosen;
     now = c; el._chosen = c.selected;
     if (!p) return;
-    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && r.done) paintCase(r); } bringIn(c.selected, true, c.first); } else draw();
+    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); } /* the chosen book is there at once, to be said, whether or not its row has been come to */ bringIn(c.selected, true, c.first); } else draw();
   };
   el._chosen = ctx.selected;
   el._beside = (id, by) => (p ? beside(p, id, by) : null);

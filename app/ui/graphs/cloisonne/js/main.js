@@ -4,6 +4,7 @@ import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
 import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { fitName, ownName } from '../../title.js';
 import { composeFor, facts, strength } from '../../composed.js';
 
 const A = window.ALEXANDRIA;
@@ -297,17 +298,18 @@ RMQ.addEventListener && RMQ.addEventListener('change', (e) => { reduced = e.matc
 const clock = () => (performance.now() - t0) / 1000;
 
 // ------------------------------------------------------------------------------ views and camera
+let foot = FRAME.bottom;   // what is kept free under the window: in the app, the line at its foot
 function computeFit() {
   const [x0, y0, x1, y1] = W.bounds;
   const availW = Math.max(100, state.W - 2 * FRAME.side);
-  const availH = Math.max(100, state.H - FRAME.top - FRAME.bottom);
+  const availH = Math.max(100, state.H - FRAME.top - foot);
   const padX = Math.max(18, Math.round(availW * 0.025));
   const padY = Math.max(16, Math.round(availH * 0.032));
   fitZoom = Math.min((availW - 2 * padX) / (x1 - x0), (availH - 2 * padY) / (y1 - y0));   // contain: whole window fits with dark margin on all four sides
   minZoom = HOSTED ? fitZoom * 0.35 : fitZoom;
   maxZoom = 185 / W.meanR;                                          // close-up antique glass: rich detail without oversized empty panes
 }
-function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - FRAME.bottom) / 2 / fitZoom, fitZoom]; }
+function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - foot) / 2 / fitZoom, fitZoom]; }
 function resolveFocus(f) {
   if (!f) return null;
   const low = f.toLowerCase();
@@ -343,7 +345,7 @@ function clampPan() {
     return;
   }
   const loX = x0 + (state.W / 2 - FRAME.side) / z, hiX = x1 - (state.W / 2 - FRAME.side) / z;
-  const loY = y0 + (state.H / 2 - FRAME.bottom) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
+  const loY = y0 + (state.H / 2 - foot) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
   state.cx = loX > hiX ? (loX + hiX) / 2 : Math.max(loX, Math.min(hiX, state.cx));
   state.cy = loY > hiY ? (loY + hiY) / 2 : Math.max(loY, Math.min(hiY, state.cy));
 }
@@ -381,9 +383,10 @@ canvas.addEventListener('wheel', (e) => {
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
-canvas.addEventListener('pointerdown', (e) => { if (!ready) return; userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   state.mouse = [e.clientX, e.clientY];
+  if (state.dragging && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!ready) return;
   if (!state.dragging && Math.hypot(e.clientX - state.lastMouse[0], e.clientY - state.lastMouse[1]) > 2) {
     state.hoverMoved = true;
@@ -398,7 +401,7 @@ canvas.addEventListener('pointermove', (e) => {
   state.vx += (dx / dt - state.vx) * 0.35; state.vy += (dy / dt - state.vy) * 0.35;
 });
 canvas.addEventListener('pointerup', (e) => {
-  if (!ready) return;
+  if (!ready || !state.dragging || e.button) return;
   state.dragging = false;
   if (state.moved < 5) {
     const s = pickAt(e.clientX, e.clientY);
@@ -604,6 +607,7 @@ function quoteOf(i) {
   return W.realText[i];
 }
 const cellLabel = (i) => W.g.nodes[i].label;
+const nameThere = (i) => (alone() ? cellLabel(i) : ownName(cellLabel(i), W.g.clusters[W.cl[i]].name)); // in its own bloom, unless only some cells are lit and no bloom is named
 
 // ------------------------------------------------------------------------------ picking and focus
 function pickAt(sx, sy) { const [wx, wy] = toWorld(sx, sy); const s = pickSite(W, wx, wy); return s >= 0 && s < W.N ? s : -1; }
@@ -902,6 +906,24 @@ function textW(s, font) {
   return w;
 }
 
+// A title inside the glass is measured in the letters it is set in (.ins .tt in index.html), or its last letter falls to a line of its own.
+function titleW(i, s, px) {
+  const weight = W.real[i] ? 500 : 400;
+  if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond"`) + s.length * px * 0.92 * 0.03;
+  return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond"`);
+}
+/** The lines a title takes with every word whole; Infinity when one of them is wider than the room. */
+function titleLines(i, title, px, room) {
+  let lines = 1, line = '';
+  for (const word of title.split(/\s+/)) {
+    if (titleW(i, word, px) > room) return Infinity;
+    const longer = line ? line + ' ' + word : word;
+    if (titleW(i, longer, px) <= room) line = longer; else { lines++; line = word; }
+  }
+  return lines;
+}
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); if (sched) sched.nudge(); });
+
 // bloom nameplates at far zoom: engraved pewter tablets soldered into the leading, never colliding or clipping
 const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [];
 let nameFontsReady = false, namesFading = false;
@@ -1092,21 +1114,17 @@ function placeInscriptions(nameAlpha, panels = []) {
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]);
     const boxW = rpx * 1.56, boxH = rpx * 1.36;
     const real = W.real[i];
-    const title = cellLabel(i);
+    const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
     const mayQuote = !!(real && rpx >= 78 * vps && quotes < 30 && quoteOf(i));
     const maxHFrac = mayQuote ? 0.58 : 0.86;
     const baseTfs = Math.max(12.5 * vps, Math.min((rpx > 110 * vps ? 19.5 : 17) * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
+    const roomW = Math.min(availW, boxW - (mayQuote ? 20 : 14)) - 1; // inside the card's own edges
     let tfs = baseTfs, lines = 99, fitsTitle = false;
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
-      const font = `${tfs}px "EB Garamond"`;
-      let maxWordW = 0;
-      for (const wd of title.split(/\s+/)) { const ww = textW(wd, font); if (ww > maxWordW) maxWordW = ww; }
-      if (maxWordW > availW) { if (tfs <= minTfs + 0.05) break; continue; }
-      const tw = textW(title, font);
-      lines = Math.ceil(tw / (availW * 0.96));
+      lines = titleLines(i, title, tfs, roomW);
       const maxLines = Math.min(3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
@@ -1121,9 +1139,9 @@ function placeInscriptions(nameAlpha, panels = []) {
     let el = insShown.get(i);
     if (!el && insFading.has(i)) { el = insFading.get(i).el; insFading.delete(i); insShown.set(i, el); el.classList.add('on'); }
     const mode = q ? 'q' : 't';
-    if (!el || el._mode !== mode) {
+    if (!el || el._mode !== mode || el._name !== title) {
       if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); el.style.visibility = ''; insShown.set(i, el); }
-      el._mode = mode;
+      el._mode = mode; el._name = title;
       const pv = W.prov[i];
       el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
@@ -1196,7 +1214,7 @@ function placePins(keep, occupied, panels) {
     if (i < 0 || i >= W.N || keep.has(i) || next.has(i)) continue;
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
     const force = state.link >= 0 || i === state.selected || (al && al.size <= 2), isFocus = state.link >= 0 || i === state.selected || !!al;
-    const title = short(cellLabel(i), 38), bw = Math.min(260, Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
+    const title = fitName(nameThere(i), state.link >= 0 ? 60 : al ? 48 : 38), bw = Math.min(state.link >= 0 ? 440 : al ? 360 : 260, lim[2] - lim[0], Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
     const cands = [[sx - bw / 2, sy - off - bh], [sx - bw / 2, sy + off], [sx + off, sy - bh / 2], [sx - off - bw, sy - bh / 2], [sx + off, sy - off - bh], [sx - off - bw, sy - off - bh], [sx + off, sy + off], [sx - off - bw, sy + off]];
     let pos = null;
     for (const [cx, cy] of cands) { const r = [cx - 4, cy - 4, cx + bw + 4, cy + bh + 4]; if (cx >= lim[0] && cx + bw <= lim[2] && cy >= lim[1] && cy + bh <= lim[3] && !overlaps(r, occupied) && !overlaps(r, chromeRects) && !overlaps(r, panels)) { pos = [cx, cy, r]; break; } }
@@ -2223,7 +2241,7 @@ const VERBS = {
   time: {
     run: async (a, T, p, snap) => {
       if (p.sweep) { const [y0, y1] = [p.sweep[0] ?? FIRST_YEAR, p.sweep[1] ?? LAST_YEAR].map((y) => Math.min(LAST_YEAR, Math.round(y))); const over = clampNum(p.over ?? 8, 1, 60); snap.touchedTime = true; state.yearPinnedByAgent = false; state.year = y0; state.yearTarget = y1 + 0.999; state.yearRate = Math.abs(state.yearTarget - y0) / over; return { said: `swept the year scale from ${y0} to ${y1} over ${over} s` }; }
-      if (p.year !== undefined) { snap.touchedTime = true; state.yearPinnedByAgent = true; state.year = state.yearTarget = Math.min(YEAR_END, +p.year + 0.999); state.yearRate = 0; return { said: `set the year scale to ${p.year}` }; }
+      if (p.year !== undefined) { snap.touchedTime = true; state.yearPinnedByAgent = true; const y = Math.min(LAST_YEAR, Math.round(+p.year)); state.year = state.yearTarget = y + 0.999; state.yearRate = 0; return { said: `set the year scale to ${y}` }; }
       return { refused: 'time needs a year or a sweep.' };
     },
   },
@@ -3095,7 +3113,7 @@ function frame(now, dt, wind) {
   figAnimating = !reduced && rest.cur && !rest.untouched && rest.cur.figures.some((f) => f.born && (now - f.born) < 880);
   updateProposals(now);
   if (rest.open && rest.ctxOpen && now - (rest.ctxT || 0) > 1000) { rest.ctxT = now; const pre = document.querySelector("#ctx pre"); if (pre) pre.textContent = context(); }
-  const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) : state.year;
+  const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) + 0.999 : state.year;   // a still shows whole years, each to its end
   const sw = arr.sweep;
   const sweepU = sw ? [(sw.t * sw.t * (3 - 2 * sw.t)) * sw.maxD, sw.origin[0], sw.origin[1], sw.agent] : [-1, 0, 0, 0];
   lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, reduced, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(lightHour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
@@ -3169,6 +3187,7 @@ const joinApp = () => hosted({
   move(dx, dy) { state.fly = null; state.anchor = null; state.vx = state.vy = 0; state.cx += dx * state.W / state.zoom; state.cy -= dy * state.H / state.zoom; clampPan(); },
   zoom: (times) => zoomBy(Math.log(times)),
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
+  below(px) { if (px === foot) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; resize(); if (whole) setView(...farView()); sched.wake(); },
 });
 
 // ---- parent-window postMessage bridge (unified Round 3C reply shape)

@@ -94,14 +94,36 @@ function keysFor(dict, asked, allowCompound = true) {
   return { own, lemmas: found };
 }
 
+/** The words that hold a sentence together, beside those the packed table marks. WordNet has none of these meanings; "law", which is also a cry, is not one of them. */
+const SMALL = new Set(`i me my mine he him his she her hers it its we us our ours they them their theirs thou thee thy thine ye your yours who whom whoever whosoever whatever whatsoever aboard about above across after against
+  along amid amidst among amongst around at athwart before behind below beneath beside besides between betwixt beyond by despite down except for from in into
+  near nigh notwithstanding o'er of off on out over through throughout till to toward towards under underneath until unto up upon with withal within without
+  albeit although and as because but however if lest nevertheless nor or peradventure since than that therefore tho though unless wherefore whereas whether
+  ah ha ho lo o oh`.split(/\s+/));
+/** What Webster's entry begins with where it means that: "prep.", "pers. pron.", "definite article". */
+const HOLDS = /^[a-z .,&]{0,40}\b(?:pron|prep|conj)\.|^(?:in)?definite article/i;
+const CRY = /^[a-z .,&]{0,40}\binterj\./i;
+const VERBS = new Set('be am is are was were have has had do does did can could may might shall should will would must ought dare need'.split(' '));
+/** An entry nobody means: long dead, a note of music, a spelling. */
+const SIDE = /^.{0,60}(?:\[Obs|\bobs\. form|\(Mus\.\)|\bWot not|old method of printing|first letter of|pseudonym)/s;
+/** In what order Webster's entries of one spelling are read: "thee" is a pronoun before it is a verb of four hundred years ago. */
+const rank = (key, [, text, pos]) => (SIDE.test(text) ? 3 : VERBS.has(key) ? (/^.{0,80}(?:auxiliary|\[imp\. Could)/s.test(text) ? 0 : /^(?:v\.|imp\.)/.test(text) ? 1 : 2) : pos.includes('f') ? (/^n\./.test(text) ? 1 : 0) : !SMALL.has(key) ? (CRY.test(text) ? 2.5 : 2) : HOLDS.test(text) || CRY.test(text) && /^(?:o|[ahlo]{2})$/.test(key) ? 0 : CRY.test(text) ? 2 : /^adv\./.test(text) ? .5 : 1);
+
+/**
+ * What a word is first of all. "Out" is an adverb before it is a term of baseball; any other word is what it has by far the
+ * most meanings as, or a noun: "go" and "see" are verbs, "long" and "old" are adjectives. Verbs are always cut finer.
+ */
+const much = ([kind, { length }]) => (kind === 'n' ? length : kind === 'v' ? (length < 8 ? 0 : length / 2.4) : length / 1.5);
+
 /** Everything kept under one key, each entry signed with where it comes from. */
 function entriesAt(dict, key, spelled) {
   const { wordnet, webster } = dict.meta.sources;
   const nearest = ([a], [b]) => Number(b === spelled) - Number(a === spelled);
+  const kept = (dict.find('webster', key) || []).slice().sort((a, b) => rank(key, a) - rank(key, b)), marked = kept.some((e) => e[2].includes('f'));
   const first = (dict.find('words', key) || []).slice().sort(nearest).map(([word, groups]) => ({
     word,
     source: wordnet.name,
-    groups: groups.map(([pos, senses, ipa]) => ({
+    groups: groups.slice().sort((a, b) => (marked || SMALL.has(key) ? Number(b[0] === 'r') - Number(a[0] === 'r') : much(b) - much(a))).map(([pos, senses, ipa]) => ({
       pos: POS[pos],
       ipa: ipa.map(([value, variety]) => (variety ? { value, variety } : { value })),
       senses: senses.map((number) => {
@@ -114,7 +136,6 @@ function entriesAt(dict, key, spelled) {
       }),
     })),
   }));
-  const kept = dict.find('webster', key) || [];
   // Webster gives a word an entry for each part of speech: they are read as one, in the book's order.
   const old = [];
   for (const [word, text] of kept) {
@@ -122,8 +143,9 @@ function entriesAt(dict, key, spelled) {
     if (same) same.texts.push(text);
     else old.push({ word, source: webster.name, texts: [text] });
   }
-  // "may" and "will" are verbs that hold a sentence up before they are a month or a testament.
-  return kept.some(([, , pos]) => pos.includes('f')) ? [...old, ...first] : [...first, ...old];
+  // "may" and "will" are verbs that hold a sentence up before they are a month or a testament, and "he" is no letter.
+  const letters = spelled.length > 1 && first[0]?.word === spelled && spelled === spelled.toUpperCase(); // "US", in capitals
+  return !letters && (marked || SMALL.has(key) && kept.some((e) => rank(key, e) < 1)) ? [...old, ...first] : [...first, ...old];
 }
 
 /**
@@ -133,8 +155,14 @@ function entriesAt(dict, key, spelled) {
 export function lookup(spelled) {
   const dict = book();
   const { own, lemmas } = keysFor(dict, fold(spelled));
-  return [
+  const entries = [
     ...(own === undefined ? [] : entriesAt(dict, own, spelled)),
     ...lemmas.flatMap((key) => entriesAt(dict, key, key).map((entry) => ({ ...entry, form: spelled }))),
   ];
+  // "it" is not information technology, nor is "'Tis", and "sat" is no Saturday: an abbreviation, and to a word written
+  // small any name, comes last, and as the word that this is a form of it does not come at all, unless there is nothing else.
+  const written = /^[^\p{L}]*\p{Ll}/u.test(spelled) ? /\p{Lu}/u : /\p{L}\p{Lu}|^\p{Lu}\p{L}?$/u;
+  const name = (entry) => entry.groups && (entry.word !== spelled && written.test(entry.word) || entry.form && entry.word.length < 2);
+  const words = entries.filter((entry) => !name(entry));
+  return words.length ? [...words, ...entries.filter((entry) => name(entry) && !entry.form)] : entries;
 }

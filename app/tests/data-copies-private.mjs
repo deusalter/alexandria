@@ -40,6 +40,7 @@ await put(yours('Bread'), withId('h-bread', 'Bread', 'Rye.'));
 await put(note('Tide'), 'High.\n');
 await put(note('Moor'), 'Peat.\n');
 await put(note('Setup'), 'Every computer.\n');
+await put(note('Setup-list'), 'What to buy.\n'); // one that comes at the moment a private one goes is closed too
 
 let srv = null;
 let base = '';
@@ -792,6 +793,41 @@ try {
     await it.are({ M: false, B: true }, 'The first one opened');
   });
 
+  await check('a private entry that has its id only from the name of its file stays private when it is copied or renamed', async () => {
+    const day = '2025-11-02';
+    const text = (what) => `---\ndate: ${day}\n---\n\nThe ferry of ${what}.\n`;
+    const are = async (wanted, what) => {
+      const end = Date.now() + 8000;
+      for (;;) {
+        const ids = await entries();
+        const told = Object.fromEntries(await Promise.all(Object.keys(wanted).map(async (n) => [n, ids[n] ? await isExcluded(dir, ids[n]) : 'not there'])));
+        try {
+          assert.deepEqual(told, wanted, what);
+          return;
+        } catch (err) {
+          if (Date.now() > end) throw err;
+        }
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    };
+    const open = async (n) => ask('DELETE', `/api/privacy/exclusions?ref=${(await entries())[n]}`);
+    const first = `h-${day}`;
+    await put(yours(first), text('one'));
+    await put(yours('h-ferry'), text('two'));
+    await are({ [first]: false, 'h-ferry': false }, 'New');
+    await shut(first);
+    await shut('h-ferry');
+    await put(yours('Alder ferry'), text('one'));
+    await put(yours('Birch ferry'), text('two'));
+    await are({ [first]: true, 'h-ferry': true, 'Alder ferry': true, 'Birch ferry': true }, 'Copied');
+    await open('Alder ferry');
+    await are({ [first]: true, 'Alder ferry': false }, 'The copy opened');
+    await fs.rm(at(yours('Alder ferry')));
+    await are({ [first]: true }, 'The copy gone');
+    await fs.rename(at(yours('h-ferry')), at(yours('Zeta ferry')));
+    await are({ [first]: true, 'Zeta ferry': true, 'Birch ferry': true }, 'Renamed');
+  });
+
   await check('rules that cannot be read keep nobody from writing', async () => {
     const file = at('privacy/exclusions.json');
     const kept = await fs.readFile(file, 'utf8');
@@ -861,10 +897,13 @@ try {
 
   await check('a copy of a private note stays private when the note is gone, moved or renamed', async () => {
     for (const n of ['Tide', 'Moor', 'Setup']) await shut(`note:${n}.md`);
+    // One that comes at the moment a private one goes may be that one, renamed and changed, and stays private. This one was there before.
+    await put(note('Setup-list'), 'What to buy.\n');
+    const seen = async () => JSON.parse(await fs.readFile(at('.alexandria/note-prints.json'), 'utf8').catch(() => '{}')).seen || [];
+    for (const end = Date.now() + 20_000; !(await seen()).includes('Setup-list.md') && Date.now() < end;) await new Promise((r) => setTimeout(r, 25));
     await put(note(tide), 'Low.\n');
     await put(note(moor), 'Heather.\n');
     await put(note('Setup-iMac'), 'Only this one.\n');
-    await put(note('Setup-list'), 'What to buy.\n');
     await fs.unlink(at(note('Tide')));
     await ask('GET', '/api/notes/list?sync=1');
     await ask('POST', '/api/notes/move', { from: 'Moor.md', to: 'Land/Moorland.md' });
