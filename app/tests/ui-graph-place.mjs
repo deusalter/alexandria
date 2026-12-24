@@ -114,7 +114,7 @@ try {
       told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'codex', why: long, source: n('A'), target: other } });
       seen.push({ title: 'why', outside: over().length || outside() });
       // A typeface that comes late is wider than the one the title was measured in.
-      const late = new FontFace('Late', 'url(/ui/fonts/alegreya/Alegreya-VF.woff2)');
+      const late = new window.FontFace('Late', 'url(/ui/fonts/alegreya/Alegreya-VF.woff2)');
       document.fonts.add(late);
       late.load();
       told({ type: 'graph.select', node: n('Phaedrus · INTRODUCTION') });
