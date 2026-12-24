@@ -164,6 +164,15 @@ try {
     await goTo('#graph');
     await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
     await ready();
+    // The archive is as it was, for the checks that follow.
+    await leave('#human-memory');
+    await page.evaluate(async () => {
+      await (await import('/ui/js/archive.js')).api('DELETE', '/api/notes/file?path=Garden%2FFrost.md');
+      (await import('/ui/js/mind/folders.js')).forget('Garden');
+    });
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
   });
 
   await runner.check('a long word stands whole in the card, and a year before Christ is said as one', async () => {
