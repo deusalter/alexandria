@@ -109,8 +109,8 @@ export function giveIds(entries) {
  * What the entries of a folder say about their ids: `carried`, every id a file has written in it;
  * `besides`, for an entry with an id of its own whose name looks like a copy, the id of the one beside it; and
  * `given`, by the id an entry has now, its file, when that has no id in it its long id, and whether it says no
- * date, and the id that is written in it: `{ file, long, undated, says }`;
- * `names`, the names of all the files.
+ * date, the day it has, and the id that is written in it: `{ file, long, undated, date, says }`;
+ * `names`, the names of all the files, and `dir`, where they are.
  */
 export async function idsOfEntries(dirAbs) {
   const names = (await fs.readdir(dirAbs).catch(() => [])).filter((n) => n.toLowerCase().endsWith('.md'));
@@ -120,7 +120,8 @@ export async function idsOfEntries(dirAbs) {
     await Promise.all(names.slice(i, i + 32).map(async (n) => heads.set(n, await entryHead(path.join(dirAbs, n)))));
   }
   const stem = (name) => name.replace(/\.md$/i, '');
-  const own = (name) => heads.get(name)?.id || (stem(name).startsWith('h-') ? stem(name) : null);
+  const written = (name) => heads.get(name)?.id || null;
+  const own = (name) => written(name) || (stem(name).startsWith('h-') ? stem(name) : null);
   const carried = new Set();
   const besides = new Map();
   for (const name of names) {
@@ -140,12 +141,12 @@ export async function idsOfEntries(dirAbs) {
     const { date: said, title, day } = heads.get(name);
     const dated = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(stem(name));
     const date = said || dated?.[1] || day || todayIso();
-    shown.push({ undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
+    shown.push({ date, undated: !said && !dated, rel: name, raw: own(name) || `h-${date}`, long: `h-${date}-${dated?.[2] || slugify(title ?? stem(name), 'entry')}` });
   }
   const given = new Map();
   // Two files can have one `id` written in them, when you copied one: then only the first is known by it.
-  for (const [id, { rel, long, undated }] of giveIds(shown)) given.set(id, { file: rel, long: own(rel) === id ? null : long, undated, says: own(rel) });
-  return { carried, besides, given, names: new Set(names), wrote: new Map(names.map((name) => [name, own(name)])) };
+  for (const [id, { rel, long, undated, date }] of giveIds(shown)) given.set(id, { file: rel, long: written(rel) === id ? null : long, undated, date, says: written(rel) });
+  return { dir: dirAbs, carried, besides, given, names: new Set(names), wrote: new Map(names.map((name) => [name, written(name)])) };
 }
 
 /** The notes a sync program's copy was made from, by its path alone, nearest first; [] for any other note. */

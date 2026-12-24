@@ -15,7 +15,7 @@ import {
   atomicWriteJson,
   wordCount,
 } from './common.mjs';
-import { readJsonIfExists } from '../fs-atomic.mjs';
+import { readJsonIfExists, stillHolds, untilKept } from '../fs-atomic.mjs';
 import { enqueueWrite, archiveQueueKey } from '../writes.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 
@@ -948,7 +948,7 @@ async function preserveMarksForRecognisedPage(archiveDir, workId, oldPageBlocks,
   if (oldIds.size === 0) return;
 
   const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-  await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+  await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => untilKept(async () => {
     let raw;
     try {
       raw = await fs.readFile(notesPath, 'utf8');
@@ -1007,9 +1007,9 @@ async function preserveMarksForRecognisedPage(archiveDir, workId, oldPageBlocks,
     }
 
     if (changed) {
-      await atomicWriteFile(notesPath, updatedLines.join('\n') + '\n', 'utf8');
+      await atomicWriteFile(notesPath, updatedLines.join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(notesPath, raw) });
     }
-  });
+  }));
 }
 
 // ---------- Page-by-Page Resumable OCR Job Manager ----------
