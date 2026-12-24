@@ -11,6 +11,8 @@ export const twoOf = relPath => two.find(x => x.relPath === relPath) || null;
 export const versionHref = c => '#versions/' + encodeURIComponent(c.id);
 /** The two versions of a day in the daybook, which is all on one page: the day itself says it (mind/daybook.js). */
 export const twoOfDay = id => two.find(x => x.domain === 'memory' && plain(x.openRoute) === '#human-memory/' + id) || null;
+/** Whether a day of the daybook has come only in part. */
+export const dayLate = id => part.some(x => plain(x.openRoute) === '#human-memory/' + id);
 /** Files of a folder the other computer has and this one does not yet. */
 export const awaited = folder => missing.filter(x => x.startsWith(folder + '/') && !x.slice(folder.length + 1).includes('/'));
 
