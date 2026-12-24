@@ -125,7 +125,7 @@ export function makeSides(o) {
   const seen = (it) => it.el.checkVisibility({ visibilityProperty: true }), inSight = (it) => { const r = it.el.getBoundingClientRect(), b = o.page.getBoundingClientRect(), t = seen(it) && r.top >= b.top && r.bottom + 48 * (it.el.currentCSSZoom || 1) <= b.bottom && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && o.page.contains(t); };
   // Whether it hangs there now: under(null) takes it away again.
   function under(from, acts) {
-    const it = cited(from), was = held?.it; if (it && it === was && seen(it)) return true; const next = it && it !== was && inSight(it) ? it : null; if (!next && !was) return false;
+    const it = cited(from), was = held?.it; if (it && it === was && inSight(it)) return true; const next = it && it !== was && inSight(it) ? it : null; if (!next && !was) return false;
     if (was) { was.open = false; was.el.classList.remove('stood'); was.el.setAttribute('role', 'button'); } held = next && { it: next, acts };
     if (next) { next.open = true; next.el.classList.add('stood'); next.el.append(acts); } soon(); return !!next;
   }
