@@ -55,8 +55,8 @@ export function makeSources(given) {
   const bound = new Map(), book = (r) => { const id = r.s.id; if (!r.workId || !o.bound) return null; if (!bound.has(id)) bound.set(id, o.bound(r.workId)); return bound.get(id); };
   const full = (s) => { const l = s.author?.length ? s.author : s.editor || []; return l.length === 1 && l[0].family && l[0].given ? l[0].given : ''; };
   const set = (r) => {
-    const gaps = missingIn(r.s), [whole, era] = [String(r.year), / BC$/.test(r.year)], here = (...f) => lack(gaps.filter((g) => f.includes(g))), given = full(r.s);
-    return [h('span', { class: 'src-who' }, r.names.length ? h('b', null, who(r.names)) : null, given ? h('small', null, h('span', { class: 'sr-only' }, ', '), given) : null, here('author', 'editor')),
+    const gaps = missingIn(r.s), [whole, era] = [String(r.year), / BC$/.test(r.year)], here = (...f) => lack(gaps.filter((g) => f.includes(g))), given = full(r.s), name = who(r.names), long = Math.max(0, ...name.split(/[\s-]/).map((w) => w.length)); // a long word is set smaller, never broken
+    return [h('span', { class: 'src-who' }, r.names.length ? h('b', { style: { fontSize: long > 13 ? Math.max(.5, 13 / long) + 'em' : null } }, name) : null, given ? h('small', null, h('span', { class: 'sr-only' }, ', '), given) : null, here('author', 'editor')),
       h('span', { class: 'src-when' }, era ? [whole.slice(0, -3), h('small', null, ' BC')] : whole, here('year')),
       h('span', { class: 'src-what' }, r.title, lack(gaps.filter((g) => !['author', 'editor', 'year'].includes(g)))),
       gaps.length ? h('span', { class: 'src-gaps sr-only' }, 'no ' + gaps.join(', ')) : null, book(r)].filter(Boolean);
