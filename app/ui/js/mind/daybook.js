@@ -220,6 +220,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       from = here;
     }
   }
+  scroll.classList.toggle('is-first', writing && at.length === 1); // your first day is a page of its own
   if (!writing && !days.length)
     scroll.append(
       h(
