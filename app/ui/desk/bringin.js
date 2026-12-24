@@ -23,14 +23,17 @@ export const FILES = '.docx,.md,.markdown,.txt,.zip';
 
 // ---- its pictures: src -> { url, blob, width, height }. They come with the draft, and go with the chapters that name them. ----
 /** A picture as Word shows it, where its sides were cut off or it was turned there; a photograph held sideways is set upright, as in pictures.js. */
-async function asShown(blob, [l, t, r, b] = [0, 0, 0, 0], turn = 0) {
+async function asShown(blob, { cut: [l, t, r, b] = [0, 0, 0, 0], mirror = false, turn = 0 }) {
   const all = await createImageBitmap(blob), w = Math.max(1, Math.round(all.width * (1 - l - r))), k = Math.max(1, Math.round(all.height * (1 - t - b))), c = h('canvas', { width: turn % 2 ? k : w, height: turn % 2 ? w : k }), g = c.getContext('2d');
-  g.translate(c.width / 2, c.height / 2); g.rotate(turn * Math.PI / 2); g.drawImage(all, -all.width * l - w / 2, -all.height * t - k / 2); all.close();
+  g.translate(c.width / 2, c.height / 2); g.rotate(turn * Math.PI / 2); g.scale(mirror ? -1 : 1, 1); g.drawImage(all, -all.width * l - w / 2, -all.height * t - k / 2); all.close();
   const out = await new Promise((done) => c.toBlob(done, blob.type, .92)); return out && { blob: out, width: c.width, height: c.height };
 }
-async function picturesIn(told, files) {
+async function picturesIn(told, files, warnings) {
   const by = new Map(files.map((f) => [FOLDER + f.name, f])), out = new Map();
-  for (const { src, width, height, cut, turn } of told || []) { const file = by.get(src); if (file) out.set(src, ((cut || turn || turned(new Uint8Array(await file.arrayBuffer()))) && await asShown(file, cut, turn).catch(() => null)) || { blob: file, width, height }); }
+  for (const it of told || []) {
+    const file = by.get(it.src); if (!file) continue; const { width, height, cut, mirror, turn } = it, plain = { blob: file, width, height }; if (!cut && !mirror && !turn && !turned(new Uint8Array(await file.arrayBuffer()))) { out.set(it.src, plain); continue; }
+    const drawn = await asShown(file, it).catch(() => null); if (!drawn && cut) warnings.push('A picture came whole: what was cut off it in Word is there again.'); out.set(it.src, drawn || plain);
+  }
   for (const p of out.values()) p.url = URL.createObjectURL(p.blob); return out;
 }
 const forget = (draft) => { for (const p of draft?.pictures.values() || []) URL.revokeObjectURL(p.url); };
@@ -53,7 +56,7 @@ export function makeBringIn(o) {
       const r = await fetch('/api/drafts/preview', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-filename': plain(f.name), accept: 'multipart/form-data, application/json' }, body: f }), both = /^multipart/.test(r.headers.get('content-type')) ? await r.formData() : null, j = both ? JSON.parse(both.get('draft')) : await r.json(); if (!r.ok) throw new Error(j.error); if (dead) return;
       const title = j.title.toLowerCase() === PLAIN ? f.name.replace(/(\.scriv)?\.[^.]+$/, '') : j.title;
       if (!j.chapters.some((c) => c.text.trim())) throw new Error('There are no words in it.');
-      const pictures = await picturesIn(j.pictures, both?.getAll('picture') || []); if (dead) return forget({ pictures });
+      const pictures = await picturesIn(j.pictures, both?.getAll('picture') || [], j.warnings); if (dead) return forget({ pictures });
       forget(kept); d = kept = { name: given.name, pictures, title, subtitle: j.subtitle, byline: j.byline, kind: j.kind === 'essay' || j.kind === 'essays' ? 'essay' : 'novel', parts: j.parts, warnings: j.warnings, pieces: j.chapters.map((c) => ({ title: c.title, text: c.text, part: c.part, summary: c.summary })) }; back = []; at = 0; said.textContent = ''; draw();
     } catch (e) { if (!dead) said.textContent = `${given.name} could not be read. ${e.message}`; } finally { clearTimeout(slow); busy = false; root.classList.remove('reading'); }
   }

@@ -787,21 +787,27 @@ function finalizeChapters(rawChapters, fallbackTitle) {
 // Word (.docx) parser
 // ---------------------------------------------------------------------------
 
-/** The pictures in a drawing, one after the other: which file of the document each is, what is cut off its sides, and how it was turned. */
-function drawnPictures(nodes, out = [], turned = 0) {
+/** The pictures in a drawing, one after the other: which file of the document each is (none: a chart), what is cut off its sides, and how it was turned. */
+function drawnPictures(nodes, out = [], above = { mirror: false, turn: 0 }) {
   const rect = findChild(nodes, 'srcRect');
-  const rot = Number(getAttr(findChild(nodeChildren(findChild(nodes, 'spPr')), 'xfrm'), 'rot')) || 0;
-  const turn = (((Math.round(rot / 5400000) % 4) + 4) % 4) || turned;
+  const cutBy = (parts) => (parts.some((x) => x > 0.002) && parts[0] + parts[2] < 1 && parts[1] + parts[3] < 1 ? parts : null);
+  const frame = findChild(nodeChildren(findChild(nodes, 'spPr')), 'xfrm');
+  const flips = (side) => /^(?:1|true|on)$/.test(getAttr(frame, side) || '');
+  // Upside down is left for right, and then half a turn.
+  const quarters = Math.round((Number(getAttr(frame, 'rot')) || 0) / 5400000) + (flips('flipV') ? 2 : 0);
+  const lies = frame ? { mirror: flips('flipH') !== flips('flipV'), turn: ((quarters % 4) + 4) % 4 } : above;
   for (const node of nodes) {
     const lname = localName(nodeTag(node) || '');
     const kids = nodeChildren(node);
     if (lname === 'blip') {
-      const cut = ['l', 't', 'r', 'b'].map((side) => Math.max(0, Number(getAttr(rect, side)) || 0) / 100000);
-      out.push({ type: 'picture', id: getAttr(node, 'embed'), cut: cut.some((x) => x > 0.002) && cut[0] + cut[2] < 1 && cut[1] + cut[3] < 1 ? cut : null, turn });
+      out.push({ type: 'picture', id: getAttr(node, 'embed'), cut: cutBy(['l', 't', 'r', 'b'].map((side) => Math.max(0, Number(getAttr(rect, side)) || 0) / 100000)), ...lies });
     } else if (lname === 'imagedata') {
-      out.push({ type: 'picture', id: getAttr(node, 'id') || getAttr(node, 'relid'), cut: null, turn });
+      const share = (s = '') => Math.max(0, parseFloat(s) || 0) / (/f$/.test(s) ? 65536 : /%$/.test(s) ? 100 : 1);
+      out.push({ type: 'picture', id: getAttr(node, 'id') || getAttr(node, 'relid'), cut: cutBy(['cropleft', 'croptop', 'cropright', 'cropbottom'].map((side) => share(getAttr(node, side)))), ...lies });
+    } else if (lname === 'chart' || lname === 'relIds') {
+      out.push({ type: 'picture', id: null });
     } else if (lname !== 'txbxContent' && lname !== 'Fallback') {
-      drawnPictures(kids, out, turn);
+      drawnPictures(kids, out, lies);
     }
   }
   return out;
@@ -1076,12 +1082,13 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
     } else if (lname === 'commentReference') {
       if (sideEffects) addWarning(sideEffects.warnings, 'Document comments were not imported.');
     } else if (lname === 'drawing' || lname === 'pict' || lname === 'object' || lname === 'AlternateContent') {
-      const drawn = (nodes) => ({ boxes: findDescendants(nodes, 'txbxContent'), pictures: drawnPictures(nodes) });
       const kids = nodeChildren(child);
-      const choice = lname === 'AlternateContent' ? findChild(kids, 'Choice') : child;
-      let { boxes, pictures } = drawn(nodeChildren(choice));
+      const inside = nodeChildren(lname === 'AlternateContent' ? findChild(kids, 'Choice') || findChild(kids, 'Fallback') : child);
+      const boxes = findDescendants(inside, 'txbxContent');
+      let pictures = drawnPictures(inside);
       // What only a newer Word can draw brings a picture of itself for the others.
-      if (!boxes.length && !pictures.length) ({ boxes, pictures } = drawn(nodeChildren(findChild(kids, 'Fallback'))));
+      const instead = boxes.length || pictures.some((x) => x.id) ? [] : drawnPictures(nodeChildren(findChild(kids, 'Fallback')));
+      if (instead.length) pictures = instead;
       if (boxes.length && sideEffects) {
         sideEffects.textBoxNodes.push(...boxes);
         addWarning(sideEffects.warnings, 'Text box content was extracted as plain paragraphs.');
@@ -1259,7 +1266,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
 
   for (const tok of rawTokens) {
     if (tok.type === 'picture') {
-      pictures.push({ id: tok.id, cut: tok.cut, turn: tok.turn, after: sawContent, newPage: leadingPageBreak });
+      pictures.push({ ...tok, after: sawContent, newPage: leadingPageBreak });
       continue;
     }
     if (tok.type === 'pageBreak') {
@@ -1423,6 +1430,11 @@ function readDocxTable(node, styles, numbering, rels, warnings) {
 }
 
 function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warnings) {
+  // Word sets a table's caption above it.
+  const ofTable = (node, p) => {
+    const next = bodyNodes.slice(bodyNodes.indexOf(node) + 1).find((n) => /^(?:p|tbl|sdt)$/.test(localName(nodeTag(n) || '')));
+    return Boolean(next) && localName(nodeTag(next)) === 'tbl' && /^tab(?:le|\.|elle|leau|la|ella|ela|el)?\b/i.test(p.plainText);
+  };
   for (const node of bodyNodes) {
     const tag = nodeTag(node);
     if (!tag) continue;
@@ -1430,7 +1442,7 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warn
     if (lname === 'p') {
       const p = parseDocxParagraph(node, styles, numbering, rels, warnings);
       const over = out.at(-1);
-      if (p.isCaption && over?.pictures.length && !over.plainText && !over.pictures.at(-1).caption && !collectTokenFootnoteIds(p.tokens).length) {
+      if (p.isCaption && over?.pictures.length && !over.plainText && !over.pictures.at(-1).caption && !collectTokenFootnoteIds(p.tokens).length && !ofTable(node, p)) {
         // What Word sets under a picture is that picture's caption, and stands nowhere else.
         over.pictures.at(-1).caption = p.tokens;
         Object.assign(p, { tokens: [], plainText: '' });
@@ -1745,9 +1757,9 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   // Where a picture stands in the document is read here, and which file of the zip it is.
   const found = picturesFrom(zip.readEntryBytes);
   let leftOut = 0;
-  const stand = ({ id, cut, turn, caption, newPage }) => {
+  const stand = ({ id, cut, mirror, turn, caption, newPage }) => {
     const rel = docRels.get(id);
-    const name = rel && !/^external$/i.test(rel.targetMode) ? found.take(path.posix.resolve('/word', rel.target).slice(1), { cut, turn }) : null;
+    const name = rel && !/^external$/i.test(rel.targetMode) ? found.take(path.posix.resolve('/word', rel.target).slice(1), { cut, mirror, turn }) : null;
     if (!name) leftOut += 1;
     const said = caption ? renderInlineTokens(caption, null, { escapeInline: true }).replace(/\s+/g, ' ').trim() : '';
     const line = (words) => `![${words}](${FOLDER}${name})`;
@@ -3770,16 +3782,31 @@ function parseMarkdownZip(zip, filename, options = {}) {
     }
   }
   if (mdEntries.length === 0) return null;
-  // A picture on a line of its own comes along, when its file lies in the zip.
-  const found = picturesFrom(zip.readEntryBytes);
-  const withPictures = (text, from) => text.split('\n').map((line) => {
-    const m = /^\s{0,3}!\[(.*)\]\(<?([^()<>]+?)>?(?:\s+(?:"[^"]*"|'[^']*'))?\)\s*$/.exec(line);
-    if (!m || /^(?:[a-z][a-z\d+.-]*:|[/\\#])/i.test(m[2])) return line;
-    const where = path.posix.join(path.posix.dirname(from), plainPath(m[2]));
-    const name = where.startsWith('..') ? null : found.take(where);
-    const put = name && `![${m[1]}](${FOLDER}${name})`;
-    return put && pictureIn(put) ? put : line;
-  }).join('\n');
+  // A picture on a line of its own comes along, when its file lies in the zip. An example of code is left as it is.
+  const eachPicture = (text, from, put) => {
+    let fence = '';
+    return text.split('\n').map((line) => {
+      const [, mark, more] = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line) || [];
+      if (fence) {
+        if (mark?.startsWith(fence) && !more.trim()) fence = '';
+        return line;
+      }
+      if (mark) { fence = mark; return line; }
+      const m = /^\s{0,3}!\[(.*)\]\(<?([^()<>]+?)>?(?:\s+(?:"[^"]*"|'[^']*'))?\)\s*$/.exec(line);
+      if (!m || /^(?:[a-z][a-z\d+.-]*:|[/\\#])/i.test(m[2])) return line;
+      const where = path.posix.join(path.posix.dirname(from), plainPath(m[2]));
+      return put(line, where.startsWith('..') ? '' : where, m[1]) ?? line;
+    }).join('\n');
+  };
+  const missing = new Set(); // what a text names in vain keeps its name, or it would show another picture
+  const found = picturesFrom(zip.readEntryBytes, missing);
+  const withPictures = (all) => {
+    for (const { text, from } of all) eachPicture(text, from, (line, where) => { const p = pictureIn(line); if (p && !(where && zip.getEntry(where))) missing.add(p.name); });
+    return all.map(({ text, from }) => eachPicture(text, from, (_line, where, said) => {
+      const name = where && found.take(where), put = name && `![${said}](${FOLDER}${name})`;
+      return put && pictureIn(put) ? put : null;
+    }));
+  };
   const told = () => { if (images > found.all.size) addWarning(warnings, leftOutPictures(images - found.all.size)); return { pictures: found.all }; };
 
   // Prefer README.md at the shallowest depth as the manifest of a by-chapter Markdown export.
@@ -3841,7 +3868,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
   const nonReadmeMds = mdEntries.filter((e) => e.norm !== readmeEntry?.norm);
   if (readmeChapterOrder.length === 0 && nonReadmeMds.length === 1) {
     const raw = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(zip.getEntry(nonReadmeMds[0].norm)), warnings));
-    const text = withPictures(raw, nonReadmeMds[0].norm);
+    const [text] = withPictures([{ text: raw, from: nonReadmeMds[0].norm }]);
     return { ...parseMarkdownDraft(text, nonReadmeMds[0].base || filename, options, warnings), ...told() };
   }
 
@@ -3886,9 +3913,11 @@ function parseMarkdownZip(zip, filename, options = {}) {
     rawChapters.push({
       title: chTitle || titleFromFilename(path.posix.basename(spec.path)),
       part,
-      text: withPictures(chBody, spec.path),
+      text: chBody,
+      from: spec.path,
     });
   }
+  withPictures(rawChapters).forEach((text, i) => { rawChapters[i].text = text; });
 
   if (rawChapters.length === 0) {
     throw httpError(400, 'Zip archive contains no Markdown chapters.');

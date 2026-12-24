@@ -25,8 +25,9 @@ function jpeg(way) {
 }
 const LAMP = png(32, 20), MAP = png(60, 30, [90, 30, 30]);
 
-const media = { rId1: ['media/image1.png', LAMP], rId2: ['media/image2.png', MAP], rId3: ['media/image3.jpeg', jpeg(6)], rId4: ['media/image4.emf', Buffer.from('not one a page can show')] };
+const media = { rId1: ['media/image1.png', LAMP], rId2: ['media/image2.png', MAP], rId3: ['media/image3.jpeg', jpeg(6)], rId4: ['media/image4.emf', Buffer.from('not one a page can show')], rId5: ['media/image5.gif', Buffer.from('GIF89a\x08\0\x04\0\0\0\0;', 'latin1')] };
 const word = (body, extra) => wordFile(body, media, extra);
+const old = (id, cut = '') => `<w:r><w:pict><v:shape><v:imagedata r:id="${id}" ${cut}/></v:shape></w:pict></w:r>`;
 const texts = async (body, extra) => { const d = await parseDraftBuffer(word(body, extra), 'draft.docx'); return { ...d, all: d.chapters.map((c) => [c.title, c.text]) }; };
 const one = '![](pictures/image1.png)', two = '![](pictures/image2.png)';
 
@@ -62,12 +63,20 @@ try {
     const cut = '<a:srcRect l="10000" t="20000" r="30000"/>', d = await texts(`${p(draws('rId1', { cut }))}${p(draws('rId1'))}${p(draws('rId3', { cut }))}${p(draws('rId4'))}${under('A chart')}${p(draws('', { link: 'rId9' }))}${p(says('End.'))}`);
     assert.equal(d.chapters[0].text, `${one}\n\n![](pictures/image1-2.png)\n\n![](pictures/image3.jpg)\n\nA chart\n\nEnd.`); assert.deepEqual(d.warnings, ['2 pictures could not be brought in.']);
     assert.deepEqual((await previewDraftBuffer(word(`${p(draws('rId1', { cut }))}${p(draws('rId3', { cut }))}`), 'a.docx')).pictures, [{ src: 'pictures/image1.png', width: 32, height: 20, cut: [0.1, 0.2, 0.3, 0] }, { src: 'pictures/image3.jpg', width: 60, height: 80, cut: [0, 0.1, 0.2, 0.3] }], 'a photograph held sideways, as it is looked at');
-    assert.deepEqual((await previewDraftBuffer(word(`${p(draws('rId1', { rot: 16200000 }))}${p(draws('rId3', { rot: 5400000 }))}${p(draws('rId2', { rot: 120000 }))}`), 'a.docx')).pictures, [{ src: 'pictures/image1.png', width: 32, height: 20, turn: 3 }, { src: 'pictures/image3.jpg', width: 60, height: 80 }, { src: 'pictures/image2.png', width: 60, height: 30 }], 'turned in Word, and not twice');
+    assert.deepEqual((await previewDraftBuffer(word(`${p(draws('rId1', { lies: 'rot="16200000"' }))}${p(draws('rId3', { lies: 'rot="5400000"' }))}${p(draws('rId2', { lies: 'rot="120000"' }))}`), 'a.docx')).pictures, [{ src: 'pictures/image1.png', width: 32, height: 20, turn: 3 }, { src: 'pictures/image3.jpg', width: 60, height: 80 }, { src: 'pictures/image2.png', width: 60, height: 30 }], 'turned in Word, and not twice');
+    const how = async (...all) => (await previewDraftBuffer(word(all.map((x) => p(x)).join('')), 'a.docx')).pictures.map(({ cut, mirror, turn }) => [cut || 0, !!mirror, turn || 0]);
+    assert.deepEqual(await how(draws('rId1', { lies: 'flipH="1"' }), draws('rId1', { lies: 'flipV="true"' }), draws('rId1', { lies: 'flipH="1" flipV="1" rot="5400000"' }), draws('rId3', { lies: 'rot="10800000"' }), old('rId1', 'cropright="32768f" croptop=".25"')), [[0, true, 0], [0, true, 2], [0, false, 3], [0, false, 1], [[0, 0.25, 0.5, 0], false, 0]], 'mirrored, upside down, both and turned, a photograph turned further, and an older drawing');
+    assert.deepEqual((await previewDraftBuffer(word(`${p(draws('rId5'))}${p(draws('rId5', { cut }))}`), 'a.docx')).pictures.map((x) => x.src), ['pictures/image5.gif', 'pictures/image5.png'], 'a page draws no GIF');
   });
   await check('older drawings, a text box with a caption, and what brings a picture of itself for older programs', async () => {
     const box = `<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wps:txbx><w:txbxContent>${under('In a box')}</w:txbxContent></wps:txbx></w:drawing></mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent></w:r>`;
-    const d = await texts(`${p('<w:r><w:pict><v:shape><v:imagedata r:id="rId1"/></v:shape></w:pict></w:r>')}${p(draws('rId2') + box)}${p(`<w:r><mc:AlternateContent><mc:Choice Requires="am3d"><w:drawing/></mc:Choice><mc:Fallback>${draws('rId1').slice(5, -6)}</mc:Fallback></mc:AlternateContent></w:r>`)}${p(says('End.'))}`);
+    const d = await texts(`${p(old('rId1'))}${p(draws('rId2') + box)}${p(`<w:r><mc:AlternateContent><mc:Choice Requires="am3d"><w:drawing/></mc:Choice><mc:Fallback>${draws('rId1').slice(5, -6)}</mc:Fallback></mc:AlternateContent></w:r>`)}${p(says('End.'))}`);
     assert.equal(d.chapters[0].text, `${one}\n\n![In a box](pictures/image2.png)\n\n${one}\n\nEnd.`);
+  });
+  await check('a chart is counted, and the caption over a table stays the table\'s', async () => {
+    const chart = '<w:r><w:drawing><wp:inline><a:graphic><a:graphicData><c:chart xmlns:c="urn:c" r:id="rId8"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>', row = (...x) => `<w:tr>${x.map((t) => `<w:tc>${p(says(t))}</w:tc>`).join('')}</w:tr>`, table = `<w:tbl>${row('A', 'B')}${row('1', '2')}</w:tbl>`;
+    const d = await texts(`${p(says('One.'))}${p(chart)}${p(draws('rId1'))}${under('Table 1. Numbers')}${table}${p(draws('rId2'))}${under('The map')}${table}`), grid = '| A | B |\n| --- | --- |\n| 1 | 2 |';
+    assert.equal(d.chapters[0].text, `One.\n\n${one}\n\nTable 1. Numbers\n\n${grid}\n\n![The map](pictures/image2.png)\n\n${grid}`); assert.deepEqual(d.warnings, ['A picture could not be brought in.']);
   });
   await check('a caption that could not be read again stands under its picture as words, and its page still turns', async () => {
     const d = await texts(`${p(says('First.'))}${p(draws('rId1'))}${under('See](here')}${p(draws('rId2'))}${p(says('Kept') + TURN, 'Beschriftung')}${p(says('CHAPTER TWO'), '', '<w:jc w:val="center"/>')}${p(says('End.'))}`);
@@ -85,6 +94,8 @@ try {
   await check('a zip of texts: a picture is found from where its text lies, and one that is missing leaves the line as it was', async () => {
     const zip = new AdmZip(); for (const [n, s] of Object.entries({ 'book/one/01.md': '# One\n\n![Old map](../img/My%20map.png "as it was")\n\n![gone](../img/none.png)\n\n![away](https://example.org/a.png)', 'book/02.md': '# Two\n\n![](img/lamp.png)', 'book/img/My map.png': MAP, 'book/img/lamp.png': LAMP, 'book/img/plan.svg': '<svg/>' })) zip.addFile(n, Buffer.from(s));
     const d = await parseDraftBuffer(zip.toBuffer(), 'book.zip'), all = d.chapters.map((c) => c.text).join('\n'); for (const line of ['![Old map](pictures/my-map.png)', '![gone](../img/none.png)', '![away](https://example.org/a.png)', '![](pictures/lamp.png)']) assert.ok(all.includes(line), `${line}: ${all}`); assert.deepEqual(d.warnings, ['A picture could not be brought in.']);
+    const two = new AdmZip(), TEXT = (a, b) => `Before.\n\n![real](${a})\n\n![missing](pictures/x.png)\n\n~~~\n![code](${b})\n~~~\n\nAfter.`; two.addFile('a.md', Buffer.from(TEXT('img/x.png', 'img/x.png'))); two.addFile('img/x.png', LAMP);
+    assert.equal((await parseDraftBuffer(two.toBuffer(), 'two.zip')).chapters[0].text.trim(), TEXT('pictures/x-2.png', 'img/x.png'), 'a missing one does not show another, and code is left alone');
   });
 
   await check('they go to the page with the words and come back with them, and only those a chapter names are kept', async () => {
