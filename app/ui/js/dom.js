@@ -14,6 +14,20 @@ export function h(tag, attrs, ...kids) {
   for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return el;
 }
+/** The same for a drawing: an element of an SVG. */
+export const shape = (tag, attrs = {}) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+/** A slow wander, the same every time for the same seed. */
+export const wander = (seed) => { const r = (n) => { const q = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453; return q - Math.floor(q); }; return (x) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return (r(i) * (1 - u) + r(i + 1) * u) * 2 - 1; }; };
+const sheets = new Map();
+/** The looks of what is fetched only when it is opened: css/<name>.css, put before another sheet. Resolves when they hold. */
+export function looks(name, before = 'search') {
+  if (!sheets.has(name)) sheets.set(name, new Promise((done, fail) => {
+    const link = h('link', { rel: 'stylesheet', href: `css/${name}.css`, onload: done });
+    link.onerror = () => { link.remove(); sheets.delete(name); fail(new Error(`css/${name}.css did not come`)); };
+    document.querySelector(`link[href="css/${before}.css"]`).before(link);
+  }));
+  return sheets.get(name);
+}
 /** What had the focus, or once its place has been drawn again what stands there now: the same kind of thing, saying the same. */
 export function twin(el) {
   if (!el || el.isConnected) return el || null;
