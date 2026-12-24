@@ -48,7 +48,7 @@ function nextItem(st, r) {
     return { changes: [{ from: line.from, to: line.to, insert: sign + tail }, ...(out ? countOn(st, out, line) : [])], selection: { anchor: line.from + sign.length } };
   }
   const last = doc.lineAt(r.to), over = above.find((x) => x.deep <= it.deep), like = (m, n) => m?.[1].length === it.deep && !m[2] === !it.m[2] && (!it.n || +m[3] === it.n + n);   // the one above in the same list, or else the one below, tells how far apart they stand
-  const apart = over && like(over.m, -1) ? !full(line.number - 1) : empty(last.number + 1) && like(ITEM.exec(text(last.number + 2)), 1);
+  const apart = over && like(over.m, -1) ? !full(line.number - 1) : empty(last.number + 1) && (like(ITEM.exec(text(last.number + 2)), 1) || /^\s+[^\s\d*+-]/.test(text(last.number + 2)));   // or a second paragraph of its own
   let from = r.from, to = r.to; while (from > line.from + it.m[0].length && doc.sliceString(from - 1, from) === ' ') from--; while (doc.sliceString(to, to + 1) === ' ') to++;
   const insert = (apart ? '\n\n' : '\n') + nextSign(it); return { changes: [{ from, to, insert }, ...countOn(st, it, last)], selection: { anchor: from + insert.length } };
 }
