@@ -96,14 +96,72 @@ try {
     must((await page.locator('.db-day[data-id="h-2025-03-05"] .sheet').count()) === 0, 'a letter you were sent can be written on');
   });
 
+  await runner.check('what you take out of today while its file is being made does not come back', async () => {
+    let go, asked;
+    const until = new Promise(r => (go = r)),
+      there = new Promise(r => (asked = r));
+    await page.route('**/api/memory', async r => (r.request().method() === 'POST' && (asked(), await until), r.continue()));
+    const closes = () => page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.locator('.today .db-write').click();
+    await page.keyboard.type('Never mind.');
+    await there;
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    must(!(await closes()), 'the window may close, and the words come back');
+    go();
+    for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
+    await file(newest()[0], t => !t.includes('Never mind.'));
+    await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.unroute('**/api/memory');
+    fs.unlinkSync(path.join(yours, newest()[0]));
+    for (let i = 0; i < 100 && (await call('GET', '/api/corpus.json')).body.memories.some(m => !/^2025/.test(m.date)); i++) await new Promise(r => setTimeout(r, 100));
+    await at();
+  });
+
+  await runner.check('what you take back on a day while it is on its way goes after it when the window closes', async () => {
+    let written, answer;
+    const there = new Promise(r => (written = r)),
+      answered = new Promise(r => (answer = r)),
+      sent = [];
+    await page.route('**/api/memory/h-2025-03-04', async r => {
+      if (r.request().method() !== 'PUT') return r.continue();
+      sent.push(r.request().postDataJSON().body);
+      if (sent.length > 1) return r.continue();
+      const res = await r.fetch();
+      written();
+      await answered;
+      await r.fulfill({ response: res });
+    });
+    await page.locator('.db-day[data-id="h-2025-03-04"] .sheet p', { hasText: 'The ferry did not run.' }).click();
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Ghost.');
+    await there;
+    for (let i = 0; i < 7; i++) await page.keyboard.press('Backspace');
+    await page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    for (let i = 0; i < 40 && sent.length < 2; i++) await new Promise(r => setTimeout(r, 50));
+    must(sent.length === 2 && sent[0].includes('Ghost') && !sent[1].includes('Ghost'), 'it closes, and the words you took back are in the file: ' + JSON.stringify(sent));
+    await file('2025-03-04-the-estuary.md', t => t === HEAD + BODY);
+    answer();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.unroute('**/api/memory/h-2025-03-04');
+    await file('2025-03-04-the-estuary.md', t => t === HEAD + BODY);
+    await at();
+  });
+
   await runner.check('the first words of today make its file, and it goes on in the same one', async () => {
+    await page.waitForFunction(() => document.querySelectorAll('.fe i').length === 3); // a line for each day with words, and none for today yet
     let fail = 1;
     await page.route('**/api/memory', r => (r.request().method() === 'POST' && fail-- > 0 ? r.abort() : r.continue()));
     await page.locator('.today .db-write').click();
     await page.waitForSelector('.db-write:focus');
     await page.keyboard.type('Rain all day. ', { delay: 5 });
     await page.waitForFunction(() => !document.getElementById('toast').hidden); // the first try did not get through
+    await page.waitForFunction(() => document.querySelectorAll('.fe i').length === 4 && document.querySelector('.fe i').classList.contains('on')); // today has its line as soon as it has words
+    const long = await page.evaluate(() => document.querySelector('.fe i').offsetWidth);
     await page.keyboard.type('Then it stopped.', { delay: 60 });
+    await page.waitForFunction(was => document.querySelector('.fe i').offsetWidth > was, long); // and it grows with them
     for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
     must(newest().length === 1, `files for today: ${newest()}`);
     await file(newest()[0], t => t.endsWith('\n\nRain all day. Then it stopped.'));
@@ -248,6 +306,21 @@ try {
       note: 'Compare the tide tables.',
     });
     must(made.status < 300, JSON.stringify(made));
+    // Under what you write today there is as much air as between any two entries, also while it grows.
+    await at();
+    const under = pick => page.evaluate(pick => { const rows = [...document.querySelectorAll('.db-day')], i = rows.findIndex(r => r.matches(pick)), words = [...rows[i].lastElementChild.querySelectorAll('.md-block, .md-edit, .db-text p')].at(-1); return [Math.round(rows[i + 1].getBoundingClientRect().top - rows[i].getBoundingClientRect().bottom), words.getBoundingClientRect().bottom <= rows[i].getBoundingClientRect().bottom + 1]; }, pick);
+    const [any] = await under('[data-id="h-2025-03-05"]');
+    must(await page.locator('.db-day.today + .db-day.today .db-note').count(), 'the note does not follow what you wrote today');
+    await page.locator('.today .sheet-end').first().click();
+    await page.waitForSelector('.today .md-edit:focus');
+    for (const words of ['', 'The lamps were lit at four, and the water stood so low that the old posts could be counted from the wall. '.repeat(4)]) {
+      await page.keyboard.insertText(words);
+      const [air, within] = await under('.today');
+      must(air === any && air > 0 && within, `${air} px under today, ${any} px under another day`);
+    }
+    await page.evaluate(() => document.querySelector('.md-edit').select());
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Escape');
     await at('/notes');
     must((await page.locator('.db-day').count()) === 1, 'more than the notes in books are shown');
     must((await page.textContent('.db-note .mk-you')) === 'Compare the tide tables.', 'the note is not there');
@@ -255,8 +328,68 @@ try {
     await page.locator('.db-note').first().hover();
     const [edit, del] = await page.locator('.db-note').first().locator('.live-note-act').evaluateAll(all => all.map(e => e.getBoundingClientRect()).map(r => [r.left, r.right]));
     must(del[0] - edit[1] >= 10, `Edit and Delete stand ${del[0] - edit[1]} apart`);
+    // However long the name of the book is, they stay beside its first line.
+    const long = 'The Life and Strange Surprizing Adventures of Robinson Crusoe, of York, Mariner, Who Lived Eight and Twenty Years All Alone in an Un-inhabited Island · I Go to Sea';
+    for (const called of [long, long.replace(/ /g, '_')]) {
+      const [name, act, two] = await page.locator('.db-note').first().evaluate((row, called) => {
+        const from = row.querySelector('.db-from'), was = from.textContent, words = document.createRange();
+        from.textContent = called; words.selectNodeContents(from);
+        const lines = [...words.getClientRects()], it = row.querySelector('.live-note-act').getBoundingClientRect();
+        from.textContent = was;
+        return [[lines[0].top, Math.max(...lines.map(r => r.right))], [it.top, it.left], lines.length > 1];
+      }, called);
+      must(two && act[1] > name[1] && Math.abs(act[0] - name[0]) < 12, `beside a long name: ${JSON.stringify([name, act, two])}`);
+    }
     await page.click('.db-quote');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+  });
+
+  await runner.check('every place you marked stands under Marks, with a note or without one', async () => {
+    const text = await page.evaluate(() => ALEXANDRIA.works[0].anchorTexts[0]),
+      words = await page.evaluate(async id => (await ALEXANDRIA.loadText(id)).blocks.findLast(b => b.kind !== 'head' && b.text.length > 40), text),
+      marked = words.text.slice(5, 38);
+    const made = await call('POST', '/api/annotations', { textId: text, target: words.id, quote: marked, kind: 'highlight' });
+    must(made.status < 300, JSON.stringify(made));
+    await at('/notes');
+    must((await page.locator('.db-day').count()) === 1, 'a mark without a note stands among the notes');
+    await page.click('.nc-list >> text=Marks');
+    await page.waitForFunction(() => location.hash === '#human-memory/marks' && document.querySelectorAll('.db-note').length === 2);
+    must((await page.getAttribute('.nc-list >> text=Marks', 'aria-current')) === 'page' && !(await page.locator('.nc-day.on', { hasText: 'Daybook' }).count()), 'the column does not say where you are');
+    must((await page.locator('.db-write').count()) === 0, 'a box to write in stands among the marks');
+    const row = page.locator('.db-note', { hasText: marked });
+    must((await row.locator('.mk-you').count()) === 0, 'it has a note nobody wrote');
+    const order = await page.locator('.db-note').evaluateAll(rows => rows.map(r => [!!r.querySelector('.db-from'), !!r.querySelector('.mk-you')]));
+    must(JSON.stringify(order) === '[[true,true],[false,false]]', 'they do not stand as you read them, under the name of their chapter: ' + JSON.stringify(order));
+    const named = await page.evaluate(() => ALEXANDRIA.works[0].title);
+    must((await page.textContent('.db-note .db-from')).startsWith(named), 'it does not say which book they are from');
+    await page.locator('.db-from', { hasText: named }).waitFor(); // and you can see it
+    await row.locator('.db-quote').click();
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+  });
+
+  await runner.check('marks in several chapters stand in the order of the book, also before you have opened it', async () => {
+    const { texts } = (await call('GET', '/api/works/' + (await page.evaluate(() => ALEXANDRIA.works[0].id)) + '/texts?include=blocks')).body,
+      long = t => t.blocks.filter(b => b.kind !== 'head' && b.kind !== 'h' && (b.text || '').length > 24);
+    const [one, two] = texts, last = long(two).at(-1);
+    must(texts.length > 1 && long(one).length && last, 'the book of this check has too few words');
+    // The later one first, and after its words a note that quotes nothing.
+    for (const [t, b] of [[two, last], [one, long(one)[0]]]) {
+      const made = await call('POST', '/api/annotations', { textId: t.id, block: b.id, quote: b.text.slice(2, 22), start: 2, end: 22, kind: 'highlight' });
+      must(made.status < 300, JSON.stringify(made));
+    }
+    must((await call('POST', '/api/annotations', { textId: two.id, block: last.id, quote: '', start: 23, end: 23, kind: 'note', note: 'Read this chapter again.' })).status < 300, 'the note was not taken');
+    await page.reload();
+    await at('/marks');
+    await page.waitForFunction(() => document.querySelectorAll('.db-note').length === 5);
+    must(!(await page.evaluate(() => ALEXANDRIA.isWorkTextsLoaded(ALEXANDRIA.works[0].id))), 'the whole book is here, so this checks nothing');
+    const rows = await page.locator('.db-note').evaluateAll(all => all.map(r => ({ from: r.querySelector(':scope > .db-from')?.textContent || '', link: !!r.querySelector('a'), said: r.textContent })));
+    const named = rows.filter(r => r.from).map(r => r.from), places = [one, two].map(t => named.findIndex(n => n.includes(t.title)));
+    must(named.length === 2 && places[0] === 0 && places[1] === 1, 'each chapter is not named once, in the order of the book: ' + JSON.stringify(rows));
+    must(rows.at(-2).said.includes(last.text.slice(2, 22)) && rows.at(-1).said.includes('Read this chapter again.'), 'the last words of the book do not stand last: ' + JSON.stringify(rows));
+    must(rows.every(r => r.link), 'a note does not lead to its book: ' + JSON.stringify(rows));
+    // The note that quotes nothing belongs to the chapter it is in, and names its book in line with what can be done.
+    const set = await page.locator('.db-day', { hasText: 'Read this chapter again.' }).evaluate(d => [getComputedStyle(d).marginTop, ...['.db-from', 'button'].map(x => { const r = d.querySelector('.db-do ' + x).getBoundingClientRect(); return r.top + r.height / 2; })]);
+    must(set[0] === '0px' && Math.abs(set[1] - set[2]) < 2, 'it does not stand as the others do: ' + set);
   });
 
   await runner.check('an agent can put the days in another order', async () => {

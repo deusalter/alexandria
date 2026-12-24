@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
 import {
   checkPortableFolderAccess,
   defaultArchiveDir,
@@ -28,6 +28,7 @@ import { extractDocumentPathsFromArgv, importDocumentViaServer, isSupportedDocum
 import { resolveAppIconPath } from './icons.mjs';
 import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.mjs';
 import {
+  applyQuickNoteShortcutChange,
   computeQuickNoteBounds,
   formatAcceleratorForDisplay,
   normalizeAccelerator,
@@ -420,6 +421,12 @@ function returnQuickNote() {
   }
 }
 
+// Quitting or switching was called off in the main window: leave an already-flushed slip editable without popping it up.
+function unfreezeQuickNote() {
+  if (!quickNoteWindow || quickNoteWindow.isDestroyed() || quickNoteWindow.webContents.isDestroyed()) return;
+  quickNoteWindow.webContents.send('quick-note:stayed');
+}
+
 async function ensureQuickNoteWindow(serverInfo) {
   if (!serverInfo) return null;
   const origin = `http://${serverInfo.host}:${serverInfo.port}`;
@@ -686,7 +693,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       await new Promise((r) => setTimeout(r, 30));
       await waitForInFlightWrites(4000);
       if (flushResult && flushResult.saved === false && flushResult.dirty === true && !smokeTest) {
-        const isOpenComposer = flushResult.reason === 'open-composer';
+        const isOpenComposer = flushResult.reason === 'open-composer' && !flushResult.unsaved;
         const res = dialog.showMessageBoxSync(mainWindow, {
           type: 'warning',
           title: 'Unsaved writing',
@@ -702,6 +709,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
         });
         if (res !== 0) {
           mainWindow.webContents.send('desktop:unfreeze-editor');
+          unfreezeQuickNote();
           editorFrozen = false;
           focusMainWindow();
           return { canceled: true };
@@ -1152,12 +1160,10 @@ function rebuildMenu() {
               cancelId: 1,
             });
             if (res !== 0) return;
-            bypassUnloadPrompt = true; // asked and answered
+            bypassUnloadPrompt = !flushResult.unsaved; // asked and answered; a manuscript that could not be saved has a question of its own
             win.webContents.once('did-finish-load', () => { bypassUnloadPrompt = false; });
           }
-          lastCloseSaveFailed = Boolean(
-            flushResult && flushResult.saved === false && flushResult.dirty === true && flushResult.reason !== 'open-composer'
-          );
+          lastCloseSaveFailed = closeSaveFailed(flushResult);
           await waitForInFlightWrites(4000);
           if (!win.isDestroyed()) {
             win.webContents.reload();
@@ -1169,6 +1175,7 @@ function rebuildMenu() {
       openGoto: () => runPageCommand('search', { action: 'open-goto' }),
       openSettings: () => runPageCommand('settings', { action: 'open-settings' }),
       openHelp: () => runPageCommand('keys', { action: 'open-help' }),
+      openGuide: () => runPageCommand('guide', { action: 'open-guide' }),
       navigate: (hash) => {
         const map = {
           '#library': 'go.library',
@@ -1283,6 +1290,9 @@ function rebuildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+/** What `flushRendererSaves` came to: words that could not be saved, not only a field that stands open. */
+const closeSaveFailed = (r) => Boolean(r && r.saved === false && r.dirty === true && (r.reason !== 'open-composer' || r.unsaved));
+
 function flushRendererSaves(win, opts = {}) {
   return new Promise((resolve) => {
     if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
@@ -1302,7 +1312,7 @@ function flushRendererSaves(win, opts = {}) {
       const res = payload && typeof payload === 'object' ? payload : { saved: true, dirty: false };
       finish(res);
     };
-    const timer = setTimeout(() => finish({ saved: false, dirty: true }), 2400);
+    const timer = setTimeout(() => finish({ saved: false, dirty: true }), 3500); // the page waits two seconds for a save, and copies what is left
     ipcMain.on('desktop:close-ready', onReady);
     try {
       win.webContents.send('desktop:prepare-close', opts);
@@ -1388,34 +1398,40 @@ function registerIpcHandlers() {
     return getQuickNoteShortcutPayload();
   });
 
+  ipcMain.handle('desktop:suspend-quick-note-shortcut', (event, suspend) => {
+    if (!isMainSender(event)) return null;
+    if (!quickNoteShortcuts || smokeTest) return { suspended: false };
+    if (suspend) {
+      quickNoteShortcuts.suspend();
+      return { suspended: true };
+    }
+    const resumed = quickNoteShortcuts.resume();
+    if (resumed) quickNoteShortcutStatus = resumed;
+    return { suspended: false, status: getQuickNoteShortcutPayload() };
+  });
+
   ipcMain.handle('desktop:set-quick-note-shortcut', async (event, opts) => {
     if (!isMainSender(event)) return null;
-    const prevCfg = normalizeQuickNoteConfig(desktopConfig ? desktopConfig.quickNote : null);
-    const prevStatus = { ...quickNoteShortcutStatus };
-    const wantEnabled = Boolean(opts && opts.enabled);
-    if (wantEnabled && !normalizeAccelerator(opts && opts.accelerator)) {
-      return {
-        ...getQuickNoteShortcutPayload(prevCfg),
-        taken: true,
-        error: 'Choose another key combination.',
-      };
+    if (!quickNoteShortcuts) {
+      quickNoteShortcuts = new QuickNoteShortcutManager(globalShortcut);
     }
-    const nextCfg = normalizeQuickNoteConfig(opts);
-    const status = applyQuickNoteShortcutConfig(nextCfg);
-    if (nextCfg.enabled && status.taken) {
-      // Previous working shortcut stayed registered; keep stored status honest on revisit.
-      quickNoteShortcutStatus = { ...prevStatus, taken: false, error: null };
-      return {
-        ...getQuickNoteShortcutPayload(prevCfg),
-        taken: true,
-        error: status.error || 'Taken by another program.',
-      };
-    }
-    if (desktopConfig) {
-      desktopConfig = { ...desktopConfig, quickNote: nextCfg };
+    const { nextCfgToSave, storedStatus, response } = applyQuickNoteShortcutChange({
+      prevCfg: desktopConfig ? desktopConfig.quickNote : null,
+      prevStatus: quickNoteShortcutStatus,
+      nextOpts: opts,
+      manager: quickNoteShortcuts,
+      onTrigger: () => {
+        void toggleQuickNoteWindow();
+      },
+      smokeTest,
+      platform: process.platform,
+    });
+    quickNoteShortcutStatus = storedStatus;
+    if (nextCfgToSave && desktopConfig) {
+      desktopConfig = { ...desktopConfig, quickNote: nextCfgToSave };
       await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
     }
-    return status;
+    return response;
   });
 
   ipcMain.handle('desktop:open-quick-note', async (event) => {
@@ -1720,6 +1736,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       closeFlushed = false;
       lastCloseSaveFailed = false;
       quitRequested = false;
+      unfreezeQuickNote();
     }
   });
 
@@ -1731,6 +1748,14 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     });
     if (!items.length) return;
     Menu.buildFromTemplate(items).popup({ window: win });
+  });
+
+  // Resume quick-note global shortcut if window loses focus while Settings -> Keys was listening.
+  win.on('blur', () => {
+    if (quickNoteShortcuts && quickNoteShortcuts.suspended && !smokeTest) {
+      const resumed = quickNoteShortcuts.resume();
+      if (resumed) quickNoteShortcutStatus = resumed;
+    }
   });
 
   // Keep macOS bar padding and focus chrome in sync with native full screen.
@@ -1827,11 +1852,12 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
           if (res !== 0) {
             flushingClose = false;
             quitRequested = false;
+            unfreezeQuickNote();
             return;
           }
-          bypassUnloadPrompt = true; // asked and answered
+          bypassUnloadPrompt = !flushResult.unsaved; // asked and answered; a manuscript that could not be saved has a question of its own
         }
-        lastCloseSaveFailed = Boolean(flushResult && flushResult.saved === false && flushResult.dirty === true && flushResult.reason !== 'open-composer');
+        lastCloseSaveFailed = closeSaveFailed(flushResult);
         await new Promise((r) => setTimeout(r, 30));
         await waitForInFlightWrites(4000);
         if (windowStateTracker) {
@@ -2304,6 +2330,8 @@ function registerInProcessPdfPrinter() {
 
       registerInProcessPdfPrinter();
       registerIpcHandlers();
+      const { setPowerSource } = await import('../server/connections/power.mjs');
+      setPowerSource(() => powerMonitor.onBatteryPower);
 
       const boot = await earlyBootPromise;
       if (!boot.ok) {

@@ -13,6 +13,9 @@ import {
   LANG_MAP,
   normalizeLanguage,
   computeFingerprint,
+  withWorkLock,
+  deterministicShelfStyle,
+  extractDominantSpineColor,
 } from './common.mjs';
 import {
   computeWorkFingerprint,
@@ -20,6 +23,7 @@ import {
   computeAuthorSort,
   setWorkCover,
 } from './works.mjs';
+import { countNewHighlights } from './highlights.mjs';
 import { getImportQueue } from './queue.mjs';
 
 // Format priority (best readable format first)
@@ -497,6 +501,20 @@ async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
       }
     }
 
+    // What was marked in Calibre's own viewer. Of the marks made in a browser, only those of nobody in particular: the
+    // others belong to people with a name of their own on that server.
+    const marksByBook = new Map();
+    if (tables.has('annotations')) {
+      const has = colsOf('annotations');
+      const rows = db.prepare(`SELECT book, annot_data FROM annotations WHERE annot_type = 'highlight'${has.has('user_type') && has.has('user') ? " AND (user_type = 'local' OR user = '*')" : ''} ORDER BY id ASC`).all();
+      for (const r of rows) {
+        try {
+          const mark = JSON.parse(String(r.annot_data));
+          if (typeof mark?.highlighted_text === 'string' && mark.highlighted_text.trim() && !mark.removed) marksByBook.set(Number(r.book), [...(marksByBook.get(Number(r.book)) || []), mark]);
+        } catch { /* one that cannot be read */ }
+      }
+    }
+
     return bookRows.map((row) => {
       const id = Number(row.id);
       const authorList = authorsByBook.get(id) || [];
@@ -531,6 +549,7 @@ async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
         relPath: String(row.path || '').trim(),
         hasCoverFlag: Boolean(row.has_cover),
         formats: formatsByBook.get(id) || [],
+        marks: marksByBook.get(id) || [],
       };
     });
   } catch (err) {
@@ -591,6 +610,9 @@ async function locateFormatFile(calibreRealRoot, bookRelPath, fmtEntry) {
 
   return null;
 }
+
+/** A format of a book, looked for when a better one could not be read. */
+export const locateFormat = async (root, relPath, entry) => locateFormatFile(await fs.realpath(root), relPath, entry);
 
 async function locateCoverFile(calibreRealRoot, bookRelPath) {
   for (const name of COVER_CANDIDATES) {
@@ -834,9 +856,35 @@ function findExistingWorkForCalibreBook(existing, book) {
   return null;
 }
 
+/** The cloth and the height a book of this name is given when it comes. How thick it will be is not known yet. */
+function clothOf(title) {
+  const { spineColor, heightMm } = deterministicShelfStyle('', title, 0);
+  return { spineColor, heightMm };
+}
+
+/** The cover of a book in Calibre, and its best format that can be read and is there. */
+async function locateBookFiles(folder, b) {
+  const readable = b.formats
+    .filter((f) => FORMAT_RANK.has(f.format))
+    .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
+  const coverPath = await locateCoverFile(folder, b.relPath);
+  for (const candidate of readable) {
+    const chosenFile = await locateFormatFile(folder, b.relPath, candidate);
+    if (chosenFile) return { readable, coverPath, chosenFormat: candidate.format, chosenFile };
+  }
+  return { readable, coverPath, chosenFormat: null, chosenFile: null };
+}
+
+/** What was marked in Calibre's viewer in these books, as one file of highlights. */
+const marksOf = (books) => ({
+  filename: 'Highlights from Calibre.json',
+  buffer: Buffer.from(JSON.stringify({ version: 1, type: 'calibre_annotation_collection', annotations: books.flatMap((b) => b._marks.map((annotation) => ({ title: b.title, authors: b.authors, annotation }))) })),
+});
+
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
   const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
   const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
+  const coming = await getImportQueue(archiveDir).comingFromCalibre(); // asked before what is here, so that a book that arrives meanwhile is one or the other
   const existing = await indexExistingWorks(archiveDir);
 
   const seriesCounts = new Map();
@@ -846,10 +894,15 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 
   let readyCount = 0;
   let alreadyInArchiveCount = 0;
+  let comingCount = 0;
   let unsupportedCount = 0;
   let missingFileCount = 0;
 
-  for (const b of rawBooks) {
+  // Where each book's files are: many are looked for at a time, for a library can hold thousands.
+  const located = [];
+  for (let i = 0; i < rawBooks.length; i += 32) located.push(...await Promise.all(rawBooks.slice(i, i + 32).map((b) => locateBookFiles(folder, b))));
+
+  for (const [i, b] of rawBooks.entries()) {
     if (b.series) seriesCounts.set(b.series, (seriesCounts.get(b.series) || 0) + 1);
     for (const t of b.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
 
@@ -858,16 +911,9 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       formatCounts[fmt] = (formatCounts[fmt] || 0) + 1;
     }
 
-    // Choose best readable format by priority rank
-    const readable = b.formats
-      .filter((f) => FORMAT_RANK.has(f.format))
-      .sort((a, c) => FORMAT_RANK.get(a.format) - FORMAT_RANK.get(c.format));
-
     const existingWorkId = findExistingWorkForCalibreBook(existing, b);
 
-    const coverPath = await locateCoverFile(folder, b.relPath);
-    let chosenFormat = null;
-    let chosenFile = null;
+    const { readable, coverPath, chosenFormat, chosenFile } = located[i];
     let state = 'unsupported';
     let reason = null;
 
@@ -878,14 +924,6 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
         : 'No book file listed in Calibre.';
       unsupportedCount++;
     } else {
-      for (const candidate of readable) {
-        const located = await locateFormatFile(folder, b.relPath, candidate);
-        if (located) {
-          chosenFormat = candidate.format;
-          chosenFile = located;
-          break;
-        }
-      }
       if (!chosenFile) {
         state = 'missing';
         reason = 'The book file listed in Calibre is missing from its folder.';
@@ -893,6 +931,9 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       } else if (existingWorkId) {
         state = 'here';
         alreadyInArchiveCount++;
+      } else if (coming.has(b.calibreKey)) {
+        state = 'coming';
+        comingCount++;
       } else {
         state = 'ready';
         readyCount++;
@@ -916,8 +957,11 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       doi: b.doi,
       tags: b.tags,
       description: b.description,
+      highlights: b.marks.length,
+      _marks: b.marks,
       cover: Boolean(coverPath),
       hasCover: Boolean(coverPath),
+      ...clothOf(b.title),
       format: chosenFormat,
       chosenFormat,
       availableFormats,
@@ -927,8 +971,14 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       _filePath: chosenFile ? chosenFile.filePath : null,
       _importFilename: chosenFile ? chosenFile.importFilename : null,
       _coverPath: coverPath,
+      _relPath: b.relPath,
+      _others: readable.slice(readable.findIndex((f) => f.format === chosenFormat) + 1).map(({ format, name }) => ({ format, name })),
     });
   }
+
+  const read = books.filter((b) => b.state === 'here' && b._marks.length);
+  const fresh = read.length ? await countNewHighlights(archiveDir, read.map((b) => marksOf([b]))) : [];
+  for (const [i, b] of read.entries()) b.newHighlights = fresh[i];
 
   // Populate bounded cover cache so GET /api/import/calibre/cover is instant during dry-run preview
   try {
@@ -954,6 +1004,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
     totalBooks: books.length,
     readyCount,
     alreadyInArchiveCount,
+    comingCount,
     unsupportedCount,
     missingFileCount,
     series,
@@ -964,7 +1015,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 }
 
 function toPublicDryRunBook(b) {
-  const { _filePath, _importFilename, _coverPath, ...pub } = b;
+  const { _filePath, _importFilename, _coverPath, _relPath, _others, _marks, ...pub } = b;
   return pub;
 }
 
@@ -996,11 +1047,14 @@ export async function runCalibreImport(
 
   const queue = getImportQueue(archiveDir);
   const entries = [];
+  const marked = [];
   let skipped = 0;
 
   for (const b of plan.books) {
     if (selectedIds && !selectedIds.has(b.id)) continue;
-    if (!b._filePath || b.state === 'unsupported' || b.state === 'missing') {
+    // Also those of a book that is here already: you may have read on in Calibre since.
+    if (b._filePath && b._marks.length) marked.push(b);
+    if (!b._filePath || b.state === 'unsupported' || b.state === 'missing' || b.state === 'coming') {
       skipped++;
       continue;
     }
@@ -1012,6 +1066,9 @@ export async function runCalibreImport(
     entries.push({
       filePath: b._filePath,
       filename: b._importFilename,
+      root: plan.folder,
+      relPath: b._relPath,
+      otherFormats: b._others,
       collections: [...collections],
       calibreMeta: {
         calibreId: b.calibreId,
@@ -1034,10 +1091,16 @@ export async function runCalibreImport(
   }
 
   const items = await queue.enqueueCalibreEntries(entries);
+  // After the books, so that they find them there. One whose book still waits for its disk waits for the book.
+  if (marked.length) {
+    const { buffer, filename } = marksOf(marked);
+    items.push(await queue.enqueueBuffer(buffer, filename));
+  }
   return {
     folder: plan.folder,
     libraryName: plan.libraryName,
-    enqueued: items.length,
+    enqueued: entries.length,
+    highlights: marked.reduce((n, b) => n + b._marks.length, 0),
     skipped,
     items,
   };
@@ -1086,82 +1149,104 @@ export async function readCalibreBookCover(archiveDir, { folder: rawFolder, id: 
   return { data, mime };
 }
 
+const COLOURS_AT_ONCE = 60;
+/** The spine colours that so many books will take from their covers: { colours: { <id>: '#rrggbb' } }. A cover without one is left out. */
+export async function readCalibreColours(archiveDir, { folder, ids } = {}) {
+  if (!Array.isArray(ids) || ids.length > COLOURS_AT_ONCE) throw httpError(400, `Ask for ${COLOURS_AT_ONCE} books at most.`);
+  const colours = {};
+  for (const id of ids) {
+    try {
+      const { data, mime } = await readCalibreBookCover(archiveDir, { folder, id });
+      const colour = extractDominantSpineColor(data, Object.keys(COVER_MIME).find((ext) => COVER_MIME[ext] === mime));
+      if (colour) colours[id] = colour;
+    } catch (err) {
+      if (err?.status !== 404 && err?.statusCode !== 404) throw err;
+    }
+    await new Promise((next) => setImmediate(next)); // others are answered in between
+  }
+  return { colours };
+}
+
 /**
  * Apply Calibre library details (series, tags, publisher, isbn, cover) onto an imported work's meta.json
  * without ever altering user notes or chapter texts. When `preserveExisting` is true (e.g. Replace),
  * any details already set on the work (such as edited title, author, or series) are preserved.
  */
-export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { preserveExisting = false } = {}) {
+export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { preserveExisting = false, coverLost = async () => false } = {}) {
   if (!calibreMeta || typeof calibreMeta !== 'object') return null;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const metaPath = safeResolve(bookDir, 'meta.json');
-  const meta = await readJsonIfExists(metaPath, null);
-  if (!meta || typeof meta !== 'object') return null;
+  // You may change the details of the book in this very moment.
+  const next = await withWorkLock(path.resolve(bookDir), async () => {
+    const meta = await readJsonIfExists(metaPath, null);
+    if (!meta || typeof meta !== 'object') return null;
 
-  const next = { ...meta };
-  const isUnknownAuthor = !next.author || /^unknown$/i.test(String(next.author).trim());
-  const isBlankTitle = !next.title || /^(?:untitled|unknown)$/i.test(String(next.title).trim());
+    const next = { ...meta };
+    const isUnknownAuthor = !next.author || /^unknown$/i.test(String(next.author).trim());
+    const isBlankTitle = !next.title || /^(?:untitled|unknown)$/i.test(String(next.title).trim());
 
-  if (calibreMeta.title && (!preserveExisting || isBlankTitle)) {
-    next.title = calibreMeta.title;
-    next.short = computeShortTitle(calibreMeta.title);
-  }
-  if (calibreMeta.author && (!preserveExisting || isUnknownAuthor)) {
-    next.author = calibreMeta.author;
-    next.authorSort = calibreMeta.authorSort || computeAuthorSort(calibreMeta.author);
-  }
-  if (Number.isInteger(calibreMeta.year) && (!preserveExisting || !Number.isInteger(next.year))) {
-    next.year = calibreMeta.year;
-    next.yearLabel = String(calibreMeta.year);
-  }
-  if (calibreMeta.language && (!preserveExisting || !next.language)) next.language = calibreMeta.language;
-  if (calibreMeta.publisher && (!preserveExisting || !next.publisher)) next.publisher = calibreMeta.publisher;
-  if (calibreMeta.isbn && (!preserveExisting || !next.isbn)) next.isbn = calibreMeta.isbn;
-  if (calibreMeta.doi && (!preserveExisting || !next.doi)) next.doi = calibreMeta.doi;
-  if (calibreMeta.series && (!preserveExisting || !next.series)) {
-    next.series = calibreMeta.series;
-    if (typeof calibreMeta.seriesIndex === 'number' && Number.isFinite(calibreMeta.seriesIndex)) {
-      next.seriesIndex = calibreMeta.seriesIndex;
+    if (calibreMeta.title && (!preserveExisting || isBlankTitle)) {
+      next.title = calibreMeta.title;
+      next.short = computeShortTitle(calibreMeta.title);
     }
-  }
-  const hadCalibreAlready = Boolean(next.calibreKey);
-  const existingTags = Array.isArray(next.tags) ? next.tags : [];
-  if (
-    Array.isArray(calibreMeta.tags) &&
-    calibreMeta.tags.length > 0 &&
-    (!preserveExisting || (!hadCalibreAlready && existingTags.length === 0))
-  ) {
-    next.tags = [...new Set([...existingTags, ...calibreMeta.tags])];
-  }
-  if (calibreMeta.description && !next.description) {
-    next.description = calibreMeta.description;
-  }
-  if (Number.isInteger(calibreMeta.calibreId)) {
-    next.calibreId = calibreMeta.calibreId;
-  }
-  if (typeof calibreMeta.calibreKey === 'string' && calibreMeta.calibreKey.trim()) {
-    next.calibreKey = calibreMeta.calibreKey.trim();
-  }
-  next.fingerprint = computeFingerprint(next.title, next.author);
+    if (calibreMeta.author && (!preserveExisting || isUnknownAuthor)) {
+      next.author = calibreMeta.author;
+      next.authorSort = calibreMeta.authorSort || computeAuthorSort(calibreMeta.author);
+    }
+    if (Number.isInteger(calibreMeta.year) && (!preserveExisting || !Number.isInteger(next.year))) {
+      next.year = calibreMeta.year;
+      next.yearLabel = String(calibreMeta.year);
+    }
+    if (calibreMeta.language && (!preserveExisting || !next.language)) next.language = calibreMeta.language;
+    if (calibreMeta.publisher && (!preserveExisting || !next.publisher)) next.publisher = calibreMeta.publisher;
+    if (calibreMeta.isbn && (!preserveExisting || !next.isbn)) next.isbn = calibreMeta.isbn;
+    if (calibreMeta.doi && (!preserveExisting || !next.doi)) next.doi = calibreMeta.doi;
+    if (calibreMeta.series && (!preserveExisting || !next.series)) {
+      next.series = calibreMeta.series;
+      if (typeof calibreMeta.seriesIndex === 'number' && Number.isFinite(calibreMeta.seriesIndex)) {
+        next.seriesIndex = calibreMeta.seriesIndex;
+      }
+    }
+    // A tag that came from Calibre before and is no longer here was taken away by you, and stays away.
+    if (Array.isArray(calibreMeta.tags)) {
+      const cameBefore = Array.isArray(next.calibreTags) ? next.calibreTags : next.calibreKey ? calibreMeta.tags : [];
+      const fresh = preserveExisting ? calibreMeta.tags.filter((t) => !cameBefore.includes(t)) : calibreMeta.tags;
+      if (fresh.length) next.tags = [...new Set([...(Array.isArray(next.tags) ? next.tags : []), ...fresh])];
+      next.calibreTags = [...new Set([...cameBefore, ...calibreMeta.tags])];
+    }
+    if (calibreMeta.description && !next.description) {
+      next.description = calibreMeta.description;
+    }
+    if (Number.isInteger(calibreMeta.calibreId)) {
+      next.calibreId = calibreMeta.calibreId;
+    }
+    if (typeof calibreMeta.calibreKey === 'string' && calibreMeta.calibreKey.trim()) {
+      next.calibreKey = calibreMeta.calibreKey.trim();
+    }
+    next.fingerprint = computeFingerprint(next.title, next.author);
 
-  await atomicWriteJson(metaPath, next);
+    await atomicWriteJson(metaPath, next);
+    return next;
+  });
+  if (!next) return null;
 
   // Copy Calibre's cover.jpg if present and the book has no custom cover yet (and not replacing an existing cover)
   if (calibreMeta.coverPath && !next.coverCustom && (!preserveExisting || !next.cover)) {
+    let coverBuf = null;
     try {
-      const coverBuf = await fs.readFile(calibreMeta.coverPath);
-      if (coverBuf.length > 0) {
-        const res = await setWorkCover(archiveDir, workId, coverBuf);
-        if (res && res.work) {
-          // Clear coverCustom since this is the imported book's publisher/Calibre cover, not a manual override
-          const updated = await readJsonIfExists(metaPath, null);
-          if (updated && updated.coverCustom) {
-            delete updated.coverCustom;
-            await atomicWriteJson(metaPath, updated);
-            return updated;
-          }
-          return res.work;
-        }
+      coverBuf = await fs.readFile(calibreMeta.coverPath);
+    } catch (err) {
+      if (await coverLost()) throw err;
+    }
+    try {
+      if (coverBuf?.length > 0) {
+        await setWorkCover(archiveDir, workId, coverBuf);
+        // Clear coverCustom since this is the imported book's publisher/Calibre cover, not a manual override
+        return await withWorkLock(path.resolve(bookDir), async () => {
+          const { coverCustom, ...updated } = await readJsonIfExists(metaPath, null);
+          if (coverCustom) await atomicWriteJson(metaPath, updated);
+          return updated;
+        });
       }
     } catch {
       // Non-fatal: keep book's own cover or title-hashed spine
