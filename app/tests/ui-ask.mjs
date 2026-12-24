@@ -602,7 +602,7 @@ try {
     const url = `http://127.0.0.1:${port}/`;
     let go;
     const wait = new Promise(done => (go = done));
-    const hold = async r => { const no = await wait; await (no ? r.fulfill({ status: 409, headers: { 'Access-Control-Allow-Origin': '*' }, json: no }) : r.continue()); };
+    const hold = async r => { const no = await wait; await (no ? r.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': '*' }, json: no }) : r.continue()); };
     await page.route(url, hold);
     return { go, off: () => page.unroute(url, hold) };
   };
@@ -645,7 +645,7 @@ try {
     await close();
     await anew();
     await line.fill('Something else');
-    const no = page.waitForResponse(r => r.status() === 409);
+    const no = page.waitForResponse(r => r.status() === 503);
     summon.go({ error: 'Not now.' });
     await (await no).finished();
     await page.waitForTimeout(100); // and the page has seen it
