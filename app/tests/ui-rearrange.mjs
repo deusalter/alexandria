@@ -139,6 +139,13 @@ try {
         return w.top >= r.top + top - 4 && w.top + 10 < r.bottom - foot;
       });
     });
+    // The page without what agents changed: this one is an agent's altogether, and stays.
+    await page.keyboard.down('u');
+    await page.waitForSelector('body.holding');
+    must((await page.locator('.ga-row .leaf').count()) === 3, 'held back, the page is empty');
+    await page.keyboard.up('u');
+    await page.waitForSelector('body:not(.holding)');
+    must((await page.locator('.ga-row .leaf').count()) === 3, 'let go, the page is empty');
     await signed();
     await stepBack(start);
   });
