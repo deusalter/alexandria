@@ -1107,17 +1107,69 @@ function fencedLines(lines) {
   return inside;
 }
 
+function findClosingParen(str, openIdx) {
+  let depth = 0;
+  let inQuote = '';
+  let inAngle = false;
+  for (let i = openIdx; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '\\' && i + 1 < str.length) {
+      i++;
+      continue;
+    }
+    if (inQuote) {
+      if (ch === inQuote) inQuote = '';
+      continue;
+    }
+    if (inAngle) {
+      if (ch === '>') inAngle = false;
+      continue;
+    }
+    if (ch === '<' && i === openIdx + 1) {
+      inAngle = true;
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && i > openIdx + 1 && /\s/.test(str[i - 1])) {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 function matchStandaloneImage(line) {
   let s = line.replace(/[ \t]+$/, '');
   // Strip optional Pandoc attribute block `{width=50% #fig:1}` at end of line
   s = s.replace(/[ \t]*\{[^}\n]*\}$/, '');
-  // Unwrap linked image `[![alt](src)](href)` (allowing inner `{...}` attrs too)
-  const linked = /^ {0,3}\[(!\[[^\]]*\]\([^)\n]+\)(?:[ \t]*\{[^}\n]*\})?)\]\([^)\n]+\)$/.exec(s);
-  if (linked) s = linked[1].replace(/[ \t]*\{[^}\n]*\}$/, '');
-  const m = /^ {0,3}!\[([^\]]*)\]\(([^)\n]+)\)$/.exec(s);
-  if (!m) return null;
-  const alt = m[1] || '';
-  const inner = m[2].trim();
+  // Unwrap linked image `[![alt](src "cap")](href)` (allowing inner `{...}` attrs and parens in href/caption)
+  const leadLink = /^ {0,3}\[(!\[[^\]]*\]\()/.exec(s);
+  if (leadLink) {
+    const innerOpen = leadLink[0].length - 1;
+    const innerClose = findClosingParen(s, innerOpen);
+    if (innerClose > innerOpen) {
+      let pos = innerClose + 1;
+      const innerAttr = /^[ \t]*\{[^}\n]*\}/.exec(s.slice(pos));
+      if (innerAttr) pos += innerAttr[0].length;
+      if (s[pos] === ']' && s[pos + 1] === '(') {
+        const outerClose = findClosingParen(s, pos + 1);
+        if (outerClose === s.length - 1) {
+          s = s.slice(leadLink[0].length - leadLink[1].length, innerClose + 1);
+        }
+      }
+    }
+  }
+  const head = /^ {0,3}!\[([^\]]*)\]\(/.exec(s);
+  if (!head) return null;
+  const openIdx = head[0].length - 1;
+  const closeIdx = findClosingParen(s, openIdx);
+  if (closeIdx !== s.length - 1) return null;
+  const alt = head[1] || '';
+  const inner = s.slice(openIdx + 1, closeIdx).trim();
   if (!inner) return null;
   if (inner.startsWith('<')) {
     const bm = /^<([^>]+)>(?:\s+(?:"([^"]*)"|'([^']*)'))?$/.exec(inner);

@@ -319,6 +319,25 @@ try {
     assert.ok(headings.some((h) => /What Is to Be Done\?/.test(h)), `Missing ?-heading in ${JSON.stringify(headings)}`);
     assert.ok(headings.some((h) => /Looking In/.test(h)), `Missing "Looking In" heading in ${JSON.stringify(headings)}`);
     assert.ok(headings.some((h) => /After the Signature/.test(h)), `Missing post-signature heading in ${JSON.stringify(headings)}`);
+
+    // Also verify "see p. 12" at the end of a full line does NOT trigger a false paragraph break
+    const abbrevDir = path.join(tmpRoot, 't-pdf-abbrev');
+    const abbrevPages = [
+      [
+        [fullLine, 100, 10, 60, false],
+        ['The earlier census figures are discussed at length in the appendix, see p. 12', 114, 10, 60, false],
+      ],
+      [
+        ['Chapter 2: Continuation Example', 70, 10, 60, false],
+        ['and the table on the following leaf gives the full parish totals.', 84, 10, 60, false],
+      ],
+    ];
+    const abbrevRes = await importPdfBuffer(abbrevDir, makePdf(abbrevPages, { title: 'Abbrev Check', picture: false }), 'abbrev.pdf');
+    const abbrevChs = await readAllChapters(abbrevDir, abbrevRes.work.id);
+    assert.ok(
+      !abbrevChs.flatMap((c) => c.blocks).some((b) => b.kind === 'h' && /Continuation Example/.test(b.text)),
+      'Page ending in "see p. 12" should not promote next page line as standalone chapter heading'
+    );
   });
 
   // 6: Kindle / reader highlights Vol.2 vs Vol.3 without space
@@ -356,11 +375,27 @@ try {
     assert.equal(luaItems.length, 1);
     assert.equal(luaItems[0].bookTitle, 'North Sea');
     assert.equal(luaItems[0].quote, 'Cold wind from the firth.');
+
+    // Many block comments with no `return {` must reject cleanly in linear time (no regex backtracking)
+    const manyComments = Buffer.from('--[[ comment ]]\n'.repeat(2000) + 'local x = 1\n', 'utf8');
+    const t0 = Date.now();
+    assert.equal(readerFormat('other.lua', manyComments), null);
+    assert.ok(Date.now() - t0 < 500, 'isLua must run in linear time on many block comments');
   });
 
-  // 8: Markdown standalone images (spaces, {width=...}, linked) & YAML 'Tis frontmatter
-  await check('Markdown: image captions survive spaces, {width=...}, and links; YAML apostrophe title does not dump frontmatter', async () => {
+  // 8: Markdown standalone images (spaces, {width=...}, links, parens in caption/<path>) & YAML 'Tis frontmatter
+  await check('Markdown: image captions survive spaces, parens, {width=...}, and links; YAML apostrophe title does not dump frontmatter', async () => {
     const dir = path.join(tmpRoot, 't-md');
+    const srcDir = path.join(tmpRoot, 't-md-src');
+    await fs.mkdir(srcDir, { recursive: true });
+    const tinyPng = Buffer.from(
+      '89504e470d0a1a0a0000000d4948445200000004000000040802000000269309290000001249444154789c63604002606060f80f000104010018dd8d000000000049454e44ae426082',
+      'hex'
+    );
+    await fs.writeFile(path.join(srcDir, 'map.png'), tinyPng);
+    await fs.writeFile(path.join(srcDir, 'map (1).png'), tinyPng);
+    await fs.writeFile(path.join(srcDir, "O'Brien.png"), tinyPng);
+
     const md = `---
 title: 'Tis the Season
 author: A Winter's Friend
@@ -372,17 +407,29 @@ Opening paragraph of the essay.
 
 ![Stone pier](pier.png){width=50%}
 
-[![Outer lighthouse](light.png "Winter gale")](https://example.org/light)
+[![Outer lighthouse](light.png "Winter gale (1890)")](https://example.org/light_(1890))
+
+![A map](map.png "The harbour (1890)")
+
+![Second map](<map (1).png>)
+
+![Third map](O'Brien.png)
 `;
-    const res = await importMarkdownBuffer(dir, Buffer.from(md, 'utf8'), 'season.md');
+    const res = await importMarkdownBuffer(dir, Buffer.from(md, 'utf8'), 'season.md', { _sourceDir: srcDir });
     assert.equal(res.work.title, "'Tis the Season");
     assert.equal(res.work.author, "A Winter's Friend");
     const chs = await readAllChapters(dir, res.work.id);
-    const texts = chs.flatMap((c) => c.blocks.map((b) => b.text));
+    const blocks = chs.flatMap((c) => c.blocks);
+    const texts = blocks.map((b) => b.text);
+    const imgs = blocks.filter((b) => b.kind === 'image');
     assert.ok(!texts.some((t) => t.includes('title:')), `Frontmatter leaked into body: ${JSON.stringify(texts)}`);
     assert.ok(texts.includes('Harbour in fog') && texts.includes('At dawn'), `Missing spaced-path caption: ${JSON.stringify(texts)}`);
     assert.ok(texts.includes('Stone pier'), `Missing {width=...} image alt: ${JSON.stringify(texts)}`);
-    assert.ok(texts.includes('Outer lighthouse') && texts.includes('Winter gale'), `Missing linked image caption: ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes('Outer lighthouse') && texts.includes('Winter gale (1890)'), `Missing linked image caption: ${JSON.stringify(texts)}`);
+    assert.equal(imgs.length, 3, `Expected 3 local image blocks (parens in caption, <...>, apostrophe path), got ${imgs.length}`);
+    assert.equal(imgs[0].caption, 'The harbour (1890)');
+    assert.equal(imgs[1].alt, 'Second map');
+    assert.equal(imgs[2].alt, 'Third map');
   });
 
   // 9: CJK unwrapEast (Extension B+, quotes/dashes/ellipses, bare \r) & non-English EPUB chapter labels

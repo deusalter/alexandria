@@ -243,7 +243,24 @@ export const READER_EXTENSIONS = ['.lua', '.json', '.mrexpt', '.calibre_highligh
 export const sourceOf = (format) => SOURCES[format];
 
 const parsed = (buf) => { try { return JSON.parse(decodeTextBuffer(buf)); } catch { return null; } };
-const isLua = (sample) => /^\uFEFF?(?:\s|--\[\[[\s\S]*?\]\]|--[^\n]*\n)*return\s*\{/.test(sample) && /\["(?:annotations|highlight|bookmarks|doc_props|doc_path)"\]/.test(sample);
+function isLua(sample) {
+  let i = sample.startsWith('\uFEFF') ? 1 : 0;
+  while (i < sample.length) {
+    while (i < sample.length && /\s/.test(sample[i])) i++;
+    if (sample.startsWith('--[[', i)) {
+      const end = sample.indexOf(']]', i + 4);
+      if (end < 0) return false;
+      i = end + 2;
+    } else if (sample.startsWith('--', i)) {
+      const end = sample.indexOf('\n', i + 2);
+      if (end < 0) return false;
+      i = end + 1;
+    } else {
+      break;
+    }
+  }
+  return /^return\s*\{/.test(sample.slice(i, i + 24)) && /\["(?:annotations|highlight|bookmarks|doc_props|doc_path)"\]/.test(sample);
+}
 
 const KOREADERS = /^metadata\.[a-z0-9]+\.lua$/i;
 
