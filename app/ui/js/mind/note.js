@@ -1,9 +1,10 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { api } from '../archive.js';
-import { emit } from '../bus.js';
+import { afterYou, emit } from '../bus.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
-import { go, replace } from '../router.js';
+import { go, placeName, replace } from '../router.js';
+import { state } from '../state.js';
 import { iso } from './daybook.js';
 import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, wasIn } from './folders.js';
 import { keeps } from './keeping.js';
@@ -305,9 +306,8 @@ export async function note(P, at) {
   }
   /* The file changed somewhere else. While all you wrote is saved, the page follows it (sheet.js). What is not saved yet
      meets it in write(). */
-  let later = null;
+  let later = false; // it waits until you are done with what is under your hands
   async function catchUp() {
-    clearTimeout(later);
     if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
     let now;
     try {
@@ -318,7 +318,11 @@ export async function note(P, at) {
     if (left || body.text() !== saved || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
     const sel = getSelection(),
       chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
-    if (now.content !== saved && (chosen || !body.follow(now.content))) return void (later = setTimeout(() => inTurn(catchUp), 1000));
+    if (now.content !== saved && (chosen || !body.follow(now.content))) {
+      if (!later) afterYou(1000, () => { later = false; if (!left) inTurn(catchUp); });
+      later = true;
+      return;
+    }
     mtime = now.mtimeMs;
     rev = now.rev || null;
     saved = body.text();
@@ -326,7 +330,6 @@ export async function note(P, at) {
     aside.say(now);
   }
   P.follow = () => inTurn(catchUp);
-  P.stop.push(() => clearTimeout(later));
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     emit('notes:changed');
@@ -461,7 +464,10 @@ export async function note(P, at) {
       refused = true;
     }
     if (P.beside) P.beside.named(P.path);
-    else if (nowOpen() === P) replace(toNote(P.path));
+    else if (nowOpen() === P) {
+      replace(toNote(P.path));
+      P.leaf.setAttribute('aria-label', placeName(state.route));
+    }
     nowOpen()?.redrawColumn?.(true);
     return !refused;
   }
@@ -593,21 +599,22 @@ function file(P, n) {
       failed(e);
     }
   };
-  const only = () => h('div', { class: 'mind-empty' }, h('p', null, name), b('Save a copy', save, 'main big'));
+  const only = head => h('div', { class: 'mind-empty' }, h('p', head ? { role: 'heading', 'aria-level': '1' } : null, name), b('Save a copy', save, 'main big'));
+  if (!/\.(pdf|canvas)$/i.test(name)) P.leaf.append(h('h1', { class: 'sr-only' }, name)); // these two have their heading in sight
   let turns = P.leaf; // what the margin moves with
   if (/\.pdf$/i.test(name)) {
     const leaf = turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.pdf$/i, '')), b('Save a copy', save)));
     P.leaf.append(leaf);
     import('./pdf.js').then(m => m.pages(P, raw(P.path), leaf)).then(
       el => el && leaf.append(el),
-      () => P.page.isConnected && leaf.replaceWith(only()),
+      () => P.page.isConnected && leaf.replaceWith(only(true)),
     );
   } else if (/\.canvas$/i.test(name)) {
     import('./canvas.js')
       .then(m => P.page.isConnected && m.canvasView(P, n, { saveCopy: save, raw, picture }))
       .catch(() => {
         if (!P.page.isConnected) return;
-        P.leaf.append(only());
+        P.leaf.append(only(true));
         margin(P, n, turns, null);
       });
     return;

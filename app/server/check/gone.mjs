@@ -262,10 +262,12 @@ export async function findGone(base, { files, unread, past, known = {}, settled 
     return like.some((lines) => half(own, lines));
   };
 
+  const writtenAt = new Map(); // under the name the disk knows it by, whatever its letters were when it was written
+  for (const [rel, [, , when]] of Object.entries(written)) writtenAt.set(keyOf(rel), Math.max(when, writtenAt.get(keyOf(rel)) || 0));
   const gone = {};
   for (const [rel, was] of missing) {
     const { tag, ...rest } = was;
-    was.after = rest.after = Math.max(Date.parse(was.at) || 0, was.after || 0, wasRead(rel) ? since : 0, written[rel]?.[2] || 0);
+    was.after = rest.after = Math.max(Date.parse(was.at) || 0, was.after || 0, wasRead(rel) ? since : 0, writtenAt.get(keyOf(rel)) || 0);
     if (settled(rel)) { gone[rel] = rest; continue; }
     if (own && tag && tag !== own && !was.seen) continue;
     if (inTrash(rel, was.after) || (await moved(was)) || (await renamed(rel, was))) continue;

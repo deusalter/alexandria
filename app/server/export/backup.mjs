@@ -2293,7 +2293,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
   try {
     const inspected = await inspectBackupSource(source, { maxEntries, maxBytes });
 
-    return await withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
+    const done = await withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
       await ensureDir(base);
 
       const trashRoot = safeResolve(base, '.trash');
@@ -2564,7 +2564,6 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       }
 
       await rememberMoved([...stagedShaMap.keys()].map((rel) => safeResolve(base, ...rel.split('/')))).catch(() => {});
-      await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
 
       // 5. Remove temporary staging directory and crash marker; preservedAt stays intact under .trash/.
       try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
@@ -2581,6 +2580,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       }
       return result;
     }));
+    await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+    return done;
   } finally {
     await source.close();
   }
