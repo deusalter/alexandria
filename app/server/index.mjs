@@ -10,6 +10,7 @@ import {
   beginArchiveMutation,
   flushArchiveWatchChanges,
   endArchiveMutation,
+  tellOfFiles,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
@@ -250,8 +251,11 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const tell = () => endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
-            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : answer());
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote }).catch(() => {});
+            // These are in no index, but the other windows want to hear of them.
+            const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
+            const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});
+            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : isTold ? answerFor(clientId, answer, tellOnly) : answer());
           } finally {
             if (isMutation) {
               mutationPool.delete(mutationToken);

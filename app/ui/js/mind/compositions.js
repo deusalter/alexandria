@@ -23,6 +23,7 @@ export async function all() {
   return (kept ??= (await api('GET', '/api/compositions')).compositions);
 }
 on('archive:changed', () => (kept = null));
+on('elsewhere', ({ changes }) => { if (!changes || changes.some(c => c.kind === 'composition')) kept = null; });
 /** Its address. When it was made is part of it: another one with the same title can have the id of one you threw away. */
 export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/picture?made=${encodeURIComponent(c.made || '')}`;
 
