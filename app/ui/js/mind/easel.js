@@ -53,7 +53,8 @@ async function draw(graph, composition, sizes) {
   }
   const page = frame.contentWindow.graph;
   await page.wear(composition);
-  for (let i = 0; i < 80 && !page.resting(); i++) await wait(50);
+  // It rests once everything has its place and its name, on a slow computer after many seconds.
+  for (const end = performance.now() + PATIENCE / 2; performance.now() < end && !page.resting();) await wait(50);
   await wait(350); // names that fade in
   const out = [];
   for (const how of sizes) out.push(await page.picture(how));
