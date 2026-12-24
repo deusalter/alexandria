@@ -414,6 +414,11 @@ async function removedBeside(archiveDir, ref, taken) {
   return out;
 }
 
+/** Opened now, it could be the other computer's chapter that is open in a moment. */
+function mustBeSure({ unsure }) {
+  if (unsure) throw httpError(409, 'The chapters of two computers are just being put together. Until they are, this one stays closed to agents.');
+}
+
 /** The same for a chapter: another one may have had its number, and is private with it until you say something of that one. */
 function rulesBesideChapter(chapters, current, ref, marking) {
   const others = (rules) => rules.filter((x) => x.ref !== ref);
@@ -428,6 +433,7 @@ function rulesBesideChapter(chapters, current, ref, marking) {
   return {
     items,
     allow: others(current.allow),
+    unsure: Boolean(its?.unsure),
     its: (rules, mark = false) => (its && !mark ? { shared: its.marks } : {}),
     held: Boolean(its?.from.some((id) => items.some((x) => x.ref === id))) && { shared: its.marks },
   };
@@ -608,6 +614,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, excluded);
+    if (!excluded && (beside.held || current.items.some((x) => x.ref === ref))) mustBeSure(beside);
     const { items } = beside;
     const allow = excluded || beside.held?.shared ? beside.allow : current.allow;
     if (!excluded && beside.held) {
@@ -656,6 +663,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, false);
+    if (allowed) mustBeSure(beside);
     const { allow } = beside;
     const items = allowed ? beside.items : current.items;
     if (allowed) {
