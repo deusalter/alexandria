@@ -42,10 +42,13 @@ function wanted(name) {
   });
 }
 
+/** A sheet of the screen itself: it is not drawn without it, and says so instead (js/shell.js), then tries again. */
+const needed = link => sheet(link)?.then(() => { if (!isHere(link)) throw new Error(link.dataset.lazy + ' did not come'); });
+
 /** Brings them: the ones index.html lists where they stand there, and one it does not list as js/dom.js puts it. */
 function dressed(name) {
   const unlisted = (places[name].css || []).filter(n => !document.querySelector(`link[href="css/${n}.css"], link[data-lazy="css/${n}.css"]`));
-  return [...wanted(name).map(sheet), ...unlisted.map(n => looks(n))];
+  return [...wanted(name).map(link => (link.dataset.lazy.startsWith('themes/') ? sheet(link) : needed(link))), ...unlisted.map(n => looks(n))];
 }
 
 /** A screen's module, once everything it needs has been here. A sheet of its that failed is asked for again. */
