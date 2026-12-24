@@ -17,14 +17,18 @@ import {
   assertVersionId,
   cacheChapterStat,
   chapterFileName,
+  chapterNameBeside,
   discoverUnlistedChapters,
   EMPTY_REV,
+  fileOwners,
   findChapterFileOnDisk,
   formatChapterId,
   formatChapterKey,
   hashBytes,
+  isManuscriptId,
   isSameFileName,
   listDirSafe,
+  lastNumberIn,
   listDiskChapterNs,
   manuscriptDir,
   manuscriptMetaPath,
@@ -32,6 +36,7 @@ import {
   MAX_UNDO_BYTES,
   parseChapterN,
   readChapterBytes,
+  readChapterName,
   readChapterRevFresh,
   trashUnaccountedFileAtTarget,
   withManuscriptLock,
@@ -43,6 +48,7 @@ import {
 } from './trash.mjs';
 import { isDay, noteWriting, readCame } from './days.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
+import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import {
   createVersionSnapshot,
   deriveOrderFromMeta,
@@ -232,30 +238,19 @@ function validateOrder(rawOrder, existingParts = []) {
   return { normalizedOrder, chapterItems, seenNs: seenChapterNs, parts };
 }
 
+/**
+ * The number the next new chapter gets: one that no chapter ever had, for its marks and earlier versions are found by it.
+ * The trash is asked too, as an older `manuscript.json` may have been copied into the draft's folder, and knows nothing of
+ * the chapters that came after it.
+ */
 async function computeNextN(archiveDir, msId, meta, extraNs = [], dirEntries = null) {
-  let maxN = 0;
-  const hasRecordedNextN =
-    typeof meta.nextN === 'number' && Number.isInteger(meta.nextN) && meta.nextN >= 1;
-  if (hasRecordedNextN) {
-    maxN = Math.max(maxN, meta.nextN - 1);
-  }
-  for (const ch of Array.isArray(meta.chapters) ? meta.chapters : []) {
-    if (ch && Number.isInteger(Number(ch.n)) && Number(ch.n) > maxN) {
-      maxN = Number(ch.n);
-    }
-  }
-  for (const n of extraNs) {
+  let maxN = lastNumberIn(meta);
+  for (const n of [
+    ...extraNs,
+    ...(await listDiskChapterNs(manuscriptDir(archiveDir, msId), dirEntries)),
+    ...(await listTrashedChapterNs(archiveDir, msId)),
+  ]) {
     if (Number.isInteger(n) && n > maxN) maxN = n;
-  }
-  const diskNs = await listDiskChapterNs(manuscriptDir(archiveDir, msId), dirEntries);
-  for (const n of diskNs) {
-    if (n > maxN) maxN = n;
-  }
-  if (!hasRecordedNextN) {
-    const trashedNs = await listTrashedChapterNs(archiveDir, msId);
-    for (const n of trashedNs) {
-      if (n > maxN) maxN = n;
-    }
   }
   return maxN + 1;
 }
@@ -368,10 +363,81 @@ function findRestoreInsertIndex(existingChapters, existingParts, loadedEntries, 
   return regionEnd;
 }
 
+/** The files of yours that the draft shows without their being in `manuscript.json`. */
+async function shownBeside(archiveDir, msId, meta, besides = null) {
+  const msDir = manuscriptDir(archiveDir, msId), chapters = Array.isArray(meta.chapters) ? meta.chapters : [];
+  const listed = new Set(chapters.map((c) => c?.file).filter((f) => typeof f === 'string' && f));
+  const names = listMdFileNames(await listDirSafe(msDir)).filter((f) => !isSameFileName(f, besides));
+  return discoverUnlistedChapters(archiveDir, msId, msDir, chapters, listed, names, typeof meta.nextN === 'number' ? meta.nextN : 1);
+}
+
+/**
+ * `shown` are files of yours that the draft shows so far without their being in `manuscript.json`, `chapters` those that stand
+ * there now. When one of these has the number of such a file, or the one its name begins with, the file would be taken for what
+ * an interrupted save left, and not be shown any more. Then all of them are listed, each with its number, or the next free one.
+ * What the app itself kept from Obsidian is not yours to list, nor another computer's version of a chapter that is there again:
+ * both are shown beside their chapter, and the first as a chapter while that is gone.
+ */
+function listYours(msId, shown, chapters, nextN) {
+  const taken = new Set(chapters.map((c) => Number(c?.n)).filter(Number.isInteger));
+  const files = chapters.map((c) => c?.file).filter((f) => typeof f === 'string' && f), names = [...files, ...shown.map((u) => u.file)];
+  const rest = shown.filter((u) => !files.some((f) => isSameFileName(f, u.file)) && !isKeptFromObsidian(u.file) && copyOfChapter(u.file, names) === null);
+  if (!rest.some((u) => taken.has(u.n) || taken.has(Number(/^\d+/.exec(u.file)?.[0])))) return { yours: [], nextN };
+  let next = Math.max(nextN, ...rest.map((u) => (taken.has(u.n) ? 0 : u.n + 1)));
+  const yours = rest.map((u) => {
+    const n = taken.has(u.n) ? next++ : u.n;
+    return {
+      id: formatChapterId(msId, n),
+      manuscriptId: msId,
+      n,
+      title: u.title,
+      file: u.file,
+      part: null,
+      words: u.words,
+      rev: u.rev,
+      status: u.words > 0 ? 'drafted' : 'unwritten',
+      lastEdited: todayIso(),
+      summary: '',
+      motifs: [],
+    };
+  });
+  return { yours, nextN: next };
+}
+
+/**
+ * Lists a removed chapter again, once its file is there: `was` is its entry of the day that had it, `order` the chapters of
+ * that day, and `names` are those its file had. When it never stood under this one, its name says the title, as with a file you
+ * add by hand. It is not listed when another has its number or its file by now.
+ */
+export function bringChapterBack(archiveDir, msId, { was, order, names, file }) {
+  return withManuscriptLock(archiveDir, msId, async () => {
+    const metaPath = manuscriptMetaPath(archiveDir, msId);
+    const meta = await readJsonIfExists(metaPath, null);
+    if (!meta || typeof meta !== 'object') return false;
+    const n = Number(was.n);
+    const chapters = Array.isArray(meta.chapters) ? [...meta.chapters] : [];
+    if (chapters.some((c) => c && (Number(c.n) === n || (typeof c.file === 'string' && isSameFileName(c.file, file))))) return false;
+    const read = await readChapterBytes(manuscriptDir(archiveDir, msId), { n, file });
+    if (!read.exists) return false;
+    const part = (Array.isArray(meta.parts) ? meta.parts : []).some((p) => p && (p.n ?? p.part) === was.part) ? was.part : null;
+    const words = wordCount(read.text);
+    const title = isSameFileName(was.file, file) || chapterFileName(n, was.title) === file ? was.title : readChapterName(file).title;
+    const back = { ...was, n, title, file, ...formerFiles({ formerFiles: names }, file), part, words, rev: read.rev, lastEdited: todayIso(), ...(words ? { status: 'drafted' } : {}) };
+    chapters.splice(findRestoreInsertIndex(chapters, meta.parts, order, n, part), 0, back);
+    const { yours, nextN } = listYours(msId, await shownBeside(archiveDir, msId, meta, file), chapters, await computeNextN(archiveDir, msId, meta, [n]));
+    chapters.push(...yours);
+    await atomicWriteJson(metaPath, { ...meta, words: chapters.reduce((sum, c) => sum + (Number(c?.words) || 0), 0), nextN, chapters });
+    return true;
+  });
+}
+
 /**
  * Build the `GET /api/manuscripts/:id/draft` payload directly from disk.
  * Includes any hand-added chapter files (not leftovers) after the last declared chapter.
  */
+/** Tells one state of the names, the order and the purposes of the chapters from another, as `rev` does for a text. */
+const orderRevOf = (meta) => hashBytes(Buffer.from(JSON.stringify(deriveOrderFromMeta(meta)), 'utf8'));
+
 async function buildDraftResponse(archiveDir, msId) {
   const msDir = manuscriptDir(archiveDir, msId);
   const metaPath = manuscriptMetaPath(archiveDir, msId);
@@ -466,11 +532,15 @@ async function buildDraftResponse(archiveDir, msId) {
   };
   delete manuscript.order;
 
-  return { manuscript, texts, nextN, undo };
+  return { manuscript, texts, nextN, undo, orderRev: orderRevOf(meta) };
 }
 
-async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
-  if (isObsidianImportRunning(archiveDir)) return;
+/**
+ * Give the chapters of a draft the names that an import from Obsidian had for them when it was cut off. Until then the
+ * words of such a chapter are in a file that nothing else reads: not an export, a backup, a kept day or the search.
+ */
+export async function finishRenames(archiveDir, msId) {
+  if (!isManuscriptId(msId) || isObsidianImportRunning(archiveDir)) return;
   const msDir = manuscriptDir(archiveDir, msId);
   const planPath = safeResolve(msDir, '.reorg-plan.json');
   const exists = await fs.stat(planPath).catch(() => null);
@@ -481,19 +551,26 @@ async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
   });
 }
 
+/** The same for every draft, when the app starts. One that a locked file holds up is tried again when it is opened. */
+export async function finishAllRenames(archiveDir) {
+  for (const entry of await listDirSafe(safeResolve(archiveDir, 'manuscripts'))) {
+    if (entry.isDirectory()) await finishRenames(archiveDir, entry.name).catch(() => {});
+  }
+}
+
 /**
  * GET /api/manuscripts/:id/draft
  */
 export async function getDraft(archiveDir, msId) {
   assertManuscriptId(msId);
-  await recoverManuscriptReorgIfIdle(archiveDir, msId);
+  await finishRenames(archiveDir, msId);
   return buildDraftResponse(archiveDir, msId);
 }
 
 /**
  * PUT /api/manuscripts/:id/draft
- * Body: `{ base, order, texts }`
- * Answer: `{ manuscript, revs, words, version? }` or 409 `{ error, changed }`.
+ * Body: `{ base, order, texts, orderRev? }`
+ * Answer: `{ manuscript, revs, words, orderRev, version? }` or 409 `{ error, changed, reordered? }`.
  */
 export async function saveDraft(archiveDir, msId, body, options = {}) {
   assertManuscriptId(msId);
@@ -615,7 +692,13 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       }
     }
 
-    if (Object.keys(changed).length > 0) {
+    const prevOrderJson = JSON.stringify(deriveOrderFromMeta(meta));
+    const nextOrderJson = JSON.stringify(normalizedOrder);
+    const hasStructureChange = prevOrderJson !== nextOrderJson;
+    // `order` is the whole list. Sent by one who has not seen the latest, it would take back what another changed.
+    const reordered = typeof body.orderRev === 'string' && hasStructureChange && body.orderRev !== orderRevOf(meta);
+
+    if (reordered || Object.keys(changed).length > 0) {
       const err = httpError(
         409,
         'One or more chapters changed on disk since you last loaded them.'
@@ -623,6 +706,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       err.payload = {
         error: err.message,
         changed,
+        ...(reordered && { reordered }),
       };
       throw err;
     }
@@ -662,9 +746,6 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       }
     }
 
-    const prevOrderJson = JSON.stringify(deriveOrderFromMeta(meta));
-    const nextOrderJson = JSON.stringify(normalizedOrder);
-    const hasStructureChange = prevOrderJson !== nextOrderJson;
     const hasAnyChange = hasTextChange || hasStructureChange;
 
     // For the record of writing days: each text that changes here, and words that changed since the last save by another hand.
@@ -714,6 +795,15 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       filesToTrashAfterMeta.push(u.file);
     }
 
+    const fileByN = new Map(); // the name each chapter's file gets
+    const owners = fileOwners([...existingChapters, ...unlistedChapters]);
+    for (const { n, title } of chapterItems) {
+      const next = textsByN.has(n) ? Buffer.from(textsByN.get(n), 'utf8') : null;
+      const file = await chapterNameBeside(msDir, chapterFileName(n, title), (existingByN.get(n) || unlistedByN.get(n))?.file, { next, theirs: (name) => owners.another(name, n) });
+      fileByN.set(n, file);
+      owners.give(file, n);
+    }
+
     // Refresh revs/words for untouched chapters in parallel using high-res stat cache.
     const untouchedFreshByN = new Map();
     const untouchedToCheck = [];
@@ -722,7 +812,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       const existing = existingByN.get(item.n);
       if (!existing) continue;
       const oldFile = typeof existing.file === 'string' && existing.file ? existing.file : null;
-      const targetFile = chapterFileName(item.n, item.title);
+      const targetFile = fileByN.get(item.n);
       if (oldFile && oldFile !== targetFile) continue; // handled as rename below
       untouchedToCheck.push({ n: item.n, existing });
     }
@@ -753,13 +843,14 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           : unlisted
             ? unlisted.file
             : null;
-      const targetFile = chapterFileName(n, title);
+      const targetFile = fileByN.get(n);
       const targetPath = safeResolve(msDir, targetFile);
       activeFilesLower.add(targetFile.normalize('NFC').toLowerCase());
 
       let chRev;
       let chWords;
       let editedNow = false;
+      let cameFrom = oldFile; // a file that you added by hand had a name before it was a chapter in `manuscript.json`
 
       if (textsByN.has(n)) {
         const newText = textsByN.get(n);
@@ -821,7 +912,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         // 1. Check if a file for `n` already sits in `msDir` (hand-added or interrupted removal).
         const onDisk = unlisted
           ? { exists: true, file: unlisted.file, buf: unlisted.buf, text: unlisted.text, rev: unlisted.rev }
-          : await findChapterFileOnDisk(msDir, { n }, dirEntries).then(async (found) => {
+          : await findChapterFileOnDisk(msDir, { n }, dirEntries.filter((d) => !owners.another(d.name, n))).then(async (found) => {
               if (!found) return null;
               const buf = await fs.readFile(found.fullPath);
               return {
@@ -834,6 +925,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
             });
 
         if (onDisk && onDisk.exists) {
+          cameFrom = onDisk.file;
           chRev = onDisk.rev;
           chWords = wordCount(onDisk.text);
           if (onDisk.file !== targetFile) {
@@ -880,7 +972,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         n,
         title,
         file: targetFile,
-        ...formerFiles(existing, targetFile),
+        ...formerFiles(existing || { file: cameFrom }, targetFile),
         part: partValue,
         words: chWords,
         rev: chRev,
@@ -902,13 +994,20 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       totalWords += chWords;
     }
 
-    const nextN = await computeNextN(
+    // One that the window which saves does not know of yet stays in the draft.
+    const unseen = unlistedChapters.filter((u) => !seenNs.has(u.n) && !baseByN.has(u.n));
+    const { yours, nextN } = listYours(msId, unseen, nextChapters, await computeNextN(
       archiveDir,
       msId,
       meta,
       chapterItems.map((c) => c.n),
       dirEntries
-    );
+    ));
+    for (const ch of yours) {
+      nextChapters.push(ch);
+      revs[formatChapterKey(ch.n)] = ch.rev;
+      totalWords += ch.words;
+    }
 
     const updatedMeta = {
       ...meta,
@@ -956,6 +1055,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       manuscript: updatedMeta,
       revs,
       words: totalWords,
+      orderRev: orderRevOf(updatedMeta),
       ...(createdVersion ? { version: createdVersion } : {}),
     };
   });
@@ -1158,6 +1258,15 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         .map((c) => [Number(c.n), c])
     );
 
+    const shown = await shownBeside(archiveDir, msId, meta);
+    const owners = fileOwners(existingChapters);
+    const nameFor = async (n, vEntry, own, next) => {
+      const wanted = chapterFileName(n, vEntry.title);
+      const file = await chapterNameBeside(msDir, wanted, own, { next, had: vEntry.file || wanted, theirs: (name) => owners.another(name, n) });
+      owners.give(file, n);
+      return file;
+    };
+
     const filesToTrashAfterMeta = [];
     const activeFilesLower = new Set();
     const written = [];
@@ -1171,7 +1280,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       const words = wordCount(buf.toString('utf8'));
       const existing = existingByN.get(targetN) || null;
       const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
-      const targetFile = chapterFileName(targetN, vEntry.title);
+      const targetFile = await nameFor(targetN, vEntry, oldFile, buf);
       const targetPath = safeResolve(msDir, targetFile);
       written.push({ n: targetN, before: await standing(existing), after: buf.toString('utf8') });
 
@@ -1244,7 +1353,8 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         }
       }
 
-      const nextN = await computeNextN(archiveDir, msId, meta, [targetN]);
+      const { yours, nextN } = listYours(msId, shown, nextChapters, await computeNextN(archiveDir, msId, meta, [targetN]));
+      nextChapters.push(...yours);
       const totalWords = nextChapters.reduce((acc, c) => acc + (Number(c.words) || 0), 0);
       const updatedMeta = {
         ...meta,
@@ -1286,7 +1396,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         const existing = existingByN.get(n) || null;
         written.push({ n, before: await standing(existing), after: buf.toString('utf8') });
         const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
-        const targetFile = chapterFileName(n, vEntry.title);
+        const targetFile = await nameFor(n, vEntry, oldFile, buf);
         const targetPath = safeResolve(msDir, targetFile);
         activeFilesLower.add(targetFile.normalize('NFC').toLowerCase());
 
@@ -1333,20 +1443,20 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         .filter((item) => item && item.part !== undefined && item.part !== false && item.n === undefined)
         .map((item) => ({ n: item.part, title: item.title || '' }));
 
-      const nextN = await computeNextN(
+      const { yours, nextN } = listYours(msId, shown, nextChapters, await computeNextN(
         archiveDir,
         msId,
         meta,
         nextChapters.map((c) => c.n)
-      );
+      ));
 
       const updatedMeta = {
         ...meta,
         id: meta.id || msId,
-        words: totalWords,
+        words: yours.reduce((sum, c) => sum + c.words, totalWords),
         parts: restoredParts,
         nextN,
-        chapters: nextChapters,
+        chapters: [...nextChapters, ...yours],
       };
       delete updatedMeta.order;
 

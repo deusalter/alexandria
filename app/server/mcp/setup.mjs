@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bridgeMcp } from './bridge.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VALID_AGENTS = ['claude', 'codex', 'antigravity'];
@@ -21,6 +22,8 @@ export const ALEXANDRIA_MCP_TOOL_NAMES = [
 export const ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS = ALEXANDRIA_MCP_TOOL_NAMES.map(
   (name) => `mcp__alexandria__${name}`
 );
+
+const MCP_KEY = 'ALEXANDRIA_MCP_KEY';
 
 export function getMcpServerEntrypoint() {
   return path.resolve(HERE, 'server.mjs');
@@ -59,120 +62,6 @@ function normalizeAgent(raw) {
   return VALID_AGENTS.includes(s) ? s : 'claude';
 }
 
-function needsElectronNodeEnv(nodeBin) {
-  if (!process.versions || !process.versions.electron) return false;
-  if (!nodeBin || !process.execPath) return false;
-  const a = path.resolve(String(nodeBin));
-  const b = path.resolve(String(process.execPath));
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
-}
-
-/**
- * Build one copyable command per coding agent CLI (Claude Code, Codex, Antigravity)
- * so the person can register the Alexandria MCP server outside the app in one paste.
- */
-export function buildMcpCommands(archiveDir, { platform = process.platform, nodeBin = undefined, serverName = 'alexandria' } = {}) {
-  const resolvedArchive = path.resolve(archiveDir);
-  const entrypoint = getMcpServerEntrypoint();
-  const packagedAsar = Boolean(process.versions?.electron && entrypoint.includes('.asar'));
-  const effectiveNodeBin = nodeBin !== undefined ? nodeBin : (packagedAsar ? process.execPath : 'node');
-  const electronNode = needsElectronNodeEnv(effectiveNodeBin);
-  const safeName = /^[a-z0-9_-]+$/i.test(serverName) ? serverName : 'alexandria';
-
-  const makeEntry = (agent, cliPrefix) => {
-    const args = [entrypoint, '--archive', resolvedArchive, '--agent', agent];
-    const envFlags = electronNode ? ['--env', 'ELECTRON_RUN_AS_NODE=1'] : [];
-    const cmdTokens = [
-      ...cliPrefix,
-      safeName,
-      ...envFlags,
-      '--',
-      quoteShellArg(effectiveNodeBin, platform),
-      ...args.map((a) => quoteShellArg(a, platform)),
-    ];
-    const stdio = {
-      command: effectiveNodeBin,
-      args,
-    };
-    if (electronNode) {
-      stdio.env = { ELECTRON_RUN_AS_NODE: '1' };
-    }
-    return {
-      agent,
-      serverName: safeName,
-      command: cmdTokens.join(' '),
-      stdio,
-    };
-  };
-
-  return {
-    archiveDir: resolvedArchive,
-    entrypoint,
-    claude: makeEntry('claude', ['claude', 'mcp', 'add']),
-    codex: makeEntry('codex', ['codex', 'mcp', 'add']),
-    antigravity: makeEntry('antigravity', ['agy', 'mcp', 'add']),
-  };
-}
-
-/**
- * Build per-invocation CLI flags that attach Alexandria's MCP server to a spawned agent
- * process (read-only towards the person's archive files).
- */
-export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = process.execPath } = {}) {
-  const agent = normalizeAgent(rawAgent);
-  const resolvedArchive = path.resolve(archiveDir);
-  const entrypoint = getMcpServerEntrypoint();
-  const serverArgs = [entrypoint, '--archive', resolvedArchive, '--agent', agent];
-
-  if (agent === 'claude') {
-    const configJson = JSON.stringify({
-      mcpServers: {
-        alexandria: {
-          command: nodeBin,
-          args: serverArgs,
-          env: { ELECTRON_RUN_AS_NODE: '1' },
-        },
-      },
-    });
-    return {
-      args: [
-        '--strict-mcp-config',
-        '--mcp-config', configJson,
-        '--allowedTools', ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS.join(','),
-      ],
-      serverArgs,
-      inlineSupported: true,
-    };
-  }
-
-  if (agent === 'codex') {
-    const tomlStr = (s) => JSON.stringify(String(s));
-    const tomlArgs = `[${serverArgs.map(tomlStr).join(',')}]`;
-    return {
-      args: [
-        '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
-        '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
-        '-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"',
-        '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
-      ],
-      serverArgs,
-      inlineSupported: true,
-    };
-  }
-
-  if (agent === 'antigravity') {
-    // Antigravity does not accept an inline per-invocation MCP server flag via --settings;
-    // users register Alexandria once via `agy mcp add` (returned by GET /api/mcp/commands).
-    return {
-      args: [],
-      serverArgs,
-      inlineSupported: false,
-    };
-  }
-
-  return { args: [], serverArgs, inlineSupported: false };
-}
-
 /**
  * Prepare a per-invocation MCP server configuration whose CLI arguments contain NO archive path.
  * Writes a single-use random token file in os.tmpdir() (consumed by mcp/server.mjs on startup)
@@ -185,7 +74,7 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
 export async function prepareIsolatedMcpInvocation(
   rawAgent,
   archiveDir,
-  { nodeBin = process.execPath, workDir = null, useMcp = true, mayRead = null } = {}
+  { nodeBin = process.execPath, workDir = null, useMcp = true, mayRead = null, env = process.env } = {}
 ) {
   const agent = normalizeAgent(rawAgent);
   const resolvedArchive = typeof archiveDir === 'string' && archiveDir.trim()
@@ -432,19 +321,28 @@ export async function prepareIsolatedMcpInvocation(
   }
 
   if (agent === 'codex') {
-    const tomlStr = (s) => JSON.stringify(String(s));
-    const tomlArgs = `[${serverArgs.map(tomlStr).join(',')}]`;
+    let bridge;
+    try {
+      bridge = await bridgeMcp(nodeBin, serverArgs, { ...env, ELECTRON_RUN_AS_NODE: '1' });
+    } catch (err) {
+      await cleanup();
+      throw err;
+    }
     return {
       args: [
-        '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
-        '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
-        '-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"',
+        '-c', `mcp_servers.alexandria.url="${bridge.url}"`,
+        '-c', `mcp_servers.alexandria.bearer_token_env_var="${MCP_KEY}"`,
         '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
       ],
+      // The key is no argument: those can be read by every program of this computer.
+      env: { [MCP_KEY]: bridge.key, NO_PROXY: [env.NO_PROXY || env.no_proxy, '127.0.0.1'].filter(Boolean).join(',') },
       serverArgs,
       inlineSupported: true,
       tokenPath,
-      cleanup,
+      cleanup: async () => {
+        await bridge.close();
+        await cleanup();
+      },
     };
   }
 

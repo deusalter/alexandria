@@ -8,6 +8,7 @@ import { createAnnotation, createManuscript, saveManuscriptChapter } from '../se
 import {
   setExclusion,
   listOutbound,
+  recordOutbound,
   listAgentMemory,
 } from '../server/memory/index.mjs';
 import {
@@ -23,7 +24,9 @@ import {
   previewConversationOutbound,
 } from '../server/agents.mjs';
 import { createActionStreamSplitter } from '../server/agents/stream-splitter.mjs';
-import { buildAgentInvocation } from '../server/agents/cli.mjs';
+import { buildAgentInvocation, streamAgentReply } from '../server/agents/cli.mjs';
+import { runIsolatedAgentPrompt } from '../server/connections/judge.mjs';
+import { prepareIsolatedMcpInvocation } from '../server/mcp/index.mjs';
 import { startServer } from '../server/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -180,9 +183,10 @@ async function main() {
       assert.ok(r3.prose.includes('Before.') && r3.prose.includes('{not valid json'));
     });
 
-    await check('CLI invocation builders: pass valid MCP flags for Claude/Codex and omit unsupported --settings for Antigravity', () => {
+    await check('CLI invocation builders: pass valid MCP flags for Claude/Codex and omit unsupported --settings for Antigravity', async () => {
       const bin = { executable: 'fake-cli', prefixArgs: [] };
-      const claudeInv = buildAgentInvocation('claude', bin, archiveDir, 'hello', { useMcp: true });
+      const mcpArgs = async (agent) => { const made = await prepareIsolatedMcpInvocation(agent, archiveDir); await made.cleanup(); return made.args; };
+      const claudeInv = buildAgentInvocation('claude', bin, archiveDir, 'hello', { useMcp: true, mcpArgs: await mcpArgs('claude') });
       assert.ok(claudeInv.args.includes('--strict-mcp-config'));
       assert.ok(claudeInv.args.includes('--mcp-config'));
       assert.ok(claudeInv.args.includes('--allowedTools'));
@@ -190,7 +194,7 @@ async function main() {
       assert.ok(claudeInv.args[allowedIdx + 1].includes('mcp__alexandria__search_archive'));
       assert.ok(claudeInv.args[allowedIdx + 1].includes('mcp__alexandria__revise_own_memory'));
 
-      const codexInv = buildAgentInvocation('codex', bin, archiveDir, 'hello', { useMcp: true });
+      const codexInv = buildAgentInvocation('codex', bin, archiveDir, 'hello', { useMcp: true, mcpArgs: await mcpArgs('codex') });
       assert.ok(codexInv.args.some((a) => a.includes('mcp_servers.alexandria.default_tools_approval_mode="approve"')));
 
       const agyInv = buildAgentInvocation('antigravity', bin, archiveDir, 'hello', { useMcp: true });
@@ -231,7 +235,7 @@ async function main() {
         firstDeltaIdx < doneIdx,
         `Expected deltas to stream before runner finished, got: ${events.join(', ')}`
       );
-      assert.equal(first.thread.id, 's-01');
+      assert.match(first.thread.id, /^s-\d+$/);
       assert.equal(first.thread.turns.length, 2);
       assert.equal(first.thread.turns[0].by, 'you');
       assert.equal(first.thread.turns[1].by, 'claude');
@@ -257,7 +261,7 @@ async function main() {
       assert.equal(reloaded.turns.length, 4);
       const listed = await listConversations(archiveDir, { anchorRef: 't-sea-log-1' });
       assert.equal(listed.length, 1);
-      assert.equal(listed[0].id, 's-01');
+      assert.equal(listed[0].id, first.thread.id);
     });
 
     await check('Conversations: inviting a second agent produces crux, and blind mode hides first answer', async () => {
@@ -342,7 +346,7 @@ async function main() {
 
       await started;
       assert.ok(threadIdCaptured);
-      const stopRes = stopConversation(threadIdCaptured);
+      const stopRes = stopConversation(archiveDir, threadIdCaptured);
       assert.equal(stopRes.stopped, true);
 
       let stoppedErr = null;
@@ -550,6 +554,22 @@ async function main() {
       );
       const mems = await listAgentMemory(archiveDir, { agent: 'claude' });
       assert.ok(mems.some((m) => m.claim.includes('dawn openings')));
+
+      // "By March" needs to know what day it is; nobody else is told.
+      assert.ok(!promptSeen.includes('Today is '));
+      const { dayOf } = await import('../server/manuscripts/days.mjs'), days = [dayOf(Date.now())];
+      await runConversationTurn(archiveDir, {
+        agent: 'claude',
+        prompt: 'Ninety thousand words by March.',
+        place: 'studio',
+        state: { supportedVerbs: ['draft.aim'] },
+        runner: async ({ prompt, onDelta }) => {
+          promptSeen = prompt;
+          onDelta('Yes.');
+        },
+      });
+      days.push(dayOf(Date.now()));
+      assert.ok(days.some((d) => promptSeen.includes(`Today is ${d}.`)), 'The day is told with the verb that needs it');
     });
 
     await check('Privacy & prompt-injection: blocks excluded anchor, logs outbound, and fences hostile book text', async () => {
@@ -597,6 +617,30 @@ async function main() {
       const ledger = await listOutbound(archiveDir, { limit: 20 });
       assert.ok(ledger.length >= 1);
       assert.ok(ledger.every((r) => !JSON.stringify(r.items).includes('TOPSECRET-CANARY-7744')));
+    });
+
+    await check('the list of what was sent says so when the agent never started, and only then', async () => {
+      const quits = path.join(archiveDir, '..', `quits-${path.basename(archiveDir)}.mjs`);
+      await fs.writeFile(quits, 'process.exit(1);');
+      try {
+        const tried = async (bin, more = {}) => {
+          const { id } = await recordOutbound(archiveDir, { agent: 'claude', items: [{ ref: 't-sea-log-1:1', text: 'Words.' }] });
+          await assert.rejects(streamAgentReply({ agent: 'claude', prompt: 'Hello', archiveDir, outboundId: id, useMcp: false, bin, ...more }));
+          return (await listOutbound(archiveDir, { limit: 1 }))[0];
+        };
+        const absent = { executable: path.join(archiveDir, 'no-such-program'), prefixArgs: [] };
+        assert.ok((await tried(absent)).unsent, 'a program that is not there');
+        assert.ok((await tried(absent, { signal: AbortSignal.abort() })).unsent, 'stopped before it began');
+        const { id } = await recordOutbound(archiveDir, { agent: 'claude', items: [{ ref: 't-sea-log-1:1', text: 'Words.' }] });
+        await assert.rejects(runIsolatedAgentPrompt({ agent: 'claude', prompt: 'Hello', archiveDir, outboundId: id, signal: AbortSignal.abort() }));
+        assert.ok((await listOutbound(archiveDir, { limit: 1 }))[0].unsent, 'a discovery check stopped before it began');
+        const started = await tried({ executable: process.execPath, prefixArgs: [quits] });
+        assert.equal(started.unsent, undefined, 'it had begun, and may have read the question');
+        assert.equal(started.items[0].text, 'Words.');
+        assert.equal((await listOutbound(archiveDir, { limit: 4 })).filter((r) => r.unsent).length, 3);
+      } finally {
+        await fs.rm(quits, { force: true });
+      }
     });
 
     await check('CLI error classification: plain-English actionable messages for all failure modes', () => {
@@ -889,6 +933,8 @@ async function main() {
         await saveManuscriptChapter(deepDir, createdMs.id, 1, { title: 'Opening', text: msLine });
         await fs.mkdir(path.join(deepDir, 'memory', 'notes', 'journal'), { recursive: true });
         await fs.writeFile(path.join(deepDir, 'memory', 'notes', 'journal', 'cellar.md'), '# Cellar\n\n' + noteLine + '\n', 'utf8');
+        // Among many others: it is found wherever it lies.
+        await Promise.all(Array.from({ length: 150 }, (_, i) => fs.writeFile(path.join(deepDir, 'memory', 'notes', 'journal', `boats ${i}.md`), `Boat ${i} went out before six.\n`, 'utf8')));
 
         for (const msRef of ['all:manuscripts', createdMs.id, `${createdMs.id}/01`]) {
           const sMs = await runConversationTurn(deepDir, {
@@ -981,6 +1027,46 @@ async function main() {
           });
           assert.ok(!afterAnnPrompt.includes(marginLine), `${annScope} must hold back turns quoting margin note`);
           await setExclusion(deepDir, annScope, false);
+        }
+        // The words you marked are the book's own: with your notes closed and the book open, they can be asked about again.
+        // So too when the mark was sent once, with what you had written beside it then.
+        const bookLine = createdAnn.annotation.quote, before = 'She never forgave the pilot for that crossing.';
+        await recordOutbound(deepDir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: createdAnn.annotation.id, workId: 'w-sea-log', kind: 'note', title: 'Note', text: `Quote: "${bookLine}"\nNote: ${before}` }] });
+        const { annotation: closed } = await createAnnotation(deepDir, { textId: 't-sea-log-1', block: 3, quote: 'noon the barometric pressure', note: '', kind: 'highlight' });
+        // A longer mark, of two sentences, and one on the whole chapter.
+        const chapterFile = path.join(deepDir, 'books', 'w-sea-log', 'text', '001.json'), chapter = JSON.parse(await fs.readFile(chapterFile, 'utf8'));
+        const second = 'Nobody answered when he called out their names.', both = `The pilot counted every lantern along the northern quay. ${second}`, whole = 'the lanterns were lit for nobody that winter';
+        chapter.blocks.push({ id: 't-sea-log-1:4', n: 4, text: both }, { id: 't-sea-log-1:5', n: 5, text: `He thought ${whole}.` });
+        await fs.writeFile(chapterFile, JSON.stringify(chapter), 'utf8');
+        for (const [block, quote] of [[4, both], [undefined, whole]]) {
+          const { annotation: a } = await createAnnotation(deepDir, { textId: 't-sea-log-1', block, quote, note: '', kind: 'highlight' });
+          await recordOutbound(deepDir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: a.id, workId: 'w-sea-log', kind: 'note', title: 'Note', text: `Quote: "${quote}"` }] });
+        }
+        const quoting = `What does he mean by "${bookLine}"?`, among = `Why does ${closed.quote} matter in the log?`;
+        for (const [scope, question, open] of [
+          ['all:notes', quoting, true],
+          ['all:notes', among, true],
+          ['all:notes', `Why would I write "${before}"?`, false],
+          [createdAnn.annotation.id, quoting, false],
+          ['t-sea-log-1:3', among, false],
+          [['all:notes', 't-sea-log-1:3'], among, false],
+          ['w-sea-log', quoting, false],
+          ['all:notes', `What does he mean by "${both}"?`, true],
+          ['all:notes', `What does he mean by "${second}"?`, true],
+          [['all:notes', 't-sea-log-1:4'], `What does he mean by "${second}"?`, false],
+          [['all:notes', 't-inland-1:1'], `Who says that "${whole}"?`, true],
+          [['all:notes', 't-sea-log-1:5'], `Who says that "${whole}"?`, false],
+        ]) {
+          const sBook = await runConversationTurn(deepDir, {
+            agent: 'claude', prompt: question, place: 'library',
+            runner: async ({ onDelta }) => { onDelta('The weather, first of all.'); },
+          });
+          for (const ref of [scope].flat()) await setExclusion(deepDir, ref, true, { label: ref });
+          let asked = '';
+          const again = runConversationTurn(deepDir, { threadId: sBook.thread.id, agent: 'codex', prompt: '', blind: true, place: 'library', runner: async ({ prompt, onDelta }) => { asked = prompt; onDelta('The harbor.'); } });
+          if (open) { await again; assert.ok(asked.includes(question) && !asked.includes(marginLine), `${scope}: ${question} is not sent`); }
+          else { await assert.rejects(() => again, (err) => err && err.statusCode === 403, `${scope}: ${question}`); assert.equal(asked, '', `${scope}: ${question}`); }
+          for (const ref of [scope].flat()) await setExclusion(deepDir, ref, false);
         }
       } finally {
         await fs.rm(deepDir, { recursive: true, force: true }).catch(() => {});

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { COMMON } from '../ui/js/match.js';
 import { bare } from './bare.mjs';
+import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
 import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 
@@ -55,7 +56,7 @@ const NON_ASCII_RE = /[^\x00-\x7f]/;
 const NEEDS_MAP_RE = /[^\x00-\x7f\u2013\u2014\u2018-\u201f]/;
 const LATIN_CHAR_RE = /\p{Script=Latin}/u;
 const COMBINING_MARK_RE = /\p{M}/u;
-const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
+export const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
 function normalizeCharLower(cluster) {
   // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
@@ -567,6 +568,7 @@ function interleaveByWork(rows) {
     const firstKey = rows[head].kindCode === 1 && rows[head].workIdx > 0 ? rows[head].workIdx : 0;
     if (firstKey > 0 && firstKey === lastKey && runLen >= 2) {
       for (let j = head + 1; j < rows.length; j++) {
+        if (rows[j].guide) break; // it stays after the others
         if (used[j]) continue;
         if (!(rows[j].kindCode === 1 && rows[j].workIdx === lastKey)) {
           pickIdx = j;
@@ -695,7 +697,11 @@ function getSearchMetaCache(idx) {
     }
   }
 
+  // The guide is about the app: what is found in it stands after what is found in your own.
+  const guide = idx.db.prepare(`SELECT id FROM works WHERE instr(meta_json, '"guide":"') > 0`).get();
+
   const cache = {
+    guideIdx: (guide && workIdToIdx.get(guide.id)) || 0,
     db: idx.db,
     revision: rev,
     dense,
@@ -1259,7 +1265,11 @@ export async function searchArchive(archiveDir, opts = {}) {
     const candidates = [];
     const deepIds = [];
 
-    const { dense, maxDocId, kindCode, workIdx, authorIdx, sparseMap } = meta;
+    const { dense, maxDocId, kindCode, workIdx, authorIdx, sparseMap, guideIdx } = meta;
+    if (guideIdx) {
+      const inGuide = (r) => (dense ? workIdx[r.doc_id] : sparseMap.get(r.doc_id)?.wi) === guideIdx;
+      ftsRows = [...ftsRows.filter((r) => !inGuide(r)), ...ftsRows.filter(inGuide)];
+    }
 
     // The words as they were typed come before the same words scattered about, each part in the order of its rank.
     const asTyped = saidAsTyped(idx, parsed, (id) => (dense ? kindCode[id] : sparseMap.get(id)?.kc));
@@ -1296,7 +1306,7 @@ export async function searchArchive(archiveDir, opts = {}) {
 
       if (total < DIVERSITY_WINDOW) {
         if (offset < DIVERSITY_WINDOW) {
-          candidates.push({ docId, kindCode: kc, workIdx: wi });
+          candidates.push({ docId, kindCode: kc, workIdx: wi, guide: guideIdx > 0 && wi === guideIdx });
         }
       } else if (total >= offset && total < offset + limit) {
         deepIds.push(docId);
@@ -1399,6 +1409,7 @@ export function askedFor(q) {
   const even = words.map(() => 1);
   return {
     query: words.map((w) => w.word).join(' '),
+    words: words.map((w, i) => ({ ...w, stands: (norm) => patterns[i].test(norm) })),
     score(text) {
       const norm = normalizeSimple(text);
       const found = patterns.filter((p) => p.test(norm)).length;
@@ -1414,11 +1425,67 @@ export function askedFor(q) {
 const plainExcerpt = (text, at, chars) => buildSnippet(text, at ? [at] : [], null, chars).snippet.map(([seg]) => seg).join('');
 
 /**
+ * The best `most` rows for these words, as if what is hidden from the agent were not in the index. The index ranks what
+ * stands in the file. A word that stands only where it is hidden would lift its entry over the others, and so tell that
+ * it is there: such a word is looked for by itself and counts only where it can be seen.
+ *   words            [{ word, stands(norm) }], as `askedFor` gives them
+ *   rowsFor(words)   rows, best first, for any of the words
+ *   look             how many rows are read for a word that is hidden in some of them, before it counts as nowhere
+ *   read(row)        { key, raw, sent } — the text as it is and as it leaves — or { key, same: true } where nothing is
+ *                    hidden, or null for what may not be read, which takes no place
+ */
+export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }) {
+  const found = new Map();
+  let open = words;
+  const alone = [];
+  again: while (open.length > 0) {
+    found.clear();
+    for (const row of rowsFor(open)) {
+      const text = await read(row);
+      if (!text) continue;
+      let hidden = [];
+      if (!text.same && text.sent !== text.raw) {
+        const raw = normalizeSimple(text.raw);
+        const sent = normalizeSimple(text.sent);
+        hidden = open.filter((w) => w.stands(raw) && !w.stands(sent));
+      }
+      if (hidden.length > 0) {
+        alone.push(...hidden);
+        open = open.filter((w) => !hidden.includes(w));
+        continue again;
+      }
+      found.set(text.key, row);
+      if (found.size >= most) break;
+    }
+    break;
+  }
+  if (open.length === 0) found.clear();
+  for (const w of alone) {
+    let n = 0;
+    let looked = 0;
+    for (const row of rowsFor([w])) {
+      const text = await read(row);
+      if (!text) continue;
+      if (text.same || w.stands(normalizeSimple(text.sent))) {
+        found.set(text.key, row);
+        n += 1;
+      }
+      looked += 1;
+      if (n >= most || looked >= look) break;
+    }
+  }
+  return [...found.values()];
+}
+
+/**
  * Passages for an agent, which asks in sentences: any of the words is enough, the rarer ones count for
  * more, and a chapter gives as many of its passages as answer. `mayRead(row)` is asked for every chapter
- * and entry before anything of it is read. Returns the best first.
+ * and entry before anything of it is read, and it is searched as `asSent(text, { beside, cut })` gives it: what
+ * is hidden from the agent finds nothing either. It is left out when nothing is hidden. `isPrivate(id)` says it of a paragraph or a footnote of a chapter
+ * that may be read; it is left out when there are none. `keptBack(id)` is told of one that would have answered.
+ * Returns the best first.
  */
-export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, snippetChars = 260 }) {
+export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = null, snippetChars = 260 }) {
   const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
   const words = wordsAskedFor(raw);
   if (words.length === 0) return [];
@@ -1437,35 +1504,89 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       ? { kc: meta.kindCode[docId] || 0, wi: meta.workIdx[docId] }
       : (meta.sparseMap.get(docId) || { kc: 0, wi: 0 }));
 
-    const ranked = idx.db
-      .prepare('SELECT rowid AS id, bm25(search_fts, 4.0, 2.0, 1.0) AS rank FROM search_fts WHERE search_fts MATCH ? ORDER BY rank ASC, rowid ASC')
-      .all(words.map(({ stem, prefix }) => `"${stem}"${prefix ? '*' : ''}`).join(' OR '))
-      .map((r) => r.id);
-    if (cjk) {
-      // No spaces stand between these words, so the index does not know them one by one.
-      const seen = new Set(ranked);
-      for (const r of idx.db.prepare('SELECT doc_id FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC').all()) if (!seen.has(r.doc_id)) ranked.push(r.doc_id);
-    }
+    const rankedFor = (some) => {
+      const ranked = idx.db
+        .prepare('SELECT rowid AS id, bm25(search_fts, 4.0, 2.0, 1.0) AS rank FROM search_fts WHERE search_fts MATCH ? ORDER BY rank ASC, rowid ASC')
+        .all(some.map(({ stem, prefix }) => `"${stem}"${prefix ? '*' : ''}`).join(' OR '))
+        .map((r) => r.id);
+      if (some.some(({ stem }) => CJK_RE.test(stem))) {
+        // No spaces stand between these words, so the index does not know them one by one.
+        const seen = new Set(ranked);
+        for (const r of idx.db.prepare('SELECT doc_id FROM search_docs WHERE has_cjk = 1 ORDER BY doc_id ASC').all()) if (!seen.has(r.doc_id)) ranked.push(r.doc_id);
+      }
+      return ranked;
+    };
 
     const row = idx.db.prepare(`SELECT doc_id, ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date,
       CASE WHEN kind = 'book' THEN '' ELSE content END AS content FROM search_docs WHERE doc_id = ?`);
-    const chapters = [];
-    const entries = [];
     const mostChapters = cjk || workId ? CHAPTERS_READ_IN_ONE_BOOK : CHAPTERS_READ;
-    for (const id of ranked) {
+    /** What may be searched here: a file of the notes folder is searched with its links (memory/linked-notes.mjs). */
+    const wanted = (id, book) => {
       const { kc, wi } = of(id);
-      if (kc === 0 || (scope !== -1 && wi !== scope) || (allowedKindCodes && !allowedKindCodes.has(kc))) continue;
-      if (CODE_TO_DB_KIND[kc] === 'note-doc') continue; // a file of the notes folder is searched with its links (memory/linked-notes.mjs)
-      const list = CODE_TO_DB_KIND[kc] === 'book' ? chapters : entries;
-      if (list.length >= (list === chapters ? mostChapters : limit * 4)) {
-        if (chapters.length >= mostChapters && entries.length >= limit * 4) break;
-        continue;
-      }
-      const r = row.get(id);
-      if (r && (r.kind !== 'book' || r.text_id) && mayRead(r)) list.push(r);
-    }
+      const kind = CODE_TO_DB_KIND[kc];
+      return kc !== 0 && (scope === -1 || wi === scope) && (!allowedKindCodes || allowedKindCodes.has(kc))
+        && kind !== 'note-doc' && (kind === 'book') === book;
+    };
+    const ranked = rankedFor(words);
+    const asked = words.map((w, i) => ({ ...w, stands: (norm) => patterns[i].test(norm) }));
+    const rowsOf = (book) => (some) => (some.length === words.length ? ranked : rankedFor(some)).filter((id) => wanted(id, book));
+    const rows = new Map(); // a chapter or an entry is read once, as it leaves
 
-    const bodies = await readChaptersParallel(idx, chapters.map((r) => r.text_id));
+    /** A chapter's paragraphs and footnotes. A footnote is as private as the paragraph it stands under. */
+    const partsOf = (body) => [
+      ...(body?.blocks || []).map((b) => ({ id: b.id, text: blockPlainText(b) })),
+      ...(body?.footnotes || []).map((f) => ({ id: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', under: typeof f.block === 'string' ? f.block : null })),
+    ].map((part) => ({ ...part, raw: part.text, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
+    const read = new Map(); // the parts of a chapter that was looked into, as they leave
+    const chapters = (await rowsAsSeen(asked, {
+      most: mostChapters,
+      rowsFor: rowsOf(true),
+      async read(id) {
+        if (!rows.has(id)) {
+          const r = row.get(id);
+          let text = r?.text_id && mayRead(r) ? { key: id, row: r, same: true } : null;
+          if (text && (isPrivate || asSent)) {
+            const parts = partsOf((await readChaptersParallel(idx, [r.text_id])).get(r.text_id));
+            read.set(r.text_id, parts);
+            let sent = r;
+            if (asSent) {
+              const defined = definitionsIn(parts.map((p) => p.raw).join('\n\n')); // they hold in all its paragraphs
+              for (const p of parts) p.text = asSent(p.raw, { beside: defined });
+              sent = { ...r, title: asSent(r.title || '', { beside: defined }), subtitle: asSent(r.subtitle || '', { beside: defined }) };
+            }
+            const all = (x, some) => [x.title, x.subtitle, x.author, ...some].join(' ');
+            const raw = all(r, parts.map((p) => p.raw));
+            const seen = all(sent, parts.filter((p) => !p.shut).map((p) => p.text));
+            if (seen !== raw) text = { key: id, row: sent, raw, sent: seen };
+          }
+          rows.set(id, text);
+        }
+        return rows.get(id);
+      },
+    })).map((id) => rows.get(id).row);
+    const entries = (await rowsAsSeen(asked, {
+      most: limit * 4,
+      look: 1000, // they are all in the index, so it takes no time
+      rowsFor: rowsOf(false),
+      async read(id) {
+        if (!rows.has(id)) {
+          const r = row.get(id);
+          if (!r || !mayRead(r)) rows.set(id, null);
+          else {
+            // What a [label] in a quotation points at stands in its chapter.
+            const beside = asSent && r.kind === 'note' && r.text_id && /\[/.test(`${r.title} ${r.content}`) ? definitionsIn(partsOf((await readChaptersParallel(idx, [r.text_id])).get(r.text_id)).map((p) => p.raw).join('\n\n')) : '';
+            // Agents ask here: a note to yourself in a draft is not among what they find, nor does it find the draft.
+            const text = r.kind === 'manuscript' ? closed(struck(r.content || '', NOTES)) : r.content || '';
+            const sent = asSent ? { ...r, title: asSent(r.title || '', { beside: `${text}\n${beside}` }), subtitle: asSent(r.subtitle || '', { beside: `${text}\n${beside}` }), content: asSent(text, { beside, cut: r.kind === 'note' }) } : { ...r, content: text };
+            const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
+            rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
+          }
+        }
+        return rows.get(id);
+      },
+    })).map((id) => rows.get(id).entry);
+
+    for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id).filter((id) => !read.has(id)))) read.set(id, partsOf(body));
     const pieces = [];
     const names = new Map();
     const add = (r, ref, text, more = {}) => {
@@ -1479,19 +1600,19 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       return names.get(r);
     };
     for (const r of chapters) {
-      const body = bodies.get(r.text_id);
       const from = pieces.length;
-      for (const b of body?.blocks || []) add(r, b.id, blockPlainText(b));
-      for (const f of body?.footnotes || []) add(r, f.id, Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', { under: typeof f.block === 'string' ? f.block : null });
-      const first = body?.blocks.find((b) => blockPlainText(b).trim());
+      const all = read.get(r.text_id) || [];
+      for (const p of all) if (p.shut && patterns.some((pattern) => pattern.test(normalizeSimple(p.text)))) keptBack(p.id);
+      const parts = all.filter((p) => !p.shut);
+      for (const p of parts) add(r, p.id, p.text, { under: p.under || null });
+      const first = parts.find((p) => p.under === undefined && p.text.trim());
       // Asked for by its name alone, a chapter answers with how it begins.
       if (pieces.length === from && first && patterns.some((p) => p.test(nameOf(r)))) {
-        pieces.push({ row: r, ref: first.id, text: blockPlainText(first), has: patterns.map(() => false), whole: false });
+        pieces.push({ row: r, ref: first.id, text: first.text, has: patterns.map(() => false), whole: false });
       }
     }
     for (const r of entries) {
-      // Agents ask here: a note to yourself in a draft is not among what they find.
-      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(closed(struck(r.content || '', NOTES))) : [r.content || ''];
+      const paragraphs = r.kind === 'manuscript' ? splitParagraphs(r.content) : [r.content];
       const from = pieces.length;
       for (const p of paragraphs) add(r, r.entity_id, p);
       if (pieces.length === from) add(r, r.entity_id, r.title);
