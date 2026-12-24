@@ -124,13 +124,13 @@ try {
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {
     const whole = 'The lead found <b>twelve fathoms</b>.\n\n  Over shingle. ' + 'And on. '.repeat(200) + 'The end.';
-    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }] });
+    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }, { ref: 't-x#p-12' }] });
     await recordOutbound(dir, { agent: 'claude', items: [], promptChars: 12 });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
     equal(await sent.evaluateAll(all => all.map(x => [x.children[0].textContent, x.children[1].textContent])), [['Claude Code', 'Only your question'], ['Codex', 'The Northern Soundings']], 'Sent');
     ok(!await page.locator('.see-passage').count(), 'the words are there before you ask');
     await sent.nth(1).focus(); await page.keyboard.press('Enter'); equal(await page.locator('.see-passage p').evaluate(p => p.textContent), whole, 'The words');
-    ok(/Kept from it: Beds$/.test(await page.locator('.see-sent:visible').innerText()), 'it does not say what was kept from it');
+    ok(/Kept from it: Beds, The Northern Soundings$/.test(await page.locator('.see-sent:visible').innerText()), 'it does not say what was kept from it');
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
   });
 

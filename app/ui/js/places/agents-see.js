@@ -52,7 +52,8 @@ function named(ref, label, vaults) {
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
   if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
-  return { ref, name: (x && (x.title || x.note || x.quote)) || label || ref, under: '' };
+  const whole = !x && A.get(String(ref).split(/[:#]/)[0]); // a passage is said by what it stands in
+  return { ref, name: (x && (x.title || x.note || x.quote)) || label || (whole && whole.title) || ref, under: '' };
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
@@ -210,7 +211,7 @@ export function sent(host) {
       h('span', { class: 'see-when' }, date(dayOf(r)) + '  ' + clock(r.at)));
     const show = on => {
       body.hidden = !on; say.setAttribute('aria-expanded', String(on)); if (on) open.add(r.id); else open.delete(r.id);
-      if (on && !body.firstChild) body.append(...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(why => h('p', { class: 'see-under' }, why)), ...items.map(passage), ...(kept.length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []));
+      if (on && !body.firstChild) body.append(...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(why => h('p', { class: 'see-under' }, why)), ...items.map(passage), ...(kept.length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', x.title || '', new Set()).name))].join(', '))] : []));
       if (on && !body.firstChild) body.append(h('p', { class: 'see-under' }, 'No passages'));
     };
     if (open.has(r.id)) show(true);
