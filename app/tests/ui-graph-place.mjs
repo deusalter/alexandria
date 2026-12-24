@@ -278,7 +278,15 @@ try {
       await ready();
       await find();
       await page.keyboard.press('ArrowUp');
-      must(await page.evaluate(() => !!document.activeElement.closest('.gfoot-hits')), 'the keyboard is not in the list');
+      const listed = () => page.evaluate(() => !!document.activeElement.closest('.gfoot-hits'));
+      must(await listed(), 'the keyboard is not in the list');
+      await page.evaluate(async text => {
+        const { graphHost } = await import('/ui/js/places/graph.js'),
+          found = new Promise(r => addEventListener('message', e => e.data?.type === 'graph.found' && setTimeout(r)));
+        graphHost.post({ type: 'graph.control', op: 'find', text });
+        await found;
+      }, book.title);
+      must(await listed(), 'found again, the list has lost the keyboard');
       await stays(name, 'on what was found');
       await page.keyboard.press('Enter');
       await card.waitFor();
