@@ -176,7 +176,7 @@ await Promise.all([
   }),
   t.runner.check('Ctrl B, a word, Ctrl B: the word is bold and you go on plain; the same with italics, and both together', async () => {
     const b = 'Control+b', i = 'Control+i', p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': 'One' } });
-    for (const [keys, is] of [[[' ', b, 'two', b, ' three.'], ' **two** three.'], [[' ', b, 'two ', b, 'three.'], ' **two** three.'], [[' ', i, 'two', i, ', three.'], ' *two*, three.'], [[' ', b, i, 'two', i, b, ' three.'], ' ***two*** three.'], [[' ', b, b, 'two.'], ' two.'], [[' ', b, 'two', b, b, ' and three', b, '.'], ' **two and three**.']]) {
+    for (const [keys, is] of [[[' ', b, 'two', b, ' three.'], ' **two** three.'], [[' ', b, 'two ', b, 'three.'], ' **two** three.'], [[' ', i, 'two', i, ', three.'], ' *two*, three.'], [[' ', b, i, 'two', i, b, ' three.'], ' ***two*** three.'], [[' ', b, b, 'two.'], ' two.'], [[' ', b, 'two', b, b, ' and three', b, '.'], ' **two and three**.'], [[' ', b, 'two ', i, 'three', i, ' four', b, b, ' five', b, '.'], ' **two *three* four five**.'], [[' ', b, 'two ', i, 'three', b, ' four'], ' **two *three*** four']]) {
       await p.evaluate(() => { const e = v.state.doc.length; v.dispatch({ changes: { from: v.state.doc.toString().indexOf('One') + 3, to: e } }); at('One', 3); }); for (const k of keys) await (k === b || k === i ? p.keyboard.press(k) : p.keyboard.type(k)); equal(await ch(p, 'c1'), 'One' + is, keys.join(' '));
     }
   }),

@@ -72,7 +72,7 @@ function all({ state: st, dispatch }) {
 const emphasise = (n) => ({ state: st, dispatch }) => {
   const sign = '*'.repeat(n), want = n === 1 ? 'em' : 'strong', specs = []; let sel = null;
   let { from, to } = st.selection.main; if (from === to) {
-    const l = st.doc.lineAt(from), e = ended(l.text.slice(0, from - l.from), l.text.slice(from - l.from), n);
+    const l = st.doc.lineAt(from), e = !around(st, from).here.e && ended(l.text.slice(0, from - l.from), l.text.slice(from - l.from), n);
     if (e) { const changes = { from: from - e.back, to: from + e.ahead, insert: e.insert }; dispatch(st.update({ ...(e.back && { changes }), selection: { anchor: from + e.caret }, scrollIntoView: true, userEvent: e.back ? 'input' : 'select' })); return true; }
     const w = st.wordAt(from); if (w) ({ from, to } = w); else { const { here, lead } = around(st, from); if (here.e || here.kind === 'break' || from < here.line.from + lead) return true; dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
   for (const x of lines(st, from, to)) {

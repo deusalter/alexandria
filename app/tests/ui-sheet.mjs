@@ -164,6 +164,8 @@ try {
       [['One ', b, b, 'two.'], 'One two.'],
       [['One two', b, b], 'One two'],
       [['One ', b, 'two', b, b, ' and three', b, '.'], 'One **two and three**.'],
+      [['One ', b, 'two ', i, 'three', i, ' four', b, b, ' five', b, '.'], 'One **two *three* four five**.'],
+      [['One ', b, 'two ', i, 'three', b, ' four'], 'One **two *three*** four'],
     ]) {
       const got = await write(keys);
       must(got === is, `${keys.join(' ')}: ${JSON.stringify(got)} instead of ${JSON.stringify(is)}`);
