@@ -262,6 +262,19 @@ try {
     for (const id of ['..%2f..%2fstate', 'nothing', '%2e%2e']) assert.ok((await call('GET', `/api/compositions/${id}/file`)).status >= 400);
   });
 
+  await test('one that is kept can be changed: the agent gets it, without what was said of your things', async () => {
+    answer = JSON.stringify(MADE);
+    const from = 'harbour-in-fog-2',
+      [[kind]] = (await events(await look({ from, wish: 'warmer', nameless: true }))).slice(-1);
+    assert.equal(kind, 'done');
+    assert.match(given.prompt, /want it changed: warmer[\s\S]*"colour":"mix\(c1, c2, n1\)"/);
+    assert.ok(!/burns like a lamp|c-w-pilots|Harbour in Fog/.test(given.prompt), 'its words and titles may name what is private by now');
+    const { records: items } = await (await call('GET', '/api/privacy/outbound')).json();
+    assert.match(JSON.stringify(items[0]), /The picture you want changed/);
+    assert.equal((await look({ from: 'nothing', nameless: true })).status, 404);
+    assert.equal((await look({ from, graph: 'murmuration', nameless: true })).status, 400);
+  });
+
   await test('five kept at the same moment under one title are five', async () => {
     const all = await Promise.all(
       ['#111111', '#222222', '#333333', '#444444', '#555555'].map(fog =>
