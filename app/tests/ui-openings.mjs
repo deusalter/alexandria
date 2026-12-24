@@ -7,13 +7,13 @@ import { openReader, equal, ok } from './helpers/reader.mjs';
 const t = await openReader(['w-moby-dick', 'w-frankenstein']), { check } = t.runner, THEMES = fs.readdirSync(new URL('../ui/themes', import.meta.url)).filter((x) => fs.existsSync(new URL(`../ui/themes/${x}/theme.css`, import.meta.url)));
 const texts = path.join(t.dir, 'books', 'w-frankenstein', 'text'), third = path.join(texts, fs.readdirSync(texts).find((f) => JSON.parse(fs.readFileSync(path.join(texts, f), 'utf8')).id === 't-frankenstein-3')), text = JSON.parse(fs.readFileSync(third, 'utf8'));
 text.blocks.unshift({ id: 't-frankenstein-3:900', kind: 'image', src: 'assets/none.png', alt: 'A ship in the ice' }); fs.writeFileSync(third, JSON.stringify(text));
-const head = (p, id) => p.evaluate((id) => [...document.querySelectorAll(`.book[data-text="${id}"] .text-head > :not(.opens)`)].map((e) => e.textContent), id), drawn = (p) => p.waitForFunction(() => document.querySelector('.page.reader .opens')?.children.length);
+const head = (p, id) => p.evaluate((id) => [...document.querySelectorAll(`.book[data-text="${id}"] .text-head > :not(.opens)`)].map((e) => e.textContent), id), drawn = (p) => p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-1"] .opens')?.children.length);
 
 await t.together([
   () => check('the first page of a book says whose it is and what it is called, and only the first', async () => {
     const p = await t.page('#reader/t-moby-dick-pre-1'); equal(await head(p, 't-moby-dick-pre-1'), ['Herman Melville', 'Moby-Dick', 'or, The Whale', 'ETYMOLOGY'], 'what stands there');
-    equal(await p.evaluate(async () => { const f = AX.state.page.flow; await f.go({ textId: 't-moby-dick-1' }); return document.querySelectorAll('.book-title').length <= 1 && !document.querySelector('.book[data-text="t-moby-dick-1"] .book-title'); }), true, 'a later chapter');
-    const [by, name, chapter] = await p.evaluate(async () => { await AX.state.page.flow.go({ textId: 't-moby-dick-pre-1' }); return ['.book-by', '.book-title', '.text-title'].map((s) => parseFloat(getComputedStyle(document.querySelector('.book[data-text="t-moby-dick-pre-1"] ' + s)).fontSize)); });
+    equal(await p.evaluate(async () => { const f = AX.state.page.flow; await f.go('t-moby-dick-1'); return document.querySelectorAll('.book-title').length <= 1 && !document.querySelector('.book[data-text="t-moby-dick-1"] .book-title'); }), true, 'a later chapter');
+    const [by, name, chapter] = await p.evaluate(async () => { await AX.state.page.flow.go('t-moby-dick-pre-1'); return ['.book-by', '.book-title', '.text-title'].map((s) => parseFloat(getComputedStyle(document.querySelector('.book[data-text="t-moby-dick-pre-1"] ' + s)).fontSize)); });
     ok(name > chapter * 1.8 && chapter > by, `sizes ${by}, ${name}, ${chapter}`); await p.close();
   }),
   () => check('it is not said twice: not where the book begins with its own name, nor over its own picture', async () => {

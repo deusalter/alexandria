@@ -8,7 +8,13 @@ export function opening(el, ctx) {
   const u = scale, night = ctx.light === 'night', ink = night ? '216,209,192' : '26,25,22', red = night ? '#E36A52' : '#B32A1C', blue = night ? '134,173,226' : '39,82,143', I = ctx.initial;
   const L = -ctx.room.left, R = ctx.room.right, floor = Math.round((ctx.text?.y ?? ctx.head.h) - 22 * u), H = Math.max(floor + 14 * u, I ? I.y + I.h + 18 * u : 0), g = sheet(el, 'en-arc', L, 0, R - L, H), arc = (x, y, r, a, b) => { g.beginPath(); g.arc(x, y, r, a, b); g.stroke(); };
   const cx = ctx.head.w / 2, q = Math.min(floor - 12 * u, cx - L - 26 * u, R - cx - 26 * u), P = Math.PI, on = (r, a) => [cx + Math.cos(a) * r, floor + Math.sin(a) * r], line = (a, r1, r2) => { g.moveTo(...on(r1, a)); g.lineTo(...on(r2, a)); };
-  if (q > 90 * u) {
+  // Where a page is too narrow for the arc to go round the title, the scale lies straight above it.
+  const high = (ctx.label ?? lines[0]).y, around = Math.hypot(Math.max(...lines.map((l) => Math.max(cx - l.x, l.x + l.w - cx))), floor - high) + 10 * u;
+  if (q < around && high > 40 * u) {
+    const w = ctx.head.w, y = high - 22 * u, at = w * (ctx.part?.of > 1 ? ctx.part.n / (ctx.part.of - 1) : 1), k = w / 180; g.save(); g.beginPath(); g.rect(0, y - 16 * u, at, 16 * u); g.clip(); g.strokeStyle = `rgba(${blue},.72)`; g.lineWidth = .9 * u; g.beginPath(); for (let b = 2; b < 16; b += 3) { g.moveTo(0, y - b * u); g.lineTo(w, y - b * u); } g.stroke(); g.restore();
+    g.strokeStyle = `rgba(${ink},.82)`; for (const [step, len, wide] of [[1, 6, .6], [5, 10, .8], [10, 16, 1.1]]) { g.lineWidth = wide * u; g.beginPath(); for (let d = 0; d <= 180; d += step) { if (step === 1 && d % 5 === 0 || step === 5 && d % 10 === 0) continue; g.moveTo(d * k, y); g.lineTo(d * k, y - len * u); } g.stroke(); } g.lineWidth = 1.4 * u; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+    const x = Math.min(w - 1 * u, Math.max(1 * u, at)); g.strokeStyle = g.fillStyle = red; g.beginPath(); g.moveTo(x, y + 5 * u); g.lineTo(x, y - 20 * u); g.stroke(); g.beginPath(); g.moveTo(x, y - 16 * u); g.lineTo(x - 4.4 * u, y - 25 * u); g.lineTo(x + 4.4 * u, y - 25 * u); g.fill();
+  } else if (q > 90 * u) {
     const part = ctx.part?.of > 1 ? Math.max(.004, ctx.part.n / (ctx.part.of - 1)) : 1, there = P + P * part, inner = q - 30 * u, soft = q - 74 * u;
     // Ruled as far as the book has come: azure, in the old way of printing a colour with lines.
     g.save(); g.beginPath(); g.moveTo(...on(inner, P)); g.arc(cx, floor, q - 14 * u, P, there); g.arc(cx, floor, inner, there, P, true); g.closePath(); g.clip(); g.strokeStyle = `rgba(${blue},.72)`; g.lineWidth = .9 * u; g.beginPath(); for (let y = floor - 2 * u; y > floor - q; y -= 3 * u) { g.moveTo(cx - q, y); g.lineTo(cx + q, y); } g.stroke(); g.restore();

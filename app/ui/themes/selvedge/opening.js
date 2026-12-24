@@ -30,7 +30,7 @@ export function opening(el, ctx) {
 
   // ---------- the band ----------
   // Lozenges within lozenges, no two books the same: which thread is lifted depends only on how far a square lies from the middle of one.
-  const top = lines[0].y, q = Math.max(3, Math.round(4 * u)), rows = 17, half = 9 + Math.floor(r() * 4) * 2, bandH = rows * q, y0 = Math.round(Math.max(18 * u, (top - 34 * u - bandH) * .42)), threads = [deep, pale, gold, mid, deep, pale], rings = Array.from({ length: 7 }, () => Math.floor(r() * threads.length)).flatMap((t) => [t, t]), cross = r() < .5;
+  const top = lines[0].y, q = Math.max(2, Math.round((ctx.turned ? 3 : 4) * u)), rows = 17, half = 9 + Math.floor(r() * 4) * 2, bandH = rows * q, y0 = Math.round(Math.max(18 * u, (top - 34 * u - bandH) * .42)), threads = [deep, pale, gold, mid, deep, pale], rings = Array.from({ length: 7 }, () => Math.floor(r() * threads.length)).flatMap((t) => [t, t]), cross = r() < .5;
   g.fillStyle = dye[night ? 0 : 1]; g.fillRect(L, y0, W, bandH);
   const mid0 = Math.floor(rows / 2), from = Math.floor(L / q), to = Math.ceil(R / q);
   for (let i = from; i < to; i++) for (let k = 0; k < rows; k++) {

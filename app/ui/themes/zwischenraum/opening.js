@@ -10,8 +10,8 @@ export function opening(el, ctx) {
   const face = ctx.title.face, font = (px) => `${face.fontStyle} ${face.fontWeight} ${px}px ${face.fontFamily}`;
 
   // ---------- the slide ----------
-  if (!ctx.turned) {
-    const L = -ctx.room.left, R = ctx.room.right, H = Math.ceil(ctx.surface === 'studio' ? ctx.head.h : (ctx.text?.y ?? ctx.head.h) - 40 * u), g = sheet('z-throw', L, 0, R - L, Math.max(1, H));
+  {
+    const L = -ctx.room.left, R = ctx.room.right, H = Math.ceil(ctx.turned ? el.parentElement.offsetHeight : ctx.surface === 'studio' ? ctx.head.h : (ctx.text?.y ?? ctx.head.h) - 40 * u), g = sheet('z-throw', L, 0, R - L, Math.max(1, H));
     // The lamp stands to the left of the title and a little above it.
     const cx = lines[0].x + lines[0].w * (.28 + r() * .3), cy = lines[0].y + lines[0].h * .42, far = Math.max(R - L, H) * .72, glow = g.createRadialGradient(cx, cy, 0, cx, cy, far);
     for (const [at, a] of [[0, .2], [.24, .12], [.55, .04], [1, 0]]) glow.addColorStop(at, `rgba(196,186,162,${a})`); g.fillStyle = glow; g.fillRect(L, 0, R - L, H);
