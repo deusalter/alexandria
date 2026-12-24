@@ -74,17 +74,25 @@ export function sheet({ text, ctx, onChange, complete }) {
     stale = false;
     painted = src;
     blocks = blocksOf(src);
-    // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn.
-    const had = new Map();
-    for (const d of el.children) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
+    // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn. Those
+    // above what you wrote and those below it are known by where they stand, the others by what they say.
     const fresh = [],
       want = [],
-      mine = held();
+      mine = held(),
+      reading = blocks.map(b => b.kind + src.slice(b.start, b.end)),
+      known = new Map(), // the number of a block → the element it was
+      kids = [...el.children].filter(d => d !== end);
+    let top = 0,
+      low = 0;
+    while (top < reading.length && kids[top]?.reads === reading[top]) known.set(top, kids[top++]);
+    while (low < Math.min(reading.length, kids.length) - top && kids.at(-1 - low).reads === reading.at(-1 - low)) known.set(reading.length - 1 - low, kids.at(-1 - low++));
+    const had = new Map();
+    for (const d of kids.slice(top, kids.length - low)) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
     blocks.forEach((b, i) => {
       if (open && b.end > open.start && b.start < open.end) return void (mine.dataset.i = i); // under your hands
       if (open && b.start >= open.end && !want.includes(mine)) want.push(mine);
-      const reads = b.kind + src.slice(b.start, b.end);
-      let d = had.has(reads) && had.get(reads).shift();
+      const reads = reading[i];
+      let d = known.get(i) || had.get(reads)?.shift();
       if (!d) {
         d = draw({ ...b, start: 0, end: b.end - b.start }, src.slice(b.start, b.end), { ...ctx, tick: (at, on) => tick(d, at, on) });
         d.classList.add('md-block');

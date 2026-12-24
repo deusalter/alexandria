@@ -46,7 +46,8 @@ export const holds = (src, i, at) => said(moveSection(src, i, at)) === said(src)
 /** Where a section is once the words of the note are others: beside what changed, or, when it was moved itself, where its own
     words are now. → the block that names it, or null when that cannot be said. */
 export function whereNow(src, i, now) {
-  const me = own(src).find(x => x.i === i),
+  const was = own(src),
+    me = was.find(x => x.i === i),
     all = own(now),
     short = Math.min(src.length, now.length);
   if (!me) return null;
@@ -55,8 +56,11 @@ export function whereNow(src, i, now) {
   while (above < short && src[above] === now[above]) above++;
   while (below < short - above && src.at(-1 - below) === now.at(-1 - below)) below++;
   const at = me.from + me.words.length <= above ? me.from : me.from >= src.length - below ? me.from + now.length - src.length : null,
-    same = all.filter(x => x.words === me.words);
-  return (all.find(x => x.from === at && x.level === me.level) || (same.length === 1 && same[0]))?.i ?? null;
+    same = all.filter(x => x.words === me.words),
+    moved = same.filter(x => x.from + x.words.length > above && x.from < now.length - below),
+    line = me.from + /^.*/.exec(me.words)[0].length < above && all.find(x => x.from === me.from && x.level === me.level), // only what stands under it is another
+    only = l => l.length === 1 && l[0];
+  return (all.find(x => x.from === at && x.level === me.level) || only(same) || only(moved) || (line && !was.some(x => x !== me && x.words === line.words) && line))?.i ?? null;
 }
 
 /* list: the column. sheet: the page you write on. named: marks a first heading that only says the name of the note. */
@@ -78,7 +82,7 @@ export function outline(list, scroll, sheet, named = () => {}) {
       top = Math.min(...all.map(x => +x.tagName[1])),
       shown = all.filter(x => +x.tagName[1] <= top + (all.length > 12 ? 0 : 1)),
       here = list.querySelector('.nc-note.on'),
-      had = rows.map(r => r.el);
+      had = rows;
     for (const x of list.querySelectorAll('.nc-heads')) if (x !== box) x.remove();
     reads = all.map(x => x.tagName + x.textContent).join('\n');
     rows = [];
@@ -106,30 +110,18 @@ export function outline(list, scroll, sheet, named = () => {}) {
     mark();
     anew?.();
   }
-  /** What you press, or are at, stays under your hand: a row that says what it said is the button it was. They are known from
-      the top and from the end, since what you wrote is between the two; of the others by what they say, or by their number. */
+  /** What you press, or are at, stays under your hand: the row of a heading that is still on the page is the button it was.
+      Of the others, one you wrote anew is known by what it says, or by its number. */
   function again(had) {
-    const take = (r, i) => ([r.el] = had.splice(i, 1)),
-      left = () => rows.filter(r => !r.el);
-    for (const r of rows) {
-      if (had[0]?.textContent !== r.says) break;
-      take(r, 0);
-    }
-    for (const r of left().reverse()) {
-      if (had.at(-1)?.textContent !== r.says) break;
-      take(r, had.length - 1);
-    }
-    for (const r of left()) {
-      const i = had.findIndex(x => x.textContent === r.says);
-      if (i >= 0) take(r, i);
-    }
-    if (left().length === had.length)
-      for (const r of left()) {
-        take(r, 0);
-        r.el.textContent = r.says;
-      }
-    for (const r of left()) r.el = h('button', { type: 'button', 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' }, r.says);
-    for (const x of had) x.remove();
+    const left = () => rows.filter(r => !r.el),
+      free = () => had.filter(x => !rows.some(r => r.el === x.el)),
+      give = (r, x) => x && (r.el = x.el);
+    for (const r of rows) give(r, had.find(x => x.head === r.head));
+    for (const r of left()) give(r, free().find(x => x.says === r.says));
+    if (left().length === free().length) for (const r of left()) give(r, free()[0]);
+    for (const r of left()) r.el = h('button', { type: 'button', 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' });
+    for (const r of rows) if (r.el.textContent !== r.says) r.el.textContent = r.says;
+    for (const x of free()) x.el.remove();
   }
 
   /* Which block of the note a row names. It is asked for each time: what you write above it moves it on. */
@@ -219,12 +211,11 @@ export function outline(list, scroll, sheet, named = () => {}) {
     let row = settled(el);
     if (!row) return;
     const src = sheet.text(),
-      name = row.el.textContent,
-      k = rows.indexOf(row),
       all = sectionsOf(src),
       me = all.find(x => x.i === blockOf(row)),
       y = e.clientY;
-    let places = null,
+    let going = false, // carried, and no longer a press
+      places = null,
       land = null,
       line = null,
       last = null;
@@ -232,7 +223,8 @@ export function outline(list, scroll, sheet, named = () => {}) {
       if (!(f.buttons & 1)) return stop(); // it was let go where nobody saw it
       last = f;
       if (!places) {
-        if (Math.abs(f.clientY - y) < 5) return;
+        if (!going && Math.abs(f.clientY - y) < 5) return;
+        going = true;
         const end = rows.at(-1).el;
         places = landings(src, row).map(p => ({ ...p, y: p.row ? p.row.el.offsetTop : end.offsetTop + end.offsetHeight }));
         for (const r of rows) r.el.classList.toggle('moving', all.some(x => x.i === blockOf(r) && x.from >= me.from && x.from < me.to));
@@ -248,12 +240,11 @@ export function outline(list, scroll, sheet, named = () => {}) {
     };
     // A first save or a new name draws the outline anew: what you carry stays in your hand.
     anew = () => {
-      const f = places && last;
-      row = near(name, k);
+      row = rows.find(r => blockOf(r) === me.i);
       if (!row || sheet.text() !== src) return stop();
       places = null;
       line?.remove();
-      if (f) over(f);
+      if (going) over(last);
     };
     const stop = () => {
       anew = null;
@@ -262,16 +253,15 @@ export function outline(list, scroll, sheet, named = () => {}) {
       line?.remove();
       for (const r of rows) r.el.classList.remove('moving');
     };
-    const up = () => {
+    const up = f => {
       stop();
-      if (!places) {
-        if (el.isConnected) return;
-        see(row.head); // drawn anew under the press: no click comes
-        return row.el.focus({ preventScroll: true });
-      }
-      carried = true;
+      carried = true; // the click that follows can be for another row: the outline may have been drawn anew under the press
       setTimeout(() => (carried = false));
-      if (land && sheet.text() === src) move(row, land.at);
+      if (going) return void (land && sheet.text() === src && move(row, land.at));
+      const { left, right } = box.getBoundingClientRect();
+      if (f.clientX < left || f.clientX > right) return; // let go beside it
+      see(row.head);
+      row.el.focus({ preventScroll: true });
     };
     const esc = f => {
       if (f.key !== 'Escape') return;
