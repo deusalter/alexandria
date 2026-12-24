@@ -257,7 +257,7 @@ export async function restoreArchiveToDay(
   assertValidSnapshotId(snapshotId);
   if (undo) keepNewerFiles = true;
 
-  return withExclusiveArchiveAccess(base, () =>
+  const done = await withExclusiveArchiveAccess(base, () =>
     withHistoryLock(base, async () => {
       // Refuse a new restore if an interrupted one still needs recovery first.
       const jPath = await historyRestoreJournalPath(base);
@@ -668,6 +668,8 @@ export async function restoreArchiveToDay(
       return report;
     })
   );
+  await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+  return done;
 }
 
 export async function restoreArchiveToDaySafe(
