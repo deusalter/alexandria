@@ -144,6 +144,15 @@ try {
     await page.route('**/api/history/days/*', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ files: [of('manuscripts/ms-a/manuscript.json'), of('manuscripts/ms-a/01-opening.md'), of('manuscripts/ms-b/manuscript.json')] }) }));
     await page.reload(); await page.waitForSelector('.ad-row');
     must((await rows()).join() === 'ms-b:Changed,Opening:Changed' || (await rows()).join() === 'Opening:Changed,ms-b:Changed', (await rows()).join());
+    // A chapter you have is called what you call it: its file cannot have every sign that its title has.
+    const draft = path.join(srv.archiveDir, 'manuscripts', 'ms-a');
+    fs.mkdirSync(draft, { recursive: true });
+    fs.writeFileSync(path.join(draft, '01-opening.md'), 'It began at the weir.\n');
+    fs.writeFileSync(path.join(draft, 'manuscript.json'), JSON.stringify({ id: 'ms-a', title: 'The Weir', chapters: [{ n: 1, title: 'Why? The Opening', file: '01-opening.md' }] }));
+    await page.waitForFunction(() => window.ALEXANDRIA.manuscripts.some(m => m.id === 'ms-a'));
+    await page.reload(); await page.waitForSelector('.ad-row');
+    must((await rows()).includes('Why? The Opening:Changed'), (await rows()).join());
+    fs.rmSync(draft, { recursive: true });
     await page.unroute('**/api/history/days/*');
   });
   await runner.check('many pages of one place are not all drawn at once', async () => {

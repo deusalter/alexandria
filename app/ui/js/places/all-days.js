@@ -23,7 +23,10 @@ export function named(f) {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
     return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
   }
-  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
+  if (f.domain === 'manuscript') {
+    const draft = A.get(parts[1]), chapter = (draft?.chapters || []).find(c => c.file === parts.at(-1)); // one that is gone, or was named otherwise then, has only its file's name
+    return stem === 'manuscript' ? [draft?.title || parts[1], ''] : [chapter?.title || stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), draft?.title || ''];
+  }
   if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
   if (f.domain === 'agent-memory') return [agentName(parts[2]) || parts[2], stem];
   if (/^book/.test(f.domain)) return [A.get(parts[1])?.title || parts[1], ''];

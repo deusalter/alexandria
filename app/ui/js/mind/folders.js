@@ -526,7 +526,7 @@ export const opening = s => {
 export const asRead = s =>
   s
     .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
-    .replace(/,?\s*!?\[\[?[^\]]*$/, '') // a link the opening was cut off in
+    .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
     .replace(/(^|\s)(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?/g, '$1')
     .replace(/[*_=~]{2}|`/g, '');
 /** The folder on the page: its notes, the last one written on first. */
