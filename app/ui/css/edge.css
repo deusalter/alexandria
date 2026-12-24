@@ -59,3 +59,5 @@ a.ad-row:hover b { text-decoration: underline; text-decoration-color: var(--acce
 .db-day:is(:hover, :focus-within) .db-then { opacity: 1; }
 .db-date .db-then { right: 0; top: calc(-7 * var(--u)); } .db-day:is(:hover, :focus-within) .db-date > span:has(.db-then) { color: transparent; }
 .db-then:hover { color: var(--ink); text-decoration: underline; text-underline-offset: .22em; }
+/* With high contrast the day you are at is framed always (css/shell.css): with the keyboard on the list, by two lines. */
+@media (forced-colors: active) { .eg-list:focus-visible .eg-row[aria-selected=true] { outline: 6px double Highlight !important; outline-offset: -2px !important; } }

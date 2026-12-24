@@ -795,6 +795,8 @@ function countChangedPages(files, dayStr, manifests) {
   return changed + then.size;
 }
 
+const alike = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((k) => a[k] === b[k]);
+
 /** Every day and checkpoint, the newest first, without the pages that were forgotten since (`withoutForgotten`). */
 export async function readAllSnapshotManifests(archiveDir) {
   const daysDir = historyDaysDir(archiveDir);
@@ -802,6 +804,17 @@ export async function readAllSnapshotManifests(archiveDir) {
   const forgetting = forgettingOf(await readForgotten(archiveDir));
   const manifests = [];
   const unreadable = [];
+  // The days are nearly all alike, so an entry that two of them agree on is held once: without this an archive of some
+  // thousand pages takes hundreds of megabytes to read them all. Nobody may change an entry in place.
+  // Looked up by what it says, not by the day read before: the copies of two computers take turns, with other times.
+  const seen = new Map();
+  const once = (f) => {
+    const key = `${f.path}\0${f.sha256}\0${f.obj}\0${f.mtimeMs}\0${f.since}`;
+    const was = seen.get(key);
+    if (was && alike(was, f)) return was;
+    seen.set(key, Object.freeze(f));
+    return f;
+  };
   for (const e of entries) {
     if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
     let rec = null;
@@ -814,6 +827,7 @@ export async function readAllSnapshotManifests(archiveDir) {
     }
     if (rec && typeof rec === 'object' && typeof rec.id === 'string' && Array.isArray(rec.files)) {
       rec = withoutForgotten(rec, forgetting);
+      rec.files = rec.files.map(once);
       Object.defineProperty(rec, '_fileName', { value: e.name, enumerable: false, configurable: true });
       manifests.push(rec);
     } else {

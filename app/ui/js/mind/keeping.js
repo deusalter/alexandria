@@ -7,12 +7,14 @@ export function keeps(flush) {
   all.add(flush);
   return () => all.delete(flush);
 }
+/** Saves what every page still has, also one you have just left. What could not be saved is false. */
+export const allKept = () => Promise.all([...all].map(f => f().catch(() => false)));
 let turn = 0;
 addEventListener('alexandria:keep', async () => {
   const mine = ++turn;
   const page = document.documentElement.dataset;
   page.keeping = 'yes';
-  const done = await Promise.all([...all].map(f => f().catch(() => false)));
+  const done = await allKept();
   if (mine !== turn) return; // asked again meanwhile: the last answer counts
   if (done.includes(false)) page.keeping = 'failed';
   else delete page.keeping;
