@@ -4,7 +4,7 @@
 // put more on a line than is wanted, the space is made one that does not break, or the soft hyphen is taken out. No letter
 // is touched, no place in the text moves, and a paragraph is given back as it was before it is set again.
 import { SHY } from './hyphenate.js';
-import { offsetAt, rangeOf } from './offsets.js';
+import { offsetAt, rangeOf, runs } from './offsets.js';
 import { h } from './set.js';
 
 const HELD = '\u00A0', DASH = /[\u2013\u2014]/, HARD = /[-\u2010\u2012\u2013\u2014/\u2026]/;   // after these the browser may end a line, and cannot be kept from it
@@ -81,7 +81,17 @@ export const asWritten = (s) => s.replaceAll(SHY, '').replaceAll(HELD, ' ');
 export function makeLines() {
   let known = new Map(), face = '';
   /** As the book has it, and as the browser would set it. */
-  function free(els) { for (const el of els) { for (const g of el._held || []) if (g.shy) g.node.insertData(g.at, SHY); else g.node.replaceData(g.at, 1, ' '); el._held = null; } }
+  function free(els) {
+    for (const el of els) {
+      if (el._held?.every((g) => g.long === g.node.length && el.contains(g.node))) for (const g of el._held) if (g.shy) g.node.insertData(g.at, SHY); else g.node.replaceData(g.at, 1, ' ');
+      else if (el._held) again(el); el._held = null;
+    }
+  }
+  // Words of it were marked meanwhile, or are no longer: its text lies in other pieces now, and each gets its part of what was there.
+  function again(el) {
+    const { list } = runs(el), had = el._had; let i = 0; if (list.reduce((n, x) => n + x.len, 0) !== had.replaceAll(SHY, '').length) return;
+    for (const { node, len } of list) { const from = i; for (let n = 0; i < had.length && (n < len || had[i] === SHY); i++) if (had[i] !== SHY) n++; if (node.data !== had.slice(from, i)) node.data = had.slice(from, i); }
+  }
 
   /** Sets paragraphs of a column. letters: says when the face, its size or anything else that makes a word wider is another. */
   function set(col, els, letters) {
@@ -109,7 +119,8 @@ export function makeLines() {
         const { el, P, em, W, less } = job, dear = [], one = el.classList.contains('first') ? 1 : 0; for (const [n, cost] of el._turns || []) dear[n - one] = cost; while (less.length < dear.length) less.push(0);
         const ends = choose(P, W, less, em, dear, hair), take = []; if (!ends) continue; el._lines = ends.length + one; let a = 0, n = 0;
         for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = j + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
-        el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
+        el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
+        for (const g of el._held) g.long = g.node.length;
         const z = P[ends.at(-2)]; if (z) done.push([job, z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]);
       }
       // Did it come out as it was reckoned? The last line says so, since each begins where the one before it ends.
