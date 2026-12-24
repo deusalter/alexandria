@@ -19,7 +19,7 @@ const bookOf = p => A.get(p.workId) || A.get(A.get(chapterOfNote(p))?.workId);
 export function mount(main, r) {
   const page = h('div', { class: 'page mind errands proposed even' });
   main.append(page);
-  const seen = new Set(r.arg ? [r.arg] : []), // decided while you are here: they stay where they were
+  const seen = new Set(r.arg ? [r.arg] : []), // shown while you are here: once decided they stay where they were
     gone = new Set(); // their passage is not there any more
   let all = [],
     items = [],
@@ -39,6 +39,7 @@ export function mount(main, r) {
     if (!page.isConnected) return;
     if (proposed.failed && !proposed.list) return page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'The proposed notes could not be read.'), b('Try again', loadProposed, 'main big')));
     all = proposed.list || [];
+    for (const p of items) if (waits(p)) seen.add(p.id); // decided in another window, it stays too, and says so
     items = all.filter(p => waits(p) || seen.has(p.id) || (withLeft && isLeft(p)));
     chosen = items.find(p => p.id === (chosen?.id || r.arg)) || items[0] || null;
     if (!all.length) return page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Proposed notes'), h('a', { class: 'mbt main big', href: '#discovery' }, 'Discoveries')));

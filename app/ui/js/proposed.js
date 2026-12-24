@@ -27,11 +27,11 @@ on('proposed', () => drawLink?.());
 on('proposed:changed', () => (proposed.list || drawLink) && loadProposed());
 /** The way to them, there only while one waits. */
 export function proposedLink() {
-  const el = h('a', { class: 'mbt', href: '#proposed', hidden: true });
+  const el = h('span', { hidden: true }, h('a', { class: 'mbt', href: '#proposed' }));
   drawLink = () => {
     const n = (proposed.list || []).filter(p => p.status === 'pending').length;
     el.hidden = !n;
-    el.replaceChildren('Proposed notes ', h('span', { class: 'n' }, String(n)));
+    el.firstChild.replaceChildren('Proposed notes ', h('span', { class: 'n' }, String(n)));
   };
   drawLink();
   loadProposed(); // an agent in a window of its own tells nobody
