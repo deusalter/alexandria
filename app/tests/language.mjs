@@ -20,6 +20,7 @@ const ALLOWED = [
   /= list\([`'](i i'm|a an the) /,
   /^\s*'he her him his she ' \+$/,
   /^const SMALL = new Set\(`i me my mine he him his she her hers it /,
+  /^\s*en: 'the and of to a in that is it was i he for /,
 ];
 
 let failed = 0;

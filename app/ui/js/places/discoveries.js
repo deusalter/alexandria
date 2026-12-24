@@ -15,7 +15,7 @@ import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf 
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { toast, unread } from '../pieces.js';
+import { announce, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -121,7 +121,7 @@ function comeBack() {
 }
 const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
 on('archive:changed', () => {
-  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw());
+  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -131,7 +131,16 @@ async function answer(d, verdict, reason) {
   const was = { status: d.status, response: d.response };
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
-  redraw();
+  // The button you pressed is gone: the keyboard goes to what stands in its place.
+  let held = !!document.querySelector('.thought')?.contains(document.activeElement);
+  const drawn = () => {
+    const at = document.activeElement;
+    held ||= !!document.querySelector('.thought')?.contains(at);
+    redraw();
+    if (held && !(document.activeElement && document.activeElement !== document.body)) document.querySelector('.thought .th-acts button')?.focus({ preventScroll: true });
+  };
+  drawn();
+  announce(KINDS[verdict]);
   answered += 1;
   const req = api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
   saving = saving.then(() => req).catch(() => {});
@@ -148,7 +157,7 @@ async function answer(d, verdict, reason) {
     if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
-  if (here()) redraw();
+  if (here()) drawn();
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
 let answering = null; // { id, agent, text, ctrl }
@@ -477,7 +486,7 @@ function one(page, d) {
               redraw();
             }),
           ]
-        : [h('span', { class: 'th-verdict', role: 'status' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
+        : [h('span', { class: 'th-verdict' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
   }
