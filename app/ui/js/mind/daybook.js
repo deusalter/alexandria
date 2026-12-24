@@ -14,7 +14,7 @@ import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { offer, takesBack, useAsTemplate } from './templates.js';
-import { twoOfDay, versionHref } from '../versions.js';
+import { dayLate, twoOfDay, versionHref } from '../versions.js';
 
 export { iso, longDate };
 const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
@@ -24,6 +24,12 @@ const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 const kept = new Map();
 const place = id => '/api/memory/' + encodeURIComponent(id);
 const unsaved = k => k.text !== k.was;
+let grew = () => {}; // the days are open, and their edge is drawn again when one of them has more words or fewer
+/** How much is written on a day of yours. */
+const length = id => {
+  const k = kept.get(id), { text } = A.get(id) || {};
+  return (k && (unsaved(k) || !text) ? k.text : (text || []).join(' ')).trim().length;
+};
 
 async function opened(id) {
   const busy = () => kept.has(id) && (unsaved(kept.get(id)) || kept.get(id).busy);
@@ -36,6 +42,7 @@ async function opened(id) {
 function write(id, text) {
   const k = kept.get(id);
   k.text = text;
+  grew();
   clearTimeout(k.timer);
   k.timer = setTimeout(send, 700, k);
 }
@@ -187,18 +194,18 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     mine = fresh && fresh.date === today && (fresh.id ? fresh.arriving || (A.get(fresh.id) && (held || fresh.text.trim())) : fresh.making || held || fresh.text.trim()) ? fresh : null;
   const writing = !beside,
     own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)) && (!mine || m.id === mine.id));
-  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), (own?.text || []).join(' ').length);
+  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), () => { const id = own?.id || fresh?.id; return id ? length(id) : (fresh?.text || '').trim().length; });
   // Your words on their way: what the server may already have of them is not set beside them.
   const paragraphs = s => s.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean).join('\n\n'),
     coming = m => mine && !mine.id && mine.making && m?.date === today && paragraphs((m.text || []).join('\n\n')) === paragraphs(mine.sent);
   let from = '';
   for (const x of days) {
     if ((own && x.id === own.id) || coming(x.m)) continue;
-    if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), (x.m.text || []).join(' ').length);
+    if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), () => length(x.id));
     else {
       // Among marks a book and its chapter are named once, over all that you marked there that day.
       const here = x.date + ' ' + x.a.workId + ' ' + x.a.textId;
-      add(x, inBook(x.a, book, only === 'marks' ? (here === from ? 'said' : 'over') : 'under'), (x.a.note || x.a.quote || '').length);
+      add(x, inBook(x.a, book, only === 'marks' ? (here === from ? 'said' : 'over') : 'under'), () => (x.a.note || x.a.quote || '').length);
       from = here;
     }
   }
@@ -211,12 +218,13 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
         h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library'),
       ),
     );
-  // A day two computers wrote on leads to both.
+  // A day two computers wrote on leads to both, and one that has not come whole says so.
   const marks = () => at.forEach(({ row }) => {
-    const c = twoOfDay(row.dataset.id === 'today' ? own && own.id : row.dataset.id), link = row.querySelector('.db-two');
-    if (c && link) link.href = versionHref(c);
-    else if (c) row.querySelector('.db-date, div').append(h('a', { class: 'db-two', href: versionHref(c) }, 'Two versions'));
-    else link?.remove();
+    const id = row.dataset.id === 'today' ? own && own.id : row.dataset.id, c = twoOfDay(id), says = row.querySelector('.db-two');
+    if (c && says?.href) return void (says.href = versionHref(c));
+    if (!c && says && !says.href && dayLate(id)) return;
+    says?.remove();
+    if (c || dayLate(id)) row.querySelector('.db-date, div').append(c ? h('a', { class: 'db-two', href: versionHref(c) }, 'Two versions') : h('p', { class: 'db-two' }, 'Still arriving'));
   });
   marks();
   P.stop.push(on('versions:changed', marks));
@@ -225,7 +233,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
     import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
   }
-  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at.filter(x => x.size)); // a day with nothing on it yet has no line
+  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
     if (row) {
@@ -512,6 +520,7 @@ function writeToday(P, has) {
     fit();
     names.sync();
     if (!box.value) (f.cleared = true), (f.given = null);
+    grew();
     if (!f.id && box.value === f.given) return void (f.text = '');
     f.text = box.value;
     if (f.id) {
@@ -525,12 +534,17 @@ function writeToday(P, has) {
   return h('div', { class: 'db-new' }, box, names);
 }
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
-function foreEdge(P, scroll, at) {
-  const to = row => (scroll.scrollTop = row === at[0].row ? 0 : row.offsetTop - 60),
+function foreEdge(P, scroll, days) {
+  let first = null; // the newest day with a line
+  const to = row => (scroll.scrollTop = row === first ? 0 : row.offsetTop - 60),
     edge = h('div', { class: 'fe' }),
     draw = () => {
       if (!edge.isConnected) return;
       edge.replaceChildren();
+      P.lines = [];
+      const at = days.map(x => ({ ...x, size: x.size() })).filter(x => x.size); // a day with nothing on it yet has no line
+      if (at.length < 2) return;
+      first = at[0].row;
       const years = new Set(at.map(x => x.date.slice(0, 4))).size,
         room = Math.max(40, edge.clientHeight - years * 30),
         each = Math.max(1, Math.ceil((at.length * 3.4) / room)),
@@ -550,7 +564,6 @@ function foreEdge(P, scroll, at) {
         most = Math.max(...at.map(x => x.size), 1);
       let year = '',
         mo = '';
-      P.lines = [];
       for (let i = 0, some; i < at.length; i += some.length) {
         const d = at[i].date;
         some = at.slice(i, i + each);
@@ -611,9 +624,17 @@ function foreEdge(P, scroll, at) {
     if (n) to(n.l.some[0].row);
   });
   scroll.addEventListener('scroll', where, { passive: true });
-  if (at.length < 2) return;
   P.side.append(edge, tip);
   const watch = new ResizeObserver(draw);
   watch.observe(edge);
-  P.stop.push(() => watch.disconnect());
+  let soon = 0;
+  const later = (grew = () => {
+    clearTimeout(soon);
+    soon = setTimeout(() => edge.contains(document.activeElement) || draw(), 250);
+  });
+  P.stop.push(() => {
+    watch.disconnect();
+    clearTimeout(soon);
+    if (grew === later) grew = () => {};
+  });
 }

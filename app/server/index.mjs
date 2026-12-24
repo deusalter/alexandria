@@ -10,12 +10,16 @@ import {
   beginArchiveMutation,
   flushArchiveWatchChanges,
   endArchiveMutation,
+  tellOfFiles,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
+import { answerFor } from './writers.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
+import { followNoteRules } from './notes/moved-outside.mjs';
 import { shutdownAllOcrWorkers } from './import/ocr.mjs';
 import { resumeImportQueueIfPending, closeImportQueue } from './import/queue.mjs';
+import { closePdfWorkers } from './export/pdf.mjs';
 import { notePeerActivity, startSyncMonitor, stopSyncMonitor } from './sync/engine.mjs';
 import { enterArchiveRequest } from './archive-gate.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
@@ -42,6 +46,7 @@ import {
 } from './history/engine.mjs';
 import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
 import { recoverInterruptedReplaces } from './import/common.mjs';
+import { finishAllRenames } from './manuscripts/draft.mjs';
 import { noted } from './manuscripts/days.mjs';
 import {
   ensureDiscoveryScheduler,
@@ -60,7 +65,8 @@ function isLongRunningAgentRoute(pathname) {
     pathname === '/api/summon' ||
     pathname.startsWith('/api/summon/') ||
     pathname === '/api/arrange' ||
-    pathname.startsWith('/api/arrange/')
+    pathname.startsWith('/api/arrange/') ||
+    pathname === '/api/compositions/ask'
   );
 }
 
@@ -86,7 +92,8 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
   if (pathname === '/api/two' || pathname.startsWith('/api/two/')) return ['summons'];
   if (pathname.startsWith('/api/archive/')) return [];
-  // Templates are not indexed: saving or filling one in must not rescan the archive.
+  // Neither compositions nor templates are indexed: saving or filling one in must not rescan the archive.
+  if (pathname === '/api/compositions' || pathname.startsWith('/api/compositions/')) return [];
   if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
@@ -94,8 +101,11 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return ['memory/yours'];
   if (pathname === '/api/notes' || pathname.startsWith('/api/notes/')) return ['memory/notes'];
   if (pathname === '/api/state' || pathname.startsWith('/api/state/')) return ['state.json'];
+  // An agent may be at work in these for minutes: what is written elsewhere meanwhile must not wait for it.
   if (pathname === '/api/summon' || pathname.startsWith('/api/summon/')) return ['summons'];
+  if (pathname === '/api/conversations' || pathname.startsWith('/api/conversations/')) return ['summons'];
   if (pathname === '/api/agents' || pathname.startsWith('/api/agents/')) return ['memory/agents'];
+  if (pathname === '/api/agent-memory' || pathname.startsWith('/api/agent-memory/')) return ['memory/agents'];
   if (pathname === '/api/discoveries' || pathname.startsWith('/api/discoveries/')) return ['discoveries'];
   if (pathname === '/api/works' || pathname.startsWith('/api/works/') || pathname === '/api/import' || pathname.startsWith('/api/import/') || pathname === '/api/trash' || pathname.startsWith('/api/trash/')) {
     return ['books:meta'];
@@ -232,7 +242,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
+            beginArchiveMutation(resolvedArchiveDir, scope);
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -241,18 +251,14 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             mutationPool.add(mutationToken);
           }
           try {
-            await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+            const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote }).catch(() => {});
+            // These are in no index, but the other windows want to hear of them.
+            const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
+            const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});
+            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : isTold ? answerFor(clientId, answer, tellOnly) : answer());
           } finally {
-            if (tracksIndexMutation) {
-              try {
-                await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
-              } finally {
-                if (isMutation) {
-                  mutationPool.delete(mutationToken);
-                  settleMutation();
-                }
-              }
-            } else if (isMutation) {
+            if (isMutation) {
               mutationPool.delete(mutationToken);
               settleMutation();
             }
@@ -326,6 +332,7 @@ export async function startServer({
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
+  await finishAllRenames(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -339,6 +346,7 @@ export async function startServer({
   }
   attachArchiveEvents(resolvedArchiveDir);
   const entryRules = await followEntryRules(resolvedArchiveDir, archiveIndex);
+  const noteRules = followNoteRules(resolvedArchiveDir, archiveIndex);
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
     isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
@@ -360,11 +368,13 @@ export async function startServer({
     releasedIndex = true;
     shutdownAllOcrWorkers();
     closeImportQueue(resolvedArchiveDir);
+    closePdfWorkers().catch(() => {});
     stopHistoryScheduler(resolvedArchiveDir);
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
     entryRules.stop();
+    noteRules.stop();
     closeEventStreams(resolvedArchiveDir);
     closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
@@ -391,6 +401,8 @@ export async function startServer({
       server.listen(port, bindHost);
     });
   } catch (err) {
+    // Another Alexandria may have this archive open at that port: what its check found is not written over.
+    await stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
     releaseIndexOnce();
     throw err;
   }
@@ -418,6 +430,7 @@ export async function startServer({
           await stopCheckScheduler(resolvedArchiveDir).catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
           await entryRules.stop();
+          await noteRules.stop();
         } finally {
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);
@@ -463,6 +476,9 @@ function parseCliArgs(argv) {
       const val = arg.slice('--port='.length);
       if (!val) throw new Error('Missing value for --port.');
       port = Number(val);
+    } else {
+      // A misspelt option would otherwise start a server on the port that was not asked for.
+      throw new Error(`There is no option ${arg}. --help lists them.`);
     }
   }
 

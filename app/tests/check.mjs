@@ -98,28 +98,6 @@ await check('passes on a clean fixture covering static imports, re-exports, dyna
   }
 });
 
-await check('a screen or a sheet that comes with the start is named, with the way it got there', () => {
-  const dir = makeFixture({
-    'ui/index.html': ['<!doctype html>', '<link rel="stylesheet" href="css/shell.css">', '<link rel="stylesheet" href="css/mine.css">', '<link rel="stylesheet" data-lazy="css/gone.css">', '<script type="module" src="js/main.js"></script>'].join('\n'),
-    'ui/css/shell.css': '',
-    'ui/css/mine.css': '',
-    'ui/js/main.js': "import './frame.js';\n",
-    'ui/js/frame.js': "import '../desk/new.js';\nexport const later = () => import('../desk/later.js');\n",
-    'ui/desk/new.js': '',
-    'ui/desk/later.js': '',
-  });
-  try {
-    const res = runCheck(dir);
-    assert.equal(res.status, 1, res.output);
-    assert.match(res.output, /ui\/desk\/new\.js: comes with the start \(js\/main\.js > js\/frame\.js > desk\/new\.js\)/);
-    assert.match(res.output, /'css\/mine\.css' comes with the start/);
-    assert.match(res.output, /missing data-lazy stylesheet 'css\/gone\.css'/);
-    assert.match(res.output, /failed: 3/);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 await check('catches missing files in static import, export-from, dynamic import, and Worker with file and line numbers', () => {
   const dir = makeFixture({
     'ui/js/notes.js': [

@@ -23,7 +23,7 @@ const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'li
 export const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
 
 // ---------- is it about how things are shown, or a question about the words? ----------
-// Strong interface-arrangement commands that always route to /api/arrange even if phrased as a question.
+// Strong interface-arrangement commands that always route to /api/arrange, unless they stand in a question.
 const STRONG_ARRANGE_RE = new RegExp(
   [
     '\\bwhat\\s+bears\\s+on\\b',
@@ -91,18 +91,34 @@ const GENERAL_ARRANGE_RE = new RegExp(
 // Place-specific short commands on non-reading surfaces (library, memory, discovery).
 const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
 // On the morning page: what leads it, and what stands on it. A question is answered in words, unless it only asks politely.
-const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out|put\b.*\b(?:first|last|top|away|aside|lead|before|after|beside))\b/i;
+const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out|(?:put|move|set|bring|take)\b.*\b(?:first|last|top|bottom|foot|head|left|right|under|below|above|over|next\s+to|up|down|off|away|aside|lead|before|after|beside|back))\b/i;
 const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:tell|explain|define|translate|is|are|was|were|am|do|does|did|have|has|had|should|which|what|whose|how)\b)/is;
 
-/** True when a request is about how things are shown, not a question for an answer in words. */
+// A target for a manuscript: "ninety thousand words by March", "500 words a day".
+const AIM_RE = /\b(?:target|goal)\b.*\bwords\b|\bwords\b.*\b(?:target|goal|(?:a|per|every|each) day|daily|by (?:the |next |new |end|\d|jan|feb|mar|apr|may|june|july|aug|sep|oct|nov|dec|spring|summer|autumn|fall|winter|christmas|easter))/i;
+const ASKS_RE = /^(?:how|what|which|who|when|where|why|did|do|does|have|has|is|are|am|was|were|will|can i|should)\b/i;
+
+// Before a request these say nothing: "please could you", "hey, can you".
+const FIRST_RE = /^(?:(?:please|hey|hi|hello|ok|okay|so|and|now|then)\b[\s,]*)+(?=\S)/i;
+// Asked for, though it reads as a question: "can we have larger type?", "darker?", and in a list "what bears on exile?".
+const WISH_RE = /^(?:can|could|may)\s+(?:i|we)\s+have\b|^(?:an?\s+(?:bit|little)\s+)?(?:darker|lighter|warmer|cooler|bigger|larger|smaller|wider|narrower|quieter|calmer)\b/i;
+const PULL_RE = /^what\s+bears\s+on\b/i;
+// Asked for words: "rewrite this in a quieter style", "could you tell me how old the light is".
+const WORDS_RE = /^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(?:tell|explain|say|define|translate|describe|compare|summari[sz]e|remind|write|rewrite|rephrase|suggest|quote|name|review|critici[sz]e|comment)\b/i;
+
+/** True when a request is about how things are shown, not a question for an answer in words. What names a theme, a
+    light or an order may be about the book: a question is answered, and with its answer the agent can still arrange. */
 export function shouldArrange(request, place) {
   const line = withoutHandle(request);
   if (!line) return false;
   if (place === 'graph') return true;
+  const own = place === 'reader' || place === 'studio', plain = line.replace(FIRST_RE, ''), asks = QUESTION_RE.test(plain) && !WISH_RE.test(plain) && (own || !PULL_RE.test(plain));
+  if (place === 'studio' && !asks && AIM_RE.test(line) && !ASKS_RE.test(line) && !LITERARY_QUESTION_RE.test(line)) return true;
+  if (asks || (own && WORDS_RE.test(plain))) return false; // elsewhere "suggest another question" and "review order" are about what stands there
   if (STRONG_ARRANGE_RE.test(line)) return true;
   if (LITERARY_QUESTION_RE.test(line)) return false;
-  if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line) && !QUESTION_RE.test(line))) return true;
-  return place !== 'reader' && place !== 'studio' && LIST_SURFACE_RE.test(line);
+  if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line))) return true;
+  return !own && LIST_SURFACE_RE.test(line);
 }
 
 // ---------- what the agent is told ----------
@@ -329,15 +345,15 @@ function composeAnew(agent, request, lost) {
   const ctrl = coming = new AbortController(), here = () => state.route.surface === 'morning', name = agentName(agent);
   const none = (what = ' made no page.') => { lost?.(); toast(name + what); }, fail = () => { if (coming === ctrl) { coming = null; none(); } };
   toast('Asked ' + name + '.');
-  const now = arrangeState('morning');
+  const now = arrangeState('morning'), worn = () => state.theme + ' ' + state.light, was = worn();
   if (standing) now.state.morningPage = standing;
   askServer('/api/arrange', { agent, request, ...now }, {
     ctrl, otherwise: 'progress', onFail: fail, unfinished: fail,
     onEvent(kind, data) {
       if (kind !== 'done') return false;
       if (coming !== ctrl) return true;
-      const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose', look = d => d.verb === 'theme.switch';
-      const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : look(d) || here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
+      const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose', chose = worn() !== was; // you put on another theme or light yourself since: it stays
+      const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : d.verb === 'theme.switch' ? !chose : here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
       const lay = () => (list.length ? hand.direct(list, { stay: true }) : []);
       coming = null;
       Promise.resolve(here() ? travel(lay) : lay()).then(did => {

@@ -17,4 +17,11 @@ await t.runner.check('the space above a heading is at least twice the space belo
   const seen = await p.evaluate(() => [...document.querySelectorAll('.sheet > [data-after]')].map((x) => { const [a, r, b] = [x.previousElementSibling, x, x.nextElementSibling].map((y) => y.getBoundingClientRect()); return [`${x.localName} ${x.className} after ${x.dataset.after}`, Math.round(r.top - a.bottom), Math.round(b.top - r.bottom)]; }));
   const wrong = seen.filter(([, above, below]) => below <= 0 || above < below * 2); ok(seen.length === 40 && !wrong.length, `${seen.length} headings, wrong: ${JSON.stringify(wrong)}`);
 });
+await t.runner.check('it is so in a callout, in a quotation and in a note shown within another too', async () => {
+  const inner = (n) => `<p>Above it.</p><h${n} class="in">A heading</h${n}><p>Its words.</p><p>And more.</p>`, all = [2, 3, 4, 5, 6].map(inner).join('');
+  const q = await t.page({ body: `<div class="mind"><div class="sheet"><blockquote class="md-block md-call"><p class="md-call-name">Note</p><div class="md-call-body">${all}</div></blockquote><blockquote class="md-block">${all}</blockquote><div class="md-block md-embed" data-kind="note"><div class="md-embed-body">${all}</div></div></div></div>` });
+  const seen = await q.evaluate(() => [...document.querySelectorAll('.in')].map((x) => { const [a, r, b, c] = [x.previousElementSibling, x, x.nextElementSibling, x.nextElementSibling.nextElementSibling].map((y) => y.getBoundingClientRect()); return [`${x.localName} in ${x.parentElement.className}`, Math.round(r.top - a.bottom), Math.round(b.top - r.bottom), Math.round(c.top - b.bottom)]; }));
+  const wrong = seen.filter(([, above, below, between]) => below <= 0 || above < below * 2 || between <= 0); ok(seen.length === 15 && !wrong.length, `${seen.length} headings, wrong: ${JSON.stringify(wrong)}`);
+  const first = await q.evaluate(() => ['md-call-body', 'md-embed-body'].flatMap((c) => [2, 3, 4, 5, 6].map((n) => { const box = document.querySelector('.' + c); box.innerHTML = `<h${n}>First</h${n}><p>Its words.</p>`; return getComputedStyle(box.firstChild).marginTop; }))); ok(first.every((x) => x === '0px'), 'the first of them stands off from its top: ' + first);
+});
 await t.finish();

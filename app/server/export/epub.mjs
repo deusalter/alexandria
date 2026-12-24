@@ -223,6 +223,7 @@ body {
   font-kerning: normal;
   widows: 2;
   orphans: 2;
+  overflow-wrap: break-word;
 }
 
 section.chapter {

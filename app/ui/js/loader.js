@@ -1,6 +1,7 @@
 /* What loads only when it is wanted: a screen's modules and sheets, and the themes you are not wearing.
    index.html lists every stylesheet where it stands in the cascade. One marked data-lazy has no address until it is
    wanted, so the order is the same whenever it comes. */
+import { looks } from './dom.js';
 import { places } from './places/index.js';
 
 const links = () => [...document.querySelectorAll('link[data-lazy]')];
@@ -35,21 +36,27 @@ function wanted(name) {
   const spec = places[name];
   return links().filter(l => {
     const href = l.dataset.lazy;
-    if (!spec.css) return true;
-    return href.startsWith('themes/') ? spec.themes : spec.css.includes(href.slice('css/'.length, -'.css'.length));
+    if (href.startsWith('themes/')) return spec.themes || !spec.css;
+    return !spec.css || spec.css.includes(href.slice('css/'.length, -'.css'.length));
   });
+}
+
+/** Brings them: the ones index.html lists where they stand there, and one it does not list as js/dom.js puts it. */
+function dressed(name) {
+  const unlisted = (places[name].css || []).filter(n => !document.querySelector(`link[href="css/${n}.css"], link[data-lazy="css/${n}.css"]`));
+  return [...wanted(name).map(sheet), ...unlisted.map(n => looks(n))];
 }
 
 /** A screen's module, once everything it needs has been here. A sheet of its that failed is asked for again. */
 export function screen(name) {
-  if (here.has(name)) wanted(name).forEach(sheet);
+  if (here.has(name)) dressed(name).forEach(p => p?.catch(() => {}));
   return here.get(name);
 }
 
 export function fetchScreen(name) {
   if (!fetching.has(name)) {
     const spec = places[name], module = spec.mount ? spec : spec.load();
-    fetching.set(name, Promise.all([module, ...wanted(name).map(sheet)]).then(([m]) => (here.set(name, m), m))
+    fetching.set(name, Promise.all([module, ...dressed(name)]).then(([m]) => (here.set(name, m), m))
       .catch(e => { fetching.delete(name); throw e; }));
   }
   return fetching.get(name);

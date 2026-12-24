@@ -91,6 +91,9 @@ try {
     assert.equal(startup.graphOnDemand, true, 'lean startup must defer graph construction');
     assert.ok(startup.domNodes < 500, `Library DOM bloated: ${startup.domNodes} nodes (limit 500)`);
     // Lazy startup (ui/js/loader.js): the shell, the worn theme and the opening screen, and every theme's small script.
+    // What you open now and then comes when you first do.
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|desk\/(press|bringin)|themes\/\w+\/strand|js\/caret)\.js|\/css\/people\.css/.test(r));
+    assert.deepEqual(early, [], 'fetched before anybody opened it');
     assert.ok(requests.length <= 120, `Open made ${requests.length} requests (limit 120): ${requests.map((r) => r.split('?')[0]).join(' ')}`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
@@ -277,6 +280,8 @@ try {
     );
     const idleScriptMs = (await getScriptMs()) - idleScriptBefore;
     const idleReqs = requests.slice(beforeIdle).filter((r) => r.startsWith('/api/'));
+    // The server looks through the archive once, a moment after the start, and the page asks what it found: once is no poll.
+    if (idleReqs.includes('/api/archive/check')) idleReqs.splice(idleReqs.indexOf('/api/archive/check'), 1);
     assert.equal(rafCount, 0, `Idle Library ran ${rafCount} rAF callbacks in 1.5 s`);
     assert.equal(idleReqs.length, 0, `Idle Library polled API: ${idleReqs.join(', ')}`);
     assert.ok(idleScriptMs < 150, `Idle Library spent ${Math.round(idleScriptMs)} ms of script work in 1.5 s (limit 150 ms)`);

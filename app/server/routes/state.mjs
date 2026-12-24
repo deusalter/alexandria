@@ -15,8 +15,7 @@ export const routes = [
     path: '/api/state',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const state = await putState(archiveDir, body);
-      sendJson(res, 200, wrapState(state));
+      sendJson(res, 200, await putState(archiveDir, body));
     },
   },
 ];

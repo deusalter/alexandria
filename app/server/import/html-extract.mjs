@@ -3,6 +3,7 @@ import { parseDocument } from 'htmlparser2';
 import {
   httpError,
   collapseProseWhitespace,
+  unwrapEast,
   detectDirection,
   normalizeRanges,
   normalizeReadings,
@@ -336,6 +337,153 @@ export function isFootnoteContainerNode(node) {
   return false;
 }
 
+// Takes a printed mark out of its line, with the space before it. Where the next word begins right after the mark
+// ("as [66]Tully", "as[66]Tully") one space stays, or two words would become one. Scripts written without spaces keep none.
+const WORD_WITH_SPACES_RE = /(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\p{N}]/u;
+export function cutMarker(text, { markerStart, markerEnd }) {
+  // What began with its mark begins with its first word.
+  if (!markerStart || text[markerStart - 1] === '\n') while (/[^\S\n]/.test(text[markerEnd] || '')) markerEnd++;
+  const spaced = /\s/.test(text[markerStart] || '');
+  const joins = spaced
+    ? /[^\s.,;:!?)\]”’»…]/u.test(text[markerEnd] || '')
+    : WORD_WITH_SPACES_RE.test(text[markerStart - 1] || '') && WORD_WITH_SPACES_RE.test(text[markerEnd] || '');
+  const delStart = markerStart + (joins ? 1 : 0);
+  const delLen = Math.max(0, markerEnd - delStart);
+  const before = joins && !spaced ? text.slice(0, markerStart) + ' ' : text.slice(0, delStart);
+  return { text: before + text.slice(markerEnd), delStart, delLen };
+}
+
+// ---------- Notes that no name gives away ----------
+
+// Older books write their notes as plain paragraphs. What tells them from the text is that they are called: somewhere
+// before them a short mark, "66" or "[66]", is a link to them, and they begin with that same mark. All such links of the
+// files given to it, in reading order: `file#fragment` -> [{ mark, id, file, at, inText }]. `id` is where the call itself
+// can be found again, `file` and `at` where it stands, `inText` that words stand before it in its line.
+const CALL_RE = /<a\b([^>]*)>((?:(?!<\/?a\b)[\s\S]){0,160}?)<\/a\s*>/gi;
+const MARK_RE = /^[[(]?\s*(\d{1,5}[a-z]?|[*†‡§]{1,5}|[a-z])\s*[\])]?$/i;
+const LINE_START_RE = /^[\s\S]*<\/?(?:p|div|li|ul|ol|dl|dt|dd|h[1-6]|br|hr|table|tr|td|th|blockquote|pre|section|aside|body)\b[^>]*>/i;
+export function collectNoteCalls(html, sourcePath = '', out = new Map()) {
+  const attr = (attrs, name) => { const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(attrs); return m ? (m[1] ?? m[2]).trim() : ''; };
+  const src = String(html || '').replace(/<!--[\s\S]*?-->/g, (said) => ' '.repeat(said.length));   // what stands in a remark calls nothing
+  out.files ??= new Map();
+  if (!out.files.has(sourcePath.toLowerCase())) out.files.set(sourcePath.toLowerCase(), out.files.size);
+  const file = out.files.get(sourcePath.toLowerCase());
+  for (const m of src.matchAll(CALL_RE)) {
+    const said = m[2].includes('&') ? extractPlainTextSimple({ type: 'tag', name: 'a', children: parseDocument(m[2], { decodeEntities: true }).children }) : m[2].replace(/<[^>]*>/g, '');
+    const mark = MARK_RE.exec(said.trim())?.[1];
+    const to = mark && resolveHrefTarget(sourcePath, attr(m[1], 'href'));
+    if (!to) continue;
+    const key = `${to.targetPath.toLowerCase()}#${to.frag}`;
+    if (!out.has(key)) out.set(key, []);
+    const line = src.slice(Math.max(0, m.index - 400), m.index).replace(/^[^<>]*>/, '').replace(LINE_START_RE, '').replace(/<[^>]*>/g, '');
+    out.get(key).push({ mark, id: attr(m[1], 'id') || attr(m[1], 'name'), file, at: m.index, inText: /\p{L}/u.test(line) });
+  }
+  return out;
+}
+
+const NOTE_NAME_RE = /(?:fn|foot|note|rear)/i;
+const FIRST_MARK_RE = /^[[(]?\s*(?:(?:foot)?note\s+)?(\d{1,5}[a-z]?|[*†‡§]{1,5}|[a-z])(?![\p{L}\p{N}]|[.,:/–-]\d)\s*[\])]?\s*[.:)]?\s*(\(\s*(?:return)?\s*\)|\breturn\b)?\s*/iu;
+// The mark a note begins with, all of it that is not the note: "66 (return) ", "[66] ", "66. ".
+function markAtStart(node, text, mark) {
+  const m = FIRST_MARK_RE.exec(text);
+  if (!m || m[1].toLowerCase() !== mark.toLowerCase()) return null;
+  // "a" can be a mark, and the first word of the note: it is a mark when a sign follows it or it stands by itself in the page.
+  if (/^[a-z]$/i.test(m[1]) && (m[1] !== mark || !(m[2] || /[\]).:]\s*$/.test(m[0]) || firstPiece(node).replace(/[[\]()\s]/g, '') === mark))) return null;
+  return { length: m[0].length, returns: Boolean(m[2]) };
+}
+const firstPiece = (node) => { if (node.type === 'text') return node.data.trim(); for (const ch of node.children || []) { const t = firstPiece(ch); if (t) return t; } return ''; };
+
+const textBlocks = (node) => (node.children || []).filter((ch) => BLOCK_DESCENDANT_TAGS.has(tagName(ch)) && extractPlainTextSimple(ch).trim());
+
+// The ids that stand before the first word of an element, and that of a link which is itself that first word; those
+// inside one of the blocks `apart` are not its own.
+function leadingIds(node, apart, out = []) {
+  const id = getAttr(node, 'id').trim();
+  if (id) out.push(id);
+  if (tagName(node) === 'a' && getAttr(node, 'name').trim()) out.push(getAttr(node, 'name').trim());
+  for (const ch of node.children || []) {
+    if (apart.includes(ch)) return null;
+    if (ch.type === 'text') { if (ch.data?.trim()) return null; continue; }
+    if (isElement(ch) && !FORBIDDEN_TAGS.has(tagName(ch)) && !leadingIds(ch, apart, out)) return null;
+  }
+  return out;
+}
+
+// The ids after the last word: Gutenberg sometimes ends one paragraph with the anchor of the next.
+function trailingIds(node) {
+  const out = [];
+  const back = (n) => {
+    for (const ch of [...(n.children || [])].reverse()) {
+      if (ch.type === 'text') { if (ch.data?.trim()) return false; continue; }
+      if (!isElement(ch)) continue;
+      if (extractPlainTextSimple(ch).trim()) return back(ch) && false;
+      out.push(...collectAnchorIds(ch));
+    }
+    return true;
+  };
+  back(node);
+  return out;
+}
+
+// Many of these notes stand in brackets: "66 (return) [ … ]". How many are still open at the end of a text (fewer than
+// none: more are closed than opened), and where the one that opens at `from` is closed.
+const openBrackets = (text) => (text.match(/\[/g) || []).length - (text.match(/\]/g) || []).length;
+function bracketEnd(text, from = 0) {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === '[') depth++;
+    else if (text[i] === ']' && --depth <= 0) return i;
+  }
+  return -1;
+}
+const NOTE_FRONT_RE = /^\s*\S{1,8}\s*\(\s*return\s*\)\s*(?=\[)/i;
+
+// The mark a paragraph is called by, when it is a note.
+function calledNoteMark(node, before, calls, sourcePath) {
+  if (!calls?.size || !/^(?:p|div|li|aside|dd)$/.test(tagName(node))) return '';
+  const file = sourcePath.toLowerCase(), nth = calls.files.get(file);
+  // A note comes after the words that call it. The link at its beginning leads back to them: it calls nothing, also
+  // when they are the first words of their paragraph.
+  const here = (id) => (calls.get(`${file}#${id}`) || []).filter((c) => (c.file === nth ? c.at < node.startIndex : c.file < nth));
+  // What holds several paragraphs is a note by a name of its own, or when its mark stands before them all or one bracket
+  // holds them all: else each of them is looked at by itself.
+  let inner = node, blocks = textBlocks(node);
+  while (blocks.length === 1) { inner = blocks[0]; blocks = textBlocks(inner); }
+  const several = blocks.length > 1, own = [];
+  leadingIds(node, several ? blocks : [], own);
+  const ids = [...new Set([...(several ? [] : before), ...own])].filter((id) => here(id).length);
+  if (!ids.length) return '';
+  const text = collapseProseWhitespace(extractPlainTextSimple(node));
+  let mark = '';
+  for (const id of ids) {
+    for (const call of here(id)) {
+      const said = markAtStart(node, text, call.mark);
+      if (!said || !text.slice(said.length).trim()) continue;
+      // A numbered paragraph can be pointed to by its number too: a note is called one, or leads back to its call.
+      if (NOTE_NAME_RE.test(id) || (call.id && call.inText && leadsBack(node, call.id))) mark = call.mark;
+    }
+  }
+  if (!mark || countElements(node, (el) => HEADING_TAGS.has(tagName(el)))) return '';
+  // What holds several notes is not one, nor what goes on after the bracket of its note.
+  const next = trailingIds(node), front = several && NOTE_FRONT_RE.exec(text);
+  if ([...collectAnchorIds(node)].some((id) => !ids.includes(id) && !next.includes(id) && here(id).length)) return '';
+  if (!several) return mark;
+  const end = front ? bracketEnd(text, front[0].length) : -1;
+  return end === text.length - 1 || (end < 0 && (ids.includes(getAttr(node, 'id').trim()) || wordBefore(node, blocks[0]))) ? mark : '';
+}
+// Whether a word stands in an element before this one in it (null: it is not in it, and there is none).
+function wordBefore(node, stop) {
+  for (const ch of node.children || []) {
+    const found = ch === stop ? false : ch.type === 'text' ? ch.data.trim() !== '' || null : wordBefore(ch, stop);
+    if (found !== null) return found;
+  }
+  return null;
+}
+const leadsBack = (node, id) => countElements(node, (el) => tagName(el) === 'a' && getAttr(el, 'href').endsWith('#' + id)) > 0;
+
+/** A title as it is compared: "Notes to Book One" and "NOTES TO BOOK ONE" are the same. */
+export const sameTitle = (text) => collapseProseWhitespace(String(text || '')).toLowerCase();
+
 export function isFootnotesWrapperNode(node) {
   if (!isElement(node)) return false;
   const classes = getClasses(node);
@@ -542,16 +690,22 @@ function getImageSrcFromNode(node, cssHints = null) {
 
 // A first letter set in a block of its own, over the paragraph it begins (`<div class="initial"><img alt="O"></div>`
 // and then `<p>ld Roger…`), goes to the head of that paragraph: it is the first letter of its first word.
-function joinLoneInitial(block, next, cssHints) {
-  if (!['div', 'p'].includes(tagName(block)) || !next || tagName(next) !== 'p') return false;
+// times: how often a word stands in the book. twoWords: whether this letter is a word of its own before that one.
+function joinLoneInitial(block, next, cssHints, times, twoWords) {
+  const words = (el) => { const first = el.children?.find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim())); return tagName(el) === 'p' || (tagName(el) === 'div' && !!first && (!isElement(first) || /^(?:span|i|em|b|strong|small|big|a)$/.test(tagName(first)))); };
+  if (!['div', 'p'].includes(tagName(block)) || !next || !words(next)) return false;
   const inside = (block.children || []).filter((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
   const letter = inside.length === 1 && isElement(inside[0]) ? inside[0] : null;
   if (!letter) return false;
   const image = tagName(letter) === 'img';
-  if (!(isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints))) return false;
+  const named = isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints);
+  if (!named && !image) return false;
   const said = collapseProseWhitespace(image ? getAttr(letter, 'alt') : extractPlainTextSimple(letter));
   const rest = extractPlainTextSimple(next).replace(/^[\s“"‘'«]+/, '');
   if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\p{L}/u.test(rest)) return false;
+  // Any picture that is called by one letter is the first of a word, when the paragraph goes on in the middle of one.
+  // Of "T was" too, where the letter left is no word, and stands nowhere else or the book has "it".
+  if (!named && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(/^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
   // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
   if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
@@ -561,6 +715,8 @@ function joinLoneInitial(block, next, cssHints) {
   }
   // Away from its block it must still be known for the first letter, or a picture saying “É” would be only a picture.
   if (!isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
+  // "A" and "LARGE" are two words, "A" and "LICE" are one.
+  if (twoWords(said.at(-1), /^[\p{L}’']+/u.exec(rest)?.[0] || '')) { letter.apart = true; next.children.unshift({ type: 'text', data: ' ', parent: next }); }
   next.children.unshift(letter); letter.parent = next;
   return true;
 }
@@ -619,7 +775,8 @@ const readingText = (n) => n.type === 'text' ? n.data || '' : (n.children || [])
 // Note: Footnote marker text is KEPT in `text` with exact `[markerStart, markerEnd)` offsets,
 // so `epub.mjs` strips it ONLY when the reference actually resolves to a real footnote!
 
-function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
+// twoWords: whether a letter is a word of its own before the word after it, where that is known.
+function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = null } = {}) {
   if (!preserveBreaks) {
     let out = '';
     const emRanges = [];
@@ -672,7 +829,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
         }
         continue;
       }
-      const str = stripSoftHyphens(seg.text || '').replace(/\u00A0/g, ' ');
+      const str = unwrapEast(stripSoftHyphens(seg.text || '')).replace(/\u00A0/g, ' ');
       for (let i = 0; i < str.length; i++) {
         const ch = str[i];
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
@@ -696,7 +853,10 @@ function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
             // Do not insert a spurious space right after a dropcap letter before the rest of the word
             // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
             // A letter that is a word of its own keeps the space the source has after it: "A wonderful", "I was".
-            const itsOwnWord = spaceOutsideDropcap && !spaceBreaksLine && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
+            // Where the source breaks its line there, the book's other words say whether it is one: "hope" is a word, "fter" is none.
+            const goesOn = spaceBreaksLine && twoWords ? /^[\p{L}’']+/u.exec(str.slice(i))?.[0] || '' : '';
+            const apart = !spaceBreaksLine || (goesOn !== '' && twoWords(out.at(-1), goesOn));
+            const itsOwnWord = spaceOutsideDropcap && apart && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
             const suppressAfterDropcap = !itsOwnWord && dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
             if (!suppressAfterDropcap) {
               pushChar(' ', {
@@ -942,7 +1102,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
           strong: state.strong,
           sc: state.sc,
           dropcap: true,
-          drawn: true,
+          drawn: !n.apart,
           dropcapImage: imgRef,
           indent: state.indent,
         });
@@ -1054,7 +1214,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
   for (const n of nodeList) {
     walk(n, { em: false, strong: false, sc: false, dropcap: false, dropcapImage: null, indent: 0, inSup: false });
   }
-  const result = normalizeSegmentList(segments, { preserveBreaks });
+  const result = normalizeSegmentList(segments, { preserveBreaks, twoWords: opts.twoWords });
   if (fnHrefs && result.refMarks && result.refMarks.length > 0) {
     fnHrefs.push(...result.refMarks);
   }
@@ -1085,8 +1245,9 @@ export function looksLikeVerseParagraph(pNode, cssHints = null) {
 
 // ---------- Footnote Extractor (multi-paragraph, lists, tables, pre, bare text) ----------
 
-export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null, extraIds = [] } = {}) {
+export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null, extraIds = [], called = '' } = {}) {
   const idSet = collectAnchorIds(fnNode);
+  if (called) for (const id of trailingIds(fnNode)) idSet.delete(id);   // the name of what comes after it
   for (const eid of extraIds) if (eid) idSet.add(eid);
   const ids = [...idSet];
   const primaryId = getAttr(fnNode, 'id').trim() || ids[0] || '';
@@ -1174,10 +1335,18 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     return shifted;
   };
 
+  const cutFront = (p, n, text = p.text.slice(n)) => {
+    return { text, em: shiftRanges(p.em, n, text.length), strong: shiftRanges(p.strong, n, text.length), sc: shiftRanges(p.sc, n, text.length), ruby: shiftRanges(p.ruby, n, text.length) };
+  };
   let mark = '*';
   const first = rawParas[0];
+  const calledBy = called ? markAtStart(fnNode, first.text, called) : null;
   let m = first.text.match(/^(\*+|†|‡|§|\[\d+\]|\[\*+\]|\(\d+\)|Footnote\s+\d+:?|\d+[.)])\s+([\s\S]+)$/i);
-  if (m) {
+  if (calledBy) {
+    mark = called;
+    rawParas[0] = cutFront(first, calledBy.length);
+    if (!rawParas[0].text && rawParas.length > 1) rawParas.shift();
+  } else if (m) {
     mark = m[1].replace(/^Footnote\s+/i, '').replace(/[:.)]+$/, '').replace(/^\[(.*)\]$/, '$1').trim() || '*';
     const newText = m[2].trim();
     const delta = first.text.length - newText.length;
@@ -1194,6 +1363,18 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
   } else if (primaryId) {
     const idNum = primaryId.match(/(\d+)$/);
     if (idNum) mark = idNum[1];
+  }
+
+  // Gutenberg sets some of its notes in brackets of its own, "[ … ]" or "[Footnote 66: … ]": they are not the book's.
+  const wrapped = (calledBy?.returns ? /^\[\s*(?:Footnote\s+\S+?:\s*)?/i : /^\[(?:\s+(?=\S)|\s*$|\s*Footnote\s+\S+?:\s*)/i).exec(rawParas[0]?.text || '');
+  if (wrapped) {
+    const all = rawParas.map((p) => p.text).join('\n').trimEnd(), closes = bracketEnd(all), last = rawParas.length - 1;
+    const shut = closes === all.length - 1 || (all.endsWith(']') && openBrackets(all) < 0);   // a stray "]" inside it does not end it
+    if (closes < 0 || shut) {
+      if (shut) rawParas[last] = cutFront(rawParas[last], 0, rawParas[last].text.trimEnd().slice(0, -1).trimEnd());
+      rawParas[0] = cutFront(rawParas[0], wrapped[0].length);
+      if (!rawParas[0].text && last) rawParas.shift();
+    }
   }
 
   if (rawParas.length) {
@@ -1256,7 +1437,7 @@ function extractTableBlock(tableNode, opts) {
 
   // Skip TOC / List-of-Illustrations link grids
   if (linkCount >= 5 && linkCount >= rowNodes.length) {
-    return { skip: true };
+    return { skip: true, links: linkCount };
   }
 
   const headers = [];
@@ -1454,6 +1635,19 @@ function isInternalLinkOnlyNode(node, longest = 140, share = 0.7) {
   return linkText.length >= full.length * share;
 }
 
+/** Whether this begins with a link into the book, and goes on: an entry of the contents that says what is in the chapter. */
+function beginsWithLink(node) {
+  const first = (n) => { for (const ch of n.children || []) { if (isElement(ch) ? tagName(ch) === 'a' && extractPlainTextSimple(ch).trim() : (ch.data || '').trim()) return ch; const inside = isElement(ch) && first(ch); if (inside) return inside; } return null; };
+  const a = first(node); return !!a && isElement(a) && !!getAttr(a, 'href') && !/^(?:https?:|mailto:)/i.test(getAttr(a, 'href').trim());
+}
+
+/** The anchor that the first link in here leads to. */
+function anchorLedTo(node) {
+  if (tagName(node) === 'a') return getAttr(node, 'href').split('#')[1] || '';
+  for (const ch of node.children || []) { const to = isElement(ch) && anchorLedTo(ch); if (to) return to; }
+  return '';
+}
+
 // ---------- Main HTML/XHTML Document Extractor ----------
 
 export function extractHtmlDocument(html, {
@@ -1463,8 +1657,12 @@ export function extractHtmlDocument(html, {
   defaultDir = '',
   defaultLang = '',
   budget = null,
+  lists = false, // whether to say where a list was left out that only leads into the book: { kind: 'list', had: its anchors }
+  noteCalls = new Map(),   // collectNoteCalls of the whole book, from who puts the notes beside their words afterwards
+  timesInBook = null,      // how often a word stands in the whole book, where this is one file of several
+  isWord = () => true,     // whether there is such a word; who does not know says yes, and a first letter stays with what follows it
 } = {}) {
-  const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
+  const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true, withStartIndices: true });
   assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, sourcePath || 'HTML document');
   const mergedCss = collectInlineStyles(doc, cssHints || createEmptyCssHints());
 
@@ -1496,6 +1694,20 @@ export function extractHtmlDocument(html, {
   const bodyEpubTypes = getEpubType(body);
   const bodyClasses = getClasses(body);
 
+  let counted = null;
+  const times = (word) => {
+    if (timesInBook) return timesInBook(word);
+    if (!counted) {
+      counted = new Map(); const said = [];
+      (function hear(n) { for (const c of n.children || []) if (c.type === 'text') said.push(c.data); else if (isElement(c) && !FORBIDDEN_TAGS.has(tagName(c))) { const apart = /^(?:div|p|h\d|li|td|br)$/.test(tagName(c)) ? ' ' : ''; said.push(apart); hear(c); said.push(apart); } })(body);
+      for (const [w] of said.join('').toLowerCase().matchAll(/[\p{L}’']+/gu)) counted.set(w, (counted.get(w) || 0) + 1);
+    }
+    return counted.get(word.toLowerCase()) || 0;
+  };
+  // "A" before "LARGE" is a word of its own: the book has "large" elsewhere, and there is no "alarge", in it or in the
+  // language. Where both could be, "ALONG" and "A LONG", nothing is changed.
+  const twoWords = (letter, word) => /^[AIOÀY]$/u.test(letter) && times(word) > 1 && !times(letter + word) && !isWord((letter + word).toLowerCase());
+
   // Step 1: Collect all footnote nodes (carrying preceding empty anchor IDs like `<p><a id="linknote-1"/></p>`!)
   const footnoteNodeSet = new Set();
   const footnoteByNode = new Map();
@@ -1503,8 +1715,8 @@ export function extractHtmlDocument(html, {
   const footnoteById = new Map();
   let domCounter = 0;
 
-  function registerFootnote(node, extraIds = []) {
-    const entry = extractFootnoteEntry(node, { sourcePath, cssHints: mergedCss, extraIds });
+  function registerFootnote(node, extraIds = [], called = '') {
+    const entry = extractFootnoteEntry(node, { sourcePath, cssHints: mergedCss, extraIds, called });
     if (entry) {
       const fnChars = entry.paragraphs.reduce((sum, p) => sum + p.length, 0);
       chargeBudget(entry.paragraphs.length, fnChars);
@@ -1518,9 +1730,46 @@ export function extractHtmlDocument(html, {
     return entry;
   }
 
-  function collectFootnotesInChildren(parent) {
+  const isCalled = (id) => noteCalls.has(`${sourcePath.toLowerCase()}#${id}`);
+  // A note that opens a bracket and does not close it goes on in the paragraphs after it, up to the one that does.
+  const taken = new Set(), namesAfter = new Map();   // a note -> the names at its end, which are those of what follows
+  function restOfNote(node) {
+    const plain = (n) => collapseProseWhitespace(extractPlainTextSimple(n)), text = plain(node);
+    const front = /^\S{1,8}\s*(?:\(\s*return\s*\))?\s*(?=\[(?:\s|$|Footnote))/i.exec(text);
+    let open = front ? openBrackets(text.slice(front[0].length)) : 0;
+    if (open <= 0) return [];
+    const rest = [];
+    for (let n = node.next; n && rest.length < 12; n = n.next) {
+      if (n.type === 'text' ? n.data.trim() : isElement(n) && !/^(?:p|div|blockquote|pre|ul|ol|br)$/.test(tagName(n))) return [];
+      if (!isElement(n)) continue;
+      const next = trailingIds(n);
+      if (countElements(n, (el) => HEADING_TAGS.has(tagName(el))) || isPgBoilerplateNode(n) || [...collectAnchorIds(n)].some((id) => !next.includes(id) && isCalled(id))) return [];
+      rest.push(n);
+      open += openBrackets(plain(n));
+      if (open <= 0) return plain(n).endsWith(']') ? rest : [];
+    }
+    return [];
+  }
+
+  // And where a break was forgotten, the text goes on in the paragraph of the note, after its bracket: it is text again.
+  function textAfterNote(node) {
+    const kids = node.children || [], parts = kids.map(extractPlainTextSimple), whole = parts.join('');
+    const front = tagName(node) === 'p' && NOTE_FRONT_RE.exec(whole), end = front ? bracketEnd(whole, front[0].length) : -1;
+    if (end < 0) return null;
+    const after = whole.slice(end + 1);
+    if (collapseProseWhitespace(after).length < 60 || !/^\s*["“‘']?\p{Lu}/u.test(after)) return null;
+    if (/\]\s*$/.test(after) && openBrackets(after) < 0) return null;   // the bracket that was closed too early is closed again: all of it is the note
+    let i = 0, from = 0;
+    while (from + parts[i].length <= end) from += parts[i++].length;
+    if (kids[i].type !== 'text') return null;
+    const text = { ...node, attribs: {}, children: [{ ...kids[i], data: kids[i].data.slice(end + 1 - from) }, ...kids.slice(i + 1)] };
+    node.children = [...kids.slice(0, i), { ...kids[i], data: kids[i].data.slice(0, end + 1 - from) }];
+    return text;
+  }
+
+  function collectFootnotesInChildren(parent, idsBefore = []) {
     if (!parent || !parent.children) return;
-    let pendingAnchorIds = [];
+    let pendingAnchorIds = [...idsBefore], trailing = [];
 
     for (const ch of parent.children) {
       if (ch.type === 'text') {
@@ -1572,6 +1821,24 @@ export function extractHtmlDocument(html, {
         continue;
       }
 
+      if (taken.has(ch)) { namesAfter.set(ch, trailing = trailingIds(ch)); continue; }
+      const before = [...trailing, ...pendingAnchorIds], called = calledNoteMark(ch, before, noteCalls, sourcePath);
+      trailing = noteCalls.size ? trailingIds(ch) : [];
+      if (called) {
+        const text = textAfterNote(ch), more = text ? [] : restOfNote(ch);
+        if (text) { parent.children.splice(parent.children.indexOf(ch) + 1, 0, text); trailing = []; }
+        namesAfter.set(ch, trailing);
+        for (const x of [ch, ...more]) footnoteNodeSet.add(x);
+        for (const x of more) taken.add(x);
+        const entry = registerFootnote(more.length ? { ...ch, name: 'div', attribs: { id: getAttr(ch, 'id') }, children: [ch, ...more] } : ch, before, called);
+        if (entry) {
+          entry.called = true;
+          footnoteByNode.set(ch, entry);
+        }
+        pendingAnchorIds = [];
+        continue;
+      }
+
       // Check if this sibling is an empty anchor wrapper like `<p><a id="linknote-1"/></p>` or `<a id="linknote-1"/>`
       const ownText = collapseProseWhitespace(extractPlainTextSimple(ch));
       const ownIds = [...collectAnchorIds(ch)];
@@ -1581,7 +1848,7 @@ export function extractHtmlDocument(html, {
       }
 
       pendingAnchorIds = [];
-      collectFootnotesInChildren(ch);
+      collectFootnotesInChildren(ch, before.filter(isCalled));
     }
   }
 
@@ -1630,6 +1897,9 @@ export function extractHtmlDocument(html, {
     }
     return [...out];
   }
+
+  // The names at the end of a note go to the words after it, when no other note has them.
+  const passNames = (node) => { for (const id of namesAfter.get(node) || []) if (!footnoteById.has(id)) pendingIds.add(id); };
 
   function pushTextItem(item, node, curDir, curLang) {
     chargeBudget(1, item.text ? item.text.length : 0);
@@ -1888,11 +2158,13 @@ export function extractHtmlDocument(html, {
     // Check for embedded vignette image + caption inside heading (e.g. pg1342 `<h2><img/><span class="caption">...</span>CHAPTER II</h2>`)
     const headingImgs = [];
     let headingCap = '';
+    let leftOut = false; // the place of a picture, in an e-book that is given out without its pictures
     function scanHeadingMedia(n) {
       if (!n || !n.children) return;
       for (const ch of n.children) {
         if (!isElement(ch)) continue;
         const ct = tagName(ch);
+        if (/^img_/.test(getAttr(ch, 'id')) && ct === 'span') leftOut = true;
         if (ct === 'img' || ct === 'svg') {
           const info = getImageSrcFromNode(ch, mergedCss);
           if (info && !info.isDropcap) headingImgs.push(info);
@@ -1913,7 +2185,7 @@ export function extractHtmlDocument(html, {
       cssHints: mergedCss,
       sourcePath,
       resolveImage,
-      skipCaptionNodes: headingImgs.length > 0,
+      skipCaptionNodes: headingImgs.length > 0 || leftOut,
     });
 
     if (rich.text) {
@@ -1928,9 +2200,11 @@ export function extractHtmlDocument(html, {
         ruby: rich.ruby,
         ids,
         fnHrefs,
-        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true } : {}),
+        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true, to: anchorLedTo(node) } : {}),
+        ...(headingCap && (headingImgs.length || leftOut) ? { captioned: true } : {}),
       }, node, curDir, curLang);
     }
+    if (leftOut && !headingImgs.length && headingCap) pushTextItem({ kind: 'p', text: headingCap, em: [], strong: [], sc: [], ids: rich.text ? [] : ids, fnHrefs: [] }, node, curDir, curLang);
 
     // Emit any vignette illustration that was nested inside the heading as a proper image block right after the heading
     for (let i = 0; i < headingImgs.length; i++) {
@@ -2096,6 +2370,7 @@ export function extractHtmlDocument(html, {
       sourcePath,
       resolveImage,
       pageAnchors,
+      twoWords,
     });
     const ids = flushPendingIds(collectAnchorIds(node));
 
@@ -2126,7 +2401,7 @@ export function extractHtmlDocument(html, {
       return;
     }
 
-    const isLinkOnly = isInternalLinkOnlyNode(node);
+    const leads = isInternalLinkOnlyNode(node) ? { isLinkOnly: true, to: anchorLedTo(node) } : lists && beginsWithLink(node) ? { beginsWithLink: true } : {};
 
     if (isVerse) {
       const lineObjs = rich.lines || rich.text.split('\n').map((t) => ({ text: t, indent: 0 }));
@@ -2140,7 +2415,7 @@ export function extractHtmlDocument(html, {
         ruby: rich.ruby,
         ids,
         fnHrefs,
-        ...(isLinkOnly ? { isLinkOnly: true } : {}),
+        ...leads,
         ...(pageAnchors.length ? { pageLabel: pageAnchors[0] } : {}),
       }, node, curDir, curLang);
     } else {
@@ -2154,7 +2429,7 @@ export function extractHtmlDocument(html, {
         ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
         ids,
         fnHrefs,
-        ...(isLinkOnly ? { isLinkOnly: true } : {}),
+        ...leads,
         ...(pageAnchors.length ? { pageLabel: pageAnchors[0] } : {}),
       }, node, curDir, curLang);
     }
@@ -2245,7 +2520,7 @@ export function extractHtmlDocument(html, {
       // What follows it at once: words standing between would be the ones it begins.
       const after = container.children.slice(at + 1).find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
       const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
-      if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss)) {
+      if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss, times, twoWords)) {
         flushInline();
         for (const id of collectAnchorIds(ch)) pendingIds.add(id);
         continue;
@@ -2258,6 +2533,7 @@ export function extractHtmlDocument(html, {
       }
       if (isTocNavNode(ch)) {
         flushInline();
+        leftOut(ch);
         continue;
       }
       if (footnoteNodeSet.has(ch)) {
@@ -2267,6 +2543,7 @@ export function extractHtmlDocument(html, {
           (getAttr(ch, 'id').trim() && footnoteById.get(getAttr(ch, 'id').trim())) ||
           footnoteEntries.find((e) => e.allIds.some((x) => collectAnchorIds(ch).has(x)));
         if (entry) items.push({ kind: 'fn-inline', fnEntry: entry });
+        passNames(ch);
         continue;
       }
 
@@ -2299,6 +2576,12 @@ export function extractHtmlDocument(html, {
     flushInline();
   }
 
+  function leftOut(node) {
+    if (!lists) return;
+    const had = [...collectAnchorIds(node)], last = items.at(-1);
+    if (last?.kind === 'list') last.had.push(...had); else items.push({ kind: 'list', had });
+  }
+
   function walk(node, curDir, curLang) {
     if (!node || !isElement(node)) return;
     const tag = tagName(node);
@@ -2310,7 +2593,7 @@ export function extractHtmlDocument(html, {
       return;
     }
 
-    if (isTocNavNode(node)) return;
+    if (isTocNavNode(node)) { leftOut(node); return; }
 
     if (footnoteNodeSet.has(node)) {
       const entry =
@@ -2320,6 +2603,7 @@ export function extractHtmlDocument(html, {
       if (entry) {
         items.push({ kind: 'fn-inline', fnEntry: entry });
       }
+      passNames(node);
       return;
     }
 
@@ -2380,11 +2664,11 @@ export function extractHtmlDocument(html, {
         cssHints: mergedCss,
         sourcePath,
       });
-      if (tbl.skip) return;
+      if (tbl.skip) { if (tbl.links) leftOut(node); return; }
       if (tbl.block) {
         const ids = flushPendingIds(collectAnchorIds(node));
         const isLinkOnly = isInternalLinkOnlyNode(node, Infinity, 0.5);   // the contents of many books are a table
-        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true } : {}) }, node, nextDir, nextLang);
+        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true, links: countElements(node, (el) => tagName(el) === 'a') } : {}) }, node, nextDir, nextLang);
         return;
       }
       // tbl.unwrap -> walk children
@@ -2436,6 +2720,18 @@ export function extractHtmlDocument(html, {
 
   walkContainerChildren(body, docDir, docLang);
 
+  // "NOTES TO BOOK I" over nothing but notes that stand beside their words now: no chapter begins there.
+  const noteHeads = { ids: new Set(), texts: new Set() };   // texts as sameTitle has them
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].kind !== 'h') continue;
+    let j = i + 1, some = false;
+    for (; items[j]?.kind === 'break' || (items[j]?.kind === 'fn-inline' && items[j].fnEntry.called); j++) some ||= items[j].kind === 'fn-inline';
+    if (!some || (items[j] && items[j].kind !== 'h' && items[j].kind !== 'chapter-marker')) continue;
+    for (const id of items[i].ids || []) noteHeads.ids.add(id);
+    noteHeads.texts.add(sameTitle(items[i].text));
+    items.splice(i, 1);
+  }
+
   return {
     docTitle,
     docDir: docDir || '',
@@ -2446,5 +2742,6 @@ export function extractHtmlDocument(html, {
     boilerplateTexts,
     footnoteEntries,
     footnoteById,
+    noteHeads,
   };
 }
