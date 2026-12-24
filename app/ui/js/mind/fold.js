@@ -1,5 +1,6 @@
 /* A chapter folded to its argument by an agent (page.fold): the paragraphs that carry it stand as they are, and each of
-   the others is a thin line as long as it is. Every word stays where it was, and pressing a line opens it. */
+   the others is a thin line as long as it is. Every word stays where it was, and pressing a line opens it. What stands
+   in the margins beside a paragraph goes with it and comes back with it (ui/reader/margin.js). */
 import { A } from '../archive.js';
 import { hand } from '../hand.js';
 
@@ -29,8 +30,31 @@ export function fold(P, lay) {
     last = laid || null;
   }
   const keep = laid?.text === P.id && laid.keep.some(id => P.blocks.has(id)) && new Set(laid.keep);
-  const asked = new URLSearchParams(location.hash.split('?')[1]).get('at') || '';
-  if (keep) opened.add(A.get(asked)?.target || asked); // what you came for is not shut
+  /** The paragraphs of a passage. to: the one it ends in, when it is another. */
+  const passage = (from, to) => {
+    const all = [...P.blocks.keys()], i = all.indexOf(from);
+    return i < 0 ? [] : all.slice(i, Math.max(i, all.indexOf(to)) + 1);
+  };
+  const at = new URLSearchParams(location.hash.split('?')[1]), asked = at.get('at') || '';
+  if (keep) passage(A.get(asked)?.target || asked, at.get('to')).forEach(id => opened.add(id)); // what you came for is not shut
+  // Nor what you are asking about, or an answer is coming about, nor what you are writing a note on.
+  for (const it of P.items.left) if (it.answering?.() || it.el.matches('.dlg')) opened.add(it.anchor?.closest?.('[data-block]')?.dataset.block);
+  for (const it of P.items.right) if (it.block && (it.el.contains(document.activeElement) || it.el.querySelector('.note-conflict'))) opened.add(it.block);
+  // Nor what you go to in the book: found words, a bookmark.
+  P.come = (from, to) => {
+    for (const id of passage(from, to)) {
+      const { el } = P.blocks.get(id);
+      if (!el.classList.contains('shut')) continue;
+      opened.add(id);
+      open(el);
+    }
+  };
+  /** Opens one line, and lays the page again. */
+  P.unshut = id => {
+    opened.add(id);
+    open(P.blocks.get(id).el);
+    lay.opened(P, id);
+  };
   for (const [id, { el }] of P.blocks) {
     const yes = !!keep && !keep.has(id) && !opened.has(id) && !el.matches('.break');
     if (yes !== el.classList.contains('shut')) (yes ? shut : open)(el);
@@ -40,9 +64,7 @@ export function fold(P, lay) {
       if (!el.classList.contains('shut') || (e.key && !['Enter', ' '].includes(e.key))) return;
       e.preventDefault();
       e.stopPropagation();
-      opened.add(id);
-      open(el);
-      lay.opened(P, id);
+      P.unshut(id);
       if (!e.key) return;
       if (el.tabIndex < 0) el.tabIndex = -1;
       el.focus({ preventScroll: true });

@@ -65,15 +65,35 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
-  await runner.check('in the smallest window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
-    await open(page, '#settings/look'); await page.setViewportSize({ width: 600, height: 800 }); const wrong = [];
-    for (const t of themes) {
+  await runner.check('in a small window what is read aloud and what is not saved stand in the bar beside the rest, and its name gives way to them', async () => {
+    const wrong = []; for (const width of [600, 800, 880]) { await page.setViewportSize({ width, height: 800 });
+    wrong.push(...(await page.evaluate(async (list) => {
+      const out = [], html = document.documentElement, was = html.dataset.theme, id = (x) => document.getElementById(x), head = id('head'), heard = id('heard'), unsent = id('unsent'), box = (e) => e.getBoundingClientRect(), kept = [heard, unsent].map((e) => [e, e.hidden, [...e.childNodes]]);
+      const tool = (words, name = '') => Object.assign(document.createElement('button'), { className: 'tool ' + name, textContent: words });
+      for (const both of [false, true]) for (const t of list) {
+        html.dataset.theme = t; await document.fonts.ready; heard.replaceChildren(tool('A Voyage to the Northern Ice, in Two Parts', 'heard-name'), ...(innerWidth < 800 ? ['Pause'] : ['Go on', 'Stop']).map((w) => tool(w))); heard.hidden = false; unsent.textContent = 'Not saved'; unsent.hidden = !both;
+        dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), mark = head.querySelector('.wordmark'), line = [mark, ...head.querySelectorAll('#tools .tool')].filter((e) => e.checkVisibility()), last = line.at(-1);
+        line.forEach((e, i) => { const r = box(e), n = line[i + 1] && box(line[i + 1]); if (n && n.left < r.right - 1) out.push(`${t}: ${e.textContent.trim()} runs into ${line[i + 1].textContent.trim()}`); });
+        if (box(last).right - parseFloat(getComputedStyle(last).paddingRight) > right + 1 || box(line[0]).left < left - parseFloat(getComputedStyle(line[0]).paddingLeft) - 1) out.push(`${t}: from ${Math.round(box(line[0]).left)} to ${Math.round(box(last).right)} of ${Math.round(right)}`);
+      }
+      for (const [e, hidden, nodes] of kept) { e.replaceChildren(...nodes); e.hidden = hidden; } html.dataset.theme = was; dispatchEvent(new Event('resize')); return out;
+    }, themes)).map((w) => `${width}: ${w}`)); }
+    await page.setViewportSize({ width: 1280, height: 800 }); ok(!wrong.length, wrong.slice(0, 8).join('; '));
+  });
+
+  await runner.check('in a small window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
+    await open(page, '#settings/look'); const wrong = [];
+    for (const width of [600, 800]) for (const t of themes) {
+      await page.setViewportSize({ width, height: 800 });
       await page.evaluate((t) => window.AX.userSetTheme(t), t); await page.waitForFunction((t) => document.querySelector(`.look[data-id="${t}"][aria-checked=true]`), t); await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => !document.querySelector('.look[aria-checked=true]').getAnimations().length);
       const cut = await page.evaluate(() => { const card = document.querySelector('.look[aria-checked=true]'), name = card.querySelector('.look-in b'), g = document.createRange(); g.selectNodeContents(name); const r = g.getBoundingClientRect(), nav = [...document.querySelectorAll('.set-nav a')].map((e) => Math.round(e.getBoundingClientRect().top)); return [r.right > card.getBoundingClientRect().right && 'its name is cut', new Set(nav).size > 1 && 'the parts are not in a row'].filter(Boolean); });
-      wrong.push(...[...cut, ...await brokenWords(page, '.set-nav'), ...await brokenWords(page, '.set-part .set-lines')].map((w) => `${t}: ${w}`));
+      wrong.push(...[...cut, ...await brokenWords(page, '.set-nav'), ...await brokenWords(page, '.set-part .set-lines')].map((w) => `${t} at ${width}: ${w}`));
     }
-    await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
+    await page.setViewportSize({ width: 600, height: 800 }); await page.emulateMedia({ forcedColors: 'active' });
+    const [line, system] = await page.evaluate(() => { const e = document.createElement('i'); e.style.cssText = 'background: Highlight; forced-color-adjust: none'; document.body.append(e); const c = getComputedStyle(e).backgroundColor; e.remove(); return [getComputedStyle(document.querySelector('.set-nav a.on'), '::after').backgroundColor, c]; }); if (line !== system) wrong.push(`in high contrast the open part is marked in ${line}, not ${system}`);
+    await page.emulateMedia({ forcedColors: null }); await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
   });
 
   await runner.check('in the smallest window the translator of a book is named whole or not at all', async () => {
@@ -141,6 +161,14 @@ try {
       await page.locator('#places a[href="#graph"]').focus(); await page.evaluate(change); await page.waitForTimeout(300);
       const on = await page.evaluate(() => document.activeElement.getAttribute('href') || document.activeElement.tagName); ok(on === '#graph', `after ${what} it is on ${on}`);
     }
+    // From Search, too, which is closed before the light changes.
+    const light = () => page.evaluate(() => document.documentElement.dataset.light), was = await light();
+    await page.keyboard.press('Control+k'); await page.locator('#finder input').fill('day or night'); await page.locator('.fi-hit', { hasText: 'Day or night' }).waitFor(); await page.keyboard.press('Enter');
+    await waitForCondition(async () => await light() !== was, 'the light is the same');
+    ok(await page.evaluate(() => document.activeElement.getAttribute('href')) === '#graph', 'from Search the keyboard is nowhere');
+    // The key of the place you are in leads into its page, as it does from elsewhere.
+    await page.keyboard.press('1');
+    await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), 'the keyboard is still in the bar');
     await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant'));
   });
   await runner.check('every command has a name and a key of its own, and Settings lists it', async () => {
