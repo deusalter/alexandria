@@ -40,6 +40,7 @@ await put(yours('Bread'), withId('h-bread', 'Bread', 'Rye.'));
 await put(note('Tide'), 'High.\n');
 await put(note('Moor'), 'Peat.\n');
 await put(note('Setup'), 'Every computer.\n');
+await put(note('Setup-list'), 'What to buy.\n'); // one that comes at the moment a private one goes is closed too
 
 let srv = null;
 let base = '';
@@ -250,6 +251,12 @@ try {
         await mcp.close?.();
       }
     };
+    // The words can be found a moment after the entry can be opened, so only this one waits.
+    const isTold = async (why) => {
+      const end = Date.now() + 6000;
+      while (!(await tells()) && Date.now() < end) await new Promise((r) => setTimeout(r, 40));
+      assert.equal(await tells(), true, why);
+    };
     const is = async (id) => {
       const end = Date.now() + 6000;
       while ((await entries()).Kelp !== id && Date.now() < end) await new Promise((r) => setTimeout(r, 40));
@@ -262,7 +269,7 @@ try {
     await is('h-2025-04-26');
     assert.equal(await tells(), false, 'A mark that no entry has may be its own');
     await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-09-letter');
-    assert.equal(await tells(), true);
+    await isTold();
     await shut('h-2025-04-26');
     assert.equal(await tells(), false);
     await srv.close();
@@ -274,7 +281,7 @@ try {
     assert.equal(await isExcluded(dir, 'h-2025-04-27'), true);
     await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-27');
     await allow('h-2025-04-27');
-    assert.equal(await tells(), true, 'It is opened like any other');
+    await isTold('It is opened like any other');
     await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-27&allow=1');
 
     // A mark from before names the day on which the entry was read then, and an index from before has that id.
@@ -291,7 +298,7 @@ try {
     await again();
     assert.equal(await tells(), false, 'Also when the index is made again');
     await ask('DELETE', '/api/privacy/exclusions?ref=h-2025-04-28');
-    assert.equal(await tells(), true);
+    await isTold();
   });
 
   await check('what you opened to agents does not open the entry that comes by its id', async () => {
@@ -572,6 +579,60 @@ try {
     }
   });
 
+  await check('an agent outside that asks while the app is closed is told nothing of a copy, or of an entry with a new name', async () => {
+    const day = (on, text) => `---\ndate: ${on}\n---\n\nThe sextant of ${text}.\n`;
+    await put(yours('Rook'), day('2025-10-01', 'Rook'));
+    await put(yours('Aster'), day('2025-10-01', 'Aster'));
+    const ids = await until(['Rook', 'Aster']);
+    await shut(ids.Rook);
+    await allow(ids.Aster);
+    await srv.close();
+    const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+    const told = async () => {
+      const said = JSON.stringify((await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_archive', arguments: { query: 'sextant' } } })).result);
+      return [said.includes('of Rook'), said.includes('of Aster')];
+    };
+    const soon = async (name) => {
+      // The index of the one that answers follows the files a moment later.
+      for (let i = 0; i < 20; i += 1) {
+        assert.deepEqual(await told(), [false, true], name);
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    };
+    try {
+      await put(yours('Bryony'), day('2025-10-01', 'Rook'));
+      await soon('a copy, made before it asks');
+      await fs.rm(at(yours('Rook')));
+      await put(yours('Clover'), day('2025-10-01', 'Rook'));
+      await soon('another one, made while it asks');
+      await fs.rename(at(yours('Clover')), at(yours('Dahlia')));
+      await soon('with a new name');
+      // Changed in its place, which its folder does not tell; and then it gets another name.
+      await put(yours('Dahlia'), day('2025-10-01', 'Rook, longer than it was'));
+      await soon('changed in its place');
+      await fs.rename(at(yours('Dahlia')), at(yours('Erica')));
+      await soon('changed, and with a new name');
+      await put(yours('Erica'), `---\nid: h-by-hand\ndate: 2025-10-01\n---\n\nThe sextant of Rook.\n`);
+      await soon('given an id');
+      // What cannot be learnt keeps every entry closed, and is learnt when it can be.
+      const locks = at('.alexandria/locks');
+      await fs.rm(locks, { recursive: true, force: true });
+      await fs.writeFile(locks, '');
+      await put(yours('Fennel'), day('2025-10-01', 'Rook'));
+      await fs.copyFile(at(yours('Bryony')), at(yours('Gentian')));
+      assert.deepEqual(await told(), [false, false], 'nothing can be learnt');
+      await fs.rm(locks);
+      const end = Date.now() + 9000;
+      while (!(await told())[1] && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+      await soon('learnt later');
+    } finally {
+      await mcp.close?.();
+      await open();
+    }
+    const now = await until(['Bryony', 'Erica', 'Gentian', 'Aster']);
+    for (const name of ['Bryony', 'Erica', 'Gentian', 'Fennel', 'Aster']) assert.equal(await isExcluded(dir, now[name]), name !== 'Aster', name);
+  });
+
   await check('two entries that swap their names while the app is closed: the private one stays private', async () => {
     const day = (title, date) => `---\ndate: ${date}\ntitle: ${title}\n---\n\nWords of ${title}.\n`;
     const swap = async (a, b) => {
@@ -605,6 +666,166 @@ try {
     await put(yours('Moth'), day('Moth, longer', '2025-07-06'));
     await again();
     assert.equal(await fs.readFile(at('privacy/exclusions.json'), 'utf8'), before);
+  });
+
+  // Copies of an entry that has an id of its own: only one is known by it, and which one changes as files come and go.
+  const family = (name) => {
+    const entry = (n, id = true) => `---\n${id ? `id: h-${name.toLowerCase()}\n` : ''}date: 2025-11-01\n---\n\nThe barge of ${name}.\n`;
+    const file = (n) => yours(`${name} ${n}`);
+    return {
+      put: (n, id) => put(file(n), entry(n, id)),
+      rm: (n) => fs.rm(at(file(n))),
+      edit: (n) => fs.appendFile(at(file(n)), 'And more.\n'),
+      rename: (n, to) => fs.rename(at(file(n)), at(file(to))),
+      mark: async (n) => shut((await entries())[`${name} ${n}`]),
+      open: async (n) => ask('DELETE', `/api/privacy/exclusions?ref=${(await entries())[`${name} ${n}`]}`),
+      // Waits until exactly these are there with these answers, and Settings says the same as agents are told.
+      async are(wanted, what) {
+        const end = Date.now() + 8000;
+        for (;;) {
+          const ids = Object.entries(await entries()).filter(([n]) => n.startsWith(`${name} `));
+          const rules = await ask('GET', '/api/privacy/exclusions');
+          const has = (list, id) => list.some((x) => x.ref === id);
+          const told = {}, seen = {};
+          for (const [n, id] of ids) {
+            told[n.slice(name.length + 1)] = await isExcluded(dir, id);
+            seen[n.slice(name.length + 1)] = has(rules.items, id) || (!has(rules.allow, id) && id in rules.alike);
+          }
+          try {
+            assert.deepEqual(told, wanted, what);
+            assert.deepEqual(seen, wanted, `${what}, in Settings`);
+            return;
+          } catch (err) {
+            if (Date.now() > end) throw err;
+          }
+          await new Promise((r) => setTimeout(r, 60));
+        }
+      },
+    };
+  };
+
+  await check('a private entry with an id of its own stays private when you copy its file, whichever of the two has the id then', async () => {
+    const it = family('Moor');
+    await it.put('M');
+    await it.are({ M: false }, 'New');
+    await it.mark('M');
+    await it.put('B');
+    await it.are({ M: true, B: true }, 'Copied');
+    await it.open('B');
+    await it.are({ M: true, B: false }, 'The copy opened');
+    await it.edit('B');
+    await it.are({ M: true, B: false }, 'The copy written in');
+    await it.rm('B');
+    await it.are({ M: true }, 'The copy gone');
+    await it.put('B');
+    await it.are({ M: true, B: true }, 'Copied again');
+    await it.open('M');
+    await it.are({ M: false, B: true }, 'The first one opened');
+    await it.rm('B');
+    await it.are({ M: false }, 'The copy gone again');
+    await it.put('B');
+    await it.are({ M: false, B: true }, 'The copy back');
+  });
+
+  await check('an opened copy that gets the id of a private entry does not open that one', async () => {
+    const it = family('Fen');
+    await it.put('M');
+    await it.are({ M: false }, 'New');
+    await it.mark('M');
+    await it.put('B');
+    await it.put('C');
+    await it.are({ M: true, B: true, C: true }, 'Copied twice');
+    await it.open('C');
+    await it.are({ M: true, B: true, C: false }, 'One opened');
+    await it.rm('B');
+    await it.are({ M: true, C: false }, 'The one with the id gone');
+    await it.rename('M', 'Z');
+    await it.are({ Z: true, C: false }, 'The first one renamed');
+    await it.put('A');
+    await it.are({ A: true, Z: true, C: false }, 'Copied once more');
+  });
+
+  await check('a private entry stays private beside an opened copy when it gets other words and another name at once', async () => {
+    const it = family('Tarn');
+    await it.put('M');
+    await it.are({ M: false }, 'New');
+    await it.mark('M');
+    await it.put('B');
+    await it.are({ M: true, B: true }, 'Copied');
+    await it.open('B');
+    await it.are({ M: true, B: false }, 'The copy opened');
+    await it.edit('M');
+    await it.rename('M', 'Z');
+    await it.are({ Z: true, B: false }, 'Written in and renamed');
+    await it.rm('B');
+    await it.rename('Z', 'Y');
+    await it.are({ Y: true }, 'Renamed as the copy went');
+  });
+
+  await check('Settings and agents agree on an entry that is marked, copied and opened again and again', async () => {
+    const it = family('Holm');
+    await it.put('M');
+    await it.are({ M: false }, 'New');
+    for (const time of ['once', 'twice']) {
+      await it.mark('M');
+      await it.put('B');
+      await it.are({ M: true, B: true }, `Copied ${time}`);
+      await it.open('M');
+      await it.are({ M: false, B: true }, `Opened ${time}`);
+      await it.rm('B');
+      await it.are({ M: false }, `The copy gone ${time}`);
+    }
+    await it.put('B');
+    await it.are({ M: false, B: true }, 'The copy back');
+    await it.rename('B', 'Z');
+    await it.are({ M: false, Z: true }, 'The copy renamed');
+  });
+
+  await check('an entry that was marked before it had an id stays marked beside a copy of it that you open', async () => {
+    const it = family('Weir');
+    await it.put('M', false);
+    await it.are({ M: false }, 'New');
+    await it.mark('M');
+    await it.put('M');
+    await it.put('B');
+    await it.are({ M: true, B: true }, 'Given an id, and copied');
+    await it.open('M');
+    await it.are({ M: false, B: true }, 'The first one opened');
+  });
+
+  await check('a private entry that has its id only from the name of its file stays private when it is copied or renamed', async () => {
+    const day = '2025-11-02';
+    const text = (what) => `---\ndate: ${day}\n---\n\nThe ferry of ${what}.\n`;
+    const are = async (wanted, what) => {
+      const end = Date.now() + 8000;
+      for (;;) {
+        const ids = await entries();
+        const told = Object.fromEntries(await Promise.all(Object.keys(wanted).map(async (n) => [n, ids[n] ? await isExcluded(dir, ids[n]) : 'not there'])));
+        try {
+          assert.deepEqual(told, wanted, what);
+          return;
+        } catch (err) {
+          if (Date.now() > end) throw err;
+        }
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    };
+    const open = async (n) => ask('DELETE', `/api/privacy/exclusions?ref=${(await entries())[n]}`);
+    const first = `h-${day}`;
+    await put(yours(first), text('one'));
+    await put(yours('h-ferry'), text('two'));
+    await are({ [first]: false, 'h-ferry': false }, 'New');
+    await shut(first);
+    await shut('h-ferry');
+    await put(yours('Alder ferry'), text('one'));
+    await put(yours('Birch ferry'), text('two'));
+    await are({ [first]: true, 'h-ferry': true, 'Alder ferry': true, 'Birch ferry': true }, 'Copied');
+    await open('Alder ferry');
+    await are({ [first]: true, 'Alder ferry': false }, 'The copy opened');
+    await fs.rm(at(yours('Alder ferry')));
+    await are({ [first]: true }, 'The copy gone');
+    await fs.rename(at(yours('h-ferry')), at(yours('Zeta ferry')));
+    await are({ [first]: true, 'Zeta ferry': true, 'Birch ferry': true }, 'Renamed');
   });
 
   await check('rules that cannot be read keep nobody from writing', async () => {
@@ -676,10 +897,13 @@ try {
 
   await check('a copy of a private note stays private when the note is gone, moved or renamed', async () => {
     for (const n of ['Tide', 'Moor', 'Setup']) await shut(`note:${n}.md`);
+    // One that comes at the moment a private one goes may be that one, renamed and changed, and stays private. This one was there before.
+    await put(note('Setup-list'), 'What to buy.\n');
+    const seen = async () => JSON.parse(await fs.readFile(at('.alexandria/note-prints.json'), 'utf8').catch(() => '{}')).seen || [];
+    for (const end = Date.now() + 20_000; !(await seen()).includes('Setup-list.md') && Date.now() < end;) await new Promise((r) => setTimeout(r, 25));
     await put(note(tide), 'Low.\n');
     await put(note(moor), 'Heather.\n');
     await put(note('Setup-iMac'), 'Only this one.\n');
-    await put(note('Setup-list'), 'What to buy.\n');
     await fs.unlink(at(note('Tide')));
     await ask('GET', '/api/notes/list?sync=1');
     await ask('POST', '/api/notes/move', { from: 'Moor.md', to: 'Land/Moorland.md' });

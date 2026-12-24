@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { moveToTrash, resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, pruneHistory, restorePageVersion } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, findSoundVersions, forgetHistoryPaths, getPageVersionDetail, listPageHistory, pruneHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { getDraft, restoreVersion, saveDraft } from '../server/manuscripts/draft.mjs';
 import { createNamedVersion } from '../server/manuscripts/versions.mjs';
 import { createManuscript } from '../server/writes.mjs';
@@ -534,6 +534,46 @@ try {
         await a.forget(other);
         assert.deepEqual(await a.held(), ['The quay.\n']);
       }
+    }
+  });
+
+  await check('a folder you made yourself among the drafts has its earlier days too', async () => {
+    const a = await archive('own-folder');
+    const rel = 'manuscripts/Old novel/One.md';
+    await fs.mkdir(path.join(a.dir, 'manuscripts', 'Old novel'));
+    for (const n of [1, 2]) {
+      await fs.writeFile(path.join(a.dir, rel), `As it was on day ${n}.\n`);
+      await a.day(n);
+    }
+    const { versions } = await listPageHistory(a.dir, { relPath: rel });
+    assert.deepEqual(versions.map((v) => v.day).sort(), DAYS.slice(0, 2));
+    await restorePageVersion(a.dir, { relPath: rel, versionId: versions.find((v) => v.day === DAYS[0]).id });
+    assert.equal(await fs.readFile(path.join(a.dir, rel), 'utf8'), 'As it was on day 1.\n');
+    await fs.writeFile(path.join(a.dir, rel), '');
+    const found = await findSoundVersions(a.dir, [rel], { sound: (_, buf) => buf.length > 0, here: async () => true });
+    assert.ok(found.has(rel), 'the archive check offers it when the file is broken');
+  });
+
+  await check('a chapter has its earlier days while the list of chapters is broken, empty or gone', async () => {
+    let k = 0;
+    for (const bad of ['\0'.repeat(64), '{"title":"The Har', '', 'null', '{"chapters":"x"}', null]) {
+      const a = await archive(`list-broken-${k++}`);
+      await a.save([[1, 'Tides']], { 1: 'The tide came in.\n' });
+      await a.day(1);
+      const rel = a.rel((await a.files())[0]);
+      const list = path.join(a.dir, a.rel('manuscript.json'));
+      await fs.writeFile(path.join(a.dir, rel), '');
+      if (bad === null) await fs.rm(list);
+      else await fs.writeFile(list, bad);
+      for (const day of [1, 2]) {
+        if (day === 2) await a.day(2); // the next copy has them as they are, broken
+        const found = await findSoundVersions(a.dir, [rel], { sound: (_, buf) => buf.length > 0, here: async () => true });
+        assert.equal(found.get(rel)?.day, DAYS[0], `offered on day ${day}, list: ${JSON.stringify(bad)}`);
+      }
+      const { versions } = await listPageHistory(a.dir, { relPath: rel });
+      const whole = versions.find((v) => v.day === DAYS[0]);
+      await restorePageVersion(a.dir, { relPath: rel, versionId: whole.id });
+      assert.equal(await fs.readFile(path.join(a.dir, rel), 'utf8'), 'The tide came in.\n');
     }
   });
 

@@ -22,6 +22,8 @@ export {
   inferKindFromRef,
   resolveAnchorRef,
   entriesForRules,
+  entriesNow,
+  learnEntryRules,
   entriesAsked,
   loadArchiveExclusionMap,
   ancestorChainOf,
@@ -33,11 +35,13 @@ export {
   setUnisolatedAgentAllowance,
   getArchiveSensitivity,
   matchExclusion,
+  matchKept,
   isMemoryEntryExcluded,
   isExcluded,
   filterOutboundItems,
   previewOutbound,
   recordOutbound,
+  markUnsent,
   listOutbound,
 } from './privacy.mjs';
 

@@ -27,6 +27,7 @@ import {
   hashBytes,
   isSameFileName,
   listDirSafe,
+  lastNumberIn,
   listDiskChapterNs,
   manuscriptDir,
   manuscriptMetaPath,
@@ -236,30 +237,19 @@ function validateOrder(rawOrder, existingParts = []) {
   return { normalizedOrder, chapterItems, seenNs: seenChapterNs, parts };
 }
 
+/**
+ * The number the next new chapter gets: one that no chapter ever had, for its marks and earlier versions are found by it.
+ * The trash is asked too, as an older `manuscript.json` may have been copied into the draft's folder, and knows nothing of
+ * the chapters that came after it.
+ */
 async function computeNextN(archiveDir, msId, meta, extraNs = [], dirEntries = null) {
-  let maxN = 0;
-  const hasRecordedNextN =
-    typeof meta.nextN === 'number' && Number.isInteger(meta.nextN) && meta.nextN >= 1;
-  if (hasRecordedNextN) {
-    maxN = Math.max(maxN, meta.nextN - 1);
-  }
-  for (const ch of Array.isArray(meta.chapters) ? meta.chapters : []) {
-    if (ch && Number.isInteger(Number(ch.n)) && Number(ch.n) > maxN) {
-      maxN = Number(ch.n);
-    }
-  }
-  for (const n of extraNs) {
+  let maxN = lastNumberIn(meta);
+  for (const n of [
+    ...extraNs,
+    ...(await listDiskChapterNs(manuscriptDir(archiveDir, msId), dirEntries)),
+    ...(await listTrashedChapterNs(archiveDir, msId)),
+  ]) {
     if (Number.isInteger(n) && n > maxN) maxN = n;
-  }
-  const diskNs = await listDiskChapterNs(manuscriptDir(archiveDir, msId), dirEntries);
-  for (const n of diskNs) {
-    if (n > maxN) maxN = n;
-  }
-  if (!hasRecordedNextN) {
-    const trashedNs = await listTrashedChapterNs(archiveDir, msId);
-    for (const n of trashedNs) {
-      if (n > maxN) maxN = n;
-    }
   }
   return maxN + 1;
 }
@@ -444,6 +434,9 @@ export function bringChapterBack(archiveDir, msId, { was, order, names, file }) 
  * Build the `GET /api/manuscripts/:id/draft` payload directly from disk.
  * Includes any hand-added chapter files (not leftovers) after the last declared chapter.
  */
+/** Tells one state of the names, the order and the purposes of the chapters from another, as `rev` does for a text. */
+const orderRevOf = (meta) => hashBytes(Buffer.from(JSON.stringify(deriveOrderFromMeta(meta)), 'utf8'));
+
 async function buildDraftResponse(archiveDir, msId) {
   const msDir = manuscriptDir(archiveDir, msId);
   const metaPath = manuscriptMetaPath(archiveDir, msId);
@@ -538,7 +531,7 @@ async function buildDraftResponse(archiveDir, msId) {
   };
   delete manuscript.order;
 
-  return { manuscript, texts, nextN, undo };
+  return { manuscript, texts, nextN, undo, orderRev: orderRevOf(meta) };
 }
 
 async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
@@ -564,8 +557,8 @@ export async function getDraft(archiveDir, msId) {
 
 /**
  * PUT /api/manuscripts/:id/draft
- * Body: `{ base, order, texts }`
- * Answer: `{ manuscript, revs, words, version? }` or 409 `{ error, changed }`.
+ * Body: `{ base, order, texts, orderRev? }`
+ * Answer: `{ manuscript, revs, words, orderRev, version? }` or 409 `{ error, changed, reordered? }`.
  */
 export async function saveDraft(archiveDir, msId, body, options = {}) {
   assertManuscriptId(msId);
@@ -687,7 +680,13 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       }
     }
 
-    if (Object.keys(changed).length > 0) {
+    const prevOrderJson = JSON.stringify(deriveOrderFromMeta(meta));
+    const nextOrderJson = JSON.stringify(normalizedOrder);
+    const hasStructureChange = prevOrderJson !== nextOrderJson;
+    // `order` is the whole list. Sent by one who has not seen the latest, it would take back what another changed.
+    const reordered = typeof body.orderRev === 'string' && hasStructureChange && body.orderRev !== orderRevOf(meta);
+
+    if (reordered || Object.keys(changed).length > 0) {
       const err = httpError(
         409,
         'One or more chapters changed on disk since you last loaded them.'
@@ -695,6 +694,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       err.payload = {
         error: err.message,
         changed,
+        ...(reordered && { reordered }),
       };
       throw err;
     }
@@ -734,9 +734,6 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       }
     }
 
-    const prevOrderJson = JSON.stringify(deriveOrderFromMeta(meta));
-    const nextOrderJson = JSON.stringify(normalizedOrder);
-    const hasStructureChange = prevOrderJson !== nextOrderJson;
     const hasAnyChange = hasTextChange || hasStructureChange;
 
     // For the record of writing days: each text that changes here, and words that changed since the last save by another hand.
@@ -1046,6 +1043,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       manuscript: updatedMeta,
       revs,
       words: totalWords,
+      orderRev: orderRevOf(updatedMeta),
       ...(createdVersion ? { version: createdVersion } : {}),
     };
   });
