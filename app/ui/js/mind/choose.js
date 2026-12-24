@@ -166,7 +166,7 @@ export function chooser(page) {
       next = marks.filter(m => m.from === to),
       cut = marks.filter(m => m.from < from && from < m.to && to >= m.to),
       into = marks.filter(m => m.from < to && to < m.to && from <= m.from);
-    return { from, to, words, bare: z.first || z.next ? Math.max(from, page.src.lastIndexOf('\n', to - 1) + 1) : to, a: a.i, z: z.i, all: from === start(a) && to === end(z), cut, into, next, pair };
+    return { from, to, words, bare: z.first || z.next ? Math.max(from, page.src.lastIndexOf('\n', to - 1) + 1) : to, a: a.i, z: z.i, all: from === start(a) && to === end(z), below: across && a.last && !!a.L.under, cut, into, next, pair };
   }
   /** What stands around the place where a stretch went: the signs that were cut are closed, or go on on the other side.
       → [the words before it again from `a`, the words after it again up to `b`, a, b] */
@@ -209,7 +209,8 @@ export function chooser(page) {
 
   // ---------- what you do with it ----------
   function copy(c) {
-    const all = page.src.slice(c.from, c.bare),
+    const it = page.src.slice(c.from, c.bare),
+      all = c.below ? it.replace(/^[^\S\n]*\n[^\n]*/, '') : it, // from behind a heading on, the line under it stays with it
       [, up, words, down] = /^([^\S\n]*)([\s\S]*?)([^\S\n]*)$/.exec(all);
     return (c.cut.length ? up : '') + c.cut.map(m => m.open).join('') + (c.cut.length ? '' : up) + words + (c.into.length ? '' : down) + c.into.toReversed().map(m => m.close).join('') + (c.into.length ? down : '');
   }

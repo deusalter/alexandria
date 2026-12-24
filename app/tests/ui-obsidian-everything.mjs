@@ -114,19 +114,23 @@ try {
   await check('sound and film play in the note, and nothing is fetched before you press', async () => {
     const p = await open('Marks/Files.md'), asked = []; p.on('request', (r) => { if (/waves|film/.test(decodeURIComponent(r.url()))) asked.push(r.url()); }); const sound = p.locator('.md-sound').first(); await sound.scrollIntoViewIfNeeded(); is(asked, [], 'fetched');
     await sound.getByRole('button', { name: 'Play' }).click(); await waitForCondition(() => sound.locator('.md-time').textContent().then((t) => / \/ 0:01$/.test(t)), 'how long it is is not said'); is(await sound.locator('input').isEnabled(), true, 'the place'); is(asked.length, 1, 'fetched');
+    // A press on the place or on the film is for them; the text of the note stays closed.
+    await sound.locator('input').click(); await p.locator('.sheet').evaluate((s) => { const v = document.createElement('video'); v.id = 'pressed'; s.querySelector('.md-film').append(v); v.click(); v.remove(); }); is([await p.locator('.md-edit').count(), await sound.count()], [0, 1], 'the text opens');
     await p.locator('.md-film').getByRole('button', { name: 'Play' }).click(); await p.waitForSelector('.md-film .md-embed-lost'); must((await p.locator('.md-film').innerText()).includes('could not be played'), 'a film that is none'); await p.close();
     const own = await open('files/waves.wav', '.md-sound'); is(await own.getByRole('button', { name: 'Play' }).count(), 1, 'its own page'); is(await own.getByRole('button', { name: 'Save a copy' }).count(), 1, 'a copy'); await own.close();
   });
 
   await check('a list of values is a table, in a note and by itself', async () => {
     fs.writeFileSync(file('files/odd.csv'), '\uFEFFName;Said;N\r\n"Ada; the first";"two\nlines, ""so""";1,5\r\nBo;;\r\n');
-    const p = await open('files/odd.csv', '.md-values'); is(await p.locator('.md-values tr').evaluateAll((l) => l.map((r) => [...r.children].map((c) => c.textContent))), [['Name', 'Said', 'N'], ['Ada; the first', 'two\nlines, "so"', '1,5'], ['Bo', '', '']], 'values'); await p.close();
-    const q = await open('Marks/Files.md'); await q.waitForSelector('.md-values td'); is(await q.locator('.md-values td').allTextContents(), ['Monday', '3.1', 'Tuesday', '2.9'], 'in a note'); await q.close();
+    const p = await open('files/odd.csv', '.md-values'); is(await p.locator('.md-values tr').evaluateAll((l) => l.map((r) => [...r.children].map((c) => c.textContent))), [['Name', 'Said', 'N'], ['Ada; the first', 'two\nlines, "so"', '1,5'], ['Bo', '', '']], 'values');
+    is(await p.evaluate(async () => { const { valuesOf, tableOf } = await import('/ui/js/mind/media.js'); return [valuesOf('A,B\r1,2\r3,4'), tableOf('', 'none').textContent]; }), [[['A', 'B'], ['1', '2'], ['3', '4']], 'There is nothing in it to read.'], 'other ends of lines, and none'); await p.close();
+    const q = await open('Marks/Files.md'); await q.waitForSelector('.md-values td'); is(await q.locator('.md-values td').allTextContents(), ['Monday', '3.1', 'Tuesday', '2.9'], 'in a note');
+    const was = fs.readFileSync(file('files/heights.csv'), 'utf8'); fs.writeFileSync(file('files/heights.csv'), was.trimEnd() + '\nWednesday,3.4\n'); await q.waitForSelector('.md-values td:has-text("Wednesday")'); fs.writeFileSync(file('files/heights.csv'), was); await q.close();
   });
 
   await check('a canvas stands in a note as a whole, and cannot be moved there', async () => {
     const p = await open('Marks/Files.md'), still = p.locator('.cv-still'); await p.waitForSelector('.cv-still .cv-node:has-text("They come twice a day")', { state: 'attached' }); await p.waitForSelector('.cv-stage[style*="scale("]', { state: 'attached' }); is(await still.locator('.cv-node').count(), 5, 'cards'); is(await still.locator('.cv-edge').count(), 2, 'lines');
-    const out = await still.evaluate((s) => { const a = s.getBoundingClientRect(); return [...s.querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom; }).length; }); is(out, 0, 'cards outside'); is(await still.evaluate((s) => s.inert), true, 'only shown');
+    const out = await still.evaluate((s) => { const a = s.getBoundingClientRect(); return [...s.querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom; }).length; }); is(out, 0, 'cards outside'); is(await still.evaluate((s) => s.inert), true, 'only shown'); must(await still.locator('[data-color="1"]').first().evaluate((x) => getComputedStyle(x).getPropertyValue('--cv').trim()), 'its colours');
     await p.close();
   });
 
@@ -137,6 +141,20 @@ try {
     await p.getByRole('button', { name: 'Cards' }).click(); await p.waitForSelector('.md-base-card img'); is(await p.locator('.md-base-card', { hasText: 'Marten' }).locator('p').allTextContents(), ['Marten', 'seen 14 Mar 2026', 'open Yes', 'Tags #harbour/boats'], 'card');
     await p.getByRole('button', { name: 'By place' }).click(); is(await p.locator('.md-base-group').allTextContents(), ['North quay', 'South quay', '–'], 'groups');
     await p.getByRole('button', { name: 'Text' }).click(); is(await p.locator('.sheet > pre code').textContent(), NOTES['Shelf.base'], 'its text'); is(await p.locator('.md-base').isVisible(), false, 'its view'); await p.close();
+  });
+
+  await check('names in a base are plain, cards stand close, a wide table keeps its names, and what is left out is said', async () => {
+    fs.writeFileSync(file('Wide.base'), 'filters: file.hasTag("harbour")\nviews:\n  - type: table\n    name: Wide\n    order: [file.name, master, ' + Array.from({ length: 14 }, (_, i) => 'a rather long property ' + i).join(', ') + ']\n    summaries:\n      height: Sum\n  - type: cards\n    name: Pictures\n    image: note.cover\n    order: [file.name, height, seen, place]\n');
+    fs.writeFileSync(file('Leads.md'), 'See ![[Wide.base#Pictures]]\n\n![[Wide.base#None such]]\n\nIn [[Shelf.base#Cards]] too.\n');
+    const p = await open('Wide.base', '.md-base .wide'), line = (l) => l.evaluate((x) => getComputedStyle(x).textDecorationColor), row = p.locator('.md-base tr', { hasText: 'Marten' }), clear = 'rgba(0, 0, 0, 0)';
+    is([await line(row.locator('td a').first()) === clear, await line(row.locator('td a').nth(1)) === clear], [true, false], 'lines'); await row.locator('td a').first().focus(); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Tab'); is(await line(row.locator('td a').first()) === clear, false, 'with the focus');
+    is(await p.locator('.md-table').evaluate((x) => { const a = x.querySelector('td.own').getBoundingClientRect().left; x.scrollLeft = 300; return [x.scrollLeft, Math.round(x.querySelector('td.own').getBoundingClientRect().left - a), x.tabIndex, document.documentElement.scrollWidth <= innerWidth]; }), [300, 0, 0, true], 'sideways'); must((await p.locator('.md-base').innerText()).includes('cannot be worked out here: summaries'), 'what is left out');
+    is(await p.locator('.nc-note', { hasText: /^(Wide|Shelf|Board)$/ }).count(), 3, 'in the list');
+    await p.getByRole('button', { name: 'Pictures' }).click(); await p.waitForFunction(() => { const l = [...document.querySelectorAll('.stacked > *')]; return l.length > 3 && l.every((x) => /span/.test(x.style.gridRowEnd)) && [...document.querySelectorAll('.stacked img')].every((x) => x.complete && x.naturalWidth); });
+    is(await p.locator('.stacked').evaluate(async (g) => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const l = [...g.children].map((x) => x.getBoundingClientRect()), out = []; for (const [i, a] of l.entries()) { const under = l.filter((b) => b !== a && Math.abs(b.left - a.left) < 2 && b.top >= a.top).sort((x, y) => x.top - y.top)[0]; if (under && (under.top < a.bottom || under.top - a.bottom > 40)) out.push([i, a.bottom, under.top]); } return out; }), [], 'holes'); await p.close();
+    const q = await open('Leads.md', '.md-base-card'); await waitForCondition(async () => (await q.locator('.sheet').innerText()).includes('No view is called None such'), 'a view that is none'); is(await q.locator('.md-embed-from').allTextContents(), ['Wide', 'Wide'], 'names above'); await q.close();
+    const r = await open('Shelf.base', '.mg-from'); await waitForCondition(async () => (await r.locator('.mg-from').allTextContents()).some((t) => t.includes('In Shelf, Cards too.')), 'where it is linked from'); must(!(await r.locator('.mg-from').allTextContents()).some((t) => t.includes('.base')), 'the kind is said'); await r.close();
+    for (const n of ['Wide.base', 'Leads.md']) fs.rmSync(file(n));
   });
 
   await check('a base in a note keeps to one view, follows your notes, and says what it cannot work out', async () => {

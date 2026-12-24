@@ -600,8 +600,8 @@ function file(P, n) {
       fetch(raw(P.path))
         .then(got => (got.ok ? got.text() : Promise.reject()))
         .then(text => tableOf(text, name))
-        .catch(() => null)
-        .then(el => leaf.append(el || h('p', null, 'There is nothing in it to read.')));
+        .catch(() => h('p', { class: 'md-embed-lost' }, 'This file could not be read.'))
+        .then(el => leaf.append(el));
     else leaf.append(player(raw(P.path), name, P.stop));
   } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
   margin(P, n, turns, null);
