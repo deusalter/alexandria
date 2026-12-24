@@ -6,7 +6,7 @@
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
-import { A, agentName } from '../archive.js';
+import { A, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { searchFor, searching } from '../search.js';
@@ -32,9 +32,12 @@ export const GRAPHS = {
   pixelfield: graph('pixelfield', 'Pixelfield'),
   planet: graph('planet', 'Planet'),
 };
-// Pixelfield draws its dark plate only when it is opened with it. Murmuration is opened at its hour, and lets the evening come when it is told.
-for (const id of ['pixelfield', 'murmuration']) GRAPHS[id].url = () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`;
-GRAPHS.murmuration.told = gid => G.post({ type: 'graph.control', op: 'late', on: isNight() }, gid);
+// Pixelfield has a plate for the night, and Murmuration an evening. They are opened as it is outside, and turn when they are told.
+for (const id of ['pixelfield', 'murmuration'])
+  Object.assign(GRAPHS[id], {
+    url: () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`,
+    told: () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, id),
+  });
 
 /** The graph of the picture you wear (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
@@ -68,16 +71,13 @@ G.gidOf = (win) => Object.keys(G.frames).find(id => { try { return G.frames[id].
 G.api = () => { try { const w = G.win(); return w && w.graph; } catch (e) { return null; } };
 G.spec = () => GRAPHS[G.gid];
 function tellLight(gid) {
-  GRAPHS[gid].told(gid);
+  GRAPHS[gid].told();
   G.frames[gid].url = GRAPHS[gid].url();
 }
 function load(gid) {
   ensureHost();
-  // A graph whose address follows the light is drawn again when the light changes,
-  // unless an agent's arrangement is on it, or it can be told.
-  const drawn = G.frames[gid], other = drawn && drawn.url !== GRAPHS[gid].url();
-  if (other && drawn.ready && GRAPHS[gid].told) tellLight(gid);
-  else if (other && !hand.graphHeld(gid)) { G.frames[gid].frame.remove(); delete G.frames[gid]; if (G.gid === gid) G.frame = null; }
+  // The light changed since it was last told.
+  if (G.frames[gid]?.ready && G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid);
   if (G.gid === gid && G.frame) return veiled(gid);
   const old = G.gid;
   if (old && old !== gid && G.frames[old]) {
@@ -228,7 +228,7 @@ async function markReady(gid) {
   if (G.frames[gid] !== rec) return;
   rec.ready = true;
   room(gid);
-  if (GRAPHS[gid].told && G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid); // the light changed while it was being drawn
+  if (G.frames[gid].url !== GRAPHS[gid].url()) tellLight(gid); // the light changed while it was being drawn
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
@@ -332,23 +332,35 @@ const drawings = () => {
 // While you have chosen something in it or are asking, it stays as it is until you leave: an answer is a change too.
 // Active graph arrangements stay in hand.log and replay automatically when the fresh frame reports ready.
 let old = false;
+let written = null; // whether there is a note of yours: asked when there is nothing else to draw
 function drop() {
   old = false;
+  written = null;
   Object.keys(G.frames).forEach(forget);
 }
 function forget(id) {
   if (G.frames[id]) { G.frames[id].frame.remove(); delete G.frames[id]; }
   if (G.gid === id) { G.frame = null; G.gid = null; G.ready = false; }
 }
-on('archive:changed', () => {
+function changed() {
   const open = G.shown && G.gid;
   if (open && (state.about || askOpen())) { old = true; return; }
   drop();
   if (open) G.show(open);
-});
+}
+/** There is nothing in the archive but, perhaps, notes of yours. */
+const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
+on('archive:changed', changed);
+on('notes:changed', () => { if (onlyNotes()) changed(); });
 
 export function mount(main, route, app) {
-  if (!A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length) {
+  if (onlyNotes() && !written) {
+    if (written === null) {
+      let left = false;
+      api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => false).then(yes => { if (left) return; written = yes; app.again(); }); // what comes after you left is not true of your next visit
+      return { late: true, destroy() { left = true; } };
+    }
+    written = null; // asked again when you come back
     main.append(
       h(
         'div',
@@ -366,8 +378,8 @@ export function mount(main, route, app) {
     return { late: true, destroy() { left = true; } };
   }
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
-  const arranged = hand.layout.graph;
-  const gid = GRAPHS[arranged] ? arranged : currentGraph(), made = worn()?.graph === gid ? worn() : null;
+  const wanted = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph()); // an agent may have laid out another
+  const gid = wanted(), made = worn()?.graph === gid ? worn() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
@@ -391,9 +403,17 @@ export function mount(main, route, app) {
     if (!(G.frames[gid]?.index || []).length) tell({ op: 'index' });
   }
   const slash = slashTo(() => find);
+  let { theme, light } = state;
   const PAN = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   return {
     focus: () => which,
+    /** Day or night comes to the graph you are looking at: what you chose and the whole window stay. */
+    again() {
+      if (state.theme !== theme || state.light === light || wanted() !== gid) return false;
+      light = state.light;
+      G.show(gid);
+      return true;
+    },
     key(e) {
       if (slash(e)) return true;
       const t = e.target;
