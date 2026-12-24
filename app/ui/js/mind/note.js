@@ -9,6 +9,7 @@ import { iso } from './daybook.js';
 import { HOME, ask, b, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn } from './folders.js';
 import { comeBack, keeps, leaves, renamed } from './keeping.js';
 import { margin, sameName } from './margin.js';
+import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeIn, renderEmbed } from './embed.js';
@@ -654,6 +655,16 @@ function file(P, n) {
         margin(P, n, turns, null);
       });
     return;
+  } else if (SOUND.test(name) || FILM.test(name) || VALUES.test(name)) {
+    const leaf = (turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.\w+$/, '')), b('Save a copy', save))));
+    P.leaf.append(leaf);
+    if (VALUES.test(name))
+      fetch(raw(P.path))
+        .then(got => (got.ok ? got.text() : Promise.reject()))
+        .then(text => tableOf(text, name))
+        .catch(() => h('p', { class: 'md-embed-lost' }, 'This file could not be read.'))
+        .then(el => leaf.append(el));
+    else leaf.append(player(raw(P.path), name, P.stop));
   } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
   margin(P, n, turns, null);
 }
