@@ -484,6 +484,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
 
   const remaining = new Set(candidates);
 
+  // Words are the same whatever stands around them: a mark that was sent is written down as `Quote: "…"`.
+  const bare = (s) => s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
   // open: gives words that may be sent, normalized; what a turn has in common with them is nothing private.
   const testRawChunks = (ref, hit, rawChunks, open = () => '') => {
     if (remaining.size === 0 || !rawChunks || rawChunks.length === 0) return remaining.size === 0;
@@ -494,23 +496,24 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     }
     if (chunks.length === 0) return false;
     const fullText = chunks.join(' ');
+    const isOpen = (words) => { const its = bare(words); return !!its && open().includes(its); };
 
     for (const cand of [...remaining]) {
       let matched = false;
       if (cand.quotes.length > 0) {
         for (const q of cand.quotes) {
-          if (fullText.includes(q) && !open().includes(q)) { matched = true; break; }
+          if (fullText.includes(q) && !isOpen(q)) { matched = true; break; }
         }
       }
       if (!matched) {
         for (const chunk of chunks) {
-          if (chunk.length >= 20 && cand.normTurn.includes(chunk) && !open().includes(chunk)) {
+          if (chunk.length >= 20 && cand.normTurn.includes(chunk) && !isOpen(chunk)) {
             matched = true;
             break;
           }
           if (chunk.length > 80) {
             for (const sent of chunk.split(/(?<=[.!?])\s+/)) {
-              if (sent.length >= 24 && cand.normTurn.includes(sent) && !open().includes(sent)) {
+              if (sent.length >= 24 && cand.normTurn.includes(sent) && !isOpen(sent)) {
                 matched = true;
                 break;
               }
@@ -533,8 +536,9 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
   const openWords = (row, ref, workId, textId) => {
     if (typeof row?.quote !== 'string' || !row.quote.trim() || matchExclusion(otherRules, ref, { workId, textId, kind: 'note' }, archiveMap)) return '';
     const inPart = typeof row.target === 'string' && row.target.includes(':');
-    // A mark on a whole chapter does not say which paragraph its words are from.
-    const shut = inPart ? matchExclusion(otherRules, row.target, { workId, textId }, archiveMap) : otherRules.items.some((x) => /^[tp]-/.test(x.ref));
+    // A mark on a whole chapter does not say which paragraph its words are from: none of that book may be closed.
+    const inBook = (rule) => { const its = archiveMap?.textToWork?.get(rule.split(':')[0]); return its ? its === workId : /^[tp]-/.test(rule); };
+    const shut = inPart ? matchExclusion(otherRules, row.target, { workId, textId }, archiveMap) : otherRules.items.some((x) => inBook(x.ref));
     return shut ? '' : normalizeMatchText(row.quote);
   };
   const marks = new Map(); // book → what you marked in it, by its id

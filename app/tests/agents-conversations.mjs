@@ -990,6 +990,15 @@ async function main() {
         const bookLine = createdAnn.annotation.quote, before = 'She never forgave the pilot for that crossing.';
         await recordOutbound(deepDir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: createdAnn.annotation.id, workId: 'w-sea-log', kind: 'note', title: 'Note', text: `Quote: "${bookLine}"\nNote: ${before}` }] });
         const { annotation: closed } = await createAnnotation(deepDir, { textId: 't-sea-log-1', block: 3, quote: 'noon the barometric pressure', note: '', kind: 'highlight' });
+        // A longer mark, of two sentences, and one on the whole chapter.
+        const chapterFile = path.join(deepDir, 'books', 'w-sea-log', 'text', '001.json'), chapter = JSON.parse(await fs.readFile(chapterFile, 'utf8'));
+        const second = 'Nobody answered when he called out their names.', both = `The pilot counted every lantern along the northern quay. ${second}`, whole = 'the lanterns were lit for nobody that winter';
+        chapter.blocks.push({ id: 't-sea-log-1:4', n: 4, text: both }, { id: 't-sea-log-1:5', n: 5, text: `He thought ${whole}.` });
+        await fs.writeFile(chapterFile, JSON.stringify(chapter), 'utf8');
+        for (const [block, quote] of [[4, both], [undefined, whole]]) {
+          const { annotation: a } = await createAnnotation(deepDir, { textId: 't-sea-log-1', block, quote, note: '', kind: 'highlight' });
+          await recordOutbound(deepDir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: a.id, workId: 'w-sea-log', kind: 'note', title: 'Note', text: `Quote: "${quote}"` }] });
+        }
         const quoting = `What does he mean by "${bookLine}"?`, among = `Why does ${closed.quote} matter in the log?`;
         for (const [scope, question, open] of [
           ['all:notes', quoting, true],
@@ -999,6 +1008,11 @@ async function main() {
           ['t-sea-log-1:3', among, false],
           [['all:notes', 't-sea-log-1:3'], among, false],
           ['w-sea-log', quoting, false],
+          ['all:notes', `What does he mean by "${both}"?`, true],
+          ['all:notes', `What does he mean by "${second}"?`, true],
+          [['all:notes', 't-sea-log-1:4'], `What does he mean by "${second}"?`, false],
+          [['all:notes', 't-inland-1:1'], `Who says that "${whole}"?`, true],
+          [['all:notes', 't-sea-log-1:5'], `Who says that "${whole}"?`, false],
         ]) {
           const sBook = await runConversationTurn(deepDir, {
             agent: 'claude', prompt: question, place: 'library',
