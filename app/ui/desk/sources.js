@@ -46,7 +46,7 @@ export function makeSources(given) {
   // and a late answer never puts it back as it was before. (Not through keep(): nothing is being written.)
   const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; if (draft) list.push(draft); };
   const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
-  const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+  const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
 
   const cells = (r) => { const gaps = missingIn(r.s), n = o.uses(r.key).length; return [h('span', { class: 'src-who' }, who(r.names)), h('span', { class: 'src-when' }, String(r.year)), h('span', { class: 'src-what' }, r.title), gaps.length ? h('span', { class: 'src-gaps' }, 'no ' + gaps.join(', ')) : null, n > 1 ? h('span', { class: 'src-n', title: count(n, 'citation', 'citations') }, String(n)) : null].filter(Boolean); };
   function tally() { const n = list.filter((s) => (s !== draft || s.touched) && missingIn(s).length).length; lacking.hidden = !n && !unfinished; lacking.replaceChildren(h('span', null, n + ' unfinished')); lacking.setAttribute('aria-pressed', String(unfinished)); taking.hidden = !list.some((s) => s !== draft); return n; }
@@ -93,7 +93,7 @@ export function makeSources(given) {
     let own = null;
     own = entry = makeEntry(s, { change: (f, v, urgent) => mend(it.id, { [f]: v }, urgent, own), done: () => field.focus({ preventScroll: true }) }); entry.id = id;
     for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
-    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id)));
+    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-end' }, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id))));
     acts.querySelector('.src-kind').addEventListener('focusin', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
     const box = h('div', { class: 'src-open' }, entry.el, acts);
     it.el.classList.add('open'); it.el.append(box); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
