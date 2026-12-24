@@ -245,10 +245,15 @@ try {
         assert.ok(cited.citation.includes(yearLabel), `${style}: ${cited.citation}`);
       }
     }
+    // A year is kept beside such a date for sorting, as a starter book and Details keep it: the words still print.
+    for (const [year, yearLabel] of [[-370, 'c. 370 BC'], [1854, 'c. 1854'], [1850, '1850s']]) {
+      const cited = await formatPassageCitation(archiveDir, { quote: 'Midway.', author: 'Plato', title: 'Phaedrus', year, yearLabel, style: 'chicago-note-bibliography' });
+      assert.ok(cited.citation.includes(yearLabel), cited.citation);
+    }
     // A shelf book that an essay cites by its id says it too.
     const dir = path.join(archiveDir, 'books', 'w-undated');
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ id: 'w-undated', title: 'Old Tales', author: 'Clara Fenwick', year: null, yearLabel: 'c. 1854' }));
+    await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ id: 'w-undated', title: 'Old Tales', author: 'Clara Fenwick', year: 1854, yearLabel: 'c. 1854' }));
     const { manuscript: m } = await createManuscript(archiveDir, { title: 'Undated', kind: 'essay' });
     await saveManuscriptChapter(archiveDir, m.id, 1, { title: 'One', text: 'As told [@w-undated].' });
     const out = await exportManuscriptMarkdown(archiveDir, m.id, { citationStyle: 'chicago-note-bibliography' });

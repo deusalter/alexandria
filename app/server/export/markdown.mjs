@@ -15,6 +15,7 @@ import {
   loadScholarSourcesMap,
   normalizeCitationStyleId,
   prepareManuscriptCitations,
+  issuedFrom,
 } from './scholar-citations.mjs';
 import { createCslProcessor } from '../scholar/csl-engine.mjs';
 import { getStyleXml } from '../scholar/styles.mjs';
@@ -446,19 +447,6 @@ function cslRunsToHtml(runs) {
   return out;
 }
 
-function buildIssuedFromYear(year, yearLabel) {
-  if (typeof year === 'number' && Number.isFinite(year)) {
-    return { 'date-parts': [[year]] };
-  }
-  const s = String(yearLabel || year || '').trim();
-  if (!s) return undefined;
-  const bc = /^(\d{1,4})\s*(?:BC|BCE)$/i.exec(s);
-  if (bc) return { 'date-parts': [[-Number(bc[1])]] };
-  const yr = /^(-?\d{1,4})$/.exec(s);
-  if (yr) return { 'date-parts': [[Number(yr[1])]] };
-  return { literal: s };   // "c. 1854" is printed as the book says it
-}
-
 function formatCslNamesPlain(list) {
   if (!Array.isArray(list) || !list.length) return '';
   return list
@@ -481,7 +469,7 @@ function buildSynthesizedCslRecord(source, citeKey) {
     const translators = parseAuthorField(source.translator);
     if (translators.length) rec.translator = translators;
   }
-  const issued = buildIssuedFromYear(source.year, source.yearLabel);
+  const issued = issuedFrom(source.year, source.yearLabel);
   if (issued) rec.issued = issued;
   if (source.publisher) rec.publisher = source.publisher;
   return rec;
