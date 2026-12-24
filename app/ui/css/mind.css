@@ -1029,6 +1029,13 @@ html .dk-pile .leaf p { text-decoration: none; }
 .voices.none { align-content: safe center; padding-bottom: var(--s-6); }
 .voices.none .vc { text-align: center; padding: 0 var(--s-4); border: 0; }
 .mind.voices.none .vc h2 { font-size: var(--t-6); line-height: 1.1; }
+@media (min-width: 1200px) { .mind.voices.none .vc h2 { font-size: var(--t-7); } }
+@media (min-width: 860px) {
+  .voices.none { align-content: stretch; }
+  .voices.none .vc { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .voices.none .vc + .vc { border-left: 1px solid var(--rule); }
+  .mind.voices.none .vc h2 { min-height: 2.2em; display: grid; align-content: end; } /* a name on two lines ends level with the others */
+}
 .voices.none .mbt.big { justify-content: center; box-sizing: border-box; max-width: 100%; height: auto; min-height: var(--action-h); padding-block: var(--s-2); line-height: 1.25; white-space: normal; text-wrap: balance; }
 @media (max-width: 859px) { .voices.none { gap: var(--s-6); } .voices.none .vc { flex-basis: 100%; } .mind.voices.none .vc h2 { margin-bottom: var(--s-3); } }
 /* One claim. How much room it has is measured in its own letters (em), which grow with a large window as well. */
