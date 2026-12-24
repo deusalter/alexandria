@@ -7,10 +7,18 @@ export function stretches(text, c) {
   const at = locate(text, { ...c, words: c.instead }); if (at < 0) return null; let more = 0; const out = [];
   for (const r of runs(c.words, c.instead)) { const from = r.from + more, lead = /^\s*/.exec(r.insert)[0].length, put = r.insert.trim().length; out.push({ from: at + from + (put ? lead : 0), to: at + from + (put ? lead + put : 0) }); more += r.insert.length - (r.to - r.from); } return out;
 }
+/** Where these paragraphs stand in a text, word for word and with nothing added to them; -1 when they do not, or twice. */
+function untouched(text, whole) {
+  if (!whole.trim()) return -1; const all = []; for (let i = text.indexOf(whole); i >= 0; i = text.indexOf(whole, i + 1)) if ((!i || text.slice(i - 2, i) === '\n\n') && (text.startsWith('\n\n', i + whole.length) || !text.slice(i + whole.length).trim())) all.push(i); return all.length === 1 ? all[0] : -1;
+}
 /** Your text and the agent's, both begun from the same: yours, with all of its changes that stand clear of what you wrote. null: more than its changes happened there. */
 export function together(was, theirs, mine, changes) {
   let rest = theirs; for (const c of [...changes].sort((a, b) => b.at - a.at)) { const s = c.instead.trim() ? locate(rest, { ...c, words: c.instead }) : stretches(rest, c)?.[0].from ?? -1; if (s < 0) return null; rest = rest.slice(0, s) + c.words + rest.slice(s + c.instead.length); }
-  if (rest.trimEnd() !== was.trimEnd()) return null; let text = mine; const waits = [];
-  for (const c of [...changes].sort((a, b) => b.at - a.at)) { const a = was.lastIndexOf('\n\n', Math.max(0, c.at - 1)), b = was.indexOf('\n\n', c.at + c.words.length), whole = was.slice(a < 0 ? 0 : a, b < 0 ? was.trimEnd().length : b), i = whole.trim() ? text.indexOf(whole) : -1; if (i < 0 || text.indexOf(whole, i + 1) >= 0) { waits.push(c.id); continue; } const s = i + c.at - (a < 0 ? 0 : a); text = text.slice(0, s) + c.instead + text.slice(s + c.words.length); }
+  if (rest.trimEnd() !== was.trimEnd()) return null; const waits = [], puts = []; let text = mine;
+  for (const c of changes) {
+    const i = was.lastIndexOf('\n\n', Math.max(0, c.at - 1)), a = i < 0 ? 0 : i + 2, b = was.indexOf('\n\n', c.at + c.words.length), at = untouched(mine, was.slice(a, b < 0 ? was.trimEnd().length : b));
+    if (at < 0) waits.push(c.id); else puts.push({ from: at + c.at - a, c });
+  }
+  for (const { from, c } of puts.sort((x, y) => y.from - x.from)) text = text.slice(0, from) + c.instead + text.slice(from + c.words.length);
   return { text, waits };
 }
