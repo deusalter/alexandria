@@ -230,7 +230,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-text .sheet-end { min-height: calc(12 * var(--u)); margin-top: 0; }
 .md-edit { display: block; width: 100%; border: 0; background: none; color: inherit; font: inherit; resize: none; padding: 0; overflow: hidden; }
 .md-edit:focus { outline: none; } .md-edit.both, .sheet .both { unicode-bidi: plaintext; text-align: start; } /* each line in it runs its own way */
-.md-edit:is(.is-code, .is-indented, .is-html), .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }
+.md-edit:is(.is-code, .is-indented, .is-details), .md-edit.is-front, .md-edit.is-table, .md-edit.is-math { font: var(--t-2)/1.55 var(--f-mono); }
 .mind .sheet h2, .md-edit.n1 { font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); }
 .mind .sheet h3, .md-edit.n2 { font: 600 var(--t-4)/1.3 var(--f-you); margin-bottom: 0; }
 .mind .sheet :is(h4, h5, h6), .md-edit:is(.n3, .n4, .n5, .n6) { font: 600 1em/1.5 var(--f-you); margin: 0; }
@@ -328,8 +328,6 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-tag { font: inherit; color: var(--ink-soft); }
 .md-tag:hover { color: inherit; text-decoration: underline; }
 .sheet kbd { font: .84em var(--f-label); padding: 0 .35em; border: 1px solid var(--rule); border-bottom-width: 2px; } .sheet :is(sub, sup) { line-height: 0; }
-.sheet .md-ink { color: oklch(from var(--said) min(l, .52) c h); } .sheet .md-ground { background: oklch(from var(--on) .88 max(c, .1) h / .8); }
-html[data-light=night] .sheet .md-ink { color: oklch(from var(--said) max(l, .74) c h); } html[data-light=night] .sheet .md-ground { background: oklch(from var(--on) .6 max(c, .1) h / .45); }
 .md-embed-body .md-aside { display: none; }
 .mind .md-aside { color: var(--ink-soft); font-size: var(--t-2); }
 .mind .md-foot { font-size: var(--t-2); display: flex; gap: var(--s-2); align-items: baseline; }

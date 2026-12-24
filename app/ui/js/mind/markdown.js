@@ -1,7 +1,7 @@
 /* Markdown as a page. The source is never rewritten here: it is cut into blocks that remember where they came
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
-import { address as webAddress, entity, HTML, htmlBlock, tinted } from './html.js';
+import { address as webAddress, detailsEnd, entity, HTML } from './html.js';
 import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
 
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
@@ -156,7 +156,7 @@ export function blocksOf(src) {
       }
       push('math', i, z);
     } else if (/^ {0,3}<!--/.test(l.text) && (z = lines.findIndex((x, k) => k >= i && x.text.includes('-->'))) >= 0 && /-->\s*$/.test(lines[z].text)) push('comment', i, z);
-    else if ((z = htmlBlock(lines, i)) >= 0) push('html', i, z);
+    else if ((z = detailsEnd(lines, i)) >= 0) push('details', i, z);
     else if ((z = i) >= 0 && /^\s*%%/.test(l.text)) {
       if (!/%%.*%%/.test(l.text)) {
         z = Math.min(i + 1, lines.length - 1);
@@ -282,17 +282,10 @@ export function inline(text, ctx) {
       const to = ctx.links?.get((g.name || g.named).toLowerCase());
       if (to && opensPage(to)) out.push(ctx.address(to, inline(g.named, ctx)));
       else out.push('[', ...inline(m[0].slice(1), ctx));
-    } else if (g.html) out.push(tinted(g, inline(g.within, ctx), ctx, opensPage));
+    } else if (g.html) out.push(h(g.html, null, inline(g.within, ctx)));
     else if (g.angle) out.push(ctx.address(webAddress(g.angle), [g.angle.replace(/^(https?:\/\/(www\.)?|mailto:)/, '')]));
     else if (g.entity) out.push(entity(g.entity) ?? m[0]);
-    else if (g.picture) {
-      const at = n => new RegExp(`\\s${n}\\s*=\\s*["']?([^"'>]+)`).exec(g.picture)?.[1].trim() || '',
-        wide = parseInt(at('width'), 10);
-      if (at('src')) out.push(ctx.embed(entity(at('src'), true), [at('alt'), wide].filter(Boolean).join('|')));
-    } else if (g.frame) {
-      const to = entity(g.frame, true);
-      if (/^https?:/i.test(to)) out.push(ctx.address(to, [to.replace(/^https?:\/\/(www\.)?/, '')]));
-    } else if (g.foot) {
+    else if (g.foot) {
       const id = g.foot;
       out.push(
         h(
@@ -778,41 +771,20 @@ function folder(el, name) {
   return h('div', { class: 'md-call-head' }, toggle);
 }
 
-/* HTML that stands by itself. Words in it are read like others; what is made of cells and items is taken over tag by tag. */
-function html(src, ctx, base) {
-  const [, open, tag, more, within] = /^(\s*<([a-z]\w*)([^<>]*)>)([\s\S]*)<\/\2\s*>\s*$/i.exec(src),
-    kind = tag.toLowerCase(),
-    part = from => {
-      const body = within.slice(from);
-      return inside(blocksOf(body), body, { ...ctx, tick: (at, on) => ctx.tick(base + open.length + from + at, on) });
-    };
-  if (kind === 'details') {
-    const name = /^\s*<summary[^<>]*>([\s\S]*?)<\/summary\s*>/i.exec(within),
-      el = h('div', { class: 'md-details' + (/\sopen\b/i.test(more) ? '' : ' is-folded'), 'data-fold': /\sopen\b/i.test(more) ? '+' : '-' });
-    el.append(folder(el, name ? inline(name[1].trim(), ctx) : 'Details'), h('div', { class: 'md-call-body' }, part(name ? name[0].length : 0)));
-    return el;
-  }
-  if (/^(table|ul|ol|dl|blockquote|pre|figure)$/.test(kind)) {
-    const doc = new DOMParser().parseFromString(src, 'text/html').body;
-    return h('div', { class: kind === 'table' ? 'md-table' : null }, taken(doc, ctx));
-  }
-  const way = /(?:\salign\s*=\s*["']?|text-align\s*:\s*)(left|center|right|justify)\b/i.exec(more)?.[1].toLowerCase() || (kind === 'center' ? 'center' : null),
-    head = /^h([1-6])$/.exec(kind);
-  return h('div', { style: way ? { textAlign: way } : null }, head ? h('h' + Math.min(6, +head[1] + 1), null, inline(within.trim(), ctx)) : part(0));
+/** <details> with a <summary>: it folds, and holds what a page holds. */
+function details(src, ctx, base) {
+  const [, open, more, within] = /^(\s*<details([^<>]*)>)([\s\S]*)<\/details\s*>\s*$/i.exec(src),
+    name = /^\s*<summary[^<>]*>([\s\S]*?)<\/summary\s*>/i.exec(within),
+    from = name ? name[0].length : 0,
+    body = within.slice(from),
+    shown = /\sopen\b/i.test(more),
+    el = h('div', { class: 'md-details' + (shown ? '' : ' is-folded'), 'data-fold': shown ? '+' : '-' });
+  el.append(
+    folder(el, name ? inline(name[1].trim(), ctx) : 'Details'),
+    h('div', { class: 'md-call-body' }, inside(blocksOf(body), body, { ...ctx, tick: (at, on) => ctx.tick(base + open.length + from + at, on) })),
+  );
+  return el;
 }
-const TAKEN = new Set('table caption thead tbody tfoot tr th td ul ol li dl dt dd blockquote pre code figure figcaption p b strong i em u s del ins sub sup kbd mark small br hr h2 h3 h4 h5 h6'.split(' ')),
-  LEFT = new Set(['script', 'style', 'template', 'title', 'noscript', 'object', 'embed', 'svg', 'math', 'form']);
-const taken = (el, ctx) =>
-  [...el.childNodes].flatMap(x => {
-    if (x.nodeType === 3) return x.data;
-    const tag = x.localName;
-    if (x.nodeType !== 1 || LEFT.has(tag)) return [];
-    if (tag === 'img') return x.getAttribute('src') ? ctx.embed(x.getAttribute('src'), [x.getAttribute('alt'), parseInt(x.getAttribute('width'), 10)].filter(Boolean).join('|')) : [];
-    const kids = taken(x, ctx),
-      to = tag === 'a' && x.getAttribute('href');
-    if (to && opensPage(to)) return ctx.address(to, kids);
-    return TAKEN.has(tag) ? h(tag, { colspan: x.getAttribute('colspan'), rowspan: x.getAttribute('rowspan') }, kids) : kids;
-  });
 
 function drawn(b, src, ctx) {
   const text = src.slice(b.start, b.end).replaceAll('\r', '');
@@ -832,8 +804,8 @@ function drawn(b, src, ctx) {
     }
     case 'indented':
       return h('pre', null, h('code', null, text.replace(/^(?: {1,4}|\t)/gm, '')));
-    case 'html':
-      return html(src.slice(b.start, b.end), ctx, b.start);
+    case 'details':
+      return details(src.slice(b.start, b.end), ctx, b.start);
     case 'math': {
       const expr = text.replace(/^\s*\$\$|\$\$\s*$/g, '').trim();
       return h('pre', { class: 'md-math md-math-block', 'data-math': expr }, expr);

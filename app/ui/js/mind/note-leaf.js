@@ -45,7 +45,7 @@ const still = {
   address: (_, shown) => h('span', null, shown),
   tag: name => '#' + name,
 };
-const BESIDE = ['front', 'comment', 'rule', 'math', 'table', 'html'];
+const BESIDE = ['front', 'comment', 'rule', 'math', 'table', 'details'];
 /** Marks at the start of a line are drawn as a page has them: a quotation without its arrows, a list with its points. */
 const lines = text =>
   text

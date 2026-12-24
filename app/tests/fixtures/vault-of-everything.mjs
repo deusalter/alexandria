@@ -74,7 +74,7 @@ Last line.
   'Marks/HTML.md': `# HTML
 
 <details>
-<summary>More about the <b>harbour</b></summary>
+<summary>More about the <u>harbour</u></summary>
 
 It folds, and holds what a page holds:
 
@@ -85,34 +85,16 @@ It folds, and holds what a page holds:
 
 <details open><summary>This one is open</summary>Its words.</details>
 
-<div align="center">
-
-**In the middle**, with [[Harbour|a link]].
-
-</div>
-
-<center>In the middle too</center>
-
-<h3 style="text-align:right">A heading at the right</h3>
-
-<table>
-  <tr><th>Day</th><th>Height</th></tr>
-  <tr><td>Monday</td><td>3.1 <b>m</b></td></tr>
-  <tr><td colspan="2">Both <a href="https://example.org/both">here</a></td></tr>
-</table>
-
-<ul><li>one</li><li>two<br>lines</li></ul>
-
 <!--
 Not for reading,
 over two lines.
 -->
 
-A picture of its own: <img src="harbour.png" alt="The harbour" width="80">
+A <mark style="background: #FFF3A3A6;">mark</mark>, <span style="color:red">a span</span> and <span>one</span>.
 
-<iframe width="560" height="315" src="https://example.org/a_film"></iframe>
+As it was written: <b>strong</b>, <font color="red">red</font>, <img src="harbour.png" width="80">, <a href="https://example.org">a site</a>.
 
-A <mark style="background: #FFF3A3A6;">yellow mark</mark>, <font color="#c0392b">red words</font>, <span style="color:yellow">yellow words</span> and <span>one <span>in</span> another</span>.
+<div align="center">In the middle</div>
 
 Not HTML: a < b and c > d, Map<K, V>, 3 <b> 2, AT&T, &nothing; and <script>alert(1)</script>.
 `,
