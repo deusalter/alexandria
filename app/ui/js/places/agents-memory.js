@@ -460,6 +460,7 @@ function one(page, c, ctx) {
       document.querySelectorAll('.claim .th-acts button')[1]?.focus({ preventScroll: true });
     };
     box.addEventListener('input', () => {
+      if (unsaid.has(c.id)) unsaid.set(c.id, box.value);
       box.style.height = 'auto';
       box.style.height = box.scrollHeight + 'px';
       settle();

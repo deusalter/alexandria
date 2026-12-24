@@ -37,15 +37,17 @@ try {
       await why.waitFor(); equal(await why.inputValue(), 'The stone was moved.', 'the words'); equal(await on(), 'Contest', 'the keyboard');
       await page.unroute('**/verdict'); now = await refuse(page, '**/d-002/verdict'); await go('#discovery/d-002', '.thought'); await page.waitForTimeout(700); await button('.thought', 'Keep').click(); await go('#discovery/d-003', '.thought'); await page.waitForTimeout(700); await button('.thought', 'Contest').click(); await page.keyboard.type('Half a'); now();
       await page.waitForFunction(() => /Could not save/.test(document.getElementById('toast')?.textContent)); await page.keyboard.type(' word'); equal(await why.inputValue(), 'Half a word', 'what you are writing');
-      await go('#discovery/d-001', '.th-slip:not([hidden])'); await button('.th-slip', 'Contest').click(); await page.waitForFunction(() => document.querySelector('.th-reply')?.textContent === 'The stone was moved.');
+      await go('#discovery/d-001', '.th-slip:not([hidden])'); await page.locator('.th-slip button', { hasText: 'Cancel' }).click(); await go('#discovery/d-004', '.thought'); await go('#discovery/d-001', '.thought .th-acts:not([hidden]) .main'); await page.waitForTimeout(300); ok(await page.isHidden('.th-slip'), 'what you cancelled stays closed');
+      await button('.thought', 'Contest').click(); equal(await why.inputValue(), 'The stone was moved.', 'the words, still'); await button('.th-slip', 'Contest').click(); await page.waitForFunction(() => document.querySelector('.th-reply')?.textContent === 'The stone was moved.');
+      now = await refuse(page, '**/d-005/verdict'); await go('#discovery/d-005', '.thought'); await page.waitForTimeout(300); await button('.thought', 'Contest').click(); await page.keyboard.type('Not so.'); await page.keyboard.press('Enter'); await page.waitForSelector('.th-reply'); await page.unroute('**/d-005/verdict'); await button('.thought', 'Undo').click(); await button('.thought', 'Keep').waitFor(); now(); await page.waitForTimeout(400); ok(await page.isHidden('.th-slip'), 'undone meanwhile, it does not open');
       await close();
     }),
 
     runner.check('What you answer to a claim is not lost when it cannot be kept', async () => {
-      const { page, on, button, close } = await open('#agent-memory/claude/am-1', '.claim .th-acts'), box = page.locator('.cm-slip textarea');
+      const { page, go, on, button, close } = await open('#agent-memory/claude/am-1', '.claim .th-acts'), box = page.locator('.cm-slip textarea');
       const now = await refuse(page, '**/reply'); await button('.claim', 'Not so').click(); await page.keyboard.type('Only in winter.'); await page.keyboard.press('Enter'); await page.waitForSelector('.cl-reply:not([hidden])'); now();
       await box.waitFor(); equal(await box.inputValue(), 'Only in winter.', 'the words');
-      ok(await page.evaluate(() => Math.min(...[...document.querySelectorAll('.claim svg path')].map((p) => p.getBoundingClientRect().left)) > document.querySelector('.cm-side.l .ev-words').getBoundingClientRect().right), 'the thread goes round the words'); await page.unroute('**/reply'); await box.press('Enter'); await page.waitForFunction(() => document.querySelector('.cl-reply:not([hidden])')?.textContent === 'Only in winter.' && !document.querySelector('.cm-slip textarea'));
+      ok(await page.evaluate(() => Math.min(...[...document.querySelectorAll('.claim svg path')].map((p) => p.getBoundingClientRect().left)) > document.querySelector('.cm-side.l .ev-words').getBoundingClientRect().right), 'the thread goes round the words'); await box.fill('Only in deep winter.'); await go('#library', '.lib-lead'); await go('#agent-memory/claude/am-1', '.cm-slip textarea'); equal(await box.inputValue(), 'Only in deep winter.', 'the words you changed'); await page.unroute('**/reply'); await box.press('Enter'); await page.waitForFunction(() => document.querySelector('.cl-reply:not([hidden])')?.textContent === 'Only in deep winter.' && !document.querySelector('.cm-slip textarea'));
       ok((await on()) !== 'body', 'the keyboard'); await close();
     }),
 
@@ -60,6 +62,7 @@ try {
       const { page, close } = await open('#human-memory/f/Coast', '.fp-row'), rows = () => page.locator('.fp-row').count(); equal(await rows(), 200, 'at first');
       await page.locator('.fp button', { hasText: 'more' }).click(); await page.waitForFunction(() => document.querySelectorAll('.fp-row').length === 400); const name = await page.locator('.fp-row').nth(350).getAttribute('href');
       await page.locator('.fp-row').nth(350).click(); await page.waitForFunction((h) => location.hash === h, name); await page.goBack(); await page.waitForFunction(() => document.querySelectorAll('.fp-row').length === 400);
+      await page.waitForFunction((h) => { const r = document.querySelector(`.fp-row[href="${h}"]`).getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight; }, name);
       put('memory/notes/Coast/New bay.md', 'It is new.\n'); await page.waitForFunction(() => /New bay/.test(document.querySelector('.fp-row')?.textContent)); equal(await rows(), 400, 'after a change');
       await page.locator('.fp button', { hasText: '31 more' }).click(); await page.waitForFunction(() => document.querySelectorAll('.fp-row').length === 431 && !document.querySelector('.fp button')); await close();
     }),
