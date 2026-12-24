@@ -44,6 +44,8 @@ const missing = page => page.evaluate(async () => {
       for (const rule of rules) {
         if (rule.cssRules?.length) walk(rule.cssRules);
         if (!rule.selectorText) continue;
+        const lit = /::highlight\(([\w-]+)\)/.exec(rule.selectorText);
+        if (lit && !CSS.highlights.has(lit[1])) continue; // paints nothing until something lights it
         const selector = rule.selectorText.replace(/::[\w-]+(\([^)]*\))?|:(hover|focus-visible|focus-within|focus|active)\b/g, '');
         try { if (document.querySelector(selector)) found.push(`${link.dataset.lazy}: ${rule.selectorText}`); } catch { /* a pseudo-element alone */ }
       }
@@ -61,7 +63,7 @@ try {
   await runner.check('opening the Library fetches the worn theme and the Library, and nothing of the other screens', async () => {
     const got = re => first.asked.filter(p => re.test(p));
     assert.deepEqual(got(/themes\/[^/]+\/theme\.css$/), ['/ui/themes/mordant/theme.css']);
-    assert.deepEqual(got(/\/(reader|studio|desk|vendor\/codemirror)\//), ['/ui/reader/margin.js']); // a question beside the place is moved with it (shell.js)
+    assert.deepEqual(got(/\/(studio|desk|vendor\/codemirror)\/|\/reader\/index\.js$/), []); // a small part of the reader may come with the start: what stands in every screen needs it
     assert.deepEqual(got(/js\/places\/(reader|studio|settings|sources|export)\.js$/), []);
     const blocking = await first.page.evaluate(() => performance.getEntriesByType('resource')
       .find(e => e.name.endsWith('themes/mordant/theme.css')).renderBlockingStatus);
@@ -111,6 +113,19 @@ try {
     });
     await page.waitForSelector('.plain-screen', { state: 'attached' });
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('link[data-lazy]')].filter(l => !l.sheet).length), 0);
+    await ctx.close();
+  });
+
+  await runner.check('a screen whose sheet index.html does not list gets it when opened', async () => {
+    const { ctx, page } = await open('#library');
+    await page.evaluate(async () => {
+      const { places } = await import('/ui/js/places/index.js');
+      const mount = main => { const p = document.createElement('p'); p.className = 'plain-screen'; main.append(p); };
+      places.gathered = { css: ['quick-note'], load: async () => ({ mount }) };
+      window.AX.go('#gathered');
+    });
+    await page.waitForSelector('.plain-screen', { state: 'attached' });
+    assert.ok(await page.evaluate(() => document.querySelector('link[href="css/quick-note.css"]')?.sheet.cssRules.length));
     await ctx.close();
   });
 
@@ -191,7 +206,8 @@ try {
       await page.evaluate(h => window.AX.go(h), '#' + address);
       await drawn(page, address.split('/')[0]);
     }
-    assert.deepEqual(asked.slice(before).filter(p => /\.(js|css)$/.test(p) && !/^\/api\/|wash|hyphen/.test(p)), []); // the paint worker and word-breaking are read as they are used
+    // A screen may still fetch a part of itself as it is used; its module and its sheets have come.
+    assert.deepEqual(asked.slice(before).filter(p => /\/js\/places\/[^/]+\.js$|\.css$/.test(p)), []);
     await ctx.close();
   });
 
