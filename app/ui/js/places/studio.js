@@ -29,6 +29,8 @@ let deskNow = null;
 let wrote = false;
 let syncedDoc = null, syncedTitle = null;
 
+/** What you wrote last is in a manuscript, and no longer in a note (mind/folders.js). */
+const here = () => { if (store.get('last.note', null)) store.set('last.note', null); };
 function syncLive(force = false) {
   const view = now?.studio.view, id = now?.studio.id;
   if (!view || !id) return;
@@ -88,7 +90,7 @@ const context = shell => ({
   over: e => searching() || isShown('hand') || (askOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !!e.target.closest?.('.dlg')))),
   made: () => refresh(),
   unsaved,
-  kept(m) { wrote = true; if (store.get('last.note', null)) store.set('last.note', null); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
+  kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
 export function mount(main, route, shell) {
@@ -122,7 +124,7 @@ export function mount(main, route, shell) {
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { if (it.studio.draft && !it.studio.draft.settled()) here(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {
