@@ -341,10 +341,10 @@ export function makeFlow(scroller, o) {
   }
   const progress = (P) => type.turned ? (P.sheets > 1 ? sheet / (P.sheets - 1) : 0) : clamp((scroller.scrollTop - P.page.offsetTop) / Math.max(1, P.page.offsetHeight - geo.H), 0, 1);
   // Which page of the chapter, and of how many. While the text scrolls, a page is as far as Page Down goes.
-  const pageStep = () => geo.H - geo.line * 3;
+  const pageStep = () => Math.max(geo.line, geo.H - geo.line * 3);
   function leaf() {
     if (type.turned) return { sheet: sheet + 1, sheets: active.sheets || 1 };
-    const more = Math.ceil(Math.max(0, active.page.offsetHeight - geo.H) / pageStep()); return { sheet: 1 + Math.round(progress(active) * more), sheets: 1 + more };
+    const far = Math.max(0, active.page.offsetHeight - geo.H) / pageStep(); return { sheet: 1 + Math.round(progress(active) * far), sheets: 1 + Math.round(far) };
   }
 
   async function open(id) {

@@ -59,9 +59,10 @@ await t.together(half([
   }),
   () => check('while the text scrolls, the foot says which page of the chapter you are at, and the last one is its end', async () => {
     const p = await t.page(M + '42'), foot = async () => (await p.textContent('.read-place .read-n')).split(' of ').map(Number), rest = () => p.evaluate(() => new Promise((r) => { const s = document.querySelector('.page-run'); let was = -1, n = 0; const f = () => { n = s.scrollTop === was ? n + 1 : 0; was = s.scrollTop; n > 5 ? r() : requestAnimationFrame(f); }; f(); }));
-    const [first, all] = await foot(); equal(first, 1, 'at its beginning'); ok(all > 3 && all < 60, all + ' pages'); let last = 1;
-    for (let i = 1; i < all; i++) { await p.keyboard.press('PageDown'); await rest(); const [n, of] = await foot(); equal(of, all, 'as many as before'); ok(n >= last && Math.abs(n - (i + 1)) <= 1, `after ${i} pages on, ${n} of ${of}`); last = n; }
-    equal(last, all, 'at the end'); await p.close();
+    const [first, all] = await foot(); equal(first, 1, 'at its beginning'); ok(all > 3 && all < 60, all + ' pages');
+    for (let i = 2; i < all; i++) { await p.keyboard.press('PageDown'); await rest(); equal(await foot(), [i, all], 'one page on'); }
+    await p.keyboard.press('End'); await rest(); equal(await foot(), [all, all], 'at the end');
+    await p.setViewportSize({ width: 800, height: 140 }); await rest(); const [n, of] = await foot(); ok(n > 0 && n <= of, `in a very low window: ${n} of ${of}`); await p.close();
   }),
   () => check('scrolling runs on into the next chapter, and the address follows', async () => {
     const p = await t.page(M + '37'); await press(p, 'End', ' ', ' '); await active(p, 't-moby-dick-38'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-38');
