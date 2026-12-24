@@ -2473,6 +2473,18 @@ export class ArchiveIndex extends EventEmitter {
     return result;
   }
 
+  /** These were told of by whoever wrote them, `[{ kind, id }]`: the watcher finds their files, and says nothing of them. */
+  toldBy(changes) {
+    for (const { kind, id } of changes) {
+      const rel = kind === 'errand' ? `errands/${id}.json` : kind === 'discovery' ? `discoveries/${id}.json` : '';
+      if (!id || !toldOf(rel)) continue;
+      try {
+        const st = fs.statSync(path.join(this.archiveDir, rel), { throwIfNoEntry: false });
+        this._told.set(rel, st ? stateOf(st.mtimeMs, st.size) : null);
+      } catch {} // then it is told of twice
+    }
+  }
+
   /** Tells of these files, as far as no table holds them. `others` are paths in the archive already. */
   async tellOf(files, others = []) {
     const rels = files.map((file) => toPosixRel(path.relative(this.archiveDir, file))).filter(toldOf);
