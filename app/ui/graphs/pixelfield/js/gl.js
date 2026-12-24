@@ -280,9 +280,11 @@ void main(){
 #ifdef MADE
   vId = i;
   if (S > 0) {
-    int who = i; vec2 at = toBuf(P.xy), here = vec2(at.x - 0.5 * uBuf.x, 0.5 * uBuf.y - at.y) / (0.5 * uBuf.y); vec3 madeColour; float madeSize = 1.0, madeLight;
+    int who = i; vec2 at = toBuf(P.xy), here = vec2(at.x - 0.5 * uBuf.x, 0.5 * uBuf.y - at.y) / (0.5 * uBuf.y); vec3 madeColour = vec3(0.9, 0.0, 0.0); float madeSize = 1.0, madeLight = 0.0;
     MADE_THING
+    if (uFocusOn > 0.5 && f > 0.97) madeSize = max(madeSize, 1.0);   // what you have chosen is no smaller than it was
     S = clamp(2 * int(floor((float(S) * madeSize - 1.0) * 0.5 + 0.5)) + 1, 1, 17);
+    if (uFocusOn > 0.5 && f > 0.99) S = max(S, uSizeMin > 1.0 ? 17 : uSizeK > 3.0 ? 11 : 7);   // and large enough to show by its filling whose it is (sizeOf in main.js)
   }
 #endif
   vS = S; vT = ivec4(int(A.x + 0.5), int(A.y + 0.5), int(A.w + 0.5), uFocusOn > 0.5 && f < 0.3 ? 1 : 0);
@@ -431,7 +433,7 @@ uniform int uOne;   // always 1 (../../programs.js)
 uniform vec4 uAt[2], uSet[2], uBounds, uTie[3]; uniform vec3 uYours; uniform float uG1, uG2, uLamps; uniform sampler2D uField, uGroups;
 MADE_TOOLS
 vec4 madeT; float madeP;   // the pixel that was taken, and how large it is
-vec4 thingAt(int who, vec2 here){ vec3 madeColour = vec3(0.9, 0.0, 0.0); float madeSize, madeLight = 0.0;
+vec4 thingAt(int who, vec2 here){ vec3 madeColour = vec3(0.9, 0.0, 0.0); float madeSize = 1.0, madeLight = 0.0;
   MADE_THING
   return vec4(f_light(madeColour), madeLight); }
 #endif

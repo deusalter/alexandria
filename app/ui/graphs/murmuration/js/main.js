@@ -16,7 +16,7 @@ import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
 import { createCame, EVER, ALWAYS } from '../../came.js';
-import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
+import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, ON_LIGHT, STILL } from '../../composed.js';
 import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
@@ -446,7 +446,8 @@ let made = null, worn = null;
 const plain = { pBird, pEdge, pBun, pComp };
 const change = wardrobe(gl, programs, { bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
 async function wear(composition) {
-  const c = composition && composeFor('murmuration', composition, { sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' } }), look = c ? letter(c) : null;
+  let c = composition && composeFor('murmuration', composition), look = c ? letter(c) : null;
+  if (look && !look.letters.dark) look = letter((c = composeFor('murmuration', composition, ON_LIGHT.murmuration)));
   const next = await change(c, c && facts(G, A.works, { kept: c.groups })); if (next === undefined) return false;
   made = look; worn = next; ({ pBird, pEdge, pBun, pComp } = worn ? { pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain);
   let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }
@@ -2813,7 +2814,7 @@ function pickLink(x, y) {
   return best;
 }
 if (HOSTED) app = mine.join({
-  graph: G, sched, pickLink,
+  graph: G, sched, pickLink, ink: () => made && [made.letters.ink, made.letters.halo],
   choose: (i) => select(i, false), chooseLink: (e) => { linkEdge = e; syncFocus(); }, light: (set) => { litSet = set; syncFocus(); },
   bring(list, free) {
     lastFree = free; chromeDirty = true; cam.brought = true;
