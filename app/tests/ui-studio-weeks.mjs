@@ -73,6 +73,11 @@ const checks = [
     }
     console.log('     in ' + less + ' of them the words of the chapter gave way'); await p.setViewportSize({ width: 1600, height: 800 }); await p.waitForFunction(() => /words.*today$/.test(document.querySelector('.read-n').textContent));
   }),
+  () => check('Backspace takes the number of an item whole, and those below count back', async () => {
+    const LIST = '1. One.\n2. Two.\n3. Three.\n\n1986. That was the year.', { a, p } = await open([['One', LIST]]), now = async (want, name) => equal((await doc(p)).split('\n').slice(1).join('\n').trim(), want, name);
+    await put(p, '1. One.'); await keys(p, 'Enter'); await now(LIST.replace('2. Two.\n3. Three.', '2. \n3. Two.\n4. Three.'), 'Enter'); await keys(p, 'Backspace'); await now(LIST.replace('2. Two', '\n2. Two'), 'the number goes'); await keys(p, 'Backspace'); await now(LIST, 'and it is as it was');
+    await put(p, '2. '); await keys(p, 'Backspace'); await now(LIST.replace('2. Two.\n3.', 'Two.\n2.'), 'an item with words'); await keys(p, 'Control+z'); await now(LIST, 'one undo'); await put(p, '1986. '); await keys(p, 'Backspace'); await now(LIST.replace('1986. T', '1986.T'), 'a year is words'); await within(() => a.files()['01'].includes('1986.That'), 'saved');
+  }),
   () => check('chosen down into the next name, the last paragraph is what is chosen: counted without the footnotes out of sight, and moved', async () => {
     const { a, p } = await open([['One', 'A gull[^1].\n\nThree more words.\n\n[^1]: Seen from the bar at noon.\n'], ['Two', 'Two here.']]); await put(p, 'Three', false); await keys(p, 'Shift+ArrowDown'); equal(await p.evaluate(() => { const { from, to } = AX.state.page.view.state.selection.main; return AX.state.page.view.state.sliceDoc(from, to).includes('Seen from'); }), true, 'the footnote lies in between');
     await foot(p, /^[34] chosen/); /* the name is a word too, when the choice goes over it; the footnote would be six more */ await keys(p, 'Alt+ArrowUp'); await within(() => a.files()['01'] === 'Three more words.\n\nA gull[^1].\n\n[^1]: Seen from the bar at noon.\n', 'moved'); equal(a.files()['02'], 'Two here.', 'and nothing else');
