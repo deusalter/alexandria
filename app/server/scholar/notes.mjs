@@ -10,6 +10,7 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
+import { momentNumber } from '../given-ids.mjs';
 
 export const NOTE_KINDS = new Set(['question', 'claim', 'evidence']);
 export const LINK_RELATIONS = new Set(['supports', 'contradicts', 'answers', 'context', 'cites']);
@@ -38,7 +39,7 @@ const MANAGED_FM_KEYS = new Set([
 
 const ARCHIVE_LOCKS = new Map();
 
-async function withLock(archiveDir, fn) {
+export async function withLock(archiveDir, fn) {
   const key = path.resolve(archiveDir).toLowerCase();
   const prev = ARCHIVE_LOCKS.get(key) || Promise.resolve();
   let release;
@@ -649,7 +650,8 @@ async function nextNoteId(archiveDir, notesDir) {
     }
   }
 
-  let next = maxNum + 1;
+  // After every other one, for they stand in the order of their numbers; and not the next one, which another computer would give too.
+  let next = Math.max(maxNum + 1, Number(momentNumber()));
   let candidate = `rn-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate.toLowerCase())) {
     next += 1;

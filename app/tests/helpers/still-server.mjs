@@ -5,6 +5,7 @@
 import cp from 'node:child_process';
 import path from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
+import threads from 'node:worker_threads';
 
 const real = { setTimeout, clearTimeout, setInterval, clearInterval, now: Date.now.bind(Date) };
 const armed = new Map(); // timer → { fn, args, every, ms, due, at }
@@ -43,14 +44,19 @@ for (const name of ['spawn', 'execFile', 'exec', 'fork']) {
   const start = cp[name];
   cp[name] = Object.defineProperties((...args) => { spawned.push(path.basename(String(args[0]))); return start(...args); }, Object.getOwnPropertyDescriptors(start));
 }
+// Node does not name a thread among what is going on. The archive's check reads in one, and writes what it read at its end.
+const working = new Set();
+threads.Worker = class Worker extends threads.Worker {
+  constructor(...args) { super(...args); working.add(this); this.once('exit', () => working.delete(this)); }
+};
 syncBuiltinESMExports();
 
 const moment = (ms) => new Promise((r) => { real.setTimeout(r, ms); });
-/** Until no file is being read or written, no program runs and nothing is about to go on. */
+/** Until no file is being read or written, no program or thread runs and nothing is about to go on. */
 async function finished() {
   for (let calm = 0; calm < 3;) {
     await moment(2);
-    calm = process.getActiveResourcesInfo().some((r) => /^(FSReq|FileHandle|ProcessWrap|Immediate)/.test(r)) ? 0 : calm + 1;
+    calm = working.size || process.getActiveResourcesInfo().some((r) => /^(FSReq|FileHandle|ProcessWrap|Immediate)/.test(r)) ? 0 : calm + 1;
   }
 }
 /** The timer that is due first. When none is set, what ran last may not be over: only after half a second is there none. */
