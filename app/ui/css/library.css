@@ -28,7 +28,7 @@
 .page.library[data-shelf=case] .lib-title { order: -1; margin: 0; overflow-wrap: break-word; text-wrap: nowrap; font-size: var(--t-5); line-height: var(--l-5); } .page.library[data-shelf=case] .lib-book > p { flex: none; }
 .page.library[data-shelf=case] .lib-title.long { font-size: var(--t-4); line-height: var(--l-4); } .page.library[data-shelf=case] .lib-title.longer { font-size: var(--t-3); line-height: var(--l-3); text-wrap: balance; white-space: normal; }
 .page.library[data-shelf=case] .lib-title.longest { flex: 0 0 100%; font-size: var(--t-2); line-height: var(--l-2); text-wrap: wrap; white-space: normal; } .page.library[data-shelf=case] .lib-book:has(.longest) { flex-wrap: wrap; row-gap: 0; }
-.page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by { max-width: 100%; height: 1lh; white-space: normal; overflow: hidden; } .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by > span { display: inline-block; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+.page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by { max-width: 100%; height: 1lh; white-space: normal; overflow: hidden; } .page.library[data-shelf=case] .lib-book:has(.longest) > .lib-by > .lib-who { display: inline-block; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
 .page.library[data-shelf=case] .lib-said { display: none; }
 .page.library[data-shelf=case] .lib-go { flex-direction: row-reverse; align-items: center; gap: var(--s-5); }
 
@@ -58,8 +58,8 @@
 .wait-one p { margin: 0; } .wait-one .mk-book { font-family: var(--f-text); font-size: var(--t-4); line-height: 1.45; color: var(--ground-ink); text-wrap: pretty; overflow-wrap: anywhere; }
 .wait-one .mk-you { margin-top: var(--s-2); font-family: var(--f-you); font-size: var(--t-3); line-height: 1.5; font-style: italic; color: var(--ground-you, var(--ground-ink)); }
 .wait-at { display: flex; align-items: center; justify-content: space-between; min-height: calc(28 * var(--u)); font-size: var(--t-2); font-style: var(--bar-style, normal); color: var(--ground-soft); }
-.wait-out { opacity: 0; font-size: var(--t-2); } .wait-one:hover .wait-out, .wait-list:focus-within .wait-out { opacity: 1; }
-@media (hover: none) { .wait-out { opacity: 1; } }
+.wait-out, .wait-was { opacity: 0; font-size: var(--t-2); } .wait-was { margin-left: auto; } .wait-one:hover .word, .wait-list:focus-within .word { opacity: 1; }
+@media (hover: none) { .wait-out, .wait-was { opacity: 1; } }
 
 /* A Calibre library: which folder it is in; then it stands as the Library does. */
 .cal-ask { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); padding: 0 var(--edge); }

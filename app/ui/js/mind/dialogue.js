@@ -1,6 +1,7 @@
 /* A dialogue set as in print: what you asked in your hand, each answer in its agent's, one under the other, and a
    line to write on at the end. All but the last exchange fold to a line. docs/design/mind.md says why. */
 import { AGENTS, agentName } from '../archive.js';
+import { commandOf, heldKey, keyName, keyed } from '../commands.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { announce } from '../pieces.js';
@@ -45,7 +46,7 @@ export function dialogue(act) {
     beside = h('div', { class: 'dl-beside', hidden: true });
   const close = h(
     'button',
-    { type: 'button', class: 'dl-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => act.close() },
+    { type: 'button', class: 'dl-close', 'aria-label': 'Close', ...keyed('Esc', 'Close'), onclick: () => act.close() },
     '×',
   );
   const el = h(
@@ -93,7 +94,8 @@ export function dialogue(act) {
       else if (running()) act.stop();
       else act.close();
     }
-    e.stopPropagation(); // the keys of the page are not for somebody writing
+    // The keys of the page are not for somebody writing; what is held and leads elsewhere from everywhere, such as Ctrl K, is.
+    if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation();
   });
 
   // Where there is no line to write on, while an answer comes or with no agent here, the keys are the dialogue's all the
