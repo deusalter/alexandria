@@ -201,6 +201,15 @@ try {
     await page.click('.nc-foot >> text=Trash');
     await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
     await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');
+    // Another has its name by then: it stands beside that one, and you are told under what name.
+    const post = async (to, body) => must((await fetch(srv.baseUrl + to, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })).ok, to);
+    await post('/api/notes/trash', { path: 'Garden/Beds/Sunny wall.md' });
+    await post('/api/notes/file', { path: 'Garden/Beds/Sunny wall.md', content: 'Another wall.\n' });
+    await page.reload();
+    await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
+    await page.waitForSelector('#toast >> text=“Sunny wall” is back as “Sunny wall 2”.');
+    await waitForCondition(() => has('Garden/Beds/Sunny wall 2.md'), 'it did not come back beside the other');
+    must(read('Garden/Beds/Sunny wall.md') === 'Another wall.\n', 'the other was written over');
   });
 
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {

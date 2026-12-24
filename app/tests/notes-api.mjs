@@ -335,6 +335,37 @@ async function run() {
       const back = await apiJson(base, 'GET', '/api/notes/file?path=' + encodeURIComponent('Work/Sea Charts.md'));
       assert.equal(back.status, 200);
 
+      // Another note has the name by now: the old one comes back beside it, as private as it was, and nothing is lost.
+      const notesDir = path.join(tmpArchive, 'memory', 'notes');
+      const has = (rel) => fs.readFileSync(path.join(notesDir, ...rel.split('/')), 'utf8');
+      const open = async (rel) => (await apiJson(base, 'GET', '/api/notes/file?path=' + encodeURIComponent(rel))).json.note.allowAgents;
+      const write = async (rel, content) => assert.equal((await apiJson(base, 'POST', '/api/notes/file', { path: rel, content })).status, 201);
+      const drop = async (rel) => (await apiJson(base, 'POST', '/api/notes/trash', { path: rel })).json.trashed.id;
+      const putBack = (id) => apiJson(base, 'POST', '/api/notes/trash/restore', { id });
+      await write('Plans/Ideas.md', 'The first ideas.\n');
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:Plans/Ideas.md', excluded: true });
+      const first = await drop('Plans/Ideas.md');
+      await write('Plans/Ideas.md', 'Other ideas.\n');
+      const beside = await putBack(first);
+      assert.deepEqual([beside.status, beside.json.restored?.path], [200, 'Plans/Ideas 2.md']);
+      assert.deepEqual([has('Plans/Ideas.md'), has('Plans/Ideas 2.md')], ['Other ideas.\n', 'The first ideas.\n']);
+      assert.equal(await open('Plans/Ideas 2.md'), false, 'a private note came back open to agents');
+      // The same words twice are not wanted.
+      const second = await drop('Plans/Ideas 2.md');
+      await write('Plans/Ideas 2.md', 'The first ideas.\n');
+      const same = await putBack(second);
+      assert.equal(same.status, 409);
+      assert.match(same.json.error, /“Ideas 2” is there already, word for word\./);
+      // A folder, with what is private in it.
+      await write('Barn 1.0/Shut/Key.md', 'Under the stone.\n');
+      await write('Barn 1.0/Tools.md', 'Spade.\n');
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note-folder:Barn 1.0/Shut', excluded: true });
+      const barn = await drop('Barn 1.0');
+      await write('Barn 1.0/New.md', 'Rake.\n');
+      assert.equal((await putBack(barn)).json.restored?.path, 'Barn 1.0 2');
+      assert.equal(has('Barn 1.0 2/Shut/Key.md'), 'Under the stone.\n');
+      assert.deepEqual([await open('Barn 1.0 2/Tools.md'), await open('Barn 1.0 2/Shut/Key.md')], [true, false]);
+
       // Traversal & wrong HTTP method
       const trav = await apiJson(base, 'GET', '/api/notes/file?path=..%2F..%2Fstate.json');
       assert.equal(trav.status, 400);

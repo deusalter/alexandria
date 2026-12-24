@@ -470,6 +470,26 @@ export function copiesLeft({ items, allow }, from, rels) {
 }
 
 /**
+ * What comes back from the trash as `toRel` was `fromRel` before, and another has that name now. What was private in it
+ * stays private under the new name; what had been opened in it has to be opened again.
+ */
+export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder) {
+  return enqueuePrivacy(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    const said = new Set(doc.items.map((x) => x.ref.toLowerCase()));
+    const its = movedRules(doc, fromRel, toRel, isFolder).items.filter((x) => !said.has(x.ref.toLowerCase()));
+    const closed = (rules, rel) => !evaluateAgentAccess(rules, rel, { isFolder }).allowed;
+    if (closed(doc, fromRel) && !closed({ ...doc, items: [...doc.items, ...its] }, toRel)) {
+      its.push({ ref: isFolder ? folderRef(toRel) : noteRef(toRel), kind: isFolder ? 'note-folder' : 'linked-note', label: toRel, added: todayIso() });
+    }
+    if (!its.length) return;
+    const items = [...doc.items, ...its].sort((a, b) => a.ref.localeCompare(b.ref));
+    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), { ...doc, version: 1, updated: new Date().toISOString(), items });
+    rulesChanged.emit('change', archiveDir);
+  });
+}
+
+/**
  * Update explicit privacy rules when a note or folder is renamed/moved so
  * exclusions stay attached to the moved content. A permission goes along with
  * another name, and ends when it is moved into a folder that is private.
