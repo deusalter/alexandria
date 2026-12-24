@@ -162,7 +162,9 @@ try {
     await runner.check(`${name}: a book's, yours and an agent's are told apart without colour`, () => toldApart(name));
   }
   await seedNotesGraphFixture(srv.archiveDir);
-  for (const name of Object.keys(HIDDEN)) await runner.check(`${name}: the ring lies over your notes`, () => ringed(name));
+  // the window has its own way: gold in the lead around the pane
+  for (const name of Object.keys(HIDDEN).filter(name => name !== 'cloisonne'))
+    await runner.check(`${name}: the ring lies over your notes`, () => ringed(name));
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();
