@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { milkyWay } from '../ui/graphs/celestial/js/yours.js';
 import { lanterns } from '../ui/graphs/murmuration/js/yours.js';
 
-const W = 1280, H = 800, CORNER = [250, 72];
+const W = 1280, H = 800, CORNER = [370, 72];
 let written = [];
 const pen = new Proxy({}, {
   get: (_, what) => {
