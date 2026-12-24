@@ -119,6 +119,7 @@ function shelve(page, shelf, app, ctx, held, label, more) {
     Object.assign(index.style, { top: shelf.offsetTop + 'px', height: ctx.room().case + 'px' });
     const every = Math.ceil(groups.length * 19 * U() / index.clientHeight); // as many as there is room to read
     index.replaceChildren(...groups.map((g, i) => [g, i]).filter(([, i]) => i % every === 0).map(([g, i]) => h('button', { type: 'button', tabindex: '-1', 'data-from': i, onclick: () => jump(i) }, g.name)));
+    for (const b of index.children) if (b.scrollWidth > b.clientWidth) b.title = b.textContent;
     markIndex();
     return index.offsetWidth;
   }

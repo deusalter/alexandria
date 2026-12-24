@@ -86,8 +86,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   function partsOf(t) {
     if (known.has(t)) return known.get(t);
     el.append(name); name.textContent = t;
-    const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, parts = [], half = 10 * units();
-    const letters = [...new Intl.Segmenter().segment(t)].filter(g => g.segment.trim()).map(({ segment, index }) => { const end = index + segment.length, to = box(0, end).width; return { index, end, at: [to - box(index, end).width, to] }; });
+    const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, parts = [], half = 10 * units(); let x = 0;
+    const letters = [...new Intl.Segmenter().segment(t)].map(({ segment, index }) => { const end = index + segment.length, from = x; x += box(index, end).width; return { index, end, at: [from, x], blank: !segment.trim() }; }).filter(g => !g.blank); // one after the other as they are read, whichever way they run
     name.classList.add('apart'); let top = -Infinity;
     for (const g of letters) { const y = box(g.index, g.end).top; if (y > top + half) { parts.push([]); top = y; } parts.at(-1).push(g.at); }
     name.classList.remove('apart'); name.remove(); known.set(t, parts); return parts;

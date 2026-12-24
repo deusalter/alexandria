@@ -44,8 +44,8 @@ const wrong = (page) => page.evaluate(() => {
 /** Groups as an agent may name them: long, without a space, with slashes. A name stands just above its own books, runs into nothing, and has three lines at most. */
 const PLATES = ['proof', 'habitus', 'glossa', 'fairsheet', 'selvedge', 'tacet'];
 const names = (page) => page.evaluate(async () => {
-  const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id), said = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'Natural things and weather', 'A name that goes on for four lines or more, though it stands over a single book and no other', 'Poems', 'Everything that is left'];
-  let at = 0; const groups = [1, 1, 1, 2, 1, 1, 99].map((n, i) => ({ name: said[i], ids: ids.slice(at, at += n) })).filter((g) => g.ids.length);
+  const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id), said = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'Natural things and weather', 'A name that goes on for four lines or more, though it stands over a single book and no other', 'Weather الطقس والبحر والجبال والأنهار والمدن القديمة كلها في كتاب واحد', 'Natur\u00adwissen\u00adschaft\u00adliche Be\u00adob\u00adach\u00adtungen', 'Everything that is left'];
+  let at = 0; const groups = [1, 1, 1, 2, 1, 1, 1, 99].map((n, i) => ({ name: said[i], ids: ids.slice(at, at += n) })).filter((g) => g.ids.length);
   await window.alexandria.direct([{ agent: 'claude', verb: 'library.group', target: { surface: 'library' }, params: { title: 'By what they look at', groups }, reason: 'Because.' }]);
   for (const end = Date.now() + 8000; !document.querySelector('.st-group') && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -93,6 +93,11 @@ try {
         }
       }
       if ((n === 10 || n === 80) && PLATES.includes(theme)) { const said = await names(page); ok(!said.length, 'names of groups: ' + said.slice(0, 5).join('; ')); }
+      if (n === 80 && width === 1280) { // the list of names beside a shelf that scrolls leaves the shelf its room, in the smallest window too
+        await names(page); await page.setViewportSize({ width: 600, height: 480 }); await page.waitForSelector('.lib-index:not([hidden]) button');
+        let list; await waitForCondition(async () => { list = await page.evaluate(() => { const i = document.querySelector('.lib-index').getBoundingClientRect(), s = document.querySelector('.shelf').getBoundingClientRect(); return [i.left, i.width, innerWidth, s.width].map(Math.round); }); return list[2] === 600 && list[1] < 190 && list[0] > 360; }, '').catch(() => { throw new Error('the list of names takes ' + list); });
+        await page.setViewportSize({ width: 1280, height: 800 });
+      }
     })));
     await Promise.all(pages.map(({ page }) => page.close()));
   }
