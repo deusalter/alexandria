@@ -2611,13 +2611,14 @@ export class ArchiveIndex extends EventEmitter {
         const base = path.posix.basename(rel);
         const lower = base.toLowerCase();
         if (
+          /^privacy\/exclusions.+\.json$/i.test(rel) ||
           /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
           / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
         ) {
           maybeSyncArtifact = true;
           break;
         }
-        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || madeOf(rel)) {
+        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || rel === 'privacy/exclusions.json' || madeOf(rel)) {
           try {
             const abs = path.join(this.archiveDir, ...rel.split('/'));
             const st = await safeStat(abs);

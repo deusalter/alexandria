@@ -98,6 +98,7 @@ function say(dir, items) {
 export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   const a = of(archiveDir);
   a.stopped = false;
+  a.stopping = null;
   a.running++;
   return inTurn(a, async () => {
     if (a.stopped) throw new Error('The check was stopped.');

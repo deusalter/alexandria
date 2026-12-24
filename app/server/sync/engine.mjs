@@ -40,6 +40,9 @@ import {
   splitMark,
 } from './merge.mjs';
 import { removedFrom } from './removed.mjs';
+import { RULES_REL, settleRules } from './rules.mjs';
+import { withArchiveLock } from '../memory/lock.mjs';
+import { rulesChanged } from '../memory/rules-changed.mjs';
 
 // An app says that it is there when it starts and when you write, not by the clock: in a synced folder every saying is sent
 // to your other computers, and an app left open would go on saying it all day.
@@ -743,6 +746,17 @@ export async function reconcileSyncArchive(
           continue;
         }
 
+        // What you closed to agents on either computer is closed (`rules.mjs`): never a choice between the two.
+        if (primaryRel === RULES_REL && autoMerge && conflictInfo.status === 'ok' && conflictInfo.json) {
+          if ((await writeJoinedRules(base)) && !(await safeStat(fullPath))) {
+            autoMerged += 1;
+            mergedRelPaths.push(primaryRel);
+          } else {
+            incomplete.push({ relPath: primaryRel, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+          }
+          continue;
+        }
+
         // Record-level merge for append-only `.jsonl` files (notes/*.jsonl, agent memory, logs).
         if (cls.isAppendOnlyJsonl && conflictInfo.status === 'ok') {
           const merge = async (raw) => mergeJsonlContent(raw || '', conflictInfo.text || '', { domain: cls.domain, removed: await removedFrom(base, primaryRel) });
@@ -847,6 +861,12 @@ export async function reconcileSyncArchive(
             }
           }
           if (madeOf(relPath) && autoMerge && (await settleMade(base, relPath, { sides: [info.markers.oursText, info.markers.theirsText] }).catch(() => false))) {
+            fileCheckCache.delete(relPath);
+            autoMerged += 1;
+            mergedRelPaths.push(relPath);
+            continue;
+          }
+          if (relPath === RULES_REL && autoMerge && (await writeJoinedRules(base))) {
             fileCheckCache.delete(relPath);
             autoMerged += 1;
             mergedRelPaths.push(relPath);
@@ -1165,6 +1185,16 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
 
 /** What you save here takes its turn to write a book's marks, and so does a sync: neither writes over the other. */
 const inTurn = (base, relPath, work) => (classifyArchiveFile(relPath).domain === 'annotations' ? enqueueWrite(archiveQueueKey(base, 'notes'), work) : work());
+
+/** Writes down the rules of both computers as one, and puts the others away. False when that cannot be done now. */
+async function writeJoinedRules(base) {
+  try {
+    if (await withArchiveLock(base, 'privacy', () => settleRules(base))) rulesChanged.emit('change', base);
+  } catch {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Writes the lines of both into the file, which held `seen` when they were first looked at. When something was saved there
