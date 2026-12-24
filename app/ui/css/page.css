@@ -39,8 +39,6 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
 .book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; }
-/* A long one goes on over the turn, with three of its lines at least on either side: whole, it would leave the page before it empty. */
-.book .stanza:has(> .line:nth-child(12 of .line)) { break-inside: auto; } .book .stanza > .line { break-inside: avoid-column; } .book .stanza > .line:nth-child(-n+2 of .line) { break-after: avoid-column; } .book .stanza > .line:nth-last-child(-n+2 of .line) { break-before: avoid-column; }
 .book .unbroken .line { white-space: nowrap; } .book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; } .book .stanza .line.quoted { text-indent: calc(-2.4em - var(--hang, .34em)); }
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
