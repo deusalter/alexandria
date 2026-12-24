@@ -116,6 +116,10 @@ try {
 
     // Open a middle chapter (chapter 2 of 8) so both neighbour prefetch (/api/texts?ids=)
     // and bounded chapter fetching (<= 4 of 8 chapters) are genuinely exercised.
+    // The Reader is here before the count begins. While it is still on its way, the archive can be read again between
+    // Find asking for this chapter (to name it) and the Reader asking, and then it is asked for twice. (This file lets
+    // nothing idle run, so the Reader would not come by itself.)
+    await page.evaluate(() => import('/ui/js/loader.js').then((m) => m.fetchScreen('reader')));
     const beforeOpen = requests.length;
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#reader/${encodeURIComponent(texts[1].id)}`, {
       waitUntil: 'load',
