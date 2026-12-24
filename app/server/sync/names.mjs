@@ -145,7 +145,10 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'discoveries' ||
     top === 'proposals' ||
     top === 'privacy' ||
-    top === 'summons'
+    top === 'summons' ||
+    top === 'errands' ||
+    top === 'mornings' ||
+    top === 'compositions'
   );
 }
 
@@ -176,12 +179,13 @@ export function originalNameOf(fileName) {
  * By default (`allowAmbiguous = false`), only UNAMBIGUOUS conflict names match (Syncthing, Dropbox,
  * Alexandria, git, strict OneDrive hostnames) so ordinary user-named notes like `Meditations 2.md`,
  * `Standup 2.md`, `Trip (2).md`, or `Plan - Copy.md` are never hidden or touched.
- * Pass `{ allowAmbiguous: true }` only for structured archive directories (`isStructuredArchiveDir`).
+ * Pass `{ allowAmbiguous: true }` only for structured archive directories (`isStructuredArchiveDir`), and `anyStem`
+ * where the app gives every name itself, so that `page 2.json` can only be a copy.
  *
  * Returns `null` for ordinary files, or:
  * `{ provider, originalName, matchedSibling, device, timestamp, detail, unambiguous }`
  */
-export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false } = {}) {
+export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false } = {}) {
   const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
   if (!base || base.startsWith('.')) return null;
 
@@ -325,7 +329,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
     const stem = m[1];
     const candidate = `${stem}${m[3] || ''}`;
     const sib = findSibling(candidate);
-    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && !GENERIC_NUMBERED_STEM_RE.test(stem.trim())) {
+    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(stem.trim()))) {
       return {
         provider: 'onedrive',
         originalName: sib,
@@ -344,7 +348,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
     const stem = m[1];
     const candidate = `${stem}${m[3] || ''}`;
     const sib = findSibling(candidate);
-    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && !GENERIC_NUMBERED_STEM_RE.test(stem.trim())) {
+    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(stem.trim()))) {
       return {
         provider: 'icloud',
         originalName: sib,
@@ -533,6 +537,9 @@ export function classifyArchiveFile(relPath) {
   }
   if (top === 'scholar') {
     return { domain: 'scholar', isAppendOnlyJsonl: rel.toLowerCase().endsWith('.jsonl'), openRoute: '#sources' };
+  }
+  if (top === 'errands') {
+    return { domain: 'errand', isAppendOnlyJsonl: false, openRoute: '#errands' };
   }
   if (top === 'summons') {
     return { domain: 'summon', isAppendOnlyJsonl: false, openRoute: '#human-memory' };
