@@ -27,11 +27,12 @@ export function drawOpening(P, work = null, part = null) {
   const low = initial ? initial.y + initial.h : (body ? body.bottom - at.top : at.height) + line * 3, beside = Math.min(...[...P.left.children].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.bottom > at.top && r.top - at.top < low + line * 2).map((r) => at.left - r.right));
   // On the first page of a book its name is drawn, down to where the chapter's begins.
   const then = book && head.querySelector(':scope > :is(.chap:not(.book-by), .text-title)').getBoundingClientRect(), stage = then ? { width: at.width, height: then.top - at.top, left: at.left, top: at.top } : at;
-  open(P, el, title, stage, { seed: P.id, part, initial, beside, rest: head.querySelector(':scope > .book-rest')?.getBoundingClientRect(), text: then || (body && Math.abs(body.left - at.left) < 9 ? body : null), label: head.querySelector(':scope > .chap')?.getBoundingClientRect(), words: () => P.chapter.blocks.map((b) => b.text || '').join(' ') }, work);
+  open(P, el, title, stage, { seed: P.id, part, initial, beside, rest: wordsIn(head.querySelector(':scope > .book-rest')), text: then || (body && Math.abs(body.left - at.left) < 9 ? body : null), label: wordsIn(head.querySelector(':scope > .chap')), words: () => P.chapter.blocks.map((b) => b.text || '').join(' ') }, work);
 }
 /** The same in the Studio, behind a name as it is written: at is its corner, text where the words after it begin. */
 export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words }) => open(P, el, title, at, { seed, part, initial: null, text, label, words }, null);
 
+const wordsIn = (el) => { if (!el) return null; const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
 let pencil = null;
 function open(P, el, title, at, { seed, part, initial, text, label, rest, words, beside = Infinity }, work) {
   const from = r => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }), css = getComputedStyle(P.page), px = name => parseFloat(css.getPropertyValue(name)) || 0;
