@@ -107,6 +107,7 @@ await check('a file or a web page that you add, what you write and a book you re
     await getImportQueue(archive).enqueueUrl(`http://127.0.0.1:${page.address().port}/light`, { _testNetwork: { allowHosts: ['127.0.0.1'] } });
     await comes('the web page', 'works', 'title', 'The harbour light', 1);
     // Whether the page was there before is asked of each book once, so what follows is counted by itself.
+    await index.flushPendingSync();
     asked.clear();
     const { work } = await call('POST', '/api/import', '# By hand\n\nA lantern of its own.\n', { 'X-Filename': 'By hand.md' });
     const { id: textId } = index.db.prepare('SELECT id FROM texts WHERE work_id = ?').get(work.id);
@@ -118,8 +119,10 @@ await check('a file or a web page that you add, what you write and a book you re
     await comes('the chapter', 'manuscript_chapters', 'dir_name', ms, 1);
     await call('DELETE', `/api/works/${work.id}`);
     await comes('the book, away', 'works', 'id', work.id, 0);
+    await index.flushPendingSync();
+    // Once whether it is the book that comes, and once for each of the two requests whether its details are newer.
     const most = Math.max(...old.map((id) => asked.get(id) || 0));
-    assert.ok(most <= 2, `a book that was there is asked for ${most} times`);
+    assert.ok(most <= 3, `a book that was there is asked for ${most} times`);
     assert.equal(read, 0, 'all the files are gone through for one of them');
   } finally {
     page.closeAllConnections();
