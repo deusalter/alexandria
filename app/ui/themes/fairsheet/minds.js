@@ -15,7 +15,7 @@ export function minds(ground, { minds, add, defs, edge, wander, u }) {
     const clip = add(defs, 'clipPath', { id: 'fm-' + m.agent }); add(clip, 'path', { d: land });
     // the height of the land, in hachures along its far side
     let d = ''; const x1 = sure[2] - 40 * u, hy = y0 + (y1 - y0) * .5; const bare = (x, y) => !m.claims.some((c) => c.part === 'sure' && x > c.words[0] - 14 * u && x < c.words[2] + 14 * u && y > c.words[1] - 40 * u && y < c.words[3] + 12 * u);
-    if (m.claims.some((c) => c.part === 'sure')) for (let a = -1.35; a < 1.35; a += .11) { const R = (y1 - y0) * (.36 + .05 * r(a * 5)), X = x1 - R * 1.02, c = Math.cos(a), s = Math.sin(a); if (bare(X + c * R, hy + s * R)) d += `M${X + c * R} ${hy + s * R}l${c * (9 + 5 * r(a * 9)) * u} ${s * (9 + 5 * r(a * 9)) * u}`; }
+    if (m.claims.filter((c) => c.part === 'sure').length === 1) for (let a = -1.35; a < 1.35; a += .11) { const R = (y1 - y0) * (.36 + .05 * r(a * 5)), X = x1 - R * 1.02, c = Math.cos(a), s = Math.sin(a); if (bare(X + c * R, hy + s * R)) d += `M${X + c * R} ${hy + s * R}l${c * (9 + 5 * r(a * 9)) * u} ${s * (9 + 5 * r(a * 9)) * u}`; }
     add(add(g, 'g', { 'clip-path': `url(#fm-${m.agent})` }), 'path', { d, class: 'fm-hach', 'stroke-width': 1.1 * u });
     add(g, 'path', { d: land, class: 'fm-coast', 'stroke-width': 1.7 * u, 'stroke-dasharray': LINE[m.agent].map((n) => n * u).join(' ') });
     const said = m.claims.filter((c) => c.part === 'guess'), many = said.length > 3; // many dangers lie inside one line
