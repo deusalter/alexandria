@@ -348,6 +348,7 @@ try {
 
   await runner.check('a note you leave and open again before its last words are saved has them', async () => {
     put('Garden/Held.md', 'Once.\n');
+    put('Garden/Ashore.md', 'Dry.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
     await at('/n/Garden/Held.md');
     let refuse = false,
@@ -377,12 +378,12 @@ try {
       });
     slow = 900; // it is on its way
     await write(' Twice.');
-    await go('Seen');
+    await go('Ashore');
     await go('Held');
     await says('Once. Twice.');
     refuse = true; // and now it cannot be saved
     await write(' Again.');
-    await go('Seen');
+    await go('Ashore');
     await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
     await go('Held');
     await says('Once. Twice. Again.');
@@ -396,7 +397,7 @@ try {
     // It changed elsewhere meanwhile: both are kept.
     refuse = true;
     await write(' Mine.');
-    await go('Seen');
+    await go('Ashore');
     put('Garden/Held.md', 'Theirs.\n');
     await go('Held');
     await says('Once. Twice. Again. Mine.');
