@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { captureArchiveSnapshot, findSoundVersions, forgetHistoryPaths, getHistoryDay, getHistoryDayFile, getPageVersionDetail, listPageHistory, pruneHistory } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, findSoundVersions, finishForgettingNow, forgetHistoryPaths, getHistoryDay, getHistoryDayFile, getPageVersionDetail, listPageHistory, pruneHistory } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
@@ -328,7 +328,7 @@ try {
   });
 
   await check('a kept copy that was locked goes the next time, also while a day cannot be read', async () => {
-    for (const again of ['forget', 'the next day']) {
+    for (const again of ['forget', 'the next day', 'the next hour']) {
       const a = await archive('locked-' + again.replaceAll(' ', '-'));
       await a.write(NOTE, 'Words to forget.\n');
       const first = await a.day(1);
@@ -340,7 +340,7 @@ try {
       await fs.rm(path.join(a.dir, '.alexandria'), { recursive: true, force: true }); // a cache, which may be deleted
       if (again === 'forget') assert.deepEqual([(await a.forget(NOTE)).stuck, (await a.held()).length], [0, 0]);
       else {
-        await a.day(3);
+        await (again === 'the next day' ? a.day(3) : finishForgettingNow(a.dir));
         assert.deepEqual(await a.held(), [], 'gone with ' + again);
       }
     }
@@ -356,6 +356,8 @@ try {
     await cutAfter(a.record(first.id), NOTE);
     const res = await locked('.trash', () => a.forget(NOTE));
     assert.deepEqual([res.stuck, res.removedCopies, res.removedObjects], [1, 0, 1]);
+    await finishForgettingNow(a.dir);
+    assert.deepEqual(await fs.readdir(path.join(a.dir, '.trash')), [], 'within the hour');
     assert.equal((await a.forget(NOTE)).stuck, 0);
     assert.deepEqual(await a.held(), []);
   });
