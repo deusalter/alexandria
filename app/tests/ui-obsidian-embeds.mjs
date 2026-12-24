@@ -361,6 +361,22 @@ try {
     await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/n/Marks.md?at=C#'));
   });
 
+  await runner.check('a link to a heading of the note you are in goes there each time, and the note stays as it is', async () => {
+    fs.writeFileSync(path.join(root, 'Within.md'), '[[#Bottom]], [below]( #Bottom) and [[Within#Bottom|by its name]].\n\n' + 'A line.\n\n'.repeat(60) + '## Bottom\n\nThe end.\n', 'utf8');
+    await waitForCondition(async () => (await (await fetch(srv.baseUrl + '/api/notes/file?path=Within.md', { headers: srv.headers })).json()).note?.outgoingLinks?.length === 3, 'the new file is not known yet');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Within.md`);
+    const links = page.locator('.sheet p a.wl');
+    await links.first().waitFor();
+    const was = await page.evaluate(() => { document.querySelector('.sheet').first = true; return location.hash; });
+    for (const i of [0, 0, 1, 1, 2, 2]) {
+      await links.nth(i).click();
+      await page.waitForFunction(() => { const r = [...document.querySelectorAll('.sheet h3')].at(-1).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }, undefined, { timeout: 5000 });
+      await page.locator('.sheet').evaluate(x => { x.closest('.scroller').scrollTop = 0; });
+      await page.waitForFunction(() => document.querySelector('.sheet a.wl').getBoundingClientRect().top > 0);
+    }
+    must(await page.evaluate(h => location.hash === h && document.querySelector('.sheet').first === true, was), 'the note was opened anew');
+  });
+
   await runner.check('a link in a new note leads on at once, before the note was kept for the first time', async () => {
     for (const [words, name, made] of [['[quick](./Quick new.md)', 'quick', 'Sub/Quick new.md'], ['[far](Other/Far new.md)', 'far', 'Other/Far new.md']]) {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/f/Sub`);

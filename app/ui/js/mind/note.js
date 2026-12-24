@@ -74,20 +74,29 @@ export async function note(P, at) {
   const { learn: learned, find: resolved } = linksOf(n.outgoingLinks);
   const spot = target => (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '');
   const link = (target, shown) => {
+    target = target.trim();
     const l = resolved(target),
-      path = l && l.resolvedPath;
+      path = l && l.resolvedPath,
+      at = target.indexOf('#'),
+      here = !at || (at > 0 && !!path && path === P.path); // in this note: it goes there each time, and nothing is read again
     return h(
       'a',
       {
         class: 'wl' + (l && !path ? ' new' : ''),
         'data-to': path ? null : target,
         href: path ? toNote(path) + spot(target) : '#',
-        onclick: path
-          ? null
-          : e => {
+        onclick: here
+          ? e => {
+              if (e.ctrlKey || e.metaKey || e.shiftKey) return;
               e.preventDefault();
-              follow(target, l);
-            },
+              arrive(target.slice(at + 1));
+            }
+          : path
+            ? null
+            : e => {
+                e.preventDefault();
+                follow(target, l);
+              },
       },
       shown,
     );
