@@ -10,7 +10,7 @@ import { startServer } from '../server/index.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { idsOfEntries } from '../server/sync/pages.mjs';
-import { matchExclusion } from '../server/memory/index.mjs';
+import { getExclusions, learnEntryRules, loadArchiveExclusionMap, matchExclusion, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { evaluateAgentAccess } from '../server/notes/privacy.mjs';
 import { joinRules } from '../server/sync/rules.mjs';
@@ -169,6 +169,108 @@ try {
       assert.equal(await read(), 'Aardvark');
     }));
 
+  // The id of a day belongs to the entry in whose file it is written, and is lent to another that has none.
+  const DAY = 'h-2026-05-01';
+  const entry = (name, id) => `---\n${id ? `id: ${DAY}\n` : ''}date: 2026-05-01\n---\n\nThe sorrel of ${name}.\n`;
+  const closed = (more) => JSON.stringify({ version: 1, items: [{ ref: DAY, kind: 'memory', label: '', added: '2026-05-01', ...more }], allow: [] });
+  /** The entries an agent may read, as `matchExclusion` has it when the rules have learnt what they can. */
+  const openIn = async (dir) => {
+    await learnEntryRules(dir);
+    const [rules, map, { given }] = [await getExclusions(dir), await loadArchiveExclusionMap(dir), await idsOfEntries(path.join(dir, 'memory/yours'))];
+    return [...given].filter(([id]) => !matchExclusion(rules, id, { kind: 'memory' }, map)).map(([, x]) => x.file.slice(11, -3)).sort().join(' ');
+  };
+  const open = async (dir, name) => { // as Settings does it
+    const { given } = await idsOfEntries(path.join(dir, 'memory/yours'));
+    const ref = [...given].find(([, x]) => x.file.includes(name))[0];
+    await setExclusion(dir, ref, false);
+    await setAllowance(dir, ref, true);
+  };
+  const close = async (dir, name) => {
+    const { given } = await idsOfEntries(path.join(dir, 'memory/yours'));
+    await setExclusion(dir, [...given].find(([, x]) => x.file.includes(name))[0], true);
+  };
+  const COPY = 'privacy/exclusions.sync-conflict-20260502-101010-ABCDEFG.json';
+
+  await check('the one without an id comes first by its name: opening it opens nothing else, nor does opening the other', () =>
+    made('first', closed({ files: ['2026-05-01-aardvark.md'] }), async ({ at, put }) => {
+      const dir = at('.');
+      await put('memory/yours/2026-05-01-aardvark.md', entry('Aardvark'));
+      await put('memory/yours/2026-05-01-zebra.md', entry('Zebra', true));
+      await put(COPY, closed({}));
+      assert.equal(await openIn(dir), '');
+      await open(dir, 'aardvark');
+      assert.equal(await openIn(dir), 'aardvark');
+      await close(dir, 'aardvark');
+      await open(dir, 'zebra');
+      assert.equal(await openIn(dir), 'zebra');
+      await open(dir, 'aardvark');
+      assert.equal(await openIn(dir), 'aardvark zebra', 'and both, when you open both');
+    }));
+
+  await check('the rule is here before its entry: it waits, whatever you open meanwhile', async () => {
+    for (const [i, early] of [true, false].entries()) {
+      await made(`before-${i}`, closed({ files: ['2026-05-01-zebra.md'] }), async ({ at, put }) => {
+        const dir = at('.');
+        await put('memory/yours/2026-05-01-zebra.md', entry('Zebra'));
+        await put(COPY, closed({}));
+        assert.equal(await openIn(dir), '');
+        if (early) await open(dir, 'zebra');
+        if (early) assert.equal(await openIn(dir), 'zebra');
+        await put('memory/yours/2026-05-01-aardvark.md', entry('Aardvark', true));
+        assert.equal(await openIn(dir), early ? 'zebra' : '');
+        if (!early) await open(dir, 'zebra');
+        assert.equal(await openIn(dir), 'zebra');
+        await open(dir, 'aardvark');
+        assert.equal(await openIn(dir), 'aardvark zebra');
+      });
+    }
+  });
+
+  await check('one computer, and only the one with the id was closed: another that is lent the id opens by itself', () =>
+    made('lent', null, async ({ at, put }) => {
+      const dir = at('.');
+      await put('memory/yours/2026-05-01-zebra.md', entry('Zebra', true));
+      await close(dir, 'zebra');
+      await put('memory/yours/2026-05-01-aardvark.md', entry('Aardvark'));
+      await openIn(dir);
+      await open(dir, 'aardvark');
+      assert.equal(await openIn(dir), 'aardvark');
+      await fs.rename(at('memory/yours/2026-05-01-zebra.md'), at('zebra.md'));
+      assert.equal(await openIn(dir), 'aardvark');
+      await fs.rename(at('zebra.md'), at('memory/yours/2026-05-01-zebra.md'));
+      assert.equal(await openIn(dir), 'aardvark');
+    }));
+
+  await check('whatever comes and goes, and in whatever order you close and open: what you closed last stays closed, and what you open is open', async () => {
+    let seed = 7;
+    const any = (from) => from[(seed = (seed * 48271) % 2147483647) % from.length];
+    const names = ['aardvark', 'marmot', 'zebra'];
+    for (let round = 0; round < 60; round++) {
+      await made(`any-${round}`, null, async ({ at, put }) => {
+        const dir = at('.');
+        const file = (name) => `memory/yours/2026-05-01-${name}.md`;
+        const bearer = any(names);
+        const here = new Set();
+        const shut = new Set();
+        const did = [`${bearer} has the id`];
+        for (let step = 0; step < 12; step++) {
+          const name = any(names);
+          const what = here.has(name) ? any(['close', 'close', 'open', 'open', 'leave', 'other']) : 'come';
+          did.push(`${what} ${name}`);
+          if (what === 'come') { await put(file(name), entry(name, name === bearer)); here.add(name); }
+          if (what === 'leave') { await fs.rm(at(file(name))); here.delete(name); }
+          if (what === 'close') { await close(dir, name); shut.add(name); }
+          if (what === 'open') { await open(dir, name); shut.delete(name); }
+          // The other computer has only this one, and closed it: its rules come beside those here.
+          if (what === 'other') { await put(COPY, closed(name === bearer ? {} : { files: [`2026-05-01-${name}.md`] })); shut.add(name); }
+          const readable = (await openIn(dir)).split(' ');
+          for (const x of here) if (shut.has(x)) assert.ok(!readable.includes(x), `${x} can be read: ${did.join(', ')}`);
+          if (what === 'open') assert.ok(readable.includes(name), `${name} did not open: ${did.join(', ')} ${await fs.readFile(at('privacy/exclusions.json'), 'utf8')}`);
+        }
+      });
+    }
+  });
+
   await check('opened on one computer only: private until you open it again, and then it stays open', () =>
     made('opened', written(['note-folder:Both'], ['note-folder:Both/Deep']), async ({ put, start, ask, reads, settled }) => {
       await start();
@@ -200,7 +302,7 @@ try {
     const others = ['w-one', 'ms-one', 'h-2026-05-01', 'h-ferry'];
     const refs = [...folders.map((f) => `note-folder:${f}`), ...names.map((n) => `note:${n}`), ...others];
     const some = (from, most) => [...new Set(Array.from({ length: any([...Array(most + 1).keys()]) }, () => any(from)))]
-      .map((ref) => ({ ref, kind: 'item', label: any(['', 'One']), added: any(['2026-05-01', '2026-05-02']), ...(ref.startsWith('h-') && any([0, 1]) ? { files: [any(['ferry.md', 'boat.md'])], ...any([{}, { id: 'h-own' }, { id: 'h-other' }]) } : {}) }));
+      .map((ref) => ({ ref, kind: 'item', label: any(['', 'One']), added: any(['2026-05-01', '2026-05-02']), ...(ref.startsWith('h-') && any([0, 1]) ? { files: [any(['ferry.md', 'boat.md'])], ...any([{}, { id: 'h-own' }, { id: 'h-other' }]) } : ref.startsWith('h-') && any([0, 0, 1]) ? { id: ref } : {}) }));
     const doc = () => ({ version: 1, updated: any(['2026-05-01T10:00:00.000Z', '2026-05-02T10:00:00.000Z']), items: some([...refs, 'all:linked-notes', 'all:memory'], 4), allow: some(refs, 5), allowedUnisolatedAgents: some(['claude', 'codex'], 2).map((x) => x.ref) });
     const open = (rules, ref) => !matchExclusion(rules, ref) && (!ref.startsWith('note:') || evaluateAgentAccess(rules, ref.slice(5)).allowed);
     let kept = 0;
@@ -220,7 +322,7 @@ try {
       for (const f of files) assert.ok(both.items.some((x) => x.files?.includes(f)), 'a rule keeps the names of its files');
       for (const x of [...a.items, ...b.items].filter((x) => x.ref.startsWith('h-'))) {
         assert.ok(x.files || both.items.some((y) => y.ref === x.ref && !y.files), `${x.ref} is about the one that has the id: ${JSON.stringify([a, b])}`);
-        assert.ok(!x.id || both.items.some((y) => y.id === x.id && y.files.includes(x.files[0])), 'and the id that is written in the file');
+        assert.ok(!x.id || both.items.some((y) => y.id === x.id && (!x.files || y.files?.includes(x.files[0]))), 'and the id that is written in the file');
       }
     }
     assert.ok(kept > 5000, `only ${kept} were open`);

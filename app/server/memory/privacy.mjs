@@ -881,8 +881,8 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     if (byAllowed.has(candidate)) {
       const rule = byAllowed.get(candidate);
       // An entry without an `id` may have come by the id of the one that was opened.
-      const now = rule.files && fileOf(candidate);
-      if (!now || rule.files.includes(now)) return rule;
+      const now = (rule.files || rule.id) && fileOf(candidate);
+      if (!now || (rule.files ? rule.files.includes(now) : archiveMap.entries.wrote.get(now) === rule.id)) return rule;
     }
     if (candidate.startsWith('h-')) return naming(exclusionsData.allow, candidate);
     if (caseInsensitiveAllow && (candidate.startsWith('note:') || candidate.startsWith('note-folder:'))) {
@@ -971,7 +971,7 @@ export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
   // One with an `id` in its file has always had that, unless this one got its own when it had it already.
   const own = carried.has(id);
   const ofDay = (x) => x === day || x.startsWith(`${day}-`);
-  let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files : !carried.has(x.ref))) || null;
+  let other = exclusionsData.items.find((x) => ofDay(x.was || x.ref) && (own ? x.files || x.was : !carried.has(x.ref))) || null;
   for (const [at, { file, long, date }] of given) {
     if (other) break;
     if (at === id || (own && !long) || !(ofDay(at) || date === day.slice(2) || file.startsWith(day.slice(2)))) continue;

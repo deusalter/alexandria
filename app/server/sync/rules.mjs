@@ -3,7 +3,8 @@
 // moment the other file is here, whoever asks; the sync then makes one file of the two.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve, slugify } from '../fs-atomic.mjs';
+import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-atomic.mjs';
+import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
 import { detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
@@ -30,13 +31,12 @@ function oneOf(a, b, files) {
 /** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
 function isOne(a, b) {
   const [mine, theirs] = [filesOf(a), filesOf(b)];
-  if (!mine && !theirs) return true;
-  return Boolean(mine && theirs && mine.some((f) => theirs.includes(f))) && ['was', 'id'].every((key) => !a[key] || !b[key] || a[key] === b[key]);
+  return (mine && theirs ? mine.some((f) => theirs.includes(f)) : !mine && !theirs) && ['was', 'id'].every((key) => !a[key] || !b[key] || a[key] === b[key]);
 }
 
 /** A rule about an entry whose id another one has on the other computer: it waits for its file (`learnFiles`). */
 function waiting(rule, items) {
-  const own = `h-file-${slugify(rule.files[0].replace(/\.md$/i, ''), 'entry')}`;
+  const own = nameOfWaiting(rule);
   const moved = { ...rule, was: rule.was || rule.ref };
   let ref = own;
   for (let n = 2; items.has(ref) && !isOne(items.get(ref), moved); n += 1) ref = `${own}-${n}`;
@@ -57,8 +57,11 @@ export function joinRules(one, other) {
   const moving = [];
   for (const x of docs.flatMap((doc) => doc.items).sort((a, b) => Boolean(filesOf(a)) - Boolean(filesOf(b)) || (textOf(a) < textOf(b) ? -1 : 1))) {
     const was = items.get(keyOf(x.ref));
-    if (was && !isOne(was, x) && filesOf(x)) moving.push(x);
-    else add(x);
+    if (was && !isOne(was, x) && (filesOf(x) || x.id)) {
+      moving.push(x);
+      // The one that names no file is about an entry that has the id written in it, and says so from now on.
+      if (!filesOf(was) && !was.id) items.set(keyOf(x.ref), { ...was, id: x.ref });
+    } else add(x);
   }
   for (const x of moving) add(waiting(x, items));
 
