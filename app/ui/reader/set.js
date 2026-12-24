@@ -1,8 +1,7 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
-import { capitals } from '../js/script.js';
 import { SHY } from './hyphenate.js';
-import { canRun, differing, directionOf } from '../js/script.js';
+import { canRun, capitals as legible, differing, directionOf } from '../js/script.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
@@ -42,7 +41,7 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
     const s = at[i], e = at[i + 1];
     const on = spans.filter((q) => q.tag && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank), part = soft.slice(pos(s), pos(e));
     // In small capitals some faces draw a hyphen wherever a word may be broken: those words are left whole.
-    let node = document.createTextNode(on.some((x) => x.cls === 'sc') && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
+    let node = document.createTextNode(on.some((x) => x.cls === 'sc' || x.cls === 'says') && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
     for (const x of on) {
       node = x.as ? h(x.tag, { class: x.cls, 'data-as': x.s === s ? x.as : null }, h('span', { 'aria-hidden': 'true' }, node)) : h(x.tag, { class: x.cls, ...x.data }, node);
     }
@@ -92,17 +91,20 @@ function spansFor(b, marks, textLen = 0, keys = null) {
   return out;
 }
 
+// Who speaks, when a paragraph of a dialogue begins with it in capitals: SOCRATES: My dear Phaedrus.
+const SAYS = /^(?=\P{Lu}*\p{Lu}{3})(\p{Lu}[\p{Lu}’' .-]{1,28})(?=:\s)/u;
+
 // b: a block. o: { marks, soften, asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
-  const spans = spansFor(b, marks, text.length, o.keys);
-  const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
+  const spans = spansFor(b, marks, text.length, o.keys), says = kind === 'p' && SAYS.exec(text); if (says) spans.push({ s: 0, e: says[1].length, tag: 'span', cls: 'says', rank: 3 });
+  const points = (b.refs || []).map((r, i, all) => ({ at: r.at, el: h('a', { class: 'fnref' + (all[i - 1]?.at === r.at ? ' also' : /[.,]/.test(text[r.at - 1] || '') ? ' snug' : ''), href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften, b.ruby); return el; };
   let el;
-  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h', 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1), ...capitals(text) }));
+  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' + (capitals(text) ? ' capitals' : ''), 'aria-level': Math.min(6, Math.max(2, (b.level || 2)) + 1), ...legible(text) }));
   else if (kind === 'verse') {
     el = h('div', { class: 'blk stanza' });
     let from = 0;
@@ -158,6 +160,9 @@ export function setBlock(b, o = {}) {
   return el;
 }
 
+// Words set wholly in capitals, as old books name their chapters: they are given room between the letters, and a smaller size (.capitals).
+export const capitals = (text) => /\p{Lu}[^\p{L}]*\p{Lu}/u.test(text) && !/[\p{Ll}\p{Lo}]/u.test(text);
+
 /** Writes on a block which way it runs and in what language: what is stored with it, or what the paragraphs round it say (way). */
 export function turn(el, b, way) {
   const lang = b.lang || way?.lang, dir = b.dir && canRun(b.dir, wordsOf(b)) ? b.dir : way?.dir;
@@ -170,7 +175,7 @@ export function setOpening({ label, title, way }) {
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
   return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), ...way },
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title', 'aria-level': 2, ...capitals(title || label) }, title || label || ''));
+    h('h1', { class: 'text-title' + (capitals(title || label || '') ? ' capitals' : ''), 'aria-level': 2, ...legible(title || label) }, title || label || ''));
 }
 
 // In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first line,
@@ -180,11 +185,26 @@ function entire(el, left = Infinity, own = el.dataset.shy === 'own') {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), all = []; for (let n; left > 0 && (n = walk.nextNode()); left -= n.length) if (!n.parentNode.hidden) all.push([n, n.data.slice(0, left), n.data.slice(left)]);
   for (const [n, s, rest] of all) if (s.includes(SHY)) { if (own) n.replaceWith(...s.split(SHY).flatMap((x, i) => i ? [h('span', { hidden: '' }, SHY), x] : [x]).concat(rest).filter((x) => x !== '')); else n.data = s.replaceAll(SHY, '') + rest; }
 }
-export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); }
+export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); if (el.matches('p') && is.includes('first')) lead(el); }
+// Old books print the first words of a chapter in capitals (CERTAINLY that man was): after its first letter they stand in small ones,
+// as the line does. Not a number (IV. Of), not initials (J. R.), and not what is in capitals to its end.
+const LED = /^\P{L}{0,3}\p{Lu}[\p{Lu}\p{M}’'-]*(?:,? \p{Lu}[\p{Lu}\p{M}’'-]*)*(?![\p{L}\p{M}])/u;
+export function led(text) {
+  const run = LED.exec(text)?.[0].replace(/(?:,? \p{Lu})+$/u, ''), from = run?.search(/\p{L}/u); if (!run || run.length > 60 || !/^\p{Lu}(?:\p{Lu}|[ ’']\p{Lu}{2})/u.test(run.slice(from)) || capitals(text)) return null;
+  return /^[IVXLCDM]+$/.test(run.slice(from)) && /^[.)]/.test(text.slice(run.length)) ? null : [from + 1, run.length];
+}
+function lead(el) {
+  const [from, to] = led(el._text || '') || []; if (!to || el.querySelector('.says')) return;
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('[data-x]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)), all = []; for (let n, at = 0; at < to && (n = walk.nextNode()); at += n.data.length) all.push([n, at]);
+  for (const [n, at] of all) { const a = Math.max(from - at, 0), b = Math.min(to - at, n.data.length); if (b <= a) continue; const own = a ? n.splitText(a) : n; if (b - a < own.data.length) own.splitText(b - a); const s = h('span', { class: 'led' }); own.replaceWith(s); s.append(own); }
+}
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  const first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  // What stands over it, a motto or a few verses, is not where it begins.
+  const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
+  if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
   opening(first, 'first');
   if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’]/u.test(first._text)) first.classList.add('drop');
 }
