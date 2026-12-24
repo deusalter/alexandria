@@ -452,12 +452,73 @@ try {
     await page.locator('.ns-body .md-block').first().click();
     await page.keyboard.type(' kept');
     await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
-    await page.locator('.nc-foot a', { hasText: 'Trash' }).click(); // you go elsewhere
-    await page.waitForSelector('.nc-foot a[href$="trash"][aria-current=page]');
+    const elsewhere = async () => {
+      await page.locator('.nc-foot a', { hasText: 'Trash' }).click();
+      await page.waitForSelector('.nc-foot a[href$="trash"][aria-current=page]');
+    };
+    await elsewhere();
+    await page.goBack();
+    await page.locator('.ns-body', { hasText: 'Start kept' }).waitFor(); // your words, not what the file still says
+    await elsewhere();
     await page.evaluate(() => dispatchEvent(new Event('alexandria:keep')));
     await page.waitForFunction(() => document.documentElement.dataset.keeping === 'failed');
     refuse = false;
     await until(() => read(tpl, 'note', 'Held.md').includes('kept'), 'the words never reached the file');
+    must(list(path.join(tpl, 'note')).filter(f => f.startsWith('Held')).length === 1, 'there are two of it: ' + list(path.join(tpl, 'note')));
+    await page.unroute('**/api/templates/file');
+    // Words you take back while they are on their way are asked about, and a new name keeps the ones that wait.
+    let hold = null;
+    await page.route('**/api/templates/file', async r => {
+      if (r.request().method() !== 'PUT' || !('page' in r.request().postDataJSON())) return r.continue();
+      const res = await r.fetch();
+      await hold;
+      await r.fulfill({ response: res });
+    });
+    const slowly = () => {
+      let on;
+      hold = new Promise(done => (on = done));
+      return on;
+    };
+    const write = async words => {
+      if (!(await page.locator('.ns-body .md-edit').count())) await page.locator('.ns-body .md-block').first().click();
+      await page.waitForSelector('.ns-body .md-edit:focus');
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type(words);
+    };
+    await page.goBack();
+    await page.locator('.ns-body', { hasText: 'Start kept' }).waitFor();
+    let on = slowly();
+    await write('Start kept, ghost');
+    await until(() => read(tpl, 'note', 'Held.md').includes('ghost'), 'it was not sent');
+    await write('Start kept');
+    must(await page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true }))), 'it closes, and the words you took back are in the file');
+    on();
+    await until(() => !read(tpl, 'note', 'Held.md').includes('ghost'), 'they stay in the file');
+    on = slowly();
+    await write('Start kept, edited');
+    await page.locator('textarea.ns-title').fill('Better');
+    await page.locator('.nc-foot a', { hasText: 'Templates' }).click();
+    await page.locator('.tp-row', { hasText: 'Better' }).or(page.locator('.tp-row', { hasText: 'Held' })).first().waitFor();
+    on();
+    await until(() => list(path.join(tpl, 'note')).includes('Better.md'), 'it has no new name');
+    await elsewhere();
+    refuse = true;
+    await page.unroute('**/api/templates/file');
+    await page.route('**/api/templates/file', r => (refuse && 'page' in (r.request().postDataJSON() || {}) ? r.fulfill({ status: 507, json: { error: 'full' } }) : r.continue()));
+    await at('/templates/note/Better.md');
+    await write('Start kept, edited, waiting');
+    await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
+    await page.locator('textarea.ns-title').fill('Best');
+    await page.locator('.nc-foot a', { hasText: 'Templates' }).click();
+    await until(() => list(path.join(tpl, 'note')).includes('Best.md'), 'it has no new name');
+    await elsewhere();
+    await page.locator('.nc-foot a', { hasText: 'Templates' }).click();
+    await page.locator('.tp-row', { hasText: 'Best' }).click();
+    await page.locator('.ns-body', { hasText: 'Start kept, edited, waiting' }).waitFor();
+    await write('Start kept, edited, waiting, more');
+    refuse = false;
+    await until(() => read(tpl, 'note', 'Best.md').includes('waiting, more'), 'the words never reached the file');
+    must(!list(path.join(tpl, 'note')).some(f => /^(Held|Better|Best .*)/.test(f)), 'there are two of it: ' + list(path.join(tpl, 'note')));
     await page.unroute('**/api/templates/file');
     for (const f of list(days)) fs.rmSync(path.join(days, f));
     fs.rmSync(path.join(tpl, 'day'), { recursive: true, force: true });
