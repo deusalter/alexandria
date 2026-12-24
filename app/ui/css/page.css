@@ -13,6 +13,9 @@ html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--re
 html[data-theme] .book .text-title { font-size: var(--t-7); line-height: 1.02; margin: 0; text-wrap: balance; letter-spacing: -.012em; }
 html[data-theme] .book .text-title.long { font-size: calc(48 * var(--u, 1px)); line-height: 1.08; }
 html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: var(--l-6); }
+/* Capitals stand apart from one another, and smaller: set as close as small letters they are a wall. */
+:is(.text-title, .blk-h, .pp-t, .read-name).capitals { letter-spacing: .06em; } html[data-theme] .book .text-title.capitals { font-size: calc(50 * var(--u, 1px)); line-height: 1.14; letter-spacing: .055em; margin-inline-end: -.055em; }
+html[data-theme] .book .text-title.capitals.long { font-size: calc(38 * var(--u, 1px)); line-height: 1.2; } html[data-theme] .book .text-title.capitals.longer { font-size: calc(31 * var(--u, 1px)); line-height: 1.26; } html[data-theme] .scan .text-title.text-title.capitals { font-size: calc(var(--t-5) * .72); }
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */
 .book .blk { margin: 0; text-indent: var(--indent, 1.35em); text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
@@ -21,18 +24,21 @@ html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: 
 html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book .text-title:dir(rtl), html[data-theme] .book .blk-h:dir(rtl) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
-.book .quoted { text-indent: calc(var(--indent, 1.35em) - .34em); }
-.book .first.quoted, .book .break + .quoted { text-indent: -.34em; }
-.book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; }
+.book .quoted { text-indent: calc(var(--indent, 1.35em) - var(--hang, .34em)); } .book .one { --hang: .2em; }
+.book .first.quoted, .book .break + .quoted { text-indent: calc(0em - var(--hang, .34em)); }
+.book .dash { white-space: nowrap; }
+.book .says { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
+.book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; line-height: 0; }
+.book .led { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; line-height: 0; }
 .book p.first::first-line { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: calc(.03em + var(--open-by, 0em)); }   /* --open-by: flow.js lets the letters out or in until the line is full */
 .book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: 3; margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
 
 .book .blk-h { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: calc(var(--line) * 1.1); text-align: start; text-indent: 0; margin: calc(var(--line) * 1.6) 0 calc(var(--line) * .4); break-after: avoid; }
-.book h3.blk-h { font-size: var(--t-4); }
+.book h3.blk-h { font-size: var(--t-4); } .book .blk-h.capitals { font-size: calc(var(--t-5) * .8); } .book h3.blk-h.capitals { font-size: calc(var(--t-4) * .84); } :is(.pp-t, .read-name).capitals { font-size: .9em; }
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
 .book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; }
-.book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; }
+.book .unbroken .line { white-space: nowrap; } .book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; } .book .stanza .line.quoted { text-indent: calc(-2.4em - var(--hang, .34em)); }
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
 .book .speech { text-indent: -1.35em; padding-inline-start: 1.35em; margin-bottom: calc(var(--line) * .25); }
@@ -59,14 +65,14 @@ html[data-theme] .book .pn { user-select: none; left: auto; right: calc(100% + 1
 html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { opacity: 1; }
 /* A reading printed over words: small, upright, and never part of what you select or copy. */
 .book rt { font-size: .5em; line-height: 1; font-style: normal; font-weight: 400; letter-spacing: 0; text-indent: 0; user-select: none; }
-.book .fnref { font-size: .72em; line-height: 0; vertical-align: .42em; font-style: normal; text-decoration: none; color: var(--accent); padding: .3em .18em; margin-inline-start: .04em; font-variant-numeric: lining-nums; }
+.book .fnref { font-size: .72em; line-height: 0; letter-spacing: 0; vertical-align: .42em; font-style: normal; text-decoration: none; color: var(--accent); padding: .3em .18em; margin-inline: -.13em -.18em; font-variant-numeric: lining-nums; } .book .fnref.snug { margin-inline-start: -.24em; } .book .fnref.also { margin-inline-start: .1em; }
 /* A key in the guide as this keyboard writes it, in front of the book's own words for it. */
 .book .key { white-space: nowrap; } .book .key::before { content: attr(data-as); } .book .key > span { display: inline-block; width: 0; height: 0; overflow: hidden; text-indent: 0; font-size: 0; font-size-adjust: none; line-height: 0; }
 .book mark.hl { cursor: pointer; padding: .06em 0; }
 
 /* Margins */
 .book .margin > * { font-size-adjust: .47; } :is(.book, .writing-page) .margin > *, .book .under { zoom: var(--ax-scale, 1); } /* what stands beside the words grows with them */
-.book .margin.right > * { left: 0; right: 0; }
+.book .margin.right > *, .book .margin.left > .fnote { left: 0; right: 0; } .book .margin.left > .fnote { color: inherit; }   /* on a spread, the book's notes to the left page: in the ink of what they stand on */
 .book .note { font-size: var(--t-3); line-height: var(--l-3); cursor: text; }
 .book .note .nt { font-size: inherit; line-height: inherit; font-style: italic; text-wrap: pretty; }
 /* What you marked elsewhere, come back beside words that speak of the same (reader/returns.js). */
@@ -82,10 +88,10 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .note-conflict .nc-acts button:hover, .book .note-conflict .nc-acts button:focus-visible { color: var(--ink); }
 .book .note:has(.note-conflict) .note-acts { display: none; } .book .note:focus-within .note-acts { position: static; }   /* while you write, the next note makes room for it */
 .book .fnote { font-family: var(--f-text); font-size: var(--t-2); line-height: 1.45; color: var(--ink); font-variant-numeric: oldstyle-nums; }
-.book .fpara { margin: 0; } .book .fpara + .fpara { text-indent: 1.2em; }
+.book .fpara { margin: 0; text-wrap: pretty; } .book .fpara + .fpara { text-indent: 1.2em; }
 .book .fnmark { color: var(--accent); }
 .book .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
-.book .folded.fnote { max-height: 7.3em; -webkit-mask-image: linear-gradient(#000 74%, transparent 99%); mask-image: linear-gradient(#000 74%, transparent 99%); }
+.book .folded.fnote:not([hidden]) { max-height: none; -webkit-mask-image: none; mask-image: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 5); }
 /* An agent's folded note keeps its name and its first words, and what comes back where it is from; so the number beside it stays too. */
 .book :is(.gloss, .cf).folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .book .cf.folded { overflow: visible; } .book .cf.folded :is(.cf-quote, .cf-note) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
@@ -115,10 +121,10 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .book.turned .column { column-width: var(--measure); column-gap: var(--fold, 0px); column-fill: auto; overflow: hidden; width: var(--open-w); padding: 0; }
 .book.turned .reading-body { grid-template-columns: var(--margin-w) var(--open-w) var(--margin-w); }
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
+.book.turned .text-head { padding-top: calc(var(--line) * (3 + var(--sink, 0))); }   /* --sink: so many lines lower, that it ends level with the page facing it (flow.js) */
 /* It reaches a little to the left, or it would cut off the numbers that stand there. */
 .book.turned .margin.right.brim { position: relative; left: calc(-22px * var(--ax-scale, 1)); margin-right: calc(-22px * var(--ax-scale, 1)); } .book.turned .margin.right.brim > * { left: 22px; }
-.book.turned .text-head { padding-top: calc(var(--line) * 3); }
-.book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; }   /* a hanging quotation mark would be cut at the edge */
+.book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; } .book.turned .stanza .line.quoted { text-indent: -2.4em; } .book.turned.verse .stanza .line.quoted { text-indent: calc(-2.4em - min(var(--hang, .34em), var(--verse, 0px))); }   /* a hanging quotation mark would be cut at the edge */
 .book.turned .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }
 
@@ -190,7 +196,7 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .turner.prev { left: 0; } .turner.next { right: 0; } .turning > .turner { display: grid; } .turner:hover { opacity: 1; background: var(--wash-1); }
 
 /* Your notes: written where they stand. */
-.book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; }
+.book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; } .book .margin > .folded { cursor: pointer; }
 .book .note .nt { outline: none; white-space: pre-wrap; min-height: 1.4em; min-width: 1ch; cursor: text; } .book .note:is(:focus-within, .held) { z-index: 5; }
 /* Where you write, the caret and a line show the focus. The text of the page takes it only so that keys work there. */
 .book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; } .book .column:focus-visible, .book .text-title:focus-visible, .book .blk:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }

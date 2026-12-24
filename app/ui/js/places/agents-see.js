@@ -1,5 +1,6 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
 import { A, agentName, api, date } from '../archive.js';
+import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
@@ -129,6 +130,10 @@ export function mayRead(host) {
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
     for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(f.toLowerCase());
   }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+  // Closed or opened in another window, by the other computer or in Notes: it says so here, after what you chose here meanwhile.
+  return on('elsewhere', ({ changes, own }) => {
+    if (!own && (!changes || changes.some(c => c.kind === 'rules'))) line = line.then(take).then(draw).catch(e => console.error(e));
+  });
 }
 
 // ---------- while you write ----------

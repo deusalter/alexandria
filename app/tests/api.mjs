@@ -388,6 +388,22 @@ async function run() {
       await apiJson(srv, 'DELETE', `/api/annotations/${next.id}`);
     });
 
+    // A window sends a new note and is gone before the answer comes, and another window rewrites the note. What the first one
+    // left is sent again when a book is opened next.
+    await check('a note rewritten since its first save keeps its words when that save is sent again', async () => {
+      const body = { textId: annotation1.textId, block: annotation1.target, start: 0, end: 4, quote: 'Once', kind: 'note', key: 'w1 left behind' };
+      const post = async (note) => (await apiJson(srv, 'POST', '/api/annotations', { ...body, note })).json.annotation;
+      const first = await post('I think');
+      const { json } = await apiJson(srv, 'PATCH', `/api/annotations/${first.id}`, { note: 'Rewritten in the second window', rev: first.rev });
+      const mine = 'I think the tide had turned', again = await post(mine);
+      const notes = (await apiJson(srv, 'GET', '/api/corpus.json')).json.annotations;
+      assert.equal(notes.find((x) => x.id === first.id).note, 'Rewritten in the second window');
+      assert.notEqual(again.id, json.annotation.id, 'what was left behind is a note of its own');
+      assert.equal(notes.find((x) => x.id === again.id).note, mine);
+      assert.equal((await post(mine)).id, again.id, 'and that one is not made twice');
+      for (const x of [first, again]) await apiJson(srv, 'DELETE', `/api/annotations/${x.id}`);
+    });
+
     // 7. PATCH /api/annotations/:id
     await check('PATCH /api/annotations/:id updates note and kind', async () => {
       assert.ok(annotation1?.id, 'Skipping: no annotation to patch');
@@ -552,6 +568,19 @@ async function run() {
       assert.equal(typeof rawState._rev?.theme?.at, 'number');
       assert.equal(rawState._rev?.tempFlag?.seq, baseSeq + 12);
       assert.equal(rawState._rev?.tempFlag?.deleted, true);
+
+      // A list several windows change: what was put in and taken out counts by its time, however late or often it comes.
+      const did = async (...d) => { const r = await apiJson(srv, 'PUT', '/api/state', { key: 'bookmarks.w-x', did: d }); return r.status === 200 ? r.json.state['bookmarks.w-x'].map((x) => x.at).join('') : r.status; };
+      const s = baseSeq + 20, [a, b, c] = ['a', 'b', 'c'].map((at) => ({ at }));
+      assert.equal(await did({ s, put: a }, { s: s + 1, put: b }), 'ab');
+      assert.equal(await did({ s: s + 3, out: a }), 'b');
+      assert.equal(await did({ s: s + 2, put: a }, { s: s + 4, put: c }), 'bc', 'A late one must not bring back what was taken out after it');
+      assert.equal(await did({ s: s + 3, out: a }, { s: s + 1, put: b }), 'bc', 'The same once more changes nothing');
+      assert.equal(await did({ s: s + 5, put: a }), 'bca', 'Put in again later');
+      assert.equal(await did({ s: 5, put: { at: 'd' } }), 'bcad', 'One that waited for months is not lost');
+      for (const wrong of [[], [{ s, put: a, out: a }], [{ put: a }], [{ s: 0, put: a }], [null]]) assert.equal(await did(...wrong), 400, JSON.stringify(wrong));
+      assert.equal((await apiJson(srv, 'PUT', '/api/state', { key: 'theme', did: [{ s: s + 6, put: a }] })).status, 400, 'The theme is no list');
+      assert.equal((await apiJson(srv, 'GET', '/api/state')).json.state.theme, 'tacet');
 
       // Unreadable state.json stays untouched on GET, and is copied verbatim into .trash/ before PUT replaces it.
       const statePath = path.join(tmpArchive, 'state.json');
