@@ -12,8 +12,9 @@ let srv = null, browser = null;
 try {
   srv = await startRealServer(); await prepare(srv.archiveDir);
   const root = path.join(srv.archiveDir, 'memory', 'notes'), file = (name) => path.join(root, name);
+  fs.writeFileSync(file('Rope.md'), '- one\n  ```\n  - not an item\n  ```\n  > - nor this\n- the rope ^rope\n\n  Its paragraph.\n- after\n'); fs.writeFileSync(file('Shows.md'), '![[Rope#^rope]]\n');
   browser = await launchBrowser(); const context = await browser.newContext({ viewport: { width: 1280, height: 1400 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
-  const open = async (name) => { const p = await context.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${name.split('/').map(encodeURIComponent).join('/')}`); await p.waitForSelector('.sheet .md-block'); return p; };
+  const open = async (name) => { const p = await context.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${name.split('/').map(encodeURIComponent).join('/')}`); await p.waitForSelector('.sheet .md-block', { state: 'attached' }); return p; };
 
   await check('everything comes in as it was written', () => { for (const [name, words] of Object.entries(NOTES)) is(fs.readFileSync(file(name), 'utf8'), words, name); });
 
@@ -38,7 +39,6 @@ try {
   });
 
   await check('a link to an item, and an item shown in another note, find the right one with code and quotations between', async () => {
-    fs.writeFileSync(file('Rope.md'), '- one\n  ```\n  - not an item\n  ```\n  > - nor this\n- the rope ^rope\n\n  Its paragraph.\n- after\n'); fs.writeFileSync(file('Shows.md'), '![[Rope#^rope]]\n');
     const p = await open('Shows.md'); await p.waitForSelector('.md-embed-body li'); is(await p.locator('.md-embed-body li').evaluateAll((l) => l.map((x) => x.innerText.replace(/\s+/g, ' ').trim())), ['the rope Its paragraph.'], 'shown');
     const at = await p.evaluate(async (src) => { const { placeIn } = await import('/ui/js/mind/embed.js'), { blocksOf, draw } = await import('/ui/js/mind/markdown.js'), el = document.createElement('div'); el.append(...blocksOf(src).map((b) => draw(b, src, { tick() {} }))); return placeIn(el, src, '^rope').textContent; }, fs.readFileSync(file('Rope.md'), 'utf8')); must(at.startsWith('the rope'), at); await p.close();
   });
