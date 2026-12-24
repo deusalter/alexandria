@@ -463,6 +463,51 @@ try {
     await page.waitForFunction(() => !document.querySelector('.cv-node[data-node-id="d"]').textContent.includes('It rings.'));
   });
 
+  await runner.check('the links and pictures in a card are meant from the words they stand in, and a card is dragged by its name too', async () => {
+    const put = (name, words) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), words); };
+    put('Coast/Log.md', '# Log\n\nSee [[#Soundings]], [the pilot](./Pilot.md) and [[Pilot]].\n\n## Soundings\n\nSeven.\n');
+    put('Coast/Pilot.md', 'The pilot of the coast.\n');
+    put('Attic/Pilot.md', 'Another pilot.\n');
+    put('Coast/chart.png', TINY_PNG);
+    const card = (id, x, more) => ({ id, x, y: 0, width: 260, height: 160, ...more });
+    const file = path.join(root, 'Coast.canvas');
+    fs.writeFileSync(file, JSON.stringify({ nodes: [card('t', 0, { type: 'text', text: 'In [[#Here]] and [the log](Coast/Log.md), [far]( https://example.org/far).\n\n![[chart.png|40]]\n\n![[chart.png|50x20]]' }), card('f', 320, { type: 'file', file: 'Coast/Log.md' })], edges: [] }) + '\n');
+    await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
+    const at = () => page.evaluate(() => decodeURIComponent(location.hash)), a = (id, text) => page.locator('.cv-node[data-node-id="' + id + '"] a', { hasText: text });
+    const open = async () => { await page.evaluate(() => { location.hash = '#human-memory/n/Coast.canvas'; }); await a('f', /^Pilot$/).waitFor(); };
+    await open();
+    await page.locator('.cv-node[data-node-id="t"]', { hasText: 'In Here' }).waitFor();
+    must((await a('t', 'Here').count()) === 0, 'a heading the canvas does not have is a link');
+    await page.waitForFunction(() => document.querySelector('.cv-node[data-node-id="t"] img[width="40"]')?.naturalWidth > 0);
+    await page.waitForFunction(() => document.querySelector('.cv-node[data-node-id="t"] img[width="50"]')?.naturalWidth > 0);
+    const sized = await page.locator('.cv-node[data-node-id="t"] img[width="50"]').evaluate((e) => [e.offsetWidth, e.offsetHeight].join('x'));
+    must(sized === '50x20', 'the size written in the card is ' + sized);
+    must((await a('t', 'far').getAttribute('href')) === 'https://example.org/far', 'an address after a space leads into the notes');
+    for (const [id, text, to] of [['t', 'the log', '#human-memory/n/Coast/Log.md'], ['f', 'Soundings', '#human-memory/n/Coast/Log.md?at=Soundings'], ['f', 'the pilot', '#human-memory/n/Coast/Pilot.md'], ['f', /^Pilot$/, '#human-memory/n/Coast/Pilot.md']]) {
+      await a(id, text).click();
+      await page.waitForFunction(() => !document.querySelector('.cv'));
+      must((await at()) === to, text + ' leads to ' + (await at()));
+      await open();
+    }
+    // Dragged by the letters of its name it moves, and does not open; pressed, it opens.
+    const name = a('f', 'Log').first(), x = () => JSON.parse(fs.readFileSync(file, 'utf8')).nodes[1].x, box = await name.boundingBox();
+    await page.mouse.move(box.x + 6, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 66, box.y + box.height / 2 + 30, { steps: 6 });
+    await page.mouse.up();
+    await waitForCondition(() => x() > 320, 'the card did not move', 6000);
+    must((await at()) === '#human-memory/n/Coast.canvas', 'the note opened when its card was put down');
+    // Drawn anew, the keyboard stays on the button it was on.
+    await page.locator('.cv-tools button', { hasText: 'Fit' }).focus();
+    const now = JSON.parse(fs.readFileSync(file, 'utf8'));
+    now.nodes[0].text = 'Drawn anew.';
+    fs.writeFileSync(file, JSON.stringify(now) + '\n');
+    await page.locator('.cv-node[data-node-id="t"]', { hasText: 'Drawn anew.' }).waitFor();
+    must((await page.evaluate(() => document.activeElement.textContent)) === 'Fit', 'the keyboard left its button');
+    await name.click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Coast/Log.md');
+  });
+
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
