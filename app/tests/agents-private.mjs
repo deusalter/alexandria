@@ -139,7 +139,7 @@ try {
     if (text.includes('<!--') || text.includes('not yet')) throw new Error(text);
     const wrong = await ask('propose_note', { target, note: 'x', quote: 'nothing of the kind' });
     await everyOf([word('note to self'), `not yet: ${word('note to self')}`, word('long note to self'), word('note to self never closed')], async (quote) => { const got = await ask('propose_note', { target, note: 'x', quote }); if (got.text !== wrong.text) throw new Error(`${quote}: ${got.text}`); });
-    const real = await ask('propose_note', { target, note: 'x', quote: 'The lamp burns' }); if (real.refused) throw new Error(real.text);
+    const real = await ask('propose_note', { target, note: 'x', quote: 'The lamp burns' }); if (real.text !== wrong.text) throw new Error(`what stands there is told from what does not: ${real.text}`);
   });
 
   await check('its own memory brings back nothing it could not read, and never what another agent keeps', async () => {

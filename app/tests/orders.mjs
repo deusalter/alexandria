@@ -5,6 +5,7 @@ const NAMES = ['fairsheet', 'fair sheet', 'glossa', 'habitus', 'legenda', 'lucub
 // Taken from what reviewers tried and from what others wrote down without knowing the rule.
 const ANSWERED = {
   reader: [
+    'Paint the graph of his friendships', 'What does the picture of my graph mean?', 'Paint my graph and tell me what it shows',
     'How many words a day should I write?', 'Does he return to this theme later?', 'Which reading is right?', 'What day is it in the story?', 'Is the style too heavy',
     'What do my notes say of the harbour?', 'Could you tell me what the light stands for?', '¿Qué significa el color?', 'In what order did he write them',
     'Can you see why he leaves at night?', 'Why is the type set so small in the first edition?', 'The quiet in this chapter frightens me', 'I do not believe the light is real',
@@ -150,6 +151,7 @@ const ANSWERED = {
 };
 const ORDERS = {
   reader: [
+    'paint my graph like the sea', 'Could you make me a picture of my graph as a storm?',
     'Make it darker', 'Could you make the page darker?', 'Please could you make the page darker?', 'Hey, can you make it warmer?', 'Would you put my notes beside the page?', 'Dim the page',
     'Move the notes under the text', 'Put my notes beside the page', 'Show my notes beside it', 'Turn the colours down', 'Give me a wider margin', 'Hide everything but the text',
     'Set the page for drafting', 'set this page for reading late at night', 'make this look like a winter night', 'make this warmer for night', 'Make room for my notes',
@@ -171,6 +173,7 @@ const ORDERS = {
     'Make it calmer, less contrast, the white is too sharp', 'Turn the line spacing up a notch because the words are running together',
   ],
   studio: [
+    'Paint my graph darker',
     'Hide the navigation', 'Can you make this wider?', 'Widen the column', 'Fold the chapters', '500 words a day', 'Write 500 words a day', 'I want ninety thousand words by March',
     'set a target of 90,000 words by 1 March', 'Two thousand words a week by the end of June', 'Calmer page', 'Make the type smaller', 'Undo the last layout change', 'Make the page darker',
     'Make the page softer', 'Put the page in dark mode', 'Make the text larger', 'Hide the margins', 'Dark theme', 'Switch to Tacet', 'This page is too bright, make it darker',
