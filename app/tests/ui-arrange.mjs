@@ -440,8 +440,8 @@ try {
     }
   });
 
-  // 5. Ordinary literary question in Reader still goes to /api/summon (not /api/arrange)
-  await runner.check('ordinary literary question in Reader routes to /api/summon and not /api/arrange', async () => {
+  // 5. A question in the Reader goes to /api/summon, and so does a sentence that only names a quiet or a day (not /api/arrange)
+  await runner.check('what is no order routes to /api/summon in the Reader and not to /api/arrange', async () => {
     let summonCalls = 0;
     let arrangeCalls = 0;
 
@@ -485,45 +485,35 @@ try {
     });
 
     try {
-      await page.goto(readerUrl, { waitUntil: 'load' });
-      await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+      for (const [i, say] of ['What is cut into stone here?', 'The quiet in this chapter frightens me', 'How many words a day should I write?'].entries()) {
+        await page.goto('about:blank');
+        await page.goto(readerUrl, { waitUntil: 'load' });
+        await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
 
-      await openAskAndSubmit(page, '@claude What is cut into stone here?');
+        await openAskAndSubmit(page, '@claude ' + say);
 
-      await page.waitForFunction(
-        () => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'),
-        undefined,
-        { timeout: 6000 }
-      );
+        await page.waitForFunction(
+          () => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'),
+          undefined,
+          { timeout: 6000 }
+        );
 
-      if (summonCalls !== 1) throw new Error(`Expected 1 /api/summon call, got ${summonCalls}`);
-      if (arrangeCalls !== 0) throw new Error(`Expected 0 /api/arrange calls, got ${arrangeCalls}`);
+        if (summonCalls !== i + 1) throw new Error(`${say}: expected ${i + 1} /api/summon calls, got ${summonCalls}`);
+        if (arrangeCalls !== 0) throw new Error(`${say}: expected 0 /api/arrange calls, got ${arrangeCalls}`);
+      }
     } finally {
       await page.unroute('**/api/summon');
       await page.unroute('**/api/arrange');
     }
   });
 
-  await runner.check('a question is answered in words, whatever it names, and a request to see things otherwise arranges them', async () => {
-    const words = {
-      reader: ['How many words a day should I write?', 'Does he return to this theme later?', 'Which reading is right?', 'What day is it in the story?', 'Is the style too heavy', 'What do my notes say of the harbour?', 'Could you tell me what the light stands for?', 'Compare the two chapters', '¿Qué significa el color?'],
-      studio: ['In what order should these chapters stand?', 'Rewrite this in a quieter style', 'Suggest a better order for these scenes', 'Should the first chapter be smaller?'],
-      library: ['Which of these did I read last winter?', 'What should I read tonight?'],
-      morning: ['What day is it?', 'So what is the theme of this week?'],
-    };
-    const arranged = {
-      reader: ['Make it darker', 'Could you make the page darker?', 'Larger type', 'A warmer light, please', 'Would you put my notes beside the page?', 'Please could you make the page darker?', 'Hey, can you make it warmer?', 'Can we have larger type?', 'Darker?'],
-      studio: ['Hide the navigation', 'Can you make this wider?', '500 words a day', 'Write 500 words a day'],
-      library: ['Newest first', 'Sort by author', 'Show only my notes', 'What bears on exile?', 'Review order: newest first'],
-      morning: ['Suggest another question', 'Write another question', 'Please could you put the lake first?'],
-      graph: ['What is strongest here?'],
-    };
-    const wrong = await page.evaluate(async ([words, arranged]) => {
+  // Which is which, in many sentences: tests/orders.mjs. Here only that the page asks it, with its own themes.
+  await runner.check('the page knows an order from a question, and its themes by their names', async () => {
+    const got = await page.evaluate(async () => {
       const { shouldArrange } = await import('/ui/js/arrange.js');
-      const not = (all, want) => Object.entries(all).flatMap(([place, lines]) => lines.filter(x => shouldArrange(x, place) !== want).map(x => place + ': ' + x));
-      return [...not(words, false), ...not(arranged, true)];
-    }, [words, arranged]);
-    if (wrong.length) throw new Error('taken for the other: ' + wrong.join(' | '));
+      return ['Switch to Glossa', 'Switch to the present tense', '@claude make it darker', '@claude which theme does he return to'].map(x => shouldArrange(x, 'reader'));
+    });
+    if (JSON.stringify(got) !== '[true,false,true,false]') throw new Error('taken for the other: ' + got);
   });
 
   // 6. Extended shell options (library.order title/year, library.pull ids, list.arrange notes) apply cleanly and survive reload + Step back

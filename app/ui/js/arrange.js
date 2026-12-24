@@ -8,6 +8,7 @@ import { hand } from './hand.js';
 import { LAID_VERBS } from './mind/laid.js';
 import { travel } from './mind/travel.js';
 import { dayOf, standing } from './morning.js';
+import { isOrder } from './orders.js';
 import { toast } from './pieces.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { lastText } from './router.js';
@@ -22,104 +23,8 @@ let applying = false;    // its changes are being carried out: the redraw they c
 const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull', 'list.arrange', 'graph.direct', 'view.keep', 'view.revert', ...LAID_VERBS]);
 export const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
 
-// ---------- is it about how things are shown, or a question about the words? ----------
-// Strong interface-arrangement commands that always route to /api/arrange, unless they stand in a question.
-const STRONG_ARRANGE_RE = new RegExp(
-  [
-    '\\bwhat\\s+bears\\s+on\\b',
-    '\\bbears\\s+on\\b',
-    '\\bpull\\s+forward\\b',
-    '\\bmost\\s+marked\\b',
-    '\\bby\\s+author\\b',
-    '\\bby\\s+confidence\\b',
-    '\\bkept\\s+only\\b',
-    '\\bstrongest\\s+first\\b',
-    '\\bnewest\\s+first\\b',
-    '\\boldest\\s+first\\b',
-    '\\bchronological\\b',
-    '\\bstep\\s+back\\b',
-    '\\bundo\\b',
-    '\\brevert\\b',
-    '\\bkeep\\s+this\\s+view\\b',
-    '\\bsave\\s+this\\s+view\\b',
-    '\\bswitch\\s+to\\b',
-    '\\brearrange\\b',
-    '\\bset\\s+(?:this|the)\\s+page\\b',
-    '\\bfor\\s+drafting\\b',
-    '\\blate\\s+at\\s+night\\b',
-    '\\bfor\\s+night\\b',
-    '\\bfor\\s+day\\b',
-    '\\beasier\\s+on\\s+(?:my|the)\\s+eyes\\b',
-    '\\bshow\\s+me\\s+what\\s+matters\\b',
-    '\\btext\\s+size\\b',
-    '\\bfont\\s+size\\b',
-    '\\bline\\s+spacing\\b',
-    '\\bnotes\\s+beside\\b',
-    '\\bnotes\\s+inline\\b',
-    '\\bmy\\s+notes\\b',
-    '\\broom\\s+for\\b',
-    '\\b(?:fold|unfold|collapse|expand|hide)\\s+(?:the\\s+|my\\s+|your\\s+|agent\\s+)?(?:chrome|navigation|nav|chapters?|glosses?|provenance|marks?)\\b',
-    '\\b(?:quiet|quieter|calm|calmer)\\s+(?:chrome|navigation|nav|page)\\b',
-    '\\bmake\\s+(?:this|it)\\s+(?:easier|warmer|cooler|darker|lighter|quieter|calmer|cleaner|bigger|larger|smaller|wider|narrower|better|night|day|dark|light|warm|cool|quiet|calm|clean)\\b',
-    '\\b(?:sort|order|group|filter)\\s+(?:this|the|my|your|books?|library|list|notes?|entries|memory|discoveries|by)\\b',
-  ].join('|'),
-  'i'
-);
-
-// Clear literary / factual / passage questions that belong to /api/summon, not /api/arrange.
-const LITERARY_QUESTION_RE = new RegExp(
-  [
-    '^(?:why|who|when|where|how\\s+(?:does|did|do|is|are|was|were)|what\\s+(?:is|are|was|were|does|did|do|happens?|means?|signifies?)|explain|summari[sz]e|define|translate|interpret|analy[sz]e|in\\s+one\\s+(?:short\\s+)?sentence|are\\s+we\\s+online)\\b',
-    '\\b(?:in\\s+this\\s+passage|this\\s+passage|this\\s+paragraph|this\\s+sentence|this\\s+quote|this\\s+line|this\\s+benchmark|cut\\s+into\\s+stone)\\b',
-  ].join('|'),
-  'i'
-);
-
-// Broad appearance, lighting, typography, layout, list, and view terms.
-const GENERAL_ARRANGE_RE = new RegExp(
-  [
-    // Reading / lighting / mood / theme / look
-    '\\b(?:night|tonight|day|daylight|dark|darker|light|lighter|warm|warmer|cool|cooler|contrast|glare|eyes|theme|colou?r|palette|look|atmosphere|winter|dusk|dawn|candle|candlelit|vellum|quiet|quieter|calm|calmer|clutter|clean|focus|drafting|reading)\\b',
-    // Typography / layout / regions
-    '\\b(?:font|type|bigger|larger|smaller|leading|measure|column|wider|narrower|margin|inline|fold|unfold|collapse|expand|hide|chrome|navigation|nav|chapters|glosses)\\b',
-    // Library / lists / graph / views
-    '\\b(?:sort|order|group|filter|newest|oldest|strongest|arrange|style|make\\s+(?:this|it)|quieten|highlight|emphasi[sz]e)\\b',
-  ].join('|'),
-  'i'
-);
-
-// Place-specific short commands on non-reading surfaces (library, memory, discovery).
-const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
-// On the morning page: what leads it, and what stands on it. A question is answered in words, unless it only asks politely.
-const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out|put\b.*\b(?:first|last|top|away|aside|lead|before|after|beside))\b/i;
-const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:tell|explain|define|translate|is|are|was|were|am|do|does|did|have|has|had|should|which|what|whose|how)\b)/is;
-
-// A target for a manuscript: "ninety thousand words by March", "500 words a day".
-const AIM_RE = /\b(?:target|goal)\b.*\bwords\b|\bwords\b.*\b(?:target|goal|(?:a|per|every|each) day|daily|by (?:the |next |new |end|\d|jan|feb|mar|apr|may|june|july|aug|sep|oct|nov|dec|spring|summer|autumn|fall|winter|christmas|easter))/i;
-const ASKS_RE = /^(?:how|what|which|who|when|where|why|did|do|does|have|has|is|are|am|was|were|will|can i|should)\b/i;
-
-// Before a request these say nothing: "please could you", "hey, can you".
-const FIRST_RE = /^(?:(?:please|hey|hi|hello|ok|okay|so|and|now|then)\b[\s,]*)+(?=\S)/i;
-// Asked for, though it reads as a question: "can we have larger type?", "darker?", and in a list "what bears on exile?".
-const WISH_RE = /^(?:can|could|may)\s+(?:i|we)\s+have\b|^(?:an?\s+(?:bit|little)\s+)?(?:darker|lighter|warmer|cooler|bigger|larger|smaller|wider|narrower|quieter|calmer)\b/i;
-const PULL_RE = /^what\s+bears\s+on\b/i;
-// Asked for words: "rewrite this in a quieter style", "could you tell me how old the light is".
-const WORDS_RE = /^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(?:tell|explain|say|define|translate|describe|compare|summari[sz]e|remind|write|rewrite|rephrase|suggest|quote|name|review|critici[sz]e|comment)\b/i;
-
-/** True when a request is about how things are shown, not a question for an answer in words. What names a theme, a
-    light or an order may be about the book: a question is answered, and with its answer the agent can still arrange. */
-export function shouldArrange(request, place) {
-  const line = withoutHandle(request);
-  if (!line) return false;
-  if (place === 'graph') return true;
-  const own = place === 'reader' || place === 'studio', plain = line.replace(FIRST_RE, ''), asks = QUESTION_RE.test(plain) && !WISH_RE.test(plain) && (own || !PULL_RE.test(plain));
-  if (place === 'studio' && !asks && AIM_RE.test(line) && !ASKS_RE.test(line) && !LITERARY_QUESTION_RE.test(line)) return true;
-  if (asks || (own && WORDS_RE.test(plain))) return false; // elsewhere "suggest another question" and "review order" are about what stands there
-  if (STRONG_ARRANGE_RE.test(line)) return true;
-  if (LITERARY_QUESTION_RE.test(line)) return false;
-  if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line))) return true;
-  return !own && LIST_SURFACE_RE.test(line);
-}
+/** True when a request is an order to show things otherwise, not something to be answered in words. */
+export const shouldArrange = (request, place) => isOrder(withoutHandle(request), place, themeOrder);
 
 // ---------- what the agent is told ----------
 function extractMotifNames(list) {
