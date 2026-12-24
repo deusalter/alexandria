@@ -1342,12 +1342,9 @@ function parseCliArgs(argv) {
   let archiveDir = null;
   let agent = null;
   let token = null;
-  let external = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--external') {
-      external = true;
-    } else if (a === '--archive') {
+    if (a === '--archive') {
       if (!argv[i + 1] || argv[i + 1].startsWith('--')) {
         throw new Error('Missing value after --archive.');
       }
@@ -1374,7 +1371,6 @@ function parseCliArgs(argv) {
     const fromTok = readAndConsumeArchiveToken(token);
     archiveDir = fromTok.archiveDir;
     if (!agent && fromTok.agent) agent = fromTok.agent;
-    external = false;
   }
   if (!archiveDir) {
     throw new Error('Missing required --archive <dir> or --token <hex> argument.');
@@ -1383,7 +1379,9 @@ function parseCliArgs(argv) {
   if (!canonicalAgent) {
     throw new Error(`Invalid --agent "${agent}". Expected claude, codex, or antigravity.`);
   }
-  return { archiveDir, agent: canonicalAgent, external };
+  // Only the app has a token. Whoever starts this without one comes from outside and keeps to what Settings allows,
+  // with `--external` or, as a command that Settings once offered to copy, without a word about it.
+  return { archiveDir, agent: canonicalAgent, external: !token };
 }
 
 function isDirectEntry() {
