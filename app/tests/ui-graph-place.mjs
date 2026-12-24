@@ -256,7 +256,7 @@ try {
         });
       });
     const light = () => page.evaluate(() => document.documentElement.dataset.light);
-    const plate = ink => page.waitForFunction(i => document.querySelector('#graph-host iframe').contentWindow.graph.state?.ink === i, ink);
+    const plate = ink => page.waitForFunction(i => document.querySelector('#graph-host iframe').contentWindow.__pf?.state.ink === i, ink);
     const stays = async (name, where) => {
       const before = await now(),
         was = await light();
@@ -301,7 +301,7 @@ try {
       must(!(await card.isVisible()), 'Esc does not close it any more');
     }
     // What an agent arranged stays too, and a Step back does not bring the other plate.
-    const screens = () => page.evaluate(() => document.querySelector('#graph-host iframe').contentWindow.graph.state.screen);
+    const screens = () => page.evaluate(() => document.querySelector('#graph-host iframe').contentWindow.__pf.state.screen);
     const was = await light(),
       plain = await screens();
     await page.evaluate(() => {
@@ -310,12 +310,12 @@ try {
         { agent: 'codex', verb: 'graph.direct', target: { graph: 'pixelfield' }, params: { list }, reason: 'Lines.' },
       ]);
     });
-    await page.waitForFunction(s => document.querySelector('#graph-host iframe').contentWindow.graph.state.screen !== s, plain);
+    await page.waitForFunction(s => document.querySelector('#graph-host iframe').contentWindow.__pf.state.screen !== s, plain);
     const lines = await screens();
     await stays('Pixelfield', 'arranged');
     must((await screens()) === lines, 'the light took the agent’s lines away');
     await page.evaluate(() => window.alexandria.stepBack());
-    await page.waitForFunction(s => document.querySelector('#graph-host iframe').contentWindow.graph.state.screen === s, plain);
+    await page.waitForFunction(s => document.querySelector('#graph-host iframe').contentWindow.__pf.state.screen === s, plain);
     await plate(was === 'day' ? 'night' : 'proof');
   });
 
