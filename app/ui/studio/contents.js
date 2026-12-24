@@ -6,6 +6,7 @@ import { h } from '../reader/set.js';
 import { lay, mark as only } from './rows.js';
 import { writeIn } from './blank.js';
 import { add, bodyOf, indexAt, joinUp, move, moveScene, places, reach, remove, rename, scenes, section, sections } from './text.js';
+import { shownName } from './setting.js';
 import { carryScene } from './carry.js';
 
 // o: { host, view, draft, essay, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), goals(), want({ targetWords, targetDate, dayTarget }), share(), noteDay(), num(n), say(text, act), meta(), announce(words), undo(), redo(), onClose(from) }
@@ -52,7 +53,7 @@ export function makeContents(o) {
     const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
     const put = (r, cls, said, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'dk-' + r.key, 'aria-label': said, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const s of all) {
-      const bare = !s.title.trim(), text = s.title.trim() || o.generic(s.i, state);
+      const bare = !s.title.trim(), text = shownName(s.title) || o.generic(s.i, state);
       if (s.kind === 'part') { put({ key: 'p' + s.n, s, i: s.i }, 'part' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), /^part\b/i.test(text) ? text : 'Part: ' + text, h('span', { class: 'pp-t' }, text)); continue; }
       no++; const n = o.words(s), more = draft.more.get(s.n) || {}; put({ key: 'c' + s.n, s, i: s.i }, 'chapter' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), [(o.essay || bare ? '' : no + ' ') + text, more.summary, n ? `${o.num(n)} ${n === 1 ? 'word' : 'words'}` : 'empty'].filter(Boolean).join(', '), o.essay || bare ? null : h('span', { class: 'pp-n' }, String(no)), h('span', { class: 'pp-t' }, text, more.summary ? h('span', { class: 'pp-what' }, more.summary) : null, rule(n, most, more.target)), h('span', { class: 'pp-w' }, n ? o.num(n) : ''));
       if (s.i === cur) { const l = scenes(state, s); if (l.length > 1 || key === `s${s.n}.0`) l.forEach((sc, k) => put({ key: 's' + s.n + '.' + k, s, i: s.i, scene: k, pos: sc.from }, 'scene', `Scene ${k + 1}: ${first(sc)}`, h('span', { class: 'pp-t' }, first(sc)))); }

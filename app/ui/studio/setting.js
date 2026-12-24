@@ -87,6 +87,18 @@ export function pieces(text, base = 0, out = []) {
   return out;
 }
 export const LEAD = { h: /^#{1,3}\s+/, q: /^>\s?/, li: LI };
+// What of a line the page does not show, as [from, to]: the signs of italics, of a quotation, a heading, a dash, the stroke
+// before a sign that is meant, notes and the numbers of footnotes. name: it is a chapter's, so nothing in front is a sign.
+export function unseen(text, name) {
+  const lead = name ? '' : (DEF.exec(text) || Object.values(LEAD).map((re) => re.exec(text)).find(Boolean))?.[0] || '', off = [[0, LI.exec(text)?.[2] ? 0 : lead.length]];
+  for (const p of pieces(text.slice(lead.length), lead.length)) if (p.kind === 'esc') off.push([p.from, p.from + 1]); else if (p.a) off.push([p.from, p.from + p.a], [p.to - p.b, p.to]); else if (p.kind !== 'cite') off.push([p.from, p.to]);
+  return off.sort((x, y) => x[0] - y[0]);
+}
+export function shown(text, off = unseen(text), from = 0, to = text.length) {
+  let out = '', at = from; for (const [a, b] of off) { if (a > at) out += text.slice(at, Math.min(a, to)); at = Math.max(at, b); if (at >= to) return out; }
+  return out + text.slice(at, to);
+}
+export const shownName = (title) => shown(title, unseen(title, true)).trim();
 
 // ---- drawing ----
 class Sign extends WidgetType {
