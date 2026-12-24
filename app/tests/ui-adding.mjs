@@ -62,6 +62,26 @@ try {
     const before = (await works()).length; await files.setInputFiles(Array.from({ length: 40 }, (_, i) => put(`many/Paper ${i + 1}.md`, words(`Paper ${i + 1}`)))); await reads(/^Adding, \d+ left\s+Stop$/, 'the count'); await page.locator('.adding .word', { hasText: 'Stop' }).click();
     await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on', 20000); const n = (await works()).length; await page.waitForTimeout(500); ok((await works()).length === n && n < before + 40, `${n - before} of 40 were added`);
   });
+  await runner.check('Stop stops, also when the server has let a file go before it answers that it has it', async () => {
+    // Others, sent by another window, keep the server busy, so the one from this page waits behind them. First the page hears that it
+    // waits, and then that it does not; the second time it hears the queue only after Stop, and knows of the file from the answer alone.
+    const send = (title) => fetch(srv.baseUrl + '/api/import/queue?name=' + encodeURIComponent(title + '.md'), { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/octet-stream' }, body: words(title) + Array.from({ length: 60000 }, (_, i) => `Line ${i} of ${title}, which takes its time.\n`).join('\n') });
+    for (const which of ['heard', 'unheard']) {
+      const name = `Behind the ${which}`; let answer; const held = new Promise((r) => { answer = r; });
+      const holds = async (route) => { const said = await route.fetch(); await held; await route.fulfill({ response: said }); }, deaf = (route) => route.abort();
+      if (which === 'unheard') await page.route('**/api/import/events', deaf); await page.route('**/api/import/queue?**', holds);
+      try {
+        await Promise.all(Array.from({ length: 8 }, (_, i) => send(`Large ${which} ${i}`))); await files.setInputFiles(put(name + '.md', words(name)));
+        await waitForCondition(async () => (await queue()).some((x) => x.filename === name + '.md'), which + ': the server does not have it'); if (which === 'heard') await reads(/^Adding, [2-9] left\s+Stop$/, 'the queue is not heard');
+        await page.locator('.adding .word', { hasText: 'Stop' }).click(); await waitForCondition(async () => !(await queue()).some((x) => /^(waiting|reading)$/.test(x.state)), which + ': the server goes on', 20000); ok(!(await works()).some((w) => w.title === name), which + ': it was not stopped in time');
+        const heard = page.waitForResponse((r) => r.url().includes('/api/import/queue?')); await page.waitForTimeout(200); answer(); await heard; await page.unroute('**/api/import/events', deaf);
+        await waitForCondition(async () => !await line.isVisible(), 'over', 8000).catch(async () => { throw new Error(which + ': it still says ' + await line.innerText()); }); await page.waitForTimeout(500); ok(!await line.isVisible(), which + ': it goes on');
+      } finally { answer(); await page.unroute('**/api/import/events', deaf); await page.unroute('**/api/import/queue?**', holds); }
+    }
+    // Those that were read before Stop, while the page did not hear, would be told of in the next check.
+    for (const x of await queue()) await fetch(srv.baseUrl + '/api/import/' + x.id, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'dismiss' }) }); ok(!(await queue()).length, 'the queue is not empty');
+    ok(!(await works()).some((w) => /^Behind the /.test(w.title)), 'it was added');
+  });
   await runner.check('elsewhere you are told when it is over, and nothing moves', async () => {
     await page.keyboard.press('4'); await page.waitForFunction(() => location.hash.startsWith('#human-memory')); await files.setInputFiles(put('Later.md', words('Later'))); await waitForCondition(async () => /^1 book added\.$/.test(await page.locator('#toast').innerText()), 'nothing is said', 15000); ok(await page.evaluate(() => location.hash.startsWith('#human-memory')), 'it went away');
   });
