@@ -79,6 +79,8 @@ Plain files a person or a coding agent can read without the app. Every write is 
 
 The number of an errand (`e-`), a discovery (`d-`) and a conversation (`s-`) is the moment it was made and four digits by chance, so that two computers do not give the same one; older ones were counted from 1.
 
+When two computers have written `suggestions.json`, `disagreements.json` or `people.json` of a draft apart, everything in both stays: what was settled on one is settled, two under one number get two, and names that are held apart on one are not made one by the other.
+
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>-<tail>` (never given twice; older ones are `a-<n>`; an imported highlight is `a-hl-<hash>`, the same on every computer), manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
 
 ## Endpoints

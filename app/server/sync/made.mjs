@@ -6,7 +6,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteFile, atomicWriteJson, copyToTrash, moveToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { hashOf, otherId } from '../given-ids.mjs';
+import { withManuscriptLock } from '../manuscripts/paths.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { listOfDraft } from './drafts.mjs';
 import { copyIn } from './pages.mjs';
 
 const PATIENCE_MS = 10 * 60 * 1000;
@@ -25,7 +27,8 @@ export function madeOf(rel) {
     const id = place.exec(rel)?.[1];
     if (id) return { kind, id };
   }
-  return null;
+  const list = listOfDraft(rel);
+  return list && { kind: 'list', id: list.draft };
 }
 
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
@@ -150,6 +153,14 @@ async function settleLook(base, file, mine, theirs, id, copyName) {
   return true;
 }
 
+async function settleList(base, file, mine, theirs, { both }) {
+  const all = mine === null ? theirs : both(mine, theirs);
+  if (JSON.stringify(all) === JSON.stringify(mine)) return true;
+  if (mine !== null) await copyToTrash(base, file);
+  await atomicWriteJson(file, all);
+  return true;
+}
+
 async function settleMorning(base, file, mine, theirs) {
   if (mine && later(mine, theirs)) return true;
   if (mine) await copyToTrash(base, file);
@@ -166,20 +177,25 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
   if (!kind) return null;
   if (kind === 'picture') return true; // it goes with its look, and is left alone until that is here
   const file = safeResolve(base, ...rel.split('/'));
-  return withArchiveLock(base, NUMBERED[kind] && kind !== 'discovery' ? NUMBERED[kind].folder : /^(?:discovery|settings)$/.test(kind) ? 'connections' : kind, async () => {
+  const list = kind === 'list' ? listOfDraft(rel) : null;
+  const inTurn = list
+    ? (fn) => withManuscriptLock(base, id, fn)
+    : (fn) => withArchiveLock(base, NUMBERED[kind] && kind !== 'discovery' ? NUMBERED[kind].folder : /^(?:discovery|settings)$/.test(kind) ? 'connections' : kind, fn);
+  return inTurn(async () => {
     let mine, theirs;
     try {
       [mine, theirs] = sides ? sides.map((text) => JSON.parse(text)) : [await readJsonIfExists(file, null), JSON.parse(await fs.readFile(copyAbs, 'utf8'))];
     } catch {
       return false;
     }
-    if (!isObject(theirs) || (mine !== null && !isObject(mine))) return null;
+    const fits = list?.fits || isObject;
+    if (!fits(theirs) || (mine !== null && !fits(mine))) return null;
     if (sides) {
       await copyToTrash(base, file);
       await atomicWriteJson(file, mine);
     }
     const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
-    if (!(await settle(base, file, mine, theirs, id, copyAbs && path.basename(copyAbs)))) return false;
+    if (list ? !(await settleList(base, file, mine, theirs, list)) : !(await settle(base, file, mine, theirs, id, copyAbs && path.basename(copyAbs)))) return false;
     if (copyAbs) await moveToTrash(base, copyAbs);
     return true;
   });
