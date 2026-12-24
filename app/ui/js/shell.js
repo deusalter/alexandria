@@ -139,7 +139,7 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
       // A place that has put you into a part of it that goes by its own name has said where you are.
       const lost = () => { const on = document.activeElement; return !on || on === document.body || !on.isConnected; }, mine = state.place;
       // One that you came to for a page in it, such as a note, gives the keyboard to that page, past the list beside it.
-      if (mine.leaf && lost()) mine.leaf.focus({ preventScroll: true });
+      if (mine.leaf && (lost() || at === main)) mine.leaf.focus({ preventScroll: true });
       let told = mine.leaf === document.activeElement && mine.leaf.getAttribute('aria-label') === placeName(r);
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
       if (!told) announce(placeName(r));
