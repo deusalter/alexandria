@@ -97,6 +97,32 @@ try {
     await p.locator('.ask-q.on, .ask-c.on').first().focus(); await send('DELETE', '/api/scholar/projects/' + mine); await seen(p, '.ask-q', 'Whose lamp?', false); await p.close(); await send('DELETE', '/api/scholar/projects/' + other);
   });
 
+  /** Answers to this wait until let go; asked() waits until one is waiting. */
+  const holding = async (p, url) => { let go, came; const gate = new Promise((r) => { go = r; }), asking = new Promise((r) => { came = r; }); await p.route(url, async (r) => { if (r.request().method() === 'GET') { came(); await gate; } await r.continue().catch(() => {}); }); return { asked: () => asking, go }; };
+  const inFile = async (id) => { const r = await fetch(`${server.baseUrl}/api/scholar/projects/${id}/notes`, { headers: server.headers }); return r.ok ? (await r.json()).notes.map((n) => n.title) : null; };
+  const harbour = async () => { const id = (await send('POST', '/api/scholar/projects', { title: 'Harbour' })).project.id, put = async (kind, title, parentId = null) => (await send('POST', `/api/scholar/projects/${id}/notes`, { kind, title, parentId })).note.id, first = await put('question', 'Who dug it?'); await put('claim', 'The monks.', first); await put('question', 'How deep?'); return id; };
+
+  await check('Questions: their project goes while a name is still asked for: what you write in that moment stays in it', async () => {
+    const cited = await note('evidence', 'It is said there.', claim, { links: [{ sourceId: source.id, relation: 'supports', quote: 'a quay' }] }), before = await inFile(project);
+    for (const leaves of [true, false]) {
+      const id = await harbour(), p = await open('questions/' + id), words = p.locator('.ask-claim textarea'); await p.locator('.ask-side .ask-c').click(); await p.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'The monks.');
+      const names = await holding(p, '**/api/sources'); await send('DELETE', '/api/scholar/projects/' + id); await names.asked(); await words.click(); await p.keyboard.press('End'); await p.keyboard.type(' By hand.');
+      if (leaves) await p.locator('.ask-side .on').focus(); names.go(); await p.waitForTimeout(leaves ? 100 : 1200); if (!leaves) { equal(await inHand(p), 'The monks. By hand.', 'under your hands'); await words.blur(); }
+      await waitForCondition(async () => (await inFile(id))?.includes('The monks. By hand.'), 'not kept where it was written'); equal(await inFile(project), before, 'the other project is as it was'); await p.close(); await send('DELETE', '/api/scholar/projects/' + id);
+    }
+    await send('DELETE', `${notes}/${cited}`);
+  });
+
+  await check('Questions: you wrote, and went on to another question while what went elsewhere was being read: your words are kept', async () => {
+    const id = await harbour(), its = `/api/scholar/projects/${id}/notes`, p = await open('questions/' + id); await p.locator('.ask-side .ask-c').click(); await p.locator('.ask-claim textarea').click(); await p.keyboard.press('End'); await p.keyboard.type(' By hand.');
+    const list = await holding(p, '**' + its), mine = (await send('GET', its)).notes.find((n) => n.kind === 'claim').id; await send('DELETE', `${its}/${mine}`); await list.asked(); await p.locator('.ask-side .ask-q', { hasText: 'How deep?' }).click(); list.go();
+    await waitForCondition(async () => (await inFile(id)).includes('The monks. By hand.'), 'the claim is not there again'); await seen(p, '.ask-side .ask-c', 'The monks. By hand.'); await p.unrouteAll({ behavior: 'wait' });
+    const others = await inFile(project); await p.locator('.ask-side .ask-c').click(); await p.locator('.new-supports').click(); await p.keyboard.type('A spade was found.'); const all = await holding(p, '**/api/scholar/projects');
+    await send('DELETE', '/api/scholar/projects/' + id); await all.asked(); await p.locator('.ask-side .ask-q', { hasText: 'How deep?' }).click(); all.go();
+    await waitForCondition(async () => (await inFile(id))?.includes('A spade was found.'), 'the project is not there again'); equal(await inFile(project), others, 'the other project is as it was'); await p.waitForTimeout(900); equal(await p.locator('textarea').evaluateAll((x) => x.filter((t) => t.classList.contains('ask-new') && t.value).length), 0, 'and nothing waits in another place');
+    await p.close(); await send('DELETE', '/api/scholar/projects/' + id);
+  });
+
   await check('Questions: the first one, half written, stays when another comes from elsewhere', async () => {
     const id = await projectOf('Empty'), p = await open('questions/' + id); await p.locator('.new-question').click(); await p.keyboard.type('Who rang'); await p.keyboard.press('ArrowLeft');
     await send('POST', `/api/scholar/projects/${id}/notes`, { kind: 'question', title: 'Who heard it?' }); await seen(p, '.ask-q', 'Who heard it?'); equal(await p.evaluate(() => [document.activeElement.value, document.activeElement.selectionStart]), ['Who rang', 7], 'your line');

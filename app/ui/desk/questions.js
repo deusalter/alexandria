@@ -45,12 +45,13 @@ export async function makeQuestions(o) {
   const side = h('aside', { class: 'ask-side', 'aria-label': 'Questions' }), list = h('div', { class: 'ask-scroll' }), main = h('div', { class: 'ask-main scroller' }), say = h('p', { class: 'ask-say', role: 'status' }), root = h('div', { class: 'page asking even' }, side, main); o.host.append(root);
   const url = (id = '') => `${base}/${encodeURIComponent(project.id)}/notes${id ? '/' + encodeURIComponent(id) : ''}`;
   // One after another, so that what you write is kept in the order you wrote it, also when the page is drawn anew meanwhile.
-  const run = (what) => { const at = project?.id, next = (queues.get(scopeId) || Promise.resolve()).then(() => { if (at && project?.id !== at) throw new Error('These questions are not here any more.'); return what(); }); queues.set(scopeId, next.catch(() => {})); return next.then((x) => { hush(); return x; }, (e) => { if (!dead) tell('It could not be kept. ' + e.message); throw e; }); };
+  let underWay = 0; // how much of what you did is still on its way there, also from a line that is not on the page any more
+  const run = (what) => { underWay++; const at = project?.id, next = (queues.get(scopeId) || Promise.resolve()).then(async () => { try { if (at && project?.id !== at) throw new Error('These questions are not here any more.'); return await what(); } finally { underWay--; } }); queues.set(scopeId, next.catch(() => {})); return next.then((x) => { hush(); return x; }, (e) => { if (!dead) tell('It could not be kept. ' + e.message); throw e; }); };
   // Undo stands beside whatever is said, until you write something new. While you press it, it stays, and does what it says.
   let said = 0; const hush = () => { const at = said, now = () => { if (!dead && at === said) tell(); }; if (down) down.then(now); else now(); };
   const tell = (text = '') => { said++; const back = gone; say.replaceChildren((text || (gone ? 'Taken away' : '')) + (gone ? ' ' : ''), gone ? h('button', { type: 'button', class: 'word', onclick: () => undo(back) }, 'Undo') : ''); };
   // The name of a book that is not in the Library is asked for once, when a passage of it stands here.
-  const named = async () => { if (notes.some((n) => (n.links || []).some((l) => l.sourceId && !l.workId && !l.textId && !sources?.has(l.sourceId)))) sources = new Map((await o.api('GET', '/api/sources').catch(() => [])).map((s) => [s.id, s.title])); };
+  const named = async (all = notes) => { if (all.some((n) => (n.links || []).some((l) => l.sourceId && !l.workId && !l.textId && !sources?.has(l.sourceId)))) sources = new Map((await o.api('GET', '/api/sources').catch(() => [])).map((s) => [s.id, s.title])); };
   // The whole project was taken away elsewhere while you wrote in it: it is there again, with what your words stand under.
   const post = async (note) => {
     try { return (await o.api('POST', url(), note)).note; }
@@ -84,7 +85,7 @@ export async function makeQuestions(o) {
   // A line that has them again keeps them until they are kept, or the page goes: then they wait anew.
   const going = new WeakSet(), wait = () => { for (const t of root.querySelectorAll('textarea[data-key]')) { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v && v !== t.defaultValue && !going.has(t)) lost.set(t.dataset.key, v); } };
   const mine = (key) => scopeId + ' ' + key;
-  const hold = (t, v) => { refused.add(mine(t.dataset.key)); if (dead || !t.isConnected) lost.set(t.dataset.key, v); };
+  const hold = (t, v, its) => { refused.add(mine(t.dataset.key)); if (dead || !t.isConnected) (its || lost).set(t.dataset.key, v); };
 
   // A title on its way to be kept is what every line and list says, until the archive has it, or will not have it.
   const writing = new Map(), called = (n) => writing.get(n.id) ?? n.title, has = (n) => { const x = { ...n, ...notes.find((y) => y.id === n.id) }; x.title = called(x); return bare(x) ? '' : x.title; };
@@ -96,12 +97,12 @@ export async function makeQuestions(o) {
     const line = () => root.querySelector(`textarea[data-key="${CSS.escape(k)}"]`), settle = () => { writing.delete(n.id); const l = line(); if (l) { const v = l.value; l.defaultValue = was(); l.value = v; } };
     const keep = () => {
       const v = t.value.replace(/\s*\n\s*/g, ' ').trim(), old = was(); if (v === old || !n.id) return; if (!v && !quote) { t.value = old; return; }
-      const there = { ...open }, key = mine(k), nth = (tries.get(key) || 0) + 1, last = () => tries.get(key) === nth; tries.set(key, nth); writing.set(n.id, v || quote); refused.delete(key); lost.delete(k); going.add(t); after?.(v);
+      const there = { ...open }, its = lost, key = mine(k), nth = (tries.get(key) || 0) + 1, last = () => tries.get(key) === nth; tries.set(key, nth); writing.set(n.id, v || quote); refused.delete(key); its.delete(k); going.add(t); after?.(v);
       // What comes back for words you have changed again since says nothing any more.
       change(n, { title: v || quote }).finally(() => going.delete(t)).then(() => {
-        if (lost.get(k) === v) lost.delete(k); if (!last()) return; settle(); after?.(v); if (v) return;
+        if (its.get(k) === v) its.delete(k); if (!last()) return; settle(); after?.(v); if (v) return;
         noting[line() === document.activeElement ? 'add' : 'delete'](n.id); /* you may be in it again, writing another */ gone = { note: { id: n.id, title: old }, was: there }; const nowhere = document.activeElement === document.body; again('', () => false).then(() => { if (dead) return; tell(); if (nowhere) say.querySelector('button')?.focus(); });
-      }, () => { if (!last()) return; settle(); refused.add(key); if (dead || !line()) lost.set(k, v); if (dead) return; after?.(was()); if (!v && document.activeElement === document.body) line()?.focus(); });
+      }, () => { if (!last()) return; settle(); refused.add(key); if (dead || !line()) its.set(k, v); if (dead) return; after?.(was()); if (!v && document.activeElement === document.body) line()?.focus(); });
     };
     t.addEventListener('blur', () => { if (!drawing) keep(); }); t.readOnly = !n.id;
     // Enter goes on to the next line, Esc puts the words back as they were, and pressed again goes to their place in the list. A note left empty goes away, and says itself where you are then.
@@ -120,7 +121,7 @@ export async function makeQuestions(o) {
   }
   function field(name, make, cls = '') {
     const t = h('textarea', { class: 'ask-words ask-new ' + cls, rows: 1, 'aria-label': name, placeholder: name, spellcheck: 'true', 'data-key': /^new-question/.test(cls) ? 'new-question' : [cls.trim(), open.q, open.c].join(':') }); let busy = false;
-    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; refused.delete(mine(t.dataset.key)); going.add(t); t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v); } busy = false; going.delete(t); };
+    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; const its = project && lost; refused.delete(mine(t.dataset.key)); going.add(t); t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v, its); } busy = false; going.delete(t); };
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(true); } else if (e.key === 'Escape' && t.value) { e.preventDefault(); e.stopPropagation(); t.value = ''; } }); t.addEventListener('blur', () => { if (!drawing) done(false); }); return t;
   }
   // Not while the mouse is down: what you are pressing would be gone before you let go.
@@ -144,14 +145,14 @@ export async function makeQuestions(o) {
     const there = new Set(now.map((n) => n.id)), went = (id) => notes.some((n) => n.id === id) && !there.has(id), used = [...root.querySelectorAll('textarea[data-key]')].filter((t) => !t.readOnly && (t === document.activeElement || t.value !== t.defaultValue));
     return used.some((t) => { const k = t.dataset.key, id = k.slice(k.indexOf(':') + 1); return went(id); }) || (used.length > 0 && [open.q, open.c].some(went));
   };
-  // A line of yours that is being kept leads you on to the next one when it is. Drawn before that, it could not.
-  let undrawn = false; const underWay = () => [...root.querySelectorAll('textarea')].some((t) => going.has(t));
   function follow() {
     if (dead) return; if (table) return table.follow(); if (turning) { setTimeout(follow, 300); return; }
     const next = (queues.get(scopeId) || Promise.resolve()).then(async () => {
-      if (down) await down; if (dead || table) return; const [p, more, now] = await found(); if (down) await down; if (dead || table) return; const other = Boolean(project) && p?.id !== project.id; // the open one is gone: these are the questions of another
-      if (underWay()) return void follow(); if (lacks(now, other)) { if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); } return; }
-      if (!undrawn && JSON.stringify([p, more, now]) === JSON.stringify([project, others, notes])) return; if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p); undrawn = true; await named(); if (dead || table) return; if (underWay()) return void follow(); undrawn = false;
+      if (down) await down; if (dead || table) return; const [p, more, now] = await found(); await named(now); if (down) await down; if (dead || table) return;
+      // From here on nothing is waited for: what is on the page, and what you write in it, belongs to one project all the time.
+      if (underWay) return void follow(); /* it is kept first, where you wrote it, and leads you on to the next line */ const other = Boolean(project) && p?.id !== project.id; // the open one is gone: these are the questions of another
+      if (lacks(now, other)) { if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); } return; }
+      if (JSON.stringify([p, more, now]) === JSON.stringify([project, others, notes])) return; if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p);
       const at = document.activeElement, name = (x) => side.contains(x) + (x.dataset.id ?? x.className + x.textContent), was = root.contains(at) && at.matches('button, a') && name(at), top = main.scrollTop; draw(); main.scrollTop = top;
       if (was) ([...root.querySelectorAll('button, a')].find((x) => name(x) === was) || side.querySelector('.on'))?.focus({ preventScroll: true });
     }).catch(() => {}); // with the next news
