@@ -148,7 +148,7 @@ export function setting(o = {}) {
       attributes.class = cls.join(' '); if (x.dir) attributes.dir = x.dir; if (x.lang) attributes.lang = x.lang; deco.push(Decoration.line({ attributes }).range(line.from));
       // The editor takes one short line of bare text for the measure of all it has not drawn yet. Stars, and a line with room
       // above it, are taller than the rest: with a mark round them they are not taken, and the page does not jump.
-      if (!x.hidden && line.length && (kind === 'break' || cls.includes('apart'))) deco.push(TALL.range(line.from, line.to));
+      if (!x.hidden && line.length && (kind === 'break' || (kind === 'p' && cls.includes('apart')))) deco.push(TALL.range(line.from, line.to));
       if (x.hidden || kind === 'blank' || kind === 'break') continue;
       if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;
