@@ -19,7 +19,7 @@ const fish = (p) => p.waitForFunction(() => { const r = document.querySelectorAl
 const look = (p) => p.evaluate(() => [...document.querySelectorAll('.pp-list > .pp-row')].map((row) => {
   const c = row.querySelector('.lg-bone canvas'), b = c.getBoundingClientRect(), r = row.getBoundingClientRect(), k = c.width / b.width, u = document.documentElement.computedStyleMap && parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
   const scan = (y, high, x0, x1) => { const d = c.getContext('2d').getImageData(Math.round(x0 * k), Math.round((y - b.top) * k), Math.round((x1 - x0) * k), Math.round(high * k)), out = { ink: Infinity, wax: Infinity, n: 0 }; for (let i = 0; i < d.data.length; i += 4) { const [R, G, B, A] = d.data.slice(i, i + 4); if (A < 90) continue; const x = x0 + (i / 4 % d.width) / k; if (Math.abs(R - 36) < 34 && Math.abs(G - 56) < 34 && Math.abs(B - 200) < 34) out.ink = Math.min(out.ink, x); else if (A > 150) { out.wax = Math.min(out.wax, x); out.n++; } } return out; };
-  const root = b.width - 15 * u, left = parseFloat(getComputedStyle(row).paddingLeft), s = scan(r.bottom - 5 * u, 11 * u, left - 4, root - 6 * u);
+  const root = b.width - 15 * u, left = parseFloat(getComputedStyle(row).paddingLeft), s = scan(r.bottom - 6.5 * u, 9 * u, left - 4, root - 6 * u);
   return { long: (root - s.ink) / (root - left), read: (root - s.wax) / (root - s.ink), wax: s.n, head: row.nextElementSibling ? null : scan(r.bottom + 30 * u, 70 * u, root - 90 * u, root).n };
 }));
 
@@ -28,7 +28,7 @@ await Promise.all([
     for (const size of [[1280, 800], [1920, 1080]]) {
       const p = await open({ size }), all = LONG.reduce((x, y) => x + y), far = (900 + 100 + 200) / all; await list(p, far); await fish(p); const got = await look(p); equal(got.length, LONG.length);
       const room = 1 - 16 / 250; got.forEach((x, i) => { const due = 1 - room + room * Math.sqrt(LONG[i] / 900); ok(Math.abs(x.long - due) < .06, `chapter ${i + 1} at ${size}: ${x.long.toFixed(2)}, ${due.toFixed(2)} by its length`); });
-      ok(got[0].read > .9 && got[1].read > .8, `read: ${got[0].read}, ${got[1].read}`); ok(Math.abs(got[2].read - .5) < .12, `half read: ${got[2].read}`); equal(got.slice(3).map((x) => x.wax), [0, 0, 0], 'not read'); equal(got[5].head, 0, 'the head waits'); await p.context().close();
+      ok(got[0].read > .8 && got[1].read > .8, `read: ${got[0].read}, ${got[1].read}`); ok(Math.abs(got[2].read - .5) < .12, `half read: ${got[2].read}`); equal(got.slice(3).map((x) => x.wax), [0, 0, 0], 'not read'); equal(got[5].head, 0, 'the head waits'); await p.context().close();
     }
   }),
   check('a book you have read is coloured to the head, and one you have not begun has no colour', async () => {

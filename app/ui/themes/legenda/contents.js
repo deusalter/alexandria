@@ -16,7 +16,7 @@ function bone(row, it, u) {
 
   // The bone lies between this name and the next one.
   const left = parseFloat(getComputedStyle(row).paddingLeft), room = x - left, long = LEAST * u + (room - LEAST * u) * it.long, tip = x - long, y = H, root = H - 13 * u, bow = Math.min(46 * u, long * .55);
-  const top = curve([[x, root - 4 * u], [x - 9 * u, root + 1 * u], [x - 15 * u, y - 5.5 * u], [x - bow, y - 4.5 * u], [x - bow - (long - bow) * .4, y - 3.6 * u], [tip + (long - bow) * .3, y - 2 * u], [tip, y + .6 * u]], 14), low = curve([[tip, y + .6 * u], [tip + (long - bow) * .3, y + 3 * u], [x - bow - (long - bow) * .4, y + 5 * u], [x - bow, y + 5 * u], [x - 13 * u, y + 5 * u], [x - 5 * u, y - 1 * u], [x, root + 5 * u]], 14), whole = [...top, ...low];
+  const top = curve([[x, root - 5 * u], [x - 9 * u, root - 1 * u], [x - 15 * u, y - 7 * u], [x - bow, y - 6 * u], [x - bow - (long - bow) * .4, y - 5.2 * u], [tip + (long - bow) * .3, y - 4 * u], [tip, y - 2 * u]], 14), low = curve([[tip, y - 2 * u], [tip + (long - bow) * .3, y - .2 * u], [x - bow - (long - bow) * .4, y + 1.2 * u], [x - bow, y + 1.2 * u], [x - 13 * u, y + 1.2 * u], [x - 5 * u, y - 3.5 * u], [x, root + 4 * u]], 14), whole = [...top, ...low];
   if (it.read > 0) { const to = tip + long * (1 - it.read); g.save(); g.beginPath(); g.rect(to, -up, W, H + up + down); g.clip(); paint(whole); g.restore(); }
   line(whole, 1.5, .45);
 
