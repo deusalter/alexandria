@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { chapterIds, coverFile, hashOf, isChapter, isSource, readChapter, sourceFile } from './books.mjs';
-import { isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
+import { isFull, isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
 const parse = (buf) => { try { return JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, '')); } catch { return null; } };
 const MOST_MORE = 100;
@@ -62,7 +62,8 @@ export async function findInBackups(base, books, { backups, until = Infinity }) 
         if (!meta || (book.hash !== undefined && hashOf(meta) !== book.hash)) continue;
         if (book.whole) {
           const { last } = book;
-          const newer = last && (Date.parse(last.at) > new Date(at) || !chapterIds(meta).length);
+          const has = chapterIds(meta).length > 0;
+          const newer = last && (has ? Date.parse(last.at) > new Date(at) && chapterIds(last.meta).length > 0 : true);
           const { rank, ...how } = await lackingIn(backup, book.dir, newer ? last.meta : meta);
           if (rank < (got.rank ?? Infinity)) Object.assign(got, { whole: file, at, rank, ...how, details: newer ? { obj: last.obj, sha: last.sha } : undefined });
           if (!rank) open.delete(book);
@@ -107,6 +108,26 @@ export async function findFilesInBackups(rels, { backups, sound, until = Infinit
     }
   }
   return { found, left };
+}
+
+/**
+ * Notes as a backup has them, and the backup as a day of the history: which notes there were, and which of them agents
+ * could read. A copy of it may be newer than what is in it, so the day in its name counts: that is the day in Greenwich.
+ */
+export async function dayOfBackup(file, rels) {
+  const { openBackup } = await import('../export/backup.mjs');
+  const RULES = 'privacy/exclusions.json';
+  const day = Date.parse(`${/\d{4}-\d\d-\d\d/.exec(path.basename(file))?.[0]}T00:00:00Z`);
+  const backup = await openBackup(file, (rel) => rel === RULES || rel.startsWith('memory/notes/'));
+  try {
+    const read = (rel) => backup.read(rel).catch(() => null);
+    const files = await Promise.all([...backup.files.keys()].map(async (rel) => ({ path: rel, ...(rel === RULES ? { buf: await read(rel) } : {}) })));
+    const notes = [];
+    for (const rel of rels) if (backup.files.has(rel)) notes.push({ path: rel, buf: await read(rel) });
+    return { record: { at: new Date(day || 0).toISOString(), files }, notes };
+  } finally {
+    await backup.close();
+  }
 }
 
 /** One file as a backup has it, or null when the backup is no longer there. */
@@ -204,7 +225,7 @@ export async function takeFromBackup(stage, file, dir, rels, { without = [], bas
     }
     for (const rel of pictures) {
       if (wanted.has(rel) || await statOrNull(path.join(base, ...rel.split('/')))) continue;
-      if (backup.files.has(rel) && holdsSomething(await backup.read(rel).catch(() => Buffer.alloc(0)))) await take(rel).catch(() => {});
+      if (backup.files.has(rel) && holdsSomething(await backup.read(rel).catch(() => Buffer.alloc(0)))) await take(rel).catch((err) => { if (isFull(err)) throw err; });
       if (out.at(-1)?.rel !== rel) out.push({ rel, lost: true });
     }
   } finally {

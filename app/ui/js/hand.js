@@ -469,6 +469,7 @@ hand.direct = function (list, { light, stay = false } = {}) {
   const results = [], was = hand.log.filter(x => x.status === 'applied');
   for (const d0 of list) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
+    if (d.verb === 'morning.compose') { delete d.why; delete d.reason; } // nothing says why there: docs/design/morning.md
     const c = check(d);
     const e = { n: nextN++, batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
     if (light && d.verb === 'theme.switch') e.light = light;

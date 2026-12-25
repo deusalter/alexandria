@@ -1308,7 +1308,9 @@ async function streamZipEntry(
       collectedChunks.push(Buffer.from(chunk));
     }
     if (outFh) {
-      await writeFullBuffer(outFh, chunk);
+      await writeFullBuffer(outFh, chunk).catch((err) => {
+        throw err?.code === 'ENOSPC' || err?.code === 'EDQUOT' ? httpError(507, 'The disk is full: there is no room to unpack the backup.') : err;
+      });
     }
   }
 
@@ -1353,7 +1355,6 @@ async function streamZipEntry(
         );
       } catch (err) {
         if (err && err.statusCode) throw err;
-        if (err?.code === 'ENOSPC' || err?.code === 'EDQUOT') throw httpError(507, 'The disk is full: there is no room to unpack the backup.');
         throw httpError(400, `Backup entry could not be decompressed (${entry.name}): ${err.message}`);
       }
     }
