@@ -22,7 +22,7 @@ const same = (a, b) => a.toLowerCase().replace(/^the /, '') === b.toLowerCase().
 export function firstBook(host, otherwise) {
   const list = h('div', { class: 'first-list', role: 'listbox', 'aria-label': 'Books', tabindex: '0' }), over = h('header', { class: 'first-over' }), leaf = h('div', { class: 'first-leaf' }), act = h('button', { type: 'button', class: 'primary', onclick: () => read() }, 'Read');
   const sheet = h('section', { class: 'first-sheet' }, over, leaf, h('div', { class: 'first-do' }, act)), page = h('div', { class: 'page first-book even' }, h('div', { class: 'first-side' }, list, h('button', { type: 'button', class: 'word', onclick: chooseFiles }, 'Add your own')), sheet);
-  let books = [], pages = {}, at = 0, busy = false, dead = false, flow = null, turn = 0; host.append(page);
+  let books = [], pages = {}, at = 0, busy = false, dead = false, flow = null, shown = null, turn = 0; host.append(page);
 
   async function read() {
     const b = books[at]; if (busy || !b) return; if (b.name === 'guide') return void openGuide(); // the guide is put there by itself
@@ -32,11 +32,14 @@ export function firstBook(host, otherwise) {
   }
   /** Its first page, from the Reader's own hand. The one before it stays until this one is set. */
   async function set() {
-    const mine = ++turn, b = books[at], p = pages[b.name], run = h('div', { class: 'first-run coming' }); leaf.append(run); if (!p) return void leaf.replaceChildren();
+    const mine = ++turn, b = books[at], p = pages[b.name], run = h('div', { class: 'first-run coming' });
+    if (!p) { flow?.destroy(); shown?.remove(); flow = shown = null; return; } leaf.append(run);
     const { size, leading, measure: chars } = hand.layout.tune || {}, own = Object.fromEntries(Object.entries({ size, leading, chars }).filter(([, v]) => v != null));
     const next = makeFlow(run, { chapters: p.map(t => ({ id: t.text, title: '' })), load: async id => { const t = p.find(x => x.text === id); return { lang: 'en', footnotes: [], marks: [], ...t, id, title: same(t.title, b.title) || same(t.title, b.short) ? '' : t.title }; }, type: { ...fit({ ...store.get('type', {}), ...own }), turned: false, numbers: false }, scale: () => scale * textZoom(), keys: b.name === 'guide' ? keyLabel : null });
-    await next.go(p[0].text).catch(e => console.error('first page', e)); for (let i = 0; i < 30 && p[1] && run.children.length < 2; i++) await new Promise(r => requestAnimationFrame(r)); // a short poem, and the next below it if (dead || mine !== turn) { next.destroy(); run.remove(); return; }
-    flow?.destroy(); flow = next; [...leaf.children].forEach(x => x !== run && x.remove()); run.classList.remove('coming'); measured();
+    await next.go(p[0].text).catch(e => console.error('first page', e));
+    for (let i = 0; i < 30 && p[1] && run.children.length < 2; i++) await new Promise(r => requestAnimationFrame(r)); // a short poem, and the next below it
+    if (dead || mine !== turn) { next.destroy(); run.remove(); return; }
+    flow?.destroy(); shown?.remove(); flow = next; shown = run; run.classList.remove('coming'); measured();
   }
   const measured = () => { if (flow?.geo) sheet.style.setProperty('--first-w', flow.geo.measure + 'px'); }, sized = new ResizeObserver(() => requestAnimationFrame(measured)); sized.observe(leaf);
   const line = () => { [...list.children].forEach((row, i) => i !== at && row.lastChild.replaceChildren()); handLine(list.children[at].lastChild, books[at].title); };
