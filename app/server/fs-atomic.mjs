@@ -330,7 +330,7 @@ export async function untilKept(work) {
 // What this app itself wrote last of each page and each list of records: how it was on disk then, when that was, and of
 // marks the bytes, and when it last wrote those that are no longer among them. The archive's check tells by it what
 // something else did to a file, a program that stopped while writing perhaps, from what you did here.
-const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/]notes|manuscripts)[\\/]/i;
+const KEPT_RE = /\.(?:md|markdown|txt|jsonl)$|[\\/](?:memory[\\/](?:notes|agents)|manuscripts|scholar|summons|discoveries|privacy|proposals)[\\/]|[\\/](?:books[\\/][^\\/]+[\\/]meta|state)\.json$/i;
 const COPY_RE = /[\\/]\.?trash[\\/]/;
 const MARKS_RE = /[\\/]notes[\\/][^\\/]+\.jsonl$/i;
 const written = new Map();
@@ -474,13 +474,18 @@ export function trashNameReadsTwoWays(rel) {
   return parts[0] !== 'manuscripts' && parts.some((p) => /__|^_|_$/.test(p));
 }
 
-function buildTrashFileName(rel) {
-  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
-  const unique = crypto.randomBytes(4).toString('hex');
+/**
+ * How a name in `.trash/` begins: the time and a few letters of its own. Those say `copy` when the file itself stayed
+ * where it was, so that the check can tell it from one that was put here.
+ */
+export const trashNameStart = (copy = false) => `${new Date().toISOString().replace(/[-:.]/g, '')}-${copy ? 'copy' : ''}${crypto.randomBytes(4).toString('hex')}-`;
+
+function buildTrashFileName(rel, copy) {
+  const start = trashNameStart(copy);
   const flatRel = rel.replace(/[\\/]+/g, '__');
   // `F__a.md` would read as `F/a.md`, and pass for a copy of that page.
   if (!trashNameReadsTwoWays(rel) && Buffer.byteLength(flatRel, 'utf8') <= MAX_TRASH_REL_BYTES) {
-    return `${timestamp}-${unique}-${flatRel}`;
+    return `${start}${flatRel}`;
   }
   const pathHash = crypto.createHash('sha256').update(rel, 'utf8').digest('hex').slice(0, 10);
   const rawExt = path.extname(rel);
@@ -488,11 +493,11 @@ function buildTrashFileName(rel) {
   const rawBase = path.basename(rel, ext).replace(/[\\/]+/g, '_');
   const maxBaseBytes = Math.max(12, MAX_TRASH_REL_BYTES - 12 - Buffer.byteLength(ext, 'utf8'));
   const shortBase = truncateUtf8(rawBase, maxBaseBytes);
-  return `${timestamp}-${unique}-${pathHash}-${shortBase}${ext}`;
+  return `${start}${pathHash}-${shortBase}${ext}`;
 }
 
 /**
- * Atomically copy an existing file into <archive>/.trash/<timestamp>-<unique>-<relative-path>
+ * Atomically copy an existing file into <archive>/.trash/<timestamp>-copy<unique>-<relative-path>
  * without modifying or removing the source file.
  * Returns the trash path if copied, or null if the source file did not exist.
  */
@@ -515,12 +520,28 @@ export async function copyToTrash(archiveDir, targetPath, opts = {}) {
   }
 
   const trashDir = safeResolve(base, '.trash');
-  const trashPath = safeResolve(trashDir, buildTrashFileName(rel));
+  const trashPath = safeResolve(trashDir, buildTrashFileName(rel, true));
 
   const writeOpts = opts && typeof opts === 'object' ? { ...opts } : {};
   delete writeOpts.beforeRename;
   await atomicWriteFile(trashPath, buf, writeOpts);
   return trashPath;
+}
+
+/**
+ * Write over a file, with a copy of what was there in the trash: the path of that copy. When the file cannot be written
+ * and still is as it was, the copy goes again: it would say that somebody wrote over it.
+ */
+export async function writeOver(archiveDir, file, write) {
+  const kept = await copyToTrash(archiveDir, file);
+  try {
+    await write();
+  } catch (err) {
+    const [now, was] = await Promise.all([file, kept].map((f) => f && fs.readFile(f).catch(() => null)));
+    if (now && was?.equals(now)) await fs.rm(kept).catch(() => {});
+    throw err;
+  }
+  return kept;
 }
 
 /**
