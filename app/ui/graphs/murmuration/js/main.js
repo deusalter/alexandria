@@ -589,6 +589,7 @@ const FIRST = MOODS[moodNow()];
 const WX = { ...WX0, sunAdj: 0, ember: 0, ...FIRST, top: FIRST.top.slice(), low: FIRST.low.slice(), warm: FIRST.warm.slice(), deep: FIRST.deep.slice(), glintCol: FIRST.glintCol.slice() };
 let sunEl = mix(SUN0, LATE, hour), night = 0;
 const dark = () => Math.min(1, night / smooth(-5.0, -9.0, LATE));   // how much of that evening is in the sky, whoever set the sun
+const glow = () => (ui.deco ? dark() : 0);   // how far the lights on the water carry: there is no evening on plain paper
 
 const relZ = () => cam.zoom / fitZoom;
 const toWorld = (px, py) => [cam.x + (px - W / 2) / cam.zoom, cam.y - (py - H / 2) / cam.zoom];
@@ -2774,7 +2775,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: () => hour * dark(), reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour
@@ -2866,7 +2867,7 @@ window.addEventListener('message', (ev) => {
     try { ev.source.postMessage({ type: 'graph.directed', ok, applied, refused }, origin); } catch (_) {}
   });
 });
-window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, light: (id) => fTargetR[G.nodes.findIndex((n) => (n.ref || n.id) === id)], N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
+window.MURM = { glow, ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, light: (id) => fTargetR[G.nodes.findIndex((n) => (n.ref || n.id) === id)], N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
   find: (ref) => G.nodes.findIndex((n) => n.ref === ref), findNode, screenOf: (i) => toScreen(homeX[i], homeY[i]), relZ, simTime: () => simTime,
   focusInfo: () => focusInfo && { drawn: focusInfo.drawn.size, total: focusInfo.total }, sun: () => sunEl, isReal, capAudit, capFading: () => caps.filter((el) => { const o = parseFloat(el.firstChild.style.opacity || 0); return o > 0.06 && o < 0.8; }).length, fit: () => [FIT_X, FIT_Y, fitZoom], label: (i) => (G.nodes[i] ? G.nodes[i].label : '') };
 
