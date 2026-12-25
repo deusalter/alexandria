@@ -1,6 +1,6 @@
 /* One page with two versions, from two computers: where they agree and where they part, and one page out of both.
    Nothing here touches the screen, so it can be tested by itself. */
-import { cut } from './cut.js';
+import { cutting } from './cut.js';
 
 /** The lines both have, and the places they part: [{ same: 'text' } | { mine: 'text' | null, theirs: 'text' | null }], in order.
     diff is the server's, line by line. null is "nothing here", which is not the same as an empty line. */
@@ -23,7 +23,7 @@ export function forks(diff) {
 }
 
 const POINT = /^\s*([-*+>|]|\d+[.)])/;
-function count(texts) {
+function count(texts, cut) {
   const n = new Map();
   for (const t of texts) if (t) for (const line of t.split('\n')) for (const { key: s } of cut(line).all) n.set(s, (n.get(s) || 0) + 1);
   return n;
@@ -43,9 +43,10 @@ export function together(parts, picks = []) {
     return { took: sides.filter(s => s[1]).map(s => s[0]), left: sides.filter(s => !s[1]).map(s => s[0]) };
   });
   const lost = new Map(); // a sentence of both → how often it is missing
-  if (all.some(x => x.left.length)) {
-    const there = count(all.flatMap(x => x.took)), theirs = count(parts.map(x => x.same ?? x.theirs));
-    for (const [s, n] of count(parts.map(x => x.same ?? x.mine))) { const missing = Math.min(n, theirs.get(s) || 0) - (there.get(s) || 0); if (missing > 0) lost.set(s, missing); }
+  const cut = all.some(x => x.left.length) ? cutting(parts.flatMap(x => ('same' in x ? [x.same] : [x.mine, x.theirs]))) : null;
+  if (cut) {
+    const there = count(all.flatMap(x => x.took), cut), theirs = count(parts.map(x => x.same ?? x.theirs), cut);
+    for (const [s, n] of count(parts.map(x => x.same ?? x.mine), cut)) { const missing = Math.min(n, theirs.get(s) || 0) - (there.get(s) || 0); if (missing > 0) lost.set(s, missing); }
   }
   /** What of a passage you left has to stay. */
   const kept = text => {
