@@ -1,6 +1,6 @@
 // An agent's hand on a text: what it hands in, where exactly each change stands, and how it goes in and comes out again.
 // Nothing here reads or writes a file. A text is always with plain line ends; `asItWas` gives a file its own back.
-import { anchor, reworded, runs } from '../../ui/desk/passage.js';
+import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
 import { known, placeOf } from '../../ui/team/near.js';
 import { wordsIn } from '../../ui/studio/count.js';
 import { curled, flat, guarded } from '../manuscripts/suggestions.mjs';
@@ -23,6 +23,9 @@ export const formFor = (nonce) => [
 <what stands there after your change>
 @@${nonce} why
 <the reason, in at most twenty words>
+@@${nonce} story
+<only when something in the story is otherwise after this change, an event, a fact, what somebody did or knows: what it is now, with the name of whom it concerns, in at most twenty words>
+@@${nonce} propose <the reference of a chapter or note, for a change that goes further than the request; its words, instead, why and story follow in the same way. It is not put in: the writer sees it and decides>
 @@${nonce} page <a title for a new page of notes>
 <the page, in Markdown, without its title>
 @@${nonce} gone <the reference of a note that should go to the trash, only if the request asks for that>
@@ -35,7 +38,7 @@ const unfenced = (s) => { const t = s.replace(/^\s*\n|\n\s*$/g, ''), m = /^```[^
 
 /** The answer in its pieces. One that broke off loses its last piece: half a change is never made. */
 export function readAnswer(raw, nonce) {
-  const out = { say: '', changes: [], pages: [], gone: [], whole: false }, sign = new RegExp(`^[ \\t>*\`]*@@${nonce}[ \\t]+(change|words|instead|why|page|gone|say|end)\\b[ \\t]*(.*)$`);
+  const out = { say: '', changes: [], pages: [], gone: [], whole: false }, sign = new RegExp(`^[ \\t>*\`]*@@${nonce}[ \\t]+(change|propose|words|instead|why|story|page|gone|say|end)\\b[ \\t]*(.*)$`);
   const parts = []; let before = '';
   for (const line of plain(raw).split('\n')) {
     const m = sign.exec(line); if (m) parts.push({ kind: m[1], name: m[2].replace(/[`*]+$/, '').trim(), body: [] });
@@ -46,9 +49,10 @@ export function readAnswer(raw, nonce) {
   let now = null;
   for (const { kind, name, body } of parts) {
     const text = unfenced(body.join('\n'));
-    if (kind === 'change') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '' }; out.changes.push(now); }
+    if (kind === 'change' || kind === 'propose') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '', ...(kind === 'propose' && { proposed: true }) }; out.changes.push(now); }
     else if (kind === 'words' || kind === 'instead') { if (now) now[kind] = text; }
     else if (kind === 'why') { if (now) now.why = tidy(text, 280); }
+    else if (kind === 'story') { const s = tidy(text, 280); if (now && /\p{L}/u.test(s) && !/^\W*(?:nothing|none|no|n\/a)\W*$/i.test(s)) now.story = s; }
     else if (kind === 'page') out.pages.push({ title: tidy(name, 120), text: text.trim() });
     else if (kind === 'gone') out.gone.push({ ref: name.replace(/^[[<]|[\]>]$/g, '') });
     else if (kind === 'say') out.say = text.trim().slice(0, 1200);
@@ -79,8 +83,9 @@ export function changeIn(text, { words, instead }, { note = false } = {}) {
   if (!note && list.some((r) => /\[\^|\[[^\]\n]*@/.test(r.insert))) return { problem: 'held' };      // no source and no footnote is made up
   const x = list[0].from, y = list.at(-1).to; put = reworded(text.slice(a + x, a + y), list.map((r) => ({ ...r, from: r.from - x, to: r.to - x }))); b = a + y; a += x;
   if (!has(text.slice(a, b)) || !has(put)) {      // words of its own on both sides, or there would be nothing to know it by
-    let p = a, q = b; while (p > 0 && !has(text[p - 1])) p--; while (p > 0 && has(text[p - 1])) p--;
-    if (has(text.slice(p, a))) { put = text.slice(p, a) + put; a = p; } else { while (q < text.length && !has(text[q])) q++; while (q < text.length && has(text[q])) q++; put += text.slice(b, q); b = q; }
+    let p = a, q = b; while (p > 0 && !has(text[p - 1])) p--; while (p > 0 && has(text[p - 1])) p--; while (q < text.length && !has(text[q])) q++; while (q < text.length && has(text[q])) q++;
+    const back = text.slice(p, a), on = text.slice(b, q);       // of the paragraph it stands in, where that has one
+    if (has(back) && !(back.includes('\n') && has(on) && !on.includes('\n'))) { put = back + put; a = p; } else { put += on; b = q; }
   }
   return { ...anchor(text, a, b), instead: put };
 }
@@ -88,6 +93,8 @@ export function changeIn(text, { words, instead }, { note = false } = {}) {
 const paragraphs = (text) => { const out = []; let at = 0; for (const t of text.split(/(\n\s*\n)/)) { if (t.trim()) out.push({ from: at, to: at + t.length, text: t }); at += t.length; } return out; };
 /** The paragraphs a change touches. */
 const around = (text, c) => { const l = paragraphs(text).filter((p) => p.from <= c.at + c.words.length && p.to >= c.at); return l.length ? { from: l[0].from, to: l.at(-1).to } : { from: 0, to: text.length }; };
+/** Whether a change stands in the paragraphs of these words (where they were pointed at). */
+export function besideWords(text, part, asked) { const at = locate(text, part), c = changeIn(text, asked); if (at < 0 || c.problem) return true; const p = around(text, { at, words: part.words }); return c.at <= p.to && c.at + c.words.length >= p.from; }
 const once = (text, part) => { const i = text.indexOf(part); return i >= 0 && text.indexOf(part, i + 1) < 0 ? i : -1; };
 
 /**
