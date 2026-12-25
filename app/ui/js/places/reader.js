@@ -8,7 +8,7 @@ import { h, lead } from '../dom.js';
 import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
-import { agentGloss, answersFor, drawFurniture } from '../page.js';
+import { agentGloss, answersFor, drawFurniture, said } from '../page.js';
 import { announce, emptyState, toast } from '../pieces.js';
 import { go, lastText } from '../router.js';
 import { scale, textZoom } from '../scale.js';
@@ -22,17 +22,19 @@ import { createEvidencePicker } from '../../desk/evidence.js';
 let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
 
 // What agents said about this chapter: the answers you asked for here.
-/** A claim you took from an errand or from two agents, signed by who made it. Where the other one disputes it, that
-    stands beside the name, so that it is seen when the margin is folded too, and the objection hangs from it. */
+/** A note you took: one that was proposed, or a claim from an errand or from two agents, signed by who made it. Where the other one disputes it, that
+    stands beside the name, so that it is seen when the margin is folded too, and the objection hangs from it. An
+    objection you took says whom it is against, and what it was said of hangs from it. */
 function takenNote(x) {
-  const { lead: text, rest } = lead(x.text, 34);
-  const el = agentGloss(x.agent, { kind: x.disputed ? agentName(x.disputed.agent) + ' disagrees' : '', text, fullText: rest ? x.text : null,
-    foot: /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, 'asked of two agents') : h('a', { href: `#errands/${x.from}?note=${x.id}` }, 'from an errand') });
-  if (x.disputed) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': x.disputed.agent }, h('b', { class: 'mk-name' }, agentName(x.disputed.agent)), ' ', x.disputed.note)); // in its own colour and letters, hanging from the claim
+  const { lead: text, rest } = lead(x.text, 34), other = x.disputed || x.against;
+  const el = agentGloss(x.agent, { kind: x.disputed ? agentName(other.agent) + ' disagrees' : other ? 'against ' + agentName(other.agent) : '', text, fullText: rest ? x.text : null,
+    foot: !x.from ? h('a', { href: '#proposed/' + x.id }, 'a note it proposed') : /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, 'asked of two agents') : h('a', { href: `#errands/${x.from}?note=${x.id}` }, 'from an errand') });
+  el.says = said(el.says, other?.agent, other?.note);
+  if (other) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': other.agent }, h('b', { class: 'mk-name' }, agentName(other.agent)), ' ', other.note)); // in its own colour and letters, hanging from the claim
   el.dataset.taken = x.id;
   return { id: 'taken/' + x.id, agent: x.agent, target: x.target, el };
 }
-const beside = P => id => (P.blocks.has(id) ? id : (P.chapter.footnotes || []).find(f => f.id === id && P.blocks.has(f.block))?.block);
+const beside = P => id => (P.blocks.has(id) ? id : id === P.id ? P.chapter.blocks[0]?.id : (P.chapter.footnotes || []).find(f => f.id === id && P.blocks.has(f.block))?.block);
 on('taken', () => {
   const flow = now?.reader?.flow, work = flow && A.get(now.reader.work);
   if (work) flow.stay(() => {

@@ -51,7 +51,8 @@ function fitHead() {
   }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery' }; // screens of a place, marked in the bar as that place
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery', proposed: 'discovery' }; // screens of a place, marked in the bar as that place
+const DAYS_OF = { notes: 'reader', manuscripts: 'studio' }; // an earlier day of a page is marked as the place of that page
 const FOUND = 'discovery'; // a space before it: what you read, write and note, and what is found in it
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
@@ -59,7 +60,7 @@ function drawHead() {
   const here = (el, on) => { if (on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
   if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (p.id === FOUND ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
-  PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : WITHIN[surface] || surface)));
+  PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : (surface === 'days' && DAYS_OF[state.route.arg.split('/')[0]]) || WITHIN[surface] || surface)));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
