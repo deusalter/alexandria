@@ -208,7 +208,7 @@ function find(typed) {
   const got = askFor(typed), { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); // instead: what was looked for, where your words found hardly anything
   for (const x of [...things, ...studies(), ...doable(), ...inside()]) {
     if (holds(x.folded, loose)) { hits[x.group].push({ ...x, rank: nameRank(x.folded, loose) }); continue; }
-    let { at: i, how } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms);
+    let { at: i, how = HOW.apart } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms);
     let of = x.inside?.[i]; if (i < 0 && x.yours && holds(x.whole ??= x.inside.join(' \n '), terms)) { i = x.inside.findIndex(p => terms.some(t => !COMMON.has(t.s) && seek(p, t) >= 0)); of = x.whole; } // some of it in your note, some in the words beside it
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 8, longer: how >= HOW.rowGrows && outgrown(of, terms), ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }), ...(i >= x.own && { you: false, agent: null, by: x.agent }) }); // yours: how many of its paragraphs are your note. own: how many are no book's
   }
