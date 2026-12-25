@@ -40,10 +40,9 @@ export function makeBack(room) {
       const all = [...pages.map((p) => page(r, p)), ...[...Map.groupBy(notes, (x) => x.path)].map(([path, l]) => note(r, path, l))], rest = all.length > MOST + 1 ? all.slice(MOST) : [], more = rest.length && word(`${rest.length} more`, () => more.replaceWith(...rest)); out.push(h('div', { class: 'thr-sheets', 'data-many': Math.min(4, all.length) }, rest.length ? [...all.slice(0, MOST), more] : all));
     }
     const says = c ? c.why : r.say; if (says || c) { const g = room.gloss(r.agent, { kind: '', inferred: false, text: says || '' }); if (c?.words.trim()) g.querySelector('.gx').append(h('p', { class: 'thr-was' }, h('s', null, c.words.length > 320 ? c.words.slice(0, 300) + '…' : c.words))); out.push(g); }
-    if (!c) out.push(...further(r));
     if (!c) for (const g of live(r.gone)) out.push(h('p', { class: 'thr-gone' }, h('s', null, g.title), ' ', word(g.state === 'made' ? 'Keep it' : 'Let it go', () => room.act(r, g.state === 'made' ? 'back' : 'take', ids([g])))));
     if (!c && lost.length) out.push(h('details', { class: 'thr-lost' }, h('summary', null, `${many(lost.length, 'change')} not put in`), lost.map((x) => h('p', null, h('i', null, x.where), ' ', h('s', null, x.words), ' ', h('b', null, x.instead)))));
     const keep = !c && waits.length ? [word(notes.some((x) => x.state === 'waiting') ? 'Put it in' : waits.length > 1 ? 'Keep the pages' : 'Keep the page', () => room.act(r, 'take', ids(waits))), word('Leave it', () => room.act(r, 'leave', ids(waits)))] : [];
-    out.push(h('div', { class: 'thr-acts' }, c ? word('Take this back', () => room.act(r, 'back', ids([c]))) : keep, entries(r).some((e) => e.state === 'made') ? word('Step back', () => room.act(r, 'back'), { title: 'Takes all of it back' }) : '', word('Answer', () => room.answer(r)))); return out;
+    out.push(h('div', { class: 'thr-acts' }, c ? word('Take this back', () => room.act(r, 'back', ids([c]))) : keep, entries(r).some((e) => e.state === 'made') ? word('Step back', () => room.act(r, 'back'), { title: 'Takes all of it back' }) : '', word('Answer', () => room.answer(r))), ...(c ? [] : further(r))); return out;
   };
 }

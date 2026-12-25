@@ -83,8 +83,9 @@ export function changeIn(text, { words, instead }, { note = false } = {}) {
   if (!note && list.some((r) => /\[\^|\[[^\]\n]*@/.test(r.insert))) return { problem: 'held' };      // no source and no footnote is made up
   const x = list[0].from, y = list.at(-1).to; put = reworded(text.slice(a + x, a + y), list.map((r) => ({ ...r, from: r.from - x, to: r.to - x }))); b = a + y; a += x;
   if (!has(text.slice(a, b)) || !has(put)) {      // words of its own on both sides, or there would be nothing to know it by
-    let p = a, q = b; while (p > 0 && !has(text[p - 1])) p--; while (p > 0 && has(text[p - 1])) p--;
-    if (has(text.slice(p, a))) { put = text.slice(p, a) + put; a = p; } else { while (q < text.length && !has(text[q])) q++; while (q < text.length && has(text[q])) q++; put += text.slice(b, q); b = q; }
+    let p = a, q = b; while (p > 0 && !has(text[p - 1])) p--; while (p > 0 && has(text[p - 1])) p--; while (q < text.length && !has(text[q])) q++; while (q < text.length && has(text[q])) q++;
+    const back = text.slice(p, a), on = text.slice(b, q);       // of the paragraph it stands in, where that has one
+    if (has(back) && !(back.includes('\n') && has(on) && !on.includes('\n'))) { put = back + put; a = p; } else { put += on; b = q; }
   }
   return { ...anchor(text, a, b), instead: put };
 }
