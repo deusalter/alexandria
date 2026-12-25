@@ -138,27 +138,17 @@ html[data-theme=habitus] .place-title .ep {
 }
 
 /* ==========================================================================
-   MORPHOLOGY ENGINE SVG INK CLASSES (shared across Cabinet, Chain, Core, Dark)
+   SPECIMENS (specimens.js): ink, paper, stipple, dots, and the red of what you opened lately. --px is one pixel in units of the drawing
    ========================================================================== */
-.hb-morph { overflow: visible; display: block; }
-.hb-morph path { fill: none; stroke: currentColor; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
-.hb-morph .mk { stroke-width: 1.05; }
-.hb-morph .mkb { stroke-width: 1.05; stroke: var(--p-claude); }
-.hb-morph .mh { stroke-width: 0.6; }
-.hb-morph .mf { stroke-width: 0.5; opacity: 0.48; }
-.hb-morph .md { stroke-width: 1.1; stroke-dasharray: 0.01 3; }
-.hb-morph .mdb { stroke-width: 1.15; stroke-dasharray: 0.01 3; stroke: var(--p-claude); }
-.hb-morph .ms { stroke-width: 0.9; }
-.hb-morph .mg { fill: var(--hb-occlude, var(--ground)); stroke: none; }
-.hb-morph .mgk { fill: var(--hb-occlude, var(--ground)); stroke-width: 0.85; }
-.hb-morph .mgap { stroke: var(--hb-occlude, var(--ground)); stroke-width: 4; }
-.hb-morph .mi { fill: currentColor; stroke: none; }
-.hb-morph .mt { fill: var(--p-you); fill-opacity: 0.22; stroke: var(--p-you); stroke-width: 0.7; }
-.hb-morph .mt2 { fill: var(--p-you); stroke: none; }
-.hb-morph .mb { fill: var(--p-claude); fill-opacity: 0.18; stroke: var(--p-claude); stroke-width: 0.7; }
-.hb-morph .mb2 { fill: var(--p-claude); stroke: none; }
-.hb-morph .mpin { stroke: var(--p-you); stroke-width: 1.3; }
-.hb-morph .mpinh { fill: var(--p-you); stroke: none; }
+.hb-sp { display: block; width: 100%; height: 100%; overflow: visible; }
+.hb-sp path { fill: none; stroke-linecap: round; }
+.hb-sp .hb-k { fill: currentColor; }
+.hb-sp .hb-p { fill: var(--leaf); }
+.hb-sp .hb-o { fill: var(--leaf); stroke: currentColor; stroke-width: calc(.75 * var(--px)); }
+.hb-sp .hb-s { stroke: currentColor; stroke-width: max(1.15 * var(--px), .42px); }
+.hb-sp .hb-d { stroke: currentColor; stroke-width: calc(1.7 * var(--px)); stroke-dasharray: .01 calc(4 * var(--px)); }
+.hb-sp .hb-a { fill: var(--p-you); fill-opacity: .35; stroke: var(--p-you); stroke-width: var(--px); }
+.hb-sp .hb-h { fill: var(--p-you); }
 
 /* ==========================================================================
    ORNAMENT — OUTER EDGE STAGE-MICROMETER TICKS (never behind reading column)
@@ -187,14 +177,14 @@ html[data-theme=habitus] .place-title .ep {
 /* ==========================================================================
    LIBRARY — THE CABINET
    ========================================================================== */
-html[data-theme=habitus] .st-book { text-align: center; } html[data-theme=habitus] .hb-body { display: grid; place-items: center; } .hb-body svg { max-width: 100%; max-height: 100%; }
-.hb-body .hb-morph .mk { stroke-width: 1.5; } .hb-body .hb-morph .md { stroke-width: 1.7; stroke-dasharray: .01 3.8; } .hb-body .hb-morph .mh { stroke-width: 1; } .hb-body .hb-morph .ms { stroke-width: 1.3; }
+html[data-theme=habitus] .st-book { text-align: center; } html[data-theme=habitus] .hb-body { display: block; padding: calc(8 * var(--u)) 0 calc(6 * var(--u)); box-sizing: border-box; content-visibility: auto; }
 html[data-theme=habitus] .hb-title { display: block; padding: 0 calc(8 * var(--u)); font-family: var(--f-text); font-style: italic; line-height: 1.18; text-wrap: balance; }
 html[data-theme=habitus] .hb-author { display: block; margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }
 html[data-theme=habitus] .st-book:hover { background: color-mix(in srgb, var(--leaf) 55%, transparent); }
 html[data-theme=habitus] .st-book[aria-selected=true] { background: var(--leaf); box-shadow: inset 0 0 0 calc(1.5 * var(--u)) var(--accent); }
-html[data-theme=habitus] .st-book.offered:not([aria-selected=true], :hover) .hb-body svg { opacity: .42; }
-html[data-theme=habitus] .st-book.offered .hb-body:empty { margin: calc(6 * var(--u)) auto calc(8 * var(--u)); height: calc(100% - 92 * var(--u)) !important; aspect-ratio: 1; border: 1px dashed var(--ground-soft); border-radius: 50%; }
+html[data-theme=habitus] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .hb-body svg { opacity: .42; }
+/* A book that stands alone, as in its details, was not chosen from among others. */
+html[data-theme=habitus] .st-stage:not(:has(.st-book ~ .st-book)) .st-book[aria-selected=true] { box-shadow: none; }
 
 /* ==========================================================================
    READER (LEAF) & STUDIO (BENCH) — INSET LEAF + CHAETOCEROS POLYP CHAIN
