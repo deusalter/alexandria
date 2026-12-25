@@ -107,8 +107,11 @@ export function shown(text, off = unseen(text), from = 0, to = text.length) {
 }
 export const shownName = (title) => shown(title, unseen(title, true)).trim();
 // The words of a text without any of its signs: of a picture its caption, of a table its cells, of a link what it is called by.
-export const spoken = (text) => captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')).split('\n').map((l) => {
-  if (/^\s*\|?\s*:?-{3,}[\s|:-]*$/.test(l)) return ''; const row = /^\s*\|/.test(l), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
+// The words of a footnote stand in the margin, and name nothing.
+const RULED = /^\s*\|?\s*:?-{3,}[\s|:-]*$/;
+export const unnoted = (t) => t.replace(/^\[\^[^\]\s]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*/gm, '');
+export const spoken = (text) => unnoted(captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, ''))).split('\n').map((l, i, all) => {
+  if (RULED.test(l)) return ''; const row = /^\s*\|/.test(l) || (l.includes('|') && all.some((x, k) => x.includes('|') && RULED.test(x) && (k === i + 1 || (k < i && all.slice(k, i).every((y) => y.includes('|')))))), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
   const out = shown(t, [...unseen(t, true), ...cited].sort((x, y) => x[0] - y[0])).replace(/!?\[([^\]]*)\]\([^()\s]*\)/g, '$1'); return row ? out.replace(/\|/g, ' ') : out;
 }).join(' ').replace(/\s+/g, ' ').trim();
 
@@ -147,7 +150,7 @@ export function holds(text, begin, signs) {
 export const signs = Facet.define();
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
-// o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state),
+// o: { label(index, state) what stands over a chapter's name, unnamed(index, state) what stands there while it has none, titled(index, state, here) the title of the whole when that stands there; here: the caret is in it, cite(text, state), refs(id, from, state),
 // picture(name, view) the picture itself, still: it is only read, so no sign ever shows }
 export function setting(o = {}) {
   const draw = (view) => {
@@ -162,7 +165,7 @@ export function setting(o = {}) {
       const own = (k) => k === 'q' || k === 'li'; if (own(kind) ? x.prev !== kind && ['p', 'line', 'h', 'q', 'li'].includes(x.prev) : kind === 'p' && own(x.prev)) cls.push('apart');   // a list and a quotation stand clear of what is round them
       if (kind === 'opening' || kind === 'part') {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; attributes.role = 'heading'; attributes['aria-level'] = '2'; if (label) attributes['data-label'] = label;
-        if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
+        if (name === line.to) { const here = touch(line.from, line.to), t = o.titled?.(i, st, here); cls.push('unnamed'); if (t && !here) cls.push('titled'); attributes['data-name'] = t || o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
       const pic = o.picture && x.p; if (pic && touch(line.from, line.to)) cls.push('ed-at', ...(pic.caption ? [] : ['uncaptioned']));

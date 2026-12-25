@@ -45,6 +45,9 @@ await check('folders that stay keep their letters in a link, and signs are writt
 await check('a name with a % in it is still found from between < and >', async () => {
   assert.equal(await moved({ 'One.md': '[a](<Low.md>)', 'Low.md': 'x' }, 'Low.md', '100%25.md', 'One.md'), '[a](<100%2525.md>)');
 });
+await check('a backtick in a name does not make code of what stands between two links', async () => {
+  assert.equal(await moved({ 'One.md': '[a](Low.md) and [b](Low.md)', 'Low.md': 'x' }, 'Low.md', 'a`b.md', 'One.md'), '[a](a%60b.md) and [b](a%60b.md)');
+});
 await check('a note that moves beside another of the same name goes on leading to its own', async () => {
   const text = await moved({ 'Garden/One.md': '[a](Garden/Low.md)', 'Garden/Low.md': 'mine', 'Low.md': 'other' }, 'Garden', 'Beds', 'Beds/One.md');
   assert.equal(text, '[a](./Low.md)');

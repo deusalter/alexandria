@@ -259,7 +259,9 @@ html[data-theme=zwischenraum] .st-book img { filter: grayscale(1) contrast(1.06)
 html[data-theme=zwischenraum] .st-book:hover { box-shadow: 0 0 0 calc(1.5 * var(--u)) #ece7db; z-index: 1; }
 html[data-theme=zwischenraum] .st-book[aria-selected=true] { box-shadow: 0 0 0 calc(3 * var(--u)) #c9432a; z-index: 2; }
 html[data-theme=zwischenraum] .st-book.yours { background: #e4d8b8; } html[data-theme=zwischenraum] .st-book.yours .st-spine { font-family: var(--f-you); }
-html[data-theme=zwischenraum] .st-book.offered { background: none; color: #ece7db; outline: 1px dashed rgba(236, 231, 219, .5); outline-offset: -1px; box-shadow: none; } html[data-theme=zwischenraum] .st-book.offered[aria-selected=true] { outline: calc(3 * var(--u)) solid #c9432a; }
+/* One you may add is a print that has only begun to come out. */
+html[data-theme=zwischenraum] .st-book.offered:not(.unknown)::before { content: ""; position: absolute; inset: 0; background: rgba(20, 20, 18, .7); transition: opacity var(--m-2); } html[data-theme=zwischenraum] .st-book.offered:is(:hover, [aria-selected=true])::before { opacity: 0; } html[data-theme=zwischenraum] .st-book.offered:not(:hover, [aria-selected=true]) { color: #ece7db; } html[data-theme=zwischenraum] .st-book.offered > * { z-index: 1; }
+html[data-theme=zwischenraum] .st-book.unknown { background: none; color: #ece7db; outline: 1px dashed rgba(236, 231, 219, .5); outline-offset: -1px; box-shadow: none; } html[data-theme=zwischenraum] .st-book.unknown[aria-selected=true] { outline: calc(3 * var(--u)) solid #c9432a; }
 html[data-theme=zwischenraum] .st-group { font-family: "Special Elite"; margin-top: calc(6 * var(--u)); color: var(--ground-ink); }
 /* set horizontally and turned, so an apostrophe stays in the line; a long title wraps onto a second line, never cut */
 
@@ -282,6 +284,8 @@ html[data-theme=zwischenraum] .writing-page.cut::before { opacity: 1; }
 html[data-theme=zwischenraum] .writing-page.cut .z-leaf { box-sizing: content-box; margin-top: calc(-2px - var(--z-t, 0px)); padding-top: calc(var(--z-t, 0px) + 2px); }
 html[data-theme=zwischenraum] .writing-page.cut .z-tack { visibility: hidden; }
 /* the dotted line runs from the dark cloth onto the lit leaf: a tone between, seen on both */
+/* A thread runs from one pale sheet to the other over the dark: it is seen on both, and the points it ends in lie on the sheets. */
+html[data-theme=zwischenraum]:not([data-light=night]) .threads path { stroke: color-mix(in oklab, var(--thread) 62%, #3d3934); } html[data-theme=zwischenraum]:not([data-light=night]) .threads circle { fill: color-mix(in oklab, var(--thread) 40%, #3d3934); }
 html[data-theme=zwischenraum]:not([data-light=night]) .said-spot { color: color-mix(in oklab, var(--p-claude) 52%, #3d3934); } html[data-theme=zwischenraum]:not([data-light=night]) .said-spot[data-agent=codex] { color: color-mix(in oklab, var(--p-codex) 52%, #3d3934); } html[data-theme=zwischenraum]:not([data-light=night]) .said-spot[data-agent=antigravity] { color: color-mix(in oklab, var(--p-antigravity) 52%, #3d3934); }
 html[data-theme=zwischenraum]:not([data-light=night]) :is(.book, .writing-page) .tether.a-claude { stroke: color-mix(in oklab, var(--p-claude) 52%, #3d3934); } html[data-theme=zwischenraum]:not([data-light=night]) :is(.book, .writing-page) .tether.a-codex { stroke: color-mix(in oklab, var(--p-codex) 52%, #3d3934); } html[data-theme=zwischenraum]:not([data-light=night]) :is(.book, .writing-page) .tether.a-antigravity { stroke: color-mix(in oklab, var(--p-antigravity) 52%, #3d3934); }
 html[data-theme=zwischenraum] .book .tethers .no:not(.you) { fill: var(--ink-soft); }   /* on paper, where the agents' pale inks for the cloth are not seen */

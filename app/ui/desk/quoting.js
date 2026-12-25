@@ -31,13 +31,13 @@ export function pageOf(b, from, to) {
   const a = at(from), z = at(Math.max(from, to - 1)); return a && z && a !== z ? a + '–' + z : a;
 }
 // Where a book has no pages, the place is its chapter: by the number the book itself prints, or by its heading, as one cites
-// it. A number that stands over several chapters, a heading that is the book's own name, and one of bare numerals say nothing.
-const SMALL = /^(a|an|and|as|at|but|by|for|from|in|into|nor|of|on|or|the|to|with)$/, ROMAN = /^M*(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/;
+// it. A number or heading that stands over several chapters, one that is the book's own name, and one of bare numerals say nothing.
+const SMALL = /^(a|an|and|as|at|but|by|for|from|in|into|nor|of|on|or|the|to|with)$/, ROMAN = /^C{0,3}(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/;
 export function chapterOf(t, all = [], names = []) {
   const [, unit = '', n] = /^(chapter|section)\s+([\divxlc]+)$/i.exec(t?.label || '') || [], bare = (x) => String(x || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   if (n && all.filter((x) => x.label === t.label).length < 2) return (/^c/i.test(unit) ? 'chap. ' : 'sec. ') + n;
-  const title = String(t?.title || '').replace(/\s+/g, ' ').trim(); if (!title || title.length > 80 || /[[\]@;“”"<>]/.test(title) || /^(chapter|section)\s+[\divxlc]+\.?$/i.test(title) || /^[\dIVXLC]+\.?$/.test(title) || names.some((x) => bare(x) === bare(title))) return '';
-  const loud = title === title.toUpperCase() && title !== title.toLowerCase(), said = loud ? title.replace(/\p{L}[\p{L}\p{M}'’]*/gu, (w, i) => ROMAN.test(w) ? w : i && SMALL.test(w.toLowerCase()) ? w.toLowerCase() : w[0] + w.slice(1).toLowerCase()) : title; return `“${said}”`;
+  const title = String(t?.title || '').replace(/\s+/g, ' ').trim().replace(/;\s+or\b.*$/i, ''); if (!title || title.length > 80 || /[[\]@;“”"<>]/.test(title) || /^(chapter|section)\s+[\divxlc]+\.?$/i.test(title) || /^[\dIVXLC]+\.?$/.test(title) || names.some((x) => bare(x) === bare(title)) || all.filter((x) => bare(x.title) === bare(t.title)).length > 1) return '';
+  const loud = title === title.toUpperCase() && title !== title.toLowerCase(), said = loud ? title.replace(/\p{L}[\p{L}\p{M}'’]*/gu, (w, i) => ROMAN.test(w) ? w : i && !/[:.!?]\s*$/.test(title.slice(0, i)) && SMALL.test(w.toLowerCase()) ? w.toLowerCase() : w[0] + w.slice(1).toLowerCase().replace(/^['’]\p{L}(?=\p{L}{2})/u, (x) => (/[DLO]/.test(w[0]) ? x.toUpperCase() : x))) : title; return `“${said}”`;
 }
 // The book's words as they stand in your sentence: with your capital at the beginning, and your comma or full stop at the end.
 export function fitted(yours, book) {
@@ -60,8 +60,8 @@ export function wordsBefore(state, m) {
     for (blank(); last > first; blank()) { const kind = CREDIT.find((k) => k.test(bare())); if (!kind || (kind.test(theirs) && !more(kind))) break; last--; }
     const end = state.doc.line(last), cite = /\s*(\[[^\]]*@[^\]]*\][.,;:!?]?)?\s*(<!--.*)?$/.exec(end.text), said = end.text.slice(0, cite.index).replace(/^\s*>\s?/, ''), shut = /\)[.,;:!?”"]*$/, own = BEHIND.exec(said), behind = own && (!shut.test(theirs) || shut.test(said.slice(0, own.index))) ? own : null; return { from: state.doc.line(first).from, to: end.from + cite.index - (behind ? behind[0].length : 0), block: true };
   }
-  // The citation may name a chapter in quotation marks of its own: the words end before it.
-  const own = before.lastIndexOf('-->') + 1, upTo = before.replace(/\s*\[[^[\]]*@[^[\]]*\][.,;:!?]?\s*$/, ''), close = Math.max(upTo.lastIndexOf('”'), upTo.lastIndexOf('"')); if (close < own) return null; const open = before[close] === '”' ? opening(before, close) : before.lastIndexOf('"', close - 1); return open < own ? null : { from: line.from + open + 1, to: line.from + close, block: false };
+  // A citation may name a chapter in quotation marks of its own: those are not the ones around the words.
+  const own = before.lastIndexOf('-->') + 1, upTo = before.replace(/\[[^[\]]*@[^[\]]*\]/g, (x) => x.replace(/[“”"]/g, ' ')), close = Math.max(upTo.lastIndexOf('”'), upTo.lastIndexOf('"')); if (close < own) return null; const open = upTo[close] === '”' ? opening(upTo, close) : upTo.lastIndexOf('"', close - 1); return open < own ? null : { from: line.from + open + 1, to: line.from + close, block: false };
 }
 
 // Tab goes along the words below a line, and then back into the writing.

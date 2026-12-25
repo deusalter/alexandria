@@ -78,7 +78,7 @@ export function canvasStill(P, path, text, picture) {
       Object.assign(n.el.style, { left: line.midX + 'px', top: line.midY + 'px' });
     }
   });
-  fit.observe(el);
+  for (const x of [el, ...names.map(n => n.el)]) fit.observe(x); // the words are as wide as their typeface makes them, once it has come
   P.stop?.push(() => fit.disconnect());
   return el;
 }
