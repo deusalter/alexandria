@@ -8,7 +8,7 @@ import path from 'node:path';
 import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const LONG = 'Ærøskøbing: Čapek’s Žižka & the Übermenschen of Łódź, or a Very Long Title that Goes On Past Every Edge of the Sheet';
-const NAMES = [LONG, 'Žluťoučký kůň', 'Война и мир', 'Ὀδύσσεια', 'ألف ليلة وليلة', 'שיר השירים'];
+const NAMES = [LONG, 'Žluťoučký kůň', 'Война и мир', 'Οδύσσεια', 'Ὀδύσσεια', 'ألف ليلة وليلة', 'שיר השירים'];
 const runner = createRunner();
 const must = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -37,7 +37,8 @@ try {
     const [c, caron] = [await print('CZL'), await print('ČŽŁ')];
     must(!caron[0].other && !caron[1].other, 'Czech and Polish letters are taken for strange ones');
     must(caron[0].ink > c[0].ink && caron[1].ink > c[1].ink, `the marks on Č Ž Ł are lost: ${JSON.stringify([c, caron])}`);
-    must((await print('Война'))[1].other === false, 'the small face has Cyrillic letters, and they are not used');
+    for (const name of ['Война', 'Ґанок', '100 € → 7'])
+      must((await print(name))[1].other === false, `the small face has all of “${name}”, and it is not used`);
   });
 
   await runner.check('letters they lack are set larger in another face, with all of their strokes', async () => {

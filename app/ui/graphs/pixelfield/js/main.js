@@ -584,11 +584,11 @@ async function wear(composition) {
   made = look; if (c) Object.assign(R.made, lines);
   applyPalette(); return true;
 }
-// The letters each face has. A name with any other is set in one that has them, whole, large enough to be read without greys.
+// The letters each face has, as far as ui/fonts/fonts.css gives them out (of Departure Mono not the Greek ones). A name with any other is set in one that has them, whole, large enough to be read without greys.
 const HAS = {
-  '"Tiny5"': /^[ -~\u00a0-\u0182\u0218-\u021b\u1e00-\u1e95\u1e9e\u2013\u2014\u2018-\u201a\u201c-\u201e\u2020\u2022\u2026\u2032\u2033\u2039\u203a]*$/,
-  '"Departure Mono"': /^[ -~\u00a0-\u017f\u0218-\u021b\u0384-\u0386\u0388-\u038a\u038c\u038e-\u03a1\u03a3-\u03ce\u0400-\u045f\u1e80-\u1e85\u1e9e\u2010\u2013-\u2015\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030\u2032\u2033\u2039\u203a]*$/,
-  '"Redaction 35", "Redaction"': /^[ -~\u00a0-\u00ff\u0131\u0152\u0153\u2013\u2014\u2018-\u201a\u201c-\u201e\u2022\u2026\u2039\u203a]*$/,
+  '"Tiny5"': /^[ -~\u00a0-\u0182\u0218-\u021b\u1e00-\u1e95\u1e9e\u2013\u2014\u2018-\u201a\u201c-\u201e\u2020\u2022\u2026\u2032\u2033\u2039\u203a\u20ac\u2122\u2191\u2193]*$/,
+  '"Departure Mono"': /^[ -~\u00a0-\u017f\u0218-\u021b\u0400-\u045f\u0490\u0491\u1e80-\u1e85\u1e9e\u2010\u2013-\u2015\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030\u2032\u2033\u2039\u203a\u20ac\u2116\u2122\u2190-\u2193]*$/,
+  '"Redaction 35", "Redaction"': /^[ -~\u00a0-\u00ff\u0131\u0152\u0153\u2013\u2014\u2018-\u201a\u201c-\u201e\u2022\u2026\u2039\u203a\u20ac\u2122]*$/,
 };
 const nameOf = (c) => fitName(c.name, 48);   // a name longer than the sheet is wide would find no place on it
 /** In capitals, if a pixel face has them: elsewhere they are not the custom, or cost a word its accents. */
