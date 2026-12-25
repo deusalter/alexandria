@@ -454,6 +454,7 @@ export function yours(archive) {
     return {
       pressed: (i, x, y) => inner.pressed(i >= 0 ? wholeOfBook[i] : -1, x, y),
       opened: i => inner.opened(i >= 0 ? wholeOfBook[i] : -1),
+      over: inner.over,
     };
   }
 }
