@@ -2,6 +2,7 @@
 import { A, agentName, api, chapterOf, date, known as knownOf } from '../archive.js';
 import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
+import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
@@ -62,7 +63,7 @@ function named(ref, label, vaults) {
   }
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
-  if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
+  if (kind === 'memory') return { ref, name: calledOf(x) || date(x.date), under: ['Day', calledOf(x) ? date(x.date) : ''].filter(Boolean).join(', '), also: x.title };
   return { ref, name: x?.title || label || called({ ref }).title, under: '' };
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
@@ -116,7 +117,7 @@ export function mayRead(host, changed = () => {}) {
     const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
-      const fits = x => { const t = (x.name + ' ' + x.under).toLowerCase(); return words.every(w => t.includes(w)); };
+      const fits = x => { const t = [x.name, x.under, x.also].join(' ').toLowerCase(); return words.every(w => t.includes(w)); };
       refs = [...A.works.map(w => w.id), ...A.manuscripts.map(m => m.id), ...await filed(), ...A.memories.map(m => m.id)];
       if (mine !== turn) return;
       refs = refs.map(ref => named(ref, '', vaults)).filter(fits);

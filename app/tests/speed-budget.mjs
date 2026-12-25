@@ -102,7 +102,7 @@ try {
     // What you open now and then comes when you first do.
     const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing)|js\/(caret|nothing))\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
-    assert.ok(requests.length <= 139, `Open made ${requests.length} requests (limit 139): ${requests.map((r) => r.split('?')[0]).join(' ')}`);
+    assert.ok(requests.length <= 141, `Open made ${requests.length} requests (limit 141): ${requests.map((r) => r.split('?')[0]).join(' ')}`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));
