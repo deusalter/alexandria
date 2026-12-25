@@ -26,6 +26,7 @@ try {
   const passage = (title, relation, more) => note({ kind: 'evidence', title, parentId: claim.id, links: [{ ref: claim.id, relation }], ...more });
   await passage('He had the only key, and he said so himself to everybody who asked him.', 'supports'); await passage('He was away from March until the hay was in.', 'contradicts');
   await passage('His name is in the book of tolls on nine Sundays.', 'supports'); await passage('The gate was rotten and may have gone by itself.', 'contradicts', { status: 'proposed', proposedBy: 'claude' });
+  for (const [i, agent] of ['claude', 'codex', 'antigravity'].entries()) await passage(`Taken from an agent, ${i}.`, i ? 'supports' : 'context', { status: 'verified', proposedBy: agent });
 
   for (const [w, h] of [[1280, 800], [1920, 1080], [700, 800]]) await runner.check(`the photograph of the shelf is as wide as the page, at ${w}`, async () => {
     const p = await open('library', w, h); await p.waitForSelector('.z-photo');
@@ -42,15 +43,17 @@ try {
     const p = await open('studio/ms-a/01', 1280, 800); await p.waitForSelector('.z-leaf'); const right = await p.locator('.z-leaf').evaluate((x) => x.getBoundingClientRect().right); ok(right <= 1262, `it ends at ${right}`); await p.context().close();
   });
   for (const [w, light] of [[1280, 'day'], [1280, 'night'], [700, 'day']]) await runner.check(`what speaks for a claim and against it hangs as prints, at ${w} by ${light}`, async () => {
-    const p = await open('questions/ms-a', w, 800, light); await p.waitForSelector('.ask-side .ask-c'); await p.locator('.ask-side .ask-c').first().click(); await p.waitForFunction(() => document.querySelectorAll('.ask-both .ask-one').length === 4 && document.querySelectorAll('.ask-beam path').length > 6);
+    const p = await open('questions/ms-a', w, 800, light); await p.waitForSelector('.ask-side .ask-c'); await p.locator('.ask-side .ask-c').first().click(); await p.waitForFunction(() => document.querySelectorAll('.ask-main .ask-one').length === 7 && document.querySelectorAll('.ask-beam path').length > 6);
     const wrong = await p.evaluate(() => {
       const said = [], pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
       const lum = (c) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0); };
-      const against = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + .05) / (y + .05); }, all = [...document.querySelectorAll('.ask-both .ask-one')], ground = 'rgb(14, 14, 13)';
+      const against = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + .05) / (y + .05); }, all = [...document.querySelectorAll('.ask-main .ask-one')], ground = 'rgb(14, 14, 13)';
       for (const li of all) {
         const css = getComputedStyle(li), name = li.textContent.slice(0, 20) || li.querySelector('textarea')?.value.slice(0, 20);
         for (const t of li.querySelectorAll('textarea, .ask-body, blockquote, .ask-foot > b, .ask-foot > a, .ask-foot > span:not(.ask-do, .ask-take)')) if (against(getComputedStyle(t).color, css.backgroundColor) < 4.5) said.push(`${name}: words too faint on it`);
         for (const b of li.querySelectorAll('.ask-do button, .ask-take button')) if (against(getComputedStyle(b).color, ground) < 4.5) said.push(`${name}: ${b.textContent} too faint on the cloth`);
+        for (const b of li.querySelectorAll('.ask-do button, .ask-take button')) { const r = document.createRange(); r.selectNodeContents(b); if (new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1) said.push(`${name}: ${b.textContent} is broken`); }
+        if (li.dataset.agent && !li.querySelector('.ask-foot > b')) said.push(`${name}: nobody has signed it`);
         if ((css.borderTopStyle === 'dashed') !== li.classList.contains('waits')) said.push(`${name}: its edge is ${css.borderTopStyle}`);
       }
       const box = all.map((li) => li.getBoundingClientRect()); box.forEach((a, i) => { if (a.right > innerWidth || a.width < 100) said.push('out of the page'); box.slice(i + 1).forEach((b) => { if (a.left < b.right + 6 && b.left < a.right + 6 && a.top < b.bottom + 6 && b.top < a.bottom + 6) said.push('two prints touch'); }); });
