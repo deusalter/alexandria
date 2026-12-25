@@ -24,10 +24,13 @@ export const spelled = (w, grows, sign = '') => {
 /** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
 export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
 /** And those that say little of a passage when others were typed beside them. */
-const SMALL = new Set([...COMMON, ...'i me my we us our you your he him his she her its they them their this that was were be been am are has have had do did not no but so if'.split(' ')]);
+const SMALL = new Set([...COMMON, ...'i me my we us our you your he him his she her its they them their this that was were be been am are has have had do did not no but so if who whom whose what which when where why how there then than'.split(' ')]);
 export const isSmall = word => SMALL.has(word);
 /** What tells among the words that were typed: all but the small ones, or all of them when there are no others. */
 export const telling = terms => { const some = terms.filter(t => !SMALL.has(t.s)); return some.length ? some : terms; };
+
+/** Whether so much was typed that all of it in a row is what is meant, also while the last word is still growing: two words that tell, and one after them. */
+export const isPhrase = words => words.join(' ').split(/\s+/).slice(0, -1).filter(w => !SMALL.has(w)).length > 1;
 
 const PIECES = /[\u0400-\u052f][\u0300-\u036f]|[\u1100-\u11ff\u3099\u309a\u0958-\u095f\u09dc-\u09df\u0a33-\u0a5e\u0b5c\u0b5d]/;
 /** A letter can come in pieces from another computer, й as и and its bow, 한 as three signs: here it is one again. The
@@ -61,27 +64,54 @@ function span(text, { s, whole }, from = 0) {
 }
 export const seek = (text, term, from) => { const at = span(text, term, from); return at ? at[0] : -1; };
 export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(text, t) >= 0);
+const ended = t => (t.whole ? t : { ...t, whole: true });
 /** The same, each word to its end. */
-export const holdsWhole = (text, terms) => holds(text, terms.map(t => (t.whole ? t : { ...t, whole: true })));
+export const holdsWhole = (text, terms) => holds(text, terms.map(ended));
+/** The terms as they are looked for in this folded text: a word that stands whole in it is not looked for in longer ones ("lit" is not in "little"
+    then); one that stands nowhere may still be growing. */
+export function grownIn(text, terms) {
+  if (terms.every(t => t.whole)) return terms;
+  const sure = terms.map(t => (!t.whole && seek(text, ended(t)) >= 0 ? ended(t) : t)), last = terms.at(-1);
+  // A phrase that stands here with its last word still growing is what is meant, though that word is whole elsewhere.
+  return sure.at(-1) !== last && isPhrase(terms.map(t => t.s)) && !span(text, inARow(sure)) && span(text, inARow(terms)) ? [...sure.slice(0, -1), last] : sure;
+}
+
+/** Whether the last word typed stands in this folded text, whole or with an ending of its own. */
+export const hasLast = (text, terms) => ['', 's', "'s", 'es', 'ed', 'ing'].some(end => seek(text, { s: terms.at(-1).s + end, whole: true }) >= 0);
+/** Whether it stands there only in longer ones ("little" for "lit"), and not with an ending of its own either ("lamps" for "lamp"). */
+export const outgrown = (text, terms) => seek(text, terms.at(-1)) >= 0 && !hasLast(text, terms);
 
 /** All the words in a row, as they were typed, looked for as one: to the letter, and with the last of them still growing. */
 const inARow = (terms, whole = terms.at(-1)?.whole) => (terms.length ? { s: terms.map(t => t.s).join(' '), whole } : null);
+/** The row that is looked for in a text that has them as `here`. */
+const asTyped = (terms, here) => inARow(isPhrase(terms.map(t => t.s)) ? terms : here);
 const everyOne = (text, term) => { const out = []; for (let x = term && span(text, term); x; x = span(text, term, x[1])) out.push(x); return out; };
-/** Which of these folded paragraphs says it: the first that has the words in a row, to the letter before one where the last of them grows ("of the
-    sea" is in "of the season" too), or else the first that has them all. { at, how }: how is 0, 1 or 2, in that order; at is -1 when none has. */
+/** How well something says what was typed, the best first: the words to the letter and in a row; a phrase of which only the last word grows; the words to the
+    letter close together, or far apart; then the same with the last of them still growing ("sea" is in "season" too). The server says it of a note the same way. */
+export const HOW = { row: 0, phrase: 1, near: 2, apart: 3, rowGrows: 4, nearGrows: 5, apartGrows: 6 };
+/** Which of these folded paragraphs says it best, the first of those that say it equally well: { at, how }. at is -1 when none has all the words. */
 export function saysIt(paragraphs, terms) {
-  const row = inARow(terms), whole = inARow(terms, true), first = [-1, -1, -1];
+  const whole = terms.map(ended), grows = whole.some((t, i) => t !== terms[i]), row = isPhrase(terms.map(t => t.s)) ? HOW.phrase : HOW.rowGrows, first = [];
   for (let i = 0; i < paragraphs.length; i++) {
     const p = paragraphs[i]; if (!holds(p, terms)) continue;
-    if (span(p, whole)) return { at: i, how: 0 };
-    const how = terms.length < 2 || (first[1] < 0 && !row.whole && span(p, row)) ? 1 : 2; if (first[how] < 0) first[how] = i;
+    if (span(p, inARow(whole))) return { at: i, how: HOW.row };
+    const all = !grows || holds(p, whole), how = grows && first[row] == null && (!all || row === HOW.phrase) && span(p, inARow(terms)) ? row : all ? HOW.near : HOW.nearGrows; first[how] ??= i;
   }
-  const how = first.findIndex(i => i >= 0); return { at: first[how] ?? -1, how: how < 0 ? 2 : how };
+  const how = first.findIndex(i => i != null); return how < 0 ? { at: -1, how: grows ? HOW.apartGrows : HOW.apart } : { at: first[how], how };
+}
+/** The paragraph to begin at when something long is shown: the one that says it best, or, where none has all the words, the first that has the most of
+    those that tell, the paragraph after it counted with it. */
+export function beginsAt(paragraphs, terms) {
+  const { at } = saysIt(paragraphs, terms); if (at >= 0) return at;
+  const tell = telling(terms).map(t => (paragraphs.some(p => seek(p, ended(t)) >= 0) ? ended(t) : t)), has = paragraphs.map(p => tell.map(t => seek(p, t) >= 0));
+  let most = 0, best = 0;
+  has.forEach((here, i) => { const n = here.some(Boolean) ? here.filter((is, w) => is || has[i + 1]?.[w]).length : 0; if (n > most) { most = n; best = i; } });
+  return best;
 }
 /** Where a folded text says it best: where the words stand in a row, or else where those that tell stand closest together. [from, to] of the first of them, or null. */
 export function bestIn(text, terms) {
   if (!terms.length) return null;
-  const row = span(text, inARow(terms, true)) || span(text, inARow(terms)); if (row) return row;
+  const typed = terms; terms = grownIn(text, terms); const row = span(text, inARow(terms, true)) || span(text, asTyped(typed, terms)); if (row) return row;
   const found = telling(terms).flatMap((t, which) => everyOne(text, t).map(x => [...x, which])).sort((a, b) => a[0] - b[0]), near = new Map();
   let best = null, most = 0, wide = Infinity;
   for (let i = 0, j = 0; j < found.length; j++) {
@@ -93,10 +123,11 @@ export function bestIn(text, terms) {
 }
 
 /** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the place that says it best,
-    or from at most `ahead` characters before it, however short the text is. "the" and its like are marked in a row with the others, not wherever they stand. */
+    or from at most `ahead` characters before it, however short the text is. "the" and its like are marked in a row with the others, not wherever they stand,
+    and the beginning of a longer word only where the word itself stands nowhere in it. */
 export function marked(text, terms, most = Infinity, ahead = 0) {
-  text = unbroken(text); const folded = fold(text);
-  const at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u, rows = terms.length > 1 ? everyOne(folded, inARow(terms)) : [];
+  text = unbroken(text); const folded = fold(text), typed = terms; terms = grownIn(folded, terms);
+  const at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u, rows = terms.length > 1 ? everyOne(folded, asTyped(typed, terms)) : [];
   const found = rows.length && terms.every(t => SMALL.has(t.s)) ? rows : [...rows, ...telling(terms).flatMap(t => everyOne(folded, t))];
   // The whole word is marked, and words that stand side by side as one.
   for (let [a, b] of found.sort((x, y) => x[0] - y[0])) {

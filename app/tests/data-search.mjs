@@ -319,6 +319,36 @@ async function run() {
       assert.equal((await ask('"in" "the" skerry')).total, 3);
     });
 
+    await check('a word comes before the longer ones that begin with it, and a passage with all the words before one with some of them', async () => {
+      const ask = async (q, more = '') => (await authFetch(`${base}/api/search?q=${encodeURIComponent(q)}${more}`)).json(), said = (hit) => hit.snippet.filter(([, is]) => is).map(([s]) => s.toLowerCase()), far = 'It rained, and rained, and the rain ran down over every stone. '.repeat(6);
+      await writeBook('w-gloam', 'Evenings', 'Nobody', [
+        { id: 't-gloam-1', title: 'Longer', blocks: ['Whose gloaming, whose gloaming, whose gloaming was it?'] },                            // in a row, but only the beginning of it
+        { id: 't-gloam-2', title: 'Apart', blocks: ['Whose, whose and whose?', 'A gloaming, a gloaming.', far, 'It was the gloam.'] },         // in two places
+        { id: 't-gloam-3', title: 'Together', blocks: ['Whose gloaming?', far, 'Nobody knew whose the gloam was, or the gloaming.'] },
+        { id: 't-gloam-4', title: 'As typed', blocks: ['Whose, in a gloam?', 'Whose gloam was it?'] },
+        { id: 't-gloam-5', title: 'Longer and apart', blocks: ['Whose, whose and whose?', far, 'A gloaming.'] },
+        { id: 't-gloam-6', title: 'Next to each other', blocks: ['They asked whose.', 'The gloam came.'] },
+      ]);
+      const order = async (q) => (await ask(q)).hits.map((h) => h.block);
+      for (const q of ['whose gloam', '"whose" gloam']) {
+        const { hits } = await ask(q), at = hits.map((h) => h.block);
+        assert.deepEqual([at.slice(0, 2), at.slice(2, 4).sort(), at.slice(4)], [['t-gloam-4:2', 't-gloam-3:3'], ['t-gloam-2:4', 't-gloam-6:2'], ['t-gloam-1:1', 't-gloam-5:3']], `${q}: ${at}`);
+        for (const h of hits.slice(0, 4)) assert.ok(said(h).some((w) => w.endsWith('gloam')) && !said(h).includes('gloaming'), `${q}: ${JSON.stringify(h.snippet)}`);
+        assert.deepEqual([...(await ask(q, '&limit=3')).hits, ...(await ask(q, '&limit=3&offset=3')).hits].map((h) => h.block).sort(), [...at].sort(), 'none is lost or told twice from page to page');
+      }
+      assert.deepEqual((await order('whose gloa')).length, 6, 'a word half typed finds them all'); assert.deepEqual(new Set((await order('gloam')).slice(0, 4)), new Set(['t-gloam-2:4', 't-gloam-3:3', 't-gloam-4:1', 't-gloam-6:2']), 'and one word alone');
+      // The line of the book follows the same rule: a longer word is a place of its own only where the word itself stands nowhere.
+      await writeBook('w-fen', 'Low Ground', 'Nobody', [{ id: 't-fen-1', title: 'One', blocks: ['A fence, and a fence.', 'A fen.', 'Two fens.'] }]);
+      const line = async (q) => (await (await authFetch(`${base}/api/search/places?work=w-fen&q=${encodeURIComponent(q)}`)).json()).at.map((x) => x[1]);
+      assert.deepEqual([await line('fen'), await line('fenc'), await line('fe')], [['t-fen-1:2', 't-fen-1:3'], ['t-fen-1:1'], ['t-fen-1:1', 't-fen-1:2', 't-fen-1:3']]);
+      // So much typed that all of it in a row is what is meant: then it may still be growing.
+      await writeBook('w-lugger', 'Boats', 'Nobody', [{ id: 't-lugger-1', title: 'Here', blocks: ['A brown lugger lay at the pier, and a keel was laid.'] }, { id: 't-lugger-2', title: 'There', blocks: ['A keel. The brown lugger keelson was laid.'] }]);
+      assert.deepEqual(await order('brown lugger keel'), ['t-lugger-2:1', 't-lugger-1:1']);
+      // Neither of two words that tell stands beside the other: the rarer one is shown. And a word with a hyphen is found without.
+      await writeBook('w-thole', 'Oars', 'Nobody', [{ id: 't-thole-1', title: 'One', blocks: ['The oarlock, the oarlock.', far, 'An oarlock.', far, 'A tholepin.'] }, { id: 't-thole-2', title: 'Two', blocks: ['In the court, in the mill, in the barn, in the shed. '.repeat(6) + 'A flat bottomed punt.'] }]);
+      assert.deepEqual(await order('oarlock tholepin'), ['t-thole-1:5']); assert.ok(said((await ask('"the" flat-bottomed')).hits[0]).join(' ').includes('flat'), JSON.stringify((await ask('"the" flat-bottomed')).hits[0].snippet));
+    });
+
     // 6. Filters: kind, workId, author (accent-insensitive), offset pagination, and empty/hostile queries
     await check('filters by kind, workId, author, offset pagination, and hostile queries work cleanly', async () => {
       // Kind filter preserves archive-wide counts while filtering hits & total
