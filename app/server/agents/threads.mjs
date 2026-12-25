@@ -421,37 +421,37 @@ function stripFrontMatter(md) {
   return String(md || '').replace(/^---[\r\n][\s\S]*?[\r\n]---[\r\n]*/, '');
 }
 
-function findExcludedRefInText(text, exclusions, archiveMap) {
+function findExcludedRefInText(text, exclusions, archiveMap, at) {
   if (!text || typeof text !== 'string') return null;
   for (const m of text.matchAll(ARCHIVE_REF_IN_TEXT_RE)) {
     const ref = m[0].replace(/[.,;:!?)]+$/, '');
     if (!ref) continue;
-    const hit = matchKept(exclusions, ref, {}, archiveMap);
+    const hit = matchKept(exclusions, ref, { at }, archiveMap);
     if (hit) return { ref, hit };
   }
   return null;
 }
 
-function findExcludedRefInValue(val, exclusions, archiveMap, depth = 0) {
+function findExcludedRefInValue(val, exclusions, archiveMap, at, depth = 0) {
   if (val == null || depth > 4) return null;
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (/^(?:(?:w|t|h|a|ms)-|note:|note-folder:|(?:cl|cx|ag)-[uihr]-\d+)/i.test(trimmed)) {
-      const hit = matchKept(exclusions, trimmed, {}, archiveMap);
+      const hit = matchKept(exclusions, trimmed, { at }, archiveMap);
       if (hit) return { ref: trimmed, hit };
     }
     return null;
   }
   if (Array.isArray(val)) {
     for (const item of val) {
-      const found = findExcludedRefInValue(item, exclusions, archiveMap, depth + 1);
+      const found = findExcludedRefInValue(item, exclusions, archiveMap, at, depth + 1);
       if (found) return found;
     }
     return null;
   }
   if (typeof val === 'object') {
     for (const v of Object.values(val)) {
-      const found = findExcludedRefInValue(v, exclusions, archiveMap, depth + 1);
+      const found = findExcludedRefInValue(v, exclusions, archiveMap, at, depth + 1);
       if (found) return found;
     }
   }
@@ -550,7 +550,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (!Array.isArray(rec?.items)) continue;
     for (const it of rec.items) {
       if (!it || it.kind === 'conversation-turn' || it.kind === 'conversation-question' || it.kind === 'archive-context') continue;
-      const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
+      const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it, at: rec.at }, archiveMap);
       if (hit && typeof it.text === 'string' && it.text.trim()) {
         const book = hit.ref === 'all:notes' && archiveMap?.annotationToWork?.get(it.ref)?.workId;
         const row = book ? await markOf(it.ref, book).catch(() => null) : null;
@@ -900,12 +900,12 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         continue;
       }
       if (it.kind === 'archive-context') {
-        const found = findExcludedRefInText(it.text, exclusions, archiveMap);
+        const found = findExcludedRefInText(it.text, exclusions, archiveMap, rec.at);
         if (found) return found;
         continue;
       }
       if (it.ref || it.workId) {
-        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
+        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it, at: rec.at }, archiveMap);
         if (hit) return { ref: it.ref || it.workId, hit };
       }
     }
@@ -957,15 +957,15 @@ export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
     }
     if (!match && Array.isArray(pt.directives)) {
       for (const d of pt.directives) {
-        const found = findExcludedRefInValue(d?.target, exclusions, archiveMap)
-          || findExcludedRefInValue(d?.params, exclusions, archiveMap);
+        const found = findExcludedRefInValue(d?.target, exclusions, archiveMap, pt.at)
+          || findExcludedRefInValue(d?.params, exclusions, archiveMap, pt.at);
         if (found) { match = found; break; }
       }
     }
 
     // 4. Check explicit archive refs in the turn text.
     if (!match && pt.text) {
-      match = findExcludedRefInText(pt.text, exclusions, archiveMap);
+      match = findExcludedRefInText(pt.text, exclusions, archiveMap, pt.at);
     }
 
     if (pt.at) {
@@ -1099,7 +1099,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     prompt: question,
     place: thread.place || 'reader',
     anchor: thread.anchor || null,
-    keptAnchor: true,
+    keptAnchor: thread.createdAt || 'before',
   });
   if (!preview.allowed) {
     throw httpError(403, preview.blockedReason || 'This item is marked never to be sent to agents.');
@@ -1202,7 +1202,7 @@ export async function previewConversationOutbound(
     prompt,
     place,
     anchor: anchorForPreview,
-    keptAnchor: Boolean(existing),
+    keptAnchor: existing ? existing.createdAt || 'before' : null,
     contextItems: ctx.blocks,
     memoryEntries,
   });
@@ -1427,7 +1427,7 @@ export async function runConversationTurn(
     prompt: effectivePrompt,
     place: resolvedPlace,
     anchor: anchorForPreview,
-    keptAnchor: Boolean(existingThread),
+    keptAnchor: existingThread ? existingThread.createdAt || 'before' : null,
     contextItems: ctx.blocks,
     memoryEntries: relevantMemory,
   });

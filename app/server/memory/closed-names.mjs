@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 
 import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
+import { formerNames } from '../notes/moved-outside.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import { decoded, leadToOpen, netOf, unsigned } from './names-net.mjs';
 import { getExclusions, matchExclusion } from './privacy.mjs';
@@ -653,13 +654,15 @@ export async function closedNames(archiveDir) {
   const open = new Set();
   const pages = new Map(); // the whole path of every page → 'closed' or 'open'
   const files = new Set(); // what is no page
-  const folders = [], paths = [], shutFolders = []; // the last two are the whole paths, as they are written
+  const folders = [], paths = [], shutFolders = []; // the last two are the whole paths, as they are written, also those they had before
+  const past = new Set(), pastFolders = new Set(); // these too, to compare
   const add = (name) => { if (typeof name === 'string' && fold(name)) names.add(fold(name)); };
   /** The whole path and every tail of it: a link may give as little as the file's name. */
-  const addPath = (rel, into = names, file = true) => {
+  const addPath = (rel, into = names, file = true, but = null) => {
     const parts = fold(rel).split('/');
     for (let i = 0; i < parts.length; i++) {
       const tail = parts.slice(i).join('/');
+      if (but?.has(tail) || but?.has(bare(tail))) continue;
       into.add(tail);
       into.add(bare(tail));
       if (file && into === names && bare(tail) === tail) files.add(tail);
@@ -708,14 +711,33 @@ export async function closedNames(archiveDir) {
   if (notes) {
     // Built first if it is not there, and brought up to date: without the list of notes a closed name would go out.
     const { db } = await ensureNoteIndexReady(archiveDir, { upToDate: true });
+    const { former, folders: formerFolders, last } = await formerNames(archiveDir);
+    const gone = new Set(former.filter((x) => !x.here).map((x) => fold(x.was))); // the list may still have them for a moment
     for (const row of db.prepare('SELECT path, aliases_json FROM files').all()) {
-      const shut = closedAt(row.path);
+      const shut = gone.has(fold(row.path)) || closedAt(row.path);
       addPath(row.path, shut ? names : open);
       if (shut) paths.push(row.path);
       pages.set(fold(row.path), shut ? 'closed' : 'open');
       if (shut && row.aliases_json && row.aliases_json !== '[]') {
         try { JSON.parse(row.aliases_json).forEach((a) => add(String(a))); } catch { /* no aliases then */ }
       }
+    }
+    // What a private note was called before, unless an open page is called so now.
+    // One that went this moment may be that open page, under a name its rule does not know yet.
+    for (const rel of last) if (!pages.has(fold(rel)) && !gone.has(fold(rel)) && closedAt(rel)) { addPath(rel); paths.push(rel); }
+    for (const { was, now } of former) {
+      for (const rel of [was, ...now.filter(closedAt)]) { addPath(rel, names, true, open); if (pages.get(fold(rel)) !== 'open') paths.push(rel); }
+      past.add(bare(fold(was)));
+    }
+    const openPages = [...pages].filter(([, is]) => is === 'open').map(([page]) => page);
+    for (const { was } of formerFolders) {
+      const before = fold(was);
+      if (openPages.some((page) => page.startsWith(`${before}/`))) continue;
+      pastFolders.add(before);
+      shutFolders.push(was);
+      addPath(before, names, false, open);
+      const parts = before.split('/');
+      parts.forEach((_, i) => folders.push(parts.slice(i).join('/')));
     }
   }
 
@@ -725,6 +747,7 @@ export async function closedNames(archiveDir) {
     for (const one of [name, name.replace(PACKED, '')]) if (!open.has(one)) names.add(one);
   }
 
+  const wasClosed = (rel) => { const name = fold(rel); return past.has(bare(name)) || pastFolders.has(name) || [...pastFolders].some((f) => name.startsWith(`${f}/`)); };
   // A folder that you let be read within a private one is open, also for a page that is not there yet. The nearest one decides.
   const letBe = (exclusions.allow || []).map(({ ref }) => String(ref)).filter((ref) => ref.startsWith('note-folder:')).map((ref) => `${fold(ref.slice('note-folder:'.length))}/`);
   const nearest = (some, name) => Math.max(0, ...some.filter((folder) => name.startsWith(folder)).map((folder) => folder.length)), shutFold = shutFolders.map((folder) => `${fold(folder)}/`);
@@ -744,7 +767,7 @@ export async function closedNames(archiveDir) {
     return [...all.values()];
   };
   /** Whether the page at this whole path, given in every way it may be read, is closed or would be if it were written. */
-  const shut = (...ways) => !ways.some((rel) => [rel, `${rel}.md`].some((one) => page(one) === 'open')) && ways.some((rel) => { try { return closedAt(rel) || shutFolders.some((folder) => fold(folder) === fold(rel)); } catch { return false; } }); // what is no path names nothing
+  const shut = (...ways) => !ways.some((rel) => [rel, `${rel}.md`].some((one) => page(one) === 'open')) && ways.some((rel) => { try { return closedAt(rel) || wasClosed(rel) || shutFolders.some((folder) => fold(folder) === fold(rel)); } catch { return false; } }); // what is no path names nothing
   // Also a note that is not written yet, when the link says it is in a closed folder.
   return {
     /** A text without the paths and the files' names that are left in it, whatever stands around them. */
