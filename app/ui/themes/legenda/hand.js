@@ -52,5 +52,5 @@ export function inSight(root, draw, gone) {
     next();
   }
   const seen = new IntersectionObserver((all) => { for (const { target: el, isIntersecting: is } of all) if (is) { near.add(el); far.delete(el); wait.add(el); } else if (near.delete(el)) { wait.delete(el); far.add(el); } next(); }, { root, rootMargin: '70% 0px' });
-  return { watch: (el) => seen.observe(el), again(el) { if (near.has(el)) { wait.add(el); next(); } }, leave(el) { seen.unobserve(el); for (const s of [near, wait, far]) s.delete(el); }, stop() { seen.disconnect(); cancelAnimationFrame(turn); for (const s of [near, wait, far]) s.clear(); } };
+  return { watch: (el) => seen.observe(el), again(el) { if (near.has(el)) { wait.add(el); next(); } }, leave(el) { seen.unobserve(el); for (const s of [near, wait, far]) s.delete(el); }, stop() { seen.disconnect(); cancelAnimationFrame(turn); turn = 0; for (const s of [near, wait, far]) s.clear(); } };
 }

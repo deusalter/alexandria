@@ -7,9 +7,10 @@ import { createSampleEpub, importEpubApi } from './ui-harness.mjs';
 const t = await openStudio(), check = t.runner.check, a = await t.archive();
 const LONG = [900, 100, 400, 25, 900, 225], word = 'stone ', chapters = LONG.map((n, i) => ({ title: ['The Road', 'Salt', 'A name long enough to go over more than one line of the list', 'Ash', 'Harbours', 'Home'][i], body: [word.repeat(n).trim() + '.'] }));
 const { work } = await importEpubApi(a.base, createSampleEpub({ title: 'A Long Walk', author: 'Ann Pell', chapters }), 'walk.epub');
+const names = ['Donaudampfschifffahrtsgesellschaftskapitänsmütze', 'EXTRACTS. (Supplied by a Sub-Sub-Librarian)'], { work: { id: many } } = await importEpubApi(a.base, createSampleEpub({ title: 'Sixty', author: 'Ann Pell', chapters: Array.from({ length: 60 }, (_, i) => ({ title: names[i] || 'Stage ' + i, body: [word.repeat(20 + i * 7 % 50).trim() + '.'] })) }), 'sixty.epub');
 
-const open = async ({ light = 'day', size = [1280, 800], theme = 'legenda', more = {} } = {}) => {
-  const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${a.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#reader/${work.id}`);
+const open = async ({ light = 'day', size = [1280, 800], theme = 'legenda', more = {}, book = work.id } = {}) => {
+  const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${a.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#reader/${book}`);
   await p.waitForSelector('.reading-host .col, .reading-host .page'); await p.evaluate(() => document.fonts.ready); return p;
 };
 /** The list, opened when you have read so much of the book. */
@@ -47,10 +48,24 @@ await Promise.all([
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant'); await p.waitForTimeout(300); equal(await p.locator('.lg-bone, .lg-fish').count(), 0);
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('legenda')); await fish(p); equal(await p.locator('.lg-bone').count(), LONG.length); await p.context().close();
   }),
-  check('it is there each time the list is, however quickly that is made anew', async () => {
-    const p = await open(); await list(p, .4); await fish(p);
-    for (let i = 0; i < 12; i++) { await p.evaluate(async (i) => { const f = document.querySelector('.pp-find'), say = (x) => { f.value = x; f.dispatchEvent(new Event('input')); }, rest = (ms) => new Promise((go) => setTimeout(go, ms)); say('stone'); await rest(75); say(''); await rest(62 + i); say('road'); await rest(75); say(''); await rest(80); }, i); await fish(p); }
-    equal(await p.locator('.lg-bone').count(), LONG.length); await p.context().close();
+  ...Object.entries({
+    typing: async (p, { find, waits, shown }) => { await shown(); await find('stone'); await p.evaluate(() => frames45.hold()); await find(''); await waits(); await find('stone'); await find(''); },
+    moving: async (p, { find, waits, shown }) => { await shown(); await p.evaluate(() => { frames45.hold(); document.querySelector('.pp-list').scrollTop = 900; }); await waits(); await find('stone'); await find(''); },
+    closing: async (p, { waits }) => { await p.keyboard.press('Escape'); await p.evaluate(() => frames45.hold()); await p.keyboard.press('Alt+c'); await waits(); await p.keyboard.press('Escape'); await p.keyboard.press('Alt+c'); },
+    light: async (p, { waits, shown }) => { await shown(); await p.evaluate(async () => { window.themes45 = await import('/ui/js/themes.js'); frames45.hold(); themes45.setLight('night'); }); await waits(); await p.evaluate(() => { themes45.setLight('day'); themes45.setLight('night'); }); await p.waitForTimeout(200); },
+  }).map(([what, way]) => check(`it comes back when the list is made anew before it was drawn: ${what}`, async () => {
+    const p = await open({ book: many }); await list(p, .4);
+    // The frame in which bones are drawn is held back until it is let go, so that it always waits when the list is made anew.
+    await p.evaluate(() => { const next = requestAnimationFrame, off = cancelAnimationFrame, held = new Map(); let hold = false, n = 1e9; window.requestAnimationFrame = (f) => { if (!hold || f.name !== 'work') return next(f); held.set(++n, f); return n; }; window.cancelAnimationFrame = (id) => { if (!held.delete(id)) off(id); }; window.frames45 = { hold() { hold = true; }, waits: () => held.size > 0, go() { hold = false; for (const f of held.values()) next(f); held.clear(); } }; });
+    const shown = () => p.waitForFunction(() => { const l = document.querySelector('.pp-list').getBoundingClientRect(), rows = [...document.querySelectorAll('.pp-list > .chapter')].filter((x) => { const b = x.getBoundingClientRect(); return b.bottom > l.top && b.top < l.bottom; }); return rows.length > 5 && rows.every((x) => x.querySelector('.lg-bone canvas')); }, null, { timeout: 6000 });
+    const find = async (x) => { await p.fill('.pp-find', x); await (x ? p.waitForSelector('.pp-row.words') : p.waitForFunction(() => document.querySelectorAll('.pp-list > .chapter').length === 60)); }, waits = () => p.waitForFunction(() => frames45.waits());
+    await way(p, { find, waits, shown }); await p.evaluate(() => frames45.go()); await shown(); await p.context().close();
+  })),
+  check('a name ends before the spine, however long its words are, and the head is in sight when you go to the last chapter by keys', async () => {
+    for (const size of [[1280, 800], [1920, 1080]]) {
+      const p = await open({ book: many, size }); await list(p, .1); await p.waitForSelector('.lg-bone canvas'); const past = await p.evaluate(() => [...document.querySelectorAll('.pp-list .pp-t')].flatMap((t) => { const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1, r = document.createRange(); r.selectNodeContents(t); const over = r.getBoundingClientRect().right - (t.closest('.pp-row').getBoundingClientRect().right - 21.5 * u); return over > 0 ? [t.textContent + ' ' + over] : []; })); equal(past, [], 'at ' + size);
+      for (let i = 0; i < 7; i++) await p.keyboard.press('PageDown'); await p.waitForFunction(() => document.querySelector('.pp-list > .pp-row:last-child').getAttribute('aria-selected') === 'true'); await p.waitForFunction(() => { const l = document.querySelector('.pp-list').getBoundingClientRect(), r = document.querySelector('.pp-list > .pp-row:last-child'), u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1; return r.getBoundingClientRect().bottom + 118 * u <= l.bottom; }); await p.context().close();
+    }
   }),
   check('in forced colours the pen has the colour of the text', async () => {
     const p = await open({ more: { forcedColors: 'active', colorScheme: 'dark' } }); await list(p, 0); await fish(p);
