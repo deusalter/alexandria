@@ -26,6 +26,7 @@ import {
 } from '../server/notes/store.mjs';
 import {
   closeNoteIndex,
+  openNoteIndex,
   noteIndexDbPath,
   syncNoteIndex,
 } from '../server/notes/index-db.mjs';
@@ -203,6 +204,8 @@ async function run() {
       assert.deepEqual(own, { tags: ["the '80s"], era: ["the '90s", "drum 'n bass"], said: '[WIP', "Bo's note": 'see', ship: { sails: '[jib' } });
       const quoted = parseFrontMatter("---\naliases: ['Tom''s boat, the red one', Tern]\nboats: [{ name: 'Ebb, or [Flood]' },\n  Heron]\n---\n").data;
       assert.deepEqual(quoted, { aliases: ["Tom's boat, the red one", 'Tern'], boats: ["{ name: 'Ebb, or [Flood]' }", 'Heron'] });
+      const loose = parseFrontMatter("---\ntags: ['90s]\nafter: d\nera: ['80s, rock 'n' roll,\n  \"low, water\", #mine\n  # not \"one\" of them\n  tide] # the end\naliases:\n  # below its name\n  [Ebb,\n  Flood]\nkept: # all of them\n  - [garden,\n    pond]\n  - shelves:\n      - Dune\n  - rope\nmarked: [#a, #b]\n---\n").data;
+      assert.deepEqual(loose, { tags: ["'90s"], after: 'd', era: ["'80s", "rock 'n' roll", 'low, water', 'tide'], aliases: ['Ebb', 'Flood'], kept: [['garden', 'pond'], 'shelves:', 'rope'], marked: ['#a', '#b'] });
       assert.equal(parseFrontMatter('---\ntags: [\n' + '  tide,\n'.repeat(900) + '  rope]\n---\n').data.tags.length, 901);
       const since = performance.now();
       parseFrontMatter('---\n' + 'a b: [\n'.repeat(4000) + '---\n');
@@ -717,9 +720,9 @@ async function run() {
         const pdf = await readAttachment(sub, 'paper [2024].pdf');
         assert.equal(pdf.name, 'paper [2024].pdf');
         const csharp = await getNote(sub, 'C# tips.md');
-        assert.equal(csharp.title, 'C Sharp');
+        assert.equal(csharp.title, 'C# tips');
         const inBrack = await getNote(sub, 'Old [x]/a.md');
-        assert.equal(inBrack.title, 'Inside bracketed folder');
+        assert.equal(inBrack.title, 'a');
         await moveNoteOrFolder(sub, 'C# tips.md', 'CSharp tips.md');
         await trashPath(sub, 'Old [x]');
 
@@ -1380,6 +1383,63 @@ async function run() {
       assert.ok(longSpaces.opening.startsWith('a') && !longSpaces.opening.includes('^long-id'));
     });
 
+    await check('a note begins with its first words: no row of a table, no picture, no comment, no text of a footnote', async () => {
+      const opening = (text) => parseMarkdown(text).opening;
+      assert.equal(opening('| Book | Done |\n| --- | --- |\n| Walden | no |\n\n![[a plan.png|300]]\n\n![a plan](plan.jpg)\n\n%% later %%\n\n%%\nnot this\n\nnor this\n%%\n\n[^1]: Page 4.\n\nThree beds. ![[b.png]]\n| x |\n'), 'Three beds. ![[b.png]]');
+      assert.equal(opening('%% aside %% Said.'), '%% aside %% Said.');
+      assert.equal(opening('%% never closed\n\nSaid.'), '%% never closed');
+      assert.equal(opening('![[Beds]]\n'), '![[Beds]]');
+      assert.equal(opening('- [ ]\n- [ ] ^t1\n-\n- [ ] Dig\n'), '- [ ] Dig');
+      assert.equal(opening('| only | a table |\n| --- | --- |\n'), '');
+    });
+
+    await check('a note is called by its file; only a name nobody gave stands back behind its heading', async () => {
+      const called = (fileName, text) => parseMarkdown(text, { fallbackTitle: fileName, fileName }).title;
+      assert.equal(called('Kitchen garden', '# What to do\n'), 'Kitchen garden');
+      assert.equal(called('Kitchen garden', '---\ntitle: The garden\n---\n# What to do\n'), 'The garden');
+      assert.equal(called('Untitled 3', '# What to do\n'), 'What to do');
+      assert.equal(called('202611201530', '# What to do\n'), 'What to do');
+      assert.equal(called('202611201530', 'No heading.\n'), '202611201530');
+      assert.equal(called('2026-11-20', '# Friday\n'), '2026-11-20');
+    });
+
+    await check('a name that is taken is said in words, for a note, a file and a folder', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-taken-'));
+      try {
+        for (const p of ['Garden/Beans.md', 'Garden/Peas.md', 'Beans.md', 'Shed/Rake.md']) await createNote(sub, { path: p, content: 'x' });
+        await saveAttachment(sub, 'a.png', Buffer.from('a'));
+        await saveAttachment(sub, 'b.png', Buffer.from('b'));
+        const said = (from, to) => moveNoteOrFolder(sub, from, to).then(() => 'moved', (err) => `${err.statusCode} ${err.message}`);
+        assert.equal(await said('Garden/Peas.md', 'Garden/Beans.md'), '409 There is already a note called Beans in Garden.');
+        assert.equal(await said('Garden/Peas.md', 'Beans.md'), '409 There is already a note called Beans.');
+        assert.equal(await said('a.png', 'b.png'), '409 There is already a file called b.png.');
+        assert.equal(await said('Shed', 'Garden'), '409 There is already a folder called Garden.');
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('notes copied by hand into an archive that had none are seen while the app runs, and those after them', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-byhand-'));
+      try {
+        const seen = async () => (await openNoteIndex(sub)).prepare('SELECT path FROM files ORDER BY path').all().map((r) => r.path).join();
+        const until = async (want) => {
+          for (let i = 0; i < 100 && (await seen()) !== want; i++) await new Promise((r) => setTimeout(r, 50));
+          assert.equal(await seen(), want);
+        };
+        assert.equal(await seen(), '');
+        await fsp.mkdir(path.join(sub, 'memory', 'notes', 'Garden'), { recursive: true });
+        await fsp.writeFile(path.join(sub, 'memory', 'notes', 'Garden', 'Beans.md'), 'Beans.\n');
+        await until('Garden/Beans.md');
+        await fsp.writeFile(path.join(sub, 'memory', 'notes', 'Garden', 'Peas.md'), 'Peas.\n');
+        await until('Garden/Beans.md,Garden/Peas.md');
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
     await check('chained rename after apostrophe in single-quoted YAML updates links and preserves backlinks', async () => {
       const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-apos-chain-'));
       try {
@@ -1470,6 +1530,15 @@ async function run() {
       }
       assert.equal(await fsp.readFile(other, 'utf8'), 'theirs');
       assert.deepEqual((await fsp.readdir(path.dirname(other))).filter((name) => name.endsWith('.tmp')), []);
+    });
+
+    const quiet = async () => { await new Promise((r) => setTimeout(r, 500)); await syncNoteIndex(tmpArchive); }; // what was heard of before has been read
+    await check('A file written a moment ago is found while others are still being written', async () => {
+      const at = (name) => path.join(tmpArchive, 'memory', 'notes', name);
+      await quiet();
+      await fsp.writeFile(at('Ledge.png'), 'x');
+      for (let i = 0; i < 8; i++) { await fsp.writeFile(at('Busy.txt'), String(i)); await new Promise((r) => setTimeout(r, 40)); } // the index waits until all is quiet
+      assert.equal((await resolveLink(tmpArchive, 'Ledge.png')).resolvedPath, 'Ledge.png');
     });
   } finally {
     closeNoteIndex(tmpArchive);

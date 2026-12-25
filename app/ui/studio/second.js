@@ -4,6 +4,7 @@ import { EditorState } from '../vendor/codemirror/state.js';
 import { EditorView } from '../vendor/codemirror/view.js';
 import { h } from '../reader/set.js';
 import { copied, indexAt, places, section, sectionOf, sections } from './text.js';
+import { presses } from './editor.js';
 import { setting } from './setting.js';
 
 // o: { place, of(): the state of the page, set: what the page is set with (see setting.js), lang, geo(): its sizes, onPlace(section, titled): its title is in sight, onRest() }
@@ -11,7 +12,7 @@ export function makeSecond(o) {
   const page = h('div', { class: 'writing-page second' }); o.place.replaceChildren(page);
   let owed = null, frame = 0, spot = null, over = null, rest = 0, going = 0;   // going: a place gone to that the pane has not scrolled to yet
   const view = new EditorView({ parent: page, state: EditorState.create({ doc: o.of().doc, extensions: [
-    places, setting({ ...o.set, still: true }), EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
+    places, presses, setting({ ...o.set, still: true }), EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
     EditorView.contentAttributes.of({ class: 'ed', tabindex: '0', 'aria-label': 'Beside the page', ...(o.lang ? { lang: o.lang } : {}) }), EditorView.clipboardOutputFilter.of(copied),
     EditorView.updateListener.of((u) => { if (u.docChanged && spot != null) spot = u.changes.mapPos(spot); if (u.selectionSet && u.transactions.some((t) => t.isUserEvent('select'))) spot = u.state.selection.main.head; }),
   ] }) });

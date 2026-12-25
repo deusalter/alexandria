@@ -25,8 +25,8 @@ const node = (args, env) => new Promise((done) => { let out = ''; const p = spaw
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; }); p.on('close', (code) => done({ code, out: out.trim() })); });
 const list = async (part) => { const { code, out } = await node(['run.mjs', '--list'], { ALEX_TEST_PART: part }); assert.equal(code, 0, out); return out.split(/\r?\n/).filter(Boolean); };
 
-await check('four and six parts together hold every suite exactly once', async () => {
-  for (const n of [4, 6]) {
+await check('four, six and eight parts together hold every suite exactly once', async () => {
+  for (const n of [4, 6, 8]) {
     const reqs = ['', ...Array.from({ length: n }, (_, i) => `${i + 1}/${n}`)];
     const [all, ...parts] = await Promise.all(reqs.map(list));
     assert.ok(all.includes('harness.mjs') && all.length > 40);

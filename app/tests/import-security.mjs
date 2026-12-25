@@ -674,6 +674,17 @@ ${BILLION_LAUGHS_DOCTYPE}
       assert.ok(res.work?.id && res.texts.length > 0, 'Benign SVG EPUB should import cleanly');
     });
 
+    await check('A picture addressed from the root of the book is found there', async () => {
+      const ch1Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter One</title></head>
+<body><h1>Chapter One</h1><p>Before the picture.</p><p><img src="/OEBPS/pier.png" alt="the pier"/></p></body></html>`;
+      const res = await importEpubBuffer(archiveDir, buildEpub({ title: 'Pictures From The Root', ch1Xml, extraEntries: [{ name: 'OEBPS/pier.png', data: makeFakePng(100, 80) }] }), 'root.epub');
+      const ch = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+      const img = ch.blocks.find((b) => b.kind === 'image');
+      assert.ok(img?.src, 'the picture is not there');
+      await fs.access(path.join(archiveDir, 'books', res.work.id, img.src));
+    });
+
     await check('A picture whose address leads out of the book is left out; the book and its words come in', async () => {
       const addresses = ['/pictures/a.png', '../../../a.png', '%2e%2e/%2e%2e/a.png', 'file:///c/a.png', 'C:/a.png'];
       const ch1Xml = `<?xml version="1.0" encoding="UTF-8"?>
