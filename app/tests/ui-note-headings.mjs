@@ -24,4 +24,8 @@ await t.runner.check('it is so in a callout, in a quotation and in a note shown 
   const wrong = seen.filter(([, above, below, between]) => below <= 0 || above < below * 2 || between <= 0); ok(seen.length === 15 && !wrong.length, `${seen.length} headings, wrong: ${JSON.stringify(wrong)}`);
   const first = await q.evaluate(() => ['md-call-body', 'md-embed-body'].flatMap((c) => [2, 3, 4, 5, 6].map((n) => { const box = document.querySelector('.' + c); box.innerHTML = `<h${n}>First</h${n}><p>Its words.</p>`; return getComputedStyle(box.firstChild).marginTop; }))); ok(first.every((x) => x === '0px'), 'the first of them stands off from its top: ' + first);
 });
+await t.runner.check('the paragraphs of an answer, and of a quotation in the daybook, stand apart', async () => {
+  const two = '<p>One.</p><p>Two.</p>', q = await t.page({ body: `<div class="mind"><div class="dl-a"><div class="ans-body">${two}</div></div><div class="dl-side"><div class="ans-body">${two}</div></div><div class="db-text"><div class="sheet"><blockquote class="md-block">${two}</blockquote></div></div></div>` });
+  const apart = await q.evaluate(() => [...document.querySelectorAll('p + p')].map((x) => Math.round((x.getBoundingClientRect().top - x.previousElementSibling.getBoundingClientRect().bottom) / parseFloat(getComputedStyle(x).fontSize) * 100) / 100)); ok(apart.length === 3 && apart.every((x, i) => Math.abs(x - [.6, .6, .7][i]) < .02), 'in letters: ' + apart);
+});
 await t.finish();
