@@ -35,6 +35,7 @@ export function createSaid() {
   const style = document.createElement('style'),
     box = document.createElement('div'),
     slips = [0, 1].map(() => document.createElement('p'));
+  let last = 0; // which words are there
   style.textContent = STYLE;
   box.id = 'said';
   box.setAttribute('aria-hidden', 'true'); // the app's list says the same in words
@@ -51,21 +52,28 @@ export function createSaid() {
     /** at: the place on the line; ends: where its two ends are, or null; says: one or two of { words, of }, in that order.
         free: { x, y, w, h }, the part of the window that is not covered. inks: [ink, halo] on what an agent composed. */
     show(at, ends, says, free, inks) {
+      const mine = ++last;
       box.style.cssText = inks ? `--sd-ink: ${inks[0]}; --sd-paper: ${inks[1]}` : '';
       const [dx, dy] = ends[0] && ends[1] ? [ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]] : [1, 0],
         aside = Math.abs(dx) >= Math.abs(dy) * 0.7,
         back = aside ? dx < 0 : dy < 0; // the second of them lies on the left, or above
       slips.forEach((slip, i) => {
-        const s = says[i];
-        slip.classList.toggle('on', !!s);
-        if (!s) return;
-        write(slip, s);
+        slip.classList.toggle('on', !!says[i]);
+        if (says[i]) write(slip, says[i]);
+      });
+      this.place(at, aside, back, says.length, free);
+      // the first time their letters are only now being fetched, and other letters need other room
+      if (document.fonts.status === 'loading') document.fonts.ready.then(() => mine === last && this.place(at, aside, back, says.length, free));
+      document.documentElement.dataset.says = '';
+    },
+    place(at, aside, back, count, free) {
+      slips.slice(0, count).forEach((slip, i) => {
         const w = slip.offsetWidth,
           h = slip.offsetHeight,
           first = (i === 0) !== back;
-        let x = says.length < 2 ? at[0] - w / 2 : aside ? (first ? at[0] - GAP - w : at[0] + GAP) : at[0] - w / 2,
-          y = says.length < 2 ? at[1] - GAP - h : aside ? at[1] - h / 2 : first ? at[1] - GAP - h : at[1] + GAP;
-        if (says.length < 2 && y < free.y + 10) y = at[1] + GAP;
+        let x = count < 2 ? at[0] - w / 2 : aside ? (first ? at[0] - GAP - w : at[0] + GAP) : at[0] - w / 2,
+          y = count < 2 ? at[1] - GAP - h : aside ? at[1] - h / 2 : first ? at[1] - GAP - h : at[1] + GAP;
+        if (count < 2 && y < free.y + 10) y = at[1] + GAP;
         x = Math.max(free.x + 10, Math.min(free.x + free.w - w - 10, x));
         y = Math.max(free.y + 10, Math.min(free.y + free.h - h - 10, y));
         slip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
@@ -73,15 +81,15 @@ export function createSaid() {
       });
       // at the edge of the window one may have come to lie on the other: then they stand one above the other
       const [a, b] = slips.map(s => s.at);
-      if (says.length > 1 && a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]) {
+      if (count > 1 && a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]) {
         const [up, low, k] = back ? [b, a, 0] : [a, b, 1],
           top = Math.max(free.y + 10, Math.min(up[1], free.y + free.h - up[3] - low[3] - 24));
         slips[1 - k].style.transform = `translate(${Math.round(up[0])}px, ${Math.round(top)}px)`;
         slips[k].style.transform = `translate(${Math.round(low[0])}px, ${Math.round(top + up[3] + 12)}px)`;
       }
-      document.documentElement.dataset.says = '';
     },
     hide() {
+      last++;
       slips.forEach(s => s.classList.remove('on'));
       delete document.documentElement.dataset.says;
     },

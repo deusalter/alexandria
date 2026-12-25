@@ -66,6 +66,11 @@ try {
     await page.mouse.move(box.x + at[0] - 90, box.y + at[1] - 60);
     await page.mouse.move(box.x + at[0], box.y + at[1]);
     must(right(short(await until(said, 'the sentences did not come to the pointer'))), 'other sentences');
+    const boxes = await inside(`w => w.document.fonts.ready.then(() => new Promise(done => w.setTimeout(done, 100))).then(() => [...w.document.querySelectorAll('#said p.on')].map(p => p.getBoundingClientRect().toJSON()))`);
+    const foot = (await page.locator('.gfoot').boundingBox()).y - box.y;
+    must(boxes.length === 2 && boxes.every(b => b.top >= 0 && b.bottom <= foot && b.left >= 0 && b.right <= box.width), `the words run out of the window, or under the line at its foot (${foot}): ${JSON.stringify(boxes)}`);
+    const [p, q] = boxes;
+    must(p.right <= q.left || q.right <= p.left || p.bottom <= q.top || q.bottom <= p.top, 'one sentence lies on the other');
     await page.mouse.click(box.x + at[0], box.y + at[1]);
     await page.waitForSelector('.gc-over');
     must(!(await inside(`w => w.document.querySelectorAll('#said p.on').length`)), 'the sentences lie beside the pages');
