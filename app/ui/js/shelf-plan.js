@@ -145,10 +145,14 @@ export const seenAt = (p, id, s) => { const i = p.rows.findIndex((r) => r.books.
 /** A shelf laid out anew, for a window of another size or for other books, stands on a whole row again: the one whose first book
     stood at the top before. was: the plan it had, s: where it stood in it. */
 export function standAgain(p, was, s) {
-  if (!was?.scrolls || !p.scrolls || s < 2) return 0;
-  const id = was.rows[Math.min(was.rows.length - 1, Math.max(0, Math.round((s - was.over) / was.rowH)))].books[0]?.id, i = p.rows.findIndex((r) => r.books.some((b) => b.id === id));
+  const id = was ? topOf(was, s) : left, i = p.scrolls && id ? p.rows.findIndex((r) => r.books.some((b) => b.id === id)) : 0;
   return i > 0 ? p.over + i * p.rowH : 0;
 }
+/** The first book of the row that stands at the top, in a shelf that scrolls and has been moved. */
+const topOf = (p, s) => (p.scrolls && s >= 2 ? p.rows[Math.min(p.rows.length - 1, Math.max(0, Math.round((s - p.over) / p.rowH)))].books[0]?.id : null);
+let left = null;
+/** You leave this shelf: it stands the same when you come back. Without one that is forgotten, for books in another order. */
+export const leaveShelf = (el) => { const at = el?._rows?.(); left = at ? topOf(at.p, el.scrollTop) : null; };
 
 /** Let go between two rows, a shelf that scrolls glides on to the next whole one, the way you were going. (The browser's own
     snapping pulls a single notch of the wheel back, and its own gliding swallows the next one.) plan(): how the books lie now.

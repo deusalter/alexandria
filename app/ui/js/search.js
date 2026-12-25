@@ -1,7 +1,8 @@
 /* Search: everything you have, by its name and by the words in it, and everything you can do. The hits are at the
    left, all of them; the chosen one is at the right, in its place. Enter opens it. */
+import { SOURCES } from './adding.js';
 import { showLastAnswer, showQuestion } from './ask.js';
-import { A, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
+import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
@@ -58,6 +59,13 @@ function gather() {
 /** What you can do: the places, and the commands. */
 const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () => go('#' + p.id) })), ...commands().filter(c => !c.id.startsWith('go.') && c.id !== 'search').map(c => ({ name: c.name, also: c.also, key: c.keys && c.keys.at(-1), run: () => c.run() }))]
   .map(x => ({ ...x, group: 'do', under: '', text: [], folded: fold([x.name, x.also].filter(Boolean).join(' ')) }));
+/** What stands inside a place, and has a name you would look for: name, where, how to get there, and what else it is called. */
+const inside = () => [
+  ['Look', 'Settings', '#settings/look', 'themes dark mode'], ['Agents', 'Settings', '#settings/agents', AGENTS.map(agentName).join(' ')], ['Archive', 'Settings', '#settings/archive', 'removed trash'], ['Backup', 'Settings', '#settings/backup', 'restore'], ['About', 'Settings', '#settings/about', 'version updates'],
+  ['Move in from Obsidian', 'Notes', '#human-memory/movein', 'vault'], ['Templates', 'Notes', '#human-memory/templates'], ['Trash', 'Notes', '#human-memory/trash', 'removed'],
+  ...SOURCES.filter(Boolean).map(x => [x.label, 'Add from', x.act]),
+  ...(state.route?.surface === 'studio' ? [] : A.manuscripts.map(m => ['Export', m.title, '#export/' + m.id])),
+].map(([name, under, to, also = '']) => ({ group: 'do', name, under, run: () => (typeof to === 'string' ? go(to) : to()), text: [], folded: fold(name + ' ' + also) }));
 
 /* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and the last forty are kept while the archive stays as it is. */
@@ -162,7 +170,7 @@ function find(typed) {
   const terms = termsOf(typed), loose = terms.map(t => ({ ...t, whole: false })), hits = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
   if (!terms.length) { cancelAsking(); return { terms, hits, count: () => 0 }; }
   if (!things) things = gather();
-  for (const x of [...things, ...doable()]) {
+  for (const x of [...things, ...doable(), ...inside()]) {
     if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: at === 0 ? 0 : 1 }); continue; }
     const i = x.quiet ? -1 : x.inside ? x.inside.findIndex(p => holds(p, terms)) : -1;
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2, ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
@@ -457,7 +465,9 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   look(); field.focus(); field.select();
   lastNotes().then(got => { recent = got; if (searching() && !terms.length) look(false); }).catch(() => {});
 
+  let asks = false; // you have typed since it was opened
   field.addEventListener('input', () => {
+    if (!asks) { asks = true; only = 'all'; } // what it was narrowed to was for what you looked for the last time
     typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
     if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
     else look();

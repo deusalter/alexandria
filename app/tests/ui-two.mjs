@@ -240,6 +240,10 @@ try {
     equal([await page.locator('.du-reply').count(), calls], [0, 4], 'Escape sends nothing');
     await page.getByRole('button', { name: 'Reply to both' }).click();
     equal(await page.locator('.du-reply textarea').inputValue(), 'k and x are letters here', 'What you wrote is still there');
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder input');
+    await page.keyboard.press('Escape');
+    equal(await page.evaluate(() => [document.activeElement.matches('.du-reply textarea'), document.activeElement.value]), [true, 'k and x are letters here'], 'Search opens from there too, and gives the line back');
     await page.locator('.du-about').click();
     await page.locator('[data-block="t-harbour-1:2"]').waitFor();
     await page.goBack();

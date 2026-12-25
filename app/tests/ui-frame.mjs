@@ -177,6 +177,16 @@ try {
     await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), 'the keyboard is still in the bar');
     await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant'));
   });
+
+  await runner.check('the key of a place leads into its page from everything in the bar', async () => {
+    for (const from of ['#to-search', '#ask', '#to-settings', '.wordmark']) for (const [key, place] of [['1', 'library'], ['Alt+5', null]]) {
+      if (!place && from !== '#ask') continue; // held with Alt it is the same key
+      await open(page, '#settings'); await page.keyboard.press('Tab'); // two figures in a row would be typing
+      await page.locator(from).focus(); await page.keyboard.press(key);
+      await page.waitForFunction((was) => document.documentElement.dataset.surface !== 'settings' && (!was || document.documentElement.dataset.surface === was), place);
+      await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), `from ${from} with ${key} the keyboard is still in the bar`);
+    }
+  });
   await runner.check('every command has a name and a key of its own, and Settings lists it', async () => {
     await open(page, '#settings/keys');
     const { all, sheet } = await page.evaluate(async () => { const { commands, keyLabel } = await import('./js/commands.js');
