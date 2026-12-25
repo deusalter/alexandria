@@ -83,7 +83,9 @@ try {
     await page.unroute('**/api/notes/list?*'); await page.keyboard.press('Escape');
   });
   await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
-    ok((await found('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await found('lanter ')).length === 0, 'finished');
+    ok((await found('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing');
+    // Finished, it is searched whole and finds nothing: so what was meant is looked for, and said. As typed, it is nothing still.
+    await type('lanter '); ok(await page.locator('.fi-instead span').textContent() === 'lantern', 'finished, and not said'); await page.locator('.fi-instead button').press('Enter'); await page.waitForSelector('.fi-list[aria-busy=false]'); ok(!await page.locator('.fi-instead').count() && !await page.locator('.fi-hit mark').count(), 'finished: ' + (await rows()).join(' / '));
   });
   await runner.check('a name with an apostrophe or a hyphen is found in books while you type it, and Caesar where Cæsar is printed', async () => {
     await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); // while you search, the page does not read the archive again
