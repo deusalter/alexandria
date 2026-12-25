@@ -65,6 +65,16 @@ try {
     }),
   ]);
 
+  await runner.check('"More" in a long folder that comes too late says nothing, and the keyboard is on the first row it brought, whichever is drawn first', async () => {
+    const rows = (page, n) => page.waitForFunction((n) => document.querySelectorAll('.fp-row').length === n, n), more = (page) => page.locator('.fp button', { hasText: 'more' }), held = async (page, at) => { let now; const said = new Promise((r) => { now = r; }); let asked; const came = new Promise((r) => { asked = r; }); await page.route(`**/api/notes/list?*offset=${at}*`, async (r) => { asked(); await said; await now.how(r); }, { times: 1 }); return { came, answer: (how) => { now.how = how; now(); } }; };
+    for (let i = 0; i < 6; i++) put(`memory/notes/Coast/Chart ${i}.canvas`, '{"nodes":[],"edges":[]}');
+    { const { page, close } = await open('#human-memory/f/Coast', '.fp-row'), first = await held(page, 200); await more(page).focus(); await page.keyboard.press('Enter'); await first.came; put('memory/notes/Coast/Third bay.md', 'Newer still.\n'); await page.waitForFunction(() => document.querySelectorAll('.fp-row').length > 380);
+      first.answer((r) => r.fulfill({ status: 503, json: { error: 'The disk is asleep.' } })); await page.waitForTimeout(400); ok(!(await page.locator('#toast').textContent().catch(() => '')).includes('asleep'), 'a word about what is there'); await close(); }
+    { const { page, close } = await open('#human-memory/f/Coast', '.fp-row'), was = await page.locator('.fp-row').count(); await more(page).focus(); const redraw = await held(page, 0); put('memory/notes/Coast/Fourth bay.md', 'The newest.\n'); await redraw.came;
+      await page.keyboard.press('Enter'); await page.waitForFunction((n) => document.querySelectorAll('.fp-row').length > n && document.activeElement.matches('.fp-row'), was); const at = await page.evaluate(() => document.activeElement.getAttribute('href')); redraw.answer((r) => r.continue());
+      await page.waitForFunction(() => /Fourth bay/.test(document.querySelector('.fp-row')?.textContent)); await page.waitForFunction((h) => document.activeElement?.getAttribute('href') === h, at); await close(); }
+  });
+
   await runner.check('The keyboard stays on a link whose number has changed, and a choice made is not gone back to', async () => {
     const { page, go, on, close } = await open('#discovery/d-004', '.fd-kinds a'), link = page.locator('.fd-kinds a', { hasText: 'New' }), was = (await link.textContent()).trim(); await link.focus();
     found(6); claims(['You came back.']); await page.waitForFunction((w) => ![...document.querySelectorAll('.fd-kinds a')].some((a) => a.textContent.trim() === w), was); await page.waitForTimeout(100); ok(/^New/.test(await on()), 'on ' + await on());

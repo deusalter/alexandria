@@ -57,6 +57,16 @@ on('elsewhere', ({ changes }) => {
   due = setTimeout(seek, 300); // many files may come at once
 });
 
+// A picture you changed in another program is shown as it is now, wherever it stands.
+on('elsewhere', ({ changes }) => {
+  for (const c of changes || []) {
+    if (c.kind !== 'note-file' || c.action === 'removed' || !PICTURE.test(c.relPath)) continue;
+    const from = rawUrl(c.relPath);
+    window.__alexandriaLoadImage(null, from, true);
+    for (const img of document.images) if (img.dataset.from === from) window.__alexandriaLoadImage(img, from);
+  }
+});
+
 function fetchEmbeddedNote(path) {
   if (!noteCache.has(path)) {
     const p = ask('/api/notes/file', { path })

@@ -216,9 +216,13 @@ export const SESSION_CLIENT_SCRIPT = `(function () {
   var blobCache = new Map();
   var MAX_CACHED_BLOBS = 128;
 
-  window.__alexandriaLoadImage = function (imgEl, url) {
-    if (!imgEl || !url) return;
+  // afresh: its file is another one now. Without an element it is only forgotten.
+  window.__alexandriaLoadImage = function (imgEl, url, afresh) {
+    if (!url) return;
     var key = String(url);
+    if (afresh) blobCache.delete(key);
+    if (!imgEl) return;
+    imgEl.dataset.from = key;
     var pending = blobCache.get(key);
     if (!pending) {
       pending = window.fetch(key).then(function (res) {
@@ -236,9 +240,10 @@ export const SESSION_CLIENT_SCRIPT = `(function () {
       }
       blobCache.set(key, pending);
     }
+    imgEl.alexandriaAsked = pending; // an older answer may come after a newer one
     pending.then(function (blobUrl) {
-      imgEl.src = blobUrl;
-    }).catch(function () { imgEl.dispatchEvent(new Event('error')); });
+      if (imgEl.alexandriaAsked === pending) imgEl.src = blobUrl;
+    }).catch(function () { if (imgEl.alexandriaAsked === pending) imgEl.dispatchEvent(new Event('error')); });
   };
 })();
 `;

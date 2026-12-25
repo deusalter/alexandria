@@ -785,7 +785,10 @@ export async function canvasView(P, n, tools, before = null) {
       const body = h('div', { class: 'cv-body' });
       el.append(head, body);
       if (cleanPath && PICTURE.test(cleanPath)) {
-        body.append(picture(cleanPath, { alt: stem(cleanPath), class: 'cv-img' }));
+        const shown = path => picture(path, { alt: stem(path), class: 'cv-img' }), pic = shown(cleanPath);
+        // Not there yet: its card keeps its name, and shows it when it comes.
+        pic.addEventListener('error', () => pic.replaceWith(awaits(h('span'), cleanPath, P.path, x => shown(x.resolvedPath))), { once: true });
+        body.append(pic);
       } else if (cleanPath && isNote(cleanPath)) {
         let shown = null,
           asked = 0;
@@ -1049,6 +1052,8 @@ export async function canvasView(P, n, tools, before = null) {
       type: 'button',
       class: 'nc-more',
       'aria-label': 'This canvas',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       onclick: e => {
         const items = [
           { label: 'Save a copy', act: saveCopy },

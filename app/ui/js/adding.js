@@ -268,7 +268,6 @@ export function addFrom(onUrl) {
     { label: 'A web page', act: () => onUrl(word) },
   ], { label: 'Add from' });
   word.addEventListener('click', open);
-  word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
 }
 /** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */

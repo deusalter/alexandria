@@ -58,6 +58,14 @@ try {
     const { p } = await open('Wall.canvas', '.cv-node'); await p.locator('.cv-node', { hasText: 'Lamp' }).waitFor(); put('Lamp.png', PNG); await p.waitForSelector('.cv-node img.cv-img'); await p.close();
   });
 
+  await runner.check('a card of a canvas that is a picture shows it when it comes, and a picture changed in another program is shown as it is now', async () => {
+    put('Coast.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'file', file: 'Later/Buoy.png', x: 0, y: 0, width: 300, height: 200 }], edges: [] })); put('Seen.md', 'Now ![[Later/Buoy.png]]\n');
+    const { p } = await open('Coast.canvas', '.cv-node [data-awaits]'); is(await p.locator('.cv-node img').count(), 0, 'no broken picture'); put('Later/Buoy.png', PNG); await p.waitForFunction(() => document.querySelector('.cv-node img.cv-img')?.naturalWidth === 1);
+    const wide = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 7; c.height = 3; return c.toDataURL('image/png').split(',')[1]; });
+    const { p: q } = await open('Seen.md', '.sheet .md-embed img'); await q.waitForFunction(() => document.querySelector('.sheet .md-embed img').naturalWidth === 1); put('Later/Buoy.png', Buffer.from(wide, 'base64'));
+    await q.waitForFunction(() => document.querySelector('.sheet .md-embed img').naturalWidth === 7); await p.waitForFunction(() => document.querySelector('.cv-node img.cv-img').naturalWidth === 7); await p.close(); await q.close();
+  });
+
   await runner.check('No errors in the page', async () => is(errors, [], 'errors'));
 } finally { await browser?.close(); await srv?.stop(true); }
 process.exit(runner.finish() ? 1 : 0);
