@@ -86,8 +86,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   function partsOf(t) {
     if (known.has(t)) return known.get(t);
     el.append(name); name.textContent = t;
-    const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, parts = [], half = 10 * units();
-    const letters = [...new Intl.Segmenter().segment(t)].filter(g => g.segment.trim()).map(({ segment, index }) => { const end = index + segment.length, to = box(0, end).width; return { index, end, at: [to - box(index, end).width, to] }; });
+    const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, parts = [], half = 10 * units(); let x = 0;
+    const letters = [...new Intl.Segmenter().segment(t)].map(({ segment, index }) => { const end = index + segment.length, from = x; x += box(index, end).width; return { index, end, at: [from, x], blank: !segment.trim() }; }).filter(g => !g.blank); // one after the other as they are read, whichever way they run
     name.classList.add('apart'); let top = -Infinity;
     for (const g of letters) { const y = box(g.index, g.end).top; if (y > top + half) { parts.push([]); top = y; } parts.at(-1).push(g.at); }
     name.classList.remove('apart'); name.remove(); known.set(t, parts); return parts;
@@ -97,6 +97,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   const night = () => document.documentElement.dataset.light === 'night';
   const roomNow = () => (now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight });
   const width = () => { const css = getComputedStyle(el); return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); };
+  let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
+  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
   const sizeNow = () => [width(), roomNow().row, roomNow().case, units(), night()].join();
 
   // On a bent shelf x is measured along the arc.
@@ -174,23 +176,26 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     stage.style.height = ''; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'st-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
-    holdStill(); el.scrollTop = standAgain(p, was, s);
+    el.scrollTop = standAgain(p, was, s); holdStill();
     watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rows.find(x => x.el === s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '600px 0px' });
-    rows.forEach(r => watch.observe(r.el));
-    rows.filter(r => r.i * p.rowH < el.scrollTop + el.clientHeight + 100 && (r.i + 1) * p.rowH > el.scrollTop - 100).forEach(fill); mark();
+    rows.forEach(r => watch.observe(r.el)); fillNear();
   }
+  const fillNear = () => { rows.filter(r => !r.done && r.i * p.rowH < el.scrollTop + el.clientHeight + 100 && (r.i + 1) * p.rowH > el.scrollTop - 100).forEach(fill); mark(); };
   const holdStill = restOnRows(el, () => p);
   function bringIn(id, smooth, first) { // a long way is a jump: nobody can read what flies past
     if (!p.scrolls) return;
     const r = rows.find(x => x.plan.books.some(b => b.id === id)); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
-    if (to != null && Math.abs(to - s) > 1) holdStill(), el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
+    if (to == null || Math.abs(to - s) <= 1) return;
+    const glide = smooth && !calm && Math.abs(to - s) < H * 1.5;
+    stood = to; el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) fillNear(); // no empty shelf for a moment after a jump
   }
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
-    const was = p, mode = p && p.mode, s = el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
+    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
     layout();
     if (p.mode === 'case') { drawCase(was, s); if (bring) bringIn(now.selected); }
     else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) { stage.replaceChildren(); shown.clear(); } drawRow(); }
+    stood = el.scrollTop;
     const strip = p.roomy ? 'row' : p.mode; if (strip !== el._strip && now.onMode) now.onMode(el._strip = strip);
   }
   // A cover whose file has gone: the book is drawn again without one.

@@ -411,6 +411,22 @@ One with a number[^1], one with a name[^tide], one twice[^1], and one in the lin
 
     It has a second paragraph.
 `,
+  'Marks/Bases.md': `# Bases
+
+All of its views:
+
+![[Shelf.base]]
+
+Cards:
+
+![[Shelf.base#Cards]]
+
+A list with groups:
+
+![[Shelf.base#By place]]
+
+![[Shelf.base#Long ones]]
+`,
   'Marks/Asked.md': `# Asked
 
 ${F}base
@@ -477,6 +493,7 @@ Nobody goes there now. It is part of the [[Harbour]]. #harbour/old
     - file.hasTag("harbour")
 formulas:
   twice: height * 2
+  far: 'if(height > 10, "over the bridge", "under it")'
 properties:
   height:
     displayName: Height
@@ -487,9 +504,41 @@ views:
       - file.name
       - height
       - formula.twice
+      - seen
+      - master
   - type: cards
     name: Cards
+    image: note.cover
+    order:
+      - file.name
+      - seen
+      - open
+      - file.tags
+  - type: list
+    name: By place
+    groupBy:
+      property: place
+      direction: ASC
+    order:
+      - file.name
+      - seen
+  - type: table
+    name: Long ones
+    filters:
+      or:
+        - height > 4
+        - formula.twice >= 6
+    sort:
+      - property: height
+        direction: DESC
+    order:
+      - file.name
+      - height
+      - formula.far
 `,
+  'Boats/Marten.md': '---\ntags: [harbour/boats]\nheight: 4.25\nseen: 2026-03-14\nopen: true\nplace: North quay\ncover: "[[harbour.png]]"\nmaster: "[[Harbour]]"\n---\n# Marten\n\nA small boat.\n',
+  'Boats/Petrel.md': '---\ntags: [harbour/boats]\nheight: 12\nseen: 2025-11-02\nopen: false\nplace: South quay\n---\n# Petrel\n\nThe tallest of them.\n',
+  'Boats/Wren.md': '---\ntags: [harbour/boats]\nseen: 2026-08-30\nplace: North quay\n---\n# Wren\n\nNobody has measured it.\n',
 };
 export const FILES = { 'files/harbour.png': () => png(480, 270), 'files/waves.wav': wav, 'files/Tides.pdf': pdf, 'files/film.mp4': () => Buffer.from('00000018667479706d70343200000000697336366d703432', 'hex') };
 

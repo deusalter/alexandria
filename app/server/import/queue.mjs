@@ -220,6 +220,9 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
   return discovered.sort((a, b) => orderInFolder(a.filename) - orderInFolder(b.filename));
 }
 
+/** Where a book that came is, for the index. Its marks too: read in again, they go along with their words, or wait for them. */
+export const placesOf = (work) => (work?.id ? [`books/${work.id}`, `notes/${work.id}.jsonl`] : ['books', 'notes']);
+
 export class ImportQueue extends EventEmitter {
   constructor(archiveDir) {
     super();
@@ -614,7 +617,10 @@ export class ImportQueue extends EventEmitter {
   }
 
   async _hasSource(rec) {
-    return Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath)) || (await this._waitsForDisk(rec));
+    if (rec.sourceUrl || (await fileExists(rec.stagedPath))) return true;
+    if (!(await fileExists(rec.sourcePath))) return this._waitsForDisk(rec);
+    this._isThere(rootOf(rec));
+    return true;
   }
 
   async enqueueBuffer(buffer, filename, { collections = [] } = {}) {
@@ -756,9 +762,7 @@ export class ImportQueue extends EventEmitter {
     for (const rec of added) {
       this._emitItem(rec);
     }
-    if (added.length > 0) {
-      this._kickWorker();
-    }
+    if (this._next()) this._kickWorker(); // also when nothing new was in it: others may have waited for it
 
     return {
       collection,
@@ -1089,7 +1093,7 @@ export class ImportQueue extends EventEmitter {
           if (updated) finalWork = updated;
         }
         this._recordWorkInDupIndex(finalWork, { isNewDir: false });
-        await notifyArchiveChanged(this.archiveDir, [`books/${finalWork.id}`]).catch(() => {});
+        await notifyArchiveChanged(this.archiveDir, placesOf(finalWork)).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
         rec.work = compactWorkSummary(finalWork);
@@ -1156,7 +1160,7 @@ export class ImportQueue extends EventEmitter {
         if (webRes && webRes.work && webRes.work.id) {
           this._recordWorkInDupIndex(webRes.work, { isNewDir: rec.mode !== 'replace' });
         }
-        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        await notifyArchiveChanged(this.archiveDir, placesOf(webRes?.work)).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
         rec.work = compactWorkSummary(webRes.work);
@@ -1260,8 +1264,7 @@ export class ImportQueue extends EventEmitter {
 
       // Once committed, notify the index, mark 'done', persist, and unlink staged file ONLY after persist succeeds.
       // Only this book is named: to look through all of them for each one that comes takes longer the more there are.
-      const book = finalWork?.id ? `books/${finalWork.id}` : 'books', scopes = res && res.kind === 'highlights' ? ['notes'] : res?.marks ? [book, 'notes'] : [book];
-      await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
+      await notifyArchiveChanged(this.archiveDir, res?.kind === 'highlights' ? ['notes'] : placesOf(finalWork)).catch(() => {});
 
       const oldStaged = rec.stagedPath;
       rec.state = 'done';

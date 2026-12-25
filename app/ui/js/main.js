@@ -13,6 +13,7 @@ import '../themes/lucubration/theme.js';
 import { announce } from './check.js';
 import { run } from './commands.js';
 import { listen } from './live.js';
+import { keeps } from './mind/keeping.js';
 import { start } from './shell.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -29,6 +30,11 @@ addEventListener('focusin', writing); writing();
 
 // The desktop window (desktop/main.mjs) works the page through these. Nothing in the page itself uses them.
 window.AX = { state, store, go, commands: { run }, render: redraw, setLight, toggleLight, userSetTheme, live: { refreshCorpus: (changes = []) => refresh(changes) } };
+
+// Before that window closes, the archive is told where you are and how you left things: the app ends right after, and the
+// next start has another address, so nothing the page kept for itself is found again. An archive that does not answer
+// holds nobody up, and you are not asked about it.
+keeps(() => Promise.race([store.settled(), new Promise(r => setTimeout(r, 1500))]).then(() => true));
 
 window.alexandriaDesktop?.onMemoryAdded?.(({ id }) => {
   refresh(id ? [{ kind: 'memory', action: 'added', id }] : []).catch(() => {});

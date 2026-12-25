@@ -147,6 +147,14 @@ function mergeAgentMemoryPair(a, b) {
   return { conflict: false, merged };
 }
 
+/** Whether two lines are one proposed note. What becomes of it is no part of it. */
+export const isSameProposal = (a, b) => ['id', 'at', 'agent', 'target', 'note'].every((k) => (a[k] ?? null) === (b[k] ?? null));
+/** The one of two that was decided last: a note you took or left does not come back undecided from another computer. */
+export function laterProposal(a, b) {
+  const [was, is] = String(b.resolvedAt || '') > String(a.resolvedAt || '') ? [a, b] : [b, a];
+  return was.disputed && !is.disputed ? { ...is, disputed: was.disputed } : is;
+}
+
 /**
  * Record-level merge for append-only `.jsonl` archive files (such as `notes/<work>.jsonl`,
  * `memory/agents/<agent>/*.jsonl`, `proposals/notes.jsonl`, `privacy/outbound.jsonl`,
@@ -293,6 +301,19 @@ export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotatio
         duplicateCount += 1;
       }
       continue;
+    }
+
+    if (domain === 'proposals') {
+      const same = out.findIndex((r) => r.obj && isSameProposal(r.obj, rec.obj));
+      if (same >= 0) {
+        const merged = laterProposal(out[same].obj, rec.obj);
+        const canon = stableCanonicalJson(merged);
+        if (canon !== out[same].canon) {
+          out[same] = { raw: JSON.stringify(merged), obj: merged, canon };
+          changed = true;
+        } else duplicateCount += 1;
+        continue;
+      }
     }
 
     // Other append-only JSONL logs: if two distinct payloads share an id, keep both lines.
