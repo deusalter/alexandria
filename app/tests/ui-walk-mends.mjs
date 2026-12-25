@@ -25,9 +25,9 @@ try {
     for (let i = 0; i < 12; i++) {
       await p.evaluate(() => { window.heard = []; });
       await p.keyboard.press('Space');
-      await said(p, /of the book/);
+      await said(p, /of the book|Page \d+ of/);
       const [says, shown] = await p.evaluate(() => [window.heard.at(-1), document.querySelector('.read-n').textContent]);
-      ok(says.includes(`${shown} of the book`), `the page shows ${shown} and says ${says}`);
+      ok(says.includes(shown), `the page shows ${shown} and says ${says}`);   // a page of the chapter, or how far into the book
       if (/The Second Tide/.test(says)) return;
     }
     ok(false, 'the second chapter was never named');
