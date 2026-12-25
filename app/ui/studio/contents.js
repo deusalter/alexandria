@@ -1,11 +1,11 @@
 // The structure of a manuscript: its parts, its chapters and the scenes of the open one, each with a line as long as it
 // is. Going through it moves the page behind; moving something in it moves the words. Below it, the one chosen.
-import { offer } from '../js/mind/templates.js';
+import { offer, OPEN } from '../js/mind/templates.js';
 import { EditorSelection } from '../vendor/codemirror/state.js';
 import { h } from '../reader/set.js';
 import { lay, mark as only } from './rows.js';
-import { writeIn } from './blank.js';
-import { add, bodyOf, indexAt, joinUp, move, moveScene, places, reach, remove, rename, scenes, section, sections } from './text.js';
+import { beginIn, writeIn } from './blank.js';
+import { add, bodyOf, indexAt, joinUp, move, moveScene, places, reach, remove, rename, scenes, section, sectionOf, sections } from './text.js';
 import { carryScene } from './carry.js';
 
 // o: { host, view, draft, essay, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), goals(), want({ targetWords, targetDate, dayTarget }), share(), noteDay(), num(n), say(text, act), meta(), announce(words), undo(), redo(), onClose(from) }
@@ -24,17 +24,15 @@ export function makeContents(o) {
   const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get(rows[on]?.s.n)?.target, (n) => { draft.tell(rows[on].s.n, { target: n }); later(); });
   const button = (word, fn, key) => h('button', { type: 'button', title: key || null, onclick: fn }, word), off = button('Remove', () => take(), 'Delete'), runOn = button('Join', () => { const r = rows[on], t = r && joinUp(st(), r.i); if (!t) return; const before = 'c' + section(st(), r.i - 1).n; view.dispatch({ ...t, scrollIntoView: false }); draw(before); list.focus({ preventScroll: true }); o.say('Joined to the one before.', { word: 'Undo', fn: () => undone(r.key) }); }, 'Join to the chapter before');
   const card = h('div', { class: 'pp-card' }, name, about, h('div', { class: 'pp-acts' }, h('span', { class: 'pp-long' }, long, ' of ', chapterGoal), runOn, off));
-  // An empty chapter has your chapter templates lying in its card.
-  const chapter = () => { const r = rows[on]; return r && r.scene == null && r.s.kind === 'chapter' ? section(st(), r.i) : null; };
-  let wrote = null; // the chapter a template has just written, and where to begin in it
+  // An empty chapter has your chapter templates lying in its card. n: a chapter just made, wherever you have gone since.
+  const chapter = (n) => { if (n) return sectionOf(st(), 'chapter', n); const r = rows[on]; return r && r.scene == null && r.s.kind === 'chapter' ? section(st(), r.i) : null; };
   const names = offer('chapter', {
-    empty: () => { const s = chapter(); return !!s && !bodyOf(st(), s).trim(); },
-    vars: () => ({ chapter: chapter()?.title.trim(), manuscript: o.meta().title }),
-    give: (text, at, own) => {
-      const s = chapter(); if (!s) return;
-      const to = writeIn(view, s, text, at);
-      const now = chapter(); wrote = now && { n: now.n, to, text: bodyOf(st(), now) };
-      draw(rows[on].key); if (!own) list.focus({ preventScroll: true });
+    empty: (n) => { const s = chapter(n); return !!s && !bodyOf(st(), s).trim(); },
+    vars: () => ({ chapter: OPEN.chapter, manuscript: o.meta().title }),
+    give: (text, at, own, n) => {
+      const s = chapter(n); if (!s) return;
+      const { head } = st().selection.main; writeIn(view, s, text, at, { here: !own || (head >= s.body && head <= s.end) }); // at its name you stay there, and Enter goes on
+      draw(rows[on]?.key); if (!own) list.focus({ preventScroll: true });
     },
     back: () => list.focus({ preventScroll: true }),
   });
@@ -52,9 +50,9 @@ export function makeContents(o) {
     const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
     const put = (r, cls, said, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'dk-' + r.key, 'aria-label': said, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const s of all) {
-      const bare = !s.title.trim(), text = s.title.trim() || o.generic(s.i, state);
+      const bare = !s.title.trim(), words = bare && s.kind === 'chapter' ? first({ from: s.body, to: s.end }) : '', text = s.title.trim() || o.generic(s.i, state);   // one without a name is known by its first words
       if (s.kind === 'part') { put({ key: 'p' + s.n, s, i: s.i }, 'part' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), /^part\b/i.test(text) ? text : 'Part: ' + text, h('span', { class: 'pp-t' }, text)); continue; }
-      no++; const n = o.words(s), more = draft.more.get(s.n) || {}; put({ key: 'c' + s.n, s, i: s.i }, 'chapter' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), [(o.essay || bare ? '' : no + ' ') + text, more.summary, n ? `${o.num(n)} ${n === 1 ? 'word' : 'words'}` : 'empty'].filter(Boolean).join(', '), o.essay || bare ? null : h('span', { class: 'pp-n' }, String(no)), h('span', { class: 'pp-t' }, text, more.summary ? h('span', { class: 'pp-what' }, more.summary) : null, rule(n, most, more.target)), h('span', { class: 'pp-w' }, n ? o.num(n) : ''));
+      no++; const n = o.words(s), more = draft.more.get(s.n) || {}; put({ key: 'c' + s.n, s, i: s.i }, 'chapter' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), [(o.essay || (bare && !words) ? '' : no + ' ') + (words || text), more.summary, n ? `${o.num(n)} ${n === 1 ? 'word' : 'words'}` : 'empty'].filter(Boolean).join(', '), o.essay || (bare && !words) ? null : h('span', { class: 'pp-n' }, String(no)), h('span', { class: 'pp-t' }, words ? h('span', { class: 'pp-first' }, words) : text, more.summary ? h('span', { class: 'pp-what' }, more.summary) : null, rule(n, most, more.target)), h('span', { class: 'pp-w' }, n ? o.num(n) : ''));
       if (s.i === cur) { const l = scenes(state, s); if (l.length > 1 || key === `s${s.n}.0`) l.forEach((sc, k) => put({ key: 's' + s.n + '.' + k, s, i: s.i, scene: k, pos: sc.from }, 'scene', `Scene ${k + 1}: ${first(sc)}`, h('span', { class: 'pp-t' }, first(sc)))); }
     }
     lay(list, [...out, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && r.scene == null); choose(Math.max(0, at), keep ? 'nearest' : null); sums();
@@ -68,7 +66,7 @@ export function makeContents(o) {
   // Where it begins now: a name just written has moved what follows it.
   const head = (r) => { if (r.scene != null) return r.pos; const s = section(st(), r.i) || r.s; return s.kind === 'chapter' ? s.body : s.name; };
   // Into a chapter a template has just written you go to the place it left for you.
-  const into = (r) => { const s = r.scene == null && wrote?.n === r.s.n && section(st(), r.i); return s && bodyOf(st(), s) === wrote.text ? s.body + wrote.to : head(r); };
+  const into = (r) => (r.scene == null ? beginIn(st(), section(st(), r.i)) : null) ?? head(r);
   const see = (r) => o.go(head(r), { focus: false, y: r.scene != null ? 60 : undefined }), later = () => { clearTimeout(wait); wait = setTimeout(() => open && draw(rows[on]?.key), 140); };
   const step = (i) => { choose(i); clearTimeout(wait); wait = setTimeout(() => { if (open) { see(rows[on]); draw(rows[on].key); } }, 90); };
 
@@ -95,7 +93,7 @@ export function makeContents(o) {
   function leap(d) { if (!open || document.activeElement !== list || rows[on]?.scene == null) return false; was ||= o.spot(); shift(d, true); return true; }
   function fresh(kind) {
     const r = rows[on], state = st(), l = state.field(places); let after = r ? r.i : l.length - 1; if (kind === 'chapter' && r?.s.kind === 'part') after += reach(state, r.i) - 1; if (kind === 'part') while (after + 1 < l.length && l[after + 1].kind === 'chapter') after++;
-    const n = kind === 'part' ? draft.newPart() : draft.newN(); view.dispatch(add(state, after, kind, n)); draw((kind === 'part' ? 'p' : 'c') + n); see(rows[on]); name.focus(); if (kind === 'chapter') names.fill();
+    const n = kind === 'part' ? draft.newPart() : draft.newN(); view.dispatch(add(state, after, kind, n)); draw((kind === 'part' ? 'p' : 'c') + n); see(rows[on]); name.focus(); if (kind === 'chapter') names.fill(n);
   }
   // The word that was pressed goes away with its message: the list has the keys again.
   const undone = (key) => { o.undo(); wound(); if (open) { draw(key); list.focus({ preventScroll: true }); } };
@@ -140,6 +138,6 @@ export function makeContents(o) {
   function show(by) { from = by || null; was = o.spot(); trail = []; open = true; el.hidden = false; resize(); rows = []; draw(); o.noteDay(); rows[on]?.el.scrollIntoView({ block: 'center' }); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; if (el.contains(document.activeElement) && document.activeElement.matches('input, textarea')) document.activeElement.blur(); open = false; clearTimeout(wait); el.hidden = true; if (!quiet) o.onClose(from); else o.onClose(null); }
   // A chapter begun where you were writing starts with your template too.
-  const started = (n) => { draw('c' + n); if (rows[on]?.s.n === n) names.fill(); };
+  const started = (n) => { draw('c' + n); names.fill(n); };
   return { el, show, close, draw, leap, sums, later, resize, commit, started, get open() { return open; }, destroy() { clearTimeout(wait); el.remove(); } };
 }

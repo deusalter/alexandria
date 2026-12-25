@@ -72,7 +72,9 @@ const DRAW = {
     h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') }, big && on.before ? h('span', { class: 'mn-before' }, on.before) : null, h('mark', { class: 'hl k-' + (t.a.kind || 'mark') }, on.words), big && on.after ? h('span', { class: 'mn-before' }, on.after) : null),
     of(t.name, t.part),
   ],
+  // An agent's own, and beside it the words it is about, as they stand where you or a book wrote them.
   question: (t, big) => [
+    t.beside ? h('span', { class: 'mn-beside' }, h('span', { class: 'mn-words ' + (t.beside.yours ? 'mk-you' : 'mk-book') }, t.beside.yours ? runs(t.beside.words).map(r => (r.em ? h('em', null, r.text) : r.text)) : t.beside.words), of(t.beside.name, t.beside.part)) : null,
     h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.agent ? curly(t.words) : t.words) }),
     of(t.agent ? agentName(t.agent) : t.name, t.part),
   ],
@@ -150,7 +152,7 @@ function thread(el, big) {
 /** Your note stands in the margin at the height of the words you marked, as far as there is room. */
 function level(lead) {
   const at = lead.querySelector('mark.hl'), margin = lead.querySelector('.mn-margin'), note = margin && margin.querySelector('.mn-note'); if (!note) return;
-  margin.style.paddingTop = '';
+  margin.style.paddingTop = ''; if (margin.getBoundingClientRect().top > lead.querySelector('.mn-marked').getBoundingClientRect().bottom - 1) return; // on a narrow page it stands under them
   const free = margin.lastChild.getBoundingClientRect().top - [...margin.children].at(-2).getBoundingClientRect().bottom, by = at.getClientRects()[0].top - note.getBoundingClientRect().top;
   margin.style.paddingTop = Math.max(0, Math.min(by, free)) + 'px';
 }
@@ -192,7 +194,16 @@ export function mount(main, route, ctx) {
     Object.assign(page.dataset, { lead: formOf(book), side: made.side, rest: rest.length });
     if (formOf(book) === 'reading') { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }
     const under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
-    sheet.append(...(book.kind === 'writing' && made.side === 'r' ? [under, lead] : [lead, under])); // on the other side: your sentence breaks off at the foot of the page
+    const foot = book.kind === 'writing' && made.side === 'r' && !!under; // on the other side: your sentence breaks off at the foot of the page
+    /** Puts what leads and the rest in their order. What has the keyboard keeps it. */
+    const stand = narrow => {
+      const order = foot && !narrow ? [under, lead] : [lead, under], had = document.activeElement;
+      if (foot) page.dataset.side = narrow ? 'l' : 'r';
+      if (order[0].isConnected && (!order[1] || order[1].previousElementSibling === order[0])) return;
+      sheet.append(...order);
+      if (sheet.contains(had)) had.focus({ preventScroll: true });
+    };
+    stand(false);
     page.querySelectorAll('.mn-plate').forEach(el => el._draw());
     seen(made.things);
     // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the rule: what was found takes more of the width,
@@ -206,6 +217,9 @@ export function mount(main, route, ctx) {
     const open = rest.flatMap((el, i) => (el.matches('.mn-reading') ? [[el, made.things[i + 1]]] : [])); // books under the rule: only their words are drawn again
     // So many words each: your sentence under the rule, or a mark there, and your sentence where it leads; a passage that leads, and one under the rule; the two that were found.
     const STEPS = [[34, 90, 58, 32, 30], [34, 90, 42, 32, 30], [34, 90, 42, 32, 30, true], [26, 90, 42, 26, 22, true], [26, 70, 30, 22, 22, true], [18, 54, 30, 18, 16, true], [12, 40, 24, 14, 12, true], [12, 30, 18, 12, 12, true]], mine = its && !draft ? 1 : 0;
+    // The words a question is about are not set a second time where they stand on the page already.
+    const cited = page.querySelector('.mn-beside'), flat = s => s.replace(/\s+/g, ' ').trim();
+    const there = () => { if (cited) cited.hidden = things.some(el => !el.contains(cited) && flat(el.textContent).includes(flat(cited.firstChild.textContent))); };
     /** Lays the page out so, and says by how much it is too tall. */
     const over = ([under, first, most, few, ends, full]) => {
       sheet.classList.toggle('is-full', !!full); sheet.classList.remove('is-grown');
@@ -214,14 +228,18 @@ export function mount(main, route, ctx) {
       if (find) say(find, had, false, ends);
       if (passages) say(lead, book, true, most);
       for (const [el, t] of open) el.querySelector('.mn-text').replaceWith(DRAW[t.kind](t, false, true, few).at(-1));
-      ended(); fit(lead);
+      there(); ended(); fit(lead);
       return Math.max(0, lead.scrollHeight - lead.clientHeight - 1) + sheet.scrollHeight - sheet.clientHeight;
     };
     // The first that fits, or else the one that comes nearest to it. Of your own words no more is left out than wins room.
     const settle = () => {
-      let least = Infinity, best;
-      for (const step of STEPS) { const now = over(step); if (now < least) { least = now; best = step; } if (!now) break; }
-      if (best !== STEPS[0] || least) STEPS.some(step => over(best.with(mine, step[mine])) <= least);
+      const css = getComputedStyle(sheet), has = name => !!css.getPropertyValue(name).trim(), below = has('--below'); stand(below || has('--first')); // on a narrow page what leads comes first
+      if (below) over(STEPS[0]); // it is scrolled anyway: nothing is left out
+      else {
+        let least = Infinity, best;
+        for (const step of STEPS) { const now = over(step); if (now < least) { least = now; best = step; } if (!now) break; }
+        if (best !== STEPS[0] || least) STEPS.some(step => over(best.with(mine, step[mine])) <= least);
+      }
       sheet.classList.toggle('is-grown', lead.scrollHeight > lead.clientHeight + 1);
     };
     placed = () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); level(lead); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); };

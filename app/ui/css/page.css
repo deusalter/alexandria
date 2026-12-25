@@ -19,17 +19,20 @@ html[data-theme] .book .text-title.capitals.long { font-size: calc(38 * var(--u,
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */
 .book .blk { margin: 0; text-indent: var(--indent, 1.35em); text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
+.book:not(.ragged) :is(p.blk, .blk-quote) { word-spacing: var(--close, 0em); }   /* flow.js: a full line sets the words apart again */
 /* A chapter that runs from right to left turns the column, and a paragraph in another script itself; what stands beside keeps its side. Joined letters are not spaced, nor slanted by the computer. */
 .book[dir=rtl] { direction: ltr; } .book[dir=rtl] .column { direction: rtl; } .book :is(.blk, .text-head, .fnote):dir(rtl) { font-synthesis: none; } html .book :is(.blk, .text-head, .fnote):dir(rtl), html .book :is(.blk, .text-head, .fnote) :dir(rtl), html .book p.first:dir(rtl)::first-line { letter-spacing: 0 !important; }
 html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book .text-title:dir(rtl), html[data-theme] .book .blk-h:dir(rtl) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
-.book .quoted { text-indent: calc(var(--indent, 1.35em) - .34em); }
-.book .first.quoted, .book .break + .quoted { text-indent: -.34em; }
+.book .quoted { text-indent: calc(var(--indent, 1.35em) - var(--hang, .34em)); } .book .one { --hang: .2em; }
+.book .first.quoted, .book .break + .quoted { text-indent: calc(0em - var(--hang, .34em)); }
+.book .dash { white-space: nowrap; }
 .book .says { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
 .book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; line-height: 0; }
 .book .led { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; line-height: 0; }
 .book p.first::first-line { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: calc(.03em + var(--open-by, 0em)); }   /* --open-by: flow.js lets the letters out or in until the line is full */
+.book.spread p.drop { orphans: 3; }   /* no page ends beside the large letter */
 .book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: 3; margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
 
 .book .blk-h { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: calc(var(--line) * 1.1); text-align: start; text-indent: 0; margin: calc(var(--line) * 1.6) 0 calc(var(--line) * .4); break-after: avoid; }
@@ -37,7 +40,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
 .book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; }
-.book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; }
+.book .unbroken .line { white-space: nowrap; } .book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; } .book .stanza .line.quoted { text-indent: calc(-2.4em - var(--hang, .34em)); }
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
 .book .speech { text-indent: -1.35em; padding-inline-start: 1.35em; margin-bottom: calc(var(--line) * .25); }
@@ -52,9 +55,20 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .plate { --pic-h: 78vh; text-indent: 0; margin: var(--line) 0; text-align: center; text-align-last: center; break-inside: avoid; }
 .book .plate img { max-width: 100%; max-height: var(--pic-h); width: auto; height: auto; display: inline-block; vertical-align: top; }
 .book .plate.sized img { width: min(100%, var(--pic-w), calc(var(--pic-h) * var(--pic-form))); aspect-ratio: var(--pic-form); }
-html[data-light=day] .book .plate img { mix-blend-mode: multiply; }
-html[data-light=night] .book .plate img { filter: brightness(.86); }
+html[data-light=day] :is(.book .plate img, .near-pic) { mix-blend-mode: multiply; }
+html[data-light=night] :is(.book .plate img, .near-pic) { filter: brightness(.86); } html[data-light=night] .near-plate.closer .near-pic { filter: brightness(.82); }   /* a light one that fills the window glares */
 .book figcaption, .book caption { font-size: var(--t-2); line-height: var(--l-3); font-style: italic; color: var(--ink-soft); margin-top: var(--s-2); text-align: center; text-align-last: center; text-wrap: balance; }
+/* One that is larger than the column comes nearer: alone, on the paper of the book. */
+.book .plate img[role=button] { cursor: zoom-in; } .book .plate img.lent { opacity: 0; }   /* still there for the keyboard, which goes back to it before it has landed */
+.near-plate { position: absolute; inset: 0; z-index: 30; display: grid; grid-template-rows: minmax(0, 1fr) auto; color: var(--ink); outline: none; } .near-plate[hidden] { display: none; }
+.near-plate::before { content: ""; position: absolute; inset: 0; background: var(--leaf); }
+.near-stage { position: relative; overflow: hidden; touch-action: none; cursor: zoom-out; } .near-pic { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; cursor: zoom-in; }
+.near-plate.closer :is(.near-stage, .near-pic) { cursor: grab; } .near-plate .near-stage.held, .near-plate .held .near-pic { cursor: grabbing; }
+.near-foot { position: relative; display: grid; grid-template-columns: 1fr minmax(0, 38em) 1fr; column-gap: var(--s-3); align-items: center; min-height: calc(48 * var(--u, 1px)); padding: 0 calc(var(--edge, 52px) - var(--s-2)); }
+.near-foot button { justify-self: start; font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ink); white-space: nowrap; } .near-foot button:last-child { justify-self: end; } .near-foot button:hover { background: var(--wash-1); }
+.near-name { margin: 0; padding: var(--s-2) 0; font-family: var(--f-text); font-style: italic; font-size: var(--t-2); line-height: var(--l-2); color: var(--ink-soft); text-align: center; text-wrap: balance; max-height: calc(var(--l-2) * 4 + var(--s-4)); overflow: auto; }
+.near-plate::before, .near-foot { opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); } .near-plate.here::before, .near-plate.here .near-foot { opacity: 1; }
+.near-pic { transition: transform var(--m-2, 240ms) var(--ease), filter var(--m-2, 240ms) var(--ease); } .near-pic.still { transition: none; }
 .book .table { margin: var(--line) 0; text-indent: 0; overflow-x: auto; break-inside: avoid; }
 .book table { border-collapse: collapse; margin: 0 auto; font-size: var(--t-2); line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; text-align: start; border-block: 1.5px solid var(--ink); }
 .book th { font-weight: 400; font-style: italic; border-bottom: 1px solid var(--rule); } .book th, .book td { padding: var(--s-1) var(--s-3); text-align: start; vertical-align: top; }
@@ -120,10 +134,10 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .book.turned .column { column-width: var(--measure); column-gap: var(--fold, 0px); column-fill: auto; overflow: hidden; width: var(--open-w); padding: 0; }
 .book.turned .reading-body { grid-template-columns: var(--margin-w) var(--open-w) var(--margin-w); }
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
+.book.turned .text-head { padding-top: calc(var(--line) * (3 + var(--sink, 0))); }   /* --sink: so many lines lower, that it ends level with the page facing it (flow.js) */
 /* It reaches a little to the left, or it would cut off the numbers that stand there. */
 .book.turned .margin.right.brim { position: relative; left: calc(-22px * var(--ax-scale, 1)); margin-right: calc(-22px * var(--ax-scale, 1)); } .book.turned .margin.right.brim > * { left: 22px; }
-.book.turned .text-head { padding-top: calc(var(--line) * 3); }
-.book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; }   /* a hanging quotation mark would be cut at the edge */
+.book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; } .book.turned .stanza .line.quoted { text-indent: -2.4em; } .book.turned.verse .stanza .line.quoted { text-indent: calc(-2.4em - min(var(--hang, .34em), var(--verse, 0px))); }   /* a hanging quotation mark would be cut at the edge */
 .book.turned .plate { --pic-h: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }
 
@@ -204,8 +218,11 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .came-from { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; white-space: nowrap; opacity: .8; } .note-acts .came-from { margin-inline-end: var(--s-3); color: var(--ink-soft); opacity: 1; } .selbar .came-from { align-self: center; padding: 0 var(--s-3); font-size: var(--t-2); }
 .book .note:is(:focus-within, .held) .note-acts, .book .note:hover .note-acts { opacity: 1; pointer-events: auto; }
 .book .note.folded .note-acts { display: none; }
-.book mark.hl.lit { outline: none; text-decoration: underline; text-decoration-color: var(--p-you); text-decoration-thickness: 1px; text-underline-offset: .22em; }
+/* The mark whose note you are at: a firmer line, never a box around each of its lines. A theme that draws marks with a line of its own says how. */
+:where(.book) mark.hl.lit { outline: none; text-decoration: underline; text-decoration-color: var(--p-you); text-decoration-thickness: 1px; text-underline-offset: .22em; }
 .book .flash, .book mark.hl.flash { outline: none; animation: page-flash 1.4s ease-out; } @keyframes page-flash { 0%, 30% { background-color: color-mix(in srgb, var(--p-you) 24%, transparent); } }
+/* Without movement the light is there, and then it is not; it stands against the themes that stop everything that moves. */
+@media (prefers-reduced-motion: reduce) { .book .flash, .book mark.hl.flash { animation: page-lit 1.4s !important; } } @keyframes page-lit { from, to { background-color: color-mix(in srgb, var(--p-you) 24%, transparent); } }
 @property --came { syntax: '<number>'; inherits: true; initial-value: 0; } .book .came { --came: 24; animation: page-came 1.4s ease-out forwards; } @keyframes page-came { 0%, 30% { --came: 24; } 100% { --came: 0; } }   /* without motion the light is there, and then it is not */
 .came::highlight(page-came) { background-color: color-mix(in srgb, var(--p-you) calc(var(--came) * 1%), transparent); }
 .book::highlight(page-line) { background-color: color-mix(in srgb, var(--p-you) 11%, transparent); }

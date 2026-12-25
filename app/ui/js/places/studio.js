@@ -30,6 +30,8 @@ let deskNow = null;
 let wrote = false;
 let syncedDoc = null, syncedTitle = null;
 
+/** What you wrote last is in a manuscript, and no longer in a note (mind/folders.js). */
+const here = () => { if (store.get('last.note', null)) store.set('last.note', null); };
 function syncLive(force = false) {
   const view = now?.studio.view, id = now?.studio.id;
   if (!view || !id) return;
@@ -42,7 +44,7 @@ function syncLive(force = false) {
   x.title = title;
   x.chapters = sections(st).filter(s => s.kind === 'chapter').map(s => {
     const old = byN.get(s.n) || {}, body = bodyOf(st, s);
-    return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
+    return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', rawText: body, text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
   });
   emit('manuscripts:changed', { id });
 }
@@ -89,7 +91,7 @@ const context = shell => ({
   over: e => searching() || isShown('hand') || (askOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !!e.target.closest?.('.dlg')))),
   made: () => refresh(),
   unsaved,
-  kept(m) { wrote = true; const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
+  kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
 export function mount(main, route, shell) {
@@ -124,7 +126,7 @@ export function mount(main, route, shell) {
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { it.studio.commit?.(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {

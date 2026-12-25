@@ -5,6 +5,7 @@
 import { A, chapterOf, isChapter } from '../archive.js';
 import { KINDS, dayOf } from '../morning.js';
 import { bookName, workOf } from './things.js';
+import { known } from './compositions.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
 import { atDesk, book } from './desk.js';
@@ -104,6 +105,20 @@ export const LAID = {
     goes: () => (state.route.surface === 'library' ? null : '#library'),
     in: () => state.route.surface === 'library',
   },
+  // A picture of the graph (mind/pictures.js): { id }, or 'none'. graph, title and its maker are filled in here.
+  'graph.wear': {
+    as: 'worn',
+    check: p => {
+      if (p.id === 'none') p.id = null;
+      const c = p.id && known().find(x => x.id === p.id);
+      if (c) Object.assign(p, { graph: c.graph, title: c.title, maker: c.agent, made: c.made });
+      return p.id === null || p.title ? null : 'There is no such picture of your graph.';
+    },
+    said: p => (p.id ? `put “${p.title}” on your graph` : 'took the picture off your graph'),
+    short: p => (p.id ? `“${p.title}”` : 'your graph as it is'),
+    goes: () => '#graph',
+    in: () => state.route.surface === 'graph' && !state.route.arg,
+  },
   'morning.compose': {
     as: 'morning',
     check: p => {
@@ -112,7 +127,7 @@ export const LAID = {
       if (!kinds.includes(lead) || !Array.isArray(order) || order.length > 3 || order.some(k => !kinds.includes(k))) return `The page holds up to four of these: ${kinds.join(', ')}.`;
       if (found && A.typeOf(found) !== 'discovery') return `“${found}” is not a discovery of yours.`;
       if (s ? !real(s.ref) || !String(s.quote || '').trim() : lead === 'passage') return 'That passage is not in your archive.';
-      return q && !(String(q.text || '').trim() && hrefFor(q.about)) ? 'That question is about nothing in your archive.' : null;
+      return q && !(String(q.text || '').trim() && String(q.words || '').trim() && hrefFor(q.about)) ? 'That question is about nothing in your archive.' : null;
     },
     said: () => 'composed the morning page',
     short: () => 'the morning page',

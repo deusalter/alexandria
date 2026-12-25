@@ -1,7 +1,7 @@
 /* Adding books, papers and folders of them. The files wait in the archive's own queue, so you can go on reading,
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
-import { emit } from './bus.js';
+import { afterYou, emit, pressing } from './bus.js';
 import { h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
@@ -93,9 +93,10 @@ function hear(item) {
         for (const k of ['names', 'named', 'noted', 'removed']) hlSummary[k] += Number(item.highlights[k]) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
         if (item.highlights.placed > 0 || item.highlights.noted > 0) { hlDirty = true; soon(); }
-        if (item.highlights.waiting > 0 || item.highlights.named > 0) emit('highlights:wait');
+        if (item.highlights.waiting > 0 || item.highlights.named > 0 || item.highlights.noted > 0) emit('highlights:wait');
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
+        if (item.marks) { again.moved += item.marks.moved; again.waiting += item.marks.waiting; again.works.push(item.work.id); }
       }
     }
   } else queue.set(item.id, item);
@@ -118,7 +119,7 @@ let shown = 0, newly = true; // newly: the next that comes is taken in hand, the
 async function show() {
   clearTimeout(fresh); fresh = 0;
   if (shown === added.length && !hlDirty) return;
-  const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
+  const first = newly && added[shown]; if (first) newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
   await bring(first);
 }
@@ -128,7 +129,7 @@ export async function bring(first) {
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
   // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.
   const page = document.querySelector('#main .page');
-  for (let i = 0; menuOpen() || (i < 20 && document.querySelector('#main :active')); i++) await new Promise(done => setTimeout(done, 150));
+  while (menuOpen() || pressing('#main')) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
   if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
   if (document.activeElement?.classList.contains('adding-url-in')) return;
@@ -152,6 +153,15 @@ function highlightsLine(h) {
   if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : h.removed > 0 ? 'You removed those highlights.' : 'No highlights found in that file.';
   return parts.join(' ');
 }
+let again = { moved: 0, waiting: 0, works: [] }; // your marks, on books that were read in again
+const marksLine = m => [m.moved && `${count(m.moved, 'mark')} moved to ${m.moved === 1 ? 'its' : 'their'} words.`, m.waiting && (m.waiting === 1 ? '1 mark waits for its place.' : `${count(m.waiting, 'mark')} wait for their place.`)].filter(Boolean).join(' ');
+/** Your marks on these books go back to where they were ('back'), or to their words once more ('on'). */
+export async function marksGo(works, go) {
+  try {
+    for (const id of works) await api('POST', `/api/works/${encodeURIComponent(id)}/marks`, { go });
+    await refresh(); if (state.route.surface === 'library') redraw(); if (go === 'back') toast('Where they were.', 12000, { label: 'Undo', run: () => marksGo(works, 'on') });
+  } catch (e) { toast(e.message, 6000); }
+}
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
 function settle() {
   clearTimeout(closing);
@@ -160,14 +170,14 @@ function settle() {
     if (waiting()) return;
     if (events) { events.abort(); events = null; }
     // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
-    const there = !!line, drawn = show(), n = added.length, heard = hlSummary;
-    added = []; shown = 0;
+    const there = !!line, drawn = show(), n = added.length, heard = hlSummary, marks = again;
+    added = []; shown = 0; again = { moved: 0, waiting: 0, works: [] };
     hlSummary = noHighlights();
     await drawn;
     const elsewhere = !there && !line, left = asked().length;
-    const hlNote = highlightsLine(heard), wait = heard.waiting;
-    const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
-    if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : null);
+    const hlNote = highlightsLine(heard), wait = heard.waiting || marks.waiting;
+    const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, marksLine(marks), (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
+    if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : marks.moved ? { label: 'Step back', run: () => marksGo(marks.works, 'back') } : null);
     tell();
   }, 200);
 }
@@ -251,9 +261,12 @@ export function addFrom(onUrl) {
   word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
 }
-/** How many highlights wait for their book: the last that is known, and told(n) once the server has said. */
+/** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */
+export const lost = () => A.annotations.filter(a => a.waits && A.get(a.workId));
+export const waitsFor = () => (lost().length && lost().length >= howMany.last ? 'Waiting for their place' : 'Waiting for their book');
+/** How many highlights wait, for their book or their place in it: the last that is known, and told(n) once the server has said. */
 export function howMany(told) {
-  api('GET', '/api/import/highlights/waiting').then(got => told(howMany.last = got.total)).catch(() => {});
+  api('GET', '/api/import/highlights/waiting').then(got => told(howMany.last = got.total + lost().length)).catch(() => {});
   return howMany.last || 0;
 }
 

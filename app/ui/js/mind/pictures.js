@@ -7,26 +7,35 @@ import { h, picture } from '../dom.js';
 import { onKey } from '../keys.js';
 import { choice, markChoice, toast } from '../pieces.js';
 import { go } from '../router.js';
+import { state } from '../state.js';
 import { store } from '../store.js';
-import { PAINTED, all, forgive, make, making, onChange, pictureOf, takeIn, throwAway, toHandOn, wear, worn } from './compositions.js';
+import { PAINTED, all, forgive, make, making, onChange, pictureOf, takeIn, throwAway, toHandOn } from './compositions.js';
 import { pictures } from './easel.js';
 
 const BLANK = 'blank';
-let place = null, // while it is open: { show(c, words) }
+let place = null, // while it is open: { show(c, words), fly }
   last = null, // the sheet you had before you
   wish = ''; // written, and not yet given to an agent
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** An agent paints one: { agent, graph, wish }. It is shown where you look, or you are told, if you have gone elsewhere. */
-async function paint(what) {
+async function paint(what, then = () => {}) {
   store.set('lastAgent', what.agent);
   const c = await make(what);
   if (!c && !making?.failed) return; // you stopped it
   last = c ? c.id : BLANK;
   if (c && what.wish === wish.trim()) wish = ''; // it has been granted
-  if (place) return c ? place.show(c, `${c.title} is done.`) : place.failed(making.failed);
+  if (place) return c ? then(c, await place.show(c, `${c.title} is done.`)) : place.failed(making.failed);
   const words = c ? `${agentName(c.agent)} has painted “${c.title}” of your graph.` : making.failed;
-  toast(words, 9000, { label: 'See it', run: () => go('#graph/pictures') });
+  toast(words, 9000, { label: 'See it', run: () => (go('#graph/pictures'), c && then(c)) });
+}
+/** The same, asked for in words: you see it come about, and then your graph wears it. wear(id, from) puts it on. */
+export function paintFor(what, wear) {
+  const from = state.route.hash;
+  forgive();
+  if (!place) go('#graph/pictures');
+  paint(what, (c, img) => setTimeout(() => place && last === c.id && (place.fly(c, img), wear(c.id, from)), 1600)); // long enough to have seen it
+  place?.watch(); // you may have been at another picture
 }
 
 // ---------- your graph in pencil ----------
@@ -54,8 +63,8 @@ const WATER = `<svg class="unseen" aria-hidden="true"><filter id="sh-water" x="0
 <feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="3" seed="3" result="fine"/><feDisplacementMap in="run" in2="fine" scale="16" xChannelSelector="G" yChannelSelector="R"/><feGaussianBlur stdDeviation=".8"/>
 </filter></svg>`;
 
-/** The place. flown(c, img) is called with the picture you wear, before the graph opens. */
-export function picturesPlace(main, flown) {
+/** The place. graph: { dressed() the picture your graph has on, puts(c, img) your choice of one, takesOff(), fly(c, img) }. */
+export function picturesPlace(main, graph) {
   const strip = h('ol', { class: 'sheets', tabindex: '-1', 'aria-label': 'Pictures of your graph' }),
     said = h('p', { class: 'unseen', 'aria-live': 'polite' }),
     root = h('div', { class: 'page mind pictures' }, h('h1', { class: 'unseen' }, 'Pictures of your graph'), strip, said);
@@ -94,6 +103,7 @@ export function picturesPlace(main, flown) {
   strip.addEventListener('scroll', () => {
     clearTimeout(resting);
     resting = setTimeout(() => {
+      if (gone) return; // its last word comes when the place has been left, and would send you to the first sheet next time
       const x = strip.scrollLeft;
       const near = [...strip.children].reduce((a, b) => (Math.abs(middle(b) - x) < Math.abs(middle(a) - x) ? b : a), strip.firstChild);
       if (near) settle(near.dataset.id);
@@ -154,7 +164,7 @@ export function picturesPlace(main, flown) {
   }
   function fill(s) {
     const { c } = s,
-      on = worn()?.id === c.id;
+      on = graph.dressed()?.id === c.id;
     s.foot.replaceChildren(
       h(
         'h2',
@@ -173,14 +183,13 @@ export function picturesPlace(main, flown) {
         h('button', { type: 'button', class: 'mbt', onclick: () => discard(s) }, 'Throw away'),
         h('button', { type: 'button', class: 'mbt', onclick: () => handOn(c) }, 'Hand on'),
         on
-          ? h('button', { type: 'button', class: 'mbt', onclick: () => wear(null) }, 'Take off')
+          ? h('button', { type: 'button', class: 'mbt', onclick: () => graph.takesOff() }, 'Take off')
           : h('button', { type: 'button', class: 'mbt main', onclick: () => put(c) }, 'Wear'),
       ),
     );
   }
   function put(c) {
-    wear(c);
-    flown(c, sheets.get(c.id)?.img);
+    graph.puts(c, sheets.get(c.id)?.img);
     go('#graph');
   }
   async function handOn(c) {
@@ -198,12 +207,18 @@ export function picturesPlace(main, flown) {
       i = ids.indexOf(s.c.id),
       next = ids[i + 1] || ids[i - 1];
     try {
+      const on = graph.dressed()?.id === s.c.id;
       const undo = await throwAway(s.c);
+      if (on) graph.takesOff();
       toast(`“${s.c.title}” is in the trash.`, 8000, {
         label: 'Undo',
         run: () =>
           undo().then(
-            c => ((last = c.id), place?.show(c)),
+            c => {
+              last = c.id;
+              if (on) graph.puts(c);
+              place?.show(c);
+            },
             e => toast(e.message),
           ),
       });
@@ -375,7 +390,7 @@ export function picturesPlace(main, flown) {
   draw().then(
     () => {
       if (gone) return;
-      const first = making && !making.failed ? BLANK : [last, worn()?.id, order()[1], BLANK].find(id => sheets.has(id));
+      const first = making && !making.failed ? BLANK : [last, graph.dressed()?.id, order()[1], BLANK].find(id => sheets.has(id));
       at = null;
       bring(first, { slow: false });
       root.dataset.ready = '';
@@ -385,12 +400,19 @@ export function picturesPlace(main, flown) {
   );
 
   const mine = (place = {
+    fly: graph.fly,
     /** One that has just been kept. words: said once it is there, when it is the sheet you were waiting at. */
     async show(c, words) {
       await draw();
       if (gone) return;
       bring(c.id, { slow: !words });
       if (words) said.textContent = words;
+      return sheets.get(c.id)?.img;
+    },
+    /** The sheet that is being painted, in the middle and under your hand: before the first time it asks you something. */
+    watch() {
+      bring(BLANK);
+      strip.focus({ preventScroll: true });
     },
     /** Said where you were waiting for it; anywhere else you are told. */
     failed(words) {
