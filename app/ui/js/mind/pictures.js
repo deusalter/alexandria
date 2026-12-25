@@ -177,8 +177,10 @@ export function picturesPlace(main, graph) {
 
   // ---------- a sheet ----------
   function sheet(c) {
-    const look = { class: 'sh-pic', draggable: 'false' },
-      img = c.plain ? h('img', { ...look, alt: '' }) : picture(today.get(c.id) || pictureOf(c), look),
+    const look = { class: 'sh-pic', draggable: 'false', alt: '' },
+      now = today.get(c.id),
+      // one that was drawn here is in this window already: the page may show it, and may not fetch it
+      img = c.plain ? h('img', look) : now?.startsWith('blob:') ? h('img', { ...look, src: now }) : picture(now || pictureOf(c), look),
       el = h('li', { class: 'sh', 'data-id': c.id, 'aria-label': c.plain ? c.title : `${c.title}, ${agentName(c.agent)}` }, img),
       foot = h('div', { class: 'sh-foot' });
     img.addEventListener('click', () => (at === c.id ? put(c) : bring(c.id)));
@@ -342,7 +344,10 @@ export function picturesPlace(main, graph) {
         oninput: () => (wish = line.value),
         onkeydown: e => {
           if (e.key === 'Enter') who.querySelector('button')?.click();
-          else if (e.key === 'ArrowRight' && !line.value) step(1);
+          else if (e.key === 'ArrowRight' && !line.value) {
+            e.preventDefault(); // or the strip goes on to the one after
+            step(1);
+          }
         },
       }),
       title = h('h2', { class: 'sh-title', hidden: true }),

@@ -206,6 +206,7 @@ html[data-theme=fairsheet] .place-title .ep {
   margin-left: 14px;
 }
 
+@media (min-width: 1200px) { html[data-theme=fairsheet]:not([data-surface=reader], [data-surface=studio], [data-surface=graph]) body.hand-open .fs-neatline { right: calc(var(--hand-w) + 8px); } }
 /* ── Ornament slot: the Admiralty double neat line. It is measured from the bar, so its four sides are alike;
       the minutes are laid from the middle of each side, so its four corners are too ───── */
 .fs-neatline {
@@ -259,6 +260,11 @@ html[data-theme=fairsheet] .place-title .ep {
 @media (max-width: 1180px) {
   .fs-coast { display: none; }
 }
+/* Half a page has half the coast, and the foot, that has little room there, keeps all its words clear of it. */
+body:has(.desk-host.tight) .fs-coast { width: calc(22px * var(--ax-scale, 1)); }
+@media (min-width: 1181px) {
+  html[data-theme=fairsheet] { --foot-start: calc(26px * var(--ax-scale, 1)); }
+}
 body:has(:is(.page-panel, .desk-panel):not([hidden])) .fs-coast-l { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
 .fs-coast .c-sh2 { fill: var(--fs-shoal2); }
 .fs-coast .c-sh1 { fill: var(--fs-shoal); }
@@ -282,7 +288,7 @@ html[data-theme=fairsheet] .st-book { text-align: center; }
 .fs-isle .sh1 { fill: var(--fs-shoal2); } .fs-isle .sh2 { fill: var(--fs-shoal); stroke: var(--fs-isob); stroke-width: .6; } .fs-isle .land { fill: var(--fs-land); }
 .fs-isle .islet { stroke: var(--ink); stroke-width: 1; } .fs-isle .hill { fill: none; stroke: var(--ink); stroke-width: .6; opacity: .5; } .fs-isle .coast { fill: none; stroke: var(--ink); stroke-width: 1.7; } .fs-isle .coast.pecked { stroke-width: 1.2; stroke-dasharray: 2.5 3; }
 .fs-isle .sound { fill: var(--ink); }
-.fs-shoal { display: block; box-sizing: border-box; margin: 0 14%; border: 1px dashed var(--ink-soft); border-radius: 50%; }
+.fs-shoal { display: block; box-sizing: border-box; margin: 0 14%; border: 1px dashed var(--ink-soft); border-radius: 50%; transform: scale(.9); }
 .fs-title { display: block; padding: 0 calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; line-height: 1.16; text-wrap: balance; }
 .fs-author { display: block; margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }
 html[data-theme=fairsheet] .st-book:hover .fs-title { color: var(--accent); }
@@ -407,10 +413,8 @@ html[data-theme=fairsheet] mark.hl.k-crossref {
 html[data-theme=fairsheet] mark.hl.k-question {
   text-decoration-thickness: 1.4px;
 }
-html[data-theme=fairsheet] mark.hl.lit,
-html[data-theme=fairsheet] .flash {
-  outline: 1.5px solid var(--ink);
-  outline-offset: 2px;
+html[data-theme=fairsheet] mark.hl.lit {
+  text-decoration-thickness: 2.2px;
 }
 
 html[data-theme=fairsheet] .note {
@@ -636,7 +640,7 @@ html[data-theme=fairsheet] .tether.a-antigravity {
 }
 
 /* Asked span in text: horizontal broken magenta rule */
-html[data-theme=fairsheet] .asked {
+html[data-theme=fairsheet] .asked:is([data-agent=claude], [data-agent=codex], [data-agent=antigravity]) {
   text-decoration: none;
   padding-bottom: 2px;
   -webkit-box-decoration-break: clone;
@@ -964,12 +968,6 @@ html[data-theme=fairsheet] #hand {
   background: var(--leaf);
   border-color: var(--ink);
   font-family: var(--f-label);
-}
-html[data-theme=fairsheet] #hand .he {
-  border-left: 2px dashed var(--p-claude);
-}
-html[data-theme=fairsheet] #hand .he[data-agent=codex] {
-  border-left-style: dotted;
 }
 html[data-theme=fairsheet] #hand .he.st-stepped-back,
 html[data-theme=fairsheet] #hand .he.st-superseded,

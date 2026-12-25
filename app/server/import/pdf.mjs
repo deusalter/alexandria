@@ -173,7 +173,8 @@ function parsePdfMetadata(metaObj, filename) {
   };
 
   const INTERNAL_CODE_RE = /^[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,}$/;
-  const isInternalCode = (s) => INTERNAL_CODE_RE.test(s) && /[0-9:/_]/.test(s);
+  const STANDARD_TITLE_RE = /^(?:ISO|IEC|IEEE|RFC|ANSI|ASTM|DIN|NIST|FIPS|BS|EN|JIS)-\d/i;
+  const isInternalCode = (s) => INTERNAL_CODE_RE.test(s) && /[0-9:/_]/.test(s) && !STANDARD_TITLE_RE.test(s);
   const NOISY_PDF_TITLE_RE = /^(?:untitled|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+)$/i;
   const NOISY_PDF_AUTHOR_GENERIC_RE = /^(?:user|admin|administrator|owner|author|default|unknown|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+)$/i;
   const NOISY_PDF_AUTHOR_HANDLE_RE = /^[a-z][a-z0-9._-]*\d+[a-z0-9._-]*$/;
@@ -722,6 +723,21 @@ const PERSIAN_RE = /[پچژگ]/g;
 const OTHER_ARABIC_SCRIPT_RE = /[\u0671-\u067D\u067F-\u0685\u0687-\u0697\u0699-\u06A8\u06AA-\u06AE\u06B0-\u06BD\u06BF\u06C1-\u06CB\u06CD-\u06D3\u06D5]/g;
 
 /**
+ * The figures of Persian and Urdu that look like the Arabic ones are named as those by some fonts, and only ۴, ۵ and ۶
+ * come in as themselves: "١٣٩۵". Then all of them are Persian. Where a book has the Arabic ٤, ٥ or ٦ too, those are that
+ * stand in one number with a Persian one, and a number that could be either goes with by far the most.
+ */
+function figuresOfOneScript(lines) {
+  const all = lines.map((l) => l.text || '').join('\n');
+  if (!/[۴-۶]/.test(all) || !/[٠-٩]/.test(all)) return;
+  const persian = (t) => t.replace(/[٠-٩]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x90));
+  const count = (re) => (all.match(re) || []).length;
+  const arabic = count(/[٤-٦]/g);
+  const most = count(/[۴-۶]/g) >= arabic * 4;
+  for (const l of lines) if (l.text) l.text = arabic ? l.text.replace(/\p{Nd}(?:[٫٬.,:/–—-]?\p{Nd})*/gu, (n) => ((most || /[۴-۶]/.test(n)) && !/[٤-٦]/.test(n) ? persian(n) : n)) : persian(l.text);
+}
+
+/**
  * Some fonts draw Arabic letters with the signs of Urdu and Persian ones that look the same, and the PDF then names
  * those, so that a word is not found by what you type (ھ for ه, ک for ك, ی for ي). They are put right in Arabic, and ھ
  * in Persian. Urdu, Kurdish and others write these letters themselves: there nothing is changed. A few foreign names in
@@ -729,8 +745,9 @@ const OTHER_ARABIC_SCRIPT_RE = /[\u0671-\u067D\u067F-\u0685\u0687-\u0697\u0699-\
  * Where a book mostly has the Arabic ك or ي its font names them rightly, and a ک or ی is what somebody wrote.
  */
 export function normalizeArabicLookalikesInPages(pages, language) {
-  if (/^(?:ur|ps|sd|ckb|ku|ug|pa)$/i.test(language || '')) return;
   const lines = pages.flatMap((p) => p.lines);
+  figuresOfOneScript(lines);
+  if (/^(?:ur|ps|sd|ckb|ku|ug|pa)$/i.test(language || '')) return;
   const all = lines.map((l) => l.text || '').join('\n');
   const count = (re) => (all.match(re) || []).length;
   const letters = count(ARABIC_LETTER_RE);
@@ -746,6 +763,119 @@ export function normalizeArabicLookalikesInPages(pages, language) {
     if (turnYeh) l.text = l.text.replace(yeh, 'ي');
     if (turnKaf) l.text = l.text.replace(/ک/g, 'ك');
   }
+}
+
+const RTL_MARKS_RE = /^[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED]+$/;
+/** The order they are written in: what makes the letter (a dot of ש, a dagesh, a shadda, a hamza) before its vowel. */
+const markRank = (c) => (/[\u05C1\u05C2]/.test(c) ? 0 : /[\u05BC\u0651\u0654\u0655]/.test(c) ? 1 : 2);
+
+/**
+ * The signs over and under Arabic and Hebrew letters (vowels, shadda, dagesh, the hamza of ۀ) are drawn by themselves,
+ * without a width, a little higher or lower than the line. Each is written after the letter it is drawn on, and does not
+ * stand among the words as a piece of its own. It begins at the left end of its letter, or a hair before it. One that
+ * lies on no letter is left where it was. blanks: the spaces the page draws, which say where a word ends.
+ */
+export function marksOnLetters(items, blanks = []) {
+  const out = [];
+  const marks = [];
+  const loose = new Set();
+  for (const it of items) {
+    const str = normalizeArabicPresentationForms(it.str).replace(/\s+/g, '');
+    if (RTL_MARKS_RE.test(str) && it.width < it.height * 0.1) marks.push({ it, str, next: out.length });
+    else {
+      // A letter named together with its sign is turned round with it: the sign then stands before the letter.
+      const turned = isRtlItem(it) && (/[\u0591-\u05C7]/.test(it.str) || /^\p{M}/u.test(str));
+      out.push({ ...it, str: turned ? lettersFirst(it.str) : normalizeArabicPresentationForms(it.str).replace(/ (?=[\u064B-\u0652])/g, '') }); // ﻻ is two letters, and either can have a sign
+      // One letter that is drawn after its sign is measured from the sign. A word is not, though a sign may end it.
+      if (isRtlItem(it) && /^\p{M}*\p{L}\p{M}+$/u.test(str)) loose.add(out.at(-1));
+    }
+  }
+  const letters = out.filter((it) => hasLetter(it) && RTL_ITEM_CHAR_RE.test(it.str));
+  const rows = new Map();
+  const put = (it) => {
+    const y = Math.round(it.y);
+    if (!rows.has(y)) rows.set(y, []);
+    rows.get(y).push(it);
+  };
+  letters.forEach(put);
+  const spaces = new Set(blanks.map((it) => ({ ...it })));
+  spaces.forEach(put);
+  const near = (it) => {
+    const found = [];
+    const reach = Math.ceil(it.height * 0.6);
+    for (let y = Math.round(it.y) - reach; y <= Math.round(it.y) + reach; y++) for (const h of rows.get(y) || []) if (h !== it) found.push(h);
+    return found;
+  };
+  // Such a letter lies too far to one side, and too high or too low. Its line is that of what stands beside it. Where a
+  // page draws its spaces, it stands against the letter or the space before it, or against the letter after it.
+  const middle = (o) => (o.x + o.x1) / 2;
+  const beside = (it) => {
+    const all = near(it).filter((o) => Math.abs(middle(o) - middle(it)) < it.height * 0.6 + (o.x1 - o.x + it.x1 - it.x) / 2);
+    const right = all.filter((o) => middle(o) > middle(it)).sort((p, q) => p.x - q.x)[0];
+    const left = all.filter((o) => middle(o) < middle(it)).sort((p, q) => q.x1 - p.x1)[0];
+    return { right, left, over: right ? it.x1 - right.x : -Infinity, room: left ? it.x - left.x1 : Infinity };
+  };
+  const settle = (it, by) => {
+    if (by < it.height * 0.6) Object.assign(it, { x: it.x - by, x1: it.x1 - by });
+    loose.delete(it);
+  };
+  const inTurn = [...loose].sort((p, q) => q.x - p.x);
+  for (const it of inTurn) {
+    const { right, left } = beside(it);
+    const firm = [right, left].find((o) => o && !loose.has(o));
+    if (!firm || firm.y === it.y) continue;
+    const y = Math.round(it.y);
+    rows.set(y, rows.get(y).filter((o) => o !== it));
+    it.y = firm.y;
+    put(it);
+  }
+  for (const it of inTurn) {
+    const { right, over } = beside(it);
+    if (!right || loose.has(right)) continue;
+    if (spaces.size ? Math.abs(over) < it.height * 0.34 : over > -0.3) settle(it, spaces.size || over > 0.5 ? over : 0);
+  }
+  for (const it of inTurn.reverse()) {
+    if (!loose.has(it)) continue;
+    const { left, room } = beside(it);
+    // Where no space is drawn, room may be one between two words.
+    settle(it, spaces.size && left && !spaces.has(left) && !loose.has(left) && Math.abs(room) < it.height * 0.34 ? room : 0);
+  }
+  if (!marks.length) return out;
+  const under = (it, h, hair = it.height * 0.08) => it.x >= h.x - hair && it.x < h.x1 - it.height * 0.08;
+  for (const m of marks) {
+    for (const h of near(m.it)) {
+      if (!spaces.has(h) && under(m.it, h) && (!m.host || Math.abs(h.y - m.it.y) < Math.abs(m.host.y - m.it.y))) m.host = h;
+    }
+  }
+  // Most pages draw a sign right before its letter. There the order tells more than the place: Tahoma sets the signs of
+  // narrow letters to the left of them.
+  const before = marks.filter((m) => m.host && m.host === out[m.next]).length > marks.filter((m) => m.host && m.host === out[m.next - 1]).length * 2;
+  const on = new Map();
+  for (const { it, str, next, host: at } of marks) {
+    const drawn = before && near(it).includes(out[next]) && under(it, out[next], it.height * 0.25);
+    const host = drawn ? out[next] : at;
+    if (!host) {
+      out.push(it);
+      continue;
+    }
+    const count = host.str.match(/\P{M}\p{M}*/gu).length;
+    const fromLeft = Math.min(count - 1, Math.max(0, Math.floor(((it.x - host.x) / Math.max(0.1, host.x1 - host.x)) * count)));
+    if (!on.has(host)) on.set(host, []);
+    on.get(host).push({ str, n: isRtlItem(host) ? count - 1 - fromLeft : fromLeft });
+  }
+  return out.map((it) => {
+    if (!on.has(it)) return it;
+    const own = it.str.match(/\P{M}\p{M}*/gu);
+    for (const { str, n } of on.get(it)) own[n] += str;
+    return { ...it, str: own.map((l) => l[0] + [...l.slice(1)].sort((a, b) => markRank(a) - markRank(b)).join('')).join('') };
+  });
+}
+
+function lettersFirst(str) {
+  const turn = (_, signs, letter) => letter + [...signs].reverse().join('');
+  if (/^\s*\p{M}/u.test(str)) return str.replace(/(\p{M}+)(\p{L})/gu, turn);
+  // Inside a word only these are sure: the dot of a ש after another letter, and the vowel of וֹ.
+  return str.replace(/(?<!ש\p{M}*)(\p{M}*[\u05C1\u05C2]\p{M}*)(ש)/gu, turn).replace(/(\u05B9)(ו)(?!\p{M})/gu, turn);
 }
 
 function isRtlItem(it) {
@@ -774,11 +904,11 @@ export function mirrorPage(items, pageW) {
 
 const hasWord = (it) => /[\p{L}\p{N}]/u.test(it.str || '');
 const hasLetter = (it) => /\p{L}/u.test(it.str || '');
-const NUMBER_SIGN_RE = /^[.,:/%+\-]+$/;
+const NUMBER_SIGN_RE = /^[.,:/%+\-٫٬]+$/;
 const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const NUMBERS_ONLY_RE = /^[\p{Nd}.,:;!…/%+\-–—٪٫٬،؛؟۔ ]*\p{Nd}[\p{Nd}.,:;!…/%+\-–—٪٫٬،؛؟۔ ]*$/u;
 /** Runs from the right: what is written so, but no number, whose figures stand from the left in every script. */
-const runsRight = (it) => isRtlItem(it) && !NUMBERS_ONLY_RE.test(it.str || '');
+const runsRight = (it) => isRtlItem(it) && !NUMBERS_ONLY_RE.test(it.str || '') && !/^[٫٬]$/.test(it.str);
 
 /** Whether two things on a line stand next to each other without a space between them. */
 const touching = (a, b) => leftOf(b) - rightOf(a) < Math.max(1.2, Math.max(a.height, b.height) * 0.15);
@@ -791,16 +921,36 @@ const touching = (a, b) => leftOf(b) - rightOf(a) < Math.max(1.2, Math.max(a.hei
  */
 function asRead(run, arabic) {
   const out = run.map((it) => ({ ...it }));
-  const [, ending, rest] = /^\s*([.,:;!?…،؛؟۔]+)(?=[\p{L}\p{N}])(.*)$/su.exec(out[0].str) || [];
+  const [, ending, rest] = /^\s*([.,:;!?…،؛؟۔]+)(?=[\p{L}\p{N}٪])(.*)$/su.exec(out[0].str) || [];
   if (ending) out[0].str = rest;
   for (const it of out) {
     if (!NUMBERS_ONLY_RE.test(it.str)) continue;
     const [, numbers, after] = /^(.*?)([.,:;!?…،؛؟۔]*\s*)$/su.exec(it.str);
-    const between = isRtlItem(it) ? /(?<=[\p{Nd}%٪])([–—])(?=\p{Nd})/u : arabic ? /( *[–—] *| +[-+] +| +|(?<=[\p{Nd}%])[-+](?=\p{Nd}))/u : /( *[–—] *| +[-+] +| +)/;
-    it.str = numbers.split(between).reverse().join('') + after;
+    const between = isRtlItem(it) ? /(?<=[\p{Nd}%٪])([–—])(?=\p{Nd})/u : arabic ? /( *[–—] *| +[-+] +| +[،؛]| +|(?<=[\p{Nd}%٪])[-+](?=[\p{Nd}٪]))/u : /( *[–—] *| +[-+] +| +)/;
+    const parts = numbers.split(between).map((part, i) => (i % 2 ? [...part].reverse().join('') : part));
+    it.str = parts.reverse().join('') + after;
   }
   if (ending) out.at(-1).str += ending;
   return out;
+}
+
+/**
+ * A number that comes in pieces, as one. Arial draws Persian figures with the signs of the Arabic ones, but for ۴, ۵ and
+ * ۶, and the PDF then names some of a number's figures Arabic and some Persian: "۵–" stands between "١٣٩" and "١٣٩٠".
+ * Put together as they stand on the page they are read like any other number. One of another size is a note's mark.
+ */
+function oneNumber(run) {
+  if (run.length < 2 || !run.every((it) => !it.isSuper && Math.abs(it.height - run[0].height) < run[0].height * 0.1)) return run;
+  // The PDF's reader has turned what is named Arabic, but for a long dash: here it is as it was drawn.
+  const drawn = (it) => {
+    if (!isRtlItem(it)) return it.str;
+    const [, numbers, after] = /^(.*?)([.,:;!?…،؛؟۔]*)\s*$/su.exec(it.str);
+    return after + numbers.split(/([-+])/).reverse().join('');
+  };
+  const [first, last] = [run[0], run.at(-1)];
+  const whole = { ...first, str: run.map(drawn).join(''), dir: 'ltr', x: Math.min(first.x, last.x), x1: Math.max(first.x1, last.x1) };
+  if (first.at !== undefined) Object.assign(whole, { at: first.at, at1: last.at1 });
+  return [{ ...whole, width: whole.x1 - whole.x }];
 }
 
 /** Joins laid groups in reading order. Each item is told the room before it: { it, gap, right }. */
@@ -834,20 +984,21 @@ function layRight(asc) {
     // The words stand together across spaces and signs; numbers alone only across what is written inside a number.
     let last = i;
     let letters = hasLetter(asc[i]);
-    const arabic = ARABIC_RE.test((asc.slice(i + 1).find(runsRight) || asc.findLast(runsRight))?.str || '');
+    const near = asc.slice(i + 1).find(runsRight) || asc.findLast(runsRight);
+    const arabic = ARABIC_RE.test(near?.str || '');
     for (let k = i - 1; k >= 0 && !runsRight(asc[k]); k--) {
       if (hasWord(asc[k])) {
         const signs = asc.slice(k + 1, last);
-        const oneNumber = () =>
+        const goesOn = () =>
           signs.every((it) => NUMBER_SIGN_RE.test(it.str) && !(arabic && /[-+]/.test(it.str))) &&
           asc.slice(k, last).every((it, n) => touching(it, asc[k + n + 1]));
-        if (letters || hasLetter(asc[k]) || oneNumber()) {
+        if (letters || hasLetter(asc[k]) || goesOn()) {
           last = k;
           letters ||= hasLetter(asc[k]);
         } else break;
       }
     }
-    const run = asc.slice(last, i + 1);
+    const run = letters ? asc.slice(last, i + 1) : oneNumber(asc.slice(last, i + 1));
     if (lacks(run, true) && asc[i + 1]?.str.trim() === ')') {
       run.push(asc[i + 1]);
       groups.pop();
@@ -879,11 +1030,14 @@ function layLeft(asc) {
   return inOrder(groups, false);
 }
 
+/** Speaks for a line from the right. Persian figures do, though the PDF's reader says that they run from the left. */
+const ofRight = (it) => isRtlItem(it) || (/[۰-۹]/.test(it.str) && !hasLetter(it));
+
 /** How many letters and figures of a line run from the right, how many from the left, and how many of its ends do. */
 function weigh(items) {
   const words = items.filter(hasWord).sort((p, q) => leftOf(p) - leftOf(q));
-  const w = { right: 0, left: 0, ends: words.length ? [words[0], words.at(-1)].filter(isRtlItem).length : 0 };
-  for (const it of words) w[isRtlItem(it) ? 'right' : 'left'] += it.str.replace(/\s+/g, '').length;
+  const w = { right: 0, left: 0, ends: words.length ? [words[0], words.at(-1)].filter(ofRight).length : 0 };
+  for (const it of words) w[ofRight(it) ? 'right' : 'left'] += it.str.replace(/\s+/g, '').length;
   return w;
 }
 
@@ -962,6 +1116,8 @@ function roomOf(items, [from, to], rows) {
 function orderLineItems(items, room) {
   const asc = items.slice().sort((a, b) => leftOf(a) - leftOf(b));
   const words = asc.filter(hasWord);
+  // Persian figures alone, on a page that is read from the right.
+  if (asc[0]?.at !== undefined && words.length && words.every(ofRight)) return layRight(asc);
   if (!words.some(isRtlItem)) return layLeft(asc);
   // A line that begins and ends with such words runs their way, however much Latin stands between.
   const { right, left, ends } = weigh(asc);
@@ -1897,6 +2053,20 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   const EXPLICIT_CHAPTER_HEADING_RE =
     /^(?:(?:chapter|part|book|section|act|scene)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*[:.\-–—]\s*\S.*)?|(?:prologue|epilogue|preface|foreword|afterword|interlude|appendix(?:\s+[a-z0-9]+)?)(?:\s*[:.\-–—]\s*\S.*)?)$/i;
 
+  // Whether a page's last line is where a paragraph stops, so that a heading over the next page is not its sentence going on:
+  // it ends in a stop (a note's number may follow), or it stops well short of the measure, as a signature or a source does.
+  const endsAParagraph = (line) => {
+    const text = line.text;
+    if (/[.!?:]["'”’)\]]*$/.test(text)) return true;
+    if (/(?:(?<!\d)|\b(?:1[4-9]\d\d|20\d\d))[.!?]["'”’)\]]*(?:\d{1,3}| ?\[\d{1,3}(?:[,–-] ?\d{1,3})*\]|[¹²³⁰⁴-⁹*†‡]+)$/.test(text)) return true;
+    if (/(?:(?:\b(?:1[4-9]\d\d|20\d\d)|(?<!\b(?:pp|ch|cf|eq|pt|bk|vs|dr|mr|ms|st|no|ed|id|op|vol|fig|sec|art|par|nos|mrs|eds|ser|rev|num|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec|al))\b\p{L}{2,})[.!?]["'”’)\]]*|[!?]["'”’)\]]*) \d{1,3}$/u.test(text)) return true;
+    const margin = colMargins.get(`${line.page}:${line.col}`);
+    if (!margin) return false;
+    const shortFromLeft = line.x1 - margin.left < margin.width * 0.6;
+    const shortShifted = line.x0 - margin.left > margin.width * 0.15 && line.x1 - line.x0 < margin.width * 0.6;
+    return (shortFromLeft || shortShifted) && !/[,;\-—–]$/.test(text) && !/\b(?:a|an|and|as|at|by|for|from|in|of|on|or|see|the|to|with)$/i.test(text);
+  };
+
   const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null) => {
     if (line.scanLevel !== undefined) return line.scanLevel;   // the sizes of a scan are guesses
     const text = line.text;
@@ -1912,8 +2082,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       return Math.min(6, Math.max(1, (idx === -1 ? 1 : idx + 1)));
     }
 
-    const prevPageEndedClean =
-      !prevPageLastLine || /[.!?:]["'”’)\]]*$/.test(prevPageLastLine.text);
+    const prevPageEndedClean = !prevPageLastLine || endsAParagraph(prevPageLastLine);
     const separatedAbove =
       (!prevLine && prevPageEndedClean) ||
       (prevLine && (prevLine.col !== line.col || line.y - prevLine.y > normalLeading * 1.18));
@@ -1932,11 +2101,11 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
         nextLine.y - line.y <= normalLeading * 1.6 &&
         TOC_DOT_LEADER_RE.test(nextLine.text)
     );
-    const endsDanglingWord = /\b(?:and|or|of|for|the|to|in|with)$/i.test(text);
+    const endsDanglingWord = /\b(?:and|or|of|for|the|to|in|with)$/.test(text);
     if (
       text.length <= (line.allBold ? 120 : 70) &&
       line.height >= bodyFontSize * 0.95 &&
-      !/[.!?,;]$/.test(text) &&
+      !/[.!,;]$/.test(text) &&
       !TOC_DOT_LEADER_RE.test(text) &&
       !nextIsTocDots &&
       !endsDanglingWord &&
@@ -1952,7 +2121,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       line.allBold &&
       text.length <= 100 &&
       line.height >= bodyFontSize * 0.98 &&
-      !/[.!?,;]$/.test(text) &&
+      !/[.!,;]$/.test(text) &&
       (line.height >= bodyFontSize * 1.07 || separatedAbove)
     ) {
       const secNum = /^(\d+(?:\.\d+)*|[A-Z])\.?\s+[A-Z]/.exec(text);
@@ -2582,10 +2751,11 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       }
 
       const rawItems = [];
+      const blanks = [];
       for (const item of tc.items || []) {
         if (!item || typeof item.str !== 'string') continue;
         const cleanCheck = item.str.replace(/[\s\u00AD]+/g, '');
-        if (!cleanCheck) continue;
+        if (!cleanCheck && !(item.width > 0 && /^\s+$/.test(item.str))) continue;
         totalNonWsChars += cleanCheck.length;
 
         const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
@@ -2596,7 +2766,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         const itemH = Math.hypot(tx[2], tx[3]) || item.height || Math.hypot(tx[0], tx[1]) || 10;
         const itemW = typeof item.width === 'number' && item.width >= 0 ? item.width : Math.abs(tx[0]) * item.str.length * 0.5;
 
-        rawItems.push({
+        (cleanCheck ? rawItems : blanks).push({
           str: item.str,
           x,
           x1: x + itemW,
@@ -2608,7 +2778,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         });
       }
 
-      const { lines } = extractOrderedPageLines(mirrorPage(rawItems, width), fontStyles, pageNum, width, height);
+      const { lines } = extractOrderedPageLines(mirrorPage(marksOnLetters(rawItems, blanks), width), fontStyles, pageNum, width, height);
       pages.push({ page: pageNum, width, height, pageLabel: String(pageNum), lines, footnotes: [] });
     }
 
@@ -2938,6 +3108,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       onBeforeWrite: options.onBeforeWrite,
       onCommit: options.onCommit,
       signal: options.signal,
+      builtOnly: options.builtOnly,
     });
   } finally {
     if (loadingTask) {

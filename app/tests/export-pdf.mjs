@@ -8,8 +8,9 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
-import { exportManuscriptPdf, TRIM_SIZES } from '../server/export/pdf.mjs';
-import { hyphenateText, hyphenateWord } from '../server/export/hyphenate.mjs';
+import { buildBook, exportManuscriptPdf, TRIM_SIZES } from '../server/export/pdf.mjs';
+import { hyphenateIn, hyphenateText, hyphenateWord } from '../server/export/hyphenate.mjs';
+import { bookWay } from '../server/export/script.mjs';
 import { getExportOptions } from '../server/export/options.mjs';
 
 let failed = 0;
@@ -152,6 +153,31 @@ try {
     const line = hyphenateText('Visit https://example.org/extraordinary for extraordinary measurements.');
     assert.ok(line.includes('https://example.org/extraordinary'), 'URL was corrupted by hyphenation');
     assert.ok(line.includes('ex\u00ADtra\u00ADor'), 'Long prose word was not hyphenated');
+  });
+
+  await check('a book is broken by the rules of the language its words are in, and one without rules is left whole', async () => {
+    const DE = 'Eine wunderbare Heiterkeit hat meine ganze Seele eingenommen, gleich den süßen Frühlingsmorgen, die ich mit ganzem Herzen genieße. Ich bin allein und freue mich meines Lebens in dieser Gegend, die für solche Seelen geschaffen ist wie die meine. Ich bin so glücklich, mein Bester, so ganz in dem Gefühle von ruhigem Dasein versunken, daß meine Kunst darunter leidet. Ich könnte jetzt nicht zeichnen, nicht einen Strich.';
+    const LA = 'Gallia est omnis divisa in partes tres, quarum unam incolunt Belgae, aliam Aquitani, tertiam qui ipsorum lingua Celtae, nostra Galli appellantur. Hi omnes lingua, institutis, legibus inter se differunt. Horum omnium fortissimi sunt Belgae, propterea quod a cultu atque humanitate provinciae longissime absunt, minimeque ad eos mercatores saepe commeant atque ea quae ad effeminandos animos pertinent important, proximique sunt Germanis, qui trans Rhenum incolunt, quibuscum continenter bellum gerunt.';
+    const EN = 'Some years ago, never mind how long precisely, having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen and regulating the circulation. ';
+    // Danish and Norwegian share most of their small words; a few tell them apart.
+    const NO = 'Det er så underlig å stå her i stuen og se ut over hagen mens regnet faller stille mot trærne. Han har ofte sagt til meg at vi aldri burde ha reist fra byen, men jeg visste at det var nødvendig for oss begge. Når kvelden kommer og alt blir stille i huset, tenker jeg på alle de årene vi har tilbrakt sammen og på det som ennå ligger foran oss. Der er det ikke alltid lett å vite hva som er rett.';
+    const NN = 'Det er så underleg å stå her i stova og sjå ut over hagen medan regnet fell stilt mot trea. Han har ofte sagt til meg at vi aldri burde ha reist frå byen, men eg visste at det var naudsynt for oss begge. Når kvelden kjem og alt vert stilt i huset, tenkjer eg på alle dei åra vi har vore saman og på det som enno ligg framfor oss. Der er det ikkje alltid lett å vite kva som er rett.';
+    const DA = 'Det er så underligt at stå her i stuen og se ud over haven, mens regnen falder stille mod træerne. Han har ofte sagt til mig, at vi aldrig burde være rejst fra byen, men jeg vidste, at det var nødvendigt for os begge. Når aftenen kommer, og alt bliver stille i huset, tænker jeg på alle de år, vi har tilbragt sammen, og på det, som endnu ligger foran os. Der er det ikke altid let at vide, hvad der er ret.';
+    const SV = 'Han såg på mig länge innan han svarade. Det blev inte alls som vi hade tänkt oss, sade han till slut och lutade sig tillbaka i stolen. Efter allt arbete under våren trodde jag verkligen att styrelsen skulle lyssna på oss, men nu verkar det som om de redan har bestämt sig. Jag lade pennan på bordet och försökte hitta något att säga, men orden fastnade i halsen på mig. Vi satt tysta en lång stund medan klockan slog nio i rummet intill. Sedan reste han sig, tog sin väska och gick ut i korridoren utan att se sig om.';
+    // What another language's names and quotations bring along does not change it, nor do the words Dutch shares with Danish.
+    const TOWNS = 'I løbet af sommeren rejste han flere gange til Göteborg og Malmö for at besøge venner og tale med forfattere fra Södermanland og Östergötland. Han mente, at samtalen mellem landene var vigtig, og at man burde kende både historien og sproget hos sine naboer. Når han kom tilbage til kontoret om mandagen, skrev han lange notater om alt det, han havde set og hørt undervejs.';
+    const NL = 'Men kan zich afvragen waarom de steden in de lage landen zich zo snel hebben kunnen ontwikkelen, terwijl de omstandigheden op het platteland lange tijd moeilijk bleven. Om dit beter te begrijpen, moet men nu eerst kijken naar de handel over de rivieren en de manier waarop de burgers zich organiseerden. Er bestond namelijk een netwerk van gilden en markten waar men op vaste dagen bijeenkwam om goederen af te zetten.';
+    const FI = 'Vanha mies istui rannalla ja katseli merta. Tuuli oli tyyntynyt, ja veneet keinuivat hiljaa laiturin vieressä. Hän ajatteli niitä vuosia, jolloin kylässä oli vielä koulu ja kauppa, ja lapset juoksivat pitkin tietä iltaisin. Nyt talot olivat tyhjiä, ja vain muutama ikkuna loisti pimeässä. Silti hän ei olisi halunnut asua missään muualla, sillä täällä hän tunsi jokaisen kiven ja jokaisen puun, ja meri puhui hänelle joka aamu samalla äänellä kuin ennenkin.';
+    const told = (rawText, language) => bookWay({ title: 'A', language, chapters: [{ rawText }] }).lang;
+    assert.deepEqual([told(DE), told(LA), told(EN.repeat(3)), told(EN.repeat(5) + DE + EN.repeat(4)), told('Guten Tag und willkommen'), told(DE, 'en'), told(NO), told(NN), told(DA), told(SV), told(SV + ' Hvad han menade dermed fick ingen af oss veta.')], ['de', 'la', 'en', 'en', 'en', 'en', 'no', 'no', 'da', 'sv', 'sv']);
+    assert.deepEqual([told(TOWNS), told(NN.replace('byen', 'Göteborg')), told(`${NN} ${DE} ${NN} ${NN}`), told(`${DA} ${DE} ${DA} ${DA}`), told(NL), told(FI)], ['da', 'no', 'no', 'da', 'nl', 'en']);
+    const id = 'ms-print-german', dir = safeResolve(tmpDir, 'manuscripts', id);
+    await atomicWriteJson(safeResolve(dir, 'manuscript.json'), { id, title: 'Werther', kind: 'novel', parts: [], chapters: [{ id: id + '/01', n: 1, title: 'Erstes Buch', file: '01.md' }] });
+    await fs.writeFile(safeResolve(dir, '01.md'), `${DE}\n\nMehr dazu unter https://example.org/straßenbahnhaltestelle und www.straßenbahnhaltestelle.de oder WWW.STRASSENBAHNHALTESTELLE.DE steht nichts.\n\nDie *Straßenbahnhaltestelle* und die wunderbare[^1] Ordnung der **Gesellschaftsordnung** in der UNESCO, ein Frei\u00ADheitsgedanke, eine Freundschaft\n\n[^1]: Eine Anmerkung.\n`);
+    const html = (await buildBook(tmpDir, id, {})).html.replace(/<span class="held">([^<]*)<\/span>|<wbr>/g, '$1'), plain = html.replaceAll('\u00AD', '-');
+    assert.match(html, /<html lang="de"/); assert.ok(plain.includes('Früh-lings-mor-gen') && plain.includes('ge-schaf-fen'), 'broken as German is'); assert.ok(html.includes('https://example.org/straßenbahnhaltestelle') && html.includes('www.straßenbahnhaltestelle.de') && html.includes('WWW.STRASSENBAHNHALTESTELLE.DE'), 'an address is whole');
+    for (const word of ['<em>Stra-ßen-bahn-hal-te-stelle</em>', ' wun-der-bare', '<strong>Ge-sell-schafts-ord-nung</strong>', ' UNESCO,', ' Frei-heitsgedanke,', 'Freundschaft</p>']) assert.ok(plain.includes(word), word + ' in italics, before a note, whole at the end: ' + plain.slice(plain.indexOf('Mehr dazu'), plain.indexOf('Mehr dazu') + 700));
+    assert.equal((await hyphenateIn('fi'))('kirjastonhoitaja ja talonpoika'), 'kirjastonhoitaja ja talonpoika'); assert.equal((await hyphenateIn('en-GB'))('extraordinary'), hyphenateText('extraordinary'));
   });
 
   await check('Print PDF (6x9 trade, EB Garamond) renders exact trim MediaBox, recto chapter openings, and footnotes', async () => {
