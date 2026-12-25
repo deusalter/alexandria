@@ -1000,6 +1000,7 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
 .pe-folder :is(.f-tie, .f-out).on { stroke: var(--accent); stroke-width: 1.8; stroke-opacity: 1; }
 .pe-folder .f-eyes { fill: var(--leaf); stroke: var(--ink); stroke-width: .8; } .pe-folder .f-pins { fill: var(--ink); }
 .pe-folder .f-hand { fill: var(--accent); transition: transform var(--m-3) var(--ease); } .pe-folder .f-hub { fill: var(--accent); }
+.pe-name { position: absolute; box-sizing: border-box; width: max-content; padding: calc(3 * var(--u)) calc(9 * var(--u)) calc(4 * var(--u)); font: italic 400 var(--t-3)/1.25 var(--f-you); color: var(--ink); background: var(--leaf); border: 1px solid var(--ink); overflow-wrap: anywhere; unicode-bidi: plaintext; } .pe-name[hidden] { display: none; }
 html[data-theme=engine] a.fp-row.pe-at b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 
 /* The wheel needs its room at the window's edge; a book beside your page takes that room. */
