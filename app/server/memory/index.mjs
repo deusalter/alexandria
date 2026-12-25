@@ -16,6 +16,8 @@ export {
   deleteMemoryEntry,
   clearAgentMemory,
   selectRelevantMemory,
+  isAboutThePerson,
+  goesToAgents,
 } from './store.mjs';
 
 export {
@@ -23,6 +25,7 @@ export {
   resolveAnchorRef,
   chaptersForRules,
   entriesForRules,
+  footnotesBesideRules,
   entriesNow,
   learnEntryRules,
   entriesAsked,
