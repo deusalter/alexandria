@@ -117,7 +117,8 @@ const INDENTED = /^(?: {4}|\t)\s*\S/;
     part: it is what stands in an item, a quotation or a footnote, and has no properties of its own. */
 export function blocksOf(src, part) {
   const lines = [];
-  for (let i = 0; i <= src.length;) {
+  // Some programs begin a file with a sign nobody sees. It belongs to no block, and stays.
+  for (let i = src[0] === '\uFEFF' ? 1 : 0; i <= src.length;) {
     let j = src.indexOf('\n', i);
     if (j < 0) j = src.length;
     lines.push({ at: i, end: j, text: src.slice(i, j).replace(/\r$/, '') });
@@ -347,6 +348,13 @@ export function inline(text, ctx) {
   return out;
 }
 
+/** The words of a line as they are said: without its footnotes, and a space where it breaks. */
+function plain(line) {
+  const words = line.cloneNode(true);
+  for (const x of words.querySelectorAll('.md-fn-ref, .md-fn-inline-wrap')) x.remove();
+  for (const x of words.querySelectorAll('br')) x.replaceWith(' ');
+  return words.textContent.replace(/\s+/g, ' ').trim();
+}
 /* A list. What stands in an item is drawn as it would be on the page: words, code, a table, a quotation, a list. */
 function list(src, ctx, base) {
   const root = { depth: -1, parts: [] };
@@ -414,8 +422,11 @@ function list(src, ctx, base) {
     return parts.length > 1 ? h('div', null, parts.map(one)) : one(parts[0]);
   };
   const one = items => h(items[0].sign ? 'ol' : 'ul', { start: items[0].sign && items[0].n !== 1 ? items[0].n : null }, items.map(item));
-  const item = k =>
-    h(
+  const item = k => {
+    const parts = k.parts.flatMap((p, i) => (p.items ? draw(p.items) : said(p.lines, !i))),
+      is = k.box && (TASK_LABELS[k.box.mark] || 'Task ' + k.box.mark), // done or not is heard from the box itself
+      task = k.box && parts[0] ? plain(parts[0]) : '';
+    return h(
       'li',
       {
         class: k.box ? 'md-task' + (k.box.on ? ' done' : '') + (k.box.mark === '-' ? ' cancelled' : '') : null,
@@ -427,7 +438,7 @@ function list(src, ctx, base) {
             class: 'md-box',
             role: 'checkbox',
             'aria-checked': String(k.box.on),
-            'aria-label': TASK_LABELS[k.box.mark] || 'Task ' + k.box.mark,
+            'aria-label': !task ? is : /[ xX]/.test(k.box.mark) ? task : `${task}, ${is}`,
             'data-task': k.box.mark,
             onclick: e => {
               e.stopPropagation();
@@ -435,8 +446,9 @@ function list(src, ctx, base) {
             },
           })
         : null,
-      k.parts.flatMap((p, i) => (p.items ? draw(p.items) : said(p.lines, !i))),
+      parts,
     );
+  };
   /** The lines of an item: its first words stand beside its sign, whatever follows stands under them. */
   const said = (lines, first) => {
     const body = lines.map(l => l.text).join('\n'),

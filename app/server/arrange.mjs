@@ -34,7 +34,7 @@ import {
 } from './memory/index.mjs';
 import { stateForAgents } from './graph-private.mjs';
 import { untilGone } from './http.mjs';
-import { morningBrief } from './morning.mjs';
+import { morningBrief, unreadIn } from './morning.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -1097,8 +1097,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   sendSse('progress', { stage: 'thinking', message: 'Thinking…' });
 
-  const executeAttempt = async (attempt, retryError) => {
-    const prompt = attempt === 1 && !retryError
+  const executeAttempt = async (attempt, retryError, otherPrompt = null) => {
+    const prompt = otherPrompt || (attempt === 1 && !retryError
       ? firstPrompt
       : buildArrangePrompt({
           agent,
@@ -1111,7 +1111,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           shellVocab,
           retryError,
           useMcp: useMcpForArrange,
-        });
+        }));
 
     if (injectedRunner) {
       const out = await injectedRunner({
@@ -1131,7 +1131,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       prompt,
       typed: rawRequest.trim(),
       archiveDir: resolvedArchiveDir,
-      outboundId: attempt === 1 ? sent.id : null, // asked again, the first has left
+      outboundId: attempt === 1 && !otherPrompt ? sent.id : null, // asked again, the first has left
       signal,
       onProgress,
       useMcp: useMcpForArrange,
@@ -1171,12 +1171,22 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           agent,
           state: cleanState, // what it refuses names the groups there are, and goes back to the agent
           archiveIndex,
+          unread: await unreadIn(resolvedArchiveDir, allowedList),
+          beside: morning?.beside, // the words a question on the morning page is about
         })
       : { valid: [], refused: [] };
-    return {
+    const all = {
       valid: Array.isArray(validation?.valid) ? validation.valid : [],
       refused: [...unsupportedRefused, ...(Array.isArray(validation?.refused) ? validation.refused : [])],
     };
+    // A question on the morning page is held against its words a second time before anybody sees it.
+    for (const d of all.valid.filter((x) => x.verb === 'morning.compose' && x.params.question)) {
+      const wrong = await morning.look(d, (prompt) => executeAttempt(1, null, prompt));
+      if (!wrong) continue;
+      all.valid = all.valid.filter((x) => x !== d);
+      all.refused.push({ index: allowedList.findIndex((x) => x?.verb === d.verb), verb: d.verb, param: 'question', value: d.params.question.text, reason: `The question cannot be used: ${wrong}` });
+    }
+    return all;
   };
 
   try {

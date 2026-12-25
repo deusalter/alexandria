@@ -9,7 +9,7 @@ import { mergeOrder } from './merge.js';
 
 const versioned = new Set();   // chapters as they were changed elsewhere, that are in a version already
 // Words that come in whole are told apart from those you type, for the record of writing days.
-const WHOLE = [['input.paste', 'pasted'], ['input.drop', 'pasted'], ['input.quote', 'quoted'], ['suggestion.take', 'suggested'], ['undo', 'restored'], ['redo', 'restored'], ['structure.kept', 'restored']];
+const WHOLE = [['input.paste', 'pasted'], ['input.drop', 'pasted'], ['input.quote', 'quoted'], ['suggestion.take', 'suggested'], ['input.replace', 'replaced'], ['undo', 'restored'], ['redo', 'restored'], ['structure.kept', 'restored']];
 const PAUSE = 800, LONGEST = 5000, KEEP = 300, UNDO = 20000, AGAIN = [2000, 5000, 15000, 30000];
 // Words as they are written here. The empty lines a file ends with are not shown, and go back as they were.
 const plain = (t) => t.replace(/\r\n?/g, '\n').replace(/\n+$/, ''), tailOf = (t) => /\n*$/.exec(t.replace(/\r\n?/g, '\n'))[0];
@@ -24,7 +24,9 @@ export async function openDraft(id, o) {
 }
 async function load(id, o, KEY, free, both) {
   const url = '/api/manuscripts/' + encodeURIComponent(id), got = await o.api('GET', url + '/draft');
-  let meta = got.manuscript, nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
+  // The title and the numbers count everywhere at once: `sure` is what the archive has said, `asked` what is on its way to it, `given` what it took.
+  let sure = got.manuscript, meta = sure; const asked = [], given = [], told = (outside) => { meta = Object.assign({}, sure, ...asked); o.onMeta?.(meta, outside); }, says = (m, since = given.length, outside = false) => { sure = Object.assign({}, m, ...given.slice(since)); told(outside); };
+  let nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
   const more = new Map(), touched = new Set();       // more: what is known of a chapter besides its name and its words
   const took = (key, text, rev) => had.set(key, { body: plain(text), end: endings(text), tail: tailOf(text), rev });
   const learn = (m) => { for (const c of m.chapters) more.set(c.n, { summary: c.summary || '', target: c.target ?? null }); };
@@ -81,10 +83,19 @@ async function load(id, o, KEY, free, both) {
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
   const stay = () => nowhere ? 'Keep this window open.' : 'Your words are kept in this window.';
   function changed(u) {
+    // A replacement is saved by itself, apart from what was typed just before and after it: so it is known again when it is undone.
+    const alone = u.docChanged && (u.transactions || []).some((tr) => tr.docChanged && tr.isUserEvent('input.replace')); if (alone && st && !settled(st)) save();
     st = u.state; if (!u.docChanged) return; wrote = Date.now();
     u.changes.iterChangedRanges((_a, _b, from, to) => { const l = st.field(places); for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos <= to; i++) if (l[i].kind === 'chapter') touched.add(l[i].n); });
-    for (const tr of u.transactions || []) { const how = tr.docChanged && WHOLE.find(([event]) => tr.isUserEvent(event))?.[1]; if (!how) continue; const went = [], text = []; tr.changes.iterChanges((a, b, _c, _d, t) => { went.push(tr.startState.sliceDoc(a, b)); text.push(t.toString()); }); const n = tally(went, text).added; if (n) came = [...came.slice(-999), { how, words: n, ...(tr.isUserEvent('structure.kept') && { kept: true }) }]; }
-    later();
+    for (const tr of u.transactions || []) {
+      const how = tr.docChanged && WHOLE.find(([event]) => tr.isUserEvent(event))?.[1]; if (!how) continue;
+      const went = [], text = [], wide = (s, a, b) => { const w = /[\p{L}\p{N}'’.\-‑]/u, d = s.doc, l = d.lineAt(a), e = d.lineAt(b); let x = a, y = b; if (x > l.from && w.test(d.sliceString(x - 1, x)) && w.test(d.sliceString(x, Math.min(e.to, x + 1)))) while (x > l.from && w.test(d.sliceString(x - 1, x))) x--; if (y < e.to && w.test(d.sliceString(y, y + 1)) && w.test(d.sliceString(Math.max(l.from, y - 1), y))) while (y < e.to && w.test(d.sliceString(y, y + 1))) y++; return [x, y, d.sliceString(x, y)]; };
+      let endA = -1, endC = -1;
+      tr.changes.iterChanges((a, b, c, d, t) => { if (how !== 'replaced') { went.push(tr.startState.sliceDoc(a, b)); text.push(t.toString()); return; } const [xa, ya, wa] = wide(tr.startState, a, b), [xc, yc, wc] = wide(tr.state, c, d); if (xa < endA || xc < endC) return; endA = ya; endC = yc; went.push(wa); text.push(wc); });
+      const t = tally(went, text); const kept = tr.isUserEvent('structure.kept'), bare = how === 'replaced' || (how === 'restored' && !kept && !t.added);   // undone or done again, a replacement can take words away and bring none
+      if (t.added || (bare && t.out)) came = [...came.slice(-999), { how, words: t.added, ...(bare && { out: t.out }), ...(kept && { kept: true }) }];
+    }
+    later(); if (alone) save();                      // the copy in this window is due all the same: the archive may not answer
   }
   function later() { const now = Date.now(); since ||= now; clearTimeout(timer); timer = setTimeout(save, Math.max(0, Math.min(PAUSE, LONGEST - (now - since)))); keeping ||= setTimeout(journal, KEEP); }
   function save() {
@@ -93,12 +104,12 @@ async function load(id, o, KEY, free, both) {
   }
   async function once() {
     const state = st; if (!state) return true; const words = dirty(state), now = sent(state), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; came = []; say(null); journal(); return true; }
-    const whole = came; tried.add(named);
+    const whole = came, taken = given.length; tried.add(named);
     try {
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, ...(orderRev !== undefined && { orderRev }), texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
       for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; orderRev = r.orderRev; saves++; tried.clear(); met = 0; tries = 0; since = 0; denied = false; say(null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
-      meta = r.manuscript; o.onMeta?.(meta); o.onSaved?.(); if (st.doc === state.doc) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
+      says(r.manuscript, taken); o.onSaved?.(); if (st.doc === state.doc) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
       if ([...had].some(([k, v]) => r.revs[k] && v.rev !== r.revs[k])) elsewhere = true;
       return true;
     } catch (e) {
@@ -138,7 +149,7 @@ async function load(id, o, KEY, free, both) {
   // Names, order or purposes were changed elsewhere since this window saw them. What was changed here is put into what
   // the archive has now, and stands here like that too. Where both changed the same, theirs is in a version first.
   async function meet() {
-    const r = await o.api('GET', url + '/draft'), theirs = listOf(r.manuscript), names = JSON.stringify(theirs), revOf = (key) => r.texts[key]?.rev, moved = (n) => had.get(nn(n))?.rev !== revOf(nn(n)); let m, mine;
+    const taken = given.length, r = await o.api('GET', url + '/draft'), theirs = listOf(r.manuscript), names = JSON.stringify(theirs), revOf = (key) => r.texts[key]?.rev, moved = (n) => had.get(nn(n))?.rev !== revOf(nn(n)); let m, mine;
     for (;;) {
       mine = new Set(dirty(st).map(([key]) => key));
       m = mergeOrder(tried.has(names) ? theirs : JSON.parse(order), sent(st), theirs, { wrote: (n) => mine.has(nn(n)), changed: moved, whole: true });
@@ -149,9 +160,9 @@ async function load(id, o, KEY, free, both) {
     const texts = Object.fromEntries(m.order.filter((e) => e.n != null).map((e) => { const s = sectionOf(st, 'chapter', e.n); return [nn(e.n), stay(s) || !r.texts[nn(e.n)] ? bodyOf(st, s) : plain(r.texts[nn(e.n)].text)]; }));
     had = new Map(); for (const [key, v] of Object.entries(r.texts)) took(key, v.text, v.rev);
     for (const e of m.order) if (e.n != null) { more.set(e.n, { summary: e.summary || '', target: e.target ?? null }); nextN = Math.max(nextN, e.n + 1); }
-    order = names; orderRev = r.orderRev; saves++; meta = r.manuscript; nextN = Math.max(nextN, r.nextN);
+    order = names; orderRev = r.orderRev; saves++; nextN = Math.max(nextN, r.nextN);
     if (place) { for (const s of now) if (s.kind === 'chapter') apply(rewrite(st, s.i, texts[nn(s.n)])); apply(retitle(st, m.order)); } else apply(replace(st, entries(m.order), texts));
-    o.onMeta?.(meta, true);
+    says(r.manuscript, taken, true);
   }
   const markers = (chapters, revOf, names) => [...chapters.map((key) => [id, key, revOf(key)].join(' ')), ...(names ? [id + ' ' + names] : [])];
   async function keepOther(chapters, revOf, names) {
@@ -167,7 +178,7 @@ async function load(id, o, KEY, free, both) {
     const theirs = orderOf(r.manuscript), was = new Map(more); learn(r.manuscript); orderRev = r.orderRev;
     if (asSent(theirs) !== order) { had = new Map(); for (const [k, v] of Object.entries(r.texts)) took(k, v.text, v.rev); apply(replace(st, theirs, words(r.texts))); order = asSent(theirs); }
     else { for (const [k, v] of was) if (!more.has(k)) more.set(k, v); for (const [k, v] of Object.entries(r.texts)) if (had.get(k)?.rev !== v.rev) { const s = sectionOf(st, 'chapter', Number(k)); took(k, v.text, v.rev); if (s) apply(rewrite(st, s.i, plain(v.text))); } }
-    meta = r.manuscript; nextN = Math.max(nextN, r.nextN); touched.clear(); o.onMeta?.(meta, true);
+    nextN = Math.max(nextN, r.nextN); touched.clear(); says(r.manuscript, given.length, true);
   }
 
   /** Told that it changed. While words are on their way it is looked at after them. own: the server took the change for
@@ -185,7 +196,11 @@ async function load(id, o, KEY, free, both) {
     async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; if (renamed) { order = JSON.stringify(kept.was); orderRev = ''; } }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); wrote = Date.now(); later(); },
-    async patch(what) { saves++; const sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); let r; try { r = await sent; } finally { patching.delete(sent); saves++; } meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
+    async patch(what) {
+      saves++; const it = { ...what }, sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); asked.push(it); told();
+      try { const r = await sent; if ('title' in it && r.manuscript?.title) it.title = r.manuscript.title; given.push(it); sure = { ...sure, ...it }; return { ...meta, ...it }; }
+      finally { patching.delete(sent); saves++; asked.splice(asked.indexOf(it), 1); told(); }
+    },
     days: (from) => o.api('GET', url + '/days' + (from ? '?from=' + from : '')), versions: () => o.api('GET', url + '/versions'), async version(v) { const r = await o.api('GET', url + '/versions/' + encodeURIComponent(v)); return { ...r, texts: words(r.texts) }; },
     // The window is about to close: the words, and the undo history with them.
     async last() { const other = await Promise.allSettled([...patching]), ok = await save() && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
