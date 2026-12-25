@@ -45,7 +45,6 @@ try {
   put('Typed/fold.md', '<details>\n<summary>More about the <u>harbour</u></summary>\n\nIt is old.\n');
   put('Typed/foot.md', 'Low water is at noon.^[So says the [[Harbour]] master.] Then it turns.\n');
   put('Typed/table.md', 'Boat | Sails\n--- | ---\nHeron | two\n');
-  put('Typed/piped.md', '| Vessel | Masts |\n| --- | :-: |\n| Schooner | two |\n');
   put('Typed/tight.md', 'Boat|Sails\n---|---\nHeron|two\n\nThey are old.\n');
   put('Typed/code.md', 'Write `<div>one</div>` for <b>one</b> of them.\n');
   put('Typed/year.md', 'She left in 1990. Then $a + b$ - so she said - was all.\n');
@@ -101,8 +100,11 @@ try {
     must((await says('french')) === 'The tide '.repeat(13) + 'Il dit : « Viens. »', await says('french'));
     must(/^[^…]*远…$/.test(await says('chinese')), await says('chinese'));
     await at('/f/Typed');
-    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 11);
-    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['piped', 'Vessel · Masts · Schooner · two'], ['tight', 'Boat · Sails · Heron · two'], ['code', 'Write <div>one</div> for one of them.'], ['year', 'She left in 1990. Then $a + b$ - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    await row('.fp-row', 'fold').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 10);
+    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['tight', 'Boat · Sails · Heron · two'], ['code', 'Write <div>one</div> for one of them.'], ['year', 'She left in 1990. Then $a + b$ - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    const found = await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).asRead('| Vessel | Masts |\n| --- | :-: |\n| Schooner | two |'));
+    must(found === 'Vessel · Masts · Schooner · two', 'where a table is found: ' + found);
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });
