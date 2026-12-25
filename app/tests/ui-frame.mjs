@@ -225,9 +225,10 @@ try {
 
   await runner.check('day, night, or as the computer is set', async () => {
     const pick = (id) => page.locator(`.choice [data-id=${id}]`).click(), light = async () => (await worn(page)).light;
-    await pick('day'); ok(await light() === 'day', 'day'); await pick('night'); ok(await light() === 'night', 'night');
-    await page.emulateMedia({ colorScheme: 'light' }); await pick('computer'); ok(await light() === 'day', 'does not follow the computer');
-    await page.emulateMedia({ colorScheme: 'dark' }); await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
+    const comes = (is) => page.waitForFunction((is) => document.documentElement.dataset.light === is, is);
+    await pick('day'); await comes('day'); await pick('night'); await comes('night');
+    await page.emulateMedia({ colorScheme: 'light' }); await pick('computer'); await comes('day');
+    await page.emulateMedia({ colorScheme: 'dark' }); await comes('night');
     await waitForCondition(async () => (await saved())['light.computer'] === true, 'not saved');
     await open(page, '#library'); ok(await light() === 'night', 'forgotten after a reload');
     await pressShortcut(page, 'd'); await page.waitForFunction(() => document.documentElement.dataset.light === 'day');

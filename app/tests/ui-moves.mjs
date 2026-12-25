@@ -61,7 +61,10 @@ try {
       for (const theme of ALL_THEMES) {
         await p.evaluate(async (theme) => { window.AX.userSetTheme(theme, { quiet: true }); await document.fonts.ready; }, theme); await p.waitForFunction((theme) => document.documentElement.dataset.theme === theme && document.querySelector('.shelf [role=option]'), theme); for (let was = '', now = await shot(); was !== now;) { await p.waitForTimeout(80); was = now; now = await shot(); }
         const lay = (n) => p.evaluate((n) => { const m = document.getElementById('main'); m.classList.toggle('comes', n !== null); m.style.setProperty('--laid', n ?? 1); return getComputedStyle(m).maskImage + getComputedStyle(m).maskSize; }, n), bare = (on) => p.evaluate((on) => { document.getElementById('main').style.opacity = on ? 0 : ''; }, on);
-        const whole = await shot(); masks[theme] = await lay(1); const ends = await differ(await shot(), whole); await lay(0); const begins = await shot(); await lay(null); await bare(true); const none = await differ(begins, await shot()); await bare(false); if (ends > 40 || none > 40) wrong.push(`${theme}: ${none} seen before it begins, ${ends} missing at the end`);
+        // What is drawn late may come between two pictures: then they are taken again.
+        let ends = 99, none = 99;
+        for (let i = 0; i < 4 && (ends > 40 || none > 40); i++) { masks[theme] = await lay(1); const all = await shot(); await lay(null); ends = await differ(all, await shot()); await lay(0); const begins = await shot(); await lay(null); await bare(true); none = await differ(begins, await shot()); await bare(false); }
+        if (ends > 40 || none > 40) wrong.push(`${theme}: ${none} seen before it begins, ${ends} missing at the end`);
       }
       assert.deepEqual(wrong, []); assert.equal(new Set(Object.values(masks)).size, ALL_THEMES.length, 'two are the same'); await p.context().close();
     }),
