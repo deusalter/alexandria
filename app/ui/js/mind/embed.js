@@ -30,13 +30,14 @@ on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again())
 let due = null,
   asking = false,
   more = false; // others came while it was being asked
-export function awaits(el, target, from, found) {
+/** now: whether it is asked for at once, or only when something has come. */
+export function awaits(el, target, from, found, now = true) {
   el.dataset.awaits = target;
   el.seek = sync =>
     ask('/api/notes/resolve', { target, from: from || '', ...(sync ? { sync: 1 } : {}) })
       .then(x => x?.resolvedPath && el.parentNode && el.replaceWith(found(x)))
       .catch(() => {}); // its name stays
-  queueMicrotask(() => el.parentNode && el.seek()); // what was only drawn to be compared has no place
+  if (now) queueMicrotask(() => el.parentNode && el.seek()); // what was only drawn to be compared has no place
   return el;
 }
 async function seek() {
@@ -55,6 +56,17 @@ on('elsewhere', ({ changes }) => {
   if (changes && !changes.some(c => ofNotes(c) && c.action !== 'removed')) return;
   clearTimeout(due);
   due = setTimeout(seek, 300); // many files may come at once
+});
+
+// A picture you changed in another program is shown as it is now, wherever it stands.
+on('elsewhere', ({ changes }) => {
+  for (const c of changes || []) {
+    if (c.kind !== 'note-file' || !PICTURE.test(c.relPath)) continue;
+    const from = rawUrl(c.relPath);
+    window.__alexandriaLoadImage(null, from, true);
+    if (c.action === 'removed') continue; // it is not shown anew; where it stands it stays, until its page is drawn again
+    for (const img of document.images) if (img.dataset.from === from) window.__alexandriaLoadImage(img, from);
+  }
 });
 
 function fetchEmbeddedNote(path) {
@@ -448,7 +460,7 @@ function ofDay(parsed) {
 }
 
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
-export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set() }) {
+export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set(), again = false }) {
   const parsed = parseEmbedTarget(rawTarget, explicitAlt);
   const web = s => /^(https?|mailto):/i.test(s);
   if (web(parsed.targetPart)) {
@@ -475,7 +487,8 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   }
 
   if (known && !resolvedPath && dayAt(parsed.filePart)) return ofDay(parsed);
-  if (!resolvedPath) {
+  /* Its name. It may have been written a moment ago, or come later. now: whether that is asked at once. */
+  const missing = now => {
     const lost = h(
       'span',
       {
@@ -486,13 +499,17 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       },
       parsed.alt || parsed.targetPart,
     );
-    // It may have been written a moment ago, or come later.
-    return parsed.filePart ? awaits(lost, parsed.filePart, currentPath, x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })) : lost;
-  }
+    const found = x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail, again: true });
+    return parsed.filePart ? awaits(lost, plain(parsed.filePart), currentPath, found, now) : lost;
+  };
+  if (!resolvedPath) return missing(true);
 
   // Image embed
   if (PICTURE.test(resolvedPath)) {
-    return pictureOf(resolvedPath, parsed);
+    const el = pictureOf(resolvedPath, parsed);
+    // Just after it was taken away it can still be said to be there: that is believed once. One that is there and cannot be drawn stays as it is.
+    el.firstChild.addEventListener('error', e => !e.target.src && el.replaceWith(missing(!again)), { once: true });
+    return el;
   }
 
   // PDF embed (reuses existing lazy pdf.js viewer)

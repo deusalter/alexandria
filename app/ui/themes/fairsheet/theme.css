@@ -266,6 +266,7 @@ html[data-theme=fairsheet] .st-book { text-align: center; }
 .fs-isle .sh1 { fill: var(--fs-shoal2); } .fs-isle .sh2 { fill: var(--fs-shoal); stroke: var(--fs-isob); stroke-width: .6; } .fs-isle .land { fill: var(--fs-land); }
 .fs-isle .islet { stroke: var(--ink); stroke-width: 1; } .fs-isle .hill { fill: none; stroke: var(--ink); stroke-width: .6; opacity: .5; } .fs-isle .coast { fill: none; stroke: var(--ink); stroke-width: 1.7; } .fs-isle .coast.pecked { stroke-width: 1.2; stroke-dasharray: 2.5 3; }
 .fs-isle .sound { fill: var(--ink); }
+html[data-theme=fairsheet] .st-book.offered:not([aria-selected=true], :hover) .fs-isle { opacity: .5; }
 .fs-shoal { display: block; box-sizing: border-box; margin: 0 14%; border: 1px dashed var(--ink-soft); border-radius: 50%; transform: scale(.9); }
 .fs-title { display: block; padding: 0 calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; line-height: 1.16; text-wrap: balance; }
 .fs-author { display: block; margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }

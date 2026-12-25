@@ -18,6 +18,14 @@ export function closeMenu(focus = true) {
   return true;
 }
 
+// A button that says it has a menu opens it with the arrow down as well, in every place. Only on the Graph the arrows walk the drawing, also from here.
+document.addEventListener('keydown', e => {
+  const button = e.key === 'ArrowDown' && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) && e.target.closest?.('button[aria-haspopup="menu"]:not(.gfoot-which)');
+  if (!button) return;
+  e.preventDefault(); e.stopPropagation();
+  if (!e.repeat && open?.button !== button) button.click();
+}, true);
+
 /** The arrow of a button that opens a menu, or goes 'back' or 'on'. It is drawn: not every face of the app has the letter, so it looked
     different on every computer. */
 export const arrow = way => h('i', { class: 'arrow' + (way ? ' ' + way : ''), 'aria-hidden': 'true' });

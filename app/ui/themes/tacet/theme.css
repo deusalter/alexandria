@@ -178,6 +178,7 @@ html[data-theme=tacet] .page.library .shelf {
 .t-staff { position: absolute; left: 0; top: 0; overflow: visible; } .t-staff line { stroke: var(--ink); stroke-width: 1; opacity: .55; } .t-staff rect { fill: var(--ink); }
 .t-note { position: absolute; left: 0; top: 0; overflow: visible; color: var(--ink); } .t-note.now .hollow { fill: none; } .t-note .now { fill: currentColor; }
 .t-note .stem { stroke: currentColor; stroke-width: calc(1.6px * var(--ax-scale)); } .t-note :is(.flag, .head, .full) { fill: currentColor; } .t-note .hollow { fill: var(--ground); } .t-note .swell { fill: currentColor; opacity: .42; } .t-note .hold { fill: var(--accent); opacity: 0; }
+html[data-theme=tacet] .st-book.offered:not([aria-selected=true], :hover) .t-note { opacity: .42; }
 .t-rest { position: absolute; left: 50%; width: calc(26 * var(--u)); height: calc(16 * var(--u)); margin: calc(-8 * var(--u)) 0 0 calc(-13 * var(--u)); box-sizing: border-box; border: 1px dashed var(--ink-soft); border-radius: 50%; rotate: -22deg; }
 .t-word { position: absolute; left: 0; right: 0; padding: 0 calc(5 * var(--u)); text-align: center; font-family: var(--f-display); font-style: italic; font-weight: 500; line-height: 1.14; text-wrap: balance; }
 html[data-theme=tacet] .st-book:hover .t-word { color: var(--accent); }
@@ -1044,5 +1045,7 @@ html[data-theme=tacet] { --f-sc: "Source Serif 4", serif; --rail-r: 10; }
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=tacet] .even { font-variation-settings: "opsz" 13; }
 
+/* Nothing here yet (nothing.js): what you press is the rest, and hangs from the second line. */
+html[data-theme=tacet] .nothing { --no-y: 53%; }
 /* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
 html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }
