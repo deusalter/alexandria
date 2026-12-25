@@ -72,7 +72,7 @@ const SECONDS = {
   'ui-first-line-mark': 33, 'ui-said-journey': 33, 'ui-said-notes': 33, 'ui-said-agents': 29, 'ui-obsidian-canvas': 28, 'ui-walk-library': 28,
   'notes-overwrite': 27, 'studio-draft': 27, 'ui-graph-picture': 27, 'ui-graph-night': 26, 'ui-two-versions': 26, 'ui-reader-blocks': 25, 'ui-word-lookup': 25,
   'agents-closed-names': 24, 'self-check': 24, 'ui-faces': 24, 'ui-said-answers': 24, 'data-copies-private': 23, 'ui-first-weeks': 23, 'ui-graph-rest-a': 23,
-  'ui-reader-pdf': 23, 'ui-reader-scripts': 23, 'connections-while-writing': 22, 'ui-agents-memory': 22, 'ui-library-import': 22, 'ui-movein': 22,
+  'ui-reader-pdf': 23, 'ui-reader-scripts': 23, 'connections-while-writing': 22, 'ui-library-import': 22, 'ui-movein': 22,
   'ui-walk-reader': 22, 'agents-private-many': 21, 'reader-set': 21, 'ui-agents-walk': 21, 'ui-words': 21, 'look': 20, 'ui-ask-in-sight': 20,
   'ui-walk-themes-a': 20, 'ui-discovery-reply': 19, 'ui-said-within': 19, 'ui-walk-memory': 19, 'agents-private': 18, 'ui-any-day': 18, 'ui-direction': 18,
   'ui-walk-shell': 18, 'connections-routes': 17, 'durability': 17, 'export-pdf-resilience': 17, 'ui-read-far': 17, 'ui-search-finds': 17, 'ui-sheet': 17,

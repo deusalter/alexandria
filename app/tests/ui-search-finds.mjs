@@ -41,8 +41,8 @@ try {
     await opened('hawser', 'Is the hawser too much'); ok(await at() === '#studio/' + text, 'not at its chapter: ' + await at());
     await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
   });
-  await runner.check('what an agent claims is found under its title', async () => {
-    const r = await type('binnacle'); ok(/binnacle.*How you read the sea/.test(r[0] || ''), r.join(' / ') || 'nothing');
+  await runner.check('what an agent remembers is not found: it is for the agent', async () => {
+    const r = await type('binnacle'); ok(!r.some((x) => /You return|How you read the sea/.test(x)), r.join(' / '));
   });
   await runner.check('a phrase in curly quotes is a phrase in your notes too', async () => {
     ok((await type('“carries the boats”')).some((r) => /Ebb/.test(r)), 'it is not found'); const r = await type('“boats the carries”'); ok(!r.some((x) => /Ebb/.test(x)), 'any words are a phrase: ' + r.join(' / '));

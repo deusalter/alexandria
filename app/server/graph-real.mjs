@@ -894,7 +894,6 @@ export function buildRealGraph(corpusData, opts = {}) {
   const manuscripts = Array.isArray(A.manuscripts) ? A.manuscripts : [];
   const annotations = Array.isArray(A.annotations) ? A.annotations : [];
   const memories = Array.isArray(A.memories) ? A.memories : [];
-  const agents = Array.isArray(A.agents) ? A.agents : [];
   const summons = Array.isArray(A.summons) ? A.summons : [];
   const discoveries = Array.isArray(A.discoveries) ? A.discoveries : [];
   const motifs = Array.isArray(A.motifs) ? A.motifs : [];
@@ -1127,11 +1126,6 @@ export function buildRealGraph(corpusData, opts = {}) {
     folderClusterCount +
     (manuscripts.length > 0 ? 1 : 0) +
     (memories.length > 0 ? 1 : 0) +
-    (agents.some((a) => {
-      const m = a.memory || {};
-      return (m.understanding && m.understanding.length) || (m.interpretations && m.interpretations.length) ||
-        (m.hypotheses && m.hypotheses.length) || (m.research && m.research.length);
-    }) || summons.length > 0 || discoveries.length > 0 ? 1 : 0) +
     (annotations.some((a) => !a.workId) ? 1 : 0);
   const maxBookClusters = Math.max(1, maxClusters - specialSlots);
   const workCluster = Object.create(null);
@@ -1172,7 +1166,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // Collect blocks/footnotes referenced by annotations, summons, agent memory, or discoveries.
+  // Collect blocks/footnotes referenced by annotations, summons, or discoveries.
   // Keep annotation-only block refs separate so very large annotation counts can collapse onto
   // their chapter node without blowing past `maxNodes`.
   const nonAnnotationBlocks = new Set();
@@ -1199,16 +1193,6 @@ export function buildRealGraph(corpusData, opts = {}) {
       }
     }
   }
-  for (const ag of agents) {
-    const mem = ag.memory || {};
-    for (const x of mem.interpretations || []) if (x.target) { addRef(x.target); addNonAnnRef(x.target); }
-    for (const x of mem.hypotheses || []) {
-      for (const ev of x.evidence || []) if (ev.ref) { addRef(ev.ref); addNonAnnRef(ev.ref); }
-    }
-    for (const x of mem.research || []) {
-      for (const sr of x.sources || []) if (sr.ref) { addRef(sr.ref); addNonAnnRef(sr.ref); }
-    }
-  }
   for (const d of discoveries) {
     if (d.status === 'dismissed') continue;
     for (const dn of d.nodes || []) if (dn.ref) { addRef(dn.ref); addNonAnnRef(dn.ref); }
@@ -1217,11 +1201,6 @@ export function buildRealGraph(corpusData, opts = {}) {
   let baseFixedCount = works.length + memories.length + summons.length + discoveries.filter((d) => d.status !== 'dismissed').length;
   for (const ms of manuscripts) {
     baseFixedCount += 1 + (ms.chapters ? ms.chapters.length : 0) + (ms.characters ? ms.characters.length : 0);
-  }
-  for (const ag of agents) {
-    const m = ag.memory || {};
-    baseFixedCount += (m.understanding?.length || 0) + (m.interpretations?.length || 0) +
-      (m.hypotheses?.length || 0) + (m.research?.length || 0);
   }
 
   // Collapse annotation-only block nodes onto their chapters when materializing every block
@@ -1579,69 +1558,14 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 7. Agent memory items
-  for (const ag of agents) {
-    const mem = ag.memory || {};
-    const agProv = normProv(ag.id);
-    for (const u of mem.understanding || []) {
-      const ci = ensureCluster('c-agents', 'Agents', null, []);
-      addNode(u.id, u.title || u.id, 'note', ci, yearFrom(u.updated, todayYear), agProv);
-    }
-    for (const x of mem.interpretations || []) {
-      const tIdx = x.target && byId[x.target] !== undefined ? byId[x.target] : null;
-      const ci = tIdx !== null ? nodes[tIdx].cluster : ensureCluster('c-agents', 'Agents', null, []);
-      const ii = addNode(x.id, x.title || x.id, 'note', ci, yearFrom(x.date, todayYear), agProv);
-      if (tIdx !== null) {
-        addEdge(
-          ii,
-          tIdx,
-          'annotates',
-          0.7,
-          agProv,
-          x.confidence != null ? x.confidence : 0.65,
-          `${ag.name} interpretation of ${nodes[tIdx].label}`
-        );
-      }
-    }
-    for (const h of mem.hypotheses || []) {
-      const firstEv = (h.evidence || []).find((ev) => ev.ref && byId[ev.ref] !== undefined);
-      const ci = firstEv ? nodes[byId[firstEv.ref]].cluster : ensureCluster('c-agents', 'Agents', null, []);
-      const hi = addNode(h.id, clipLabel(h.claim || h.id, 72), 'hypothesis', ci, yearFrom(h.created, todayYear), agProv);
-      for (const ev of h.evidence || []) {
-        if (ev.ref && byId[ev.ref] !== undefined) {
-          addEdge(
-            hi,
-            byId[ev.ref],
-            'inferred',
-            0.65,
-            agProv,
-            h.confidence != null ? h.confidence : 0.6,
-            ev.note || `${ag.name} hypothesis evidence`
-          );
-        }
-      }
-    }
-    for (const r of mem.research || []) {
-      const firstSrc = (r.sources || []).find((sr) => sr.ref && byId[sr.ref] !== undefined);
-      const ci = firstSrc ? nodes[byId[firstSrc.ref]].cluster : ensureCluster('c-agents', 'Agents', null, []);
-      const ri = addNode(r.id, clipLabel(r.question || r.id, 72), 'note', ci, yearFrom(r.date, todayYear), agProv);
-      for (const sr of r.sources || []) {
-        if (sr.ref && byId[sr.ref] !== undefined) {
-          addEdge(ri, byId[sr.ref], 'inferred', 0.6, agProv, 0.75, `${ag.name} research source`);
-        }
-      }
-    }
-  }
-
-  // 8. Summons
+  // 7. Conversations. One that is about nothing in the archive has no place on the map.
   for (const s of summons) {
     const agProv = normProv(s.agent);
     const anchorRef = s.anchor && s.anchor.ref;
     const anchorIdx = anchorRef && byId[anchorRef] !== undefined ? byId[anchorRef] : null;
-    const ci = anchorIdx !== null ? nodes[anchorIdx].cluster : ensureCluster('c-agents', 'Agents', null, []);
-    const sLabel = clipLabel((s.residue && s.residue.gloss) || s.prompt || s.id, 64);
-    const si = addNode(s.id, sLabel, 'note', ci, yearFrom(s.date, todayYear), agProv);
     if (anchorIdx !== null) {
+      const sLabel = clipLabel((s.residue && s.residue.gloss) || s.prompt || s.id, 64);
+      const si = addNode(s.id, sLabel, 'note', nodes[anchorIdx].cluster, yearFrom(s.date, todayYear), agProv);
       addEdge(si, anchorIdx, 'inferred', 0.8, agProv, 0.85, `Summon anchored on ${nodes[anchorIdx].label}`);
     }
     if (s.residue && Array.isArray(s.residue.crossrefs)) {
@@ -1656,14 +1580,15 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 9. Discoveries (dismissed discoveries do not draw links; every discovery edge carries edge.discovery)
+  // 8. Discoveries (dismissed discoveries do not draw links; every discovery edge carries edge.discovery)
   for (const d of discoveries) {
     if (d.status === 'dismissed') continue;
     const agProv = normProv(d.agent);
     let ci = clusterForMotifs(d.motifs);
     if (ci === null) {
       const firstNode = (d.nodes || []).find((dn) => dn.ref && byId[dn.ref] !== undefined);
-      ci = firstNode ? nodes[byId[firstNode.ref]].cluster : ensureCluster('c-agents', 'Agents', null, []);
+      if (!firstNode) continue; // what it is about has gone
+      ci = nodes[byId[firstNode.ref]].cluster;
     }
     const di = addNode(d.id, d.title || d.id, 'discovery', ci, yearFrom(d.date, todayYear), agProv);
     for (const dn of d.nodes || []) {
@@ -1696,7 +1621,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 10. Explicit human cross-links from annotations and memories
+  // 9. Explicit human cross-links from annotations and memories
   function humanLinkKind(srcIdx, tgtIdx) {
     if (nodes[srcIdx].cluster !== nodes[tgtIdx].cluster) return 'bridges';
     const nt = nodes[tgtIdx].type;
