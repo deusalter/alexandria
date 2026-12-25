@@ -115,6 +115,15 @@ function letter(parts) {
 }
 const condition = () => (made ? +!made.letters.dark : st.userTheme);
 
+// Where a constellation has more stars than its place in the window holds, the faint ones step back: its figure is seen, and
+// they come out as you come nearer. 1: there is room for all of them.
+const starLight = new Float32Array(C), crowd48 = new Float32Array(48).fill(1), ROOM = 0.08;
+for (let i = 0; i < n; i++) starLight[comm[i]] += Math.pow(0.68, 2 * (sky.mag[i] - 1)) * 3.5 * 3.5;
+function crowd() {
+  for (let c = 0; c < Math.min(C, 48); c++) crowd48[c] = Math.max(0.06, Math.min(1, ROOM * (sky.rho[c] * scale()) ** 2 / Math.max(1e-6, starLight[c] * zoomF * zoomF)));
+  return crowd48;
+}
+
 // geometry
 const quadBuf = buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
 // Each arc is made of so many pieces, and so is each figure below. A slow computer takes the second number while the sky moves,
@@ -159,6 +168,17 @@ const bundles = (() => {
 })();
 const listE = [], listB = [];
 for (let e = 0; e < E; e++) (sky.edgeFlags[e] & 2 ? listB : listE).push(e);
+// Thousands of bridges at once would drown the sky in light. Those that say most come first: the strongest between each two
+// constellations, those with most between them before the others. From afar so many are seen, and more the nearer you are.
+{
+  const pair = (e) => { const a = comm[sky.src[e]], b = comm[sky.dst[e]]; return a < b ? a * 256 + b : b * 256 + a; };
+  const between = new Map(bundles.map((b) => [b.a * 256 + b.b, b.n])), nth = new Map(), turn = new Map();
+  for (const e of listB.sort((a, b) => T.edgeWeight[b] - T.edgeWeight[a])) { const k = pair(e), t = nth.get(k) || 0; turn.set(e, t); nth.set(k, t + 1); }
+  listB.sort((a, b) => turn.get(a) - turn.get(b) || (between.get(pair(b)) || 0) - (between.get(pair(a)) || 0) || T.edgeWeight[b] - T.edgeWeight[a]);
+}
+const WEB = 90, bridgeAt = new Map(listB.map((e, k) => [e, k]));
+/** How many of the bridges are seen from here; the last quarter of them faintly. */
+const web = () => { const m = WEB * 4 ** Math.max(0, zl); return m * 0.75 >= listB.length ? 1e9 : m; };
 // constellation lines last so they sit on top of nothing (additive is order-free; this is only for clarity)
 const vE = edgeVAO(listE, stripE), vB = edgeVAO(listB, stripB);
 const vC = edgeVAO(listE.filter((e) => sky.edgeFlags[e] & 1), stripE);   // the lines of the constellations alone
@@ -2837,11 +2857,11 @@ function render() {
   gl.uniform1f(E_.u.uKindOn, smooth(1.0, 2.0, zl)); gl.uniform2i(E_.u.uMet, meteor.a, meteor.b); gl.uniform1f(E_.u.uMetT, meteor.t);
   gl.uniform1fv(E_.u.uCG, cg48); gl.uniform1fv(E_.u.uKG, show.kg);
   gl.uniform3fv(E_.u.uProvE, flat(pl.provE, 'provE')); gl.uniform3fv(E_.u.uConCol, pl.con); gl.uniform3fv(E_.u.uBridgeCol, pl.bridge);
-  const arcs = (v) => { const c = cut(v.strip); gl.uniform1f(E_.u.uSeg, c.seg); gl.bindVertexArray(v.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, c.first, c.points, v.count); };
+  const arcs = (v, many = 1e9) => { const c = cut(v.strip); gl.uniform1f(E_.u.uSeg, c.seg); gl.uniform1f(E_.u.uWeb, many); gl.bindVertexArray(v.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, c.first, c.points, st.focusOn > 0 || meteor.a >= 0 ? v.count : Math.min(v.count, Math.ceil(many))); };
   // In the whole sky only the lines of the constellations are seen, unless a star is held or a meteor falls.
   const seen = inferA > 0 || st.focusOn > 0 || meteor.a >= 0 ? vE : vC;
   if (!OFF.has('edges') && seen.count > 0) arcs(seen);
-  if (!OFF.has('bridges') && vB.count > 0) arcs(vB);
+  if (!OFF.has('bridges') && vB.count > 0) arcs(vB, web());
 
   // stars
   const St = P.star;
@@ -2850,8 +2870,7 @@ function render() {
   gl.uniform1f(St.u.uTime, mt); gl.uniform1fv(St.u.uCG, cg48); gl.uniform1f(St.u.uDeco, deco); gl.uniform1f(St.u.uEpoch, st.epochShown); gl.uniform1f(St.u.uBack, came?.on ? DAY : 0);
   gl.uniform1f(St.u.uZoomF, zoomF); gl.uniform1f(St.u.uGain, gain); gl.uniform1f(St.u.uTheme, st.theme);
   gl.uniform1f(St.u.uGlyph, smooth(1.6, 3.0, zl)); gl.uniform1f(St.u.uDpr, dpr); gl.uniform1f(St.u.uFocusOn, st.focusOn);
-  const starThin = n > 5000 ? Math.min(1, Math.pow(5000 / n, 0.55) + (1 - Math.pow(5000 / n, 0.55)) * wNear) : 1;
-  gl.uniform1f(St.u.uStarThin, starThin);
+  gl.uniform1fv(St.u.uCrowd, crowd());
   gl.uniform3fv(St.u.uProv, flat(pl.prov, 'prov'));
   if (!OFF.has('stars') && n > 0) { gl.bindVertexArray(vaoStar); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n); }
 
@@ -4230,6 +4249,7 @@ function pickLink(x, y) {
   for (let e = 0; e < E; e++) {
     const fl = sky.edgeFlags[e], con = fl & 1, br = fl & 2, ac = fl & 4, a = sky.src[e], b = sky.dst[e];
     if (!con && !(onS(a) && onS(b))) continue;
+    if (br && bridgeAt.get(e) > web() * 0.95) continue;   // too faint from here to be meant
     if (!con && !br && (zl < 1.5 || (ac && zl < 3.6) || (Math.min(sky.mag[a], sky.mag[b]) >= 3.5 && zl < 3.0))) continue;
     const pad = br ? 80 : 20;
     if (x < Math.min(sx[a], sx[b]) - pad || x > Math.max(sx[a], sx[b]) + pad || y < Math.min(sy[a], sy[b]) - pad || y > Math.max(sy[a], sy[b]) + pad) continue;
