@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { fold, holds, termsOf } from '../../ui/js/match.js';
 import { parseFrontMatter } from '../front-matter.mjs';
-import { safeResolve } from '../fs-atomic.mjs';
+import { safeResolve, todayIso } from '../fs-atomic.mjs';
 import { HISTORY_DIR_NAME, collectTrackedArchiveFiles, eachAtOnce, readAllSnapshotManifests, readHistoryObject } from './engine.mjs';
 import { withNames } from './page-names.mjs';
 
@@ -55,20 +55,20 @@ async function printOf(base) {
 async function stateOf(base) {
   const print = await printOf(base), was = archives.get(base);
   if (was?.print === print) return was;
-  const days = await readAllSnapshotManifests(base), versions = [], seen = new Map();
+  const days = await readAllSnapshotManifests(base), versions = [], runs = new Map();
   for (const day of days) {
     await breathe();
     for (const f of day.files) {
-      const kind = !f.referenceOnly && f.obj && f.sha256 && kindOf(f.path), key = f.path + ' ' + f.sha256;
+      const kind = !f.referenceOnly && f.obj && f.sha256 && kindOf(f.path), run = runs.get(f.path), began = { since: day.at, day: day.auto ? day.day : todayIso(new Date(day.at)) };
       if (!kind) continue;
-      if (seen.has(key)) { seen.get(key).since = day.at; continue; } // the oldest day comes last
-      const v = { path: f.path, kind, sha: f.sha256, obj: f.obj, size: f.size, mtimeMs: f.mtimeMs, id: day.id, day: day.day, at: day.at, since: day.at };
-      seen.set(key, v);
+      if (run?.sha === f.sha256) { Object.assign(run, began); continue; } // the oldest day comes last
+      const v = { path: f.path, kind, sha: f.sha256, obj: f.obj, size: f.size, mtimeMs: f.mtimeMs, id: day.id, at: day.at, ...began }; // `at`: the last day that had it so
+      runs.set(f.path, v);
       versions.push(v);
     }
   }
   if (was) clearTimeout(was.timer);
-  const state = { print, versions, last: new Map(), first: new Map(), pages: new Map(), letters: 0, reading: Promise.resolve(), read: new Map(), now: null, timer: null };
+  const state = { print, versions, oldest: days.at(-1)?.at, last: new Map(), first: new Map(), pages: new Map(), letters: 0, reading: Promise.resolve(), read: new Map(), now: null, timer: null };
   for (const v of versions) { if (!state.last.has(v.path)) state.last.set(v.path, v); if (!(v.since > state.first.get(v.path))) state.first.set(v.path, v.since); }
   archives.set(base, state);
   return state;
@@ -97,8 +97,8 @@ function nowOf(base, state, lookAgain) {
       state.read.set(rel, { print, got: its });
       return its;
     };
-    const changed = new Map(); // a day → the pages that are not as they were on it, and were not before
-    const after = (day) => { if (!changed.has(day)) changed.set(day, [...files.keys()].filter((p) => fresh.has(p) || state.last.get(p).since > day)); return changed.get(day); };
+    const changed = new Map(); // a day → the pages that are not as they were before it. On the very first one they all are new
+    const after = (day) => { if (!changed.has(day)) changed.set(day, [...files.keys()].filter((p) => fresh.has(p) || state.last.get(p).since > day || (day !== state.oldest && state.last.get(p).since === day))); return changed.get(day); };
     /** The first other page that `says` this, among those that can have taken in what stood here on that day: its kin, and what changed after it. */
     const other = async (v, says) => {
       let n = 0;
@@ -142,7 +142,8 @@ function kinOf(rel) {
 
 /**
  * The pages that said this on an earlier day, where the words stand in no passage now, the newest first:
- * `[{ path, domain, name, of, versionId, day, at, passages }]`. `passages` begins with the one that has the words.
+ * `[{ path, domain, name, of, versionId, day, at, passages }]`. `passages` begins with the one that has the words. `day` and `at`
+ * are when the page came to be so, as its own earlier days say it; `versionId` is of the last day that had it so.
  */
 export async function findCutWords(archiveDir, typed, { lookAgain = LOOK_AGAIN } = {}) {
   const base = path.resolve(archiveDir), terms = termsOf(typed);
@@ -171,15 +172,17 @@ export async function findCutWords(archiveDir, typed, { lookAgain = LOOK_AGAIN }
     if (pages.has(v.path)) continue;
     const all = state.pages.get(v.obj) || [], said = all.filter((p) => holds(p.folded, terms));
     if (!said.length) continue;
-    pages.add(v.path); // one line for each page
+    pages.add(v.path); // one line for each page, whatever it was called
     const page = await now.nowIs(v, all);
+    if (page && page !== v.path) { if (pages.has(page)) continue; pages.add(page); }
     if (page && [...(await now.words(page))].some((p) => holds(p, terms))) continue; // it says so still
     let i = -1;
     for (const p of said) if (!(await now.other(v, (its) => its.has(p.folded)))) { i = all.indexOf(p); break; }
     if (i < 0) continue; // it all went to other pages
-    found.push({ path: v.path, domain: v.kind, status: now.files.has(v.path) ? 'changed' : 'removed-since', versionId: 'snap:' + v.id, day: v.day, at: v.at, id: v.id, passages: all.slice(i, i + AROUND).map((p) => p.text) });
+    found.push({ path: v.path, domain: v.kind, status: now.files.has(v.path) ? 'changed' : 'removed-since', versionId: 'snap:' + v.id, day: v.day, at: v.since, id: v.id, passages: all.slice(i, i + AROUND).map((p) => p.text) });
     if (found.length === FINDS) break;
   }
+  found.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   const named = new Map();
   for (const id of new Set(found.map((f) => f.id))) for (const f of await withNames(base, id, found.filter((x) => x.id === id))) named.set(f.path, f);
   return found.map(({ path: rel }) => { const { id, status, name = null, of = null, ...f } = named.get(rel); return { ...f, name, of, gone: status === 'removed-since' }; });
