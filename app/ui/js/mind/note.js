@@ -59,6 +59,8 @@ export async function note(P, at) {
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   if (P.path) wasIn(P.path);
+  // Ask is about it, under the name it has by then.
+  if (!P.beside) state.about = { get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
     back = null,
     busy = null,
@@ -118,6 +120,7 @@ export async function note(P, at) {
       const x = await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
       const path = x && x.resolvedPath;
       if (path) return lead(path, undefined, target.split('#').slice(1).join('#'));
+      if (x?.chapter) return go('#studio/' + x.chapter.id); // what you link to is in the Studio now
       const day = dayAt(target);
       if (day) return go(toDay(day));
       const to = target.split('#')[0].replace(/^\/+/, ''),

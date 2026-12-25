@@ -7,7 +7,7 @@
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
 import { A, agentName, api } from '../archive.js';
-import { on as heed } from '../bus.js';
+import { emit, on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
@@ -115,6 +115,7 @@ function load(gid) {
 }
 function wire(f) {
   forwardKeys(f.contentWindow);
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) f.contentWindow.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
   const cannot = () => [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length);
   const look = () => {

@@ -10,6 +10,7 @@ import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { createCame, EVER } from '../../came.js';
 import { page } from './yours.js';
+import { crossed, pieces, stepAside } from './aside.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
 let notesAt = null;   // where that page lies in the window
@@ -659,27 +660,10 @@ function drawFaded(b, x, y, f, v, k = 1, sc = 1) {
 const TITLE_FONT = '"Redaction 35", "Redaction"';
 const LABEL_FONT = '"Departure Mono"';
 let shownLabels = new Set(), lastDeclutter = 0, labelPlan = [];
-const traceOverlap = (q, v, sem) => (selected >= 0 ? 0 : tracesUnder(q, v, sem)[0]);
-// the red traces under a box: how many of their pieces touch it, and how long they are in it. Each is one print wide.
-function tracesUnder(q, v, sem) {
-  if (!sem || !(sem.routes > 0) || arrQuiet() || !AGG.red || !AGG.red.length) return [0, 0];
-  const minN = sem.routeMinN || 2, pad = v.P >= 4 ? 1 : 2;
-  const rx0 = q[0] - pad, ry0 = q[1] - pad, rx1 = q[2] + pad, ry1 = q[3] + pad;
-  let hits = 0, long = 0;
-  for (const p of AGG.red) {
-    if (p.n < minN || !p.verts || p.verts.length < 2) continue;
-    for (let i = 0; i + 1 < p.verts.length; i++) {
-      const [ax, ay] = toBuf(v, p.verts[i][0], p.verts[i][1]);
-      const [bx, by] = toBuf(v, p.verts[i + 1][0], p.verts[i + 1][1]);
-      const lx0 = Math.min(ax, bx), lx1 = Math.max(ax, bx);
-      const ly0 = Math.min(ay, by), ly1 = Math.max(ay, by);
-      if (lx1 >= rx0 && lx0 <= rx1 && ly1 >= ry0 && ly0 <= ry1) hits++;
-      const ox = Math.min(lx1, q[2]) - Math.max(lx0, q[0]), oy = Math.min(ly1, q[3]) - Math.max(ly0, q[1]);
-      if (ox >= 0 && oy >= 0) long += Math.max(ox, oy, 1);
-    }
-  }
-  return [hits, long];
-}
+let red = null;   // the red traces of this picture, once something is laid on it
+const redOn = (v, sem) => (red ??= !sem || !(sem.routes > 0) || arrQuiet() || !AGG.red ? new Float64Array(0) : pieces(AGG.red, sem.routeMinN || 2, v.w, v.h, ([x, y]) => toBuf(v, x, y)));
+const redNear = (v) => (v.P >= 4 ? 1 : 2);
+const traceOverlap = (q, v, sem) => (selected >= 0 ? 0 : crossed(redOn(v, sem), q, redNear(v)));
 // Where land is, as the shader draws it, so that a title can step off its own shore: the density on a coarse grid, made once for a
 // layout, and from it how much land there is above and to the left of each place, so that any box is asked with four numbers.
 let shore = { of: -1 }, stepped = { of: '', to: [] };
@@ -728,19 +712,6 @@ function landAt(sem) {
   return L;
 }
 const flowGain = () => FGF * (Wc > 1800 ? 0.56 : 0.72);
-// the ways a title may go from the middle of its shape: below it first, then above, beside, and between these
-const WAYS = [4, 12, 0, 8, 2, 6, 14, 10, 3, 5, 13, 11, 1, 7, 15, 9].map((k) => [Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)]);
-// how much land lies under a box on the sheet
-const landUnder = (q, v, L) => under(q, v, L, L.sum)[0];
-// the part of a box that a road covers
-const roadUnder = (q, v, L) => { const [much, cells] = under(q, v, L, L.ways); return much / cells; };
-function under(q, v, L, sum) {
-  const at = (n, mid, half, from) => clamp(Math.round((mid + (n - half) / v.scale - from) / L.cell), 0, L.side), w = L.side + 1;
-  const x0 = at(q[0], v.cx, v.hx, bounds[0]), x1 = Math.max(x0 + 1, at(q[2], v.cx, v.hx, bounds[0]) + 1), y0 = at(q[1], v.cy, v.hy, bounds[1]), y1 = Math.max(y0 + 1, at(q[3], v.cy, v.hy, bounds[1]) + 1);
-  if (x0 >= L.side || y0 >= L.side) return [0, 1];
-  const X1 = Math.min(L.side, x1), Y1 = Math.min(L.side, y1);
-  return [sum[Y1 * w + X1] - sum[y0 * w + X1] - sum[Y1 * w + x0] + sum[y0 * w + x0], (X1 - x0) * (Y1 - y0)];
-}
 function drawOverlay(v, sem, now) {
   // Overlay canvas runs at 1 CSS pixel per overlay pixel (K = v.P) regardless of dpr so title sizes
   // scale predictably with the viewport at both --scale 1 and --scale 2 while keeping crisp 1-bit pixel type.
@@ -750,6 +721,7 @@ function drawOverlay(v, sem, now) {
   octx.setTransform(1, 0, 0, 1, 0, 0); octx.imageSmoothingEnabled = false;
   octx.clearRect(0, 0, ov.width, ov.height);
   octx.setTransform(K, 0, 0, K, 0, 0);
+  red = null;
   if (!state.loaded) return;
   const occ = [];
   // the chrome is part of the sheet: type never runs underneath it (including the 1:1 reading glass)
@@ -874,7 +846,7 @@ function drawOverlay(v, sem, now) {
       options.push(() => ({ ...minorBmp(c), tag: 'm' }));
       let placed = null;
       const tryOne = (b, ci, relax = false) => {
-        const list = cands(rr, b.w, b.h);
+        const list = (b.places ||= cands(rr, b.w, b.h));
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];
@@ -934,76 +906,11 @@ function drawOverlay(v, sem, now) {
     });
     // Once all have their place, a title that lies on land or across a road steps straight off it to free paper, or else to the nearest there is around
     // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own.
-    const away = (r, x, y) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]));
     const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, land.strong, land.gain, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
-    if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
-      const w = q[2] - q[0], h = q[3] - q[1], ROAD = 0.02, BARE = 0.04;
-      const covered = (r) => roadUnder(r, v, land) + tracesUnder(r, v, sem)[1] / (w * h);   // across one trace is bare enough, along one is not
-      const ashore = landUnder(q, v, land) > 0;
-      if (!ashore && roadUnder(q, v, land) <= ROAD && covered(q) <= BARE) return null;
-      const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = tracesUnder(q, v, sem)[0], others = occ.filter((o) => o !== q);
-      const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
-      const beside = 120 / bufToCss(v, 1);   // of the window’s pixels, not of the drawing’s
-      let little = 0;   // how much of a road it may cover, where there is no bare paper near its shape
-      let roads = true, loose = false;   // whether it keeps off the roads, and whether, close to its shape, it may stand about as near to the edge of another as to its own
-      const edge = (k, d) => Math.max(0, d - Math.max(CL[k].r * 1.12, CL[k].core * 1.55, 28) * v.scale);
-      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && own <= beside && edge(k, d) * 1.3 > edge(c.k, own)); }); };
-      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > (little || ROAD) || covered(o) > (little || BARE))) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
-      // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
-      const far = ashore ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
-        for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
-          const r = [x, y, x + w, y + h];
-          if (free(r, most)) { r.forEach((n, k) => { q[k] = n; }); return r; }
-        }
-        return null;
-      };
-      // Bare paper can lie between those ways: then everywhere around it, in squares, a little farther than where its own shape ends.
-      const between = () => {
-        loose = true;
-        const x0 = Math.round(bx - w / 2), y0 = Math.round(by - h / 2);
-        for (let s = 2, on = true, end = far; on && s <= end; s += 2) {
-          on = false;
-          for (let d = 0; d <= s; d = d > 0 ? -d : 2 - d) for (const [x, y] of [[x0 + s, y0 + d], [x0 - s, y0 + d], [x0 + d, y0 + s], [x0 + d, y0 - s]]) {
-            const r = [x, y, x + w, y + h];
-            if (!nearest(r)) continue;
-            on = true;
-            if (landUnder(r, v, land)) continue;
-            end = Math.min(end, s + h * 6);
-            if (free(r, Infinity)) { r.forEach((n, k) => { q[k] = n; }); return r; }
-          }
-        }
-        loose = false;
-        return null;
-      };
-      // One large shape can leave no paper of that size: then where the least of it is covered, if that is little, looking outward in
-      // squares for as long as its own shape is the nearest. Among many shapes that is soon over, and the title stays where it was.
-      const least = () => {
-        let most = landUnder(q, v, land) / 4, to = null;
-        const x0 = Math.round(bx - w / 2), y0 = Math.round(by - h / 2);
-        for (let s = 0, on = true; on && s <= far; s += 4) {
-          on = false;
-          for (let d = -s; d <= s; d += 4) for (const [x, y] of [[x0 + d, y0 - s], [x0 + d, y0 + s], [x0 - s, y0 + d], [x0 + s, y0 + d]]) {
-            const r = [x, y, x + w, y + h];
-            if (r[0] < 2 || r[1] < 2 || r[2] > v.w - 2 || r[3] > v.h - 2 || !nearest(r)) continue;
-            on = true;
-            const much = landUnder(r, v, land);
-            if (much < most && open(r)) { most = much; to = r; }
-          }
-        }
-        if (to) to.forEach((n, k) => { q[k] = n; });
-        return to;
-      };
-      const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
-      const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
-      const straight = () => off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]));
-      if (!ashore) {   // off a trace it lies along: a little up or down, still beside its shape. Without free paper the road goes on behind it.
-        const aside = () => roadUnder(q, v, land) <= ROAD && off(1, (s) => [[q[0], q[1] - s], [q[0], q[1] + s]]), to = aside() || straight();
-        loose = true;
-        return to || aside() || straight() || off(2, around);
-      }
-      const steps = () => straight() || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
-      const to = straight() || off(2, around) || between() || (little = 0.08, between()); roads = false;
-      return to || steps() || least();
+    const cell = (mid, half, from) => (n) => clamp(Math.round((mid + (n - half) / v.scale - from) / land.cell), 0, land.side);
+    if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : stepAside(laid.map(({ c, placed: { q }, bx, by }) => ({ of: c.k, q, x: bx, y: by })), {
+      sheet: { wide: v.w, high: v.h, atX: cell(v.cx, v.hx, bounds[0]), atY: cell(v.cy, v.hy, bounds[1]) }, land, taken: occ, cores, centers,
+      reach: CL.map((c) => Math.max(c.r * 1.12, c.core * 1.55, 28) * v.scale), red: redOn(v, sem), pad: redNear(v), beside: 120 / bufToCss(v, 1),   // of the window’s pixels, not of the drawing’s
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
     for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
