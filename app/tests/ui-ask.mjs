@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { getConversation, handleSummon } from '../server/agents.mjs';
+import { addMemoryEntry } from '../server/memory/index.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -614,6 +615,28 @@ try {
     await page.click('.dl-again button');
     await comes('Here it is after all.');
     await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('an answer that says it forgot something, when nothing was, has it said beneath', async () => {
+    await card();
+    const forgets = id => `It is forgotten.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory: [{ action: 'withdraw', id }] })}\n\`\`\``;
+    next = { text: forgets('cl-h-99') };
+    await ask('Forget that.');
+    await page.locator('.dl-unforgotten', { hasText: 'Nothing was forgotten.' }).waitFor();
+    await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await card();
+    await page.locator('.dl-unforgotten').waitFor(); // and it is so the next time
+    const { by } = kept(asked.at(-1).threadId).turns.at(-1);
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'The harbour freezes in winter.' });
+    next = { text: forgets(id) };
+    await ask('Forget the harbour in winter.');
+    await page.waitForFunction(() => /Forget the harbour/.test(document.querySelector('.dl-said').textContent) && /It is forgotten/.test([...document.querySelectorAll('.dl-a')].at(-1).textContent));
+    await rests();
+    must(!(await page.locator('.dl-unforgotten').count()), 'what was forgotten is said not to be');
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });
   });

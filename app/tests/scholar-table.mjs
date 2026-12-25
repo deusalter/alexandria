@@ -198,6 +198,19 @@ await check('One-store projection, source pinning/unpinning, verbatim human fill
       assert.equal(c1.entries[0].shortCitation, 'Plato, Phaedrus, 274e');
       assert.equal(t1.json.bibliography.length, 2);
 
+      // Whom nobody named is not named, before the book is a source and after
+      await fs.mkdir(path.join(archiveDir, 'books', 'w-hall'), { recursive: true });
+      await fs.writeFile(path.join(archiveDir, 'books', 'w-hall', 'meta.json'), JSON.stringify({ id: 'w-hall', title: 'The Hall', author: 'Unknown', year: 1900 }));
+      const saga = await createProject(archiveDir, { title: 'Halls' });
+      await srv.reqJson('POST', `/api/scholar/projects/${saga.id}/table/sources`, { workId: 'w-hall' });
+      for (const linked of [false, true]) {
+        if (linked) await createSource(archiveDir, { id: 'hall', type: 'book', title: 'The Hall', issued: { 'date-parts': [[1900]] }, workId: 'w-hall' });
+        const { json } = await srv.reqJson('GET', `/api/scholar/projects/${saga.id}/table`);
+        assert.equal(json.rows[0].author, '');
+        assert.equal(json.rows.length, 1);
+        assert.ok(json.bibliography[0].text.startsWith('The Hall'), json.bibliography[0].text);
+      }
+
       // Human cell fill rejects invented quotes not in block
       const badFill = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells`, {
         rowKey: 'w-charts',

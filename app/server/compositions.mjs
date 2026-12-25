@@ -84,6 +84,19 @@ export async function listCompositions(archiveDir) {
   );
   return all.filter(Boolean).sort((a, b) => (a.made < b.made ? 1 : a.made > b.made ? -1 : a.id < b.id ? -1 : 1));
 }
+/** What nobody would find in it. Your notes in folders have a place of their own, which nothing an agent composed changes;
+    only in the window are they panes among the panes. */
+function hides(made, graph, works) {
+  const own = graph.clusters.map(c => made.graph !== 'cloisonne' && c.kind === 'folder'),
+    at = own.map((is, i) => i - own.slice(0, i).filter(Boolean).length),
+    now = new Map(); // where each thing went
+  const nodes = graph.nodes.filter((n, i) => !own[n.cluster] && now.set(i, now.size)).map(n => ({ ...n, cluster: at[n.cluster] || 0 })),
+    edges = graph.edges
+      .filter(e => now.has(e.source) && now.has(e.target))
+      .map(e => ({ source: now.get(e.source), target: now.get(e.target) }));
+  const drawn = { nodes, edges, clusters: graph.clusters.filter((_, i) => !own[i]) };
+  return hidden(made, facts(drawn, works, { kept: made.groups }), nodes);
+}
 // One after another: two of the same title at the same moment would take the same name.
 let turn = Promise.resolve();
 export function keepComposition(archiveDir, given) {
@@ -97,7 +110,7 @@ async function keepNow(archiveDir, { composition, agent, wish, picture }) {
     by = normalizeAgentId(agent);
   if (!by) throw refusal(400, 'A composition is signed by the agent who made it: claude, codex or antigravity.');
   const [graph, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]),
-    lost = hidden(made, facts(graph, archive.works, { kept: made.groups }), graph.nodes);
+    lost = hides(made, graph, archive.works);
   if (lost) throw refusal(422, lost);
   await ensureDir(safeResolve(archiveDir, DIR));
   const base = slugify(made.title, 'untitled');
@@ -265,7 +278,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   if (made.done && before) return { done: true };
   try {
     const read = readComposition({ ...made, graph: body.graph, groups }),
-      lost = hidden(read, facts(graph, archive.works, { kept: groups }), graph.nodes);
+      lost = hides(read, graph, archive.works);
     if (lost) return { refused: lost, attempt: made };
     return { composition: { ...read, agent, ...(wish ? { wish } : {}) } };
   } catch (e) {
