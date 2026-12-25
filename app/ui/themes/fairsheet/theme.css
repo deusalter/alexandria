@@ -860,6 +860,7 @@ html[data-theme=fairsheet] .fs-years .coast { stroke: var(--ink); stroke-width: 
 html[data-theme=fairsheet] .fs-years .round { stroke: var(--fs-hair2); }
 html[data-theme=fairsheet] .fs-years text { font: 400 var(--t-1)/1 var(--f-label); fill: var(--ground-soft); text-anchor: end; }
 html[data-theme=fairsheet] .fs-years .ring { stroke: var(--ink); stroke-width: 1.2px; }
+html[data-theme=fairsheet] .fs-years.many .light:not(.lit) .ring { display: none; }   /* among so many a ring could not be read */
 html[data-theme=fairsheet] .fs-years .lamp { fill: var(--ink); }
 html[data-theme=fairsheet] .fs-years .lit .glow { fill: var(--fs-lamp); fill-opacity: .55; }
 html[data-theme=fairsheet] .fs-years .lit .ring { stroke: var(--accent); stroke-width: 2.4px; }

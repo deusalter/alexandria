@@ -32,5 +32,14 @@ await runner.check('there is no coast where there is no room for one, and years 
   source('flood', 'Birch', -300); const p = await open(); await p.waitForFunction(() => document.querySelector('.fs-years [data-year="-300"]')); equal((await seen(p)).lights.map((l) => l.year), [-300, 1700, 1802, 1804]); const s = await seen(p); ok(s.lights.every((l, i, all) => !i || l.y > all[i - 1].y), 'in order');
   await p.setViewportSize({ width: 1280, height: 420 }); await p.waitForFunction(() => !document.querySelector('.fs-years')); await p.setViewportSize({ width: 700, height: 800 }); await lights(p, 4); equal((await seen(p)).over, [], 'in a small window');
 });
+await runner.check('a day before the year and a century are no years, the chosen light stands in front, and among very many only its ring is drawn', async () => {
+  const p = await open(); await lights(p, 4); equal(await p.evaluate(async () => { const { yearOf } = await import('/ui/themes/fairsheet/years.js'); return ['15 May 1999', '10th century', '370 BC', 'c. 215', 'n.d.'].map(yearOf); }), [1999, null, -370, 215, null]);
+  ok((await seen(p)).rounds.every(([y]) => y <= new Date().getFullYear()), 'no year to come'); await p.focus('.pp-find'); await p.keyboard.press('ArrowDown'); await p.waitForFunction(() => document.querySelector('.fs-years .lit') && !document.querySelector('.fs-years .lit').nextSibling);
+  for (let i = 0; i < 70; i++) source('x' + i, 'Many ' + i, 2020); await lights(p, 74); const rings = await p.evaluate(() => [...document.querySelectorAll('.fs-years .ring')].filter((r) => r.getClientRects().length && getComputedStyle(r).display !== 'none').length); ok(rings <= 1, 'rings: ' + rings);
+});
+await runner.check('books of your Library that are no sources yet are not drawn as if you cited them', async () => {
+  for (const f of fs.readdirSync(at)) fs.rmSync(path.join(at, f)); fs.cpSync(path.join(import.meta.dirname, '../dev-archive/books/w-moby-dick'), path.join(dir, 'books/w-moby-dick'), { recursive: true });
+  await patientShelf(); async function patientShelf() { for (let i = 0; ; i++) { const p = await open(); if (await p.waitForSelector('.src-shelf ~ .src', { timeout: 4000 }).catch(() => null)) { await p.waitForTimeout(400); equal(await p.locator('.fs-years').count(), 0, 'a coast'); return; } ok(i < 5, 'the book is listed'); await p.close(); } }
+});
 await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (errors.length) console.log('FAIL the page raised errors: ' + errors[0]);
 process.exit(runner.finish() || errors.length ? 1 : 0);
