@@ -158,11 +158,11 @@ export const standsAs = (text, c, words) => known(c).some((k) => { const l = k.b
 /** Laid into the text by their places, which were all found in it; `to` is where each stands afterwards. Of two that cross, the second is not made. */
 export function layIn(text, list) {
   const sorted = [...list].sort((a, b) => a.at - b.at || a.words.length - b.words.length), done = [], crossed = [], ends = (c) => c.at + c.words.length;
-  // The last paragraph goes with the empty line before it, any other with the one after it. When both go, that line is only one: those before the last take the one before them too, or the last leaves it.
+  // The last paragraph goes with the empty line before it, any other with the one after it, and so do sentences with their space. When both go, that gap is only one: those before the last take the one before them too, or the last leaves it.
   const share = (c) => {
-    const goes = (d) => !d.instead && d.words.endsWith('\n\n'); if (c.instead || !c.words.startsWith('\n\n') || ends(done.at(-1)) !== c.at + 2 || !goes(done.at(-1))) return null;
-    let k = done.length - 1; while (k > 0 && ends(done[k - 1]) === done[k].at && goes(done[k - 1])) k--; const at = done[k].at - 2; if (text.slice(at, at + 2) !== '\n\n' || (k > 0 && ends(done[k - 1]) > at)) return { ...c, ...anchor(text, c.at + 2, ends(c)) };
-    for (; k < done.length; k++) done[k] = { ...done[k], ...anchor(text, done[k].at - 2, ends(done[k]) - 2) }; return c;
+    const gap = c.instead ? '' : c.words.startsWith('\n\n') ? '\n\n' : c.words.startsWith(' ') ? ' ' : '', g = gap.length, goes = (d) => !d.instead && d.words.endsWith(gap); if (!gap || ends(done.at(-1)) !== c.at + g || !goes(done.at(-1))) return null;
+    let k = done.length - 1; while (k > 0 && ends(done[k - 1]) === done[k].at && goes(done[k - 1])) k--; const at = done[k].at - g; if (at < 0 || text.slice(at, at + g) !== gap || (k > 0 && ends(done[k - 1]) > at)) return { ...c, ...anchor(text, c.at + g, ends(c)) };
+    for (; k < done.length; k++) done[k] = { ...done[k], ...anchor(text, done[k].at - g, ends(done[k]) - g) }; return c;
   };
   for (const c of sorted) { const it = done.length && c.at < ends(done.at(-1)) ? share(c) : c; if (it) done.push(it); else crossed.push(c); }
   let out = text, more = 0; for (const c of [...done].reverse()) out = out.slice(0, c.at) + c.instead + out.slice(c.at + c.words.length);
