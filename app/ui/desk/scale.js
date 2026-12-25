@@ -40,6 +40,7 @@ export function hang(root, { slot, coming, for: a, against: b, was = null }) {
       const r = side.getBoundingClientRect(), x = r.left + r.width / 2 - box.left, from = y0 + (i ? -dy : dy), g = shape('g'), on = [side.querySelector('h2'), ...side.querySelectorAll('.ask-one'), side.querySelector(':scope > .ask-words')].filter(Boolean); ends.push({ x, y: from }); hung.push([side, g]);
       // Measured from its own side, which begins where the box does: while it swings it is not yet where it will hang.
       let y = from, left = i ? b : a;
+      if (!on.length) cord(slot, g, { x, y, angle: 90, long: 30 * u, knots: [], seed: 11 + i * 40, u, hits: [] }); // nothing is asked yet: a bare cord
       on.forEach((it, n) => { const [first, end] = lines(it), long = ink(first).top - r.top - AIR * u - y; cord(slot, g, { x, y, angle: 90, long, knots: knot(left, long, u), seed: 11 + n + i * 40, u, hits: marks(left, long, u) }); y = ink(end).bottom - r.top + AIR * u; if (it.matches('.ask-one:not(.waits)')) left--; });
     });
     // The beam reaches a little past the cords, and is lashed to them.
