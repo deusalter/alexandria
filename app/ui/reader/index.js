@@ -8,7 +8,7 @@ import { bring } from './margin.js';
 import { makeNotes } from './notes.js';
 import { makePassage } from './passage.js';
 import { daysHref } from '../js/edge.js';
-import { makePanel } from './panel.js';
+import { makePanel, numberOf } from './panel.js';
 import { makeWord } from './word.js';
 import { makeTypeLine, fit, fits } from './type.js';
 import { makeOriginal } from './original.js';
@@ -252,11 +252,11 @@ export function mount(host, route, ctx) {
   let looking = '', returning = null;   // returning: on the way back from what you looked at in Contents or Search
   // What opens over the left margin is as wide as the margin allows.
   function sideWidth() { const g = flow.geo, col = flow.active ? flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left : 0; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); }
-  const panel = makePanel({ host: root, book, here: () => at, width: sideWidth, earlier: book.work.guide || ctx.quote ? null : daysHref(`notes/${book.work.id}.jsonl`),
+  const panel = makePanel({ host: root, book, here: () => at, width: sideWidth, earlier: book.work.guide || ctx.quote ? null : daysHref(`notes/${book.work.id}.jsonl`), page: book.work.guide || ctx.quote ? null : `#human-memory/marks/${book.work.id}?find=`,
     go: async (p) => { if (!panel.from) panel.from = spot(); const there = await go(p); highlight(looking); return there; }, back: () => { const p = panel.from; panel.from = null; returning = p && comeBack(p); },
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); landed(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
-    notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note }))),
+    notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote || a.note).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note })).sort((a, b) => numberOf(a.block) - numberOf(b.block) || (a.start || 0) - (b.start || 0))),
     highlight: (q) => { looking = q; highlight(q); }, onClose: (from, to) => { press(buttons.contents, false); press(buttons.search, false); if (to && flow.active?.id === to.textId) flow.active.land(to.block); else if (!returning) refocus(from);
       else { const there = returning; returning = null; if (foot.contains(from)) from.focus({ preventScroll: true }); there.then(() => { const on = document.activeElement; if (!dead && !panel.open && (on === document.body || panel.el.contains(on))) refocus(from); }); } } });   // the page you were on may have gone from the paper meanwhile: the keyboard waits for it. What was just hidden still counts as having it
   const refocus = (from) => { if (from?.isConnected && root.contains(from)) from.focus({ preventScroll: true }); else home(); };
