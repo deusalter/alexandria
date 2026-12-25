@@ -56,12 +56,12 @@ export async function makeTable(o) {
   // The thread of each question, in the theme's own yarn, knotted where a passage is tied to it.
   let lines = [], drawing = 0; const threads = () => { if (lines.length && !drawing) drawing = requestAnimationFrame(async () => { drawing = 0; for (const x of table.querySelectorAll('.ask-small')) x._draw(); const late = o.coming?.('strand'), slot = late ? await late.then(() => o.slot, () => null) : o.slot; if (!dead) thread(slot || ((_n, g, c, plain) => plain(g, c))); }); };
   function thread(slot) {
-    const top = root.getBoundingClientRect(), y = (v) => v - top.top + root.scrollTop; lines.forEach((el, i) => {
-      const u = el.getBoundingClientRect().width / 24, head = table.tHead.rows[0].cells[i + 1], beam = head?.querySelector('.ask-small')?.getBoundingClientRect(), b = head?.getBoundingClientRect(), end = table.tBodies[0].getBoundingClientRect().bottom; if (!u || !beam) return;
+    const top = root.getBoundingClientRect(), y = (v) => v - top.top + root.scrollTop; const all = lines.map((el, i) => {   // measured first, all of them, and then drawn
+      const u = el.getBoundingClientRect().width / 24, head = table.tHead.rows[0].cells[i + 1], beam = head?.querySelector('.ask-small')?.getBoundingClientRect(), b = head?.getBoundingClientRect(), end = table.tBodies[0].getBoundingClientRect().bottom; if (!u || !beam) return null;
       const parts = [{ from: y(beam.top) + beam.width / 150 * 22, hits: [] }]; // from the middle of the beam; facing sides leave the thread in sight, and an undecided passage hangs in it
       if (table.matches('.large')) for (const r of table.tBodies[0].rows) { const x = r.cells[i + 1].querySelector(':scope > .rt-slip'); if (!x) continue; const s = x.getBoundingClientRect(); if (!x.classList.contains('on')) { parts.at(-1).hits.push(y(s.top + s.height / 2)); continue; } parts.at(-1).to = y(s.top) - 2 * u; parts.push({ from: y(s.bottom) + 2 * u, hits: [] }); } parts.at(-1).to = y(end) + 14 * u;
-      el.style.left = b.left + b.width / 2 - top.left + root.scrollLeft + 'px'; drawAxis(el, { x: 0, parts, unit: u, slot, seed: 7 + i, thick: 3.8 });
-    });
+      return () => { el.style.left = b.left + b.width / 2 - top.left + root.scrollLeft + 'px'; drawAxis(el, { x: 0, parts, unit: u, slot, seed: 7 + i, thick: 3.8 }); };
+    }); for (const drawIt of all) drawIt?.();
   }
   const spot = (r = at.r, q = at.q) => table?.querySelector(`[data-r="${CSS.escape(r)}"][data-q="${CSS.escape(q)}"]`);
   function mark() { for (const el of table.querySelectorAll('.here')) el.classList.remove('here'); if (at.q) spot('', at.q)?.classList.add('here'); if (at.r) spot(at.r, '')?.classList.add('here'); }
