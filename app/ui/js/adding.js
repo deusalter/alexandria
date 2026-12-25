@@ -10,7 +10,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { hearServer } from './stream.js';
 
-const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
+const KINDS = ['.epub', '.mobi', '.azw3', '.azw', '.prc', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
 const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
 /** In a folder of yours, much that ends in .json or .lua is another program's own: only what holds highlights is taken (as in server/import/readers.mjs). */
 const HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"(?:drawer|chapter|page)"\s*:/;
