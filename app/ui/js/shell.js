@@ -306,6 +306,7 @@ export async function start() {
   startRouter({ fresh, first });
   startUnsent();
   goOnAdding();
+  if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
   look();
   renewGuide();
   turnDays();
