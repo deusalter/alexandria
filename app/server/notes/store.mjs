@@ -61,6 +61,8 @@ import {
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
+import { getMachineHistoryTag } from '../history/engine.mjs';
+import { wasRenamed } from '../history/renamed.mjs';
 import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
 import { movedInApp } from './moved-outside.mjs';
 import { versionsGoAlong } from '../sync/pages.mjs';
@@ -2105,6 +2107,8 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
 
     entries.splice(idx, 1);
     await writeTrashEntries(archiveDir, entries);
+    // Its earlier days are its own still, and not those of another one that had its name meanwhile.
+    await getMachineHistoryTag(archiveDir).then((tag) => wasRenamed(archiveDir, tag, `memory/notes/${entry.originalPath}`, `memory/notes/${destRel}`, { away: entry.trashedAt })).catch(() => {});
 
     if (entry.isDir) {
       await syncNoteIndex(archiveDir, { alreadyQueued: true });

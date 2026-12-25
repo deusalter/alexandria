@@ -21,7 +21,7 @@ import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
 import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
-import { forgetRenames, namesOfNote, nameThen, wentElsewhere } from './renamed.mjs';
+import { broughtBack, forgetRenames, namesOfNote, nameThen, wasRenamed, wentElsewhere } from './renamed.mjs';
 import { renamedOutside } from '../notes/renamed-outside.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
@@ -169,7 +169,7 @@ async function pageOf(archiveDir, relPath, manifests = null) {
   const [area, msId, name, ...more] = clean.split('/');
   const page = { relPath: clean, chapter: null, others: [] };
   const names = await namesOfNote(archiveDir, clean, async (p, since) => (await safeStat(safeResolve(archiveDir, ...p.split('/')))) || thrownAway(archiveDir, p, since));
-  if (names) page.names = names;
+  if (names) page.names = await sinceItBegan(archiveDir, names, manifests || (await readAllSnapshotManifests(archiveDir)));
   if (area !== 'manuscripts' || !isManuscriptId(msId) || !name?.toLowerCase().endsWith('.md') || more.length) return page;
   const key = pageKey(clean);
   const isIt = (file) => lower(file) === lower(name); // the Studio changes capitals, and says nothing of it
@@ -204,6 +204,71 @@ async function pageOf(archiveDir, relPath, manifests = null) {
     if (m.files.some((x) => pageKey(x.path) === key)) return own;
   }
   return { ...page, chapter: had[0] };
+}
+
+/** A note that was gone is there again, as it was at this time: its days are its own still. */
+export async function isThereAgain(archiveDir, relPath, at) {
+  if (!/^memory\/notes\//i.test(relPath)) return;
+  await getMachineHistoryTag(archiveDir).then((tag) => wasRenamed(archiveDir, tag, relPath, relPath, { day: String(at || '') })).catch(() => {});
+}
+
+/** What came back under this name, also with all of your archive. days: the newest first. */
+async function cameBackAs(archiveDir, name, days) {
+  const dir = safeResolve(archiveDir, HISTORY_DIR_NAME, 'restores'), key = pageKey(name), back = await broughtBack(archiveDir, name);
+  for (const e of await safeReadDir(dir)) {
+    const rec = e.isFile() && e.name.endsWith('.json') ? await readJsonIfExists(path.join(dir, e.name), null).catch(() => null) : null;
+    const day = rec && days.find((m) => m.id === rec.snapshotId);
+    if (rec && (!day || day.files.some((x) => pageKey(x.path) === key))) back.push({ at: String(rec.at), since: day ? day.at : '', same: true });
+  }
+  return back;
+}
+
+/**
+ * The names of a note without those of an older one that was called as this one was before you named it, "Untitled" say. The
+ * older one was thrown away, or another program gave it a name that nobody told the app: then a day that has no note of this
+ * name has its words under a new one. A note that was only away for a while is the same. So is one of which nothing says that
+ * it is another.
+ */
+async function sinceItBegan(archiveDir, names, days) {
+  const isNew = (f, before, after) => f.size > 0 && after.files.some((x) => x.sha256 === f.sha256 && x.path.startsWith('memory/notes/') && !before.files.some((y) => pageKey(y.path) === pageKey(x.path)));
+  const words = new Set();
+  for (let i = 0; i < names.length; i += 1) {
+    const n = names[i], key = pageKey(n.name), until = i ? names[i - 1].since : null;
+    const within = (at) => String(at) > n.since && (until === null || String(at) <= until);
+    const its = days.filter((m) => within(m.at)).map((m) => ({ m, f: m.files.find((f) => pageKey(f.path) === key) }));
+    let began = '';
+    if (i) {
+      const back = await cameBackAs(archiveDir, n.name, days);
+      const wasAway = (first, last = first) => back.some((b) => b.same && within(b.at) && b.since <= first && last <= b.at);
+      const ended = [...(await timesThrownAway(archiveDir, n.name)), ...back.filter((b) => b.thrown && b.went && !(b.same && within(b.at))).map((b) => b.since)];
+      for (const at of ended) if (within(at) && !wasAway(at) && at > began) began = at;
+      for (const tag of new Set(its.map(({ m }) => m.machineTag))) {
+        let there = tag === names[i - 1].by, last = null, first = null; // where it was renamed, it was there until then
+        for (const { m, f } of its) {
+          if (m.machineTag !== tag) continue;
+          if (!f) { if (there) { last ??= m; first = m; } continue; }
+          if (last && !words.has(f.sha256) && !wasAway(first.at, last.at) && isNew(f, m, first)) { if (last.at > began) began = last.at; break; }
+          there = true; last = null; words.add(f.sha256);
+        }
+      }
+    }
+    if (began) {
+      Object.assign(n, { since: began, shared: true, line: null });
+      return names.slice(0, i + 1);
+    }
+    for (const { f } of its) if (f) words.add(f.sha256);
+  }
+  return names;
+}
+
+/** The lines in `history/renamed/` that name this page. */
+async function linesOf(archiveDir, page) {
+  const lines = (page.names || []).map((n) => n.line);
+  for (const [i, n] of (page.names || [{ name: page.relPath, since: '' }]).entries()) {
+    const within = (at) => at > n.since && (!i || at <= page.names[i - 1].since);
+    for (const b of await broughtBack(archiveDir, n.name)) if (within(b.at) || within(b.since)) lines.push(b.line);
+  }
+  return lines.filter(Boolean);
 }
 
 /** The file a page was on a day. For a page that was not there it is null, or a path that this day does not have. */
@@ -1604,7 +1669,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
       pages: ownKeys.size ? [...ownKeys].map(pagePrint) : [SHARED],
       files: [...trashed.map((name) => `.trash/${name}`), ...[...removedObjRefs].map((obj) => `history/objects/${obj}`)],
       parts,
-      renames: [...new Set(pages.flatMap((page) => page.names?.lines || []))],
+      renames: [...new Set((await Promise.all(pages.map((page) => linesOf(base, page)))).flat())],
     };
     const ours = (pages) => pages.some((p) => rec.pages.includes(p));
     const earlier = await readForgotten(base);
@@ -1947,11 +2012,12 @@ async function noteNow(archiveDir, relPath) {
   return relPath;
 }
 
-/** Whether a note of this name, or a folder it was in, was thrown away since. */
-async function thrownAway(archiveDir, relPath, since) {
+/** When a note of this name, or a folder it was in, was thrown away: of those that are still in the trash. */
+async function timesThrownAway(archiveDir, relPath) {
   const { listTrash } = await import('../notes/store.mjs');
-  return (await listTrash(archiveDir)).items.some((t) => t.trashedAt > since && `${pageKey(relPath)}/`.startsWith(`${pageKey(`memory/notes/${t.originalPath}`)}/`));
+  return (await listTrash(archiveDir)).items.filter((t) => `${pageKey(relPath)}/`.startsWith(`${pageKey(`memory/notes/${t.originalPath}`)}/`)).map((t) => t.trashedAt);
 }
+const thrownAway = async (archiveDir, relPath, since) => (await timesThrownAway(archiveDir, relPath)).some((at) => at > since);
 
 /** Where the note is that was called so among your notes, by its path there. Null when none is, or the last one of that name is gone. */
 export async function noteThatWas(archiveDir, notePath) {
@@ -2539,6 +2605,7 @@ async function restorePageVersionUnlocked(
     still();
     await atomicWriteFile(targetAbs, back, 'utf8', { lastLook: still });
   });
+  if (!currentBuf) await isThereAgain(base, resolvedPath, loaded.meta.at);
   if (page.chapter && !page.chapter.now) {
     try {
       await relist(base, manifests, page, versionId);
