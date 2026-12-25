@@ -97,6 +97,15 @@ try {
   await check('no file was changed', () => {
     for (const [p, text] of Object.entries(before)) assert.equal(fs.readFileSync(path.join(notes, p), 'utf8'), text, p);
   });
+  await check('a note it leads to gets another name: the links in its file follow, and what is drawn is not touched', async () => {
+    const moved = await fetch(`http://127.0.0.1:${app.port}/api/notes/move`, { method: 'POST', headers: { 'X-Alexandria-Token': app.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: 'The ledger.md', to: 'The book of debts.md' }) });
+    assert.equal(moved.status, 200);
+    const now = fs.readFileSync(path.join(notes, main), 'utf8');
+    assert.equal(now, before[main].replace('[[The ledger|the ledger]]', '[[The book of debts|the ledger]]').replace('ledgerbox1: [[The ledger]]', 'ledgerbox1: [[The book of debts]]'));
+    assert.notEqual(now, before[main]);
+    const { elements } = readDrawing(now);
+    assert.deepEqual(['maratextAA', 'ledgerbox1'].map(id => leadsTo(elements.find(e => e.id === id))), ['The book of debts', 'The book of debts']);
+  });
 } finally {
   await app?.close();
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
