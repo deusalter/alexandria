@@ -17,11 +17,12 @@ import {
 import { httpError } from '../http.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { wentTo } from '../written-over.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
 export const DEFAULT_KEEP_DAILY = 30;
@@ -34,6 +35,7 @@ const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const SCHEDULER_INITIAL_DELAY_MS = 60_000;
 const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const IDLE_QUIET_MS = 10_000; // wait until at least 10 s after last write
+const PATIENCE_MS = 5 * 60_000; // but not longer than this for somebody who writes without a pause
 
 const TRACKED_ROOTS = [
   'manuscripts',
@@ -444,12 +446,11 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     if (base.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript', title: `${msId} · order`, openRoute: `#studio/${msId}` };
     }
-    const chM = /^(\d+)/.exec(base);
-    const chKey = chM ? String(parseInt(chM[1], 10)).padStart(2, '0') : null;
+    const n = numberInName(base);
     return {
       domain: 'manuscript',
       title: `${msId} · ${stem}`,
-      openRoute: chKey ? `#studio/${msId}/${chKey}` : `#studio/${msId}`,
+      openRoute: n === null ? `#studio/${msId}` : `#studio/${msId}/${String(n).padStart(2, '0')}`,
     };
   }
   if (top === 'memory' && parts[1] === 'notes' && parts.length >= 3) {
@@ -480,7 +481,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     };
   }
   if (top === 'memory' && parts[1] === 'agents' && parts.length >= 3) {
-    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: `#agent-memory/${encodeURIComponent(parts[2])}` };
+    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: null };
   }
   if (top === 'discoveries') {
     const isDisc = base.toLowerCase().endsWith('.json') && base.toLowerCase() !== 'settings.json';
@@ -777,7 +778,7 @@ function wordPages(files) {
     if (!f || !f.words || f.referenceOnly) continue;
     const base = path.posix.basename(String(f.path || '')).toLowerCase();
     const isPage =
-      ['note', 'memory', 'annotations', 'agent-memory', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
+      ['note', 'memory', 'annotations', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
       (f.domain === 'manuscript' && base.endsWith('.md')) ||
       (f.domain === 'discovery' && /^d-.+\.json$/.test(base));
     if (isPage) pages.set(f.path, f.sha256);
@@ -967,6 +968,12 @@ export async function whatWasForgotten(archiveDir) {
   const then = await names();
   const forgetting = forgettingOf(await readForgotten(archiveDir));
   return { is: (day, p) => forgetting(day, p).length > 0, changed: async () => (await names()) !== then };
+}
+
+/** For those who read the days by themselves: gives a day as it is to be read, without what was forgotten since. */
+export async function dayReader(archiveDir) {
+  const forgetting = forgettingOf(await readForgotten(path.resolve(archiveDir)));
+  return (day) => withoutForgotten(day, forgetting);
 }
 
 /** One day or checkpoint, as `readAllSnapshotManifests` reads them, or null. */
@@ -1196,7 +1203,7 @@ export async function captureArchiveSnapshotUnlocked(
       return;
     }
 
-    if (st.size > MAX_SINGLE_OBJECT_BYTES && !isTextFileName(item.path)) {
+    if (st.size > MAX_SINGLE_OBJECT_BYTES && (!isTextFileName(item.path) || st.size > 32 * 1024 * 1024)) {
       const sha256 = await sha256FileStreaming(item.abs);
       filesHashed += 1;
       bytesRead += st.size;
@@ -1360,29 +1367,31 @@ async function pruneHistoryUnlocked(
   }
 
   const keepSet = new Set();
-  const seenDays = new Set();
+  const seenDays = new Set(); // as many as are kept one by one
+  const seenCopies = new Set(); // whose own copy is kept: a day you saved in the evening does not have what its morning had
   const seenWeeks = new Set();
   const seenMonths = new Set();
 
   for (let i = 0; i < manifests.length; i++) {
     const m = manifests[i];
     const mKey = m._fileName || `${m.id}.json`;
+    const dayKey = `${m.day}|${m.machineTag || ''}`;
     if (i === 0 || !m.auto || m.name) {
       keepSet.add(mKey);
-      seenDays.add(`${m.day}|${m.machineTag || ''}`);
+      if (i === 0 || seenDays.size < keepDaily) seenDays.add(m.day);
+      if (m.auto && !m.name) seenCopies.add(dayKey);
       seenWeeks.add(isoWeekKey(m.day));
       seenMonths.add(m.day.slice(0, 7));
       continue;
     }
-    const dayKey = `${m.day}|${m.machineTag || ''}`;
     const weekKey = isoWeekKey(m.day);
     const monthKey = m.day.slice(0, 7);
 
     // Keep per-computer day snapshots within the daily window; thin by ISO week and month beyond that.
-    const uniqueDayDates = new Set([...seenDays].map((k) => k.split('|')[0]));
-    if (uniqueDayDates.size < keepDaily || uniqueDayDates.has(m.day)) {
-      if (!seenDays.has(dayKey)) {
-        seenDays.add(dayKey);
+    if (seenDays.size < keepDaily || seenDays.has(m.day)) {
+      if (!seenCopies.has(dayKey)) {
+        seenCopies.add(dayKey);
+        seenDays.add(m.day);
         seenWeeks.add(weekKey);
         seenMonths.add(monthKey);
         keepSet.add(mKey);
@@ -1538,6 +1547,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     }
 
     const targetList = [...targets];
+    for (const t of targetList) wentTo(safeResolve(base, ...t.split('/'))); // nor may a copy be made from what is remembered of it
     const daysDir = historyDaysDir(base);
     const manifests = await readAllSnapshotManifests(base);
     await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
@@ -2286,8 +2296,7 @@ async function allocateRestoredSibling(dirAbs, baseName, dayTag, { domain = 'oth
   const ext = path.posix.extname(baseName);
   let stem = (ext ? baseName.slice(0, -ext.length) : baseName).normalize('NFC');
   if (domain === 'manuscript') {
-    const stripped = stem.replace(/^\d+[-_\s]*/, '').trim();
-    stem = stripped || 'chapter';
+    stem = stemBesideChapter(stem, 'earlier');
   }
   const tag = dayTag && /^\d{4}-\d{2}-\d{2}$/.test(dayTag) ? dayTag : 'restored';
   for (let n = 1; n <= 999; n++) {
@@ -2490,19 +2499,23 @@ async function restorePageVersionUnlocked(
   };
 }
 
-/** Days that have arrived since today's was made give up on the disk too what was forgotten. */
+/**
+ * What was forgotten goes on the disk too, without waiting for tomorrow's day: out of days that have arrived since today's
+ * was made, and kept copies that could not be removed then, because another program had them open.
+ */
 export async function finishForgettingNow(archiveDir) {
   const base = path.resolve(archiveDir);
   if (!(await readForgotten(base)).length) return;
   await withHistoryLock(base, async () => {
-    const manifests = await readAllSnapshotManifests(base);
-    if (manifests.some((m) => m._whole)) await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
+    const manifests = await readAllSnapshotManifests(base), records = await readForgotten(base);
+    if (manifests.some((m) => m._whole) || records.some((r) => r.files.length)) await finishForgetting(base, records, manifests, manifests._unreadable);
   });
 }
 
 /**
  * Start a gentle, idle-aware, unref'd daily snapshot scheduler for `archiveDir`.
- * Never runs during cold indexing or within 10 s of a save.
+ * Never runs during cold indexing. While you are writing it waits for 10 s without a save and looks again soon, for the
+ * day's copy is wanted most when you began with writing; after five minutes it does not wait for that any longer.
  */
 export function startHistoryScheduler(archiveDir, { isBusy = null } = {}) {
   const base = path.resolve(archiveDir);
@@ -2518,20 +2531,38 @@ export function startHistoryScheduler(archiveDir, { isBusy = null } = {}) {
     refCount: 1,
     stopped: false,
     initTimer: null,
+    soonTimer: null,
     intervalTimer: null,
+    since: null, // when it was wanted first, while it has to wait
   };
   historySchedulers.set(key, state);
 
+  const soon = (ms) => {
+    clearTimeout(state.soonTimer);
+    if (state.stopped) return;
+    state.soonTimer = setTimeout(() => {
+      state.soonTimer = null;
+      maybeSnapshotToday().catch(() => {});
+    }, ms);
+    state.soonTimer.unref?.();
+  };
   const maybeSnapshotToday = async () => {
     if (state.stopped) return;
-    if (typeof isBusy === 'function' && isBusy()) return;
-    const lastAct = lastActivityByArchive.get(key) || 0;
-    if (Date.now() - lastAct < IDLE_QUIET_MS) return;
+    if (typeof isBusy === 'function' && isBusy()) return soon(IDLE_QUIET_MS);
     try {
       const today = todayIso();
       const tag = await getMachineHistoryTag(base);
       const todayManifest = safeResolve(historyDaysDir(base), `${today}-${tag}.json`);
-      if (await safeStat(todayManifest)) {
+      const there = await safeStat(todayManifest);
+      if (state.stopped) return;
+      const wait = Math.min(IDLE_QUIET_MS, IDLE_QUIET_MS - (Date.now() - (lastActivityByArchive.get(key) || 0)));
+      if (wait > 0) {
+        if (there) return;
+        state.since ??= Date.now();
+        if (Date.now() - state.since < PATIENCE_MS) return soon(wait);
+      }
+      state.since = null;
+      if (there) {
         await finishForgettingNow(base);
         return;
       }
@@ -2571,6 +2602,7 @@ export function stopHistoryScheduler(archiveDir) {
     clearTimeout(state.initTimer);
     state.initTimer = null;
   }
+  clearTimeout(state.soonTimer);
   if (state.intervalTimer) {
     clearInterval(state.intervalTimer);
     state.intervalTimer = null;
