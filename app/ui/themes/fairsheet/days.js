@@ -1,14 +1,17 @@
 /* Fair Sheet — your days as a coast. Beside your days the app draws a line for each, as long as what you wrote. Here those
-   lines are the land: every month an island that reaches out as far as each day does, with a bay between two days the deeper
+   lines are the land: every month an island (every year, where the names of the months have no room) that reaches out as far as each day does, with a bay between two days the deeper
    the more days without a word lie between them. The days you are looking at keep their line. */
 import * as kit from '../../js/theme-kit.js';
 
 const NS = 'http://www.w3.org/2000/svg', make = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const f = (n) => +n.toFixed(1), dayNo = (d) => Date.parse(d) / 864e5;
 
+/** Whether a day has words: one that was emptied keeps its row, and has no line. */
+const said = (row) => { const el = row.lastElementChild, box = el.matches('textarea') ? el : el.querySelector('textarea'); return !!(box ? box.value : el.textContent).trim(); };
 /** The days behind the lines, in their order. A line that stands for several days has no day of its own: then null. */
 function daysOf(main, n) {
-  const rows = [...main.querySelectorAll('.db-day[data-date]')].map((r) => [r.dataset.id, dayNo(r.dataset.date)]);
+  let days = [...main.querySelectorAll('.db-day[data-date]')]; if (days.length > n) days = days.filter((r, i) => (!i && r.dataset.id === 'today' && days.length === n + 1) || said(r));
+  const rows = days.map((r) => [r.dataset.id, dayNo(r.dataset.date)]);
   if (rows.length === n + 1 && rows[0][0] === 'today') rows.shift();   // today has no line before its first word
   return rows.length === n && rows.every((r) => r[1] >= 0) ? rows.map((r) => r[1]) : null;
 }
