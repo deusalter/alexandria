@@ -5,21 +5,21 @@ import { A, agentName, api, known, refresh } from '../archive.js';
 import { inside, none, same, when } from '../beside.js';
 import { afterYou, on } from '../bus.js';
 import { h } from '../dom.js';
-import { longDate } from '../mind/daybook.js';
-import { toast } from '../pieces.js';
+import { calledOf, longDate } from '../mind/daybook.js';
+import { nothing, toast } from '../pieces.js';
 import { go } from '../router.js';
 import { forks, together } from '../two.js';
 import { look } from '../versions.js';
 
 /** What the page is called where you know it from. */
 function name(c) {
-  const [, id] = c.openRoute.split('/').map(decodeURIComponent), it = () => (c.domain === 'annotations' ? known(id) : A.get(id));
-  if (c.domain === 'agent-memory' && id) return agentName(id) || id;
-  if (c.domain === 'memory') { const m = it(), day = m?.date || /\d{4}-\d\d-\d\d/.exec(c.relPath)?.[0]; return (m?.title !== day && m?.title) || (day ? longDate(day) : c.title.split('/').pop()); }
+  const [, id] = (c.openRoute || '').split('/').map(decodeURIComponent), it = () => (c.domain === 'annotations' ? known(id) : A.get(id));
+  if (c.domain === 'agent-memory') return agentName(c.relPath.split('/')[2]);
+  if (c.domain === 'memory') { const m = it(), day = m?.date || /\d{4}-\d\d-\d\d/.exec(c.relPath)?.[0]; return calledOf(m) || (day ? longDate(day) : c.title.split('/').pop()); }
   return (/^(annotations|manuscript)/.test(c.domain) && it()?.title) || c.title.split('/').pop();
 }
-const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with: it outlives the page
-const left = new Map(); // id → { rev, picks, hand }: what you had taken, when the page is drawn anew
+const written = new Map(); // what you made by hand and have not kept yet, { words, rev }, by the passages it began with, the last at the end: it outlives the page
+const left = new Map(); // id → { c, picks, hand }: the two as you saw them last and what you had taken, when the page is drawn anew
 /** The words in a record of a list, such as a note beside a book. */
 const wordsOf = r => (r && ['note', 'text', 'body', 'claim', 'title', 'quote'].map(k => r[k]).find(x => typeof x === 'string' && x.trim())) || '';
 
@@ -27,13 +27,18 @@ export function mount(main, route, ctx) {
   const page = h('div', { class: 'page two' }), id = decodeURIComponent(route.arg || '');
   main.append(page);
   let back = null; // from your hand to both
-  let one = false, wrote = false; // it was settled elsewhere; you have written here
+  let one = false; // it was settled elsewhere
   let asked = 0, waits = false; // the last question to the archive is the one that counts; the page follows when you let go of what you selected
   let c = null, parts = [], picks = [], gone = false, busy = false;
 
   const says = v => h('div', { class: 'tw-who' }, h('b', null, v.by || (v === c.current ? 'This page' : 'The other')), h('span', null, when(v.mtime)));
   const home = () => (c && c.openRoute) || '#human-memory';
   const press = (label, act, cls = '') => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act }, label);
+
+  const rev = () => JSON.stringify(c.rev);
+  /** The last you wrote by hand here, [where it began, { words, rev }]; of: only among some. */
+  const lastWritten = (of = () => true) => [...written].filter(([k, x]) => k.startsWith(id + '\n') && of(k, x)).at(-1);
+  const write = (from, words) => { written.delete(from); written.set(from, { words, rev: rev() }); };
 
   async function settle(body, said) {
     if (busy) return;
@@ -46,23 +51,23 @@ export function mount(main, route, ctx) {
       if (!gone) go(home(), { replace: true });
       toast(said(done));
     } catch (e) {
-      const hand = page.querySelector('.tw-hand'), mine = [...written].filter(([k]) => k.startsWith(id + '\n')).at(-1)?.[1];
-      if (e.status === 404 && !hand && mine !== undefined && !gone) byHand(mine); // you had gone back to both
-      if (e.status === 404 && (hand || mine !== undefined) && !gone) { look(); toast('It was settled somewhere else. Your words are still here: copy them before you leave.', 12000); }
+      const hand = page.querySelector('.tw-hand')?.value, mine = hand ?? lastWritten()?.[1].words;
+      if (e.status === 404 && mine !== undefined && !gone) { look(); settled(mine); }
       else if (e.status === 404) { toast('There is one version now.'); await look(); if (!gone) go(home(), { replace: true }); }
-      else if (e.status === 409) { const mine = page.querySelector('.tw-hand')?.value; if (await read() && mine !== undefined) byHand(mine); toast('It has just changed. Look again.', 6000); }
+      else if (e.status === 409) { const there = await read(); if (there && hand !== undefined) byHand(hand); if (there || !lastWritten()) toast('It has just changed. Look again.', 6000); }
       else toast('Not saved. Try again.');
     }
     busy = false;
   }
   const other = () => 'Kept. The other is in the trash.';
+  const taken = () => picks.some(p => p && (p.mine || p.theirs));
 
   function fork(x, i) {
     if (c.recordConflicts) return h('div', { class: 'tw-fork' }, [[x.mine, x.theirs], [x.theirs, x.mine]].map(([a, b]) => h('div', { class: 'tw-side', 'aria-label': none(a) ? 'Nothing here' : null, role: none(a) ? 'group' : null }, inside(a, b, false))));
     const side = (name, a, b) => h('button', {
       type: 'button', class: 'tw-side', 'aria-pressed': String(!!picks[i]?.[name]),
       'aria-label': none(a) ? 'Nothing here' : null,
-      onclick: e => { const p = (picks[i] ||= {}); p[name] = !p[name]; const took = picks[i][name]; e.currentTarget.setAttribute('aria-pressed', String(took)); row.classList.toggle('chosen', !!(picks[i].mine || picks[i].theirs)); page.classList.toggle('taking', picks.some(p => p && (p.mine || p.theirs))); if (!took) follow(); },
+      onclick: e => { const p = (picks[i] ||= {}); p[name] = !p[name]; const took = picks[i][name]; e.currentTarget.setAttribute('aria-pressed', String(took)); row.classList.toggle('chosen', !!(picks[i].mine || picks[i].theirs)); page.classList.toggle('taking', taken()); if (!took) follow(); },
     }, inside(a, b));
     const row = h('div', { class: 'tw-fork' + (picks[i]?.mine || picks[i]?.theirs ? ' chosen' : ''), role: 'group', 'aria-label': 'Where they differ' }, side('mine', x.mine, x.theirs), side('theirs', x.theirs, x.mine));
     return row;
@@ -70,10 +75,10 @@ export function mount(main, route, ctx) {
 
   function both() {
     let n = 0;
-    left.set(id, { rev: JSON.stringify(c.rev), picks, hand: false });
+    left.set(id, { c, picks, hand: false });
     back = null;
     const kids = parts.map((x, i) => ('same' in x ? same(x.same, { title: name(c), path: c.relPath, first: i === 0, last: i === parts.length - 1 }) : fork(x, n++)));
-    page.classList.toggle('taking', picks.some(p => p && (p.mine || p.theirs)));
+    page.classList.toggle('taking', taken());
     page.replaceChildren(
       h('header', { class: 'tw-head' }, h('h1', null, name(c)), press('Keep both', () => settle({ choice: 'keep-both' }, () => (c.recordConflicts ? 'Both are kept.' : 'Both are kept, as two pages.'))), c.recordConflicts ? null : press('Put together', byHand, 'tw-go')),
       h('div', { class: 'tw-tops' },
@@ -81,26 +86,35 @@ export function mount(main, route, ctx) {
         h('div', null, says(c.other), press('Keep this', () => settle({ choice: 'keep-other' }, other), 'tw-keep'))),
       h('div', { class: 'tw scroller', tabindex: '0', role: 'group', 'aria-label': 'Both versions' }, h('div', { class: 'tw-text' }, kids)));
   }
+  /** There is one version now, and words you wrote by hand are in none: they stay before you until you have put them somewhere. */
+  function settled(words) {
+    one = true;
+    byHand(words);
+    toast('It was settled somewhere else. Your words are still here: copy them before you leave.', 12000);
+  }
   /** One page out of both, yours to finish by hand before it is kept. */
   function byHand(words) {
     const box = h('textarea', { class: 'tw-hand', 'aria-label': name(c), spellcheck: 'true' });
     const from = id + '\n' + together(parts, picks);
-    box.value = typeof words === 'string' ? words : written.get(from) ?? together(parts, picks); // the words you had written stay when the page changed under them
+    // The words you had written stay when the page changed under them. You find them again until you take passages of the page as it is now.
+    const last = lastWritten((k, x) => k === from || (!taken() && x.rev !== rev()));
+    if (typeof words !== 'string' && last && last[0] !== from) toast('One of the two has changed since you wrote this.', 6000);
+    box.value = typeof words === 'string' ? words : last?.[1].words ?? together(parts, picks);
     const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
-    box.addEventListener('input', () => { fit(); wrote = true; written.set(from, box.value); });
-    if (typeof words === 'string') written.set(from, words);
-    left.set(id, { rev: JSON.stringify(c.rev), picks, hand: true });
-    back = () => { both(); page.querySelector('.tw-go').focus(); follow(); };
-    box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); } });
+    box.addEventListener('input', () => { fit(); write(from, box.value); });
+    if (typeof words === 'string') write(from, words);
+    left.set(id, { c, picks, hand: true });
+    back = one ? null : () => { both(); page.querySelector('.tw-go').focus(); follow(); };
+    box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back ? back() : ctx.back(); } });
     const save = () => settle({ choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value }, () => 'Kept. Both versions are in the trash.');
     page.classList.remove('taking');
     page.replaceChildren(
-      h('header', { class: 'tw-head' }, h('h1', null, name(c)), press('Back to both', back), press('Keep this', save, 'main')),
+      h('header', { class: 'tw-head' }, h('h1', null, name(c)), one ? h('a', { class: 'mbt', href: home() }, 'Open the page') : [press('Back to both', back), press('Keep this', save, 'main')]),
       h('div', { class: 'tw scroller' }, h('div', { class: 'tw-text' }, box)));
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0);
   }
   /** One of the two was written elsewhere, or settled there. The page follows while you have taken nothing and written nothing. */
-  const yours = () => busy || gone || !!back || wrote || written.has(id + '\n' + together(parts, picks)) || picks.some(p => p && (p.mine || p.theirs)) || !!page.querySelector('.tw-hand');
+  const yours = () => busy || gone || !!back || !!lastWritten() || taken() || !!page.querySelector('.tw-hand');
   /** You have words selected: the page follows once you let them go. */
   function selecting() {
     if (getSelection()?.isCollapsed ?? true) return false;
@@ -112,7 +126,7 @@ export function mount(main, route, ctx) {
     const mine = ++asked;
     let now = null;
     try { now = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; } catch (e) { if (e.status !== 404) return; }
-    if (mine !== asked || yours() || selecting() || (one && !now) || (now && !one && JSON.stringify(now.rev) === JSON.stringify(c.rev))) return;
+    if (mine !== asked || yours() || selecting() || (one && !now) || (now && !one && JSON.stringify(now.rev) === rev())) return;
     const top = page.querySelector('.tw')?.scrollTop || 0, all = () => [...page.querySelectorAll('button, .tw')], held = page.contains(document.activeElement), had = all().indexOf(document.activeElement), same = () => [...page.querySelectorAll('.tw-same')], opened = same().map(x => !x.querySelector('.tw-more'));
     show(now);
     if (same().length === opened.length) same().forEach((x, i) => opened[i] && x.querySelector('.tw-more')?.click());
@@ -132,17 +146,19 @@ export function mount(main, route, ctx) {
   }
   /** Draws what there is now; null: one version. */
   function show(now) {
+    const was = left.get(id), mine = lastWritten()?.[1].words;
     one = !now;
+    if (one && mine !== undefined) { c ||= was.c; settled(mine); return false; }
     if (one) {
       back = null;
-      page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'There is one version now'), h('a', { class: 'mbt main big', href: home() }, c ? 'Open the page' : 'Notes')));
+      page.replaceChildren(nothing('There is one version now', h('a', { class: 'primary', href: home() }, c ? 'Open the page' : 'Notes')));
       return false;
     }
     c = now;
     parts = c.recordConflicts ? c.recordConflicts.map(r => ({ mine: wordsOf(r.current), theirs: wordsOf(r.other) })) : forks(c.diff); picks = [];
-    const was = left.get(id);
-    if (was && was.rev === JSON.stringify(c.rev)) picks = was.picks;
-    if (was?.hand && was.rev === JSON.stringify(c.rev)) byHand(); else both();
+    const still = was && JSON.stringify(was.c.rev) === rev();
+    if (still) picks = was.picks;
+    if (still && was.hand) byHand(); else both();
     return true;
   }
   read();

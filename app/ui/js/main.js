@@ -25,7 +25,7 @@ import { setLight, toggleLight, userSetTheme } from './themes.js';
 for (const kind of ['dragover', 'drop']) addEventListener(kind, (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
 
 // The cursor rests when you do (caret.js). Fetched when you are first in a field.
-const writing = () => { if (document.activeElement?.matches('input, textarea, [contenteditable]')) { removeEventListener('focusin', writing); import('./caret.js'); } };
+const writing = () => { if (document.activeElement?.matches('input, textarea, [contenteditable]')) { removeEventListener('focusin', writing); import('./caret.js').catch(() => addEventListener('focusin', writing)); } }; // you left just then: next time
 addEventListener('focusin', writing); writing();
 
 // The desktop window (desktop/main.mjs) works the page through these. Nothing in the page itself uses them.
