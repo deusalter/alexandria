@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, safeResolve } from '../fs-atomic.mjs';
-import { updateDiscovery } from '../connections/store.mjs';
+import { invalidateDiscoveryCache } from '../connections/store.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 
 const NAMES = new Set(['ref', 'refs', 'sourceRefs', 'sourceWorks', 'workId', 'textId', 'target', 'targetRef', 'anchorRef', 'from', 'to', 'here', 'there']); // the fields that name a place
@@ -16,17 +16,28 @@ export function renamedIn(x, nameOf, key = '') {
   const out = Array.isArray(x) ? x.map((v) => each(v, key)) : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, each(v, k)])); return any ? out : x;
 }
 
+const called = (rel) => path.posix.basename(rel).replace(/\.(?:md|markdown|txt)$/i, ''), folderOf = (rel) => (path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel));
+
 /** moved: { from, to, isDir }. Returns the files that were written, below the archive. */
 export async function refsFollow(archiveDir, { from, to, isDir }) {
   const nameOf = (s) => (s === `note:${from}` ? `note:${to}` : isDir && s.startsWith(`note:${from}/`) ? `note:${to}${s.slice(5 + from.length)}` : null), wrote = [];
-  const those = async (folder, name, write) => {
-    const dir = safeResolve(archiveDir, folder);
-    for (const f of await fs.readdir(dir).catch(() => [])) {
-      if (!name.test(f)) continue; const read = async () => { const raw = await fs.readFile(path.join(dir, f), 'utf8'); return raw.includes('note:') ? JSON.parse(raw) : null; };
-      try { const doc = await read(); if (doc && renamedIn(doc, nameOf) !== doc) { await write(path.join(dir, f), f, read); wrote.push(`${folder}/${f}`); } } catch { /* one that cannot be read stays as it is, and the others go on */ }
-    }
-  };
-  await those('discoveries', /^d-.*\.json$/i, (_file, f) => updateDiscovery(archiveDir, f.slice(0, -5), (d) => renamedIn(d, nameOf)));
-  await those('summons', /^s-.*\.json$/i, (file, _f, read) => withArchiveLock(path.resolve(archiveDir), 'summons', async () => atomicWriteJson(file, renamedIn(await read(), nameOf))));
+  /** A passage of a discovery says what its note is called, and in which folder it is; a title that the note gives itself stays. */
+  const passages = (doc) => (Array.isArray(doc.nodes) ? { ...doc, nodes: doc.nodes.map((n) => {
+    const now = typeof n?.ref === 'string' && nameOf(n.ref); if (!now) return n; const [was, is] = [n.ref.slice(5), now.slice(5)];
+    return { ...n, ...(n.title === called(was) ? { title: called(is) } : {}), ...(n.folder === folderOf(was) ? { folder: folderOf(is) } : {}) };
+  }) } : doc);
+  for (const [folder, name, lock] of [['discoveries', /^d-.*\.json$/i, 'connections'], ['summons', /^s-.*\.json$/i, 'summons']]) {
+    const dir = safeResolve(archiveDir, folder), files = (await fs.readdir(dir).catch(() => [])).filter((f) => name.test(f)); if (!files.length) continue;
+    await withArchiveLock(path.resolve(archiveDir), lock, async () => {
+      for (const f of files) {
+        try {
+          const file = path.join(dir, f), raw = await fs.readFile(file, 'utf8'); if (!raw.includes('note:')) continue;
+          const doc = JSON.parse(raw), now = renamedIn(doc, nameOf); if (now === doc) continue;
+          await atomicWriteJson(file, renamedIn(passages(doc), nameOf)); wrote.push(`${folder}/${f}`);
+        } catch { /* one that cannot be read stays as it is, and the others go on */ }
+      }
+      if (folder === 'discoveries' && wrote.length) invalidateDiscoveryCache(archiveDir); // read anew when they are asked for
+    });
+  }
   return wrote;
 }
