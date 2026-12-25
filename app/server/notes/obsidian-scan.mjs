@@ -632,12 +632,12 @@ export async function writeManifest(archiveDir, manifest) {
 }
 
 /**
- * Remove Obsidian manifest entries whose archive destinations were removed or rolled
- * back by a whole-archive history restore so a later re-import brings those files back
- * instead of treating them as already present.
+ * Remove Obsidian manifest entries whose archive files were actually removed by
+ * a whole-archive history restore so a later re-import brings those missing files
+ * back, while keeping records for files that still exist (even if rewritten).
  */
-export async function pruneObsidianManifestPaths(archiveDir, affectedRelPaths) {
-  if (!Array.isArray(affectedRelPaths) || affectedRelPaths.length === 0) return { pruned: 0 };
+export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths) {
+  if (!Array.isArray(removedRelPaths) || removedRelPaths.length === 0) return { pruned: 0 };
   const manifestPath = safeResolve(archiveDir, ...MANIFEST_REL);
   const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
   if (!(await statIfExists(manifestPath)) && !(await statIfExists(journalPath))) {
@@ -656,8 +656,19 @@ export async function pruneObsidianManifestPaths(archiveDir, affectedRelPaths) {
     const clean = String(rel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').normalize('NFC');
     return caseInsensitive ? clean.toLowerCase() : clean;
   };
-  const affected = new Set(affectedRelPaths.map(normKey).filter(Boolean));
-  if (affected.size === 0) return { pruned: 0 };
+  const removed = new Set(removedRelPaths.map(normKey).filter(Boolean));
+  if (removed.size === 0) return { pruned: 0 };
+
+  const isGoneOnDisk = async (rel) => {
+    if (!rel) return false;
+    const parts = String(rel).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    if (parts.length === 0) return false;
+    try {
+      return !(await statIfExists(safeResolve(archiveDir, ...parts)));
+    } catch {
+      return false;
+    }
+  };
 
   let pruned = 0;
   let changed = false;
@@ -667,8 +678,11 @@ export async function pruneObsidianManifestPaths(archiveDir, affectedRelPaths) {
     if (ve.files && typeof ve.files === 'object') {
       for (const [relPath, rec] of Object.entries(ve.files)) {
         if (!rec || typeof rec !== 'object') continue;
-        const destHit = rec.destRelPath && affected.has(normKey(rec.destRelPath));
-        const copyHit = rec.lastConflictCopy && affected.has(normKey(rec.lastConflictCopy));
+        const destHit = rec.destRelPath && removed.has(normKey(rec.destRelPath)) && (await isGoneOnDisk(rec.destRelPath));
+        const copyHit =
+          rec.lastConflictCopy &&
+          removed.has(normKey(rec.lastConflictCopy)) &&
+          (await isGoneOnDisk(rec.lastConflictCopy));
         if (destHit || copyHit) {
           delete ve.files[relPath];
           if (ve.datesFromFiles && typeof ve.datesFromFiles === 'object') {
@@ -683,9 +697,9 @@ export async function pruneObsidianManifestPaths(archiveDir, affectedRelPaths) {
     if (ve.manuscriptsByFolder && typeof ve.manuscriptsByFolder === 'object') {
       for (const [folder, msId] of Object.entries(ve.manuscriptsByFolder)) {
         if (typeof msId !== 'string' || !msId) continue;
-        if (!affected.has(normKey(`manuscripts/${msId}/manuscript.json`))) continue;
-        const metaAbs = safeResolve(archiveDir, 'manuscripts', msId, 'manuscript.json');
-        if (!(await statIfExists(metaAbs))) {
+        const metaRel = `manuscripts/${msId}/manuscript.json`;
+        if (!removed.has(normKey(metaRel))) continue;
+        if (await isGoneOnDisk(metaRel)) {
           delete ve.manuscriptsByFolder[folder];
           changed = true;
         }

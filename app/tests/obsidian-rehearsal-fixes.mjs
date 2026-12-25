@@ -343,5 +343,74 @@ await test('full history undo prunes Obsidian manifest so move again restores al
   }
 });
 
+await test('bringing back a day with default settings or undo does not duplicate daybook entries, chapters, or notes on re-import', async () => {
+  const { root, vault, archive } = await makeTempPair('obs-restore-nodup');
+  try {
+    await writeFileEnsured(path.join(vault, 'Notes', 'A.md'), '# A\n\nOriginal note.\n');
+    await writeFileEnsured(path.join(vault, 'Daily', '2024-05-13.md'), '# Day\n\nOriginal day.\n');
+    await writeFileEnsured(path.join(vault, 'Manuscripts', 'Novel', '01 - Start.md'), '# Start\n\nChapter one.\n');
+    await writeFileEnsured(path.join(vault, 'Manuscripts', 'Novel', '02 - Next.md'), '# Next\n\nChapter two.\n');
+
+    const dry1 = await dryRunObsidianVault(archive, { vaultPath: vault });
+    const folders = dry1.folders.map((f) => ({ path: f.path, action: f.suggest, allowAgents: false }));
+    const rep1 = await importObsidianVault(archive, { vaultPath: vault, folders });
+    assert.equal(rep1.copied, 4);
+
+    // Edit note once before snapshot so it differs from the vault bytes
+    const noteAbs = path.join(archive, 'memory', 'notes', 'Notes', 'A.md');
+    await writeFileEnsured(noteAbs, '# A\n\nFirst edit in Alexandria.\n');
+
+    // Snapshot after move (and note edit)
+    const snapAfterMove = await captureArchiveSnapshot(archive, { name: 'after-move', checkpoint: true });
+
+    // Edit imported daybook entry, chapter 1, and note again
+    const yoursDir = path.join(archive, 'memory', 'yours');
+    const dayFilesBefore = (await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md'));
+    assert.equal(dayFilesBefore.length, 1);
+    const dayAbs = path.join(yoursDir, dayFilesBefore[0]);
+    const dayOrig = await fsp.readFile(dayAbs, 'utf8');
+    await writeFileEnsured(dayAbs, `${dayOrig}\nAdded line in daybook.\n`);
+
+    const msDir = path.join(archive, 'manuscripts', rep1.manuscripts[0].id);
+    const ch1Files = (await fsp.readdir(msDir)).filter((f) => f.startsWith('01-') && f.endsWith('.md'));
+    assert.equal(ch1Files.length, 1);
+    const ch1Abs = path.join(msDir, ch1Files[0]);
+    const ch1Orig = await fsp.readFile(ch1Abs, 'utf8');
+    await writeFileEnsured(ch1Abs, `${ch1Orig}\nAdded line in chapter 1.\n`);
+
+    await writeFileEnsured(noteAbs, '# A\n\nSecond edit in Alexandria.\n');
+
+    // Bring back the post-move snapshot with default settings (`keepNewerFiles: true`)
+    const restored = await restoreArchiveToDaySafe(archive, snapAfterMove.id);
+    assert.equal(restored.ok, true);
+    assert.equal(restored.restoredFiles, 3);
+    assert.equal(restored.removedFiles, 0);
+
+    // Move the unchanged vault again: must produce ZERO duplicates and ZERO conflicts
+    const repAfterRestore = await importObsidianVault(archive, { vaultPath: vault, folders });
+    assert.equal(repAfterRestore.copied, 0, 'Must not copy already-imported files again after default restore');
+    assert.equal(repAfterRestore.updated, 0);
+    assert.equal(repAfterRestore.conflicts.length, 0, 'Must not create conflict copy beside restored note');
+    assert.equal(repAfterRestore.unchanged, 4);
+    assert.equal((await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md')).length, 1);
+    const msMeta1 = JSON.parse(await fsp.readFile(path.join(msDir, 'manuscript.json'), 'utf8'));
+    assert.equal(msMeta1.chapters.length, 2);
+
+    // Now undo that restore (`{ undo: true }`) and move the unchanged vault again: still ZERO duplicates
+    const undone = await restoreArchiveToDaySafe(archive, restored.checkpointId, { undo: true });
+    assert.equal(undone.ok, true);
+    const repAfterUndo = await importObsidianVault(archive, { vaultPath: vault, folders });
+    assert.equal(repAfterUndo.copied, 0, 'Must not duplicate files after undoing a restore');
+    assert.equal(repAfterUndo.updated, 0);
+    assert.equal(repAfterUndo.conflicts.length, 0);
+    assert.equal(repAfterUndo.unchanged, 4);
+    assert.equal((await fsp.readdir(yoursDir)).filter((f) => f.endsWith('.md')).length, 1);
+    const msMeta2 = JSON.parse(await fsp.readFile(path.join(msDir, 'manuscript.json'), 'utf8'));
+    assert.equal(msMeta2.chapters.length, 2);
+  } finally {
+    await cleanupPair(root, archive);
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

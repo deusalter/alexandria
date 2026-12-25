@@ -693,10 +693,10 @@ export async function restoreArchiveToDay(
       //    restore or the next start tidies up.
       try {
         await forgetRestoreRules(base, journal.rulesToForget);
-        const undonePaths = [...restorePlan, ...removePlan]
+        const removedPaths = removePlan
           .filter((x) => !x.changedMeanwhile)
           .map((x) => x.path);
-        await pruneObsidianManifestPaths(base, undonePaths).catch(() => {});
+        await pruneObsidianManifestPaths(base, removedPaths).catch(() => {});
         await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
         await fs.unlink(jPath).catch(() => {});
       } catch {
@@ -921,13 +921,10 @@ async function finishInterruptedRestore(base, current, jPath) {
 
   // phase === 'committed' (all files were already written; finish cleanup in the new state).
   await forgetRestoreRules(base, Array.isArray(current.rulesToForget) ? current.rulesToForget : []);
-  const committedUndonePaths = [
-    ...(Array.isArray(current.toRestore) ? current.toRestore : []),
-    ...(Array.isArray(current.toRemove) ? current.toRemove : []),
-  ]
+  const committedRemovedPaths = (Array.isArray(current.toRemove) ? current.toRemove : [])
     .filter((x) => x && !x.changedMeanwhile && x.path)
     .map((x) => x.path);
-  await pruneObsidianManifestPaths(base, committedUndonePaths).catch(() => {});
+  await pruneObsidianManifestPaths(base, committedRemovedPaths).catch(() => {});
   if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
   await fs.unlink(jPath).catch(() => {});
   await refreshLiveIndexes(base);
