@@ -44,6 +44,7 @@ const vault = put(path.join(tmp, 'vault'), [
 ]);
 const archive = path.join(tmp, 'archive');
 fs.mkdirSync(archive);
+const mine = path.join(tmp, 'mine'); // another archive, with notes of its own
 const notes = p => path.join(archive, 'memory', 'notes', ...p.split('/'));
 
 try {
@@ -75,6 +76,14 @@ try {
     assert.ok(!got.latest.some(n => n.path === 'Garden/Beans.md') && got.latest.some(n => n.path === 'Garden/The wall.md' && n.begins.startsWith('It keeps')), JSON.stringify(got.latest));
   });
 
+  await check('a note of yours whose name the vault has too is not shown as if it had come: the one beside it is', async () => {
+    put(path.join(mine, 'memory', 'notes'), [['Rope.md', 'Mine, and written here.\n', '2026-01-05'], ['Salt.md', 'The same in both.\n', '2026-01-04']]);
+    const theirs = put(path.join(tmp, 'theirs'), [['Rope.md', 'Coiled in the boat house.\n', '2024-05-01'], ['Salt.md', 'The same in both.\n', '2024-05-02'], ['Tar.md', 'Two tins.\n', '2024-05-03']]);
+    await importObsidianVault(mine, { vaultPath: theirs, folders: [{ path: '', action: 'notes' }] });
+    const { latest } = await whatArrived(mine);
+    assert.deepEqual(latest.map(n => n.begins).sort(), ['Coiled in the boat house.', 'The same in both.', 'Two tins.'], JSON.stringify(latest));
+  });
+
   await check('a note is as old here as it was there', () => {
     for (const f of ['Garden/Beans.md', 'Garden/The wall.md', 'Garden/coast.png']) assert.equal(Math.round(fs.statSync(notes(f)).mtimeMs / 1000), Math.round(fs.statSync(path.join(vault, f)).mtimeMs / 1000), f);
   });
@@ -87,8 +96,10 @@ try {
     assert.ok(got.latest.some(n => n.path === 'Garden/Beans.md') && !got.latest.some(n => /wall/.test(n.path)), JSON.stringify(got.latest));
   });
 } finally {
-  await closeNoteIndex(archive);
-  await closeArchiveIndex(archive);
+  for (const dir of [archive, mine]) {
+    await closeNoteIndex(dir);
+    await closeArchiveIndex(dir);
+  }
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 console.log(`failed: ${failed}`);

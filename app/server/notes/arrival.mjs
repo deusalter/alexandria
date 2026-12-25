@@ -22,7 +22,8 @@ export async function whatArrived(archiveDir) {
   const vault = Object.values(manifest.vaults).sort((a, b) => String(b?.lastImportAt || '').localeCompare(String(a?.lastImportAt || '')))[0];
   const none = { days: [], linked: null, picture: null, latest: [] };
   if (!vault?.files) return none;
-  const came = Object.values(vault.files);
+  // Where one of yours with its name was here before, the one beside it is what came.
+  const came = Object.values(vault.files).map((f) => (f.lastConflictCopy && !f.destSha256 ? { ...f, destRelPath: f.lastConflictCopy } : f));
   const read = async (rel) => parseMarkdown(await fsp.readFile(safeResolve(archiveDir, ...rel.split('/')), 'utf8'));
   const begins = async (rel) => {
     const text = await fsp.readFile(safeResolve(archiveDir, ...rel.split('/')), 'utf8');
