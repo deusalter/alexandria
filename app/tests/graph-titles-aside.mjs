@@ -172,4 +172,5 @@ test('a trace is crossed where it comes as near as the drawing is coarse', () =>
   assert.equal(red.length, 8, 'one that carries too little is not drawn');
   assert.deepEqual([[12, 20, 30, 30], [13, 20, 30, 30], [0, 40, 95, 60]].map(q => crossed(red, q, 2)), [1, 0, 2]);
 });
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
