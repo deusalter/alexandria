@@ -108,8 +108,9 @@ export function fitTitle(strip) {
 // ---------- a shelf at work ----------
 const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
 /** Any page of books: the shelf as the theme draws it, the letters or years beside one that scrolls, one Tab stop for all of it, and its keys.
-    ctx: what the theme is given, with its groups, select(id) and open(id). held(): draws the strip below for the book in hand. more(book): what is said of it by ear after its title. */
-export function shelve(page, shelf, app, ctx, held, label, more) {
+    ctx: what the theme is given, with its groups, select(id) and open(id). held(): draws the strip below for the book in hand. more(book): what is said of it by ear after its title.
+    guest: books that are not in your Library. Yours stands as you left it when you come back from them. */
+export function shelve(page, shelf, app, ctx, held, label, more, guest = false) {
   const { groups } = ctx;
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   page.append(index);
@@ -147,7 +148,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   hold();
 
   // One Tab stop for the shelf, however many books a theme draws: arrows choose, Enter opens.
-  const order = stood = groups.flatMap(g => g.ids);
+  const order = groups.flatMap(g => g.ids); if (!guest) stood = order;
   const said = shelfSaid(shelf, label, () => ({ id: ctx.selected, ids: order, more: more(ctx.all.find(w => w.id === ctx.selected)) }));
   const step = by => ctx.select(order[(order.indexOf(ctx.selected) + by + order.length) % order.length]);
   const across = by => { const id = shelf._beside && shelf._beside(ctx.selected, by); if (id) ctx.select(id); };
@@ -160,7 +161,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   app.onKey(['Home'], () => ctx.select(order[0]));
   app.onKey(['End'], () => ctx.select(order.at(-1)));
   app.onKey(['Enter'], () => ctx.open(ctx.selected));
-  return { hold, draw, told: said.told, leave: () => { leaveShelf(shelf); said.stop(); } };
+  return { hold, draw, told: said.told, leave: () => { if (!guest) leaveShelf(shelf); said.stop(); } };
 }
 let stood = [], laid = ''; // the books as they stand on the shelf, or stood when you left it, and what they were chosen and ordered by
 /** The one that stands after this one, or before it when it is the last. */
@@ -180,7 +181,7 @@ export function mount(main, r, app) {
   main.append(page);
   takeDrops(page);
   if (r.arg === 'waiting') return later(page, import('./waiting.js').then(m => () => m.mountWaiting(page, app)));
-  if (r.arg === 'calibre') return later(page, import('./calibre.js').then(m => () => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle })));
+  if (r.arg === 'calibre') return later(page, import('./calibre.js').then(m => () => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve: (...books) => shelve(...books, true), fitTitle })));
   if (r.arg === 'classics' || everything().every(x => x.guide)) return mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {

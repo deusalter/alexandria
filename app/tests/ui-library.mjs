@@ -145,6 +145,13 @@ try {
       await page.keyboard.press('Control+,'); await page.waitForSelector('.page.settings'); await page.goBack(); await page.waitForSelector('.shelf [aria-selected=true]'); await page.waitForFunction(() => document.querySelector('.shelf')._rows?.());
       ok(await chosen() === book, 'another book is chosen'); ok(Math.abs(await at() - stood) < 3, `${theme}: it stood at ${stood} and stands at ${await at()}`);
     }
+    // The books of a Calibre library stand on a shelf too, and yours is not forgotten for it.
+    const books = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, state: 'ready', title: 'Logbook ' + i, author: 'Ruth Lind', year: 1920, tags: [], format: 'EPUB', availableFormats: ['EPUB'], heightMm: 200, spineColor: '#1F3F5F' }));
+    await page.route('**/api/import/calibre/**', (r) => r.fulfill({ json: /dry-run/.test(r.request().url()) ? { folder: 'Elsewhere', books, tags: [] } : /colours/.test(r.request().url()) ? { colours: {} } : { folder: 'Elsewhere' } }));
+    await page.locator('.shelf').focus(); await page.keyboard.press('ArrowDown'); await waitForCondition(async () => !(await wrong(page)).length, 'the next row is not in sight'); const stood = await at(), book = await chosen();
+    await page.evaluate(() => { location.hash = '#library/calibre'; }); await page.getByLabel('Where your Calibre library is').fill('Elsewhere'); await page.keyboard.press('Enter'); await page.waitForSelector('.shelf [role=option][aria-label^="Logbook"]');
+    await page.keyboard.press('Escape'); await page.waitForFunction((id) => document.querySelector('.shelf [aria-selected=true]')?.id === id && document.querySelector('.shelf')._rows?.(), book); ok(Math.abs(await at() - stood) < 3, `after a look into Calibre it stood at ${stood} and stands at ${await at()}`);
+    await page.unroute('**/api/import/calibre/**');
     await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name: 'by title' }).click(); await page.waitForFunction(() => document.querySelector('.shelf')?._rows?.()); await waitForCondition(async () => !(await wrong(page)).length, 'in another order the chosen book is out of sight');
   });
   await page.close();

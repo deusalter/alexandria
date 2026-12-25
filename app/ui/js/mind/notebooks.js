@@ -275,7 +275,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
     if (wide && wide !== x.contentRect.width) held();
     wide = x.contentRect.width;
   }).observe(strip);
-  const shelved = shelve(page, shelf, app, ctx, held, 'What is in it', b => [TO[b.to], saidOf(b), asks(b) && read(b.holds) !== 'none' ? `agents may read ${READS[read(b.holds)]}` : ''].filter(Boolean).join(', '));
+  const shelved = shelve(page, shelf, app, ctx, held, 'What is in it', b => [TO[b.to], saidOf(b), asks(b) && read(b.holds) !== 'none' ? `agents may read ${READS[read(b.holds)]}` : ''].filter(Boolean).join(', '), true);
   const watch = new MutationObserver(marks);
   watch.observe(shelf, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
   // The shelf as it stood lies over the new one until that is drawn, so that nothing goes dark in between.
