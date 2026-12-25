@@ -19,6 +19,7 @@
 .set-agents .see-find:focus-visible { outline: none !important; box-shadow: inset 0 calc(-2 * var(--u)) 0 0 var(--focus, var(--accent)) !important; }
 .see-find::placeholder { color: var(--ground-soft); opacity: 1; } .see-find::-webkit-search-cancel-button { display: none; }
 .see-list > * + *, .see-find + .see-list > :first-child { border-top: 1px solid var(--rule); }
+.see-fills { overflow-anchor: none; } /* agents-see.js holds what you read where it is */
 .see-list > .word { border-top: 0; margin-top: var(--s-2); }
 .see-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--row-h); width: 100%; }
 .see-what { min-width: 0; display: flex; align-items: baseline; gap: var(--s-3); }
