@@ -39,6 +39,27 @@ try {
   const item = n => page.locator('.menu-list button', { hasText: n }).first();
   const focused = () => page.evaluate(() => document.activeElement.textContent || document.activeElement.value);
 
+  await runner.check('before there is anything: the first day has a page of its own, and an empty sheet becomes a template', async () => {
+    await at('');
+    await page.locator('.db.is-first .today .db-write').waitFor();
+    await at('/trash');
+    await page.getByRole('heading', { name: 'The trash is empty' }).waitFor();
+    await at('/templates');
+    const sheets = page.getByRole('group', { name: 'New template' }).getByRole('button');
+    await sheets.first().waitFor();
+    must((await sheets.allInnerTexts()).map(x => x.split('\n').pop()).join() === 'Notes,Days,Books,Chapters', 'sheets: ' + await sheets.allInnerTexts());
+    await sheets.nth(3).press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/templates/chapter/') && document.activeElement.matches('.ns-title'));
+    must(list(path.join(tpl, 'chapter')).length === 1, 'not one template: ' + list(path.join(tpl, 'chapter')));
+    await at('/templates');
+    await page.locator('.tp-row').waitFor();
+    must(await sheets.count() === 4, 'no sheets under the list');
+    fs.rmSync(path.join(tpl, 'chapter'), { recursive: true });
+    const said = await page.evaluate(async () => { const { api } = await import('/ui/js/archive.js'); await api('POST', '/api/notes/file', { folder: 'Port', title: 'Oil sellers', content: '' }); return api('POST', '/api/notes/move', { from: 'Field walk.md', to: 'Port/Oil sellers.md' }).catch(e => e.message); });
+    must(said === 'There is already a note called Oil sellers in Port.', said);
+    fs.rmSync(path.join(notes, 'Port'), { recursive: true });
+  });
+
   await runner.check('an ordinary note becomes a template by two presses of Enter, without what names that note', async () => {
     await at('/n/Field%20walk.md');
     await page.locator('.ns-head .nc-more').press('Enter');
