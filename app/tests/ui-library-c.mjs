@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Library: which books, in what order, long names and titles, and the way back into a book.
 import { authenticateContext, waitForCondition } from './ui-harness.mjs';
-import { runner, ok, srv, browser, pageErrors, soundings, open, wrong, title, onTheShelf } from './helpers/library.mjs';
+import { runner, ok, srv, browser, pageErrors, soundings, open, wrong, onTheShelf } from './helpers/library.mjs';
 
 await onTheShelf(async () => {
   await runner.check('beside the shelf a long name of a group is cut and told whole, and the wheel there moves the shelf', async () => {
