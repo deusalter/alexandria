@@ -229,12 +229,10 @@ export function makeNotes(o) {
     const target = flow().pageOf?.(entry.kept.textId) || entry.page;
     const mounted = !!(target && target.col?.isConnected);
     if (entry.trash && entry.id) {
-      let annotation, both = false;
+      let annotation;
       try {
         ({ annotation } = await ctx.api('POST', '/api/annotations/' + encodeURIComponent(entry.id) + '/restore', { trash: entry.trash, ...(entry.workId ? { workId: entry.workId } : {}) }));
-        const now = annotation.note || ''; both = entry.unsavedEdit && !!entry.note && now !== entry.note && now !== entry.had;   // it came back before, and only the answer was lost: somebody has written in it since
-        if (both && (target?.chapter.marks || []).some((x) => x.id === annotation.id && yours(target, x))) throw new Error('You are writing in it.');
-        if (entry.unsavedEdit && entry.note && now !== entry.note && !both) {
+        if (entry.unsavedEdit && entry.note && (annotation.note || '') !== entry.note) {
           const patched = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note: entry.note, kind: 'note', ...(annotation.rev ? { rev: annotation.rev } : {}) });
           annotation = patched.annotation || { ...annotation, note: entry.note, kind: 'note' };
         }
@@ -245,14 +243,10 @@ export function makeNotes(o) {
         return false;
       }
       ctx.remember?.('add', annotation);
-      const here = mounted && target.chapter.marks?.find((x) => x.id === annotation.id);   // it may have come by itself meanwhile
-      if (both && here?._words) drop(target, here);
-      if (both) safe.put(annotation.id, { ...entry.kept, note: entry.note, ...(annotation.rev ? { rev: annotation.rev } : {}), conflict: true });   // yours wait beside it, also when its page is not here
-      if (mounted && (!here || both)) {
-        const back = here || { id: annotation.id, block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: annotation.quote || entry.kept.quote, date: annotation.date };
-        Object.assign(back, { kind: annotation.kind, note: annotation.note || '', rev: annotation.rev || null });
-        if (!here) add(target, back);
-        stand(target, back);
+      if (mounted && !target.chapter.marks?.some((x) => x.id === annotation.id)) {   // it may have come by itself meanwhile
+        const back = { id: annotation.id, block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: annotation.quote || entry.kept.quote, kind: annotation.kind, note: annotation.note || '', date: annotation.date, rev: annotation.rev || null };
+        add(target, back);
+        if (back.note) flow().add(target, 'right', item(target, back));
         flow().settle(target);
       }
       return true;
@@ -295,7 +289,7 @@ export function makeNotes(o) {
         if (!m.draft) {
           const delUrl = m.rev ? `${url(m)}?rev=${encodeURIComponent(m.rev)}` : url(m);
           const res = await ctx.api('DELETE', delUrl);
-          if (entry) { entry.had = m.note || ''; entry.id = m.id; entry.trash = res?.trash || null; entry.workId = res?.workId || null; }
+          if (entry) { entry.id = m.id; entry.trash = res?.trash || null; entry.workId = res?.workId || null; }
           ctx.remember?.('remove', { id: m.id });
         } else await unsend(page, m);
       } catch (e) {
