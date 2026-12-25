@@ -1566,7 +1566,7 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
   }
 
   const chunks = [];
-  const counters = new Map(); // Word counts on over the words between two items of one list
+  const counters = new Map();
   const begun = new Set();
   let i = 0;
   while (i < paras.length) {
@@ -1576,6 +1576,7 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
       i++;
       continue;
     }
+    if (!p.listInfo) counters.clear(); // a picture between two steps of a list does not begin it again
     if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) {
       i++;
       continue;

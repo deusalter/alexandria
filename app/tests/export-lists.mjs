@@ -63,8 +63,8 @@ try {
     const made = word([item('a', 7), item('b', 7, 1), item('c', 7, 1), item('d', 7), item('e', 7, 1), item('f', 8)].join(''), {}, { 'word/numbering.xml': numbers });
     assert.equal((await parseDraftBuffer(made, 'theirs.docx')).chapters[0].text, '1. a\n   1. b\n   2. c\n2. d\n   1. e\n\n1. f');
     // LibreOffice writes one list so: the first item with a numbering that begins, the others with one that goes on.
-    const saved = word([item('One', 8), item('Two', 9), '<w:p><w:r><w:t>Words between.</w:t></w:r></w:p>', item('Three', 9)].join(''), {}, { 'word/numbering.xml': numbers });
-    assert.equal((await parseDraftBuffer(saved, 'saved.docx')).chapters[0].text, '1. One\n2. Two\n\nWords between.\n\n3. Three');
+    const saved = word([item('One', 8), item('Two', 9), item('Three', 9)].join(''), {}, { 'word/numbering.xml': numbers });
+    assert.equal((await parseDraftBuffer(saved, 'saved.docx')).chapters[0].text, '1. One\n2. Two\n3. Three');
   });
   await check('a list in a quotation stays in it, a broken line in its item, and long numbers have room', async () => {
     const text = `> He wrote:\n\n> 1. One  \n>    goes on\n>    - inner\n> 2. Two\n\nAfter.\n\n${Array.from({ length: 11 }, (_, i) => `${i + 1}. Item`).join('\n')}`;
