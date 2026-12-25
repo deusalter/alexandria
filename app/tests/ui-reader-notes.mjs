@@ -1,5 +1,5 @@
 // Marking and annotating: the fewest moves, kept in the archive, never lost, never touching the book's words.
-// What two windows and other programs do to a note is in ui-reader-notes-b.mjs, marks and the margin in -c.
+// What two windows and other programs do to a note is in ui-reader-notes-b.mjs, the rest in -c, -d and -e.
 import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok } from './helpers/reader.mjs';

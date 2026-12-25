@@ -70,7 +70,7 @@ const turn = async (page, by) => {
 
 try {
   const part = /^part=(\d)$/.exec(process.argv[2])?.[1] || 1, themes = process.argv[2] && !/^part=/.test(process.argv[2]) ? process.argv.slice(2) : PARTS[part - 1];
-  if (!process.argv[2]) await runner.check('every theme has its turn in one of these suites', async () => { const here = fs.readdirSync(new URL('../ui/themes', import.meta.url)).filter((x) => x !== 'mordant').sort().join(); ok(PARTS.flat().sort().join() === here, `${PARTS.flat()} and not ${here}`); });
+  if (!process.argv[2]) await runner.check('every theme has its turn in one of these suites', async () => { const here = fs.readdirSync(new URL('../ui/themes', import.meta.url)).filter((x) => x !== 'mordant').sort().join(); ok(PARTS.every((_, i) => !i || fs.existsSync(new URL(`ui-shelves-${'abcdefghi'[i]}.mjs`, import.meta.url))), 'a part that no suite runs'); ok(PARTS.flat().sort().join() === here, `${PARTS.flat()} and not ${here}`); });
   for (const n of [3, 10, 80, 500]) {
     const pages = await Promise.all([[1280, 800], [1920, 1080]].map(async ([width, height]) => {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(page.context(), srv);
