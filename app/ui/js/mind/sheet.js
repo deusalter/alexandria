@@ -78,21 +78,29 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     painted = src;
     blocks = blocksOf(src);
     const links = linksByName(src),
-      led = JSON.stringify([...links]);
-    // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn.
-    const had = new Map();
-    for (const d of el.children) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
+      led = JSON.stringify([...links]),
+      wordsOf = b => src.slice(b.start, b.end);
+    // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn. Those
+    // above what you wrote and those below it are known by where they stand, the others by what they say.
     const fresh = [],
       want = [],
-      mine = held();
+      mine = held(),
+      reading = blocks.map(b => b.kind + wordsOf(b) + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
+      known = new Map(), // the number of a block → the element it was
+      kids = [...el.children].filter(d => d !== end);
+    let top = 0,
+      low = 0;
+    while (top < reading.length && kids[top]?.reads === reading[top]) known.set(top, kids[top++]);
+    while (low < Math.min(reading.length, kids.length) - top && kids.at(-1 - low).reads === reading.at(-1 - low)) known.set(reading.length - 1 - low, kids.at(-1 - low++));
+    const had = new Map();
+    for (const d of kids.slice(top, kids.length - low)) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
     blocks.forEach((b, i) => {
       if (open && b.end > open.start && b.start < open.end) return void (mine.dataset.i = i); // under your hands
       if (open && b.start >= open.end && !want.includes(mine)) want.push(mine);
-      const words = src.slice(b.start, b.end),
-        reads = b.kind + words + (links.size && words.includes(']') ? led : ''); // where a link by a name leads stands in another block
-      let d = had.has(reads) && had.get(reads).shift();
+      const reads = reading[i];
+      let d = known.get(i) || had.get(reads)?.shift();
       if (!d) {
-        d = draw({ ...b, start: 0, end: b.end - b.start }, words, { ...ctx, links, tick: (at, on) => tick(d, at, on) });
+        d = draw({ ...b, start: 0, end: b.end - b.start }, wordsOf(b), { ...ctx, links, tick: (at, on) => tick(d, at, on) });
         d.classList.add('md-block');
         d.reads = reads;
         fresh.push(d);
@@ -406,7 +414,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
 
   // Pressing a block opens it with the cursor where you pressed. Links and boxes do their own work.
   el.addEventListener('click', e => {
-    if (e.target.closest('a, button, .md-edit') || !getSelection().isCollapsed) return;
+    if (e.target.closest('a, button, input, video, .md-edit') || !getSelection().isCollapsed) return;
     const d = e.target.closest('.md-block');
     if (!d || (open?.cell && open.cell.td.contains(e.target))) return;
     const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;

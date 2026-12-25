@@ -488,7 +488,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     };
   }
   if (top === 'proposals') {
-    return { domain: 'proposals', title: stem, openRoute: '#human-memory' };
+    return { domain: 'proposals', title: stem, openRoute: '#proposed' };
   }
   if (top === 'privacy') {
     return { domain: 'privacy', title: stem, openRoute: '#settings' };
@@ -956,6 +956,14 @@ function withoutForgotten(rec, forgetting) {
   if (!left) return rec;
   Object.defineProperty(left.day, '_whole', { value: rec, enumerable: false, configurable: true });
   return left.day;
+}
+
+/** `(day, path)`: whether this page was forgotten on that day or later. And `changed()`: whether anything was since. */
+export async function whatWasForgotten(archiveDir) {
+  const names = async () => String((await safeReadDir(forgottenDir(archiveDir))).map((e) => e.name).sort());
+  const then = await names();
+  const forgetting = forgettingOf(await readForgotten(archiveDir));
+  return { is: (day, p) => forgetting(day, p).length > 0, changed: async () => (await names()) !== then };
 }
 
 /** One day or checkpoint, as `readAllSnapshotManifests` reads them, or null. */
