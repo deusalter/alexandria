@@ -945,6 +945,14 @@ html[data-theme=engine] .your-verdict .label {
 
 /* ---------- Graph — The Planisphere ---------- */
 
+/* A month of your days lies under its table of the moon (moons.js), as wide as the leaf. The heading keeps its room from the first. */
+html[data-theme=engine] .nts.days .db:not(.is-first) > .db-month { position: relative; margin-bottom: calc(18 * var(--u)); padding-bottom: calc(76 * var(--u)); }
+html[data-theme=engine] .nts.days .db:not(.is-first) > .db-month[data-moons=no] { padding-bottom: 0; }
+.pe-moons { position: absolute; bottom: 0; left: calc(-116 * var(--u)); fill: none; overflow: visible; cursor: pointer; --lit: var(--leaf); --dark: var(--ink); } html[data-light=night] .pe-moons { --lit: var(--ink); --dark: var(--leaf); }
+.pe-moons .m-round { fill: var(--lit); stroke: var(--ink); stroke-width: .7; } .pe-moons .m-dark { fill: var(--dark); } .pe-moons .m-ln { stroke: var(--ink); stroke-width: .9; stroke-opacity: .7; }
+.pe-moons .m-ticks { stroke: var(--ink); stroke-width: .6; stroke-opacity: .55; } .pe-moons .m-long { stroke: var(--ink); stroke-width: .9; stroke-opacity: .8; } .pe-moons .m-cut { stroke: var(--p-you); stroke-width: calc(3 * var(--u)); } .pe-moons .m-now { fill: var(--p-you); }
+@media (max-width: 859px) { .pe-moons { left: calc(-1 * var(--s-4)); } }
+
 /* ---------- Agent-Arranged Stamp & Banner ---------- */
 html[data-theme=engine] .reading-body[data-arranged-by]::before {
   font-family: var(--f-mono);
