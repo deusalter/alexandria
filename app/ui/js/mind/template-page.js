@@ -6,7 +6,7 @@ import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
-import { amidst, comeBack, keeps, leaves, patience, renamed } from './keeping.js';
+import { comeBack, keeps, leaves, patience, renamed } from './keeping.js';
 import { nowOpen } from './folders.js';
 import { sheet } from './sheet.js';
 import { KINDS, TEMPLATES, toTemplate } from './templates.js';
@@ -67,7 +67,7 @@ async function one(P, path, naming) {
   if (mine) t.rev = mine.rev;
   let saved = mine ? mine.saved : t.page,
     timer = null,
-    pace = { since: 0, last: 0 }, // see patience
+    pace = { since: 0 }, // see patience
     left = false, // you went to another page
     back = null,
     sent = null, // the words that are on their way to the file
@@ -79,12 +79,11 @@ async function one(P, path, naming) {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
   };
-  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, patience(pace), true))) });
+  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, patience(pace)))) });
   const inTurn = act => (under++, (turn = turn.then(act).catch(failed).finally(() => under--)));
-  /** going: you may be in the middle of writing. */
-  const save = going => (clearTimeout(timer), (pace.since = 0), inTurn(() => write(going)));
+  const save = () => (clearTimeout(timer), (pace.since = 0), inTurn(write));
   const put = more => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }).then(r => (t = r.template));
-  async function write(going) {
+  async function write() {
     pace.since = 0;
     const page = body.text();
     if (page === saved) return;
@@ -97,12 +96,7 @@ async function one(P, path, naming) {
       if (e.status !== 409 && e.status !== 404 && e.status !== 422) {
         toast('Not saved yet. Trying again.');
         clearTimeout(timer);
-        timer = setTimeout(save, 4000, true);
-        return;
-      }
-      if (going && amidst(pace)) {
-        clearTimeout(timer);
-        timer = setTimeout(save, 700, true);
+        timer = setTimeout(save, 4000);
         return;
       }
       // Changed or gone somewhere else, or not a file that can be written over: what you wrote becomes a template beside it.
@@ -114,12 +108,13 @@ async function one(P, path, naming) {
         } catch (x) {
           if (x.status !== 409 || k > 20) throw x;
         }
+      const naming = title.value.trim() !== t.name;
       t = made; // what you wrote meanwhile goes there too
-      title.value = t.name;
+      if (!naming) title.value = t.name; // or the name you are giving it is asked for next
       fit();
       saved = page;
       toast(`${e.status === 422 ? e.message : 'This template changed somewhere else.'} What you wrote is beside it.`, 8000);
-      if (nowOpen() === P) go(TEMPLATES, { replace: true });
+      if (nowOpen() === P) replace(toTemplate(t.id)); // the page is the copy now, and stays under your hands
       if (left && safe()) finish();
     }
   }

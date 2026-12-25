@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
-import { amidst, keeps, patience } from './keeping.js';
+import { keeps, patience } from './keeping.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
@@ -28,7 +28,8 @@ export const longDate = s => {
 const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 
 // ---------- keeping your words ----------
-/* id → { id, was: what its file has, text: what you have written, timer, since, last, busy, late }. Outlives the page. */
+/* id → { id, was: what its file has, text: what you have written, timer, since, busy, late }. Outlives the page. A box
+   that is open writes in one of these, also when its words have another file from then on. */
 const kept = new Map();
 const place = id => '/api/memory/' + encodeURIComponent(id);
 const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
@@ -39,29 +40,26 @@ const length = id => {
   return (k && (unsaved(k) || !text) ? k.text : (text || []).join(' ')).trim().length;
 };
 
+const busy = id => kept.has(id) && (unsaved(kept.get(id)) || kept.get(id).busy);
 async function opened(id) {
-  const busy = () => kept.has(id) && (unsaved(kept.get(id)) || kept.get(id).busy);
-  if (!busy()) {
+  if (!busy(id)) {
     const { body } = await api('GET', place(id));
-    if (!busy()) kept.set(id, { id, was: body, text: body });
+    if (!busy(id)) kept.set(id, { id, was: body, text: body });
   }
   return kept.get(id);
 }
-function write(id, text) {
-  const k = kept.get(id);
+function write(k, text) {
   k.text = text;
   grew();
   clearTimeout(k.timer);
-  k.timer = setTimeout(send, patience(k), k, true);
+  k.timer = setTimeout(send, patience(k), k);
 }
-/** going: you may be in the middle of writing. */
-async function send(k, going) {
+async function send(k) {
   clearTimeout(k.timer);
   k.since = 0;
   if (k.busy || !unsaved(k)) return;
   k.busy = true;
-  let again = 0,
-    pause = false;
+  let again = 0;
   const text = (k.sent = k.text);
   try {
     await api('PUT', place(k.id), { body: text, was: k.was });
@@ -72,8 +70,7 @@ async function send(k, going) {
     emit('notes:changed');
   } catch (e) {
     const other = e.status === 409 || e.status === 404;
-    if (other && going && amidst(k)) pause = true;
-    else again = other ? await beside(k, e.status === 404).catch(() => 4000) : 4000;
+    again = other ? await beside(k, e.status === 404).catch(() => 4000) : 4000;
     if (again) {
       if (!k.late) toast('Not saved yet. Trying again.');
       k.late = true;
@@ -82,9 +79,10 @@ async function send(k, going) {
   k.busy = false;
   if (!unsaved(k)) return;
   clearTimeout(k.timer);
-  k.timer = setTimeout(send, again || (pause ? 700 : 300), k, true);
+  k.timer = setTimeout(send, again || 300, k);
 }
-/** The file changed or went away while you wrote: it stays as it is, and your words become an entry of the same day. */
+/** The file changed or went away while you wrote: it stays as it is, and your words become an entry of the same day. The box
+    stays under your hands; what the other file says is there once you leave it. */
 async function beside(k, gone) {
   const old = k.id,
     m = A.get(old) || {},
@@ -94,18 +92,18 @@ async function beside(k, gone) {
   k.id = entry.id; // what you go on writing goes there
   k.was = text;
   kept.set(entry.id, k);
-  const today = gone && fresh?.id === old;
+  const today = fresh?.id === old;
   if (today) fresh.id = entry.id;
-  const here = today && document.querySelector('.today .db-write'); // you write on in the same box, and it has a file again
+  const here = today && gone && document.querySelector('.today .db-write'); // you write on in the same box, and it has a file again
   await refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
   if (entry.id !== old) kept.delete(old); // a file made anew for the same day can have the same id
   if (here) return 0;
   toast('That day changed somewhere else. What you wrote is beside it.', 9000);
-  redraw();
+  redraw({ waits: true });
   return 0;
 }
 
-let fresh = null; // today before it has a file: { date, text, making, timer, since, last, late }
+let fresh = null; // today before it has a file: { date, text, making, timer, since, late }
 let cursor = null; // the address of the days whose empty box had the keyboard when they were taken down
 async function begin() {
   const f = fresh;
@@ -120,7 +118,7 @@ async function begin() {
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
     f.has?.(entry.id);
-    if (f.text !== text) write(f.id, f.text);
+    if (f.text !== text) write(kept.get(f.id), f.text);
     f.arriving = true;
     refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {}).finally(() => (f.arriving = false));
   } catch (e) {
@@ -362,7 +360,7 @@ function yours(P, m) {
       return;
     }
     if (!still.isConnected) return;
-    const s = sheet({ text: k.text, ctx: plain, onChange: t => write(m.id, t) });
+    const s = sheet({ text: k.text, ctx: plain, onChange: t => write(k, t) });
     P.stop.push(() => {
       s.close();
       s.destroy();
@@ -471,8 +469,9 @@ function inBook(a, alone, source = 'under') {
     shows a mark when you are on it. */
 function dayMenu(row, id, weekday) {
   const copy = () =>
-    opened(id).then(
-      k => useAsTemplate('day', { name: '', content: k.text }), // its title is its date, which names no template
+    // A box may be open on it, so what the file says is not taken for something you have seen there.
+    (busy(id) ? Promise.resolve({ body: kept.get(id).text }) : api('GET', place(id))).then(
+      ({ body }) => useAsTemplate('day', { name: '', content: body }), // its title is its date, which names no template
       e => toast(e.message),
     );
   const earlier = async () => { // what you have just written goes first
@@ -547,7 +546,7 @@ function writeToday(P, has) {
     if (f.id) {
       // The page was empty, so nothing has to be fetched first: what came into its file since then is not yours to replace.
       if (!kept.has(f.id)) kept.set(f.id, { id: f.id, was: '', text: '' });
-      return write(f.id, f.text);
+      return write(kept.get(f.id), f.text);
     }
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, patience(f));

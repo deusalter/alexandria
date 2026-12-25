@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // UI test: who writes on without a pause is saved all the same: a note, a new note, today, an older day and a template.
-// When the file changes elsewhere meanwhile, the page stays under your hands until you pause.
+// When the file changes elsewhere meanwhile, the page stays under your hands and is yours from then on, beside the other.
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
@@ -20,6 +20,7 @@ try {
   put('memory/yours/h-2025-03-05.md', '---\nid: h-2025-03-05\ndate: 2025-03-05\n---\n\nThe ferry was late.\n');
   put('templates/note/Walk.md', 'Seen today.\n');
   put('memory/notes/Quay.md', 'The quay was empty.\n');
+  put('memory/notes/Cove.md', 'The seals were there.\n');
   put('memory/notes/Slow.md', 'The tide was out.\n');
   put('memory/yours/h-2025-03-06.md', '---\nid: h-2025-03-06\ndate: 2025-03-06\n---\n\nNo wind.\n');
   put('templates/note/Shore.md', 'Shells.\n');
@@ -85,9 +86,9 @@ try {
     writesOn('an older day', '', page => end(page, '.db-day[data-id="h-2025-03-05"] .sheet p')),
   ]);
 
-  /** Another program writes the file two seconds after you began. You write on for eight, and then pause. */
-  const meets = (what, place, box, file, theirs, versions) =>
-    runner.check(`${what} that changes elsewhere stays under your hands while you write on, and your words come whole beside it`, async () => {
+  /** Another program writes the file two seconds after you began. You write on for eight, pause, and go on. */
+  const meets = (what, place, box, file, theirs, versions, then = () => {}) =>
+    runner.check(`${what} that changes elsewhere stays under your hands, and all you write is beside it`, async () => {
       const page = await ctx.newPage();
       page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
       page.on('pageerror', e => errors.push(e.message));
@@ -95,41 +96,55 @@ try {
       page.on('response', r => r.request().method() === 'PUT' && [404, 409].includes(r.status()) && refused++);
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`);
       await end(page, box);
-      const address = page.url(),
+      await page.evaluate(() => (document.activeElement.same = true));
+      const same = () => page.evaluate(() => !!document.activeElement.same),
         from = Date.now();
       let wrote = '',
-        last = from,
-        gap = 0;
+        last = from;
       for (let k = 0; k < 40 || Date.now() - from < 8000; k++) {
         if (theirs && k >= 14) put(file, theirs), (theirs = '');
         const letter = 'lantern '[k % 8];
         await page.keyboard.press(letter.replace(' ', 'Space'));
         wrote += letter;
         await page.waitForTimeout(Math.max(0, last + 150 - Date.now()));
-        gap = Math.max(gap, Date.now() - last);
         last = Date.now();
-        if (gap < 600) must(page.url() === address && (await page.evaluate(() => !!document.activeElement.closest('.sheet'))), `after ${last - from} ms the page went away, ${wrote.length} letters in`);
+        must(await same(), `after ${last - from} ms the page went away, ${wrote.length} letters in`);
       }
-      must(gap >= 600 || refused, 'no save met the other text while you wrote');
+      await page.waitForTimeout(1500);
+      must(refused, 'no save met the other text');
+      must(await same(), 'the page went away when you paused');
+      await page.keyboard.type(' and on');
       const all = wrote.trim();
       let now = [];
       for (let i = 0; i < 100; i++) {
         now = await versions();
-        if (now.some(x => x.includes(all))) break;
+        if (now.some(x => x.includes(all) && / and on\s*$/.test(x))) break;
         await page.waitForTimeout(100);
       }
       await page.waitForTimeout(1000); // nothing more comes after it
       now = await versions();
-      must(now.length === 2 && now.filter(x => x.includes('From elsewhere.')).length === 1 && now.filter(x => x.includes(all)).length === 1, `${all} in ${JSON.stringify(now)}`);
+      must(now.length === 2 && now.filter(x => x.includes('From elsewhere.')).length === 1 && now.filter(x => x.includes(all) && / and on\s*$/.test(x)).length === 1, `${all} in ${JSON.stringify(now)}`);
+      must(refused === 1, `${refused} saves were refused`);
+      await then(page);
       await page.close();
     });
   const files = (folder, name) => () =>
     fs.readdirSync(path.join(srv.archiveDir, folder)).filter(f => f.startsWith(name)).map(f => fs.readFileSync(path.join(srv.archiveDir, folder, f), 'utf8'));
+  const says = (page, ...words) => page.waitForFunction(all => all.every(w => decodeURIComponent(location.hash).includes(w) || document.getElementById('main').innerText.includes(w)), words);
   await Promise.all([
-    meets('a note', '/n/Quay.md', '.ns-body .sheet p', 'memory/notes/Quay.md', 'From elsewhere.\n', files('memory/notes', 'Quay')),
-    meets('a template', '/templates/note/Shore.md', '.sheet p', 'templates/note/Shore.md', 'From elsewhere.\n', files('templates/note', 'Shore')),
+    meets('a note', '/n/Quay.md', '.ns-body .sheet p', 'memory/notes/Quay.md', 'From elsewhere.\n', files('memory/notes', 'Quay'), async page => {
+      await says(page, 'n/Quay (yours, ');
+      must((await page.inputValue('.ns-title')).startsWith('Quay (yours, '), 'the page has the name of the other one');
+    }),
+    meets('a template', '/templates/note/Shore.md', '.sheet p', 'templates/note/Shore.md', 'From elsewhere.\n', files('templates/note', 'Shore'), async page => {
+      await says(page, 'note/Shore (yours).md');
+      must((await page.inputValue('.ns-title')) === 'Shore (yours)', 'the page has the name of the other one');
+    }),
     meets('an older day', '', '.db-day[data-id="h-2025-03-06"] .sheet p', 'memory/yours/h-2025-03-06.md', '---\nid: h-2025-03-06\ndate: 2025-03-06\n---\n\nFrom elsewhere.\n', async () =>
-      files('memory/yours', '')().filter(x => /^date: "?2025-03-06/m.test(x))),
+      files('memory/yours', '')().filter(x => /^date: "?2025-03-06/m.test(x)), async page => {
+      await page.keyboard.press('Escape');
+      await says(page, 'From elsewhere.', 'and on'); // once you leave the box, the day has both
+    }),
     runner.check('while a save takes long, not every letter asks for another', async () => {
       const page = await ctx.newPage();
       page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
@@ -148,6 +163,59 @@ try {
       must(sent.length && sent.length <= 4, `${sent.length} saves in 13 seconds: ${sent.map(t => t - from).join(' ')}`);
       await page.unroute('**/api/notes/file');
       await page.close({ runBeforeUnload: false });
+    }),
+  ]);
+  const notes = () => Object.fromEntries(fs.readdirSync(path.join(srv.archiveDir, 'memory/notes')).map(f => [f, (fs.statSync(path.join(srv.archiveDir, 'memory/notes', f)).isFile() ? fs.readFileSync(path.join(srv.archiveDir, 'memory/notes', f), 'utf8') : '')]));
+  const until = async (ok, what) => {
+    for (let i = 0; i < 100; i++) {
+      if (ok(notes())) return;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    throw new Error(what + ': ' + JSON.stringify(notes()));
+  };
+  await Promise.all([
+    runner.check('the name you are giving a note goes to what you wrote, also when the note changes elsewhere just then', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      const met = page.waitForResponse(r => r.request().method() === 'PUT' && r.status() === 409);
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Cove.md`);
+      await end(page, '.ns-body .sheet p');
+      await page.keyboard.type('And seals.');
+      put('memory/notes/Cove.md', 'From elsewhere.\n');
+      await page.click('.ns-title');
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type('Seals');
+      await met;
+      await page.waitForTimeout(400);
+      await page.keyboard.type(' at noon');
+      must((await page.inputValue('.ns-title')) === 'Seals at noon', 'the name you gave it: ' + (await page.inputValue('.ns-title')));
+      await page.keyboard.press('Enter');
+      await until(n => n['Seals at noon.md']?.includes('And seals.') && n['Cove.md'] === 'From elsewhere.\n' && !Object.keys(n).some(x => x.startsWith('Cove (')), 'the names');
+      await page.close();
+    }),
+    runner.check('a note without a name still takes it from its first line when it changed elsewhere', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/new/Weir`);
+      await page.waitForSelector('.ns-title:focus');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.type('Herons');
+      await page.waitForFunction(() => location.hash.includes('/n/Weir/'));
+      const at = decodeURIComponent(page.url().split('/n/')[1]);
+      put('memory/notes/' + at, 'From elsewhere.\n');
+      const met = page.waitForResponse(r => r.request().method() === 'PUT' && r.status() === 409);
+      await page.keyboard.type(' at dusk');
+      await met;
+      await page.waitForFunction(() => location.hash.includes('yours'));
+      must((await page.inputValue('.ns-title')) === '', 'it has a name you did not give it: ' + (await page.inputValue('.ns-title')));
+      await page.evaluate(() => (location.hash = '#human-memory/n/Harbour.md'));
+      const weir = () => files('memory/notes/Weir', '')();
+      for (let i = 0; i < 100 && !fs.existsSync(path.join(srv.archiveDir, 'memory/notes/Weir/Herons at dusk.md')); i++) await page.waitForTimeout(100);
+      must(weir().length === 2 && fs.readFileSync(path.join(srv.archiveDir, 'memory/notes/Weir/Herons at dusk.md'), 'utf8').includes('Herons at dusk') && fs.readFileSync(path.join(srv.archiveDir, 'memory/notes', at), 'utf8') === 'From elsewhere.\n', JSON.stringify(weir()));
+      await page.close();
     }),
   ]);
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
