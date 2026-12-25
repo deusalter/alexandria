@@ -28,9 +28,9 @@ kit.registerTheme({
       kit.stand(el, ctx, {
         spine: { font: '500 "IBM Plex Sans"', track: .02 }, cover: { font: '400 "Instrument Serif"' }, air: 64, apart: 48,
         dress(book, w) {
-          if (w.offered) return;
+          if (kit.unknown(w)) return;
           const night = kit.state.light === 'night', yours = w.id.startsWith('ms-');
-          book.style.background = yours ? '' : grey(w.spineColor, night); book.classList.toggle('dark', !yours && (night || lum(w.spineColor) < .45));
+          book.style.background = yours ? '' : grey(w.spineColor, night); book.classList.toggle('dark', !yours && (w.offered || night || lum(w.spineColor) < .45));
         },
         row(at, { u, floor, top, runs, small }) {
           const rim = (small ? 7 : 10) * u, room = (small ? 6 : 26) * u;

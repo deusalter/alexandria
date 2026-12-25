@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// An empty archive: the Library offers the guide, ten classics in outline, and your own books and writing beside them.
-import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+// An empty archive: the Library offers the guide, ten classics, and your own books and writing beside them.
+import { ALL_THEMES, authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
@@ -14,13 +14,23 @@ const ten = async (page) => { await page.waitForSelector('.shelf [role=option][a
 const act = (page) => page.locator('.lib-act');
 
 try {
-  for (const [theme, size] of [['mordant', [1280, 800]], ['proof', [1280, 800]], ['tacet', [1920, 1080]]]) await runner.check(`the guide and ten books in outline, all in sight, in ${theme} at ${size.join('×')}`, async () => {
+  for (const [theme, size] of [['mordant', [1280, 800]], ['proof', [1280, 800]], ['tacet', [1920, 1080]]]) await runner.check(`the guide and ten books, all in sight, in ${theme} at ${size.join('×')}`, async () => {
     const page = await open(theme, size), books = await ten(page); ok(await books.count() === 11, `${await books.count()} books`); ok(/^The Guide/.test(await page.locator('.lib-title').innerText()) && await act(page).innerText() === 'Read', 'the guide does not come first');
     const bad = await page.evaluate(() => { const S = document.querySelector('.shelf').getBoundingClientRect(), out = [];
       for (const b of document.querySelectorAll('.shelf [role=option]')) { const r = b.getBoundingClientRect(); if (r.top < S.top - 1 || r.bottom > S.bottom + 1 || r.right > innerWidth) out.push(b.textContent); if (b.scrollWidth > b.clientWidth + 2 && !b.querySelector('.m-spine')) out.push('cut: ' + b.textContent); }
       for (const b of document.querySelectorAll('.lib-hand button, .lib-hand a')) if (b.getBoundingClientRect().bottom > innerHeight) out.push('out of sight: ' + b.textContent);
       return out; });
     ok(!bad.length, bad.join('; ')); ok(await page.locator('.primary').count() === 1 && await page.locator('.primary').innerText() === 'Add your own', 'one thing stands out: your own books'); await page.close();
+  });
+
+  await runner.check('in every theme they are drawn as they would stand there, faint, and the chosen one in full', async () => {
+    const page = await open('mordant', [1280, 800]), wrong = [], one = { habitus: '.hb-body svg', proof: '.p-plate', fairsheet: '.fs-isle', selvedge: '.sv-silk', tacet: '.t-note' }; await ten(page);
+    for (const theme of ALL_THEMES.filter((t) => !['mordant', 'glossa'].includes(t))) {
+      await page.evaluate((t) => window.AX.userSetTheme(t, { quiet: true }), theme); await page.waitForFunction((t) => document.documentElement.dataset.theme === t && document.querySelector('.shelf .st-book[aria-selected=true]'), theme); await page.waitForTimeout(600);
+      const s = await page.evaluate((sel) => { const all = [...document.querySelectorAll('.shelf .st-book')], look = (b) => { const c = getComputedStyle(b); return c.backgroundColor + c.backgroundImage; }; return { bare: document.querySelectorAll('.shelf .unknown').length, drawn: sel ? all.filter((b) => b.querySelector(sel)).length : all.length, full: sel ? all.map((b) => +getComputedStyle(b.querySelector(sel) || b).opacity).filter((o) => o > .6).length : 1, kinds: new Set(all.map(look)).size }; }, one[theme]);
+      if (s.bare || s.drawn !== 11 || s.full !== 1 || (!one[theme] && s.kinds < 4)) wrong.push(theme + ' ' + JSON.stringify(s));
+    }
+    ok(!wrong.length, wrong.join('; ')); await page.close();
   });
 
   let words = '';

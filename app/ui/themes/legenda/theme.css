@@ -241,7 +241,8 @@ html[data-theme=legenda] .st-group { font-family: var(--f-display); margin-top: 
 html[data-theme=legenda] .st-book:hover { translate: 0 calc(-4 * var(--u)); border-color: var(--ink); }
 html[data-theme=legenda] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
 html[data-theme=legenda] .st-book.yours { --genus: var(--p-you); border-color: var(--p-you); } html[data-theme=legenda] .st-book.yours .st-spine { font-family: var(--f-you); font-style: italic; color: var(--ink-you); }
-html[data-theme=legenda] .st-book.offered { border-style: dashed; background: none; } html[data-theme=legenda] .st-book.offered::after { display: none; }
+html[data-theme=legenda] .st-book.offered:not([aria-selected=true]) { background: color-mix(in oklab, var(--genus) 5%, var(--leaf)); border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); } html[data-theme=legenda] .st-book.offered:not([aria-selected=true], :hover) .lg-beast { opacity: .42; }
+html[data-theme=legenda] .st-book.unknown { border-style: dashed; background: none !important; } html[data-theme=legenda] .st-book.unknown::after { display: none; }
 
 /* ------------------------------------------------------------------ Reader & Studio (Books II & III) */
 html[data-theme=legenda] .page.reading { padding: 0 0 140px; }
