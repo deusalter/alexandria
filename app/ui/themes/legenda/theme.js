@@ -203,7 +203,7 @@ kit.registerTheme({
         spine: { font: '500 "Junicode"' }, cover: { font: 'italic 400 "Bodoni Moda"' }, air: 60,
         dress(book, w, b, { u }) {
           const g = genusOf(w); book.style.setProperty('--genus', g.col);
-          if (w.offered) return;
+          if (kit.unknown(w)) return;
           book.prepend(h('i', { class: 'lg-hatch', style: { height: Math.round(far(w) * 100) + '%' } }));
           if (b.face && !kit.hasPicture(w) && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g)));
           const n = Math.min(5, Math.ceil((w.annotationCount || 0) / 40));
