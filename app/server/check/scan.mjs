@@ -6,13 +6,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { atomicWriteFile, moveToTrash } from '../fs-atomic.mjs';
-import { backupsHere, findInBackups } from './backups.mjs';
-import { chapterIds, hashOf, isChapter, lookAtBooks, readChapter } from './books.mjs';
+import { atomicWriteFile, moveToTrash, todayIso } from '../fs-atomic.mjs';
+import { backupsHere, findFilesInBackups, findInBackups } from './backups.mjs';
+import { hashOf, isChapter, lookAtBooks, readChapter } from './books.mjs';
 import { classifyArchiveFile, isSyncTempFile, parsePlaceholderFilename } from '../sync/names.mjs';
 import { findGone, readPast } from './gone.mjs';
+import { knownFrom, readOlderLetters } from './letters.mjs';
 import { hasWords, mend } from './mend.mjs';
-import { nameFor } from './names.mjs';
+import { dayName, nameFor } from './names.mjs';
+import { addCopies, isDay, lookAtDays, mendCopies } from './past.mjs';
 import { ownFileStamp, rebuildParts, sparedIn } from './rebuild.mjs';
 import { findSpoiled, joinWritten, marksOf } from './spoiled.mjs';
 import { UNFINISHED_RE, isOnlineOnly, isSyncedFolder, processIsGone, statOrNull, weighUnfinished } from './files.mjs';
@@ -27,6 +29,7 @@ const MOST_BYTES = 32 * 1024 * 1024;
 const RETRY_MS = 4000;
 const ARRIVING_MS = 10 * 60 * 1000;
 const TRYING_MS = 20 * 1000;
+const MOST_SAID = 3;
 const SKIP_TOP = new Set(['.alexandria', '.trash', 'history', ...ASIDE_DIRS]);
 const TEXT = new Set(['.md', '.markdown', '.txt']);
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
@@ -46,6 +49,7 @@ export const KINDS = {
   cut: { rank: 2, problem: 'The end of it is missing.', head: 'The end is missing', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' }, leave: 'Leave it' },
   swapped: { rank: 2, problem: 'It has the words of another chapter.', head: 'In each other’s place', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' }, leave: 'Leave it' },
   book: { rank: 3, problem: 'Part of it is gone.', head: 'Books', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' }, leave: 'Leave it' },
+  past: { rank: 4, problem: 'Some cannot be read.', fix: { kind: 'open', label: 'Backups', href: '#settings/backup' }, leave: 'Leave it' },
   differs: { rank: 4, problem: 'A second version of it was never finished saving.', head: 'A second version, never finished saving', fix: { kind: 'keep', label: 'Set it aside' } },
 };
 
@@ -72,16 +76,6 @@ export async function readState(archiveDir) {
 
 export const writeState = (archiveDir, state) => atomicWriteFile(path.join(archiveDir, ...STATE_REL), JSON.stringify(state) + '\n');
 
-/** A page and its unfinished save, to be read side by side. Null once the unfinished save has changed or gone. */
-export async function unfinishedPair(archiveDir, id) {
-  const base = path.resolve(archiveDir);
-  const item = (await readState(base)).items.find((i) => i.id === id && i.code === 'differs' && i.fix.kind === 'open');
-  if (!item) return null;
-  const [saved, other] = await Promise.all([statOrNull(path.join(base, item.target)), statOrNull(path.join(base, item.file))]);
-  if (!saved || !other || other.size !== item.stamp[0] || other.mtimeMs !== item.stamp[1]) return null;
-  return { item, saved, other };
-}
-
 // Whole as JSON, these are still nothing when they hold a list, a number or null instead of a record.
 const RECORD = /^(?:state\.json|books\/[^/]+\/meta\.json|manuscripts\/[^/]+\/manuscript\.json|summons\/[^/.][^/]*\.json|scholar\/(?:sources|quotations)\/[^/]+\.json|scholar\/projects\/[^/]+\/project\.json|manuscripts\/[^/]+\/people\.json|(?:discoveries|errands|compositions)\/[^/.][^/]*\.json|privacy\/exclusions\.json)$/;
 const isRecord = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -100,7 +94,7 @@ export function faultOf(rel, buf) {
     if (!buf.length) return ['empty'];
     try {
       const value = JSON.parse(text);
-      return RECORD.test(rel) && !isRecord(value) ? ['unreadable', 'There is no record in it.'] : null;
+      return (RECORD.test(rel) && !isRecord(value)) || (rel.startsWith('history/days/') && !isDay(value)) ? ['unreadable', 'There is no record in it.'] : null;
     } catch (e) { return ['unreadable', e.message]; }
   }
   const lines = text.split('\n');
@@ -172,7 +166,9 @@ async function checkCaches(base, databases, inCloud) {
 // A file that cannot be read is offered back from the last day it was whole, when the history has one. What you can
 // still read is never traded for it: a page with words in it is not offered, and a file of lines has only its broken
 // lines made good.
+// Answers with what it looked for, and with `sound`, which says whether some bytes would do.
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const LETTERS = { problem: 'Some of its letters cannot be read.', head: 'Letters that cannot be read', fix: { kind: 'letters', label: 'Mend them' }, detail: undefined };
 async function offerEarlier(base, found, inCloud) {
   const now = new Map();
   for (const item of found) {
@@ -180,25 +176,64 @@ async function offerEarlier(base, found, inCloud) {
     if (item.was) { now.set(item.file, { item, lines: Boolean(item.ids), exact: item.was }); continue; }
     if (!['unreadable', 'part', 'empty', 'blank'].includes(item.code)) continue;
     const buf = await fs.readFile(path.join(base, item.file)).catch(() => null);
-    if (!buf || (TEXT.has(path.posix.extname(item.file).toLowerCase()) && hasWords(buf))) continue;
+    if (!buf) continue;
+    if (TEXT.has(path.posix.extname(item.file).toLowerCase())) {
+      const older = item.code === 'unreadable' ? readOlderLetters(buf) : null;
+      if (older?.sure) Object.assign(item, LETTERS);
+      else if (older) now.set(item.file, { item, older: older.text });
+      if (older || hasWords(buf)) continue;
+    }
     const lines = item.code === 'part' && mend(buf, Buffer.alloc(0)).whole > 0;
     now.set(item.file, { item, buf, lines });
   }
-  if (!now.size) return;
+  if (!now.size) return { asked: now };
   const { findSoundVersions } = await import('../history/engine.mjs');
   const here = async (file) => {
     const stat = await statOrNull(file);
     return Boolean(stat) && !isOnlineOnly(stat, inCloud);
   };
-  const sound = (rel, buf) => now.get(rel).exact ? sha(buf) === now.get(rel).exact : buf.length > 0 && !(isRead(rel) && faultOf(rel, buf)) && (!now.get(rel).lines || mend(now.get(rel).buf, buf).mended > 0);
+  const sound = (rel, buf) => now.get(rel).older ? !faultOf(rel, buf) && knownFrom(now.get(rel).older, buf.toString('utf8')) : now.get(rel).exact ? sha(buf) === now.get(rel).exact : buf.length > 0 && !(isRead(rel) && faultOf(rel, buf)) && (!now.get(rel).lines || mend(now.get(rel).buf, buf).mended > 0);
   const held = new Set();
   const earlier = await findSoundVersions(base, [...now.keys()], { sound, here, held }).catch(() => null);
-  for (const [rel, { item, lines }] of now) {
+  for (const [rel, { item, lines, older }] of now) {
     const was = earlier?.get(rel);
-    if (was) item.fix = { kind: 'restore', ...was, ...(lines ? { mend: true } : {}), ...(item.ids ? { ids: item.ids } : {}) };
+    if (older) { if (was) Object.assign(item, LETTERS); now.delete(rel); } // no other copy is asked for: its words are here
+    else if (was) item.fix = { kind: 'restore', ...was, ...(lines ? { mend: true } : {}), ...(item.ids ? { ids: item.ids } : {}) };
     // What no day holds any more (you had it forgotten, say) is not spoken of again.
     else if (item.known && earlier && !held.has(rel)) item.forgotten = true;
   }
+  return { asked: now, sound };
+}
+
+/** What no day of the history holds whole may still be in a backup. */
+async function offerFromBackups(items, before, { asked, sound, full, until, backups }) {
+  const known = new Map((before.items || []).map((i) => [i.id, i]));
+  const others = JSON.stringify(before.backups || []) !== JSON.stringify(backups.map((b) => b.file));
+  const wanted = [];
+  for (const item of items) {
+    const was = known.get(item.id);
+    // One that a day of the history held the last time was not looked for in them.
+    if (full || others || !was || was.untried || was.fix.versionId || String(was.stamp) !== String(item.stamp)) wanted.push(item);
+    else if (was.fix.backup) item.fix = was.fix;
+  }
+  const { found, left } = await findFilesInBackups(wanted.map((i) => i.file), { backups, sound, until });
+  for (const item of wanted) {
+    const at = found.get(item.file);
+    if (at) item.fix = { kind: 'restore', ...at, ...(asked.get(item.file).lines ? { mend: true } : {}), ...(item.ids ? { ids: item.ids } : {}) };
+    else if (left.has(item.file)) item.untried = true;
+  }
+  return left.size > 0;
+}
+
+/** Nothing holds it any more: that is said, with what is lost, and the line can be put away. */
+function sayPlainly(item, was, marks) {
+  item.leave ||= 'Leave it';
+  if (item.untried) return;
+  const copy = item.code === 'gone' || item.code === 'book' ? 'no copy' : 'no whole copy';
+  item.problem += ` ${copy.replace('n', 'N')} was found.`;
+  if (item.code !== 'book') item.head = `${item.head}, and ${copy} was found`;
+  if (item.whole) item.lost = marks ? 'Your marks in it are still here.' : undefined;
+  else if (was) item.lost = `It ${was.words && !/\.jsonl?$/.test(item.file) ? `had ${was.words.toLocaleString('en')} ${was.words === 1 ? 'word' : 'words'}` : 'was whole'} on ${dayName(todayIso(new Date(was.at)))}.`;
 }
 
 /**
@@ -218,16 +253,15 @@ async function offerBooks(base, items, before, { full, until, backups }) {
     if (!full && was && was.stamp === item.stamp && was.source === item.source && String(was.meta) === String(item.meta) && !was.untried && (ofOwn || !others)) { item.fix = was.fix; continue; }
     if (Date.now() > until) { item.untried = untried = true; continue; } // the list is not kept waiting: the next reading goes on
     const own = item.whole ? [] : (await rebuildParts(base, { dir: item.dir, rels: item.parts.map((p) => p.rel) }).catch(() => [])).map((p) => p.rel);
-    asked.push({ item, own, dir: item.dir, whole: item.whole, hash: item.hash, ids: item.ids, parts: item.whole ? [] : item.parts.filter((p) => !own.includes(p.rel)) });
+    asked.push({ item, own, dir: item.dir, whole: item.whole, hash: item.hash, last: item.last, parts: item.whole ? [] : item.parts.filter((p) => !own.includes(p.rel)) });
   }
   const found = await findInBackups(base, asked.filter((b) => b.whole || b.parts.length), { backups, until: until + TRYING_MS });
   for (const { item, own, dir } of asked) {
-    const { from = {}, at = null, whole, without, lacks, damaged, late } = found.get(dir) || {};
-    delete item.ids;
+    const { from = {}, at = null, whole, without, lacks, damaged, details, late } = found.get(dir) || {};
     if (late) item.untried = untried = true;
     const rels = whole ? [] : await sparedIn(base, dir, [...own, ...Object.keys(from)]).catch(() => []);
     for (const rel of Object.keys(from)) if (!rels.includes(rel)) delete from[rel];
-    if (whole && !(late && lacks)) item.fix = { kind: 'book', whole, at, ...(lacks ? { lacks, without, damaged } : {}) };
+    if (whole && !(late && lacks)) item.fix = { kind: 'book', whole, at, details, ...(lacks ? { lacks, without, damaged } : {}) };
     else if (rels.length) item.fix = { kind: 'book', rels, from, at: own.length ? null : at };
   }
   return untried;
@@ -246,19 +280,56 @@ async function goneItems(base, gone, { inCloud, now }) {
     const whole = book && !(await statOrNull(path.join(base, book)));
     if (g.size <= MOST_BYTES) was.set(rel, (await readHistoryObject(base, g.obj, g.sha).catch(() => null))?.toString('utf8') || '');
     const meta = whole && json(was.get(rel));
-    items.push(makeItem('gone', whole ? book : rel, { known: rel, href: null, ...(whole ? { dir: book, whole: true, ...(meta ? { hash: hashOf(meta), ids: chapterIds(meta) } : {}) } : {}) }));
+    items.push(makeItem('gone', whole ? book : rel, { known: rel, href: null, ...(whole ? { dir: book, whole: true, ...(meta ? { hash: hashOf(meta), last: { meta, at: g.at, obj: g.obj, sha: g.sha } } : {}) } : {}) }));
   }
   return { items, was };
 }
 
+/** The history itself: a day that cannot be read, and the copies of your pages that are not what they were. */
+async function lookAtPast(base, before, { full, inCloud, now, named }) {
+  const known = before.past || {};
+  const copies = new Map();
+  // What could not be read is looked for only while a day still names it: you may have had the page forgotten since.
+  const all = full || Boolean(known.lost?.length);
+  const forgotten = await (await import('../history/engine.mjs')).whatWasForgotten(base);
+  const { days, bad, vanished: gone } = await lookAtDays(base, { known: known.days, since: known.at, all, inCloud, each: (day, was) => all && addCopies(copies, day, was, forgotten) });
+  const coming = bad.filter((d) => inCloud && now - d.mtimeMs < ARRIVING_MS);
+  const items = bad.filter((d) => !coming.includes(d)).map((d) => makeItem('unreadable', d.rel, { href: null, stamp: d.stamp, detail: d.detail }));
+  let lost = [];
+  if (all) {
+    const backups = await backupsHere(base);
+    const others = String(known.backups || []) !== String(backups.map((b) => b.file));
+    const were = new Set((known.lost || []).map((l) => l.obj));
+    const done = await mendCopies(base, { copies: full ? copies.values() : [...copies.values()].filter((c) => were.has(c.obj)), inCloud, backups: full || others ? backups : [], stop: forgotten.changed });
+    lost = done.lost;
+    known.backups = done.again ? [] : backups.map((b) => b.file); // what was found there but not written is looked for again
+  }
+  const said = lost.filter((l) => !named(l)); // a page that is gone, or damaged itself, says so
+  if (said.length) {
+    const names = [];
+    for (const l of said.slice(0, MOST_SAID)) {
+      const name = await nameFor(base, { file: l.path }, inCloud).catch(() => null);
+      names.push(`${(typeof name === 'string' ? name : name?.name) || path.posix.basename(l.path).replace(/\.[^.]+$/, '')}, ${dayName(todayIso(new Date(l.at)))}`);
+    }
+    items.push(makeItem('past', 'history/objects', {
+      name: 'Earlier versions', href: null, stamp: sha(said.map((l) => l.obj).sort().join()).slice(0, 16),
+      problem: said.length === 1 ? 'One of them cannot be read.' : `${said.length.toLocaleString('en')} of them cannot be read.`,
+      lost: `${names.join('; ')}${said.length > names.length ? `; and ${(said.length - names.length).toLocaleString('en')} more` : ''}.`,
+    }));
+  }
+  const vanished = gone || (known.vanished?.some((name) => name in days) ? null : known.vanished) || null;
+  if (vanished) items.push(makeItem('past', 'history/days', { name: 'Earlier versions', href: null, stamp: vanished.at(-1), problem: 'They are gone.', lost: `They went back to ${dayName(vanished[0].slice(0, 10))}.` }));
+  return { items, arriving: coming.length > 0, past: { at: now, days, lost, backups: known.backups, ...(vanished ? { vanished } : {}) } };
+}
+
 /**
  * Read the archive. `full` reads every file and asks the databases; otherwise only what changed since the last time,
- * and what was wrong then.
+ * and what was wrong then. `last` is what that time saw, when it could not be written.
  */
-export async function scanArchive(archiveDir, { full = false, databases = [], retryMs = RETRY_MS, now = Date.now(), synced, own = {} } = {}) {
+export async function scanArchive(archiveDir, { full = false, databases = [], retryMs = RETRY_MS, now = Date.now(), synced, own = {}, last = null } = {}) {
   const base = path.resolve(archiveDir);
   const inCloud = synced ?? (isSyncedFolder(base) || Boolean(await statOrNull(path.join(base, '.stfolder'))));
-  const before = await readState(base);
+  const before = last || await readState(base);
   const all = new Map(); // every file seen, with its size where it was asked for
   const unread = [];
   const files = {};
@@ -357,6 +428,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   let written = joinWritten(before.written, own);
   const leftMarks = { ...before.leftMarks };
   let was = new Map();
+  let history = before.past;
   if (!restoring && !(await restoresUnderway(base))) {
     const settled = (rel) => [rel, rel.replace(/\/meta\.json$/, '')].some((r) => itemId('gone', r) in left);
     const past = await readPast(base, { known: gone, settled, since: before.checkedAt, inCloud });
@@ -377,6 +449,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
       const listed = found.find((i) => i.file === rel);
       const more = { known: rel, was: s.sha, stamp: s.stamp, leave: 'Leave it', ...(s.ids ? { ids: s.ids, more: s.more, problem: marksOf(s).length === 1 ? 'A mark in it is gone.' : `${marksOf(s).length.toLocaleString('en')} marks in it are gone.` } : {}) };
       if (!listed) found.push(makeItem(s.code, rel, more));
+      else if (s.code === 'cut' && listed.code === 'unreadable') found[found.indexOf(listed)] = makeItem('cut', rel, more); // cut off inside a letter
       else if (s.ids) Object.assign(listed, { known: rel, was: s.sha, ids: s.ids, more: s.more }); // a torn line, and marks after it
     }
     const whole = await lookAtBooks(base, { files: all, states: files, pictures, unread, before: books, full, inCloud, retryMs, now });
@@ -394,21 +467,37 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
     }
   }
 
-  await offerEarlier(base, found, inCloud);
+  if (!restoring) {
+    const shas = new Set([...Object.values(gone), ...Object.values(spoiled)].map((g) => g.sha));
+    const looked = await lookAtPast(base, before, { full, inCloud, now, named: (copy) => shas.has(copy.sha) || found.some((i) => i.file === copy.path) });
+    history = looked.past;
+    arriving ||= looked.arriving;
+    found.push(...looked.items);
+  }
+  const earlier = await offerEarlier(base, found, inCloud);
   for (const item of found) if (item.forgotten) { delete gone[item.known]; delete spoiled[item.known]; }
   const settledNow = {};
   const open = found.filter((item) => {
-    if (item.forgotten || !item.leave || !(item.id in left) || JSON.stringify(left[item.id]) !== JSON.stringify(item.stamp || 0)) return !item.forgotten;
+    if (item.forgotten || (!item.leave && item.fix.kind !== 'open') || !(item.id in left) || JSON.stringify(left[item.id]) !== JSON.stringify(item.stamp || 0)) return !item.forgotten;
     settledNow[item.id] = left[item.id];
     return false;
   });
   const asking = open.filter((i) => i.code === 'book' || i.whole);
-  const backups = asking.length ? await backupsHere(base) : [];
-  const untried = await offerBooks(base, asking, before, { full, until: Date.now() + TRYING_MS, backups });
+  const missed = open.filter((i) => i.fix.kind === 'open' && !i.whole && earlier.asked.has(i.file));
+  const backups = asking.length || missed.length ? await backupsHere(base) : [];
+  const until = Date.now() + TRYING_MS;
+  const untried = [await offerBooks(base, asking, before, { full, until, backups }), missed.length > 0 && await offerFromBackups(missed, before, { ...earlier, full, until, backups })].some(Boolean);
+  for (const item of open) {
+    if (item.fix.kind !== 'open' || item.code === 'restore' || item.code === 'alone' || item.code === 'differs') continue;
+    // A page that still has its words is read as it is; what an earlier day has of it is not offered here.
+    if (!asking.includes(item) && !missed.includes(item)) item.leave ||= 'Leave it';
+    else sayPlainly(item, gone[item.known] || spoiled[item.known], item.whole && all.get(`notes/${json(was.get(item.known))?.id || item.dir.slice(6)}.jsonl`)?.size > 0);
+  }
   await Promise.all(open.filter((i) => i.code !== 'restore').map(async (item) => {
     const named = await nameFor(base, item, inCloud, was).catch(() => null);
     delete item.known;
     delete item.was;
+    delete item.last;
     if (named) Object.assign(item, typeof named === 'string' ? { name: named } : named);
   }));
 
@@ -416,9 +505,10 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
   const items = open.map((i) => ({ ...i, since: since.get(i.id) || new Date(now).toISOString() })).sort(byRisk);
 
   const caches = full ? await checkCaches(base, databases, inCloud) : { databases: [], files: [] };
-  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, spoiled, written, leftMarks, books, backups: backups.map((b) => b.file), left: settledNow };
+  const state = { version: 1, fullAt: full ? now : before.fullAt, checkedAt: now, files, items, gone, spoiled, written, leftMarks, books, backups: backups.map((b) => b.file), past: history, left: settledNow };
   const again = untried ? RETRY_MS : arriving || (inCloud && Object.values(gone).some((g) => now - g.seen < ARRIVING_MS)) ? ARRIVING_MS : 0;
   const signs = (list) => list.map((i) => `${i.id} ${i.stamp} ${i.fix.kind}`).join();
-  await writeState(base, state);
-  return { items, fullAt: state.fullAt, checkedAt: now, changed: signs(items) !== signs(before.items), caches, ...(again ? { again } : {}) };
+  // On a full disk the list is still a list: it is kept in memory until there is room.
+  const saved = await writeState(base, state).then(() => true, () => false);
+  return { items, fullAt: state.fullAt, checkedAt: now, changed: signs(items) !== signs(before.items), caches, ...(again ? { again } : {}), ...(saved ? {} : { state }) };
 }

@@ -48,6 +48,7 @@ const FILES = {
   'memory/notes/bare.md': '',
   'summons/s-1.json': '{"id":"s-1","prompt":"What is water?"}',
   'scholar/sources/x.json': '{"id":"x","title":"A Source"}',
+  'scholar/files/x/paper.pdf': '%PDF-1.4 a paper',
 };
 const put = async (dir, rel, body) => { const f = path.join(dir, rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, body); };
 const read = (dir, rel) => fs.readFile(path.join(dir, rel), 'utf8');
@@ -287,11 +288,11 @@ check('when the day a mark comes from has been let go meanwhile, only part of it
 });
 
 check('what goes after an earlier day or a backup was put back is seen, in the very same second too', async () => {
-  const rel = 'notes/w-sea.jsonl', chapter = 'manuscripts/ms-door/02-two.md', others = ['manuscripts/ms-door/pictures/sea.png', 'memory/notes/idea.md', 'memory/notes/sea.png', 'summons/s-1.json'];
-  for (const which of ['day', 'backup', 'backup, and the app stops at once']) {
+  const rel = 'notes/w-sea.jsonl', chapter = 'manuscripts/ms-door/02-two.md', others = ['manuscripts/ms-door/pictures/sea.png', 'memory/notes/idea.md', 'memory/notes/sea.png', 'summons/s-1.json', 'scholar/files/x/paper.pdf'];
+  for (const which of ['day', 'backup', 'day, and the app stops at once', 'backup, and the app stops at once']) {
     const dir = await archive('put-back-' + which.replace(/\W+/g, '-'));
     const [day] = await fs.readdir(path.join(dir, 'history/days'));
-    const backup = which !== 'day' && (await createArchiveBackup(dir)).buffer;
+    const backup = which.startsWith('backup') && (await createArchiveBackup(dir)).buffer;
     await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'new' });
     await atomicWriteFile(path.join(dir, chapter), 'The sea stayed out.\n');
     await new Promise((r) => setTimeout(r, 1010 - (Date.now() % 1000)));
@@ -341,6 +342,9 @@ check('a mark removed on another computer is not missed, though this one wrote i
   // A third is only changed there: its wording from before the change lies in the trash, and says nothing of a removal.
   await put(dir, '.trash/' + new Date().toISOString().replace(/[-:.]/g, '') + '-0a1b2c3f-notes__w-sea__a-003.jsonl', mark(3, 'tide'));
   await put(dir, 'notes/w-sea.jsonl', '');
+  assert.deepEqual((await run(dir)).map((i) => i.problem), ['A mark in it is gone.']);
+  // Neither when the app wrote the file since, without it.
+  await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'new' });
   assert.deepEqual((await run(dir)).map((i) => i.problem), ['A mark in it is gone.']);
   await close(dir);
 });
@@ -421,6 +425,81 @@ check('a file that holds no record cannot be read, whatever else it holds', asyn
   assert.deepEqual(items.map((i) => i.file).sort(), [...Object.keys(wrong), 'notes/w-sea.jsonl'].sort());
   await resolveCheck(dir, { ids: items.filter((i) => i.code === 'unreadable').map((i) => i.id) });
   for (const rel of Object.keys(wrong)) assert.equal(await read(dir, rel), FILES[rel], rel);
+  await close(dir);
+});
+
+const PAGE = 'manuscripts/ms-door/02-two.md';
+const CP1252 = { '“': 0x93, '”': 0x94, '’': 0x92, '—': 0x97, '†': 0x86 };
+/** As a program for Western Windows writes it. */
+const western = (text) => Buffer.from([...text].map((c) => CP1252[c] || c.codePointAt(0)));
+const utf16 = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+
+check('a page saved in an older lettering comes back letter for letter', async () => {
+  const dir = await archive('letters');
+  await put(dir, PAGE, 'The café by the sea, “naïve” as ever — and closed.\n\nL’école†: “Ich weiß”.\n');
+  await keepDay(dir, Date.now());
+  assert.deepEqual(await run(dir), []);
+  const words = 'École, and “weiß”† — the café was naïve. New words stand here.\n';
+  const big = utf16(words).swap16();
+  // Which lettering a page of UTF-16 is in, it says itself: there every word may be new.
+  const all = '“Война и мир”: ça va, Łódź.\n';
+  for (const [name, bytes, text] of [['Windows', western(words), words], ['UTF-16', utf16(words), words], ['the other UTF-16', big, words], ['all new', utf16(all), all], ['only Western letters', utf16('éàü'), 'éàü']]) {
+    await put(dir, PAGE, bytes);
+    const [item, ...rest] = await run(dir);
+    assert.deepEqual([rest.length, item.problem, item.fix.kind, item.fix.label], [0, 'Some of its letters cannot be read.', 'letters', 'Mend them'], name);
+    const done = await resolveCheck(dir, { id: item.id });
+    assert.equal(await read(dir, PAGE), text, name);
+    assert.ok((await run(dir)).every((i) => i.fix.kind !== 'letters'), name);
+    await resolveCheck(dir, { undo: done.undo });
+    assert.deepEqual(await fs.readFile(path.join(dir, PAGE)), bytes, 'taken back');
+  }
+  await close(dir);
+});
+
+check('where the letters would be guessed the page is named and left as it is', async () => {
+  const dir = await archive('letters-guessed');
+  const whole = 'The sea was calm at the café by the harbour — and the boats stayed moored.\n';
+  await put(dir, PAGE, whole);
+  await keepDay(dir, Date.now());
+  const today = Buffer.from(whole);
+  const with20 = (byte) => { const b = Buffer.from(today); b[b.indexOf(byte)] = 0x20; return b; };
+  const bytes = {
+    'the first byte of an é is gone': with20(0xc3),
+    'the second byte of an é is gone': with20(0xa9),
+    'cut off inside an é, and changed before': Buffer.from('Now the sea was calm at the caf\xc3', 'latin1'),
+    'words in Western letters that no day has': western('The crème of the café.\n'),
+    'Cyrillic letters in an English page': Buffer.concat([Buffer.from("In the novel ("), Buffer.from('c2eee9ede020e820ece8f0', 'hex'), Buffer.from('), the café opens.\n')]),
+    'only Cyrillic letters': Buffer.from('cceef0e520e1fbebee20f2e8f5ee2e0a', 'hex'),
+    'letters of an old Mac': Buffer.from('The caf\x8e by the sea, \xd2calm\xd3 as ever \xd1 and closed.\n', 'latin1'),
+    'UTF-16 with nothing in the middle': Buffer.concat([utf16('The harbour '), Buffer.alloc(6), Buffer.from('was quiet.\n', 'utf16le')]),
+    'UTF-16 with signs that no page has': utf16('A\u0001\u0002\u0007B'),
+    'UTF-16 without its last byte': utf16(whole).subarray(0, 41),
+    'UTF-32': Buffer.concat([Buffer.from([0xff, 0xfe, 0, 0]), ...[...'The harbour was quiet.\n'].map((c) => Buffer.from([c.charCodeAt(0), 0, 0, 0]))]),
+  };
+  for (const [name, buf] of Object.entries(bytes)) {
+    await put(dir, PAGE, buf);
+    const items = await run(dir);
+    assert.deepEqual(items.map((i) => [i.code, i.fix.kind, i.leave]), [['unreadable', 'open', 'Leave it']], name);
+    assert.deepEqual(await fs.readFile(path.join(dir, PAGE)), buf, name);
+  }
+  await close(dir);
+});
+
+check('a page cut off inside a letter has lost its end, and comes back whole', async () => {
+  const dir = await archive('letters-cut');
+  const whole = 'The sea was calm at the café by the harbour — and the boats stayed moored.\n';
+  await put(dir, PAGE, whole);
+  await keepDay(dir, Date.now());
+  assert.deepEqual(await run(dir), []);
+  for (const at of [0xc3, 0xe2]) {
+    const cut = Buffer.from(whole).subarray(0, Buffer.from(whole).indexOf(at) + 1);
+    await put(dir, PAGE, cut);
+    const [item, ...rest] = await run(dir);
+    assert.deepEqual([rest.length, item.code, item.problem, item.fix.kind], [0, 'cut', 'The end of it is missing.', 'restore']);
+    await resolveCheck(dir, { id: item.id });
+    assert.equal(await read(dir, PAGE), whole);
+    assert.deepEqual(await run(dir), []);
+  }
   await close(dir);
 });
 

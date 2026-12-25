@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/ui/fonts/fonts.css">
+<link rel="stylesheet" href="../key.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="night">
@@ -22,47 +23,8 @@
 <!-- one quiet way into the legend & keys (L) -->
 <button id="legend-btn" class="chrome" type="button" title="Explanation of the marks &amp; keys (L)" aria-label="Explanation of the marks and keys"><kbd>L</kbd></button>
 
-<!-- the full explanation of the marks -->
-<section id="legend" class="chrome" hidden>
-  <button type="button" class="lg-close" aria-label="Close legend">Esc</button>
-  <h2>Explanation of the Marks</h2>
-  <p class="honest" id="honesty"></p>
-  <div class="lg-meta">
-    <p class="lg-desc">Your Alexandria archive, set as the fixed stars of a celestial sphere; projected upon the plane of the pole.</p>
-    <dl class="facts">
-      <div><dt>Stars</dt><dd id="f-stars">—</dd></div>
-      <div><dt>Constellations</dt><dd id="f-cons">—</dd></div>
-      <div><dt>Epoch</dt><dd id="f-epoch">—</dd></div>
-      <div><dt>Instrument</dt><dd id="f-inst">naked eye</dd></div>
-    </dl>
-  </div>
-  <div class="lg-grid">
-    <div class="lg-col">
-      <h3>Stars <span>(each is one thing in the archive)</span></h3>
-      <div class="lg-row"><canvas class="lg-c" data-k="mag"></canvas><span>Magnitude 1–6, by how much of the archive touches it (weight)</span></div>
-      <div class="lg-row"><canvas class="lg-c" data-k="spec"></canvas><span>Spectral class by provenance: A the book’s · G yours · K Claude’s · B Codex’s · M Antigravity’s</span></div>
-      <div class="lg-row"><canvas class="lg-c" data-k="types"></canvas><span>Symbol by kind, at the opera glass and the telescope: work ◦ author ◇ passage • note ⊖ memory ⊙ scene ▫ character ▵ motif ◎ hypothesis (dotted ring) discovery (nova)</span></div>
-      <div class="lg-row"><span class="lg-greek">α β γ</span><span>Bayer letters: the brightest stars of each constellation, in order</span></div>
-      <div class="lg-row"><span class="qk-star lg-star"><i class="solid"></i></span><span>Every star in this sky is a real item from your archive (work, chapter, note, manuscript, or memory); press Enter on a selected star to open it.</span></div>
-    </div>
-    <div class="lg-col">
-      <h3>Lines <span>(only ever real edges)</span></h3>
-      <div class="lg-row"><canvas class="lg-c" data-k="con"></canvas><span>Constellation line: the backbone of a constellation, the shortest tree of real relations joining its brightest stars; bright at every power</span></div>
-      <div id="lg-kinds"></div>
-      <div class="lg-row"><canvas class="lg-c" data-k="bundle"></canvas><span>Bundle, at the opera glass: all the real relations between two constellations, as one engraved band; its width is their number</span></div>
-      <p class="lg-note">From the opera glass on, every line is engraved in the hand of its kind. Where an agent asserted it, the line is broken in proportion to its doubt. A single relation is drawn only when both its stars are in view.</p>
-    </div>
-    <div class="lg-col">
-      <h3>The sphere</h3>
-      <p>The largest constellation sits at the pole. The others lie along the ecliptic in chronological order; within a constellation, nearness follows relation. The grid is reference, not data.</p>
-      <h3>Agents’ hand <span>(U shows the record)</span></h3>
-      <p>Figures, names and notes added by an agent appear in its ink with its sigil seal and a broken outer burin; the record’s name stays beneath. Refused directives are logged in red in Errata (<kbd>E</kbd>).</p>
-      <h3>Decoration <span>(removed by D)</span></h3>
-      <p>The engraved figures and their nebular washes, grown from each constellation's own skeleton and drawn in another ink; twinkle and diffraction spikes; the nebulous band (the density of the catalogue, mottled); the turning of the sky.</p>
-    </div>
-  </div>
-  <p class="keys"><kbd>drag</kbd> turn &nbsp;<kbd>wheel</kbd> <kbd>+</kbd><kbd>−</kbd> zoom &nbsp;<kbd>click</kbd> open star &nbsp;<kbd>Enter</kbd> open page &nbsp;<kbd>/</kbd> seek &nbsp;<kbd>Esc</kbd> back &nbsp;<kbd>0</kbd> whole plate &nbsp;<kbd>D</kbd> data only &nbsp;<kbd>L</kbd> legend &nbsp;<kbd>T</kbd> night / chart &nbsp;<kbd>V</kbd> dome / chart &nbsp;<kbd>G</kbd> sky / globe &nbsp;<kbd>[ ]</kbd> epoch &nbsp;<kbd>A</kbd> ambient &nbsp;<kbd>U</kbd> record untouched &nbsp;<kbd>E</kbd> errata &nbsp;<kbd>B</kbd> agent brief &nbsp;<kbd>K</kbd>/<kbd>X</kbd> keep or dismiss proposal &nbsp;<kbd>P</kbd> timings</p>
-</section>
+<!-- the key (key.js) -->
+<section id="legend" class="chrome" hidden></section>
 
 <!-- the catalogue entry of an opened star -->
 <article id="entry" class="chrome" hidden></article>

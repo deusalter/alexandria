@@ -369,9 +369,13 @@ try {
 
     // Retyped on the page in Word, which leaves the file's properties as they were.
     const out = await exportManuscriptDocx(tmpDir, ms.id, {});
-    const retyped = retype(out.buffer, [['THE SALT ROAD', 'THE COAST ROAD'], ['>Clara Fenwick<', '>C. F. Reyes<']]);
+    // The title is set in capitals, not typed in them, so one word of it retyped does not shout the rest.
+    const retyped = retype(out.buffer, [['<w:caps/></w:rPr><w:t xml:space="preserve">The Salt Road<', '<w:caps/></w:rPr><w:t xml:space="preserve">The Salt Lane<'], ['>Clara Fenwick<', '>C. F. Reyes<']]);
     const back = await importDraftBuffer(tmpDir, retyped, out.filename);
-    assert.deepEqual([back.manuscript.title, back.manuscript.author], ['THE COAST ROAD', 'C. F. Reyes']);
+    assert.deepEqual([back.manuscript.title, back.manuscript.author], ['The Salt Lane', 'C. F. Reyes']);
+    // A file made before, with the capitals typed in, still says what you retyped.
+    const older = retype(out.buffer, [['>The Salt Road<', '>THE COAST ROAD<']]);
+    assert.equal((await importDraftBuffer(tmpDir, older, out.filename)).manuscript.title, 'THE COAST ROAD');
 
     // Set in capitals on the page, a title must not come back in them: not every letter survives the way down.
     for (const title of ['Die Stra\u00dfe', 'The \ufb01eld  Notes', 'Anna\u2019s "Last" Year']) {

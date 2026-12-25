@@ -12,6 +12,7 @@ import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
+import { todayIso } from '../fs-atomic.mjs';
 import { markUnsent, previewOutbound, recordOutbound } from '../memory/index.mjs';
 import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -439,7 +440,7 @@ export async function askTwo(archiveDir, body = {}) {
   const thread = await withArchiveLock(archiveDir, 'summons', async () => {
     const at = new Date().toISOString();
     return saveThreadRecord(archiveDir, {
-      id: await nextThreadId(archiveDir), date: at.slice(0, 10), createdAt: at, updatedAt: at,
+      id: await nextThreadId(archiveDir), date: todayIso(), createdAt: at, updatedAt: at,
       surface: normalizeSurface(place), place, agent: agents[0], participants: agents, two: agents,
       anchor: anchor || { ref: place, quote: '' }, prompt, response: [],
       turns: [{ id: 'turn-1', by: 'you', text: prompt, at, status: 'done', passages: passages.map(placeOf) }, waitingTurn(2, agents[0]), waitingTurn(3, agents[1])],
@@ -533,9 +534,9 @@ export async function decideTwo(archiveDir, rawId, turnId, claimId, { state, sai
     if (state === 'taken') {
       const evidence = it.evidence.filter((e) => e.textId);
       if (!evidence.length) throw httpError(409, 'No passage stands behind this claim.');
-      // What the other holds against a claim goes with it; against an objection stands the claim.
-      const disputed = claim.said?.stance === 'disagree' ? (said ? { agent: turn.by, note: claim.text } : { agent: claim.said.by, note: claim.said.why }) : null;
-      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, disputed);
+      // What the other holds against a claim goes with it, and an objection says what it is against.
+      const with_ = claim.said?.stance !== 'disagree' ? {} : said ? { against: { agent: turn.by, note: claim.text } } : { disputed: { agent: claim.said.by, note: claim.said.why } };
+      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, with_);
     } else await letGoOfClaim(archiveDir, it);
     it.state = state;
     await saveThreadRecord(archiveDir, thread);
