@@ -408,7 +408,7 @@ try {
     await page.click('#places a[href="#discovery"]');
     await page.waitForSelector('text=Nothing new');
     const foot = await page.locator('.fd-foot').boundingBox();
-    must(foot.y + foot.height > 790 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
+    must(foot.y + foot.height <= 800 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
     must(/\bNew discoveries\s*When you ask/.test(await page.locator('.fd-look').innerText()), 'the choice does not say what it is about');
     await page.click('.fd-look >> text=When you ask');
     await page.waitForSelector('.mind-menu');

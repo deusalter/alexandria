@@ -12,7 +12,7 @@ import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
@@ -1528,6 +1528,8 @@ export function isFullSyncDone(db) {
  * avoiding a full filesystem walk on every folder open or search keystroke.
  * On first open of an existing saved index after startup, triggers one coalesced
  * background sync so external edits are picked up without blocking the first screen.
+ * The first answers wait for it, but not longer than PATIENCE_MS: with very many notes they are as of the last time, and
+ * the pages are told once the rest is known.
  * `upToDate` waits for that sync, and for one that is due: for what must know every note, not only those of the last time.
  */
 export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate = false } = {}) {
@@ -1539,8 +1541,10 @@ export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate
 
   const key = path.resolve(archiveDir);
   const cached = dbCache.get(key);
-  if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
-    triggerWatcherSync(archiveDir, key, cached);
+  if (cached && cached.lastSyncMs === 0) {
+    if (!cached.bgSync) triggerWatcherSync(archiveDir, key, cached);
+    if (cached.bgSync) cached.firstLook ||= firstLook(archiveDir, cached.bgSync);
+    if (!upToDate) await cached.firstLook;
   }
   if (upToDate && cached) {
     if (cached.watchTimer || cached.pendingWatchFiles.size || cached.pendingWatchUnknown) {
@@ -1567,6 +1571,20 @@ export async function settleNotes(archiveDir) {
   await lookQueues.get(key);
   const entry = dbCache.get(key);
   if (!entry?.lastSyncMs || entry.bgSync || cameByTheDozen(entry)) await ensureNoteIndexReady(archiveDir, { upToDate: true }).catch(() => {});
+}
+
+const PATIENCE_MS = 400;
+/** Resolves when what changed while nothing ran is known, or when that takes too long for somebody who waits. */
+async function firstLook(archiveDir, sync) {
+  let timer = null, late = false;
+  const patience = new Promise((done) => { timer = setTimeout(() => { late = true; done(); }, PATIENCE_MS); });
+  const known = sync.then(async (found) => {
+    clearTimeout(timer);
+    if (!late || !(found?.addedOrUpdated || found?.deleted)) return;
+    const { broadcastArchiveChange } = await import('../events.mjs');
+    broadcastArchiveChange(archiveDir, [{ kind: 'note-doc', action: 'updated', id: '' }]);
+  }).catch(() => {});
+  await Promise.race([known, patience]);
 }
 
 export async function recordIndexedFolder(archiveDir, folderPath) {

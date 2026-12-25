@@ -94,6 +94,13 @@ try {
     await p.waitForFunction(() => [...(CSS.highlights.get('page-find') || [])].length > 0);
   };
 
+  await check('when you go to a place, the next key is the page’s: none is left to the panel that has gone', async () => {
+    const p = await t.page('#reader/t-moby-dick-1');
+    await p.keyboard.press('w'); await p.keyboard.type('whale'); await p.keyboard.press('Enter'); await p.locator(`${panel} .pp-row`).first().waitFor();
+    // Asked in the page before it is drawn again: until then a browser leaves the keyboard on what was just hidden, and a busy one takes keys meanwhile.
+    equal(await p.evaluate(() => { const row = document.querySelector('.word-panel .pp-row'); row.focus(); row.click(); return !!document.activeElement.closest('.word-panel'); }), false);
+  });
+
   await check('the word lit where you went goes out with Escape and with the next chapter, and leaves a later search alone', async () => {
     const p = await t.page('#reader/t-moby-dick-1');
     await goTo(p, 'whale');
