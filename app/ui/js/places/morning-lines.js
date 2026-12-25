@@ -65,8 +65,10 @@ export function line(el, d, { kind, seed, u, small = false }) {
 }
 
 /** The number of the day, in the heading it stands in: the theme draws it, and its words are what they were. */
-export function drawDay(el, now, u) {
-  const num = el.querySelector('.mn-num'), tall = parseFloat(getComputedStyle(num).getPropertyValue('--tall')) * u, key = [state.theme, state.light, tall].join(' ');
+export const drawDay = (el, now, u) => drawNumber(el.querySelector('.mn-num'), now, u);
+/** num: the number as text, in a <b>, --tall high. */
+export function drawNumber(num, now, u) {
+  const tall = parseFloat(getComputedStyle(num).getPropertyValue('--tall')) * u, key = [state.theme, state.light, tall].join(' ');
   if (num._key === key || !tall) return;
   num._key = key; num.querySelectorAll(':scope > :not(b)').forEach(x => x.remove()); num.style.width = num.style.height = '';
   num.classList.toggle('is-drawn', !!currentTheme().slots?.day && slot('day', num, { number: num.textContent, weekday: now.getDay(), month: now.getMonth(), seed: now.getDate() * 7 + now.getMonth(), tall, unit: u }, el => el.querySelectorAll(':scope > :not(b)').forEach(x => x.remove())));
