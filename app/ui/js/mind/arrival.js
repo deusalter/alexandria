@@ -1,5 +1,6 @@
 /* A vault that has come: its own words on the page. The note the others lead to with the sentences that lead there, a
-   picture out of it, the days written last; under them what came, and what somebody may want to look at. movein.js opens it. */
+   picture out of it, the days written last and a manuscript; under them what came, and what somebody may want to look at.
+   movein.js opens it. */
 import { api, date } from '../archive.js';
 import { h, picture, shape } from '../dom.js';
 import { hrefFor } from '../router.js';
@@ -18,7 +19,9 @@ const toChapter = p => { const m = /^manuscripts\/([^/]+)\/(\d+)-/.exec(p || '')
 export function beginning(s, most, late = 0.45) {
   if (s.length <= most) return opening(s);
   const some = s.slice(0, most), end = [...some.matchAll(/[.!?…。！？]["'”’»)\]]*(?=\s)/g)].map(m => m.index + m[0].length).at(-1) || 0;
-  return end > most * late ? asRead(some.slice(0, end)) : opening(some);
+  if (end > most * late) return asRead(some.slice(0, end));
+  const whole = asRead(/\s/.test(s[most]) ? some : some.replace(/\s+\S{1,30}$/, ''));
+  return whole.replace(/(\s[«“„‘"'([]*)+$/, '').replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 }
 
 /** How many letters of the note the others lead to, of a sentence that leads there, and of each day or note below: fewer where the page is lower. */
@@ -100,10 +103,15 @@ export function arrival(page, S, { open, again, goOn }) {
 }
 
 // ---------- the notes themselves ----------
-function pageOf({ days, linked, picture: pic, latest }, [much, sentence, some]) {
+function pageOf({ days, linked, picture: pic, latest, manuscripts = [], books = [], templates = [] }, [much, sentence, some]) {
   const out = [];
-  const lead = linked || latest[0];
-  const rest = latest.filter(n => n !== lead);
+  const at = (href, x) => ({ ...x, href: href(x) }),
+    notes = latest.map(n => at(x => toNote(x.path), n)),
+    yours = manuscripts.map(m => at(x => '#studio/' + enc(x.id), m)),
+    more = [...yours, ...books.map(b => at(x => '#reader/' + enc(x.id), b)), ...templates.map(t => at(x => toTemplate(x.id), t))];
+  // The note the others lead to; without one what was written last; without notes and days what did come.
+  const lead = (linked && at(x => toNote(x.path), linked)) || notes[0] || (days.length ? null : more[0]);
+  const rest = [...days, ...yours.slice(0, 1), ...notes, ...(notes.length || days.length ? [] : more)].filter((x, i, all) => x !== lead && all.indexOf(x) === i);
   if (pic) {
     const img = picture('/api/notes/raw?path=' + encodeURIComponent(pic.path), { alt: '' }), where = pic.note ? toNote(pic.note.path) : toNote(pic.path);
     out.push(h('a', { class: 'ar-pic', href: where, 'aria-label': `${last(pic.path)}, ${pic.note ? 'in ' + pic.note.title : 'a picture'}` }, img, pic.note && pic.note.path !== lead?.path ? h('span', null, pic.note.title) : null));
@@ -113,11 +121,11 @@ function pageOf({ days, linked, picture: pic, latest }, [much, sentence, some]) 
       h(
         'section',
         { class: 'ar-lead' },
-        h('a', { class: 'ar-note', href: toNote(lead.path) }, h('h2', null, lead.title), lead.begins ? h('p', { class: 'mk-you' }, beginning(lead.begins, pic ? much : much * 1.4)) : null),
-        linked ? h('ul', { class: 'ar-from', 'aria-label': count(linked.count, 'note leads there', 'notes lead there') }, linked.from.map(f => h('li', null, h('a', { href: toNote(f.path) }, h('span', { class: 'mk-you' }, beginning(f.sentence, sentence)), h('b', null, f.title)))), linked.count > linked.from.length ? h('li', { class: 'ar-more' }, h('a', { href: toNote(lead.path) }, `${num(linked.count - linked.from.length)} more`)) : null) : null,
+        h('a', { class: 'ar-note', href: lead.href }, h('h2', null, lead.title), lead.begins ? h('p', { class: lead.author ? null : 'mk-you' }, beginning(lead.begins, pic ? much : much * 1.4)) : null),
+        linked ? h('ul', { class: 'ar-from', 'aria-label': count(linked.count, 'note leads there', 'notes lead there') }, linked.from.map(f => h('li', null, h('a', { href: toNote(f.path) }, h('span', { class: 'mk-you' }, beginning(f.sentence, sentence)), h('b', null, f.title)))), linked.count > linked.from.length ? h('li', { class: 'ar-more' }, h('a', { href: lead.href }, `${num(linked.count - linked.from.length)} more`)) : null) : null,
       ),
     );
-  const under = [...days.map(d => day(d, some)), ...rest.map(n => h('a', { class: 'ar-one', href: toNote(n.path) }, h('h3', null, n.title), h('p', { class: 'mk-you' }, beginning(n.begins, some))))].slice(0, 4);
+  const under = rest.slice(0, 4).map(x => (x.date === undefined ? h('a', { class: 'ar-one', href: x.href }, h('h3', null, x.title), h('p', { class: x.author ? null : 'mk-you' }, beginning(x.begins || '', some))) : day(x, some)));
   if (under.length) out.push(h('div', { class: 'ar-under', 'data-many': under.length }, under));
   out.forEach((el, i) => el.style.setProperty('--nth', i));
   return out;

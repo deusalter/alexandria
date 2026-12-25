@@ -14,6 +14,7 @@ const must = (ok, what) => {
   if (!ok) throw new Error(what);
 };
 const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-vault-'));
+const life = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-life-')); // another, with your days in a folder of notes
 const files = {
   'Tides/Spring tide.md': 'High water. See [[Neap tide]] and [[Nowhere]].\n',
   'Tides/Charts/Neap tide.md': 'Low water.\n',
@@ -342,10 +343,73 @@ try {
     await page.waitForSelector('.nt-col');
   });
 
+  // A folder of notes with your days and what is yours alone in it: on the shelf they stand beside it.
+  const lookAt = async () => {
+    await at('human-memory/movein');
+    await page.reload();
+    await page.fill('.mv-where', life);
+    await page.keyboard.press('Enter');
+    await stands('Attic,Life,Life / Daily', 'what is in it');
+  };
+  const hold = async name => {
+    await page.locator('.nb [role=option]').nth((await names()).indexOf(name)).click();
+    await page.waitForFunction(n => document.querySelector('.nb-hand h2').textContent === n, name);
+    await page.focus('.nb .shelf');
+  };
+  await runner.check('what you say of a folder goes for nothing that stands beside it: your days in it stay closed', async () => {
+    for (const [f, text] of [['Attic/Trunk.md', 'Two coats.\n'], ['Life/Idea.md', 'A house with a door on each side.\n'], ['Life/Names/One.md', 'Nobody is told.\n'], ['Life/Daily/2025-03-01.md', 'Rain.\n'], ['Life/Daily/2025-03-02.md', 'Sun.\n']]) {
+      fs.mkdirSync(path.dirname(path.join(life, f)), { recursive: true });
+      fs.writeFileSync(path.join(life, f), text);
+    }
+    fs.mkdirSync(path.join(life, 'Empty'));
+    await lookAt();
+    await hold('Life');
+    await page.click('.nb-hand [data-key=may]');
+    must((await dotted('all')) === 'Life' && (await dotted('some')) === '', `open: ${await dotted('all')}; in part: ${await dotted('some')}`);
+    let sent = null;
+    await page.route('**/api/notes/import/obsidian/run*', r => ((sent = r.request().postDataJSON()), r.abort()));
+    await page.click('text=Copy them in');
+    await waitForCondition(() => sent, 'nothing was sent');
+    const of = p => sent.folders.find(x => x.path === p);
+    must(of('Life').allowAgents === true && of('Life/Daily').allowAgents === false && of('Life/Daily').action === 'daybook', JSON.stringify(sent.folders));
+    await page.unroute('**/api/notes/import/obsidian/run*');
+    await page.waitForSelector('.mv-error');
+  });
+  await runner.check('a folder left out and taken along again is as it was: what you left out in it stays out, and your days go where they went', async () => {
+    await lookAt();
+    await hold('Life');
+    await page.keyboard.press('Enter');
+    await stands('Loose notes,Names,Daily', 'inside it');
+    await hold('Names');
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Escape');
+    await stands('Attic,Life,Life / Daily,Life / Names', 'what you left out in it');
+    must((await page.innerText('.nb-hand h2')) === 'Life', 'the one you were in is not in hand: ' + (await page.innerText('.nb-hand h2')));
+    await page.focus('.nb .shelf');
+    await page.keyboard.press('Space');
+    await stands('Attic,Life / Daily,Life', 'left out');
+    await page.keyboard.press('Space');
+    await stands('Attic,Life,Life / Daily,Life / Names', 'taken along again');
+  });
+  await runner.check('with everything left out there is nothing to copy, and Cancel leaves from inside a folder', async () => {
+    for (const name of ['Attic', 'Life', 'Life / Daily']) {
+      await hold(name);
+      await page.keyboard.press('Delete');
+      await page.waitForFunction(n => [...document.querySelectorAll('.nb [role=option].offered')].some(x => x.getAttribute('aria-label').split(',')[0] === n), name === 'Life / Daily' ? 'Life' : name);
+    }
+    await page.waitForSelector('.nb-hand .primary:disabled');
+    await lookAt();
+    await hold('Life');
+    await page.keyboard.press('Enter');
+    await stands('Loose notes,Names,Daily', 'inside it');
+    await page.click('.lib-do >> text=Cancel');
+    await page.waitForSelector('.mv-where');
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();
-  fs.rmSync(vault, { recursive: true, force: true });
+  for (const dir of [vault, life]) fs.rmSync(dir, { recursive: true, force: true });
 }
 process.exit(runner.finish() ? 1 : 0);

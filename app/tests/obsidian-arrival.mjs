@@ -44,12 +44,13 @@ const vault = put(path.join(tmp, 'vault'), [
 ]);
 const archive = path.join(tmp, 'archive');
 fs.mkdirSync(archive);
-const mine = path.join(tmp, 'mine'); // another archive, with notes of its own
+const mine = path.join(tmp, 'mine'), // another archive, with notes of its own
+  without = path.join(tmp, 'without'); // and one that gets no notes
 const notes = p => path.join(archive, 'memory', 'notes', ...p.split('/'));
 
 try {
   await check('nothing has come: there is nothing to see, and nothing fails', async () => {
-    assert.deepEqual(await whatArrived(archive), { days: [], linked: null, picture: null, latest: [] });
+    assert.deepEqual(await whatArrived(archive), { days: [], linked: null, picture: null, latest: [], manuscripts: [], books: [], templates: [] });
   });
 
   let dry;
@@ -84,6 +85,21 @@ try {
     assert.deepEqual(latest.map(n => n.begins).sort(), ['Coiled in the boat house.', 'The same in both.', 'Two tins.'], JSON.stringify(latest));
   });
 
+  await check('of a vault without notes there is what did come: a manuscript as it begins, a book, a template', async () => {
+    const novel = put(path.join(tmp, 'novel'), [
+      ['The mill/02 The yard.md', 'It stood there for forty years.\n', '2024-05-02'],
+      ['The mill/01 The wheel.md', '# The wheel\n\nIt was brought by water.\n', '2024-05-01'],
+      ['Forms/Walk.md', '## Seen\n\nWhat was new\n', '2024-05-01'],
+      ['Shelf/On walking.md', '# On walking\n\nOne foot, and then the other.\n', '2024-05-01'],
+    ]);
+    fs.mkdirSync(without);
+    await importObsidianVault(without, { vaultPath: novel, folders: [{ path: '', action: 'notes' }, { path: 'The mill', action: 'manuscript' }, { path: 'Forms', action: 'templates' }, { path: 'Shelf', action: 'sources' }] });
+    const got = await whatArrived(without);
+    assert.deepEqual([got.days, got.linked, got.picture, got.latest], [[], null, null, []]);
+    assert.deepEqual(got.manuscripts.map(m => [/^ms-/.test(m.id), m.title, m.begins]), [[true, 'The mill', 'It was brought by water.']]);
+    assert.deepEqual([got.books.map(b => b.title), got.templates.map(t => [t.id, t.title])], [['On walking'], [['note/Walk.md', 'Walk']]]);
+  });
+
   await check('a note is as old here as it was there', () => {
     for (const f of ['Garden/Beans.md', 'Garden/The wall.md', 'Garden/coast.png']) assert.equal(Math.round(fs.statSync(notes(f)).mtimeMs / 1000), Math.round(fs.statSync(path.join(vault, f)).mtimeMs / 1000), f);
   });
@@ -96,7 +112,7 @@ try {
     assert.ok(got.latest.some(n => n.path === 'Garden/Beans.md') && !got.latest.some(n => /wall/.test(n.path)), JSON.stringify(got.latest));
   });
 } finally {
-  for (const dir of [archive, mine]) {
+  for (const dir of [archive, mine, without]) {
     await closeNoteIndex(dir);
     await closeArchiveIndex(dir);
   }

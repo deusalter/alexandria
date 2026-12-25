@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: the two pages of moving in from Obsidian, in every theme. The years and the agents' dots of a folder lie on
-// nothing else, with eighteen folders of which one has a long name; what has come is seen at once, without scrolling.
+// nothing else, with nineteen folders of which one has a long name, and still when the window has another size; what has
+// come is seen at once, without scrolling, and no word of it is cut in two.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,6 +36,8 @@ try {
       fs.utimesSync(at, day, day);
     }
   });
+  fs.mkdirSync(path.join(vault, 'Journal')); // your days: a second place on the shelf, with a name over it
+  for (let i = 1; i < 6; i++) fs.writeFileSync(path.join(vault, 'Journal', `2024-05-0${i}.md`), 'Low water.\n');
   fs.mkdirSync(path.join(vault, '.obsidian'));
   fs.writeFileSync(path.join(vault, '.obsidian/app.json'), '{}');
   srv = await startRealServer();
@@ -57,9 +60,8 @@ try {
       await page.click('.mind-menu >> text="all of it"');
       await page.focus('.nb .shelf'); // and the frame round the one in hand is seen
       await page.keyboard.press('ArrowRight');
-      let wrong = null;
-      await waitForCondition(async () => {
-        wrong = await page.evaluate(() => {
+      const lies = () =>
+        page.evaluate(() => {
           const box = x => x.getBoundingClientRect(),
             words = el => {
               const r = document.createRange();
@@ -72,7 +74,7 @@ try {
             seen = x => x.width && x.height;
           const all = [...document.querySelectorAll('.nb [role=option]')],
             slips = all.flatMap(o => [...o.querySelectorAll('.nb-slip > *')].map(x => ({ of: o.getAttribute('aria-label').split(',')[0], at: box(x) })).filter(x => seen(x.at)));
-          const leaves = all.flatMap(o => [...o.querySelectorAll('*')].filter(x => !x.closest('.nb-slip') && !x.children.length && x.textContent.trim())).map(x => ({ of: x.textContent, at: words(x) }));
+          const leaves = [...all.flatMap(o => [...o.querySelectorAll('*')].filter(x => !x.closest('.nb-slip') && !x.children.length && x.textContent.trim())), ...document.querySelectorAll('.nb .st-group')].map(x => ({ of: x.textContent, at: words(x) }));
           // What a theme draws round its books or on top of them: a frame has nothing in it, so its four sides are what counts.
           const frames = [...document.querySelectorAll('.nb .z-photo')].flatMap(x => {
             const a = box(x),
@@ -85,13 +87,13 @@ try {
           const c = box(chosen),
             out = parseFloat(ring.outlineOffset),
             thick = parseFloat(ring.outlineWidth);
-          const own = chosen.querySelector('.nb-slip:not(.under)');
+          const own = chosen.querySelector('.nb-slip:not(.nb-under)');
           if (own && out > 0 && parseFloat(getComputedStyle(own).paddingBottom) <= out + thick) return 'the frame round the one in hand goes through its years';
           const turned = new DOMMatrix(getComputedStyle(chosen).transform).b !== 0; // on a bent shelf its box says nothing of its edges
           if (own && !turned) frames.push({ of: 'the frame round the one in hand', at: { left: c.left - out, right: c.right + out, top: c.top - out - thick, bottom: c.top - out } });
           const tabs = [...document.querySelectorAll('.nb .lg-tabs i')].map(x => ({ of: 'a tab', at: box(x) }));
           const shelf = box(document.querySelector('.nb .shelf'));
-          if (all.length < 19 && !document.querySelector('.nb .shelf[data-scrolls=true]')) return `${all.length} things`;
+          if (all.length < 20 && !document.querySelector('.nb .shelf[data-scrolls=true]')) return `${all.length} things`;
           if (!slips.length) return 'no years';
           for (const s of slips) {
             const on = [...leaves, ...frames, ...tabs].find(x => over(s.at, x.at)) || slips.find(x => x !== s && over(s.at, x.at));
@@ -100,10 +102,15 @@ try {
           }
           return '';
         });
-        return wrong === '';
-      }, 'the years').catch(() => {
-        throw new Error(wrong);
-      });
+      for (const [width, height] of [[1280, 800], [1120, 720]]) {
+        let wrong = null;
+        await page.setViewportSize({ width, height });
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 100))));
+        await waitForCondition(async () => (wrong = await lies()) === '', 'the years').catch(() => {
+          throw new Error(`${wrong}, ${width} wide`);
+        });
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
     });
 
     await runner.check(`${theme}: what has come is seen at once`, async () => {
@@ -114,16 +121,27 @@ try {
       await page.reload();
       await page.waitForSelector('.ar .ar-under');
       await page.evaluate(() => document.fonts.ready);
-      let now = '';
-      await waitForCondition(async () => {
-        now = await page.evaluate(() => {
-          const m = document.querySelector('.ar-main');
-          return m.scrollHeight <= m.clientHeight + 1 && m.querySelectorAll('.ar-one').length === 4 ? '' : `${m.scrollHeight} high in ${m.clientHeight}, ${m.querySelectorAll('.ar-one').length} below`;
+      const words = JSON.stringify(CAME);
+      for (const width of [1280, 900]) {
+        let now = '';
+        await page.setViewportSize({ width, height: 800 });
+        await waitForCondition(async () => {
+          now = await page.evaluate(words => {
+            const m = document.querySelector('.ar-main');
+            if (m.scrollHeight > m.clientHeight + 1 || m.querySelectorAll('.ar-one').length !== 4) return `${m.scrollHeight} high in ${m.clientHeight}, ${m.querySelectorAll('.ar-one').length} below`;
+            const cut = [...m.querySelectorAll('.mk-you')].map(x => x.textContent).find(t => {
+              const said = t.replace(/…$/, ''),
+                i = words.indexOf(said);
+              return i < 0 || /\p{L}/u.test(words[i + said.length]) || (t === said && !/[.!?]$/.test(t));
+            });
+            return cut ? 'cut in two: ' + cut : '';
+          }, words);
+          return now === '';
+        }, 'the page').catch(() => {
+          throw new Error(`${now}, ${width} wide`);
         });
-        return now === '';
-      }, 'the page').catch(() => {
-        throw new Error(now);
-      });
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
       await page.unrouteAll({ behavior: 'ignoreErrors' });
     });
   }

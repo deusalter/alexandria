@@ -9,7 +9,7 @@ import { store } from '../store.js';
 import { askServer } from '../stream.js';
 import { forget, HOME } from './folders.js';
 import { arrival } from './arrival.js';
-import { chosen, notebooks, up } from './notebooks.js';
+import { chosen, idOf, notebooks, up } from './notebooks.js';
 
 const num = n => Number(n || 0).toLocaleString('en');
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
@@ -32,7 +32,7 @@ export function moveIn(P) {
       goOn: S.report.stopped && S.folders ? copy : null,
     });
   else if (S.run) copying(P.page);
-  else if (S.folders) notebooks(P.page, P.app, S, { redraw, copy, close: backOut, open: () => ((S = null), go(HOME)) });
+  else if (S.folders) notebooks(P.page, P.app, S, { redraw, copy, close: () => ((S.in = ''), backOut()), open: () => ((S = null), go(HOME)) });
   else {
     where(P.page);
     underWay();
@@ -42,7 +42,7 @@ export function moveIn(P) {
 export function backOut() {
   if (S && S.run) return;
   if (S?.in && !S.report) {
-    S.hand = null;
+    S.hand = idOf(S.in); // the one you were in
     S.in = up(S.in);
     return redraw();
   }
