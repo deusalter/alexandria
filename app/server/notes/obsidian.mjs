@@ -49,6 +49,7 @@ import {
   hashFileIfExists,
   validateObsidianVaultPath,
   validateFolderChoices,
+  nameDays,
   walkVaultReadOnly,
   readManifest,
   recordImportedFile,
@@ -873,6 +874,7 @@ export async function importObsidianVault(
     } catch {}
 
     const { files: discoveredFiles, skipped } = await walkVaultReadOnly(resolvedVault);
+    await nameDays(resolvedVault, discoveredFiles);
     const totalWork = discoveredFiles.length;
     const totalDiscovered = totalWork + skipped.length;
     runState.total = totalWork;
@@ -1329,9 +1331,9 @@ export async function importObsidianVault(
               continue;
             }
 
-            // Determine date: filename YYYY-MM-DD -> front matter date -> mtime
+            // Determine date: the day its name means -> front matter date -> mtime
             const nameDateMatch = ANY_DATE_IN_NAME_RE.exec(file.stem);
-            const nameDate = nameDateMatch && isValidIsoDate(nameDateMatch[1]) ? nameDateMatch[1] : null;
+            const nameDate = file.day || (nameDateMatch && isValidIsoDate(nameDateMatch[1]) ? nameDateMatch[1] : null);
             const fmDate = parsed
               ? parseIsoDateCandidate(parsed.frontMatter?.data?.date ?? parsed.frontMatter?.data?.created)
               : null;
@@ -1344,13 +1346,14 @@ export async function importObsidianVault(
             const title =
               (parsed && typeof parsed.frontMatter?.data?.title === 'string' && parsed.frontMatter.data.title.trim()) ||
               (parsed && parsed.headings?.find((h) => h.level === 1)?.text) ||
+              file.day ||
               cleanedStem ||
               file.stem;
             const kind =
               (parsed && typeof parsed.frontMatter?.data?.kind === 'string' && parsed.frontMatter.data.kind.trim()) ||
               'journal';
 
-            const slug = slugify(cleanedStem || title, 'entry');
+            const slug = slugify(cleanedStem || title, 'entry'); // links find a day by the name its note had: dayCalled()
 
             let bodyBuf;
             let entryWords = 0;

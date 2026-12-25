@@ -13,6 +13,7 @@ import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { MONTHS, DAYS, calledOf, dayOf, iso, longDate, onlyDate } from './dates.js';
+import { dayCalled } from './day-names.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
@@ -382,8 +383,10 @@ export const wordsOf = m => {
 /** The day that [[2026-12-22]], [[Daily/2026-12-22 Tuesday]] or a path written for the web means: your days stand here, and not
     among the notes. server/notes/days-here.mjs asks the same of the files. */
 export function dayAt(target) {
-  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(written(target.split('#')[0].trim().replace(/\.markdown$/i, ''))) || [],
+  const path = written(target.split('#')[0].trim().replace(/\.markdown$/i, '')),
+    [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(path) || [],
     days = date ? A.memories.filter(m => m.date === date && isYours(m)) : [];
+  if (!date) return dayCalled(path, A.memories.filter(isYours));
   if (rest && !/^[a-z]+day$/i.test(rest)) return days.find(m => m.title === rest) || null;
   return days.find(m => m.title !== longDate(date)) || days[0] || null;
 }
