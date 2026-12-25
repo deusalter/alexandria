@@ -139,6 +139,22 @@ try {
     answers: [],
   });
 
+  // more than stand there whole, so that there is something to find among
+  for (const n of [1, 2, 3, 4])
+    await saveDiscovery(srv.archiveDir, {
+      agent: 'codex',
+      title: `An Older Measure ${n}`,
+      kind: 'echo',
+      thesis: 'Both passages measure.',
+      explanation: 'Each measures.',
+      strength: 0.3,
+      wrongIf: 'Neither measures.',
+      status: 'contested',
+      response: { text: 'No.' },
+      nodes: nodes.map(({ workId: _w, ...x }) => ({ ...x, quote: x.quote.slice(0, -n) })),
+      motifs: [],
+      answers: [],
+    });
   const dDraft = await saveDiscovery(srv.archiveDir, {
     agent: 'antigravity',
     title: 'Third Measure',

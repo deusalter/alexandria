@@ -7,13 +7,14 @@ import { A, AGENTS, agentName, api } from '../archive.js';
 import { modeNow, question as mayRead, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { errandsLink } from '../errands.js';
+import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
 import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
+import { passageOf } from '../mind/things.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
 import { announce, nothing, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
@@ -22,6 +23,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 
+const FEW = 4; // of a kind, that stand on the page whole
 const KINDS = { new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' };
 const MODES = { off: 'Off', ask: 'When you ask', daily: 'A few a day' };
 const PAGE = 200;
@@ -74,12 +76,12 @@ function load() {
 }
 /** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
 async function readFolders() {
-  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false').catch(() => null);
+  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false&forAgents=1').catch(() => null);
   if (!tree) return false;
   const was = JSON.stringify([known.notes, known.folders]),
     may = x => x.allowAgents !== false;
-  const open = (tree.folders || []).filter(f => f.notes && may(f));
-  known.notes = open.reduce((n, f) => n + f.notes, (tree.files || []).filter(may).length);
+  const open = (tree.folders || []).filter(f => f.open && may(f));
+  known.notes = open.reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
   known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
   if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
   return was !== JSON.stringify([known.notes, known.folders]);
@@ -126,9 +128,16 @@ on('archive:changed', () => {
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
 
+/** Why you contest them, as far as you have written it, until the archive has it. refused: it was sent, and not kept. */
+const whys = new Map(); // id → { words, refused }
+const newest = new Map(); // id → what you said to it last
+
 async function answer(d, verdict, reason) {
   d = current(d);
-  const was = { status: d.status, response: d.response };
+  const was = { status: d.status, response: d.response },
+    mine = {},
+    last = () => newest.get(d.id) === mine;
+  newest.set(d.id, mine);
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   // The button you pressed is gone: the keyboard goes to what stands in its place.
@@ -144,7 +153,7 @@ async function answer(d, verdict, reason) {
     redraw();
     if (!at || !nowhere()) return;
     const same = [...document.querySelectorAll('.page :is(a, button)')].find(x => x.localName === at.localName && said(x) === name);
-    (same || document.querySelector('.thought .th-acts button'))?.focus({ preventScroll: true });
+    (same || [...document.querySelectorAll('.thought .th-acts button')].find(x => x.checkVisibility()))?.focus({ preventScroll: true });
   };
   drawn();
   announce(KINDS[verdict]);
@@ -153,18 +162,21 @@ async function answer(d, verdict, reason) {
   saving = saving.then(() => req).catch(() => {});
   try {
     const saved = await req;
+    if (last()) whys.delete(d.id);
     if (saved && saved.discovery) {
       Object.assign(d, saved.discovery);
       const cur = current(d);
       if (cur !== d) Object.assign(cur, saved.discovery);
     }
   } catch (e) {
+    if (reason) whys.set(d.id, { words: reason, refused: last() }); // they stand in the field again
+    if (!last()) return; // you have said something else to it since
     Object.assign(d, was);
     const cur = current(d);
     if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
-  if (here()) drawn();
+  if (here() && !writingHere()) drawn(); // you may be writing about another one by now
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
 let answering = null; // { id, agent, text, ctrl }
@@ -348,7 +360,7 @@ const failed = () =>
   h(
     'div',
     { class: 'mind-empty', 'data-empty': 'true' },
-    h('p', null, 'Your discoveries could not be read.'),
+    h('p', { role: 'heading', 'aria-level': '1' }, 'Your discoveries could not be read.'),
     b('Try again', () => redraw(), 'main big'),
   );
 
@@ -411,6 +423,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      proposedLink(),
       errandsLink(),
       mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
@@ -434,20 +447,29 @@ function one(page, d) {
   let acts;
   if (d.status === 'new') {
     const why = h('textarea', { class: 'mk-you', rows: 3, placeholder: 'Why not?', 'data-unsent': '' });
+    const kept = whys.get(d.id),
+      refused = Boolean(kept?.refused);
+    why.value = kept?.words || '';
+    why.addEventListener('input', () => whys.set(d.id, { words: why.value }));
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         contest();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        swap(false);
       }
     });
     const slip = h(
       'div',
-      { class: 'th-slip', hidden: true },
+      {
+        class: 'th-slip',
+        hidden: !refused,
+        onkeydown: e => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          swap(false);
+        },
+      },
       why,
       h(
         'div',
@@ -458,12 +480,13 @@ function one(page, d) {
     );
     const row = h(
       'div',
-      { class: 'th-acts' },
+      { class: 'th-acts', hidden: refused },
       b('Keep', () => answer(d, 'kept'), 'main'),
       b('Contest', () => swap(true)),
       b('Dismiss', () => answer(d, 'dismissed')),
     );
     const swap = on => {
+      if (!on && whys.has(d.id)) whys.set(d.id, { words: why.value });
       slip.hidden = !on;
       row.hidden = on;
       el.settle();
@@ -551,9 +574,31 @@ const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConne
 
 /** Nothing new: said once, with what can be done about it. */
 function none(page) {
-  page.append(
-    nothing('Nothing new', b('Look now', () => go('#discovery/look'), 'primary'), foot('new', null, true)),
-  );
+  lie(page, 'Nothing new', b('Look now', () => go('#discovery/look'), 'main big'));
+  page.append(foot('new', null, true));
+}
+/** Two pages lie open and wait: the first with how your only book begins, when there is one. */
+function lie(page, title, act, chapter = null) {
+  const first = chapter && passageOf({ ref: chapter }),
+    l = first?.quote ? leaf(first, 'l') : blank('l'),
+    r = blank('r'),
+    h1 = h('h1', { class: 'th-title' }, h('span', null, title)),
+    canvas = threads(),
+    el = h('section', { class: 'join looking lying' }, l, h('div', { class: 'thought mind-empty', 'data-empty': 'true' }, h1, h('div', { class: 'th-acts' }, act)), r, canvas);
+  page.append(el);
+  keepSettled(el, () => {
+    if (l.view) settleLeaf(l);
+    const box = el.getBoundingClientRect(),
+      [a, m, z] = [l, h1.firstChild, r].map(x => x.getBoundingClientRect()),
+      y = m.top + m.height / 2;
+    canvas.setAttribute('width', box.width);
+    canvas.setAttribute('height', box.height);
+    canvas.replaceChildren();
+    if (a.right > m.left) return; // one above the other
+    thread(canvas, a.right, y, m.left - 16, y, 'l');
+    thread(canvas, z.left, y, m.right + 16, y, 'r');
+  });
+  if (chapter) fetchPages(el, [{ ref: chapter }]);
 }
 
 /** All of a kind, set like a concordance: one book's words run up to the title, the other's run on from it. */
@@ -636,6 +681,9 @@ function index(page, kind) {
     if (document.activeElement !== document.body) back = null;
     const held = back || (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id);
     body.replaceChildren(...rows.slice(from, to).map((d, k) => row(d, from + k)));
+    const lines = [...body.querySelectorAll('.ix-words')],
+      cut = lines.map(e => e.scrollWidth > e.clientWidth + 2);
+    lines.forEach((e, i) => e.classList.toggle('cut', cut[i]));
     if (held) {
       const again = body.querySelector(`[data-id="${CSS.escape(held)}"]`);
       if (again) again.focus({ preventScroll: true });
@@ -650,7 +698,12 @@ function index(page, kind) {
     ].map(d => row(d, 0));
     for (const r of longest) Object.assign(r.style, { height: 'auto', visibility: 'hidden' });
     view.append(p, ...longest);
-    height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + 8));
+    // A few stand there whole, as long as all of them have room.
+    for (const size of all.length <= FEW && !find.value ? ['few', 'few snug', ''] : ['']) {
+      ix.className = `ix ${size}`;
+      height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + (size === 'few' ? 40 : size ? 24 : 8)));
+      if (all.length * height <= view.clientHeight) break;
+    }
     for (const x of [p, ...longest]) x.remove();
     draw();
   };
@@ -682,7 +735,8 @@ function index(page, kind) {
       find.dispatchEvent(new Event('input'));
     }
   });
-  page.append(h('div', { class: 'ix' }, find, view), foot(kind));
+  const ix = h('div', { class: 'ix' }, h('h1', { class: 'sr-only' }, KINDS[kind]), find, view);
+  page.append(ix, foot(kind));
   measure();
   if (was?.caret) {
     find.focus({ preventScroll: true });
@@ -703,9 +757,10 @@ function choose(page) {
     sources = [...known.folders, ...books];
   const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => (c.rawText || (c.text || []).join('')).trim())).length;
   if (books.length + known.notes + drafts < 2) {
-    page.append(
-      nothing('Discoveries', h('a', { class: 'primary', href: '#library' }, books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books'), foot(null)),
-    );
+    const say = books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books';
+    const [w] = books;
+    lie(page, 'Discoveries', h('a', { class: 'mbt main big', href: '#library' }, say), w && ((w.toc || []).find(t => t.chars > 2000)?.textId || w.anchorTexts[0]));
+    page.append(foot(null));
     return;
   }
   for (const k in wanted) if (!sources.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone

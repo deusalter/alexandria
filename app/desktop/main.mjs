@@ -1182,7 +1182,6 @@ function rebuildMenu() {
           '#reader': 'go.reader',
           '#studio': 'go.studio',
           '#human-memory': 'go.memory',
-          '#agent-memory': 'go.agent-memory',
           '#discovery': 'go.discoveries',
           '#graph': 'go.graph',
         };

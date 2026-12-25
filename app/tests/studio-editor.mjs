@@ -32,6 +32,28 @@ await Promise.all([
     await p.evaluate(() => at('Three.', 3)); equal(await way('ArrowUp', 6), ['c3 name', 'c2 words', 'c2 name', 'p1 name', 'c1 words', 'c1 name'], 'up'); equal(await way('ArrowDown', 6), ['c1 words', 'p1 name', 'c2 name', 'c2 words', 'c3 name', 'c3 words'], 'and down the same way');
     await p.evaluate(() => at('Three.', 3)); await press(p, 'Shift+ArrowUp'); equal(await here(), ['c3', 'name', false], 'chosen as far as the name'); await press(p, 'ArrowRight', 'ArrowUp'); await p.keyboard.type('Quay'); equal(await names(), ['Salt', '', '', 'Quay'], 'what is written there is the name'); equal(await ch(p, 'c2'), 'Two lines here.', 'and not the words before');
   }),
+  t.runner.check('a heading takes along all that is under it, and changes places only with those as high in the same scene', async () => {
+    const text = 'Begin.\n\n## One\n\nA.\n\n### Deep\n\nB.\n\n### Deeper\n\nC.\n\n## Two\n\nD[^1].\n\n***\n\n## Three\n\nE.\n\n[^1]: Note.\n', p = await open({ manuscript: { chapters: [{ n: 1, title: 'Salt' }] }, texts: { '01': text } });
+    const move = (k, d) => p.evaluate(([k, d]) => { const t = M.moveHeading(v.state, M.section(v.state, 0), k, d); if (!t) return null; v.dispatch(t); const l = v.state.doc.lineAt(v.state.selection.main.head).text, now = all()[0][2]; K.undo(v); return [now, l, all()[0][2]]; }, [k, d]);
+    equal(await p.evaluate(() => M.headings(v.state, M.section(v.state, 0)).map((x) => [x.level, x.text, x.at, x.up?.text || '', v.state.sliceDoc(x.from, x.to).split('\n').at(-1)])), [[2, 'One', 0, '', 'C.'], [3, 'Deep', 0, 'One', 'B.'], [3, 'Deeper', 0, 'One', 'C.'], [2, 'Two', 0, '', 'D[^1].'], [2, 'Three', 1, '', 'E.']], 'what is under each');
+    equal(await move(0, 1), ['Begin.\n\n## Two\n\nD[^1].\n\n## One\n\nA.\n\n### Deep\n\nB.\n\n### Deeper\n\nC.\n\n***\n\n## Three\n\nE.\n\n[^1]: Note.\n', '## One', text], 'with all under it, and one undo');
+    equal(await move(2, -1), [text.replace('### Deep\n\nB.\n\n### Deeper\n\nC.', '### Deeper\n\nC.\n\n### Deep\n\nB.'), '### Deeper', text], 'a deeper one'); equal([await move(3, 1), await move(4, -1), await move(1, -1), await move(2, 1), await move(9, 1)], [null, null, null, null, null], 'and nowhere else');
+    }),
+  t.runner.check('a chapter that says its name once more as a heading shows it once, keeps it in its file, and lets it go with the name', async () => {
+    const from = { manuscript: { chapters: [{ n: 1, title: 'Low Water' }, { n: 2, title: 'Slack' }, { n: 3, title: 'Flood' }, { n: 4, title: 'Ebb' }, { n: 5, title: 'Neap' }] }, texts: { '01': '# Low Water\n\nThe tide went out.\n\n# Low Water\n\nAnd in.', '02': '---\ntold: Anselm\n---\n\n# *Slack* #\n\n\nNobody rang.', '03': '# Another\n\nWords.', '04': '# Ebb', '05': '---\ntold: Anselm\n---\n\n# Neap\n\nThe boats stayed in.' } };
+    const p = await open(from), shown = () => p.evaluate(() => [...v.contentDOM.querySelectorAll('.cm-line')].filter((l) => !l.classList.contains('ed-hidden') && l.textContent.trim()).map((l) => l.textContent.replace(/[\uE000-\uF8FF]\S*\s?/g, '').replace(/^# /, ''))), text = (n) => ch(p, 'c' + n);
+    const lines = await shown(), many = (w) => lines.filter((l) => l.includes(w)).length; equal([many('Low Water'), many('Slack'), many('Another'), many('Ebb')], [2, 1, 1, 2], 'names on the page: ' + lines.join(' | '));
+    equal(Object.fromEntries((await all(p)).map((x) => ['0' + x[0].slice(1), x[2]])), from.texts, 'the files');
+    ok(await p.evaluate(() => { let l = [...v.contentDOM.querySelectorAll('.cm-line')].find((x) => x.textContent.includes('The boats stayed in')); if (!l.classList.contains('ed-p')) return false; while ((l = l.previousElementSibling) && (l.classList.contains('ed-hidden') || !l.textContent.trim())) if (!l.classList.contains('ed-hidden')) return false; return true; }), 'under its properties and its name the words begin a paragraph, with no empty line above them');
+    // From the name into the text and back, nothing stops at what is not shown, and Backspace takes nothing.
+    await p.evaluate(() => { const s = M.section(v.state, 0); v.dispatch({ selection: { anchor: s.head } }); v.focus(); }); await press(p, 'Enter'); await p.keyboard.type('X'); ok((await text(1)).startsWith('# Low Water\n\nXThe tide'), 'Enter leads into the words: ' + await text(1));
+    await press(p, 'Backspace', 'Backspace'); equal(await text(1), from.texts['01'], 'Backspace before the first word'); await press(p, 'ArrowLeft'); ok(await p.evaluate(() => v.state.selection.main.head === M.section(v.state, 0).head), 'back to the name');
+    ok(await p.evaluate(() => { const st = v.state, s = M.section(st, 0); return st.sliceDoc(M.scenes(st, s)[0].from, M.scenes(st, s)[0].from + 8) === 'The tide'; }), 'the first scene begins with its words');
+    await p.keyboard.type('s'); equal((await all(p))[0].slice(1), ['Low Waters', 'The tide went out.\n\n# Low Water\n\nAnd in.'], 'another name'); await press(p, 'Control+z'); equal((await all(p))[0].slice(1), ['Low Water', from.texts['01']], 'one step back');
+    // One you write yourself is there as long as you are in it.
+    await p.evaluate(() => at('# Another', 2)); await p.evaluate(() => v.dispatch({ changes: { from: v.state.selection.main.head, to: v.state.selection.main.head + 7, insert: 'Flood' }, selection: { anchor: v.state.selection.main.head + 5 }, userEvent: 'input.type' }));
+    const flood = async () => (await shown()).filter((l) => l.includes('Flood')).length; equal(await flood(), 2, 'while you write it'); await p.evaluate(() => at('Words.', 2)); equal(await flood(), 1, 'when you go on');
+  }),
   t.runner.check('Enter makes a paragraph, Backspace joins it again; the empty line between is never stood in', async () => {
     const p = await open(); await p.evaluate(() => at('paragraph here.', 9)); await press(p, 'Enter'); await p.keyboard.type('Now'); equal((await ch(p, 'c1')).slice(0, 27), 'First paragraph\n\nNowhere.\n\n', 'split, without the space');
     await press(p, 'Home', 'Backspace'); equal((await ch(p, 'c1')).slice(0, 26), 'First paragraphNowhere.\n\nS', 'joined'); await press(p, 'End', 'ArrowRight'); equal(await p.evaluate(() => v.state.sliceDoc(v.state.selection.main.head, v.state.selection.main.head + 6)), 'Second', 'one step to the next paragraph');
@@ -65,6 +87,12 @@ await Promise.all([
     await p.addStyleTag({ url: '/ui/css/desk.css' });
     await p.evaluate(() => { const d = document.getElementById('d'), w = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'writing-page' })); w.style.cssText = '--write:20px;--line:32px;--f-you:serif;--f-label:sans-serif;width:900px'; d.style.width = '900px'; w.append(d); });
     const [n, bad] = await signsApart(p); ok(n > 400, n + ' signs seen'); ok(!bad.length, bad.length + ' of ' + n + ', such as ' + bad.slice(0, 4).join(', '));
+  }),
+  t.runner.check('a word in italics keeps its stop, its quotation marks and its other half, at any width', async () => {
+    const some = ['He has read all of *Walden*, and *Moby-Dick*; most of it.', 'She said “*No*,” and he said “*never*.” Then (*sic*) it went on.', 'An un*believ*able thing, **bold**, and *half*way home.', 'What *a very long evening it was[^1]*. After it, *nothing*—nothing at all, in _Ulysses_.', 'A star\\* and *the* **last *word***.'];
+    const p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': some.map((x) => `${x} ${x} ${x}`).join('\n\n') + '\n\n[^1]: Long.' } }); await p.addStyleTag({ url: '/ui/css/desk.css' });
+    await p.evaluate(() => { const d = document.getElementById('d'), w = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'writing-page' })); w.style.cssText = '--write:20px;--line:32px;--f-you:serif;--f-label:sans-serif;width:900px'; d.style.width = '900px'; w.append(d); });
+    const [, bad] = await signsApart(p, { from: 260, step: 3, words: true }); ok(!bad.length, bad.length + ', such as ' + bad.slice(0, 6).join(', ')); equal(await p.evaluate(() => [...document.querySelectorAll('.ed-em')].map((x) => x.textContent).join('').startsWith('WaldenMoby-Dick')), true, 'and it is still in italics');
   }),
   t.runner.check('typing cannot break a chapter’s opening', async () => {
     const p = await open(); await p.evaluate(() => at('First')); await press(p, 'Backspace', 'Backspace'); equal(await all(p), WAS, 'Backspace at the beginning');
@@ -203,6 +231,12 @@ await Promise.all([
     // Chosen line by line with Shift and an arrow, the choice ends where the next paragraph begins: that one is not in it.
     await p.evaluate(() => { const t = v.state.doc.toString(), a = t.indexOf('One.'); v.dispatch({ selection: { anchor: a, head: t.indexOf('Two[^1]') } }); }); await press(p, 'Alt+ArrowDown'); equal((await now())[0], 'Two[^1]\nand on.\n\nOne.\n\n***\n\n> Three.' + N, 'only the one that is chosen'); equal(await undo(1), was, 'back');
     await p.evaluate(() => { const t = v.state.doc.toString(); v.dispatch({ selection: { anchor: t.indexOf('One.') + 4, head: t.indexOf('and on.') } }); }); await press(p, 'Alt+ArrowUp', 'Alt+ArrowUp'); equal((await now())[0], 'Two[^1]\nand on.\n\nOne.\n\n***\n\n> Three.' + N, 'nor one it begins at the end of'); equal(await undo(1), was, 'back');
+  }),
+  t.runner.check('Ctrl B, a word, Ctrl B: the word is bold and you go on plain; the same with italics, and both together', async () => {
+    const b = 'Control+b', i = 'Control+i', p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': 'One' } });
+    for (const [keys, is] of [[[' ', b, 'two', b, ' three.'], ' **two** three.'], [[' ', b, 'two ', b, 'three.'], ' **two** three.'], [[' ', i, 'two', i, ', three.'], ' *two*, three.'], [[' ', b, i, 'two', i, b, ' three.'], ' ***two*** three.'], [[' ', b, b, 'two.'], ' two.'], [[' ', b, 'two', b, b, ' and three', b, '.'], ' **two and three**.'], [[' ', b, 'two ', i, 'three', i, ' four', b, b, ' five', b, '.'], ' **two *three* four five**.'], [[' ', b, 'two ', i, 'three', b, ' four'], ' **two *three*** four']]) {
+      await p.evaluate(() => { const e = v.state.doc.length; v.dispatch({ changes: { from: v.state.doc.toString().indexOf('One') + 3, to: e } }); at('One', 3); }); for (const k of keys) await (k === b || k === i ? p.keyboard.press(k) : p.keyboard.type(k)); equal(await ch(p, 'c1'), 'One' + is, keys.join(' '));
+    }
   }),
   t.runner.check('italics, quotes and dashes', async () => {
     const p = await open(); await p.evaluate(() => at('First', 2)); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('*First* paragraph'), 'the word'); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('First paragraph'), 'and off');

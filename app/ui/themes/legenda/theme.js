@@ -183,7 +183,6 @@ kit.registerTheme({
     reader: 'Reading',
     studio: 'Book III',
     'human-memory': 'Book IV',
-    'agent-memory': 'Book V',
     discovery: 'Plates',
     graph: 'Bestiary',
   },

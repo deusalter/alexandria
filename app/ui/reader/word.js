@@ -4,53 +4,54 @@
 import { h } from './set.js';
 import { announce } from '../js/pieces.js';
 
-// o: { host, api(method, url), width(), go(hit), light(word), onClose(from) }
+const line = (cls, ...kids) => h('p', { class: cls }, ...kids);
+const blank = (s) => !s || !String(s).trim();
+
+// Open English WordNet: by part of speech, each meaning with its examples and the other words for it.
+const senses = (entry) => entry.groups.flatMap((g) => [line('lw-pos', g.pos), h('ol', null, g.senses.map((s) => h('li', null, s.definition,
+  s.examples.map((x) => h('span', { class: 'lw-ex' }, '“' + x + '”')),
+  s.synonyms.length ? h('span', { class: 'lw-also' }, s.synonyms.join(', ')) : null)))]);
+
+// Webster's and your own: paragraphs and lines as they are kept. Webster's quotations stand in under their sense,
+// and its grammar and derivation, which it puts first, wait until after the meanings.
+function texts(entry) {
+  const webster = /^Webster/.test(entry.source);
+  return entry.texts.flatMap((text) => {
+    let parts = text.split(/\n{2,}/).filter((p) => !blank(p));
+    if (webster && parts.length > 1 && /Etym:|^(v|n|a|adv|prep|conj|interj|pron)\.\s/.test(parts[0])) parts = [...parts.slice(1), parts[0]];
+    return parts.map((p) => line('lw-text', p.split('\n').map((l, i) => h('span', { class: webster && i ? 'lw-quote' : 'lw-line' }, l))));
+  });
+}
+
+/** What one dictionary says of a word. bare: without the word, where that stands there already. */
+export function meaning(entry, bare = false) {
+  const said = entry.groups?.flatMap((g) => g.ipa || [])[0]?.value;
+  const body = h('div', { class: 'lw-body' }, entry.groups ? senses(entry) : texts(entry));
+  const head = h('h3', { class: 'lw-head' },
+    entry.form && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
+    entry.word, said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null);
+  return h('article', { class: 'lw-entry' }, bare ? null : head, body, h('div', { class: 'lw-foot' }, h('span', { class: 'lw-src' }, entry.source)));
+}
+
+/** A long entry shows its beginning; the rest is one press away. turned: when it has been pressed. */
+export function fold(article, turned = null) {
+  const body = article.querySelector('.lw-body');
+  if (body.scrollHeight <= body.clientHeight + 4) return;
+  body.classList.add('cut');
+  const more = h('button', { type: 'button', class: 'word lw-more', 'aria-expanded': 'false', onclick() {
+    const all = body.classList.toggle('open');
+    more.textContent = all ? 'Less' : 'More'; more.setAttribute('aria-expanded', String(all)); turned?.();
+  } }, 'More');
+  article.querySelector('.lw-foot').prepend(more);
+}
+
+// o: { host, api(method, url), width(), go(hit), light(word), found() when a meaning is shown of the word you came with, yours() whether you have words of your own, onClose(from) }
 export function makeWord(o) {
-  let open = false, asked = 0, passage = {}, from = null;
+  let open = false, asked = 0, passage = {}, from = null, came = '';
   const field = h('input', { type: 'text', class: 'pp-find lw-word', 'aria-label': 'Word to look up', placeholder: 'A word', maxlength: '80', autocomplete: 'off', spellcheck: 'false' });
   const language = h('span', { class: 'pp-count', role: 'status' });
   const list = h('div', { class: 'pp-list lw-list', tabindex: '-1', role: 'group', 'aria-label': 'Meanings' });
   const el = h('aside', { class: 'page-panel even word-panel', 'aria-label': 'Look up', hidden: true }, h('div', { class: 'pp-top' }, field, language), list); o.host.append(el);
-
-  const line = (cls, ...kids) => h('p', { class: cls }, ...kids);
-  const blank = (s) => !s || !String(s).trim();
-
-  // Open English WordNet: by part of speech, each meaning with its examples and the other words for it.
-  const senses = (entry) => entry.groups.flatMap((g) => [line('lw-pos', g.pos), h('ol', null, g.senses.map((s) => h('li', null, s.definition,
-    s.examples.map((x) => h('span', { class: 'lw-ex' }, '“' + x + '”')),
-    s.synonyms.length ? h('span', { class: 'lw-also' }, s.synonyms.join(', ')) : null)))]);
-
-  // Webster's and your own: paragraphs and lines as they are kept. Webster's quotations stand in under their sense,
-  // and its grammar and derivation, which it puts first, wait until after the meanings.
-  function texts(entry) {
-    const webster = /^Webster/.test(entry.source);
-    return entry.texts.flatMap((text) => {
-      let parts = text.split(/\n{2,}/).filter((p) => !blank(p));
-      if (webster && parts.length > 1 && /Etym:|^(v|n|a|adv|prep|conj|interj|pron)\.\s/.test(parts[0])) parts = [...parts.slice(1), parts[0]];
-      return parts.map((p) => line('lw-text', p.split('\n').map((l, i) => h('span', { class: webster && i ? 'lw-quote' : 'lw-line' }, l))));
-    });
-  }
-
-  function meaning(entry) {
-    const said = entry.groups?.flatMap((g) => g.ipa || [])[0]?.value;
-    const body = h('div', { class: 'lw-body' }, entry.groups ? senses(entry) : texts(entry));
-    const head = h('h3', { class: 'lw-head' },
-      entry.form && entry.form.toLowerCase() !== entry.word.toLowerCase() ? h('span', { class: 'lw-of' }, entry.form + ' → ') : null,
-      entry.word, said ? h('span', { class: 'lw-ipa' }, ' /' + said + '/') : null);
-    return h('article', { class: 'lw-entry' }, head, body, h('div', { class: 'lw-foot' }, h('span', { class: 'lw-src' }, entry.source)));
-  }
-
-  // A long entry shows its beginning; the rest is one press away.
-  function fold(article) {
-    const body = article.querySelector('.lw-body');
-    if (body.scrollHeight <= body.clientHeight + 4) return;
-    body.classList.add('cut');
-    const more = h('button', { type: 'button', class: 'word lw-more', 'aria-expanded': 'false', onclick() {
-      const all = body.classList.toggle('open');
-      more.textContent = all ? 'Less' : 'More'; more.setAttribute('aria-expanded', String(all));
-    } }, 'More');
-    article.querySelector('.lw-foot').prepend(more);
-  }
 
   // The words as they stand at the place are lit when you get there: "whale" may have been met as "whales".
   const place = (hit) => h('button', { type: 'button', class: 'pp-row words', onclick: () => { const met = hit.snippet?.find(([, match]) => match)?.[0] || field.value; close(true); o.go(hit, met.trim()); } },
@@ -81,7 +82,9 @@ export function makeWord(o) {
     const elsewhere = places.length ? [h('h3', { class: 'pp-head lw-elsewhere' }, 'Elsewhere'), ...places.map(place),
       !answer.more ? null : all ? line('lw-how', 'There are more.') : h('button', { type: 'button', class: 'word lw-all', onclick: () => ask(true) }, 'All places')] : [];
     const held = all ? list.scrollTop : 0;
-    list.replaceChildren(...[...none(answer), ...entries, ...skipped, ...elsewhere].filter(Boolean));
+    const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
+    list.replaceChildren(...[...none(answer), ...entries, ...skipped, ...elsewhere, yours].filter(Boolean));
+    if (answer.found && came && field.value.trim() === came) { came = ''; o.found(); }
     for (const article of entries) fold(article);
     list.scrollTop = held;
     if (all) list.querySelectorAll('.pp-row')[5]?.focus({ preventScroll: true });
@@ -126,11 +129,12 @@ export function makeWord(o) {
     passage = Object.fromEntries(Object.entries(where).filter(([, v]) => v));
     open = true; el.style.width = o.width() + 'px'; el.hidden = false;
     field.value = word.replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}'’]+|[^\p{L}\p{M}\p{N}'’.]+$/gu, '').replace(/\.$/, '');
+    came = field.value;
     // With a word, the keyboard is at what is said of it (arrows scroll, Escape closes); without one, at the line to type in.
     (field.value ? list : field).focus({ preventScroll: true });
     ask();
   }
-  function close(leaving = false) { if (!open) return; open = false; asked++; el.hidden = true; o.light(''); o.onClose(leaving ? null : from); }
+  function close(leaving = false) { if (!open) return; open = false; asked++; el.hidden = true; if (el.contains(document.activeElement)) document.activeElement.blur(); o.light(''); o.onClose(leaving ? null : from); }
 
   return { el, show, close, get open() { return open; }, resize() { if (open) el.style.width = o.width() + 'px'; }, destroy() { el.remove(); } };
 }

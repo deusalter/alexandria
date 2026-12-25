@@ -135,7 +135,7 @@ kit.registerTheme({
   id: 'proof', name: 'Progressive Proof', short: 'Proof', origin: '01-dither',
   tagline: 'A press sheet in pen blue and three risograph spot drums; each machine prints through its own screen and face.',
   conditions: ['day', 'night'], conditionNames: { day: 'positive', night: 'negative' },
-  epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', 'agent-memory': 'sig. 5', discovery: 'sig. 6', graph: 'sig. 7' },
+  epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', discovery: 'sig. 5', graph: 'sig. 6' },
   outlines: true,
   swatch: { ground: '#E9E9E3', leaf: '#E9E9E3', ink: '#22232A', accent: '#2B3BD9', chips: ['#E9E9E3', '#2B3BD9', '#E03516'] },
   graph: 'pixelfield',

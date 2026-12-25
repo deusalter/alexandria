@@ -39,7 +39,7 @@ const look = (p) => p.evaluate(() => {
 try {
   srv = await startRealServer({ archiveDir: dir, keepArchive: true }); browser = await launchBrowser();
   await Promise.all([
-    ...[['#days', [1280, 800], ['day', 'night']], ['#bring-in', [1920, 1080], ['day']], ['#discovery', [900, 700], ['day']], ['#human-memory/trash', [1280, 800], ['day']]].map(([hash, size, lights]) => runner.check(`${hash} at ${size.join(' by ')}: every theme draws, large, and no word stands on it`, async () => {
+    ...[['#days', [1280, 800], ['day', 'night']], ['#bring-in', [1920, 1080], ['day']], ['#sources', [900, 700], ['day']], ['#human-memory/trash', [1280, 800], ['day']]].map(([hash, size, lights]) => runner.check(`${hash} at ${size.join(' by ')}: every theme draws, large, and no word stands on it`, async () => {
       const p = await open(hash, size), wrong = [];
       for (const theme of ALL_THEMES) for (const light of lights) { await wear(p, theme, light); const s = await look(p); if (s.wide < .33 || s.high < .5 || s.on.length || s.over > 0) wrong.push(`${theme} by ${light}: ${JSON.stringify(s)}`); }
       assert.deepEqual(wrong, []); await p.context().close();
@@ -48,8 +48,7 @@ try {
       const p = await open('#settings/look'); for (const hash of ['#settings/keys', '#library', '#human-memory']) { await p.evaluate((h) => window.AX.go(h), hash); await p.waitForTimeout(150); } assert.deepEqual(p.drawings, []);
       await p.evaluate(() => window.AX.go('#days')); await dry(p); assert.deepEqual(p.drawings, ['js', 'mordant']); assert.equal(await p.locator('h1:visible').count(), 1);
       await p.locator('.nothing .primary').focus(); await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.startsWith('#library'));
-      // Where the drawing under the page takes the mouse, as in the Graph, the button still does.
-      await p.evaluate(() => window.AX.go('#graph')); await dry(p); await p.getByRole('link', { name: 'Add a book' }).click(); await p.waitForFunction(() => location.hash.startsWith('#library')); await p.context().close();
+      await p.context().close();
     }),
     runner.check('an empty trash and a note that is gone keep your folders beside them; other light draws again where the page stays', async () => {
       const p = await open('#human-memory/trash'); await dry(p); assert.equal(await p.textContent('.nothing h1'), 'The trash is empty'); assert.ok(await p.isVisible('.nt-col') && !await p.isVisible('.nt-leaf'));

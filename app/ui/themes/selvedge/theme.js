@@ -147,9 +147,9 @@ function paintHank(canvas, w, seed, cssW, cssH, rodPx, refTime, night) {
 }
 
 // Build SVG catenary confidence curve (slack dashed + kink when low, taut continuous when high)
-function buildCatenarySVG(c, agent, wide, isNight) {
-  const W = wide ? 260 : 136;
-  const H = wide ? 60 : 28;
+function buildCatenarySVG(c, agent, isNight) {
+  const W = 136;
+  const H = 28;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' });
   const palette = isNight ? {
     claude: ['#194D40', '#38A889', '#69DAB8', '#B8F6E2'],
@@ -167,26 +167,18 @@ function buildCatenarySVG(c, agent, wide, isNight) {
 
   const clamped = Math.max(0, Math.min(1, Number.isFinite(c) ? c : 0.5));
   const slack = clamped < 0.6;
-  const yPin = wide ? 12 : 9;
-  const maxSag = wide ? 80 : 30;
-  const sag = (wide ? 3 : 1.5) + (1 - clamped) * maxSag;
-  const dash = slack ? (wide ? '10 5' : '6 4') : null;
+  const yPin = 9;
+  const maxSag = 30;
+  const sag = 1.5 + (1 - clamped) * maxSag;
+  const dash = slack ? '6 4' : null;
   const x1 = 6, x2 = W - 6, xm = W / 2;
 
-  const layers = wide
-    ? [
-        [cols[0], 7.5, 0.22, sag + 4],
-        [cols[1], 4.2, 0.58, sag + 1],
-        [cols[2], 2.2, 0.95, sag - 1],
-        [goldCol, 1.35, 0.88, sag + 0.5],
-        [cols[3], 1.0, 0.8, sag - 2.5],
-      ]
-    : [
-        [cols[0], 4.5, 0.24, sag + 2],
-        [cols[1], 2.4, 0.72, sag],
-        [cols[2], 1.4, 0.96, sag - 0.8],
-        [goldCol, 0.9, 0.85, sag + 0.4],
-      ];
+  const layers = [
+    [cols[0], 4.5, 0.24, sag + 2],
+    [cols[1], 2.4, 0.72, sag],
+    [cols[2], 1.4, 0.96, sag - 0.8],
+    [goldCol, 0.9, 0.85, sag + 0.4],
+  ];
 
   layers.forEach(([stroke, sw, op, s]) => {
     const attrs = {
@@ -204,23 +196,23 @@ function buildCatenarySVG(c, agent, wide, isNight) {
   // Midpoint settlement mark: raspberry kink on slack inference, subtle marigold tie on taut
   const midY = yPin + sag * 0.5;
   if (slack) {
-    const kw = wide ? 14 : 9, kh = wide ? 8 : 5;
+    const kw = 9, kh = 5;
     svg.append(svgEl('path', {
       d: `M${xm - kw},${midY} L${xm - kw / 2},${midY - kh} L${xm},${midY + kh} L${xm + kw / 2},${midY - kh} L${xm + kw},${midY}`,
-      fill: 'none', stroke: kinkCol, 'stroke-width': wide ? '2.4' : '1.8',
+      fill: 'none', stroke: kinkCol, 'stroke-width': '1.8',
       'stroke-linecap': 'round', 'stroke-linejoin': 'round',
     }));
   } else if (clamped >= 0.82) {
-    const r = wide ? 4.5 : 3;
+    const r = 3;
     svg.append(svgEl('path', {
       d: `M${xm - r * 2.2},${midY} C${xm - r},${midY - r * 2} ${xm + r},${midY - r * 2} ${xm + r * 0.4},${midY} S${xm - r},${midY + r * 1.6} ${xm + r * 2.2},${midY}`,
-      fill: 'none', stroke: kinkCol, 'stroke-width': wide ? '2.2' : '1.6', 'stroke-linecap': 'round',
+      fill: 'none', stroke: kinkCol, 'stroke-width': '1.6', 'stroke-linecap': 'round',
     }));
   }
 
   svg.append(
-    svgEl('circle', { cx: x1, cy: yPin, r: wide ? '3.8' : '2.6', fill: pinCol }),
-    svgEl('circle', { cx: x2, cy: yPin, r: wide ? '3.8' : '2.6', fill: pinCol })
+    svgEl('circle', { cx: x1, cy: yPin, r: '2.6', fill: pinCol }),
+    svgEl('circle', { cx: x2, cy: yPin, r: '2.6', fill: pinCol })
   );
   return svg;
 }
@@ -270,7 +262,6 @@ kit.registerTheme({
     reader: 'Cloth',
     studio: 'Drafting cloth',
     'human-memory': 'Selvedge',
-    'agent-memory': 'Tension bay',
     discovery: 'Knots',
     graph: 'Silk room',
   },
@@ -395,10 +386,8 @@ kit.registerTheme({
       }
       const agentHost = conf.closest('[data-agent]');
       const agent = (agentHost && agentHost.dataset.agent) || 'claude';
-      const wide = ctx.surface === 'agent-memory';
-      if (wide) bar.classList.add('sv-cat-wide');
       bar.innerHTML = '';
-      bar.append(buildCatenarySVG(c, agent, wide, isNight));
+      bar.append(buildCatenarySVG(c, agent, isNight));
     });
 
     // 3. Discoveries: greyscale-safe knot status glyphs on list rows & title
