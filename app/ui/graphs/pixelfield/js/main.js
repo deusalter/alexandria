@@ -186,7 +186,6 @@ function refreshGeometry() {
   if (N === 0) {
     world = { x0: -500, y0: -500, x1: 500, y1: 500, fx0: -500, fx1: 500, fy0: -500, fy1: 500, mx0: -500, mx1: 500, my0: -500, my1: 500 };
     bounds = [-670, -670, 1340, 1340];
-    STUBW = 50;
     grid = { cell: 24, gw: 1, gh: 1, head: new Int32Array(1).fill(-1), nxt: new Int32Array(0), x0: -500, y0: -500 };
     return;
   }
@@ -195,7 +194,7 @@ function refreshGeometry() {
   world = { x0, y0, x1, y1 };
   { const xs = Float32Array.from(X).sort(), ys = Float32Array.from(Y).sort(), q = (a, p) => a[Math.floor((a.length - 1) * p)];
     world.fx0 = q(xs, 0.01); world.fx1 = q(xs, 0.99); world.fy0 = q(ys, 0.01); world.fy1 = q(ys, 0.99); }
-  const pad = 170, w = Math.max(1, x1 - x0, y1 - y0) + pad * 2;
+  const pad = Math.max(170, FS2 * 4), w = Math.max(1, x1 - x0, y1 - y0) + pad * 2;
   bounds = [(x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - w / 2, w, w];
   const sx = new Float64Array(C), sy = new Float64Array(C), sw = new Float64Array(C);
   for (let i = 0; i < N; i++) { const c = comm[i], w2 = 0.3 + T.nodeWeight[i]; sx[c] += X[i] * w2; sy[c] += Y[i] * w2; sw[c] += w2; }
@@ -215,7 +214,6 @@ function refreshGeometry() {
     }
     world.mx0 = Math.min(x0 - 24, mx0); world.mx1 = Math.max(x1 + 24, mx1);
     world.my0 = Math.min(y0 - 24, my0); world.my1 = Math.max(y1 + 24, my1); }
-  { const cs = CL.map((c) => c.core).sort((p, q) => p - q); STUBW = Math.max((cs[cs.length >> 1] || 20) * 2.4, FS2 * 3.0); }
   // spatial grid for picking
   const cell = 24, gw = Math.max(1, Math.ceil((x1 - x0) / cell) + 1), gh = Math.max(1, Math.ceil((y1 - y0) / cell) + 1);
   const head = new Int32Array(gw * gh).fill(-1), nxt = new Int32Array(N);
@@ -306,7 +304,7 @@ function* findWays() {
   Object.assign(AGG, { cell, page: own, z: z0 });
   const found = yield* lay({
     books: CL, cell, box: { x: home.x - w / 2 / z0, y: home.y - (h / 2 + foot() / 2) / z0, w: w / z0, h: h / z0 }, shut: own ? [[own[0] - room, own[1] - room, own[2] + room, own[3] + room]] : [],
-    most: MANY ? 14 : 60, pairs: AGG.ties.map((o) => ({ a: o.a, b: o.b, n: o.n + 2 * (o.strands.find((s) => s.red)?.n || 0) })),
+    ...(MANY ? { most: 16, far: 1.6, cross: false } : C > 7 ? { most: 10, far: 1.7 } : {}), pairs: AGG.ties.map((o) => ({ a: o.a, b: o.b, n: o.n + 2 * (o.strands.find((s) => s.red)?.n || 0) })),
     land: toneOn, hidden: (x, y) => { for (let k = 1; k <= 6; k++) if (toneOn(x, y + k * up) > TONES[k]) return true; return false; },
   });
   AGG.ties.forEach((o, k) => { o.way = found[k]; });
@@ -366,7 +364,7 @@ function traces(station, count, laid) {
   const rv = [], tv = [], mean = (red) => Math.max(red ? 3 : 9, 0.5 * Math.max(0, ...AGG.ties.map((o) => (o.way && o.strands.find((s) => s.red === red)?.n) || 0))), half = [mean(false), mean(true)];
   for (const o of AGG.ties) {
     if (!o.way) continue;
-    const vs = o.verts = bend(o), there = o.strands.map(count), whole = vs.reduce((n, q, i) => n + (i ? Math.hypot(q[0] - vs[i - 1][0], q[1] - vs[i - 1][1]) : 0), 0), { x: ax, y: ay } = CL[o.a], { x: bx, y: by } = CL[o.b];
+    const vs = o.verts = bend(o), there = o.strands.map(count), whole = vs.reduce((n, q, i) => n + (i ? Math.hypot(q[0] - vs[i - 1][0], q[1] - vs[i - 1][1]) : 0), 0);
     o.strands.forEach((s, q) => {
       const n = there[q]; if (!n) return;
       const beside = !s.red && o.strands.some((t, k) => t.red && there[k]);
@@ -376,11 +374,11 @@ function traces(station, count, laid) {
         const [x0, y0] = vs[i], [x1, y1] = vs[i + 1], len = Math.hypot(x1 - x0, y1 - y0); if (len < 1e-6) continue;
         const axis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1, pk = thick + 4 * axis + 8 * dir + 16 * (s.red ? 0 : beside ? 2 : 1), a = clamp((from - arc) / len, 0, 1), b = clamp((to - arc) / len, 0, 1);
         // at a corner both pieces keep their distance to the other strand, and meet
-        if (b > a) rv.push(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, arc + len * a, pk + (i > 0 && a === 0 ? 64 : 0), ax, ay, bx, by, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b, arc + len * b, pk + (i + 2 < vs.length && b === 1 ? 64 : 0), ax, ay, bx, by);
+        if (b > a) rv.push(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, arc + len * a, pk + (i > 0 && a === 0 ? 64 : 0), x0 + (x1 - x0) * b, y0 + (y1 - y0) * b, arc + len * b, pk + (i + 2 < vs.length && b === 1 ? 64 : 0));
         arc += len;
       }
-      if (s.red && !MANY) for (const [q0, q1, on] of [[vs[0], vs[1], from <= 0], [vs.at(-1), vs.at(-2), to >= whole]]) {   // where it comes to a coast
-        const d = on && q1 ? Math.hypot(q1[0] - q0[0], q1[1] - q0[1]) : 0, k = d ? Math.min(1, AGG.cell / d) : 0; if (k) tv.push(q0[0] + (q1[0] - q0[0]) * k, q0[1] + (q1[1] - q0[1]) * k, 3, 14);
+      if (s.red) for (const [q0, q1, on] of [[vs[0], vs[1], from <= 0], [vs.at(-1), vs.at(-2), to >= whole]]) {   // where it comes to a coast
+        const d = on && q1 ? Math.hypot(q1[0] - q0[0], q1[1] - q0[1]) : 0, k = d ? Math.min(1, AGG.cell / d) : 0; if (k) tv.push(q0[0] + (q1[0] - q0[0]) * k, q0[1] + (q1[1] - q0[1]) * k, MANY ? 1 : 3, 14);
       }
     });
   }
@@ -445,7 +443,6 @@ const seenAt = (v, i) => { const [x, y] = toBuf(v, X[i], Y[i]); return [x, hill.
 
 // ------------------------------------------------------------------ renderer
 const canvas = $('#gl');
-let STUBW = 50;   // world length of a mid-zoom trace stub, from its motif centre
 let AGG_MS = 0;   // time spent building the aggregates (bundles, traces, currents), read by __pf.aggMs
 let R;
 try { R = await Renderer.open(); }
@@ -557,9 +554,8 @@ function semantics(r, P) {
   const flowW = P >= 4 ? (1 - smooth(0.55, 1.05, L2) * 0.32) : (P === 2 ? 0.56 * (1 - smooth(1.65, 2.35, L2)) : 0);
   const routes = P >= 2 ? 1 : 0, flowCell = Math.max(2, Math.round(cellCss / P));
   const maxLen = Math.hypot(Wc, Hc) * (P >= 4 ? 0.12 : P === 2 ? 0.16 : 0.24);   // css px: longer lines print as stubs
-  const routeCull = P === 2;
   // keep motif titles solid throughout 1:4 and 1:2; fade across 1:2 -> 1:1 where the 1:1 motif header takes over
-  return { fieldW, showCount, edgeCount, bridgeCount, maxLen, sizeMin, sizeK, titleFade: 1 - smooth(2.25, 2.62, L2), L2, flowW, routes, flowCell, routeCull };
+  return { fieldW, showCount, edgeCount, bridgeCount, maxLen, sizeMin, sizeK, titleFade: 1 - smooth(2.25, 2.62, L2), L2, flowW, routes, flowCell };
 }
 /** The same, for the scene where it is printed finer than what is written on it: nothing of it becomes smaller. */
 function printed(sem, P) {
@@ -1157,10 +1153,16 @@ function drawOverlay(v, sem, now) {
       const bw = Math.ceil((rawB.w * sc) / K), bh = Math.ceil((rawB.h * sc) / K);
       if (bw > x1 - x0) continue;
       const px = clamp(ex - bw / 2, x0, x1 - bw), py = clamp(ey - bh / 2, y0, y1 - bh), page = own?.map((n) => n * dpr / v.pd);
-      // beside the page of your notes, where it would lie on that
-      const places = [[px, py], ...(page ? [[page[0] - bw - 2, py], [page[2] + 2, py], [px, page[1] - bh - 2], [px, page[3] + 2]] : [])];
-      const q = places.filter(([a, b]) => a >= x0 && b >= y0 && a + bw <= x1 && b + bh <= y1).map(([a, b]) => [Math.round(a), Math.round(b)])
+      // beside the page of your notes, where it would lie on that; and where that takes up the whole side, the nearest free place round the margin
+      const open = (places) => places.filter(([a, b]) => a >= x0 && b >= y0 && a + bw <= x1 && b + bh <= y1).map(([a, b]) => [Math.round(a), Math.round(b)])
         .map(([a, b]) => [a - 1, b - 1, a + bw + 1, b + bh + 1]).find((r) => !hit(r));
+      const round = () => {
+        const all = [], step = 6 * s;
+        for (let a = x0; a <= x1 - bw; a += step) all.push([a, y0], [a, y1 - bh]);
+        for (let b = y0; b <= y1 - bh; b += step) all.push([x0, b], [x1 - bw, b]);
+        return all.sort((m, n) => Math.hypot(m[0] - px, m[1] - py) - Math.hypot(n[0] - px, n[1] - py));
+      };
+      const q = open([[px, py], ...(page ? [[page[0] - bw - 2, py], [page[2] + 2, py], [px, page[1] - bh - 2], [px, page[3] + 2]] : [])]) || open(round());
       if (!q) continue;
       const x = q[0] + 1, y = q[1] + 1;
       occ.push(q); letterOcc.push(q); state.atEdge.push(q);
@@ -2212,7 +2214,7 @@ function frame(now, dt, wind) {
   const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     night: !!pal().dark, swell: -Math.floor(decoTime * 12) / 260, far: shownP >= 4, fine: fine < shownP ? 2 : shownP < 4 ? 1 : 0,
     maxLen: sem.maxLen * dpr / gv.pd, edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: gs.sizeMin, sizeK: gs.sizeK, g1: FG1, g2: FG2, coast: true, marks,
-    flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: gs.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
+    flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: gs.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
   const L1 = R.level(gv.pd, Wd, Hd, `at ${shownP}`); L1.P = gv.pd;   // two grains can be printed alike, and are shown one over the other
   R.drawScene(L1, { ...common, ...gv });
@@ -2221,7 +2223,7 @@ function frame(now, dt, wind) {
     const g0 = grain(prevShownP), v0 = viewFor(g0), s0 = printed(semantics(state.loaded ? r : 1, prevShownP), prevShownP); v0.step = prevShownP >= 4 ? stepIn(v0) : 0;
     L0 = R.level(v0.pd, Wd, Hd, `at ${prevShownP}`); L0.P = v0.pd;
     const m0 = marks.map((m) => { const k = v0.scale / gv.scale; return { ...m, x: Math.floor((m.x - gv.hx) * k + v0.hx) + 0.5, y: Math.floor((m.y - gv.hy) * k + v0.hy) + 0.5 }; });
-    R.drawScene(L0, { ...common, ...v0, far: prevShownP >= 4, fine: g0 < prevShownP ? 2 : prevShownP < 4 ? 1 : 0, fieldW: s0.fieldW, showCount: state.loaded ? s0.showCount : 0, edgeCount: state.loaded ? s0.edgeCount : 0, bridgeCount: state.loaded ? s0.bridgeCount : 0, sizeMin: s0.sizeMin, sizeK: s0.sizeK, marks: m0, flowW: common.flowW ? s0.flowW : 0, flowCell: s0.flowCell, routes: common.routes ? s0.routes : 0, routeCull: s0.routeCull });
+    R.drawScene(L0, { ...common, ...v0, far: prevShownP >= 4, fine: g0 < prevShownP ? 2 : prevShownP < 4 ? 1 : 0, fieldW: s0.fieldW, showCount: state.loaded ? s0.showCount : 0, edgeCount: state.loaded ? s0.edgeCount : 0, bridgeCount: state.loaded ? s0.bridgeCount : 0, sizeMin: s0.sizeMin, sizeK: s0.sizeK, marks: m0, flowW: common.flowW ? s0.flowW : 0, flowCell: s0.flowCell, routes: common.routes ? s0.routes : 0 });
   }
   // palette wipe (decoration): a scan from the top at twelve steps a second
   let wipe = 1e9;
@@ -2236,7 +2238,7 @@ function frame(now, dt, wind) {
   if (((state.loupe && state.pointer && !state.ambient) || devOn) && !L0 && state.loaded && shownP > 1) {
     const fp = shownP / 2, vf = viewFor(fp), sf = semantics(r * 1.0001, fp);
     LF = R.level(Pdev(fp), Wd, Hd, 'glass'); LF.P = Pdev(fp);
-    R.drawScene(LF, { ...common, ...vf, far: fp >= 4, fine: fp < 4 ? 1 : 0, fieldW: sf.fieldW, showCount: sf.showCount, edgeCount: sf.edgeCount, bridgeCount: sf.bridgeCount, sizeMin: sf.sizeMin, sizeK: sf.sizeK, marks: [], flowW: common.flowW ? sf.flowW : 0, flowCell: sf.flowCell, routes: common.routes ? sf.routes : 0, routeCull: false });
+    R.drawScene(LF, { ...common, ...vf, far: fp >= 4, fine: fp < 4 ? 1 : 0, fieldW: sf.fieldW, showCount: sf.showCount, edgeCount: sf.edgeCount, bridgeCount: sf.bridgeCount, sizeMin: sf.sizeMin, sizeK: sf.sizeK, marks: [], flowW: common.flowW ? sf.flowW : 0, flowCell: sf.flowCell, routes: common.routes ? sf.routes : 0 });
     if (state.loupe && state.pointer && !state.ambient) loupe = [state.pointer[0] * dpr, state.pointer[1] * dpr, 120 * dpr];
   }
   const arrU = { dev: LF ? devOn : null, mask: arrMaskScreen(v), plate: state.original ? 0 : (ARR.st.plate || 0) };
@@ -3377,7 +3379,7 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
   shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
   /** How high the highest land is seen, and the ways between the books as they lie in the window. */
-  high: () => 6 * hill.css, ways: () => AGG.ties.map((o) => ({ of: [CL[o.a].name, CL[o.b].name], n: o.n, way: o.way && o.verts.map(([x, y]) => toBuf(state.view, x, y).map((b) => bufToCss(state.view, b))) })),
+  high: () => 6 * hill.css, notes: () => notesAt?.() || null, ways: () => AGG.ties.map((o) => ({ of: [CL[o.a].name, CL[o.b].name], n: o.n, way: o.way && o.verts.map(([x, y]) => toBuf(state.view, x, y).map((b) => bufToCss(state.view, b))) })),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
 resize();
 $('#nN').textContent = fmt(N); $('#nE').textContent = fmt(E); $('#nC').textContent = C; $('#seed').textContent = String(SEED).padStart(4, '0');
@@ -3416,6 +3418,7 @@ const sched = createRest({
 mine.place(page({
   lies: (where, onMap) => { notesAt = where; pageAt = onMap; },
   eye: () => ({ x: cam.x, y: cam.y, z: zoom(), w: Wc, h: Hc, home: z0 }), ink: pal,
+  sea: () => ({ x: home.x, y: home.y - foot() / 2 / z0, w: (Wc - 56) / z0, h: (Hc - foot() - 44) / z0 }),
   clouds: () => (state.loaded ? CL.map((c) => ({ x: c.x, y: c.y, r: Math.max(c.r, c.core) + FS2 * 0.8 })) : null),
   bring: (own, free, books, unit) => bringPoints([...own, ...books.map((i) => [X[i], Y[i]])], free, 13 / unit),
 }), { after: canvas, sched });

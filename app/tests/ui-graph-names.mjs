@@ -59,7 +59,7 @@ async function look(srv, [width, height], least, arranged) {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.setDefaultTimeout(90000);
-  await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1`);
+  await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1&deco=0`); // without the dust and the swell on the water
   await page.waitForFunction(n => window.graph?.resting?.() && window.__pf.titles().length >= n, least);
   if (arranged) {
     must(

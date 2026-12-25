@@ -46,7 +46,7 @@ for (const [count, r, least, shut] of [[4, 90, 1, [[560, 250, 700, 400]]], [13, 
       }
     }
   }
-  const open = (q) => given.land(...q) <= 0.07; // on their own land ways may meet
+  const open = (q) => given.land(...q) <= 0.07 && !given.books.some((b) => Math.abs(b.x - q[0]) <= CELL / 2 && Math.abs(b.y - q[1]) <= CELL / 2); // on their own land ways may meet, and at a book smaller than a lane
   laid.forEach((o, i) => laid.slice(i + 1).forEach((u) => {
     for (const p of pieces(o.way)) for (const q of pieces(u.way)) {
       if (flat(p) === flat(q)) {

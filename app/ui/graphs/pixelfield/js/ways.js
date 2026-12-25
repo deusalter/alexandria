@@ -2,11 +2,11 @@
 // its own, takes a lane to itself, and crosses another only where there is no way round, straight across and never at a bend.
 
 const STEP = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-const TURN = 3, CROSS = 4, NEAR = 1.2, HID = 4, FAR = 1.6; // a bend, a crossing, a step along a coast, one behind a hill; and how much longer than straight it may be
+const TURN = 3, CROSS = 4, NEAR = 1.2, HID = 4; // a bend, a crossing, a step along a coast, one behind a hill
 
 /** land(x, y): how much land is there, 0 to 1; hidden(x, y): whether a hill stands before it. books: [{ x, y }]; pairs:
-    [{ a, b, n }], the strongest first where not all find a way; shut: [[x0, y0, x1, y1]…] is kept free. Gives each pair its corners [[x, y]…], or null; a generator, so that it can be done a little at a time. */
-export function* lay({ books, pairs, land, hidden = () => false, shut = [], cell, box, most = 60, shore = 0.07 }) {
+    [{ a, b, n }], the strongest first where not all find a way; far: how much longer than straight one may be; cross: whether one may cross another; shut: [[x0, y0, x1, y1]…] is kept free. Gives each pair its corners [[x, y]…], or null; a generator, so that it can be done a little at a time. */
+export function* lay({ books, pairs, land, hidden = () => false, shut = [], cell, box, most = 60, far = 2.4, cross = true, shore = 0.07 }) {
   const W = Math.max(8, Math.floor(box.w / cell)), H = Math.max(8, Math.floor(box.h / cell)), x0 = box.x - ((W * cell) - box.w) / 2, y0 = box.y - ((H * cell) - box.h) / 2;
   const mid = (c) => [x0 + ((c % W) + 0.5) * cell, y0 + (Math.floor(c / W) + 0.5) * cell], at = (x, y) => Math.floor((y - y0) / cell) * W + Math.floor((x - x0) / cell);
   // whose land a cell is (−1: the sea). A coast belongs to the nearest book.
@@ -36,7 +36,7 @@ export function* lay({ books, pairs, land, hidden = () => false, shut = [], cell
         if (t === (d + 2) % 4 || (sea && t !== d && used[c])) continue; // it does not turn back, nor bend where another goes
         const nx = x + STEP[t][0], ny = y + STEP[t][1]; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const n = ny * W + nx, own = whose[n] === p.a || whose[n] === p.b; if (whose[n] !== -1 && !own) continue;
-        const run = t % 2 ? 2 : 1; if (whose[n] < 0 && (used[n] & 4 || used[n] & run)) continue;
+        const run = t % 2 ? 2 : 1; if (whose[n] < 0 && (used[n] & 4 || used[n] & run || (used[n] && !cross))) continue;
         if (whose[c] === p.a && whose[n] < 0 && used[n]) continue; // where it puts out no other passes
         see(n * 4 + t, v + (own ? 0.4 : 1) + (t === d || !v ? 0 : TURN) + (whose[n] < 0 && used[n] ? CROSS : 0) + (coast[n] && whose[c] !== p.a ? NEAR : 0) + (hid[n] && whose[n] < 0 ? HID : 0), s);
       }
@@ -50,7 +50,7 @@ export function* lay({ books, pairs, land, hidden = () => false, shut = [], cell
   const anew = () => { used.fill(0); for (const cells of found.values()) mark(cells); };
   for (let turn = 0; turn < 3; turn++) for (const k of chosen) { // twice more: each may find a better one now that the others lie
     if (found.delete(k)) anew();
-    const cells = find(pairs[k]); if (cells && cells.length <= 6 + FAR * long(pairs[k]) / cell) { found.set(k, cells); mark(cells); }
+    const cells = find(pairs[k]); if (cells && cells.length <= 6 + far * long(pairs[k]) / cell) { found.set(k, cells); mark(cells); }
     yield;
   }
   return pairs.map((_, k) => {
