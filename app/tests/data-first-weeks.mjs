@@ -38,6 +38,8 @@ async function run() {
     await importBuffer(dir, Buffer.from(BONES), 'bones.md');
     await write('memory/notes/Vault/Letters.md', '# Letters\n\nThe vertebræ of Cæsar lay by the Straße. We read about it, and so did O’Brien.\n');
     await write('memory/notes/Vault/Œuvres.md', '# Œuvres\n\nA list.\n');
+    await write('memory/notes/Vault/Harbour.md', 'The mill was shut that year, and no one spoke of it; people came and went, and boats lay at anchor under a grey sky for weeks. A farolim burned.\n');
+    for (let i = 0; i < 265; i++) await write(`memory/notes/Zoo/${i}.md`, i % 53 ? 'One quokka sat.\n' : 'We went to quokkaville.\n');
     for (const [name, [head]] of Object.entries(DAYS)) await write(`memory/yours/${name}`, `${head}A few words of the day, enough to stand.\n`);
     srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
     const get = async (url) => { const res = await fetch(`http://127.0.0.1:${srv.port}${url}`, { headers: { 'X-Alexandria-Token': srv.token } }); assert.equal(res.status, 200, url); return res.text(); };
@@ -60,6 +62,16 @@ async function run() {
       for (const q of ['oeuvres', 'oeuv', 'Œuv']) assert.deepEqual(await inNotes(q), ['Œuvres'], q);
       const { match } = JSON.parse(await get('/api/notes/list?q=vertebrae')).notes[0];
       assert.equal(match.text.slice(match.start, match.end), 'vertebræ', 'and shown where it says it');
+    });
+
+    await check('a note is shown where it has the word that tells, not at the first "the"', async () => {
+      for (const q of ['the farolim', '"the" farolim', 'it was the farolim']) { const { match } = JSON.parse(await get('/api/notes/list?q=' + encodeURIComponent(q))).notes[0]; assert.equal(match.text.slice(match.start, match.end), 'farolim', `${q}: ${JSON.stringify(match)}`); }
+      const { match } = JSON.parse(await get('/api/notes/list?q=the&folder=Vault')).notes[0]; assert.equal(match.text.slice(match.start, match.end).toLowerCase(), 'the', 'when nothing else is typed it is looked for');
+    });
+
+    await check('a word finds the notes where it is whole and then those where it goes on, and none is lost among many', async () => {
+      const { notes, total } = JSON.parse(await get('/api/notes/list?limit=500&q=quokka')), said = notes.map((note) => /quokkaville/.test(note.match.text));
+      assert.equal(total, 265); assert.equal(notes.length, 265); assert.ok(said.slice(0, 260).every((x) => !x) && said.slice(260).every(Boolean), 'they stand mixed');
     });
 
     await check('a note called so comes before those that only say it', async () => {
