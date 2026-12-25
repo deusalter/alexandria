@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Moving in from Obsidian again: each folder is proposed where you sent it the last time, so that nothing comes twice and what you left behind stays there.
+// Moving in from Obsidian again: each folder is proposed where what is in it went before, so that nothing comes twice.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,9 +22,35 @@ try {
   await move({ '': 'notes', Books: 'notes', Daily: 'notes', Secret: 'exclude', Tales: 'notes', Thoughts: 'daybook' });
   put('Later/01 One.md'); put('Later/02 Two.md'); put('Later/03 Three.md'); put('Secret/New.md');
   const dry = await look(), now = to(dry);
-  assert.deepEqual(now, { '': 'notes', Books: 'notes', Daily: 'notes', Later: 'manuscript', Secret: 'exclude', 'Secret/Deep': 'exclude', Tales: 'notes', Thoughts: 'daybook' });
+  assert.deepEqual(now, { '': 'notes', Books: 'notes', Daily: 'notes', Later: 'manuscript', Secret: 'notes', 'Secret/Deep': 'notes', Tales: 'notes', Thoughts: 'daybook' });
   const report = await move(now);
-  assert.deepEqual([report.copied, report.updated, report.unchanged, report.excluded, report.errors], [3, 0, 9, 3, []]);
+  assert.deepEqual([report.copied, report.updated, report.unchanged, report.excluded, report.errors], [6, 0, 9, 0, []]);
+  // As the page sends it: only the folders that go elsewhere than the one they are in.
+  const short = async () => {
+    const chosen = new Map(), at = (p) => { for (let f = p; ; f = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '') { if (chosen.has(f)) return chosen.get(f); if (!f) return 'notes'; } };
+    for (const f of (await look()).folders) if (f.suggest !== at(f.path)) chosen.set(f.path, f.suggest);
+    if (!chosen.has('')) chosen.set('', 'notes');
+    return move(Object.fromEntries(chosen));
+  };
+  for (const day of ['21', '22', '23']) {
+    put(`Daily/2026-11-${day}.md`);
+    const again = await short();
+    assert.deepEqual([again.copied, again.daybookEntries, again.conflicts, again.errors], [1, 0, [], []], day);
+    assert.equal(to(await look()).Daily, 'notes', day);
+  }
+  // Loose notes that went to your days, a folder kept as proposed that gets numbered notes, and a novel with a picture beside its parts.
+  const other = path.join(tmp, 'other');
+  fs.renameSync(vault, path.join(tmp, 'first'));
+  fs.mkdirSync(other);
+  for (const f of ['Rain.md', 'Slips/Thought.md', 'Slips/Another.md', 'Novel/map.png', 'Novel/Part one/01 Bell.md', 'Novel/Part one/02 Rope.md', 'Novel/Part one/03 Tide.md']) put(f);
+  const archive2 = other, look2 = () => dryRunObsidianVault(archive2, { vaultPath: vault });
+  fs.mkdirSync(archive2, { recursive: true });
+  await importObsidianVault(archive2, { vaultPath: vault, folders: [{ path: '', action: 'daybook' }, { path: 'Slips', action: 'notes' }, { path: 'Novel', action: 'manuscript' }] });
+  for (const n of ['01 One', '02 Two', '03 Three', '04 Four']) put(`Slips/${n}.md`);
+  put('Novel/Part one/04 Lamp.md');
+  assert.deepEqual(to(await look2()), { '': 'daybook', Novel: 'manuscript', 'Novel/Part one': 'manuscript', Slips: 'notes' });
+  await closeNoteIndex(archive2);
+  await closeArchiveIndex(archive2);
   console.log('PASS each folder is proposed where it went before, and a new one by what is in it');
 } catch (e) {
   failed++;

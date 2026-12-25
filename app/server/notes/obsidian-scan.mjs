@@ -1330,15 +1330,27 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     }
   }
 
+  /** Where most of these files went in an earlier move. Files beside your notes, as pictures, say it only where there are no notes. */
+  const wentTo = (files) => {
+    const notes = files.filter((f) => f.isNote && vaultManifest[f.relPath]), count = new Map();
+    for (const f of notes.length ? notes : files) {
+      const to = vaultManifest[f.relPath]?.action;
+      if (to && to !== 'exclude') count.set(to, (count.get(to) || 0) + 1);
+    }
+    return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  };
+  /** What you said of this very folder, when a copy was stopped before it came to it. One you left behind is offered again. */
+  const explicit = (folder) => (said.get(folder) !== 'exclude' && folder ? said.get(folder) : null);
+
   // Determine suggested action per folder
   const suggestionByFolder = new Map();
   for (const fp of orderedFolders) {
     const direct = directByFolder.get(fp) || [];
     const subtree = subtreeByFolder.get(fp) || [];
     let its = holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree);
-    // A folder goes where you sent it before: what came as notes would come a second time as days, and what you left behind stays there.
-    const before = its.suggest === 'templates' ? undefined : chosenBefore.get(fp), files = direct.length ? direct : subtree;
-    if (before && before !== its.suggest && (before === 'exclude' ? files.every((f) => !vaultManifest[f.relPath]) : files.some((f) => vaultManifest[f.relPath]?.action === before))) its = { suggest: before, chapters: null };
+    // A folder goes where what is in it went before: notes would come a second time as days.
+    const before = its.suggest === 'templates' ? null : wentTo(direct.filter((f) => f.isNote)) || wentTo(subtree) || explicit(fp);
+    if (before && before !== its.suggest) its = { suggest: before, chapters: null };
     suggestionByFolder.set(fp, its);
   }
 
