@@ -14,7 +14,7 @@ import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
 import { newest } from '../newest.js';
 import { count, toast } from '../pieces.js';
-import { go, replace } from '../router.js';
+import { go, hrefFor, replace } from '../router.js';
 import { store } from '../store.js';
 
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
@@ -52,7 +52,7 @@ function restsOn(evidence) {
 }
 
 /* The chapters of the books it reads, a stroke for each, as the edges of their leaves: filled once read, open while not. */
-function edges(e, { lit = new Set() } = {}) {
+function edges(e) {
   return h(
     'div',
     { class: e.books.length > 6 ? 'lvs long' : 'lvs', 'data-agent': e.agent },
@@ -66,11 +66,34 @@ function edges(e, { lit = new Set() } = {}) {
         h(
           'span',
           { class: 'lvs-all', role: 'img', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
-          states.map((s, i) => h('i', { class: [s, i + 1 === now && 'now', lit.has(book.id + '/' + (i + 1)) && 'lit'].filter(Boolean).join(' ') })),
+          states.map((s, i) => h('i', { class: s + (i + 1 === now ? ' now' : '') })),
         ),
       );
     }),
   );
+}
+
+/* What it read, seen from the side: a leaf's edge for every chapter, in order. Where a claim rests the leaf stands out with
+   its name and the words, and opens in the middle when it is pressed. places: in reading order; at: the open one. */
+function leaves(e, { places = [], at = 0, open }) {
+  const place = p => {
+    const k = places.indexOf(p);
+    return h('button', { type: 'button', class: 'wh-at', 'aria-pressed': String(k === at), onclick: () => open(k) }, h('span', { class: 'wh-in' }, A.get(p.textId)?.title || p.title), ' ', h('span', { class: 'wh-words ' + (/^ms-/.test(p.workId) ? 'mk-you' : 'mk-book') }, p.quote));
+  };
+  return e.books.map(book => {
+    const states = e.chapters.find(c => c.workId === book.id)?.chapters || [],
+      now = e.reading?.workId === book.id ? e.reading.chapter : 0,
+      its = places.filter(p => p.workId === book.id);
+    return h(
+      'div',
+      { class: 'wh-book' + (its.length ? ' has' : ''), role: 'group', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
+      h('p', { class: 'wh-name', 'aria-hidden': 'true' }, nameOf(book)),
+      h('div', { class: 'wh-all' }, states.flatMap((s, i) => {
+        const here = its.filter(p => p.chapter === i + 1);
+        return [h('i', { class: [s, i + 1 === now && 'now', here.length && 'lit'].filter(Boolean).join(' ') }), ...here.map(place)];
+      })),
+    );
+  });
 }
 
 // ---------- all of them ----------
@@ -122,19 +145,23 @@ function one(page, id, chosenId, note) {
   let e = null,
     items = [],
     chosen = null,
-    passage = 0,
+    passage = 0, // which of its places is open, in the order of the book
     more = /^f/.test(chosenId || ''),
     follows = !chosenId && !note, // while it reads, the page shows what came last until you choose
-    book = null; // the leaf on the right
+    wholeQuestion = false, // a long one is held to three lines, so that the answer has room
+    book = null; // the leaf in the middle
   const ask = newest('errand');
   const canvas = threads(),
+    head = h('header', { class: 'du-ask' }),
+    by = h('div', { class: 'du-who l eo-by' }),
     left = h('div', { class: 'eo-said', onscroll: () => tie() }),
-    right = h('div', { class: 'eo-book' }),
+    right = h('div', { class: 'eo-book du-book' }),
+    where = h('nav', { class: 'wh', 'aria-label': 'Where it stands', onscroll: () => tie() }),
     nth = h('span'),
     turner = h('div', { class: 'fd-step eo-turn' }, b('←', () => turn(-1), '', { 'aria-label': 'Previous passage' }), nth, b('→', () => turn(1), '', { 'aria-label': 'Next passage' })),
     spoken = h('p', { class: 'eo-spoken', 'aria-live': 'polite' }),
     foot = h('footer', { class: 'fd-foot' }),
-    spread = h('section', { class: 'eo' }, left, right, canvas, spoken);
+    spread = h('section', { class: 'eo duo-spread' }, head, by, left, right, where, canvas, spoken);
 
   const fetchIt = () =>
     ask('GET', '/api/errands/' + encodeURIComponent(id)).then(
@@ -193,17 +220,27 @@ function one(page, id, chosenId, note) {
     if (scroll) el?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
   const step = k => items.length && choose(items[Math.max(0, Math.min(items.length - 1, items.indexOf(chosen) + k))]);
-  const turn = k => {
-    const n = chosen?.evidence.length || 0;
-    if (n < 2) return;
-    passage = (passage + k + n) % n;
+  /** Its passages as they follow each other in what was read. */
+  const placesOf = x => {
+    const nth = p => e.books.findIndex(b => b.id === p.workId);
+    return [...(x?.evidence || [])].sort((p, q) => nth(p) - nth(q) || p.chapter - q.chapter || p.ref.localeCompare(q.ref, 'en', { numeric: true }) || p.start - q.start);
+  };
+  const openAt = k => {
+    follows = false;
+    passage = k;
     draw();
     spoken.textContent = whichPassage();
   };
-  const whichPassage = () => `Passage ${passage + 1} of ${chosen.evidence.length}, ${chosen.evidence[passage].title}`;
+  const turn = k => {
+    const n = chosen?.evidence.length || 0;
+    if (n > 1) openAt((passage + k + n) % n);
+  };
+  const whichPassage = () => `Passage ${passage + 1} of ${chosen.evidence.length}, ${placesOf(chosen)[passage].title}`;
+  /** Whether the open place is one where a note can stand: in the margin of a book. */
+  const stays = () => !/^ms-/.test(placesOf(chosen)[passage]?.workId || '');
   const decide = state => {
-    if (!chosen?.state || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
-    ask('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r), (spoken.textContent = DONE[state]), takenAgain()), sorry);
+    if (!chosen?.state || chosen.state === state || !stays() || (state === 'taken' && !chosen.supported)) return;
+    ask('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage: chosen.evidence.indexOf(placesOf(chosen)[passage]) }).then(r => (take(r), (spoken.textContent = DONE[state]), takenAgain()), sorry);
   };
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -224,7 +261,7 @@ function one(page, id, chosenId, note) {
         h('span', null, x.text),
       ),
       n ? h('span', { id: 'on-' + x.id, hidden: true }, `Rests on ${restsOn(x.evidence)}. ${isOn ? whichPassage() + '.' : ''}`) : null,
-      isOn && x.state
+      isOn && x.state && (stays() || x.state !== 'open')
         ? h(
             'div',
             { class: 'ec-acts' },
@@ -265,23 +302,44 @@ function one(page, id, chosenId, note) {
     );
   }
   let drawnLeaf = '';
+  let headed = '';
+  function drawHead() {
+    if (headed !== (headed = e.question + wholeQuestion)) {
+      const read = head.querySelector('.du-q')?.scrollTop || 0, held = head.contains(document.activeElement) && document.activeElement.classList.contains('du-more');
+      head.replaceChildren(...[
+        h('h1', { class: 'du-q eo-q mk-you' + (e.question.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : null }, e.question),
+        b('Whole question', () => { wholeQuestion = !wholeQuestion; drawHead(); settle(); }, 'du-more', { 'aria-pressed': String(wholeQuestion), hidden: true }),
+        e.about ? aboutWords(e.about) : null,
+      ].filter(Boolean));
+      if (wholeQuestion) head.querySelector('.du-q').scrollTop = read;
+      fold();
+      if (held) head.querySelector('.du-more').focus({ preventScroll: true });
+    }
+    by.replaceChildren(...[name(e.agent), h('span', { role: 'status' }, e.state === 'done' ? date(e.endedAt) : whereItIs(e)), busy(e) && !e.elsewhere ? b('Stop', () => ask('POST', `/api/errands/${id}/stop`).then(r => (take(r), loadErrands()), sorry)) : null].filter(Boolean));
+  }
+  /** Whether there is more of the question than is shown. */
+  function fold() {
+    const q = head.querySelector('.du-q');
+    if (q) head.querySelector('.du-more').hidden = !wholeQuestion && q.scrollHeight - q.clientHeight < parseFloat(getComputedStyle(q).fontSize) / 2;
+  }
   function draw() {
     const mine = left.querySelector('.ec.on'),
       stood = !follows && mine?.dataset.id === chosen?.id ? mine.getBoundingClientRect().top : null,
       top = left.scrollTop,
-      held = left.contains(document.activeElement) && document.activeElement.textContent,
+      held = [by, left].some(x => x.contains(document.activeElement)) && document.activeElement.textContent,
+      onPlace = where.contains(document.activeElement),
       deciding = !!document.activeElement?.closest('.ec-acts');
-    const lit = new Set((chosen?.evidence || []).map(x => `${x.workId}/${x.chapter}`));
+    const places = placesOf(chosen);
     spread.dataset.agent = e.agent;
     spread.dataset.status = { taken: 'kept', left: 'dismissed' }[chosen?.state] || 'new';
+    drawHead();
+    where.classList.toggle('many', e.books.reduce((n, x) => n + x.chapters, 0) > 80);
+    where.replaceChildren(...leaves(e, { places, at: passage, open: openAt }));
+    if (onPlace) where.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
     left.replaceChildren(
       ...[
-        h('h1', { class: 'eo-q mk-you' + (e.question.length > 110 ? ' long' : '') }, e.question),
-        e.about ? aboutWords(e.about) : null,
-        h('p', { class: 'eo-by' }, name(e.agent), h('span', { role: 'status' }, e.state === 'done' ? date(e.endedAt) : whereItIs(e)), busy(e) && !e.elsewhere ? b('Stop', () => ask('POST', `/api/errands/${id}/stop`).then(r => (take(r), loadErrands()), sorry)) : null),
-        edges(e, { lit }),
         verdict() ? h('p', { class: 'eo-nothing voice', 'data-agent': e.agent }, verdict().text) : null,
-        e.state === 'done' && !e.answer?.claims.length ? h('p', { class: 'eo-nothing' }, e.unread.length ? 'What it read does not answer this.' : e.books.length > 1 ? 'These books do not answer this.' : 'This book does not answer this.') : null,
+        e.state === 'done' && !e.answer?.claims.length ? h('p', { class: 'eo-nothing' }, e.unread.length ? 'What it read does not answer this.' : e.books.length > 1 ? 'These books do not answer this.' : /^ms-/.test(e.books[0]?.id) ? 'Your draft does not answer this.' : 'This book does not answer this.') : null,
         ...items.map(claim),
         rest(),
       ].filter(Boolean),
@@ -290,8 +348,8 @@ function one(page, id, chosenId, note) {
     if (stood != null && busy(e)) left.scrollTop += (left.querySelector('.ec.on')?.getBoundingClientRect().top ?? stood) - stood;
     // A button that has done its work is gone: the keyboard goes on from what stands in its place.
     if (held)
-      ([...left.querySelectorAll('button')].find(x => x.textContent === held) || left.querySelector(deciding ? '.ec.on .ec-acts button' : busy(e) ? '.eo-by button' : '.ec.on .ec-say') || left.querySelector('.ec.on .ec-say, .eo-rest .main'))?.focus({ preventScroll: true });
-    const node = chosen?.evidence[passage],
+      ([...by.querySelectorAll('button'), ...left.querySelectorAll('button')].find(x => x.textContent === held) || (deciding ? left.querySelector('.ec.on .ec-acts button') : busy(e) ? by.querySelector('button') : null) || left.querySelector('.ec.on .ec-say') || left.querySelector('.eo-rest .main'))?.focus({ preventScroll: true });
+    const node = places[passage],
       key = node ? [node.ref, node.start, node.end, passage, chosen.evidence.length].join('/') : 'none';
     if (key !== drawnLeaf || !book) {
       drawnLeaf = key;
@@ -307,9 +365,14 @@ function one(page, id, chosenId, note) {
     settle();
   }
   function showLeaf(node) {
-    const n = chosen?.evidence.length || 0;
-    const its = node || busy(e) ? [] : e.books.map(x => A.get(x.id)).filter(Boolean);
-    book = node ? leaf(node, 'r') : its.length ? closed({ side: 'r', label: 'What it read', things: its.map(spine), href: x => '#reader/' + x }) : h('article', { class: 'leaf r blank' });
+    const n = chosen?.evidence.length || 0,
+      lay = () => {
+        const next = leaf(node, 'l');
+        next.classList.add('mid');
+        return next;
+      };
+    const its = node || busy(e) ? [] : e.books.map(x => A.get(x.id)).filter(Boolean), isMine = x => x.startsWith('ms-');
+    book = node ? lay() : its.length ? closed({ side: 'l', label: 'What it read', things: its.map(x => (isMine(x.id) ? { id: x.id, name: x.title } : spine(x))), href: x => (isMine(x) ? hrefFor(x) : '#reader/' + x) }) : h('article', { class: 'leaf l mid blank' });
     // The passages of a claim belong to the book: they are turned at the foot of its page.
     nth.textContent = `${passage + 1} of ${n}`;
     right.classList.toggle('many', n > 1);
@@ -317,8 +380,8 @@ function one(page, id, chosenId, note) {
     right.replaceChildren(book, ...(n > 1 ? [turner] : []));
     held?.focus({ preventScroll: true });
     if (node) readFor([node]).then(came => {
-      if (!came || !page.isConnected || chosen?.evidence[passage] !== node) return;
-      const read = leaf(node, 'r');
+      if (!came || !page.isConnected || drawnLeaf !== [node.ref, node.start, node.end, passage, n].join('/')) return;
+      const read = lay();
       book.replaceWith(read);
       book = read;
       settle();
@@ -332,25 +395,27 @@ function one(page, id, chosenId, note) {
     }, sorry);
   function settle() {
     if (!spread.isConnected || !book) return;
+    fold();
     if (book.view) settleLeaf(book);
     else book.settle?.();
     tie();
   }
-  /** The thread runs from the claim to its words, for as long as the claim is in sight. */
+  /** One thread runs from the claim to its words, and one to them from their place in the whole, each for as long as it is in sight. */
   function tie() {
     canvas.replaceChildren();
-    const say = left.querySelector('.ec.on .ec-say'),
-      box = spread.getBoundingClientRect();
-    if (!book?.words || !say || !chosen?.evidence.length) return;
-    canvas.setAttribute('width', box.width);
-    canvas.setAttribute('height', box.height);
-    const s = say.getBoundingClientRect(),
-      l = left.getBoundingClientRect(),
-      lines = [...book.words.getClientRects()].filter(x => x.bottom < book.view.getBoundingClientRect().bottom + 2);
-    if (!lines.length || s.bottom < l.top + 12 || s.top > l.bottom - 12 || book.getBoundingClientRect().left < s.right) return;
-    const at = lines[0],
-      y = at.top + at.height / 2;
-    thread(canvas, at.left - 9, y, s.right, Math.max(Math.max(s.top, l.top) + 12, Math.min(y, Math.min(s.bottom, l.bottom) - 12)), 'r');
+    canvas.setAttribute('height', 0); // its old height would hold the page open
+    if (!book?.words || !chosen?.evidence.length) return;
+    const lines = [...book.words.getClientRects()].filter(x => x.bottom < book.view.getBoundingClientRect().bottom + 2);
+    if (!lines.length) return;
+    canvas.setAttribute('width', spread.getBoundingClientRect().width);
+    canvas.setAttribute('height', spread.scrollHeight);
+    const leaf_ = book.getBoundingClientRect(), wide = lines.reduce((x, y) => (y.right > x.right ? y : x));
+    for (const [el, room, side] of [[left.querySelector('.ec.on .ec-say'), left, 'l'], [where.querySelector('[aria-pressed=true]'), where, 'r']]) {
+      const s = el?.getBoundingClientRect(), l = room.getBoundingClientRect();
+      if (!s?.width || s.bottom < l.top + 12 || s.top > l.bottom - 12 || l.top >= leaf_.bottom - 2) continue;
+      const line = side === 'l' ? lines[0] : wide, y = line.top + line.height / 2;
+      thread(canvas, side === 'l' ? line.left - 9 : line.right + 9, y, side === 'l' ? s.right : s.left - 6, Math.max(Math.max(s.top, l.top) + 12, Math.min(y, Math.min(s.bottom, l.bottom) - 12)), side);
+    }
   }
   leave.push(on('errands:changed', fetchIt));
   fetchIt();
