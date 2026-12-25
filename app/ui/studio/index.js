@@ -7,7 +7,7 @@ import { altKey, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { looks, quoted } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
-import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
+import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, unseen, wordsIn } from './text.js';
 import { shownName } from './setting.js';
 import { makeEditor } from './editor.js';
 import { enter } from './keys.js';
@@ -26,7 +26,7 @@ import { draftPage, draftText } from '../aloud/draft.js';
 import { makeReading } from '../aloud/reading.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
 
-const REST = 2400, EDGE = 50, SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
+const REST = 2400, EDGE = 50, SOFT = 36, SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const TYPE = { size: 20, leading: 1.6, chars: 64, curl: true, held: false };
 export const two = (n) => String(n).padStart(2, '0');
 
@@ -104,7 +104,8 @@ export function mount(host, route, ctx) {
   // Without what is never seen of a picture: its caption alone is words. And footnotes, out of sight at the chapter's end, are chosen with their numbers.
   const outOfSight = (text, from, to) => { const { notes } = apart(text), its = notes.length && apart(text.slice(from, to)).shown; return [...hiddenIn(text), ...notes.filter((n) => !its.has(n.id)).map((n) => [n.from, n.to])].sort((x, y) => x[0] - y[0]); };
   const shownIn = (a, b, from, to) => { let out = '', at = from; for (const [x, y] of outOfSight(st().sliceDoc(a, b), from - a, to - a)) if (a + y > at && a + x < to) { out += st().sliceDoc(at, Math.max(at, a + x)); at = a + y; } return at < to ? out + st().sliceDoc(at, to) : out; };
-  const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], [s.body, s.end]].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(shownIn(a, b, Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
+  const read = (s) => { const u = unseen(st(), s); return u ? [[s.body, u.from], [u.to, s.end]] : [[s.body, s.end]]; };   // the words of a chapter without the name said once more that nobody sees
+  const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], ...read(s)].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(shownIn(a, b, Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
 
   // ---- the foot ----
   let telling = 0, sayTimer = 0, numbers = [], yields = []; const AND = '  ·  ';
@@ -127,7 +128,7 @@ export function mount(host, route, ctx) {
   const PANELS = '.desk-panel, .sug-line', opened = () => root.querySelector(`:is(${PANELS}):not([hidden])`), stops = (el) => [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
   const home = () => { const el = opened() || root.querySelector(':is(.people-page, .desk-days):not([hidden])'), to = el && (stops(el).find((x) => x.matches('.pp-list')) || stops(el)[0]); if (to) to.focus({ preventScroll: true }); else view?.focus(); };
   function say(text, act, long) { const on = status.contains(document.activeElement) && document.activeElement.textContent; clearTimeout(sayTimer); status.replaceChildren(text, ...[].concat(act || []).map((x) => h('button', { type: 'button', onclick: () => { hush(); x.fn(); } }, x.word))); foot.classList.add('saying'); fits(foot, status); wake(); const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait(); if (on) { if (act?.word === on) status.querySelector('button').focus(); else home(); } const first = status.querySelector('button'); return () => (first?.isConnected ? first : null); }   // -> while what you can press there still stands, the first of them
-  function hush() { const on = status.contains(document.activeElement); clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); roomy(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); if (on) home(); }
+  function hush() { const on = status.contains(document.activeElement); clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); roomy(); brief(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); if (on) home(); }
 
   // ---- the line of the manuscript, along the very edge: a stretch for each chapter, as long as it is ----
   let spans = [];
@@ -143,8 +144,8 @@ export function mount(host, route, ctx) {
 
   // ---- going somewhere ----
   // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.
-  const air = () => Math.round(geo.line * 2.75);
-  function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air() : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
+  const air = (s) => s?.pos > sections(st()).find((x) => x.kind === 'chapter')?.pos ? Math.round(geo.line * 2.75) : Math.round(geo.H * .7);   // the first page is seen from its upper edge, and a part's name over it
+  function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
   // Coming to the writing with Tab, the caret is where you see it.
   function sight() { if (dead || !shown()) return; const pos = st().selection.main.head, r = view.coordsAtPos(pos), box = page.getBoundingClientRect(); if (r && r.top >= box.top && r.bottom <= box.bottom) return; const a = { pos, how: { y: 'start', yMargin: geo.H * .42 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }
   let kept = null; const spot = () => (kept = { sel: st().selection, top: view.scrollDOM.scrollTop });   // it follows what changes meanwhile
@@ -199,7 +200,7 @@ export function mount(host, route, ctx) {
     desk?.seat();   // what can be done with a citation stands where it can be seen now
   }
   // What is out of sight takes no focus, and a note needs it before the first letter: the margins are there while you write in one.
-  const aside = () => { if (only) root.classList.add('aside'); }, clear = EditorView.scrollMargins.of(() => (only ? { top: EDGE, bottom: EDGE } : null)); /* the line you write is never in the soft edge */ page.addEventListener('focusin', (e) => { if (view?.contentDOM.contains(e.target)) root.classList.remove('aside'); });
+  const aside = () => { if (only) root.classList.add('aside'); }, clear = EditorView.scrollMargins.of(() => (only ? { top: EDGE, bottom: EDGE } : { top: SOFT, bottom: SOFT })); /* the line you write is never in the soft edge */ page.addEventListener('focusin', (e) => { if (view?.contentDOM.contains(e.target)) root.classList.remove('aside'); });
   // Esc closes what you called for, and only then the page alone.
   root.addEventListener('keydown', (e) => { if (!only || e.key !== 'Escape' || e.defaultPrevented || ctx.over?.(e)) return; e.preventDefault(); e.stopPropagation(); if (openNow()) { shut(null); view.focus(); } else onlyPage(false); });
 
@@ -248,7 +249,7 @@ export function mount(host, route, ctx) {
     if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true; if (beside?.holds(e)) return false;
     const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
-    if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (foot.contains(e.target)) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && (sides?.hush(e.target) || desk?.near.hush(e.target))) return true; if (desk?.near.holds(e.target)) return false; if (!only && root.classList.contains('away')) { wake(); return view.hasFocus; } return false; }   // in a note, Esc leads back to the text at once
+    if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (foot.contains(e.target)) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && (sides?.hush(e.target) || desk?.near.hush(e.target))) return true; if (desk?.near.holds(e.target)) return false; const { main } = st().selection, chose = !only && e.target === view.contentDOM && !main.empty; if (chose) view.dispatch({ selection: { anchor: main.head } }); if (!only && root.classList.contains('away')) { wake(); return view.hasFocus; } return chose; }   // in a note, Esc leads back to the text at once; what you had chosen, or Find for you, is let go first and the caret stays
     if (e.key === 'Escape' && e.target === document.body) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } if (only) { onlyPage(false); return true; } if (sides?.hush(page)) return true; }   // what you pressed last has gone, and the panel is still open
     const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
@@ -284,7 +285,7 @@ export function mount(host, route, ctx) {
     sides = makeSides({ printed: desk?.printed, press: desk?.press, placed: desk?.seat, seen: aside, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], letGo: () => ctx.letGo?.(), clear: () => shut(null), furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node, own = told(from, to), nth = own ? open.slice(0, from - (s?.pos ?? 0)).split(own).length : 0; return { nth, el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(own)), near: r.empty, block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
     view.contentDOM.addEventListener('focus', () => { atName(true); if (tabbed) requestAnimationFrame(sight); });
-    const room = { ways: ctx.ways?.(ms.id) || [], host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, goals, want, share, noteDay, num, say, hush, announce: ctx.announce, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
+    const room = { ways: ctx.ways?.(ms.id) || [], everywhere: ctx.everywhere, host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, goals, want, share, noteDay, num, say, hush, announce: ctx.announce, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
     contents = makeContents({ ...room, onClose: (from) => { press(buttons.contents, false); refocus(from); } }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } });
     const out = (what) => (from) => { press(buttons[what], false); refocus(from); };
     later = {
@@ -302,9 +303,9 @@ export function mount(host, route, ctx) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');
     if (words && s) { const i = bodyOf(st(), s).indexOf(words); if (i >= 0) return go(s.body + i, { focus, to: s.body + i + words.length }); }
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
-    const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air() : geo.H * .42 });
+    const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air(inside) : geo.H * .42 });
   }
-  const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && view) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
+  const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && geo) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
 
   return {

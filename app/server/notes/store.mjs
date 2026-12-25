@@ -47,6 +47,7 @@ import {
   rulesIn,
 } from './privacy.mjs';
 import { movedInApp } from './moved-outside.mjs';
+import { openingOf } from './opening.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 // OS-illegal characters (always refused)
@@ -534,6 +535,7 @@ export async function getNotesTree(
           folder,
           SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
           SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(CASE WHEN kind = 'image' THEN 1 ELSE 0 END) AS pictures,
           SUM(words) AS words,
           MAX(mtime_ms) AS max_mtime
         FROM files
@@ -545,6 +547,7 @@ export async function getNotesTree(
           folder,
           SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
           SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(CASE WHEN kind = 'image' THEN 1 ELSE 0 END) AS pictures,
           SUM(words) AS words,
           MAX(mtime_ms) AS max_mtime
         FROM files
@@ -583,6 +586,7 @@ export async function getNotesTree(
         name: childName,
         notes: 0,
         attachments: 0,
+        pictures: 0,
         words: 0,
         maxMtime: 0,
         subFolders: new Set(),
@@ -618,6 +622,7 @@ export async function getNotesTree(
       if (entry) {
         entry.notes += n;
         entry.attachments += a;
+        entry.pictures += Number(r.pictures) || 0;
         entry.words += w;
         if (m > entry.maxMtime) entry.maxMtime = m;
       }
@@ -642,6 +647,7 @@ export async function getNotesTree(
       ...(forAgents ? { open: c.open } : {}),
       folders: c.subFolders.size,
       attachments: c.attachments,
+      pictures: c.pictures,
       words: c.words,
       updated: c.maxMtime > 0 ? new Date(c.maxMtime).toISOString() : null,
       mtimeMs: c.maxMtime || null,
@@ -1899,9 +1905,17 @@ export async function trashPath(archiveDir, relPath) {
   });
 }
 
+/** What is in the trash, the last thrown away first: a note with its first words, a folder with the first of the notes in it. */
 export async function listTrash(archiveDir) {
-  const entries = await readTrashEntries(archiveDir);
-  return { items: [...entries].reverse() };
+  const note = /\.(?:md|markdown|txt)$/i;
+  const items = (await readTrashEntries(archiveDir)).reverse(), at = (e) => path.join(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
+  for (let i = 0; i < items.length; i += 24) {
+    await Promise.all(items.slice(i, i + 24).map(async (e) => {
+      if (e.isDir) e.holds = (await fsp.readdir(at(e)).catch(() => [])).filter((f) => note.test(f)).sort((a, b) => a.localeCompare(b)).slice(0, 8).map((f) => f.replace(note, ''));
+      else if (note.test(e.trashRelPath)) Object.assign(e, await openingOf(at(e), archiveDir));
+    }));
+  }
+  return { items };
 }
 
 /**
