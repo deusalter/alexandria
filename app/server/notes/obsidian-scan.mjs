@@ -681,6 +681,39 @@ export function orderManuscriptChapters(chapterItems, explicitOrder = null) {
   });
 }
 
+// A folder that only says what is in it (Chapters, Draft 3) is not what the book is called: the one round it is.
+const ONLY_SAYS = /^(?:\d+[\s._-]+)?(?:chapters?|drafts?(?:[\s._-]*\d+)?|manuscript|scenes?|text|book|novel|story|writing)$/i;
+export function bookTitle(folder, vaultName) {
+  const names = folder ? folder.split('/') : [];
+  let i = names.length;
+  while (i && ONLY_SAYS.test(names[i - 1].trim())) i--;
+  return names[i - 1] || names.at(-1) || vaultName;   // with nothing round it, what it says is better than the vault's name
+}
+
+const COUNTS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const PART_NAME = new RegExp(`^(?:\\d+[\\s._-]+)?(?:part|book|act)[\\s._-]*(\\d+|[ivxl]+|${COUNTS.join('|')})(?![\\p{L}\\p{N}])[\\s.:_\\u2013\\u2014-]*`, 'iu');
+// "Part Two - The Flood" is the second part, called The Flood; "3 Thaw" is the third.
+export function partName(folder) {
+  const m = PART_NAME.exec(folder), lead = /^(\d+)[\s._-]+/.exec(folder);
+  if (m) { const w = m[1].toLowerCase(), n = /^\d+$/.test(w) ? Number(w) : COUNTS.indexOf(w) + 1 || romanToInt(w); return { n, title: folder.slice(m[0].length).trim() }; }
+  return { n: lead ? Number(lead[1]) : null, title: (lead ? folder.slice(lead[0].length) : folder).trim() };
+}
+
+// The chapters of a book in order, and the folder of its part for each, when every chapter stands in a folder of its own part.
+// Numbers that run through the whole book decide; numbers that begin again in each part are read part by part.
+export function orderWithParts(chapters, ownerFolder, explicitOrder = null) {
+  const sorted = orderManuscriptChapters(chapters, explicitOrder), inside = (c) => (ownerFolder ? c.relPath.slice(ownerFolder.length + 1) : c.relPath);
+  const folderOf = (c) => (inside(c).includes('/') ? inside(c).split('/')[0] : null), folders = [...new Set(sorted.map(folderOf))];
+  if (folders.length < 2 || folders.includes(null)) return { ordered: sorted, parts: [], partOf: () => null };
+  const rank = folders.map((f) => partName(f).n), byNumber = rank.every((n) => n !== null) && new Set(rank).size === rank.length;
+  const throughout = sorted.every((c) => c.order !== null) && new Set(sorted.map((c) => c.order)).size === sorted.length;
+  const inOrder = [...folders].sort((a, b) => (byNumber ? partName(a).n - partName(b).n : naturalCompare(a, b)));
+  const ordered = explicitOrder?.length || throughout ? sorted : inOrder.flatMap((f) => sorted.filter((c) => folderOf(c) === f));
+  const runs = ordered.map(folderOf).filter((f, i, all) => f !== all[i - 1]);
+  if (runs.length !== folders.length) return { ordered, parts: [], partOf: () => null };   // they are not parts if one is within another's run
+  return { ordered, parts: runs.map((f, i) => ({ n: i + 1, title: partName(f).title })), partOf: (c) => runs.indexOf(folderOf(c)) + 1 };
+}
+
 function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
   if (!folderPath) return { suggest: 'notes', chapters: null };
 
@@ -731,14 +764,15 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
       (isMsName && numbered.length >= 1) ||
       (isMsName && noteFiles.length >= 2)
     ) {
-      const ordered = orderManuscriptChapters(
+      const { ordered } = orderWithParts(
         noteFiles.map((f) => ({
           relPath: f.relPath,
           name: f.name,
           stem: f.stem,
           title: cleanChapterTitle(f.stem, f.title),
           order: f.chapterOrder,
-        }))
+        })),
+        folderPath
       );
       return {
         suggest: 'manuscript',

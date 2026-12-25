@@ -2179,6 +2179,31 @@ async function run() {
         closeArchiveIndex(d);
       }
     });
+
+    await check('a book in part folders: its own name, its parts in order, and links to its chapters are not broken', async () => {
+      const vault = path.join(tmpRoot, 'parts-vault'), archive = path.join(tmpRoot, 'parts-archive');
+      const put = async (rel, words) => { const file = path.join(vault, ...rel.split('/')); await fsp.mkdir(path.dirname(file), { recursive: true }); await fsp.writeFile(file, words); };
+      // Numbers that begin again in each part, and parts named in words, which the alphabet would put One, Three, Two.
+      for (const [part, names] of [['Part One - Frost', ['Lamps', 'Salt']], ['Part Two - Flood', ['Water', 'Boats']], ['Part Three - Thaw', ['Mud', 'Home']]])
+        for (const [i, name] of names.entries()) await put(`The Glass Year/Draft 2/${part}/0${i + 1} ${name}.md`, `${name} came.\n`);
+      await put('Plans/Arc.md', 'She leaves in [[01 Water]] and returns in [[02 Home#^end|the end]]. [[Nobody]]\n');
+
+      const report = await importObsidianVault(archive, { vaultPath: vault, folders: [{ path: 'The Glass Year/Draft 2', action: 'manuscript' }] });
+      const meta = JSON.parse(await fsp.readFile(path.join(archive, 'manuscripts', report.manuscripts[0].id, 'manuscript.json'), 'utf8'));
+      assert.equal(meta.title, 'The Glass Year');
+      assert.deepEqual(meta.parts, [{ n: 1, title: 'Frost' }, { n: 2, title: 'Flood' }, { n: 3, title: 'Thaw' }]);
+      assert.deepEqual(meta.chapters.map((c) => `${c.part} ${c.title}`), ['1 Lamps', '1 Salt', '2 Water', '2 Boats', '3 Mud', '3 Home']);
+      assert.deepEqual(report.unresolved.map((u) => u.link), ['[[Nobody]]'], 'only the link to nothing is broken');
+
+      // A chapter written later stands in the part its folder is, and the parts stay as you left them.
+      meta.parts[1].title = 'Flood';
+      await put('The Glass Year/Draft 2/Part Two - Flood/03 Silt.md', 'Silt.\n');
+      await importObsidianVault(archive, { vaultPath: vault, folders: [{ path: 'The Glass Year/Draft 2', action: 'manuscript' }] });
+      const again = JSON.parse(await fsp.readFile(path.join(archive, 'manuscripts', report.manuscripts[0].id, 'manuscript.json'), 'utf8'));
+      assert.deepEqual(again.chapters.map((c) => `${c.part} ${c.title}`), ['1 Lamps', '1 Salt', '2 Water', '2 Boats', '2 Silt', '3 Mud', '3 Home']);
+      closeNoteIndex(archive);
+      closeArchiveIndex(archive);
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(archiveDir);
