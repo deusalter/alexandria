@@ -67,7 +67,7 @@ async function send(k) {
     k.was = text;
     k.late = false;
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
-    emit('notes:changed');
+    emit('notes:changed', { words: true });
   } catch (e) {
     if (e.status === 409 || e.status === 404) again = await beside(k, e.status === 404).catch(() => 4000);
     else again = 4000;
