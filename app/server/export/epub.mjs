@@ -12,7 +12,7 @@ import {
   smartenText,
 } from './markdown-ast.mjs';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
-import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
 const COVER_THEMES = {
@@ -239,6 +239,7 @@ header.chapter-head {
 
 p.chapter-num {
   margin: 0 0 0.55em 0;
+  font-variant-numeric: lining-nums; /* a small old-style 11 reads as II */
   text-indent: 0;
   font-size: 0.85em;
   letter-spacing: 0.16em;
@@ -253,6 +254,7 @@ h1, h2, h3, h4 {
   -webkit-hyphens: none;
   break-after: avoid;
   page-break-after: avoid;
+  text-wrap: balance;
 }
 
 h1 {
@@ -521,6 +523,7 @@ section.part-page {
 
 section.part-page p.part-num {
   text-indent: 0;
+  font-variant-numeric: lining-nums;
   font-size: 0.9em;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -632,6 +635,9 @@ function createChapterRenderContext({ citationStyle, smartTypography, chapterCit
   };
 }
 
+/** Two note marks side by side would be read as one number: a comma stands between them. */
+const apart = (html) => (/<\/a><\/sup>(?:<\/(?:em|strong|del|a|span)>)*$/.test(html) ? '<sup class="fn-mark">,</sup>' : '');
+
 function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true, inLink = false, deferredNotes = null) {
   let out = '';
   for (const node of inlines || []) {
@@ -677,8 +683,8 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
         const again = ctx.numberOf.get(node.label), num = again || ctx.addFootnote(fnBlocks);
         ctx.numberOf.set(node.label, num);
         const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref"${again ? '' : ` id="fnref-${num}"`} href="#fn-${num}">${num}</a></sup>`;
-        if (inLink && deferredNotes) deferredNotes.push(mark);
-        else out += mark;
+        if (inLink && deferredNotes) deferredNotes.push(apart(deferredNotes.join('')) + mark);
+        else out += apart(out) + mark;
       } else {
         out += escapeXml(`[${node.label}]`);
       }
@@ -689,13 +695,14 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
         const noteInlines = cslRunsToInlines(cite.noteRuns || cite.runs || []);
         const num = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }]);
         const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
-        if (inLink && deferredNotes) deferredNotes.push(mark);
+        if (inLink && deferredNotes) deferredNotes.push(apart(deferredNotes.join('')) + mark);
         else {
           out = out.replace(/ +$/, '');
-          out += mark;
+          out += apart(out) + mark;
         }
       } else {
         const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
+        if (cite.takesSpace && runsInto(node.before || '')) out += ' ';
         out += renderInlinesHtml(inlineRuns, ctx, chapterFootnotes, false, inLink, deferredNotes);
       }
     } else if (node.type === 'citation') {
