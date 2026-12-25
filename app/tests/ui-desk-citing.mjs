@@ -118,6 +118,14 @@ const checks = [
     const { p, source } = await open('It was said [@nobody-1900].', [PLATO]); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.lost'); ok((await p.textContent('.src.lost')).includes('@nobody-1900'), 'named'); await p.click('.src.one'); await p.click('.src-acts button:has-text("Remove")');
     await within(async () => !(await source('plato-phaedrus')), 'removed'); await p.click('.read-foot button:has-text("Undo")'); await within(async () => (await source('plato-phaedrus'))?.publisher === 'Clarendon Press', 'as it was');
   }),
+  () => check('a book of your Library is found beside your draft too, and is a source when you choose it', async () => {
+    const { a, p } = await open('Words.', [PLATO]), at = a.dir + '/books/walden'; fs.mkdirSync(at + '/chapters', { recursive: true });
+    fs.writeFileSync(at + '/chapters/01.json', JSON.stringify([{ kind: 'p', text: 'When I wrote the following pages, I lived alone.' }])); fs.writeFileSync(at + '/work.json', JSON.stringify({ id: 'walden', title: 'Walden', author: 'Henry David Thoreau', year: 1854, chapters: [{ id: 'walden-01', n: 1, title: 'Economy' }] }));
+    await within(() => p.evaluate(() => AX.state.archive?.works?.some((w) => w.id === 'walden')), 'the book is on the shelf');
+    await p.keyboard.press('Alt+s'); await p.fill('.src-panel .pp-find', 'wald'); await p.waitForSelector('.src-panel .src.shelf'); equal(await p.locator('.src-panel .src').first().locator('.src-what').textContent(), 'Walden', 'the book stands before a new one');
+    await p.focus('.src-panel .pp-find'); await p.keyboard.press('Enter'); await p.waitForSelector('.src-panel .src.open'); const { sources } = await a.api('GET', '/api/scholar/sources'), mine = sources.filter((s) => s.title === 'Walden');
+    equal([mine.length, mine[0]?.author?.[0]?.family], [1, 'Thoreau'], 'with who wrote it');
+  }),
   () => check('references pasted from another program are added, and nothing asks the network', async () => {
     const { p } = await open('Words.', []); const out = []; p.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1')) out.push(r.url()); }); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-panel .pp-none'); await p.evaluate(() => navigator.clipboard.writeText('@book{ong1982, author={Ong, Walter J.}, title={Orality and Literacy}, year={1982}, publisher={Methuen}, address={London}}')); await p.focus('.src-panel .pp-find'); await p.keyboard.press('Control+v');
     await p.waitForSelector('.src.open:has-text("Orality and Literacy")'); equal(out.filter((u) => !/^(data|blob):/.test(u)), [], 'the network');
