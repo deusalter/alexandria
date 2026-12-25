@@ -12,6 +12,7 @@ const LEADING = 3; // sentences that lead to the one note
 const LONG = 420; // letters of a beginning
 const NOTES = 'memory/notes/';
 const SMALLEST = 4096; // bytes: under that it is an icon
+const readable = (words) => Boolean(words) && !words.includes('\uFFFD'); // not from a file whose letters nobody can read
 
 /** The day an entry stands for: what its head says, or its name. */
 const dayOf = (parsed, rel) => String(parsed.frontMatter?.data?.date || '').slice(0, 10) || /(\d{4}-\d{2}-\d{2})/.exec(rel)?.[1] || '';
@@ -37,19 +38,25 @@ export async function whatArrived(archiveDir) {
     try {
       const date = dayOf(await read(f.destRelPath), f.destRelPath);
       const words = await begins(f.destRelPath);
-      if (words) days.push({ id: f.memoryId, date, begins: words });
+      if (readable(words)) days.push({ id: f.memoryId, date, begins: words });
     } catch {
       // thrown away or moved since: the one before it stands here
     }
   }
 
   const json = async (...at) => JSON.parse(await fsp.readFile(safeResolve(archiveDir, ...at), 'utf8'));
-  /** The first few of what went to one place, one for each `by`; what is not there any more is left out. */
+  /** The first few of what went to one place, one for each `by`, told by the first of its files that is still there. */
   const some = async (action, by, tell) => {
-    const first = new Map();
-    for (const f of came) if (f.action === action && by(f) && (!first.has(by(f)) || f.chapterN < first.get(by(f)).chapterN)) first.set(by(f), f);
-    const all = await Promise.all([...first.values()].map((f) => tell(f).catch(() => null)));
-    return all.filter(Boolean).slice(0, 1 + LATEST);
+    const of = new Map();
+    for (const f of came) if (f.action === action && by(f)) of.set(by(f), [...(of.get(by(f)) || []), f]);
+    const one = async (files) => {
+      for (const f of files.sort((a, b) => (a.chapterN || 0) - (b.chapterN || 0))) {
+        const told = await tell(f).catch(() => null);
+        if (told) return told;
+      }
+      return null;
+    };
+    return (await Promise.all([...of.values()].map(one))).filter(Boolean).slice(0, 1 + LATEST);
   };
   const more = {
     manuscripts: await some('manuscript', (f) => f.manuscriptId, async (f) => ({ id: f.manuscriptId, title: (await json('manuscripts', f.manuscriptId, 'manuscript.json')).title, begins: await begins(f.destRelPath) })),
@@ -88,6 +95,6 @@ export async function whatArrived(archiveDir) {
   const alone = shown ? null : [...files.values()].filter(isPicture).sort(last)[0];
   const picture = shown ? { path: shown.resolved_path, note: { path: shown.source_path, title: files.get(shown.source_path).title } } : alone ? { path: alone.path, note: null } : null;
 
-  const latest = [...files.values()].filter((f) => f.kind === 'markdown' && f.path !== linked?.path && f.opening).sort(last).slice(0, LATEST);
+  const latest = [...files.values()].filter((f) => f.kind === 'markdown' && f.path !== linked?.path && readable(f.opening)).sort(last).slice(0, LATEST);
   return { ...more, days, linked, picture, latest: latest.map((f) => ({ path: f.path, title: f.title, begins: f.opening })) };
 }

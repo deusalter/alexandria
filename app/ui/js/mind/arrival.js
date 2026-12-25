@@ -20,7 +20,7 @@ export function beginning(s, most, late = 0.45) {
   if (s.length <= most) return opening(s);
   const some = s.slice(0, most), end = [...some.matchAll(/[.!?…。！？]["'”’»)\]]*(?=\s)/g)].map(m => m.index + m[0].length).at(-1) || 0;
   if (end > most * late) return asRead(some.slice(0, end));
-  const whole = asRead(/\s/.test(s[most]) ? some : some.replace(/\s+\S{1,30}$/, ''));
+  const whole = asRead(/\s/.test(s[most]) ? some : some.replace(/\s+(?:\S{1,30}|[!-~]+)$/, ''));
   return whole.replace(/(\s[«“„‘"'([]*)+$/, '').replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 }
 

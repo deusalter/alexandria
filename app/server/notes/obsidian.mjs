@@ -942,7 +942,7 @@ export async function importObsidianVault(
     // Bucket discovered files by effective action
     const notesBucket = [];
     const daybookBucket = [];
-    const manuscriptGroups = new Map(); // ownerFolder -> { ownerFolder, config, allowAgents, chapters: [], extras: [] }
+    const manuscriptGroups = new Map(); // ownerFolder -> { ownerFolder, config, allowAgents (of any of it), closed: files, chapters: [], extras: [] }
     const sourcesBucket = [];
     const templatesBucket = [];
 
@@ -971,7 +971,8 @@ export async function importObsidianVault(
           manuscriptGroups.set(owner, {
             ownerFolder: owner,
             config: choice.actionConfig,
-            allowAgents: choice.allowAgents,
+            allowAgents: false,
+            closed: new Set(),
             chapters: [],
             extras: [],
           });
@@ -979,6 +980,8 @@ export async function importObsidianVault(
         const grp = manuscriptGroups.get(owner);
         if (file.isNote) {
           grp.chapters.push(file);
+          if (choice.allowAgents) grp.allowAgents = true;
+          else grp.closed.add(file);
         } else {
           notesBucket.push({ file, allowAgents: choice.allowAgents });
         }
@@ -1799,6 +1802,12 @@ export async function importObsidianVault(
           }
           usedFilenames.add(destFile.toLowerCase());
           usedChapterIds.add(chId);
+          if (grp.allowAgents && grp.closed.has(ch.file)) {
+            // Agents may read other chapters of it. This one is closed before it is there.
+            const chPriv = { ref: chId, kind: 'chapter', label: ch.title, allowAgents: false };
+            await setEntityAgentAccess(archiveDir, [chPriv]);
+            entityPrivacyEntries.push(chPriv);
+          }
 
           const destRel = `manuscripts/${msId}/${destFile}`;
           const prevImportedTitle = cls.prev?.importedTitle ?? null;
