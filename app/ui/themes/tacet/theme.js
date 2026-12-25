@@ -42,6 +42,9 @@ function note(w, W, H, pitch) {
   return g;
 }
 
+// A folder of notes: those that lead to one another are tied. The rows come later than the page, and may come again.
+drawn.push((main) => { if (kit.state.route?.surface === 'human-memory' && /^f\//.test(kit.state.route.arg || '')) import('./ties.js').then((m) => m.ties(main.querySelector('.nt-leaf'))); });
+
 kit.registerTheme({
   id: 'tacet',
   name: 'TACET',
