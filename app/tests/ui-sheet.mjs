@@ -192,6 +192,18 @@ try {
       ['One **two th|ree** four', 'i', 'One **two *|three|*** four'],
       ['One **two `a ** b` th|ree** four', 'b', 'One two `a ** b` th|ree four'],
       ['One `a **b` th|ree `c** d` four', 'b', 'One `a **b` **|three|** `c** d` four'],
+      ['**the area is 5*3 me|tres** now', 'b', 'the area is 5*3 me|tres now'],
+      ['One __two th|ree four__ and _five_', 'b', 'One two th|ree four and _five_'],
+      ['One ==two **th|ree four** five== six', 'b', 'One ==two th|ree four five== six'],
+      // Stars that are not drawn as such are none of its business.
+      ['The optimum $x^*$ and its du|al $y^*$ agree.', 'i', 'The optimum $x^*$ and its *|dual|* $y^*$ agree.'],
+      ['- 2*4 screws\n- wood gl|ue\n- 3*6 boards', 'i', '- 2*4 screws\n- wood *|glue|*\n- 3*6 boards'],
+      ['- 2**3 is 8\n- then th|is\n- 3**2 is 9', 'b', '- 2**3 is 8\n- then **|this|**\n- 3**2 is 9'],
+      ['**the area is 5*3 me|tres** now', 'i', '**the area is 5*3 *|metres|*** now'],
+      ['See [[a*b]] and th|en [[c*d]].', 'i', 'See [[a*b]] and *|then|* [[c*d]].'],
+      ['From https://a.org/*/b to|day https://a.org/*/c', 'i', 'From https://a.org/*/b *|today|* https://a.org/*/c'],
+      ['> [!note] 2*4 screws\n> and th|en 3*6 boards', 'i', '> [!note] 2*4 screws\n> and *|then|* 3*6 boards'],
+      ['* one\n* |*Dune* by Herbert', 'i', '* one\n* *|**Dune* by Herbert'],
     ]) {
       await lay(was.replaceAll('|', ''));
       await page.locator('#desk .md-block').first().click();

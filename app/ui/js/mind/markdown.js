@@ -891,28 +891,37 @@ export function sourceOffset(source, drawn) {
   return j;
 }
 
-/** The stars round these words, or round more than these, for bold (n: 2) or italics (1): [where the first ones begin, where the last ones do]. */
+const FENCED = /^[ \t>]*(`{3,}|~{3,})[\s\S]*?(?:\n[ \t>]*\1[^\n]*|(?![\s\S]))/gm;
+/** Where a piece of a block ends that is drawn by itself: an item of a list, a paragraph, a heading, the name of a callout, a cell. */
+function apart(s) {
+  const cuts = [0, s.length];
+  for (const m of s.matchAll(/^[ \t>]*(?:$|(?:[-*+]|\d{1,9}[.)])(?=[ \t])|(?:#{1,6}[ \t]|\[!).*$)/gm)) cuts.push(m.index, .../[-*+.)]$/.test(m[0]) && !/[#[]/.test(m[0]) ? [] : [m.index + m[0].length]);
+  for (const m of s.matchAll(/^[ \t>]*\|.*$/gm)) for (const x of m[0].matchAll(/\||$/g)) cuts.push(m.index + x.index);
+  return cuts;
+}
+/** Where the words in a sign begin in it, for those that hold words with signs of their own. */
+const inner = g => (g.b1 || g.b2 || g.gone || g.mark || g.ifoot ? 2 : g.i1 || g.i2 || g.text || g.named ? 1 : 0);
+/** The signs round these words, or round more than these, that the page draws bold for (n: 2) or in italics (1): [where the first ones begin, where the last ones do]. */
 export function starred(s, from, to, n) {
-  const open = []; // { n: its stars, at: where they begin }
-  for (const m of s.replace(/(`+)[^`]+\1(?!`)/g, code => 'x'.repeat(code.length)).matchAll(/(?<!\\)\*+/g)) {
-    let at = m.index, k = m[0].length;
-    const next = s[at + k];
-    for (let t; k && at && !/\s/.test(s[m.index - 1]) && (t = open.at(-1)) && (t.n <= k || t.n === 3); ) {
-      const by = Math.min(k, t.n), words = t.at + t.n;
-      if (from >= words && to <= at && (by === n || by === 3)) return [words - n, at];
-      if (by === t.n) open.pop();
-      else t.n -= by;
-      at += by;
-      k -= by;
+  s = s.replace(FENCED, code => 'x'.repeat(code.length));
+  const cuts = apart(s);
+  if (cuts.some(c => c > from && c < to)) return null;
+  const look = (a, z) => {
+    for (const m of s.slice(a, z).matchAll(INLINE)) {
+      const g = m.groups, first = a + m.index, words = first + (g.html ? 2 + g.html.length + g.attrs.length : inner(g)), last = words + (g.b1 || g.b2 || g.i1 || g.i2 || g.gone || g.mark || g.ifoot || g.text || g.named || g.within || '').length;
+      if (first + m[0].length <= from) continue;
+      if (words === first || from < words || to > last) return null;
+      return (n === 2 ? g.b1 || g.b2 : g.i1 || g.i2) ? [first, last] : look(words, last);
     }
-    if (k && next && !/\s/.test(next)) open.push({ n: k, at });
-  }
-  return null;
+    return null;
+  };
+  return look(Math.max(...cuts.filter(c => c <= from)), Math.min(...cuts.filter(c => c >= to)));
 }
 // Ctrl B and Ctrl I as you type: once for bold, your words, once more and you go on plain. The Studio and the notes ask here.
 // n: how many stars, 1 or 2. before, after: the line on both sides of the caret.
 // -> what goes in for so many letters back and ahead, and how far the caret moves; or null: there is nothing to end here.
 export function ended(before, after, n) {
+  if (!/^\*+\s*$/.test(after)) before = before.replace(/^[ \t>]*\*(?=[ \t])/, sign => ' '.repeat(sign.length)); // the sign of an item
   const close = /^\*+/.exec(after)?.[0].length || 0, open = []; // what is open at the caret: { n: its stars, to: where its words begin }
   let shut = []; // what ended just before the caret, the innermost first
   for (const m of before.matchAll(/(?<!\\)\*+/g)) {
