@@ -251,9 +251,10 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
           const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
+          const writing = said && parsedUrl.pathname === '/api/notes/file' && method !== 'DELETE'; // one note, again and again
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope, { said });
+            if (!writing) beginArchiveMutation(resolvedArchiveDir, scope, { said });
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -263,7 +264,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said }).catch(() => {});
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said, began: !writing }).catch(() => {});
             // These are in no index, but the other windows want to hear of them.
             const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
             const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});

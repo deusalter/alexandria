@@ -79,6 +79,8 @@ const ASYNC_BLOCK_READ_BATCH = 16;
 const COLD_HEADSTART_MS = 35;
 const SWEEP_TELLS_EVERY_MS = 2000;
 const WATCH_DEBOUNCE_MS = 50;
+const FLUSH_MOST_MS = 150; // how long a request that writes waits for what changed before it
+const BROUGHT_AT_ONCE = 60; // files a request that runs for long brings are taken in by so many, and others come in between
 // A request writes its files one after the other: for this long the watcher leaves them to it. An agent may think for
 // minutes, and what others write meanwhile is not to wait for that.
 const LEAVE_TO_REQUEST_MS = 2_000;
@@ -784,6 +786,13 @@ function parseJsonl(raw) {
   return items;
 }
 
+/** Whether this folder is there, but with other capitals: on Windows and macOS `town` finds `Town`. */
+async function calledOtherwise(root, dir) {
+  const rel = path.relative(root, dir);
+  const real = await fsp.realpath(dir).catch(() => dir);
+  return !real.endsWith(rel) && real.toLowerCase().endsWith(rel.toLowerCase());
+}
+
 async function walkLinkedNoteFiles(notesRoot) {
   const results = [];
   async function walk(absDir, relPrefix) {
@@ -1219,6 +1228,8 @@ export class ArchiveIndex extends EventEmitter {
     this._saidScopes = new Map(); // scope -> how many of those say themselves which files they changed
     this._pendingFullMutations = 0;
     this._recentMutations = []; // [{ scopes, until }]
+    this._flushingAll = null; // everything is looked through before some requests
+    this._bringing = false; // files that a request brings are being taken in
     this._gone = new Map(); // files the scan at work does not find any more -> as they were
     this._foundBy = new Set(); // who wrote the files it found changed
     this._stmts = null;
@@ -2450,7 +2461,18 @@ export class ArchiveIndex extends EventEmitter {
     this._recentMutations.push({ scopes: dirtyPaths?.length ? dirtyPaths.map(toPosixRel) : null, until: Date.now() + LEAVE_TO_REQUEST_MS });
   }
 
+  /**
+   * Before a request writes, what others changed before it goes into the index, so that both are not told of as one. The
+   * request waits only a little for that: with thousands of files on their way your words come first. Whose a change is
+   * is known of each file (writers.mjs), so nothing is told wrongly after that either.
+   */
   async flushWatchChanges() {
+    let timer = null;
+    const enough = new Promise((resolve) => { timer = setTimeout(resolve, FLUSH_MOST_MS, null); });
+    return Promise.race([this._flushWatchChanges(), enough]).finally(() => clearTimeout(timer));
+  }
+
+  async _flushWatchChanges() {
     if (this.closed) return null;
     if (this._watchTimer) {
       clearTimeout(this._watchTimer);
@@ -2460,15 +2482,21 @@ export class ArchiveIndex extends EventEmitter {
     // subsequent HTTP write without its clientId.
     await this._syncQueue;
     if (this.closed) return null;
-    if (!this._watchNeedsFullScan && this._watchDirtyPaths.size === 0) return null;
-    return this.sync({ clientId: null });
+    if (this._watchNeedsFullScan) return (this._flushingAll ||= this.sync({ clientId: null }).finally(() => { this._flushingAll = null; }));
+    const others = [...this._watchDirtyPaths].filter((wp) => !this._isBrought(wp));
+    if (others.length < this._watchDirtyPaths.size) this._scheduleWatchSync(); // the rest is taken in by itself
+    if (others.length === 0) return null;
+    for (const wp of others) this._watchDirtyPaths.delete(wp);
+    return this.sync({ dirtyPaths: new Set(others), clientId: null });
   }
 
   /**
    * `wrote`: the files the request has written, so that those no table holds are told of as well. `said`: it has said
-   * itself which file it changed (`notifyArchiveChanged`), so its scope is not looked through.
+   * itself which file it changed (`notifyArchiveChanged`), so its scope is not looked through. `began`: whether
+   * `beginMutation` was told of it.
    */
-  async finishMutation(dirtyPaths = null, { clientId = null, wrote = [], said = false } = {}) {
+  async finishMutation(dirtyPaths = null, { clientId = null, wrote = [], said = false, began = true } = {}) {
+    if (!began) return void await this._syncQueue; // until then it is known who wrote it
     const normalizedPaths = dirtyPaths && dirtyPaths.length > 0 ? dirtyPaths.map(toPosixRel) : null;
     if (normalizedPaths) {
       for (const key of normalizedPaths) {
@@ -2480,7 +2508,7 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations = Math.max(0, this._pendingFullMutations - 1);
     }
-    const mine = this._recentMutations.findIndex(({ scopes }) => String(scopes) === String(normalizedPaths));
+    const mine = this._recentMutations.findLastIndex(({ scopes }) => String(scopes) === String(normalizedPaths));
     if (mine !== -1) this._recentMutations.splice(mine, 1);
 
     if (said) {
@@ -2564,8 +2592,9 @@ export class ArchiveIndex extends EventEmitter {
     const t0 = performance.now();
     this._ensureOpen();
 
-    const untoldScopes = this._untoldScopes();
-    const hasPending = this._pendingFullMutations > 0 || untoldScopes.length > 0;
+    // What a request that runs for long writes comes by the watcher: its whole scope is looked through when it is done.
+    const scopes = this._untoldScopes().filter((scope) => !this.watching || this._isLeftToRequest(scope));
+    const hasPending = this._pendingFullMutations > 0 || scopes.length > 0;
     if (
       this.watching &&
       this._hasSyncedOnce &&
@@ -2599,10 +2628,11 @@ export class ArchiveIndex extends EventEmitter {
       !opts.force &&
       !this._watchNeedsFullScan &&
       this._pendingFullMutations === 0 &&
-      (this._watchDirtyPaths.size > 0 || untoldScopes.length > 0)
+      (this._watchDirtyPaths.size > 0 || scopes.length > 0)
     ) {
-      dirtySet = new Set([...this._watchDirtyPaths, ...untoldScopes]);
-      this._watchDirtyPaths.clear();
+      dirtySet = new Set([...this._watchDirtyPaths].filter((wp) => !this._isBrought(wp)).concat(scopes));
+      for (const wp of dirtySet) this._watchDirtyPaths.delete(wp);
+      if (dirtySet.size === 0) return { changed: false, revision: this.getRevision(), changes: [], filesScanned: 0, filesUpdated: 0, filesRemoved: 0, ms: 0 };
     } else {
       missed ||= this._watchNeedsFullScan;
       second = missed || [...this._watchDirtyPaths].some(maybeSecond);
@@ -2655,20 +2685,20 @@ export class ArchiveIndex extends EventEmitter {
   async _secondVersions(paths, sure = false) {
     const changes = [];
     invalidateSyncCache(this.archiveDir);
-    let look = sure;
-    for (const rawRel of paths) {
-      if (look) break;
-      const rel = toPosixRel(rawRel);
+    const rels = [...paths].map(toPosixRel);
+    const folders = new Map(); // folder -> the names in it, read once
+    let look = sure || rels.some(surelySecond);
+    if (!look) await mapConcurrent(rels, STAT_CONCURRENCY, async (rel) => {
+      if (look) return;
+      if (maybeSecond(rel) && await this._isCopyHere(rel, folders)) { look = true; return; }
       const lower = rel.toLowerCase();
-      look = surelySecond(rel) || (maybeSecond(rel) && await this._isCopyHere(rel));
-      if (!look && (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || lower === 'privacy/exclusions.json' || madeOf(rel))) {
-        try {
-          const abs = path.join(this.archiveDir, ...rel.split('/'));
-          const st = await safeStat(abs);
-          look = Boolean(st && st.isFile() && st.size > 0 && st.size <= 4 * 1024 * 1024) && (await fsp.readFile(abs, 'utf8')).includes('<<<<<<<');
-        } catch {}
-      }
-    }
+      if (!(lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || lower === 'privacy/exclusions.json' || madeOf(rel))) return;
+      try {
+        const abs = path.join(this.archiveDir, ...rel.split('/'));
+        const st = await safeStat(abs);
+        if (st && st.isFile() && st.size > 0 && st.size <= 4 * 1024 * 1024 && (await fsp.readFile(abs, 'utf8')).includes('<<<<<<<')) look = true;
+      } catch {}
+    });
     if (!look) return { changes, merged: [] };
     try {
       const { status, conflicts } = await reconcileSyncArchive(this.archiveDir, { autoMerge: true, cleanCache: false });
@@ -2685,13 +2715,13 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   /** "Week 2.md" is a name you give as well: a copy, also one that has just gone, has its original beside it. */
-  async _isCopyHere(rel) {
+  async _isCopyHere(rel, folders) {
     const dir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
     const name = path.posix.basename(rel);
     const dirAbs = path.join(this.archiveDir, dir);
-    const names = (await safeReadDir(dirAbs)).filter((e) => e.isFile()).map((e) => e.name);
-    if (!names.includes(name)) names.push(name);
-    return copyIn(dir, dirAbs, name, names).then(Boolean, () => true);
+    if (!folders.has(dir)) folders.set(dir, safeReadDir(dirAbs).then((all) => all.filter((e) => e.isFile()).map((e) => e.name)));
+    const names = await folders.get(dir);
+    return copyIn(dir, dirAbs, name, names.includes(name) ? names : [...names, name]).then(Boolean, () => true);
   }
 
   async _doTargetedSync(dirtySet, t0, clientId = null) {
@@ -2714,6 +2744,7 @@ export class ArchiveIndex extends EventEmitter {
     let scanAllManuscripts = false;
     let scanAllMemories = false;
     let scanAllLinkedNotes = false;
+    const touchedNoteFolders = new Set();
     let scanAllAgents = false;
     let scanAllSummons = false;
     let touchedState = false;
@@ -2789,7 +2820,7 @@ export class ArchiveIndex extends EventEmitter {
             } else if (SHOWN_RE.test(rel)) {
               touchedShown.add(rel);
             } else {
-              scanAllLinkedNotes = true;
+              touchedNoteFolders.add(rel);
               touchedFolders.add(rel);
             }
           }
@@ -2816,7 +2847,7 @@ export class ArchiveIndex extends EventEmitter {
     // read: it is told of again only when it is another than the last time.
     for (const rel of touchedShown) {
       const { folder, news } = await this._newsOfShown(rel);
-      if (folder) scanAllLinkedNotes = true;
+      if (folder) touchedNoteFolders.add(rel);
       changes.push(...news);
     }
     for (const rel of touchedFolders) changes.push(...(await this._newsOfFolder(rel)));
@@ -2931,6 +2962,13 @@ export class ArchiveIndex extends EventEmitter {
     }
     if (scanAllMemories || touchedMemPaths.size > 0) changes.push(...this._settleEntryIds());
 
+    // Of a folder that came, went or took another's place only its own notes are looked at.
+    for (const rel of scanAllLinkedNotes ? [] : touchedNoteFolders) {
+      const under = rel.slice('memory/notes/'.length);
+      if (/(?:^|\/)\./.test(under)) continue;
+      for (const { rel: inside } of await walkLinkedNoteFiles(path.join(this.archiveDir, ...rel.split('/')))) touchedLinkedNoteRels.add(`${under}/${inside}`);
+      for (const [known, row] of this._rowsUnder(rel)) if (row.kind === 'linked_note') touchedLinkedNoteRels.add(known.slice('memory/notes/'.length));
+    }
     if (scanAllLinkedNotes) {
       const stats = await this._syncLinkedNotes(existingFiles, null);
       filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
@@ -4957,11 +4995,24 @@ export class ArchiveIndex extends EventEmitter {
           ext: path.posix.extname(rel).toLowerCase(),
         }));
 
+    const names = new Map(); // the files in each folder
+    const besides = (dir) => {
+      if (!names.has(dir)) names.set(dir, safeReadDir(dir).then((all) => all.filter((d) => d.isFile()).map((d) => d.name)));
+      return names.get(dir);
+    };
+    const folders = new Map();
+    const isRenamed = (dir) => {
+      if (!folders.has(dir)) folders.set(dir, calledOtherwise(notesRoot, dir));
+      return folders.get(dir);
+    };
     const statted = await mapConcurrent(candidates, STAT_CONCURRENCY, async (c) => {
       const st = await safeStat(c.abs);
       if (!isFullScan && st && st.isFile()) {
         const baseName = path.posix.basename(c.rel);
-        const sibs = (await safeReadDir(path.dirname(c.abs))).filter((d) => d.isFile()).map((d) => d.name);
+        const sibs = await besides(path.dirname(c.abs));
+        if ((!sibs.includes(baseName) && sibs.some((name) => name.toLowerCase() === baseName.toLowerCase())) || (await isRenamed(path.dirname(c.abs)))) {
+          return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
+        }
         if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || copyOfNote(baseName, sibs)) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
         }
@@ -5896,6 +5947,12 @@ export class ArchiveIndex extends EventEmitter {
     )));
   }
 
+  /** Whether a request that has been running for long brings `wp`: the watcher takes such files in, and nobody waits for all of them. */
+  _isBrought(wp) {
+    if (!this.watching || this._pendingMutationScopes.size === 0 || this._isLeftToRequest(wp)) return false;
+    return [...this._pendingMutationScopes.keys()].some((sp) => wp === sp || wp.startsWith(`${sp}/`));
+  }
+
   _scheduleWatchSync() {
     if (this._watchTimer) clearTimeout(this._watchTimer);
     this._watchTimer = setTimeout(() => {
@@ -5908,19 +5965,23 @@ export class ArchiveIndex extends EventEmitter {
       if (this._hasPendingMutations() && !this._watchNeedsFullScan) {
         // Flush any dirty watcher paths outside active mutation scopes right away so long-running
         // requests (like /api/summon or /api/arrange) never silence unrelated SSE events.
+        if (this._bringing) return; // it goes on when these are in
         const readyPaths = [];
         for (const wp of [...this._watchDirtyPaths]) {
-          if (!this._isLeftToRequest(wp)) {
+          if (readyPaths.length < BROUGHT_AT_ONCE && !this._isLeftToRequest(wp)) {
             readyPaths.push(wp);
             this._watchDirtyPaths.delete(wp);
           }
         }
         if (readyPaths.length > 0) {
+          this._bringing = true;
           this.sync({ dirtyPaths: new Set(readyPaths), clientId: null }).catch((err) => {
             if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
+          }).finally(() => {
+            this._bringing = false;
+            if (!this.closed && this._watchDirtyPaths.size > 0) this._scheduleWatchSync();
           });
-        }
-        if (this._watchDirtyPaths.size > 0) {
+        } else if (this._watchDirtyPaths.size > 0) {
           this._scheduleWatchSync();
         }
         return;
