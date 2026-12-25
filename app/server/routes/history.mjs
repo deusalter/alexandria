@@ -71,6 +71,7 @@ export const routes = [
       const result = await listPageHistory(archiveDir, {
         relPath: query.get('path'),
         ref: query.get('ref'),
+        on: query.get('on'),
       });
       sendJson(res, 200, result);
     },
@@ -83,6 +84,7 @@ export const routes = [
         relPath: query.get('path'),
         ref: query.get('ref'),
         versionId: query.get('versionId'),
+        on: query.get('on'),
       });
       sendJson(res, 200, result);
     },
@@ -92,7 +94,7 @@ export const routes = [
     path: '/api/history/page/restore',
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const page = { relPath: body?.path, ref: body?.ref, versionId: body?.versionId };
+      const page = { relPath: body?.path, ref: body?.ref, versionId: body?.versionId, on: body?.on };
       const restore = (more = {}) =>
         restorePageVersion(archiveDir, {
           ...more,
@@ -146,6 +148,7 @@ export const routes = [
         relPath: body?.path,
         ref: body?.ref,
         paths: body?.paths,
+        on: body?.on,
       });
       notifyArchiveChanged(archiveDir, {
         changes: [

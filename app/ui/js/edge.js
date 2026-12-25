@@ -6,7 +6,7 @@ import { h } from './dom.js';
 const MONTHS = 'January February March April May June July August September October November December'.split(' ');
 const ROW = 22, BIG = 46, GAP = 10, NAME = 22, REST = 90, RAMP = [22, 22, 22, 18, 13, 8, 5]; // in units of the page; RAMP by how far a line is from the open one
 /** The address of a page's earlier days, by where its file is. version: the one to open at. */
-export const daysHref = (path, version = null) => '#days/' + path.split('/').map(encodeURIComponent).join('/') + (version ? '?v=' + encodeURIComponent(version) : '');
+export const daysHref = (path, version = null) => '#days/' + path.split('/').map(encodeURIComponent).join('/') + (version ? `?v=${encodeURIComponent(version)}&on=${encodeURIComponent(version)}` : ''); // on: the page that had this name on that day
 let edges = 0;
 const two = n => String(n).padStart(2, '0');
 

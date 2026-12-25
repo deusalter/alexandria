@@ -275,6 +275,74 @@ try {
     }
   });
 
+  /** One is written and thrown away, a second has its name, and the first comes back when the second has gone on. */
+  const inTurn = async (folder, second) => {
+    const a = await archive(), top = folder ? 'T' : 'Untitled.md', name = folder ? 'T/Untitled.md' : 'Untitled.md';
+    at(1); await a.write(name, 'bell\n'); await a.write('Rope.md', 'Hemp.\n'); await a.morning(); at(1, 20); const { trashed } = await trashPath(a.dir, top);
+    at(2); await a.write(name, 'lamp one\n'); await a.morning(); at(2, 20); await second(a, top, name);
+    at(3); await restoreTrash(a.dir, trashed.id); await a.write(name, 'bell two\n'); at(4); await a.morning();
+    return { a, top, name };
+  };
+  await check('two that had one name in turn: each lists its own days, and only its own go with it', async () => {
+    for (const folder of [false, true]) {
+      const { a, top, name } = await inTurn(folder, (x, from) => x.rename(from, folder ? 'U' : 'Lamp.md'));
+      const [bell, lamp] = folder ? ['Bell/Untitled.md', 'U/Untitled.md'] : ['Bell.md', 'Lamp.md'];
+      assert.deepEqual([await a.words(name), await a.words(lamp)], [['bell two\n', 'bell\n'], ['lamp one\n', 'lamp one\n']]);
+      at(4, 20); await a.rename(top, folder ? 'Bell' : 'Bell.md'); at(5); await a.morning();
+      assert.deepEqual([await a.words(bell), await a.words(lamp)], [['bell two\n', 'bell two\n', 'bell\n'], ['lamp one\n', 'lamp one\n', 'lamp one\n']]);
+      await forgetHistoryPaths(a.dir, { relPath: N + bell });
+      assert.deepEqual([await a.words(bell), (await a.words(lamp)).length, await a.says('bell\n'), (await a.says('lamp one\n')).length], [[], 3, [], 1]);
+    }
+  });
+
+  await check('also when the second one lies in the trash, and the first gets another name or keeps this one', async () => {
+    for (const named of [true, false]) {
+      let gone = null;
+      const { a } = await inTurn(false, async (x) => { await x.write('Untitled.md', 'lamp final\n'); gone = (await trashPath(x.dir, 'Untitled.md')).trashed; });
+      if (named) { at(4, 20); await a.rename('Untitled.md', 'Bell.md'); }
+      const bell = named ? 'Bell.md' : 'Untitled.md'; assert.deepEqual(await a.words(bell), ['bell two\n', 'bell\n']);
+      await forgetHistoryPaths(a.dir, { relPath: N + bell });
+      assert.deepEqual([await a.words(bell), await a.says('bell\n'), (await a.says('lamp one\n')).length], [[], [], 1]);
+      at(5); const { restored } = await restoreTrash(a.dir, gone.id); assert.deepEqual(await a.words(restored.path), ['lamp one\n']);
+    }
+  });
+
+  await check('a day still opens one that has lost its name to another, and it comes back beside that one', async () => {
+    const a = await archive();
+    at(1); await a.write('Untitled.md', 'bell\n'); await a.write('Rope.md', 'Hemp.\n'); const { id } = await a.morning(); at(1, 20); await trashPath(a.dir, 'Untitled.md');
+    at(2); await a.write('Untitled.md', 'lamp\n'); await a.morning(); at(2, 20); await a.rename('Untitled.md', 'Lamp.md');
+    const day = `snap:${id}`, asked = { relPath: `${N}Untitled.md`, on: day };
+    assert.equal((await getPageVersionDetail(a.dir, { relPath: asked.relPath, versionId: day })).text, 'bell\n');
+    const old = await listPageHistory(a.dir, asked); assert.deepEqual([old.path, old.on, old.versions.length, old.currentExists], [asked.relPath, day, 1, false]);
+    at(3); await a.write('Untitled.md', 'third\n');
+    const done = await restorePageVersion(a.dir, { ...asked, versionId: day, expectedCurrentRev: null });
+    assert.deepEqual([done.path, await a.there('Untitled.md'), await a.there('Untitled 2.md')], [`${N}Untitled 2.md`, 'third\n', 'bell\n']);
+    assert.deepEqual([await a.words('Untitled 2.md'), await a.words('Untitled.md'), await a.words('Lamp.md')], [['bell\n'], [], ['lamp\n']]);
+  });
+
+  await check('and a day forgets the one that had the name then, not the one that has it now', async () => {
+    const a = await archive();
+    at(1); await a.write('Untitled.md', 'bell\n'); const { id } = await a.morning(); at(1, 20); await trashPath(a.dir, 'Untitled.md');
+    at(2); await a.write('Untitled.md', 'lamp\n'); await a.morning();
+    await forgetHistoryPaths(a.dir, { relPath: `${N}Untitled.md`, on: `snap:${id}` });
+    assert.deepEqual([await a.says('bell\n'), await a.words('Untitled.md')], [[], ['lamp\n']]);
+    await assert.rejects(forgetHistoryPaths(a.dir, { relPath: `${N}Untitled.md`, on: `snap:${id}` }), { statusCode: 404 }); assert.deepEqual(await a.words('Untitled.md'), ['lamp\n'], 'once more');
+  });
+
+  await check('another program that moves one while the other is away does not mix them up', async () => {
+    const { a } = await inTurn(false, async (x) => { await fs.rename(path.join(x.dir, N, 'Untitled.md'), path.join(x.dir, N, 'Lamp.md')); at(2, 22); await captureArchiveSnapshot(x.dir, { name: 'A copy', checkpoint: true }); });
+    at(4, 20); await a.rename('Untitled.md', 'Bell.md'); assert.deepEqual(await a.words('Bell.md'), ['bell two\n', 'bell\n']);
+    await forgetHistoryPaths(a.dir, { relPath: `${N}Bell.md` }); assert.equal((await a.says('lamp one\n')).length, 1);
+  });
+
+  await check('nor does one whose next name another program changed leave its first days to a new one', async () => {
+    const a = await archive();
+    at(1); await a.write('Untitled.md', 'bell\n'); await a.morning(); at(1, 20); await a.rename('Untitled.md', 'Bell.md'); await a.write('Untitled.md', 'lamp\n');
+    await fs.rename(path.join(a.dir, N, 'Bell.md'), path.join(a.dir, N, 'Chime.md')); at(2); await a.morning();
+    assert.deepEqual(await a.words('Untitled.md'), ['lamp\n']);
+    await forgetHistoryPaths(a.dir, { relPath: `${N}Untitled.md` }); assert.deepEqual([(await a.says('bell\n')).length, await a.says('lamp\n')], [1, []]);
+  });
+
   await check('the name it had leads to it also when its old folder was renamed after it was moved out', async () => {
     const a = await archive();
     at(1); await a.write('Things/Bell.md', 'one\n'); await a.write('Things/Rope.md', 'rope\n'); await a.morning();

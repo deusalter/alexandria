@@ -101,6 +101,10 @@ try {
 
     const manifest = `history/days/${there.checkpointId}.json`;
     await forgetHistoryPaths(dir, { relPath: note('Diary') });
+    const { files, ...told } = JSON.parse(await read(dir, manifest));
+    assert.doesNotMatch(JSON.stringify(told), /Diary/, 'nor by what that restore did');
+    assert.ok(files.some((f) => f.path === note('Diary')), 'The shopping list that had its name is another note');
+    await forgetHistoryPaths(dir, { relPath: note('Diary'), on: `snap:${there.checkpointId}` });
     assert.doesNotMatch(await read(dir, manifest), /Diary/, 'A forgotten note is not named by the checkpoint');
   });
 
