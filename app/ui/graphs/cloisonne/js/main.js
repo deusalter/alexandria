@@ -385,7 +385,7 @@ canvas.addEventListener('wheel', (e) => {
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
-canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; if (aside && state.fly) aside.held = { cx: state.cx, cy: state.cy, zoom: state.zoom }; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   state.mouse = [e.clientX, e.clientY];
   if (state.dragging && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
@@ -3191,8 +3191,10 @@ let app = null, hostFree = null, linkSeam = null;
 /** What you pressed lay under the card that then opened: the window moved aside for it, and moves back when you let go. */
 let aside = null, wasAside = null;
 const isAt = (v) => Math.abs(state.cx - v.cx) * state.zoom < 2 && Math.abs(state.cy - v.cy) * state.zoom < 2 && Math.abs(state.zoom / v.zoom - 1) < 0.01;
+/** It is still where it moved to, or on the way there, or where a press held it on that way: you have not gone elsewhere since. */
+const isAside = () => !!aside && (!!state.fly || isAt(aside.to) || (!!aside.held && isAt(aside.held)));
 function comeBack() {
-  if (aside && !state.dragging && (state.fly || isAt(aside.to))) { hostFree = null; flyTo(aside.from.cx, aside.from.cy, aside.from.zoom, 0.7); }
+  if (isAside() && !state.dragging) { hostFree = null; flyTo(aside.from.cx, aside.from.cy, aside.from.zoom, 0.7); }
   aside = null;
 }
 function buildLinkSeam(e) {
@@ -3221,7 +3223,7 @@ const joinApp = () => hosted({
     const [x, y] = toScreen(W.incX[i], W.incY[i]), rim = Math.min(W.incR[i] * state.zoom + 24, free.w / 2, free.h / 2);
     const by = [x - Math.max(free.x + rim, Math.min(free.x + free.w - rim, x)), y - Math.max(free.y + rim, Math.min(free.y + free.h - rim, y))];
     if (Math.hypot(...by) < 1) return;
-    const from = aside && isAt(aside.to) ? aside.from : { cx: state.cx, cy: state.cy, zoom: state.zoom }, to = { cx: state.cx + by[0] / state.zoom, cy: state.cy - by[1] / state.zoom, zoom: state.zoom };
+    const from = isAside() ? aside.from : { cx: state.cx, cy: state.cy, zoom: state.zoom }, to = { cx: state.cx + by[0] / state.zoom, cy: state.cy - by[1] / state.zoom, zoom: state.zoom };
     hostFree = free; aside = { from, to };
     flyTo(to.cx, to.cy, to.zoom, 0.7);
   },
