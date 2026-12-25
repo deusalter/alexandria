@@ -182,6 +182,12 @@ try {
       await other.keyboard.press('/'); await other.keyboard.type('the guide'); await other.keyboard.press('Enter'); await other.waitForSelector('.page.reader .blk'); ok(await other.evaluate(() => /^#reader\/t-the-guide/.test(location.hash)), 'Search does not open it');
     } finally { await other.close(); await one.stop(); }
   });
+  await runner.check('while the list of the ten is on its way there is no button without words', async () => {
+    const page = await browser.newPage(); await authenticateContext(page.context(), srv); let go; const come = new Promise((r) => { go = r; }); await page.route('**/api/starters', async (r) => { await come; await r.continue(); });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library/classics`, { waitUntil: 'load' }); await page.waitForSelector('.lib-lead h1');
+    const bare = await page.$$eval('#main button', (all) => all.filter((e) => e.checkVisibility() && !(e.getAttribute('aria-label') || e.textContent).trim()).map((e) => e.outerHTML)); go(); ok(!bare.length, bare.join()); await ten(page); await page.close();
+  });
+
   await runner.check('no page errors', () => ok(!pageErrors.length, pageErrors.join('; ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

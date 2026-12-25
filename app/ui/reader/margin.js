@@ -20,7 +20,7 @@ const topOf = (it) => {
 };
 
 // What is folded can be opened by keyboard too.
-export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { if (it._role === undefined) it._role = it.el.getAttribute('role'); it.el.tabIndex = 0; it.el.setAttribute('role', 'group'); it.el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : it.el.querySelector('.who')?.textContent || 'A note') + ', folded'); } else { it.el.tabIndex = -1; if (it._role) it.el.setAttribute('role', it._role); else it.el.removeAttribute('role'); it.el.removeAttribute('aria-label'); } };
+export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { if (it._role === undefined) it._role = it.el.getAttribute('role'); if (it._name === undefined) it._name = it.el.getAttribute('aria-label'); it.el.tabIndex = 0; it.el.setAttribute('role', 'group'); it.el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : it.el.querySelector('.who')?.textContent || 'A note') + ', folded'); } else { it.el.tabIndex = -1; if (it._role) it.el.setAttribute('role', it._role); else it.el.removeAttribute('role'); if (it._name) it.el.setAttribute('aria-label', it._name); else it.el.removeAttribute('aria-label'); it._name = undefined; } };
 
 // Two that belong to one line of your page stand in the order of their words: a number is raised, and not every one as high as the next.
 function inRow(list, near) {
