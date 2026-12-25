@@ -33,6 +33,15 @@ await check('one that came another way, as the desktop app adds them, is known t
   assert.equal((await get('/api/starters')).body.books.find((b) => b.name === 'walden').workId, work.id); assert.equal((await add('walden')).body.work.id, work.id);
   assert.equal((await fs.readdir(path.join(dir, 'books'))).length, 3);
 });
+await check('the first words of each, and of the guide, stand in it word for word, where Read opens it', async () => {
+  const { books, guide } = (await get('/api/starters')).body, wrong = [];
+  await Promise.all(books.map(async (b) => {
+    const { work } = (await add(b.name)).body, id = `t-${work.id.slice(2)}-${b.opens.text}`, at = path.join(dir, 'books', work.id, 'text'); assert.equal(work.opens, undefined, 'the book itself keeps nothing of it');
+    for (const f of await fs.readdir(at)) { const t = JSON.parse(await fs.readFile(path.join(at, f), 'utf8')); if (t.id === id) { const n = t.blocks.findIndex((x) => x.text.includes(b.opens.words)), before = t.blocks[n]?.text.split(b.opens.words)[0]; if (n < 0 || n > 2 || before.length > 12) wrong.push(`${b.name}: ${n}, after “${before}”`); return; } }
+    wrong.push(b.name + ': no such chapter');
+  }));
+  assert.deepEqual(wrong, []); assert.ok((await fs.readFile(new URL('../guide/01-the-shelf.md', import.meta.url), 'utf8')).replace(/\s+/g, ' ').includes(guide.opens.words), guide.opens.words); assert.match(guide.opens.words, /\.$/);
+});
 await check('only these ten can be asked for', async () => { for (const n of ['nobody', '..%2F..%2Fpackage', 'library', '__proto__', 'constructor']) { const { status } = await add(n); assert.ok(status === 404 || status === 400, `${n}: ${status}`); } });
 
 await (server.close ? server.close() : new Promise((r) => server.server.close(r)));
