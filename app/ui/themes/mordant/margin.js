@@ -1,12 +1,12 @@
 // What grows in the margin of a list of notes. A folder is a plant: it is rooted at the oldest note and has put out a leaf for
 // every one since, up to the newest at its tip. A leaf has much colour while its note was written on lately and little when that is
-// long ago; notes of one folder inside share a dye of their own, and a note without words is still a bud. In the trash the leaves have
+// long ago; notes of one folder inside share a dye of their own, and a note of which the list has no words to show is a bud. In the trash the leaves have
 // fallen: each is still green on its first days, then yellow, then red, and after three months only its veins are left.
 import * as kit from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { daysAgo, leaf, net, numberOf } from './leaf.js';
 
-const X = 9, IN = ['ochre', 'slate', 'rose', 'russet'], n = (v) => +v.toFixed(1); // where the stem is, in units
+const X = 6.5, IN = ['ochre', 'slate', 'rose', 'russet'], n = (v) => +v.toFixed(1); // where the stem is, in units
 const sheet = (name, box, ...parts) => { const s = kit.shape('svg', { class: 'm-grown ' + name, viewBox: box, 'aria-hidden': 'true', focusable: 'false' }); s.append(...parts); return s; };
 const pen = (d, w, more) => kit.shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': n(w), 'stroke-linecap': 'round', ...more });
 /** How much colour is left after so many days: all of it for a week, a sixth after a year. */
@@ -14,7 +14,7 @@ export const left = (days) => (days == null ? .5 : Math.max(.16, 1 - .84 * Math.
 
 function folder(list, night) {
   const rows = [...list.querySelectorAll(':scope > a.fp-row')]; list.querySelectorAll('.m-grown, .m-foot').forEach((e) => e.remove()); if (!rows.length) return;
-  const seed = numberOf(kit.state.route.arg || ''), sway = kit.wander(seed), at = (y) => X + 3.4 * sway(y * .8), thick = (i) => 1.2 + Math.min(1, i / 24) * 1.8;
+  const seed = numberOf(kit.state.route.arg || ''), sway = kit.wander(seed), at = (y) => X + 2.6 * sway(y * .8), thick = (i) => 1.2 + Math.min(1, i / 24) * 1.8;
   const insides = [...new Set(rows.map((r) => r.querySelector('.fp-in')?.textContent).filter(Boolean))].sort();
   let days = null;
   rows.forEach((row, i) => {
