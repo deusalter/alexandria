@@ -107,32 +107,38 @@ try {
             if (r.width > 4 && r.bottom < own.bottom + 3 && r.left > 0 && r.top > 0 && r.right < innerWidth && r.bottom < innerHeight) out.push({ text: el.textContent.slice(0, 24), kind: outer.className.split(' ').slice(0, 3).join(' '), colour: getComputedStyle(el).color.match(/[\d.]+/g).map(Number), box: [r.x, r.y, r.width, r.height].map(Math.round) });
         }
         const bare = new window.CSSStyleSheet();
-        bare.replaceSync('.ins *, .bname * { color: transparent !important; text-shadow: none !important; -webkit-text-stroke: 0 !important; }');
+        bare.replaceSync('.ins *, .bname * { color: transparent !important; text-shadow: none !important; -webkit-text-stroke: 0 !important; } body::after { content: ""; position: fixed; inset: 0 auto auto 0; width: 4px; height: 4px; z-index: 99999; background: #f0f; }');
         document.adoptedStyleSheets = [bare];
         return out;
       });
-      const png = (await page.screenshot()).toString('base64');
+      let seen = null;
+      // The picture may still be the one from before, with the letters: the mark in its corner says that they are gone.
+      for (let tries = 0; !seen && tries < 20; tries++) seen = await read((await page.screenshot()).toString('base64'), lines);
       await page.evaluate(() => (document.adoptedStyleSheets = []));
-      all.push(...(await eye.evaluate(async ({ png, lines }) => {
-        const image = new Image(), canvas = document.createElement('canvas');
-        image.src = 'data:image/png;base64,' + png;
-        await image.decode();
-        [canvas.width, canvas.height] = [image.width, image.height];
-        const paper = canvas.getContext('2d', { willReadFrequently: true });
-        paper.drawImage(image, 0, 0);
-        const light = c => c.map(x => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4).reduce((sum, x, i) => sum + x * [0.2126, 0.7152, 0.0722][i], 0);
-        return lines.map(({ text, kind, colour: [r, g, b, a = 1], box }) => {
-          const at = paper.getImageData(...box).data, ratios = [], colours = [];
-          for (let i = 0; i < at.length; i += 4) {
-            const under = [at[i], at[i + 1], at[i + 2]], [x, y] = [light(under), light([r, g, b].map((c, k) => c * a + under[k] * (1 - a)))];
-            ratios.push((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05));
-            colours.push(Math.max(...under) - Math.min(...under));
-          }
-          const nth = (list, part) => list.sort((x, y) => x - y)[Math.floor(list.length * part)];
-          return { text, kind, ratio: nth(ratios, 0.1), colour: nth(colours, 0.5) }; // a gold wire may cross a line
-        });
-      }, { png, lines })));
+      must(seen, 'no picture without the letters');
+      all.push(...seen);
     };
+    const read = (png, lines) => eye.evaluate(async ({ png, lines }) => {
+      const image = new Image(), canvas = document.createElement('canvas');
+      image.src = 'data:image/png;base64,' + png;
+      await image.decode();
+      [canvas.width, canvas.height] = [image.width, image.height];
+      const paper = canvas.getContext('2d', { willReadFrequently: true });
+      paper.drawImage(image, 0, 0);
+      const mark = paper.getImageData(1, 1, 1, 1).data;
+      if (mark[0] < 200 || mark[1] > 60 || mark[2] < 200) return null;
+      const light = c => c.map(x => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4).reduce((sum, x, i) => sum + x * [0.2126, 0.7152, 0.0722][i], 0);
+      return lines.map(({ text, kind, colour: [r, g, b, a = 1], box }) => {
+        const at = paper.getImageData(...box).data, ratios = [], colours = [];
+        for (let i = 0; i < at.length; i += 4) {
+          const under = [at[i], at[i + 1], at[i + 2]], [x, y] = [light(under), light([r, g, b].map((c, k) => c * a + under[k] * (1 - a)))];
+          ratios.push((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05));
+          colours.push(Math.max(...under) - Math.min(...under));
+        }
+        const nth = (list, part) => list.sort((x, y) => x - y)[Math.floor(list.length * part)];
+        return { text, kind, ratio: nth(ratios, 0.1), colour: nth(colours, 0.5) }; // a gold wire may cross a line
+      });
+    }, { png, lines });
     const control = m => page.evaluate(m => window.postMessage({ type: 'graph.control', ...m }, location.origin), m);
     for (const id of [...books, 'note:Harbour/Print Typography.md']) {
       await control({ op: 'go', id });
