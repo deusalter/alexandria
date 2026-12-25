@@ -264,6 +264,7 @@ export async function openNoteIndex(archiveDir) {
     watcher: null,
     watchTimer: null,
     watchDirty: false,
+    restUntil: 0, // see triggerWatcherSync
     pendingWatchFiles: new Set(),
     pendingWatchUnknown: false,
     lookup: null,
@@ -292,9 +293,10 @@ export function getCachedLookup(archiveDir, db) {
 /**
  * Whether the index holds these files as they are on the disk: then there is nothing to look for, as after each save in
  * the app. Runs in the line of the writes, so no save is caught half done. What changes inside a folder is told under
- * its own name; of the folder itself only its names are compared.
+ * its own name; of the folder itself only its names are compared. Many at once are left to the sync.
  */
 async function isTakenIn(archiveDir, entry, pendingFiles) {
+  if (pendingFiles.length > 20) return false;
   const root = notesRootDir(archiveDir);
   const byPath = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
   const names = entry.db.prepare('SELECT name FROM files WHERE folder = ?');
@@ -330,15 +332,20 @@ function triggerWatcherSync(archiveDir, key, entry) {
     return;
   }
   latest.watchDirty = false;
-  latest.bgSync = syncNoteIndex(archiveDir)
+  let began = 0;
+  latest.bgSync = enqueueArchiveOp(archiveDir, () => ((began = Date.now()), syncNoteIndex(archiveDir, { alreadyQueued: true })))
     .catch(() => {})
     .finally(() => {
       const c = dbCache.get(key);
       if (!c || c !== entry) return;
       c.bgSync = null;
+      // While files go on coming by the hundred, most of the time belongs to what you write.
+      const took = Date.now() - began;
+      c.restUntil = took > 100 ? Date.now() + Math.min(took * 8, 20_000) : 0;
       if (c.watchDirty) {
         c.watchDirty = false;
-        triggerWatcherSync(archiveDir, key, entry);
+        const again = setTimeout(triggerWatcherSync, Math.max(0, c.restUntil - Date.now()), archiveDir, key, entry);
+        again.unref?.();
       }
     });
 }
@@ -360,6 +367,7 @@ function attachNotesWatcher(archiveDir, entry) {
       cur.pendingWatchUnknown = true;
     }
     if (cur.watchTimer) clearTimeout(cur.watchTimer);
+    const soon = Math.max(120, cur.restUntil - Date.now());
     cur.watchTimer = setTimeout(() => {
       const latest = dbCache.get(key);
       if (!latest || latest !== entry) return;
@@ -380,7 +388,7 @@ function attachNotesWatcher(archiveDir, entry) {
       } else {
         triggerWatcherSync(archiveDir, key, entry);
       }
-    }, 120);
+    }, soon);
     if (typeof cur.watchTimer.unref === 'function') cur.watchTimer.unref();
   };
 
