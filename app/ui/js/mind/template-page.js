@@ -1,17 +1,35 @@
 /* Your templates (#human-memory/templates), and one of them as the page it is, written like any other. */
 import { api } from '../archive.js';
+import { afterYou, onFiles } from '../bus.js';
 import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
-import { keeps } from './keeping.js';
+import { comeBack, keeps, leaves, renamed } from './keeping.js';
 import { nowOpen } from './folders.js';
 import { sheet } from './sheet.js';
-import { KINDS, TEMPLATES, toTemplate } from './templates.js';
+import { KINDS, TEMPLATES, toTemplate, useAsTemplate } from './templates.js';
 import { failed, sayUndo } from './undo.js';
 
 const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
+
+/** An empty sheet of each kind: one you press becomes a template, its name ready to be typed. */
+function sheets() {
+  const marks = { day: String(new Date().getDate()), chapter: '1' };
+  const el = h('div', { class: 'tp-sheets', role: 'group', 'aria-label': 'New template' },
+    KINDS.map(([kind, name]) => h('button', {
+      type: 'button',
+      'data-kind': kind,
+      onclick: async () => {
+        if (el.ariaBusy) return;
+        el.ariaBusy = 'true';
+        await useAsTemplate(kind, { name: '', content: '' });
+        el.ariaBusy = null;
+      },
+    }, h('span', { class: 'tp-sheet', 'aria-hidden': 'true' }, marks[kind] || null), name)));
+  return el;
+}
 
 export async function templates(P, path, naming) {
   if (path) return one(P, path, naming);
@@ -29,23 +47,39 @@ export async function templates(P, path, naming) {
       h('span', { class: 'fp-when' }),
       h('span', null, h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null)),
     );
-  P.leaf.append(
-    h(
-      'div',
-      { class: 'fp scroller' },
-      h('h1', { class: 'ns-title' }, all.length ? 'Templates' : 'No templates yet'),
-      KINDS.map(([kind, name, every]) => {
+  const make = sheets();
+  const list = h('div');
+  const draw = () => {
+    list.className = all.length ? 'fp scroller' : 'mind-empty';
+    list.replaceChildren(
+      h('h1', { class: all.length ? 'ns-title' : null }, all.length ? 'Templates' : 'No templates yet'),
+      ...KINDS.flatMap(([kind, name, every]) => {
         const some = all.filter(t => t.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
-        return some.length ? [h('h2', { class: 'tp-kind' }, name), some.map(t => row(t, every))] : null;
+        return some.length ? [h('h2', { class: 'tp-kind' }, name), ...some.map(t => row(t, every))] : [];
       }),
-    ),
-  );
+      make,
+    );
+  };
+  draw();
+  P.leaf.append(list);
+  // One came, went or has another name since.
+  const again = async () => {
+    const now = await api('GET', '/api/templates').catch(() => null);
+    if (!now || !list.isConnected || JSON.stringify(now.templates) === JSON.stringify(all)) return;
+    all = now.templates;
+    const was = list.contains(document.activeElement) && document.activeElement;
+    draw();
+    if (!was) return;
+    const at = was.getAttribute('href');
+    (at ? [...list.querySelectorAll('a')].find(a => a.getAttribute('href') === at) || list.querySelector('a, button') : was).focus({ preventScroll: true });
+  };
+  P.stop.push(onFiles('template', again));
 }
 
 async function one(P, path, naming) {
-  let t;
+  let t, mine; // mine: what you wrote here a moment ago, when it could not be saved
   try {
-    t = (await api('GET', file(path))).template;
+    [{ template: t }, mine] = await comeBack(file(path), () => api('GET', file(path)), () => P.page.isConnected);
   } catch (e) {
     if (!P.page.isConnected) return;
     P.leaf.append(
@@ -55,9 +89,13 @@ async function one(P, path, naming) {
   }
   if (!P.page.isConnected) return;
   const every = KINDS.find(k => k[0] === t.kind)[2];
-  let saved = t.page,
+  if (mine) t.rev = mine.rev;
+  let saved = mine ? mine.saved : t.page,
     timer = null,
     left = false, // you went to another page
+    back = null,
+    sent = null, // the words that are on their way to the file
+    under = 0,
     turn = Promise.resolve();
   const title = h('textarea', { class: 'ns-title', rows: 1, 'aria-label': 'Name of the template', placeholder: t.name, 'data-kept': 'yes' });
   title.value = t.name;
@@ -65,15 +103,16 @@ async function one(P, path, naming) {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
   };
-  const body = sheet({ text: t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, 700))) });
-  const inTurn = act => (turn = turn.then(act).catch(failed));
+  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, 700))) });
+  const inTurn = act => (under++, (turn = turn.then(act).catch(failed).finally(() => under--)));
   const save = () => (clearTimeout(timer), inTurn(write));
   const put = more => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }).then(r => (t = r.template));
   async function write() {
     const page = body.text();
     if (page === saved) return;
     try {
-      await put({ page });
+      sent = page;
+      await put({ page }).finally(() => (sent = null));
       saved = page;
       if (left && safe()) finish();
     } catch (e) {
@@ -96,6 +135,24 @@ async function one(P, path, naming) {
       if (left && safe()) finish();
     }
   }
+  // It was written elsewhere. While all you wrote is saved, the page follows; what is not saved yet meets it in write().
+  let waits = false;
+  const wait = () => {
+    if (waits) return;
+    waits = true;
+    afterYou(700, () => ((waits = false), inTurn(catchUp)));
+  };
+  async function catchUp() {
+    if (left || !P.page.isConnected || body.text() !== saved) return;
+    const now = (await api('GET', file(t.id)).catch(() => null))?.template; // gone: yours stays on the page, and is kept when you write in it
+    if (!now || left || body.text() !== saved || now.rev === t.rev) return;
+    const sel = getSelection(),
+      chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
+    if (now.page !== saved && (chosen || !body.follow(now.page))) return wait();
+    t = now;
+    saved = body.text();
+  }
+  P.stop.push(onFiles('template', () => inTurn(catchUp)));
   const rename = () =>
     inTurn(async () => {
       const name = title.value.trim();
@@ -111,6 +168,7 @@ async function one(P, path, naming) {
         }
         toast(e.status === 409 ? `There is already a template called ${name}.` : e.message);
       }
+      renamed(place => (place === file(was) ? file(t.id) : null));
       title.value = t.name;
       fit();
       if (t.id !== was && nowOpen() === P) replace(toTemplate(t.id));
@@ -175,20 +233,35 @@ async function one(P, path, naming) {
   }
   const done = keeps(() => save().then(safe));
   const leaving = e => {
-    if (safe()) return;
+    if (safe() && (sent === null || sent === body.text())) return; // words you took back while they were on their way would be there again
     save();
     e.preventDefault();
   };
   addEventListener('beforeunload', leaving);
   function finish() {
     done();
+    back?.();
     removeEventListener('beforeunload', leaving);
   }
-  P.stop.push(async () => {
+  P.stop.push(() => {
     body.close();
     body.destroy();
-    await save();
-    left = true;
-    if (safe()) finish(); // or it goes on trying, and the window waits for it
+    const kept = save().then(() => {
+      left = true;
+      if (safe()) finish(); // or it goes on trying, and the window waits for it
+    });
+    back = leaves(file(t.id), {
+      still: () => kept.then(() => turn),
+      busy: () => under > 0,
+      give() {
+        clearTimeout(timer);
+        const over = safe() ? null : { text: body.text(), saved, rev: t.rev };
+        saved = body.text();
+        finish();
+        return over;
+      },
+    });
+    return kept;
   });
+  if (mine) save();
 }

@@ -122,7 +122,7 @@ try {
   let releaseRestore = null;
   await runner.check('a folder is made on the first page, and renamed or thrown away with the last words in it', async () => {
     await at('');
-    await page.click('.nc-make');
+    await page.click('.nc-make >> text=New folder');
     await page.keyboard.type('Shed 1.0');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Shed 1.0'), 'the folder was not made');
@@ -448,6 +448,67 @@ try {
     await page.unroute('**/api/notes/**');
   });
 
+  await runner.check('a note you leave and open again before its last words are saved has them', async () => {
+    put('Garden/Held.md', 'Once.\n');
+    put('Garden/Ashore.md', 'Dry.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Held.md');
+    let refuse = false,
+      slow = 0;
+    await page.route('**/api/notes/file', async r => {
+      if (r.request().method() !== 'PUT') return r.continue();
+      if (refuse) return r.fulfill({ status: 507, json: { error: 'full' } });
+      await new Promise(s => setTimeout(s, slow));
+      await r.continue();
+    });
+    const go = async name => {
+      await row('.nc-note', name).click();
+      await open('Garden/' + name + '.md').catch(async () => {
+        throw new Error(`${name} did not open: ${JSON.stringify(await shown())}`);
+      });
+    };
+    const write = async words => {
+      await page.locator('.sheet .md-block', { hasText: 'Once.' }).first().click();
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(words);
+    };
+    const shown = () => page.evaluate(() => [decodeURIComponent(location.hash), ...[...document.querySelectorAll('.sheet .md-block, .sheet textarea')].map(e => e.value ?? e.textContent)]);
+    const says = words =>
+      page.waitForFunction(w => [...document.querySelectorAll('.sheet .md-block')].map(e => e.textContent.trim()).join('|') === w, words).catch(async () => {
+        throw new Error(`the page does not say ${JSON.stringify(words)}: ${JSON.stringify(await shown())}`);
+      });
+    slow = 900; // it is on its way
+    await write(' Twice.');
+    await go('Ashore');
+    await go('Held');
+    await says('Once. Twice.');
+    refuse = true; // and now it cannot be saved
+    await write(' Again.');
+    await go('Ashore');
+    await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
+    await go('Held');
+    await says('Once. Twice. Again.');
+    refuse = false;
+    const until = async (test, what) => {
+      for (let i = 0; i < 160 && !test(); i++) await page.waitForTimeout(50);
+      must(test(), what + ': ' + fs.readdirSync(path.join(root, 'Garden')).filter(f => f.startsWith('Held')));
+    };
+    await until(() => read('Garden/Held.md') === 'Once. Twice. Again.\n', 'they never reached the file');
+    must(fs.readdirSync(path.join(root, 'Garden')).filter(f => f.startsWith('Held')).length === 1, 'there are two of it');
+    // It changed elsewhere meanwhile: both are kept.
+    refuse = true;
+    await write(' Mine.');
+    await go('Ashore');
+    put('Garden/Held.md', 'Theirs.\n');
+    await go('Held');
+    await says('Once. Twice. Again. Mine.');
+    refuse = false;
+    await until(() => fs.readdirSync(path.join(root, 'Garden')).some(f => f.startsWith('Held (yours') && read('Garden/' + f).includes('Mine.')), 'your words are gone');
+    must(read('Garden/Held.md') === 'Theirs.\n', 'the other version was written over');
+    await page.unroute('**/api/notes/file');
+  });
+
   await runner.check('a note you open while its folder is being renamed is saved under the new name, and Undo leaves you where you are', async () => {
     fs.mkdirSync(path.join(root, 'Loft'));
     put('Loft/One.md', 'One.\n');
@@ -569,6 +630,116 @@ try {
     await page.fill('textarea.ns-title', 'Stair');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Yard/Stair.md'), 'it did not stay in Yard: ' + fs.readdirSync(path.join(root, 'Porch')));
+  });
+
+  // Every PUT of a note is refused while `refuse` says so.
+  let refuse = false;
+  const full = () =>
+    page.route('**/api/notes/file', r => (refuse && r.request().method() === 'PUT' ? r.fulfill({ status: 507, json: { error: 'full' } }) : r.continue()));
+  const asks = () => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
+  await runner.check('a note you left takes its waiting words along when it, or its folder, gets another name', async () => {
+    fs.mkdirSync(path.join(root, 'Reeds'));
+    put('Reeds/Start.md', 'Start.\n');
+    put('Reeds/Dry.md', 'Dry.\n');
+    put('Reeds/Untitled.md', '');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    const there = async file => {
+      await open(file).catch(async () => {
+        throw new Error(`${file} did not open: ${await page.evaluate(() => decodeURIComponent(location.hash) + ' ' + document.querySelector('.nc-list')?.innerText)}, ${fs.readdirSync(root, { recursive: true })}`);
+      });
+      await page.waitForSelector('.sheet .sheet-end');
+    };
+    const to = async (name, file) => {
+      await row('.nc-note', name).click();
+      await there(file);
+    };
+    const says = words =>
+      page.waitForFunction(w => [...document.querySelectorAll('.sheet .md-block')].map(e => e.textContent.trim()).join('|') === w, words).catch(async () => {
+        throw new Error(`the page does not say ${JSON.stringify(words)}: ${JSON.stringify(await page.locator('.sheet').innerText())}`);
+      });
+    const kept = async (file, words) => {
+      for (let i = 0; i < 200 && !(has(file) && read(file) === words); i++) await page.waitForTimeout(50);
+      must(has(file) && read(file) === words, `${file} says ${has(file) ? JSON.stringify(read(file)) : 'nothing'}: ${fs.readdirSync(path.join(root, path.dirname(file)))}`);
+    };
+    await full();
+    refuse = true;
+    await at('/n/Reeds/Start.md');
+    await page.waitForSelector('.sheet .md-block');
+    await write(' Unsaved.');
+    await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
+    await page.click('textarea.ns-title');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Moved');
+    await to('Dry', 'Reeds/Dry.md');
+    await to('Moved', 'Reeds/Moved.md');
+    await says('Start. Unsaved.');
+    await write(' Extra.');
+    await to('Dry', 'Reeds/Dry.md');
+    await page.click('.nc-here .nc-more'); // the folder they are both in
+    await page.click('.mind-menu >> text=Rename');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Rushes');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash === '#human-memory/f/Rushes');
+    await to('Moved', 'Rushes/Moved.md');
+    await says('Start. Unsaved. Extra.');
+    await write(' Again.');
+    refuse = false;
+    await kept('Rushes/Moved.md', 'Start. Unsaved. Extra. Again.\n');
+    // one that gets its name from its first words
+    refuse = true;
+    await to('Untitled', 'Rushes/Untitled.md');
+    await page.click('.sheet-end');
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.type('Morning thought');
+    await to('Dry', 'Rushes/Dry.md');
+    await to('Morning thought', 'Rushes/Morning thought.md');
+    await says('Morning thought');
+    await write(', and more');
+    refuse = false;
+    await kept('Rushes/Morning thought.md', 'Morning thought, and more');
+    const all = fs.readdirSync(path.join(root, 'Rushes')).sort().join();
+    must(all === 'Dry.md,Morning thought.md,Moved.md' && !has('Reeds'), 'there are others: ' + all);
+    await page.unroute('**/api/notes/file');
+  });
+
+  await runner.check('the window asks while words you took back are on their way, and after what could not be saved', async () => {
+    put('Garden/Ghost.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Ghost.md');
+    await page.waitForSelector('.sheet .md-block');
+    let written, answer;
+    const there = new Promise(r => (written = r)),
+      answered = new Promise(r => (answer = r));
+    await page.route('**/api/notes/file', async r => {
+      if (r.request().method() !== 'PUT') return r.fallback();
+      const res = await r.fetch();
+      written();
+      await answered;
+      await r.fulfill({ response: res });
+    });
+    await write(' Ghost.');
+    await there;
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Once.');
+    must(await asks(), 'it closes, and the words you took back are in the file');
+    answer();
+    await waitForCondition(() => read('Garden/Ghost.md') === 'Once.\n', 'they stay in the file');
+    await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.unroute('**/api/notes/file');
+    await full();
+    refuse = true;
+    await page.keyboard.press('Escape');
+    await write(' Precious.');
+    await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
+    await row('.nc-note', 'Ashore').click();
+    await open('Garden/Ashore.md');
+    await page.waitForTimeout(300); // it is not trying at this moment
+    must(await asks(), 'it closes without a word, and they are gone');
+    refuse = false;
+    await waitForCondition(() => read('Garden/Ghost.md') === 'Once. Precious.\n', 'they never reached the file');
+    await page.unroute('**/api/notes/file');
   });
 
   await runner.check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {

@@ -1,6 +1,7 @@
 /* The morning page: #morning. What leads has the page and gives it its form; the rest stands under a rule.
    What stands on it is in ../morning.js, how it looks in css/morning.css, and why in docs/design/morning.md. */
 import { A, agentName, api, refresh } from '../archive.js';
+import { afterYou, onFiles } from '../bus.js';
 import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
@@ -10,42 +11,10 @@ import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { currentTheme, slot } from '../themes.js';
-import { plainBook } from './details.js';
+import { plate } from './plate.js';
 
 const of = (name, part) => h('span', { class: 'mn-of' }, h('b', null, name), part ? h('span', null, part) : null);
 const caret = () => h('i', { class: 'mn-caret', 'aria-hidden': 'true' });
-
-/** Where a drawing is, without the empty paper round it. */
-function inkOf(el) {
-  const r = [...el.querySelectorAll('path, ellipse, circle, line, rect')].map(x => x.getBoundingClientRect()).filter(q => q.width || q.height);
-  if (!r.length) return el.getBoundingClientRect();
-  const left = Math.min(...r.map(q => q.left)), top = Math.min(...r.map(q => q.top));
-  return { left, top, width: Math.max(...r.map(q => q.right)) - left, height: Math.max(...r.map(q => q.bottom)) - top };
-}
-/** A book as the theme binds it, standing alone. */
-function plate(work) {
-  const shelf = h('div', { class: 'shelf' }), stage = h('div', { class: 'page library even' }, shelf), el = h('div', { class: 'mn-plate', 'aria-hidden': 'true', inert: true }, stage);
-  const room = () => ({ row: shelf.clientHeight, case: shelf.clientHeight }), noop = () => {};
-  const ctx = { all: [work], works: [work], groups: [{ name: '', ids: [work.id] }], selected: null, matches: null, plate: true, select: noop, open: noop, room, onMode: noop, index: () => 0 };
-  // A theme draws a book with air around it, for a shelf. It is given more room than there is, and what it drew is brought down to it.
-  // data-over says how far something of the book stands above it.
-  el._draw = () => {
-    if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
-    new MutationObserver((_, watch) => { if (!el.isConnected) watch.disconnect(); else el._settle(); }).observe(shelf, { childList: true, subtree: true });
-    el._settle();
-  };
-  el._settle = () => {
-    const book = shelf.querySelector('[data-picture]') || shelf.querySelector('[role=option], .det-book'); if (!book) return;
-    stage.style.transform = '';
-    const r = book.dataset.picture == null ? book.getBoundingClientRect() : inkOf(book), over = Number(book.dataset.over) || 0, b = { left: r.left, top: r.top - over, width: r.width, height: r.height + over }, s = stage.getBoundingClientRect(), W = el.clientWidth, H = el.clientHeight, k = Math.min(1.45, (W * .94) / b.width, (H * .9) / b.height), low = el.parentNode.matches('.mn-sheet');
-    // It stands on the foot of the page. What is much lower than the page would leave a hole above it: that stands level with the first words.
-    const words = low && b.height * k < H * .45 && el.parentNode.querySelector('.mn-lead .mn-words'), head = words ? words.getBoundingClientRect().top - el.getBoundingClientRect().top : low ? H * .97 - b.height * k : H * .05;
-    const x = (W - b.width * k) / 2 - (b.left - s.left) * k, y = head - (b.top - s.top) * k;
-    stage.style.transform = `translate(${x}px, ${y}px) scale(${k})`; el.classList.add('is-set');
-  };
-  return el;
-}
 
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
@@ -58,8 +27,8 @@ const DRAW = {
     book ? null : plate(t.work), // one book is drawn on a page: beside the one that leads, the other is its words
     h('span', { class: 'mn-text' },
       h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
-        on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before + ' '), p))),
-      of(t.name, t.part || t.work.author)),
+        on.next.map((p, i) => h('span', { class: 'mn-p' + ((i ? p : on.before + p).includes('\n') ? ' is-verse' : '') }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before), p)), t.pictures && t.name),
+      t.pictures ? (t.work.author ? of(t.work.author, t.part) : of(t.part)) : of(t.name, t.part || t.work.author)),
   ],
   found: (t, big, book, most = big ? 60 : 30) => [
     ...t.ends.flatMap((e, i) => [
@@ -181,6 +150,9 @@ export function mount(main, route, ctx) {
     if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
   };
   const laid = () => { const by = hand.layout.laid.morning; return by?.day === dayOf(now) ? by : null; }; // yesterday’s is over, also in a window that was not closed
+  // One that comes while this page is open, from another window or your other computer, is laid too, but not while you answer here.
+  const come = () => { if (gone) return; if (page.querySelector('.mn-line:focus')) afterYou(700, come); else lay().catch(e => console.error(e)); };
+  const heard = onFiles('morning', come, dayOf(now));
   lay().then(() => (gone ? null : today(now, laid()))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
@@ -254,5 +226,5 @@ export function mount(main, route, ctx) {
   ctx.onKey(['ArrowRight', 'ArrowDown', 'j'], () => step(1));
   ctx.onKey(['ArrowLeft', 'ArrowUp', 'k'], () => step(-1));
   ctx.onKey(['Enter'], onward);
-  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; } };
+  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
 }

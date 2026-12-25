@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { getConversation, handleSummon } from '../server/agents.mjs';
+import { addMemoryEntry } from '../server/memory/index.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -138,6 +139,31 @@ try {
     must(near < 40, `the slip stands ${near} px from the words`);
   });
 
+  await runner.check('in every theme the words you ask about are marked, with an agent or without one, and what is said ends where a note does', async () => {
+    const themes = fs.readdirSync(new URL('../ui/themes/', import.meta.url), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
+    const wrong = await page.evaluate(themes => {
+      const root = document.documentElement, was = root.dataset.theme, mark = document.querySelector('.asked'), agent = mark.dataset.agent;
+      const slip = document.querySelector('.margin.left .dlg'), note = Object.assign(document.createElement('div'), { className: 'gloss mk-agent', textContent: 'A note' }), out = [];
+      note.dataset.agent = agent;
+      slip.before(note);
+      for (const theme of themes) {
+        root.dataset.theme = theme;
+        for (const by of ['', 'claude', 'codex', 'antigravity']) {
+          if (by) mark.dataset.agent = by; else delete mark.dataset.agent;
+          const s = getComputedStyle(mark);
+          if (s.textDecorationLine === 'none' && s.backgroundImage === 'none') out.push(`${theme}: no mark, ${by || 'no agent'}`);
+        }
+        const over = Math.round(slip.getBoundingClientRect().right - note.getBoundingClientRect().right);
+        if (over > 0) out.push(`${theme}: ${over} px beyond a note`);
+      }
+      note.remove();
+      mark.dataset.agent = agent;
+      root.dataset.theme = was;
+      return out;
+    }, themes);
+    must(!wrong.length, wrong.join('; '));
+  });
+
   /** Closed to its few words in the margin and opened again, with what the server has kept of it read. */
   const reopen = async meanwhile => {
     await page.keyboard.press('Escape');
@@ -242,6 +268,12 @@ try {
     }
     await page.keyboard.press('Alt+n'); // a note of the Reader's
     must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'you were taken from your line');
+    // What agents have changed opens over the question, so the first Esc closes that and gives you your line back.
+    await page.keyboard.press('Alt+h');
+    await page.waitForFunction(() => document.activeElement.closest('#hand:not([hidden])'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('hand').hidden);
+    must((await line.count()) === 1 && (await writing()) && (await line.inputValue()) === 'Not sent yet', 'Esc closed the question under it, or did not give the line back');
     await line.fill('');
   });
 
@@ -593,6 +625,28 @@ try {
     await slip.waitFor({ state: 'detached' });
   });
 
+  await runner.check('an answer that says it forgot something, when nothing was, has it said beneath', async () => {
+    await card();
+    const forgets = id => `It is forgotten.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory: [{ action: 'withdraw', id }] })}\n\`\`\``;
+    next = { text: forgets('cl-h-99') };
+    await ask('Forget that.');
+    await page.locator('.dl-unforgotten', { hasText: 'Nothing was forgotten.' }).waitFor();
+    await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await card();
+    await page.locator('.dl-unforgotten').waitFor(); // and it is so the next time
+    const { by } = kept(asked.at(-1).threadId).turns.at(-1);
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'The harbour freezes in winter.' });
+    next = { text: forgets(id) };
+    await ask('Forget the harbour in winter.');
+    await page.waitForFunction(() => /Forget the harbour/.test(document.querySelector('.dl-said').textContent) && /It is forgotten/.test([...document.querySelectorAll('.dl-a')].at(-1).textContent));
+    await rests();
+    must(!(await page.locator('.dl-unforgotten').count()), 'what was forgotten is said not to be');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
   await runner.check('closed before a word had come, the answer still finds its paragraph', async () => {
     const block = await page.evaluate(() => {
       const last = [...document.querySelectorAll('p[data-block]')].at(-1);
@@ -810,6 +864,90 @@ try {
     await page.waitForSelector('.dl-out', { state: 'detached' });
     await page.keyboard.press('Escape');
     must((await page.locator('.dl-dock, .dlg').count()) === 0, 'something of it is still there');
+  });
+
+  await runner.check('with nothing chosen it is about the paragraph you see: not one that ends just under the top, but a long one you are in the middle of', async () => {
+    here = ['claude'];
+    const long = '# The Lamp Room\n\n' + Array.from({ length: 14 }, (_, i) => `Paragraph ${i + 1} begins. ` + 'The keeper trimmed the wick and wrote down the hour, and the hour before it. '.repeat(7)).join('\n\n');
+    const came = await fetch(srv.baseUrl + '/api/import', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'text/markdown', 'x-filename': 'lamp-room.md' }, body: long });
+    must(came.ok, await came.text());
+    await at('library');
+    const text = await page.waitForFunction(() => window.ALEXANDRIA?.texts.find(t => /lamp-room/.test(t.workId + t.id))?.id).then(x => x.jsonValue());
+    await at('reader/' + text);
+    await page.waitForSelector('.page-run [data-block]');
+    await page.evaluate(() => document.fonts.ready);
+    // The first paragraph of four lines and more with another after it, so far above that `left` of its height is in sight.
+    const about = async left => {
+      const ids = await page.evaluate(left => {
+        const run = document.querySelector('.page-run'), all = [...run.querySelectorAll('[data-block]')], tall = b => b.getBoundingClientRect().height, i = all.findIndex((b, i) => i > 1 && tall(b) > 150 && all[i + 1] && tall(all[i + 1]) > 110), b = all[i];
+        run.scrollTop += b.getBoundingClientRect().bottom - run.getBoundingClientRect().top - (left < 1 ? tall(b) * left : left);
+        return [b.dataset.block, all[i + 1].dataset.block];
+      }, left);
+      await page.waitForTimeout(200);
+      await page.locator('.tool', { hasText: 'Ask' }).click();
+      await page.waitForSelector('.dlg .asked, .page-run .asked');
+      const is = await page.evaluate(() => document.querySelector('.page-run .asked').closest('[data-block]').dataset.block);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      return ids.indexOf(is);
+    };
+    must((await about(68)) === 1, 'it took the one of which only the end is in sight');
+    must((await about(0.8)) === 0, 'it passed over the one you are in');
+  });
+
+  await runner.check('from a note it is about the note; a private one is opened to agents where you ask, and nothing beside it', async () => {
+    const send = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json().then(j => (must(r.ok, url + ': ' + JSON.stringify(j)), j)));
+    for (const [name, words] of [['Boredom', 'It has no object.'], ['Letters', 'To nobody.']]) await send('POST', '/api/notes/file', { path: `Harbour/${name}.md`, content: words + '\n' });
+    await send('PUT', '/api/notes/privacy', { folders: [{ folder: 'Harbour', allowAgents: false }] });
+    here = ['claude'];
+    await at('human-memory/n/Harbour/Boredom.md');
+    await page.waitForFunction(() => document.body.innerText.includes('It has no object.'));
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    must((await page.locator('.dlg').innerText()).includes('Boredom'), 'it does not say what it is about');
+    next = { text: 'It is about waiting.' };
+    await ask('What is this about?');
+    await page.waitForSelector('.dl-failed');
+    must((await page.locator('.dl-failed').innerText()) === 'Boredom is private.', await page.locator('.dl-failed').innerText());
+    must((await page.locator('.dl-again button').allInnerTexts()).join() === 'Agents may read it', 'the way out');
+    await page.locator('.dl-again button').click();
+    await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('about waiting'));
+    must(asked.at(-1).anchor.ref === 'note:Harbour/Boredom.md' && asked.at(-1).prompt === 'What is this about?', JSON.stringify(asked.at(-1)));
+    must((await page.locator('.dl-q, .dl-you').allInnerTexts()).filter(t => t.includes('What is this about?')).length <= 1, 'the question stands there twice');
+    const rules = await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers }).then(r => r.json());
+    must(rules.items.some(x => /^note-folder:harbour$/i.test(x.ref)) && rules.allow.map(x => x.ref).join() === 'note:Harbour/Boredom.md', 'more was opened: ' + JSON.stringify(rules));
+    // The note you go to next is what a question is about there, not the one you came from.
+    await page.evaluate(() => { location.hash = '#human-memory/n/Harbour/Letters.md'; });
+    await page.waitForFunction(() => document.body.innerText.includes('To nobody.'));
+    await page.waitForSelector('.dlg', { state: 'detached' });
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    must((await page.locator('.dlg').innerText()).includes('Letters'), 'it is still about the note before');
+    // Elsewhere among your notes it is about nothing in particular again.
+    await page.keyboard.press('Escape');
+    await at('human-memory');
+    must(await page.evaluate(async () => !(await import('/ui/js/state.js')).state.about?.ref), 'it is still about the note');
+  });
+
+  await runner.check('with all your manuscripts private, the one you ask in is opened where you ask, by its title, and once however often you press', async () => {
+    const send = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json().then(j => (must(r.ok, url + ': ' + JSON.stringify(j)), j)));
+    const { manuscript: m } = await send('POST', '/api/manuscripts', { title: 'Winter Notebook' });
+    await send('PUT', `/api/manuscripts/${m.id}/chapters/1`, { title: 'First Light', text: 'The lamp was out before the ship was in, and nobody said so.\n' });
+    await send('POST', '/api/privacy/exclusions', { ref: 'all:manuscripts' });
+    here = ['claude'];
+    await at('studio/' + m.id + '/01');
+    await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('The lamp was out'));
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    next = { text: 'Nobody says so.' };
+    await ask('Who put it out?');
+    await page.waitForSelector('.dl-failed');
+    must((await page.locator('.dl-failed').innerText()) === 'Winter Notebook is private.', await page.locator('.dl-failed').innerText());
+    const before = asked.length;
+    await page.locator('.dl-again button').dblclick();
+    await page.waitForFunction(() => [...document.querySelectorAll('.dl-a .ans-body')].some(x => x.innerText.includes('Nobody says so')));
+    await page.waitForTimeout(300);
+    must(asked.length === before + 1, 'it was asked ' + (asked.length - before) + ' times');
+    const rules = await send('GET', '/api/privacy/exclusions');
+    must(rules.allow.some(x => x.ref === m.id) && rules.items.some(x => x.ref === 'all:manuscripts'), 'more or less was opened: ' + JSON.stringify(rules));
+    await send('DELETE', '/api/privacy/exclusions?ref=all:manuscripts');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
