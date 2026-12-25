@@ -59,19 +59,24 @@ async function run(way, n) {
     const entries = await fs.readdir(top, { withFileTypes: true, recursive: true }), rel = (e) => path.relative(top, path.join(e.parentPath, e.name)).replaceAll('\\', '/');
     return { files: entries.filter((e) => e.isFile()).map(rel).sort(), folders: entries.filter((e) => e.isDirectory()).map(rel).sort() };
   };
-  const swap = async (a, b) => { await fs.rename(at(a), at('z.tmp')); await fs.rename(at(b), at(a)); await fs.rename(at('z.tmp'), at(b)); };
+  /** Two change places, by way of a name that counts as in the making or of one outside; the rules may be learnt at any moment of it. */
+  const swap = async (a, b) => {
+    const by = chance(2) ? at('z.tmp') : path.join(dir, 'z.md'), learn = async () => { if (!chance(3)) { said.push('learnt'); await learnNoteRules(dir); } };
+    for (const [from, to] of [[at(a), by], [at(b), at(a)], [by, at(b)]]) { await fs.rename(from, to); if (to !== at(b)) await learn(); }
+  };
   const other = (rel) => { const by = rel.split('/'), name = by.pop(); return [...by, name.normalize(name.normalize('NFC') === name ? 'NFD' : 'NFC')].join('/'); };
   const free = async (rel) => !(await all()).files.concat((await all()).folders).some((x) => x.normalize('NFC').toLowerCase() === rel.normalize('NFC').toLowerCase());
   for (let step = 0; step < STEPS; step++) {
     // One to three things at once, before anything is learnt.
     for (let k = 1 + chance(3); k > 0; k--) {
-      const { files, folders } = await all(), what = one(['move', 'copy', 'over', 'respell', 'swap', 'swap', 'folder', 'folders']), a = one(files), b = one(files), f = one(folders), g = one(folders), to = `${one(['', 'Open/', 'New/'])}${file(one(['Cafe.md', 'Oil.md', 'Later.md', 'Senal.md']))}`;
+      const { files, folders } = await all(), what = one(['move', 'copy', 'over', 'lay', 'respell', 'swap', 'swap', 'folder', 'folders']), a = one(files), b = one(files), f = one(folders), g = one(folders), to = `${one(['', 'Open/', 'New/'])}${file(one(['Cafe.md', 'Oil.md', 'Later.md', 'Senal.md']))}`;
       if (what === 'move' || what === 'copy') {
         if (!(await free(to))) continue;
         await fs.mkdir(path.dirname(at(to)), { recursive: true });
         if (what === 'move') await fs.rename(at(a), at(to)); else await fs.copyFile(at(a), at(to));
         said.push(`${what} ${a} > ${to}`);
       } else if (what === 'over' && a !== b) { await fs.rename(at(a), at(b)); said.push(`over ${a} > ${b}`); }
+      else if (what === 'lay' && a !== b) { await fs.copyFile(at(a), at(b)); said.push(`lay a copy of ${a} over ${b}`); }
       else if (what === 'respell' && other(a) !== a && !files.includes(other(a))) { await fs.rename(at(a), at(other(a))); said.push(`respell ${a}`); }
       else if (what === 'swap' && a !== b) { await swap(a, b); said.push(`swap ${a} <> ${b}`); }
       else if (what === 'folder' && f) { const there = file(one(['Moved', 'Open/Cafe'])); if (there.startsWith(`${f}/`) || !(await free(there))) continue; await fs.mkdir(path.dirname(at(there)), { recursive: true }); await fs.rename(at(f), at(there)); said.push(`folder ${f} > ${there}`); }
@@ -139,6 +144,27 @@ try {
       await is(['topaz'], 'Changed places');
       await swap('Harbour.md', 'Sail.md');
       await is([], 'And once more');
+    }, { closed }));
+    await check(`two notes that change places one after the other, ${when}`, () => made(`slow-${closed}`, { 'Café.md': long('agate'), 'Harbour.md': long('onyx'), 'Sail.md': long('topaz') }, { items: ['note:Café.md'] }, async ({ at, is }) => {
+      await is(['onyx', 'topaz'], 'At first');
+      await fs.rename(at('Café.md'), at('../z.md'));
+      await is(['onyx', 'topaz'], 'One is away');
+      await fs.rename(at('Harbour.md'), at('Café.md'));
+      await is(['topaz'], 'The other is in its place');
+      await fs.rename(at('../z.md'), at('Harbour.md'));
+      await is(['topaz'], 'And it is in the place of the other');
+    }, { closed }));
+    await check(`a copy laid over an open note, and two alike in size and time, ${when}`, () => made(`copy-${closed}`, { 'Café.md': long('agate'), 'Harbour.md': long('onyx'), 'Sail.md': long('topaz'), 'Plan.md': long('beryl'), 'Shut.md': long('coral') }, { items: ['note:Café.md', 'note:Shut.md'] }, async ({ at, swap, is }) => {
+      await is(['beryl', 'onyx', 'topaz'], 'At first');
+      await fs.copyFile(at('Café.md'), at('Harbour.md'));
+      await is(['beryl', 'topaz'], 'Laid over');
+      await fs.copyFile(at('Café.md'), at('New.md'));
+      await swap('New.md', 'Sail.md');
+      await is(['beryl'], 'A new copy that changed places');
+      for (const rel of ['Plan.md', 'Shut.md']) await fs.utimes(at(rel), new Date('2026-03-01'), new Date('2026-03-01'));
+      await is(['beryl'], 'The same time');
+      await swap('Shut.md', 'Plan.md');
+      await is([], 'And changed places');
     }, { closed }));
     await check(`two folders that change places, ${when}`, () => made(`folders-${closed}`, { 'Été/Plan.md': long('agate'), 'Été/Deep/Oil.md': long('garnet'), 'Open/Plan.md': long('onyx'), 'Open/Sail.md': long('topaz'), 'Harbour.md': long('beryl') }, { items: ['note-folder:Été'] }, async ({ at, swap, is }) => {
       await is(['beryl', 'onyx', 'topaz'], 'At first');
