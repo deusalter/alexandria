@@ -424,7 +424,7 @@ export function createAgents(ctx) {
         entry.say = `inked an expedition, “${p.title || 'untitled'}”, over ${legs.length} real ${legs.length === 1 ? 'road' : 'roads'} (${legs.reduce((s, k) => s + W.routes[k].count, 0)} relations)`; break;
       }
       case 'annotate': { const t = resolve(d.target); a.notes.push({ d: t.d, i: t.i, text: String(p.text || '').slice(0, 140), agent: ag.key }); entry.say = `noted at ${t.what}: “${String(p.text || '').slice(0, 60)}${String(p.text || '').length > 60 ? '…' : ''}”`; break; }
-      case 'publish': { const title = String(p.title || 'Untitled sheet').slice(0, 80); const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toISOString().slice(0, 10); const sh = { title, agent: ag.key, arr: clone(a), cam: ctx.camState(), date: dt, n: G.log.filter((e) => e.ok && !e.d.verb.match(/^(wait|publish)$/)).length + 1 }; G.sheets.push(sh); a.sheet = { title, agent: ag.key, n: G.sheets.length, date: dt }; saveViews(); entry.say = `published Sheet ${roman(G.sheets.length)}: “${title}”`; break; }
+      case 'publish': { const title = String(p.title || 'Untitled sheet').slice(0, 80); const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toLocaleDateString('sv'); const sh = { title, agent: ag.key, arr: clone(a), cam: ctx.camState(), date: dt, n: G.log.filter((e) => e.ok && !e.d.verb.match(/^(wait|publish)$/)).length + 1 }; G.sheets.push(sh); a.sheet = { title, agent: ag.key, n: G.sheets.length, date: dt }; saveViews(); entry.say = `published Sheet ${roman(G.sheets.length)}: “${title}”`; break; }
     }
     if (ok && !entry.quiet) {
       a.n = (a.n || 0) + 1; a.by = ag.key;
@@ -493,7 +493,7 @@ export function createAgents(ctx) {
     else ctx.clearOwnerProjection && ctx.clearOwnerProjection();
     changed();
   }
-  function keep(name) { const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toISOString().slice(0, 10); const v = { name: String(name || `View ${G.views.length + 1}`).slice(0, 60), arr: clone(G.arr), cam: ctx.camState(), agent: G.arr.by, at: dt }; G.views.push(v); saveViews(); changed(); return v; }
+  function keep(name) { const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toLocaleDateString('sv'); const v = { name: String(name || `View ${G.views.length + 1}`).slice(0, 60), arr: clone(G.arr), cam: ctx.camState(), agent: G.arr.by, at: dt }; G.views.push(v); saveViews(); changed(); return v; }
   function openView(v) { G.arr = clone(v.arr); ctx.fadeAll(REDUCED ? 0.2 : 1); ctx.restoreCam(v.cam); changed(); }
   function json() { return JSON.stringify(G.log.map((e) => e.d), null, 2); }
   function loadViews() { try { return JSON.parse(localStorage.getItem('planet.views') || '[]'); } catch (e) { return []; } }
