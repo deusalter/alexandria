@@ -5,6 +5,7 @@
 // the window, and past that in a case that scrolls.
 
 const FACE = .66;                                   // a cover's width for its height
+const drawn = (px) => Math.floor(px * 64) / 64;     // as fine as the browser draws. Reckoned finer, the last of many rows is some pixels from where it stands
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
 /** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
@@ -120,7 +121,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
     if (best && air >= 100) break;
   }
   if (best) return { ...best.p, over };
-  const base = 30 * u, shut = (n, some) => { const h = caseH / n; return lay('case', h, Math.max(16 * u, Math.min(26 * u + over / n, h - base - 120 * u)), base, some); }; // in a low window the air above the books gives way before the books do
+  const base = 30 * u, shut = (n, some) => { const h = drawn(caseH / n); return lay('case', h, Math.max(16 * u, Math.min(26 * u + over / n, h - base - 120 * u)), base, some); }; // in a low window the air above the books gives way before the books do
   let whole = Math.max(1, Math.floor((caseH - over) / (158 * u))); p = shut(whole); // as many rows as go whole into the window, or as few as hold the books
   while (low && whole > 1 && p.rows.length < whole) { const q = shut(whole - 1); if (q.rows.length > whole - 1) break; p = q; whole--; }
   if (low && p.rows.length === 1) p = facing((some) => shut(1, some), true); // choosing one moves nothing in a case
@@ -128,10 +129,11 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
 }
 
 /** Where a shelf that scrolls has to stand so that row i is seen, with every row in the window whole; null when it stands
-    so already. s: where it stands, first: row i goes to the top. p.shown: how many rows go into the window. */
+    so already. s: where it stands, first: row i goes to the top. p.shown: how many rows go into the window. A window is
+    whole pixels high and a row is not: at the end the browser stops up to two of them short of the last row's place. */
 export function standAt(p, i, s, first) {
   const at = (m) => (m > 0 ? p.over + m * p.rowH : 0), top = at(i), low = at(i - p.shown + 1);
-  return !first && s <= top + 1 && s >= low - 1 ? null : first || s > top ? top : low;
+  return !first && s <= top + 1 && s >= low - 2 ? null : first || s > top ? top : low;
 }
 
 /** The width of the longest word of a title. */
@@ -238,7 +240,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     }
   }
   const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [], air = top(at.c, at.w), deep = named ? linesOver(at.c, at.w) : 1;
-  const rowH = whole ? caseH / whole : tight ? air + h + gy : Math.min(air + h * 1.3 + gy, (room - (count > 1 ? foot : 0) + gy) / count);
+  const rowH = drawn(whole ? caseH / whole : tight ? air + h + gy : Math.min(air + h * 1.3 + gy, (room - (count > 1 ? foot : 0) + gy) / count));
   let i = 0;
   sets.forEach((g, j) => g.ids.forEach((id, k) => {
     const x = (i % at.c) * pitch(at.c, at.w);
