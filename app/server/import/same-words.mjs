@@ -57,6 +57,11 @@ export function wordsOfBook(parts) {
       const x = at.get(id); if (!x) return null; let i = x.f.to.findIndex((t) => t > start), j = x.f.from.findIndex((f) => f >= end);
       if (i < 0) i = x.f.text.length; if (j < 0) j = x.f.text.length; return near(x.i + i, x.i + j);
     },
+    /** Words that begin in one paragraph and end in another, if they do so in one place only. */
+    apart(quote) {
+      const q = plainOf(quote), text = all.replaceAll(END, ' '), i = text.indexOf(q); if (!q || i < 0 || text.indexOf(q, i + 1) >= 0) return null;
+      const x = partAt(i); return { ...real(x, i - x.i, x.f.text.length - (i - x.i)), quote, apart: true };
+    },
     /**
      * Where these words stand. here: the paragraph that they stood in. beside: around() of where they stood, if that is known.
      * A place, or { why: 'gone' } or { why: 'twice' }.
@@ -85,4 +90,36 @@ export function wordsOfBook(parts) {
       const any = best(some(0, all.length)); return bare(own && !own.why && (any.why || any.most <= own.most + 2) ? own : any); // “Yes.” may go by the number of another “Yes.”
     },
   };
+}
+
+/** The words that a and b have in common, in order, each as early in b as it can be: pairs of places. */
+function together(a, b) {
+  const row = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1)); for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) row[i][j] = a[i] === b[j] ? row[i + 1][j + 1] + 1 : Math.max(row[i + 1][j], row[i][j + 1]);
+  const met = []; for (let i = 0, j = 0; i < a.length && j < b.length;) if (a[i] === b[j]) met.push([i++, j++]); else if (row[i][j + 1] === row[i][j]) j++; else i++;
+  return met;
+}
+/** Of a paragraph that was mended, the stretch that says these words now, if most of them are left. */
+function mendedIn(words, quote) {
+  const list = (s, most) => [...s.matchAll(/[\p{L}\p{N}]+/gu)].slice(0, most).map((m) => ({ w: plainOf(m[0]), from: m.index, to: m.index + m[0].length })), a = list(quote, 400), b = list(words, 4000), of = (l) => l.map((x) => x.w); if (a.length < 3) return null;
+  const [i1, j1] = together(of(a), of(b)).at(-1) || []; if (i1 == null) return null; // it ends as early, and begins as late, as it can
+  const upTo = b.slice(0, j1 + 1), back = together(of(a.slice(0, i1 + 1)).reverse(), of(upTo).reverse()), i0 = i1 - back.at(-1)[0], j0 = j1 - back.at(-1)[1];
+  const first = j0 - i0, last = j1 + a.length - 1 - i1; if (back.length < a.length * 0.6 || first < 0 || last >= b.length || last - first + 1 > a.length * 1.6 + 2) return null; // a word that was mended at an end is counted in
+  const marks = (s, re) => re.exec(s)[0].length, tail = marks(quote.trimEnd(), /[^\p{L}\p{N}\s]*$/u) && marks(words.slice(b[last].to), /^[^\p{L}\p{N}\s]*/u), lead = marks(quote.trimStart(), /^[^\p{L}\p{N}\s]*/u) && marks(words.slice(0, b[first].from), /[^\p{L}\p{N}\s]*$/u), start = b[first].from - lead, end = b[last].to + tail;
+  return { start, end, quote: words.slice(start, end) };
+}
+
+/**
+ * Where a passage stands that was written down as { block, start, quote }, in a book that may have been read in again since.
+ * blocks: a map of what its paragraphs say. moved: where they went. all: gives wordsOfBook() of the whole book.
+ * { textId, target, start, end, quote }, with `mended` where the book says it in other words now, and `apart` where it goes on
+ * in the next paragraph; null where it is no more.
+ */
+export function passageNow({ block, start, quote }, { blocks, moved = {}, all }) {
+  const at = blocks.has(block) ? block : moved[block], here = blocks.get(at), of = (p) => ({ textId: here.textId, target: at, ...p });
+  if (here && start != null && here.words.startsWith(quote, start)) return of({ start, end: start + quote.length, quote });
+  if (here) { // the nearest of them in its paragraph
+    let best = -1; for (let i = here.words.indexOf(quote); i >= 0; i = here.words.indexOf(quote, i + 1)) if (best < 0 || Math.abs(i - start) < Math.abs(best - start)) best = i;
+    if (best >= 0) return of({ start: best, end: best + quote.length, quote });
+  }
+  const p = all().find(quote, at); if (!p.why) return p; const cut = p.why === 'gone' && all().apart(quote); if (cut) return cut; const now = here && p.why === 'gone' && mendedIn(here.words, quote); return now ? of({ ...now, mended: true }) : null;
 }
