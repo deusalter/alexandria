@@ -52,6 +52,8 @@ export function wordsOfBook(parts) {
 
   return {
     has: (id) => at.has(id), wordsAt: (id) => at.get(id)?.words,
+    /** Whether these words stand in one place only. */
+    once(quote) { const q = plainOf(quote), i = q ? all.indexOf(q) : -1; return i >= 0 && all.indexOf(q, i + 1) < 0; },
     /** The words on both sides of a passage, to know it by later. */
     around(id, start, end) {
       const x = at.get(id); if (!x) return null; let i = x.f.to.findIndex((t) => t > start), j = x.f.from.findIndex((f) => f >= end);
@@ -64,9 +66,10 @@ export function wordsOfBook(parts) {
     },
     /**
      * Where these words stand. here: the paragraph that they stood in. beside: around() of where they stood, if that is known.
+     * alone: they stood nowhere else, so that they are known by themselves.
      * A place, or { why: 'gone' } or { why: 'twice' }.
      */
-    find(quote, here, beside) {
+    find(quote, here, beside, alone = false) {
       const q = plainOf(quote); if (!q) return { why: 'gone' };
       const long = q.length >= 24 && wordsIn(q).length >= 5, [open, shut] = [isWord(q[0]), isWord(q.at(-1))], known = beside ? beside[0].length + beside[1].length : 0;
       const some = (lo, hi) => {
@@ -80,7 +83,7 @@ export function wordsOfBook(parts) {
         const say = (i, n) => { const x = partAt(i); return { ...real(x, i - x.i, q.length), most: n }; };
         if (!known) return list.length > 1 ? { why: 'twice' } : say(list[0], 0);
         const rated = list.map((i) => { const n = near(i, i + q.length); return [inOrder(beside[0], n[0]) + inOrder(beside[1], n[1]), i]; }).sort((a, b) => b[0] - a[0]), [[most, i], next] = rated;
-        const sure = most >= known * 0.45 || (long && list.length === 1);
+        const sure = most >= known * 0.45 || ((long || alone) && list.length === 1);
         if (!sure) return { why: list.length > 1 ? 'twice' : 'gone' };
         return next && next[0] >= most ? { why: 'twice' } : say(i, most);
       };
