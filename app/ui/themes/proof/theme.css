@@ -187,3 +187,6 @@ html[data-theme=proof] .edge { --eg-names: calc(48 * var(--u)); }
 /* Three words at the foot of the list of notes, in one line in the wide face as well. */
 html[data-theme=proof] .nc-foot { margin-inline: calc(-1 * var(--s-2)) calc(-1 * var(--s-4)); }
 html[data-theme=proof] .nc-foot .mbt { padding-inline: var(--s-2); }
+
+/* Three keys for one thing stand in their column in the wide face as well. */
+html[data-theme=proof] .set-sheet { --keys: calc(104 * var(--u)); } html[data-theme=proof] .set-sheet dd { word-spacing: -.22em; }
