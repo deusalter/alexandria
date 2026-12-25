@@ -344,9 +344,14 @@ export async function note(P, at) {
     aside.say(now);
   }
   P.follow = () => inTurn(catchUp);
+  // What the Graph draws of a note: its name, and what it leads to.
+  const drawnOf = x => JSON.stringify([x.path, x.title, (x.outgoingLinks || []).map(l => l.resolvedPath || l.target)]);
+  let drawn = drawnOf(n);
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
-    emit('notes:changed');
+    const was = drawn;
+    drawn = drawnOf(now);
+    emit('notes:changed', { words: drawn === was });
     n.embeds = now.embeds || n.embeds;
     learned(now.outgoingLinks);
     for (const x of body.el.querySelectorAll('a[data-to]')) {

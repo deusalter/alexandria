@@ -39,6 +39,7 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
 import {
   readPrivacyDoc,
+  agentAccess,
   evaluateAgentAccess,
   updatePrivacyForMove,
   closeAsBefore,
@@ -512,11 +513,12 @@ function buildTrail(folderNorm) {
 /**
  * List one level of folders and direct files inside `folder` (fast warm SQLite query).
  * Each returned child folder includes recursive `notes` count, direct subfolder count,
- * latest `updated` ISO timestamp across its subtree, and `allowAgents`.
+ * latest `updated` ISO timestamp across its subtree, and `allowAgents`. With `forAgents` each also
+ * says how many of its notes an agent may read (`open`): a note or a folder in it can be private by itself.
  */
 export async function getNotesTree(
   archiveDir,
-  { folder = '', includeAttachments = true, sync = false } = {}
+  { folder = '', includeAttachments = true, sync = false, forAgents = false } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db, folders: allFolders } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
@@ -583,6 +585,7 @@ export async function getNotesTree(
         words: 0,
         maxMtime: 0,
         subFolders: new Set(),
+        ...(forAgents ? { open: 0 } : {}),
       });
     }
     if (slashIdx !== -1) {
@@ -620,12 +623,22 @@ export async function getNotesTree(
     }
   }
 
+  if (forAgents) {
+    const access = agentAccess(privacyDoc);
+    for (const r of db.prepare("SELECT path FROM files WHERE kind IN ('markdown', 'text')").all()) {
+      if (!r.path.startsWith(prefix)) continue;
+      const slash = r.path.indexOf('/', prefix.length), child = slash > 0 && directChildren.get(r.path.slice(0, slash));
+      if (child && access(r.path, { isFolder: false }).allowed) child.open++;
+    }
+  }
+
   const foldersOut = [...directChildren.values()]
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
     .map((c) => ({
       path: c.path,
       name: c.name,
       notes: c.notes,
+      ...(forAgents ? { open: c.open } : {}),
       folders: c.subFolders.size,
       attachments: c.attachments,
       words: c.words,
