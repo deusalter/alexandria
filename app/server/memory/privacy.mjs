@@ -765,7 +765,7 @@ export async function keepPrivateBack(archiveDir, now, then) {
   const { items } = await getExclusions(archiveDir);
   const renamed = items.filter((x) => noteIdsBefore(x.ref).length);
   if (!renamed.length) return;
-  const marks = (text) => String(text || '').split(/\r?\n/).flatMap((line) => {
+  const marks = (text) => String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).flatMap((line) => {
     try {
       const m = JSON.parse(line);
       return typeof m?.id === 'string' ? [m] : [];
@@ -774,12 +774,17 @@ export async function keepPrivateBack(archiveDir, now, then) {
     }
   });
   const here = marks(now);
-  const one = (a, b) => a.id === b.id && (a.uids?.length && b.uids?.length ? a.uids.some((u) => b.uids.includes(u)) : a.quote === b.quote && a.note === b.note);
+  const kin = (a, b) => Boolean(a.uids?.some((u) => b.uids?.includes(u)));
+  const same = (a, b) => a.id === b.id && a.quote === b.quote && a.note === b.note;
   for (const m of marks(then)) {
-    if (items.some((x) => x.ref === m.id) || here.some((x) => one(x, m))) continue; // it says itself what it is
-    if (renamed.some((x) => noteIdsBefore(x.ref).includes(m.id))) {
-      await setExclusion(archiveDir, m.id, true, { kind: 'note', label: String(m.note || m.quote || '').trim().slice(0, 80) });
-    }
+    if (items.some((x) => x.ref === m.id) || here.some((x) => same(x, m))) continue; // it says itself what it is
+    const hidden = renamed.filter((x) => noteIdsBefore(x.ref).includes(m.id)).map((x) => x.ref);
+    if (!hidden.length) continue;
+    // Two versions of one mark were both kept, and one is private: who can say which of the two these words became. It is
+    // open only when each private one is here and is another mark. Of one that was thrown away nobody can say that.
+    const another = (id) => here.some((x) => x.id === id) && here.every((x) => x.id !== id || (x.uids?.length && !kin(x, m)));
+    if (here.some((x) => x.id === m.id && kin(x, m)) && hidden.every(another)) continue;
+    await setExclusion(archiveDir, m.id, true, { kind: 'note', label: String(m.note || m.quote || '').trim().slice(0, 80) });
   }
 }
 
