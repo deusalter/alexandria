@@ -36,6 +36,8 @@ a.lf-head:hover .lf-book { text-decoration: underline; text-underline-offset: 3p
 .leaf:not(.ga-row > *, .dk-pile > *) .lf-head { padding-bottom: var(--s-4); } /* half a line more than between the lines */
 .leaf.r:not(.ga-row > *, .dk-pile > *) .lf-book { text-align: right; } /* a long name on two lines still ends at the page's edge */
 .lf-view { overflow: hidden; margin: 0 var(--s-5) var(--s-4); }
+.lf-view.long { overflow: hidden auto; scrollbar-width: none; mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.lf-view.long .lf-text { padding: 28px 0; }
 .lf-text { font-size: var(--t-2); line-height: 1.6; color: var(--ink-soft); }
 .mind .lf-p { text-indent: 1.4em; hyphens: auto; }
 .mind .lf-p.is-verse { white-space: pre-wrap; text-indent: 0; margin-bottom: .8em; }
@@ -590,6 +592,10 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-step a { color: var(--ground-soft); }
 .choosing .thought, .looking .thought { align-self: center; }
 .looking .leaf:empty { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.looking > .mind-empty { grid-area: auto; height: auto; text-align: center; }
+.lying { --thread: var(--accent); }
+.lying > .threads { --thread: inherit; }
+.lying > .leaf:empty { --cloth: var(--accent) !important; }
 /* Choosing where to look: your books in a pile on either side, your folders as sheets on top of them. */
 .join.choosing { grid-template-rows: minmax(0, max-content); align-content: center; }
 @media (max-width: 1199px) {
@@ -633,9 +639,19 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .ix-row:focus-visible { outline-offset: -2px !important; box-shadow: none !important; }
 .ix-book { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); text-wrap: balance; text-align: right; }
 .ix-book.l { text-align: left; }
-.ix-words { font-size: var(--t-2); line-height: 1.5; color: var(--ground-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ix-words { font-size: var(--t-2); line-height: 1.5; color: var(--ground-ink); white-space: nowrap; overflow: hidden; }
 .ix-words.l { direction: rtl; text-align: right; } .ix-words.r { text-align: left; }
+.ix-words.cut { mask-image: linear-gradient(to left, transparent, #000 calc(48 * var(--u))); } /* what has no room fades, and is not cut in a word */
+.ix-words.cut:is(.l, [dir=rtl]) { mask-image: linear-gradient(to right, transparent, #000 calc(48 * var(--u))); }
 .ix-title { text-align: center; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
+/* So few that they stand on the page whole: nothing to look for, and every word of them. */
+.ix.few .ix-find { display: none; }
+.ix.few .ix-view { grid-row: 1 / -1; display: grid; align-content: safe center; }
+.ix.few .ix-row { grid-template-columns: calc(96 * var(--u)) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr) calc(96 * var(--u)); gap: var(--s-5); }
+.ix.few .ix-words { white-space: normal; direction: inherit; font-size: var(--t-3); line-height: 1.5; text-wrap: pretty; }
+.ix.few .ix-title { font-size: var(--t-6); line-height: 1.1; }
+.ix.snug .ix-words { font-size: var(--t-2); }
+.ix.snug .ix-title { font-size: var(--t-5); line-height: 1.15; }
 .ix-title[data-agent=claude] { color: var(--v-claude, var(--p-claude)); }
 .ix-title[data-agent=codex] { color: var(--v-codex, var(--p-codex)); }
 .ix-title[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); }
