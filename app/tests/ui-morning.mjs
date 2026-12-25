@@ -12,7 +12,7 @@ const runner = createRunner(), browser = await launchBrowser(), errors = [];
 
 // The longest begin where the others have come to: with a book read, a chapter begun, a find and a question. They take a copy of that archive.
 let work, ms, handOver; const handed = new Promise((r) => { handOver = r; });
-await inLanes(runner.check, [/^whatever leads/, /^nobody waits|^the page an agent made/, /^a window left open|^what you wrote while/], async (check, after, copies) => {
+await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the page an agent made/, /^a window left open|^what you wrote while/], async (check, after, copies) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-morning-')); if (copies) fs.cpSync(await handed, dir, { recursive: true, filter: (f) => path.basename(f) !== '.alexandria' }); else after(() => handOver(dir));
   const put = (f, x) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, typeof x === 'string' ? x : JSON.stringify(x)); };
   const srv = await startRealServer({ archiveDir: dir, keepArchive: true });
