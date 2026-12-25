@@ -9,8 +9,8 @@ import { openStudio, equal, ok } from './helpers/studio.mjs';
 
 const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive', 'books', 'w-phaedrus'), BLOCK = 't-phaedrus-2:358', FIRST = 't-phaedrus-1:58';
 const t = await openStudio(), { check } = t.runner, WORDS = 'this discovery of yours will create forgetfulness';
-async function open(text) {
-  const a = await t.archive({ title: 'On Shelves', kind: 'essay', chapters: [{ n: 1, title: 'On Shelves', text }] }); fs.cpSync(SEED, path.join(a.dir, 'books', 'w-phaedrus'), { recursive: true });
+async function open(text, before = () => {}) {
+  const a = await t.archive({ title: 'On Shelves', kind: 'essay', chapters: [{ n: 1, title: 'On Shelves', text }] }); fs.cpSync(SEED, path.join(a.dir, 'books', 'w-phaedrus'), { recursive: true }); before(a.dir);
   const p = t.watch(await (await t.context()).newPage()); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready);
   return { a, p, file: () => a.files()['01'] };
 }
@@ -110,6 +110,15 @@ const checks = [
   }),
   () => check('one press goes back to the line, and the caret stays in the writing after Esc', async () => {
     const { p } = await open(`It was said “${WORDS}”${marker()}.`); await p.click('.ed-from'); await shown(p, BLOCK); await p.keyboard.press('Escape'); await within(() => p.evaluate(() => AX.state.page.view.hasFocus), 'back in the writing');
+  }),
+  () => check('the book has a sentence more in that paragraph since: the press goes to the words, and none is said to be another', async () => {
+    const RAIN = 'It had rained all day. ', other = marker().replace('q-001', 'q-002'), { p, file } = await open(`It was said “${WORDS}”${marker()}. Again: “${WORDS}”${other}.`, (dir) => {
+      const T = path.join(dir, 'books', 'w-phaedrus', 'text'), f = fs.readdirSync(T).map((x) => path.join(T, x)).find((x) => JSON.parse(fs.readFileSync(x, 'utf8')).id === 't-phaedrus-2'), c = JSON.parse(fs.readFileSync(f, 'utf8')), b = c.blocks.find((x) => x.id === BLOCK), start = b.text.indexOf(WORDS), Q = path.join(dir, 'scholar', 'quotations');
+      b.text = RAIN + b.text; fs.writeFileSync(f, JSON.stringify(c)); fs.mkdirSync(Q, { recursive: true }); for (const [id, quote] of [['q-001', WORDS], ['q-002', WORDS]]) fs.writeFileSync(path.join(Q, id + '.json'), JSON.stringify({ id, workId: 'w-phaedrus', textId: 't-phaedrus-2', blockId: BLOCK, start: 1425, end: 1474, quote }));
+      equal(start, 1425, 'where the mark says');
+    });
+    await p.waitForSelector('.ed-from'); await within(() => p.evaluate(() => { const m = AX.state.page.view; return !!m && document.querySelectorAll('.ed-from').length === 2; }), 'two marks'); await p.waitForResponse((r) => r.url().endsWith('/quotations/verify'), { timeout: 4000 }).catch(() => {}); equal(await p.locator('.ed-unlike').count(), 0, 'they are the book’s');
+    await p.locator('.ed-from').first().click(); await shown(p, BLOCK); await within(async () => await p.evaluate(() => [...(CSS.highlights.get('quoted') || [])].map((r) => r.toString()).join('').replaceAll('\u00ad', '')) === WORDS, 'its words are lit'); ok(file().includes(marker()), 'the draft is as it was');
   }),
   () => check('Sources open beside the page and leave the mark of a quotation in sight', async () => {
     const { p } = await open(`“${WORDS}”${marker()}`); await p.waitForSelector('.ed-from'); await p.click('.read-foot >> text=Sources'); await p.waitForSelector('.src-panel:not([hidden])'); const [ends, mark] = await p.evaluate(() => [document.querySelector('.src-panel').getBoundingClientRect().right, document.querySelector('.ed-from').getBoundingClientRect().left]); ok(ends > 200 && mark >= ends, `the panel ends at ${ends}, the mark begins at ${mark}`);
