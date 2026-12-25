@@ -10,9 +10,9 @@ const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex
 const put = (name, ago) => { const f = path.join(at, name + '.md'), t = new Date(Date.now() - ago * 864e5); fs.writeFileSync(f, `Some words on ${name}.\n`); fs.utimesSync(f, t, t); };
 fs.mkdirSync(at, { recursive: true }); AGES.forEach((ago, i) => put('EBDAC'[i] + ' note', ago)); fs.mkdirSync(path.join(dir, 'memory/notes/Empty'));
 const srv = await startRealServer({ archiveDir: dir }), browser = await launchBrowser(), errors = [];
-const open = async (light, { width = 1280, day = null } = {}) => {
+const open = async (light, { width = 1280, day = null, folder = day || 'Harbours' } = {}) => {
   const c = await browser.newContext({ viewport: { width, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
-  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); if (day) await p.clock.setFixedTime(new Date(day + 'T12:00:00')); await p.goto(`${srv.baseUrl}/ui/index.html?theme=lucubration&light=${light}&nohint#human-memory/f/${day || 'Harbours'}`); return p;
+  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); if (day) await p.clock.setFixedTime(new Date(day + 'T12:00:00')); await p.goto(`${srv.baseUrl}/ui/index.html?theme=lucubration&light=${light}&nohint#human-memory/f/${folder}`); return p;
 };
 const until = (p, n) => p.waitForFunction((n) => (document.querySelector('.luc-beside')?.dataset.stand || '').split(',').filter(Boolean).length === n, n);
 const house = (p) => p.evaluate(() => ({ rows: [...document.querySelectorAll('a.fp-row b')].map((b) => b.textContent), lit: document.querySelector('.luc-beside').dataset.stand.split(',').map(Number), at: document.querySelector('.luc-beside').dataset.at ?? null }));
@@ -40,6 +40,16 @@ try {
         at.forEach((q, i) => { if (q.x - q.W / 2 < 0 || q.x + q.W / 2 > w || q.sill - q.H < 20 || q.sill > foot - low) say('outside'); const b = at[i - 1]; if (b && !(q.sill > b.sill ? q.sill - q.H > b.sill : q.sill === b.sill && q.x - q.W / 2 > b.x + b.W / 2)) say('order'); });
       } return [...new Set(out)];
     }); assert.deepEqual(bad, []); await p.context().close();
+  });
+  await runner.check('one row counts: the one the mouse went to, else the one with the keyboard, also when the page is drawn again', async () => {
+    const many = path.join(dir, 'memory/notes/Many'); fs.mkdirSync(many); for (let i = 0; i < 30; i++) { const f = path.join(many, `N${String(i).padStart(2, '0')}.md`), t = new Date(Date.now() - i * 864e5); fs.writeFileSync(f, 'Some words of it.\n'); fs.utimesSync(f, t, t); }
+    const p = await open('night', { day: null, folder: 'Many' }); await until(p, 30); const said = async (n) => { await p.waitForFunction((n) => (document.querySelector('.luc-beside').dataset.at ?? '') === n, n); };
+    const rows = p.locator('a.fp-row'); await rows.nth(1).hover(); await said('1'); await rows.nth(2).focus(); await said('2');
+    for (let i = 3; i < 14; i++) await p.keyboard.press('Tab'); // the list goes by under the mouse, which rests
+    assert.ok(await p.evaluate(() => document.querySelector('.fp').scrollTop) > 0); await p.evaluate(() => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go)))); await said('13');
+    const box = await p.locator('.fp').boundingBox(); await p.mouse.move(box.x + 150, box.y + 300); await p.waitForFunction(() => document.querySelector('.luc-beside').dataset.at !== '13'); await p.mouse.move(5, 400); await said('13');
+    fs.writeFileSync(path.join(many, 'N29.md'), 'Written on again.\n'); await p.waitForFunction(() => document.querySelector('a.fp-row b').textContent === 'N29'); await said('14'); // a row further down than before, and still the same note
+    assert.equal(await p.evaluate(() => document.activeElement.querySelector('b').textContent), 'N13'); await p.context().close();
   });
   await runner.check('in a small window there is no house; a note written elsewhere gets its window; an empty folder has none', async () => {
     const p = await open('night', { width: 700 }); await p.waitForSelector('a.fp-row'); await p.waitForFunction(() => document.querySelector('.luc-beside')?.hidden); await p.setViewportSize({ width: 1280, height: 800 }); await until(p, 5);
