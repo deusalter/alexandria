@@ -122,6 +122,14 @@ export function makeContents(o) {
   }
 
   // ---- by keyboard, by mouse ----
+  // Its number, or the letters its name begins with, or a word in it. The same letter again: the next one.
+  let typed = '', since = 0; const plain = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  function seek(letter) {
+    typed = Date.now() - since > 1000 ? letter : typed + letter; since = Date.now(); const q = plain(typed), main = rows.filter((r) => !r.inner);
+    if (/^\d+$/.test(q)) { const r = main.filter((x) => x.s.kind === 'chapter')[q - 1]; if (r) step(rows.indexOf(r)); return; }
+    const once = [...q].every((c) => c === q[0]) ? q[0] : q, here = main.findIndex((r) => r.i === rows[on]?.i) + (once.length === 1 ? 1 : 0), round = [...main.slice(here), ...main.slice(0, here)], name = (r) => plain(r.s.title.trim() || o.generic(r.i, st()));
+    const r = round.find((x) => name(x).startsWith(q)) || round.find((x) => name(x).startsWith(once)) || round.find((x) => name(x).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(once)) || name(x).includes(' ' + once)); if (r) step(rows.indexOf(r));
+  }
   el.addEventListener('keydown', (e) => {
     const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); };
     if (k === 'Escape') { done(); if (drag) return drop(false); if (!inList && e.target.matches('input, textarea')) { e.target.blur(); list.focus({ preventScroll: true }); return; } if (was) o.back(was); was = null; return close(); }
@@ -130,6 +138,7 @@ export function makeContents(o) {
     if (!inList) return; const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[k]; if (d || k === 'Home' || k === 'End') was ||= o.spot();
     if (d && e.altKey) { done(); if (Math.abs(d) === 1) shift(d); } else if (d) { done(); step(on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); }
     else if (k === 'Enter') { done(); const r = rows[on]; was = null; close(true); o.go(into(r)); } else if (k === 'Delete') { done(); take(); } else if (k === 'Insert') { done(); fresh('chapter'); } else if (k === 'F2') { done(); if (!card.hidden) name.focus(); }
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[\p{L}\p{N}]$/u.test(k) || (k === ' ' && typed && Date.now() - since < 1000))) { done(); was ||= o.spot(); seek(k); }
   });
   // Pressed twice, it goes there and closes. The first press draws the list anew, so what was pressed is known by its name.
   let pressed = null, twice = null; list.addEventListener('mousedown', (e) => { twice = e.detail === 2 ? pressed : null; });

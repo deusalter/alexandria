@@ -4,10 +4,11 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
 import { isSmall, spelled, WORD } from '../../ui/js/match.js';
-import { safeResolve, ensureDir, wordCount } from '../fs-atomic.mjs';
+import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
 import { watchTree } from '../watch-tree.mjs';
+import { wordCount } from '../fs-atomic.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 
