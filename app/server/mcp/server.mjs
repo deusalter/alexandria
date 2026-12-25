@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { loadArchive, getTextById, getWorkById } from '../archive.mjs';
+import { loadArchive, getTextById, getTextsByIds, getWorkById } from '../archive.mjs';
 import { memoryEntries, releaseArchiveIndex, retainArchiveIndex, withArchiveIndex } from '../index-db.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import {
@@ -18,6 +18,7 @@ import {
   getExclusions,
   chaptersForRules,
   entriesForRules,
+  footnotesBesideRules,
   entriesNow,
   learnEntryRules,
   entriesAsked,
@@ -384,7 +385,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const lite = await loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: true });
       const textToWork = new Map();
       const annotationToWork = new Map();
-      const footnoteToBlock = new Map();
+      const footnoteToBlock = new Map(await footnotesBesideRules(exclusions, (ids) => getTextsByIds(resolvedArchiveDir, ids)));
       const knownWorks = new Set();
       for (const w of lite.works || []) {
         if (!w?.id) continue;
