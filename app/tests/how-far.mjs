@@ -1,7 +1,7 @@
 // What a book says of how far you have read in it, from your place in it, from the archive and from what you said yourself.
 import { createRunner } from './ui-harness.mjs';
 import { equal } from './helpers/bare.mjs';
-import { finished, howFar } from '../ui/js/how-far.js';
+import { endsWith, finished, howFar } from '../ui/js/how-far.js';
 
 const { check, finish } = createRunner(), is = (has, place, said) => { const x = howFar(has, place, said); return [x.status, x.progress]; }, NEW = { status: 'unread', progress: 0 }, say = (status, at, place, more = {}) => is({ status, progress: 0 }, place, { status, at, ...more }); // what you say is written into the book
 await check('a book is being read from its first pages on, and read when you come to its end', () => {
@@ -22,5 +22,9 @@ await check('a book keeps what it came with, or what you said of it before this 
 await check('finished is its last page, or your word for it: not a place shortly before', () => {
   const at = (book, more = {}, said = null) => finished(howFar(said ? { ...NEW, status: said.status } : NEW, book, said), { book, ...more }, said), said = { status: 'read', at: .4 };
   equal([at(.9807), at(.99), at(.985, { end: true }), at(1), at(.4), at(.4, {}, said), at(.5, {}, said)], [false, false, true, true, false, true, false], 'by your place');
+});
+await check('a book ends with its own last chapter, not with what its publisher put behind it, unless that is long', () => {
+  const ends = (...list) => endsWith(list.map(([id, chars]) => ({ id: 't-x-' + id, chars })));
+  equal([ends(['1', 500], ['2', 500]), ends(['1', 5000], ['2', 5000], ['end-1', 90], ['end-2', 90]), ends(['1', 5000], ['end-1', 900], ['end-2', 9]), ends(['1', 5000], ['2', 9]), ends(['end-1', 9])], [1, 1, 1, 1, 0], 'which chapter');
 });
 process.exit(finish() ? 1 : 0);

@@ -3,6 +3,13 @@ const BEGUN = .005, DONE = .97, MOVED = .01; // of the whole book: a look at its
 
 /** Whether you have read on since you said it, or turned back: then it is over, also when you come by there again. */
 export const movedOn = (place, said) => Math.abs((place ?? 0) - (said.at ?? 0)) >= MOVED;
+/** Which chapter a book ends with: the last one before a transcriber's note, a list of other editions and the like, which the importer calls t-…-end-…; what is
+    long is no such thing, whatever it is called. chapters: { id, chars } in order. */
+export function endsWith(chapters) {
+  const all = chapters.reduce((n, c) => n + (c.chars || 1), 0); let i = chapters.length - 1, after = 0;
+  while (i > 0 && /-end-\d+$/.test(chapters[i].id) && (after += chapters[i].chars || 1) <= (1 - DONE) * all) i--;
+  return i;
+}
 /** Whether you stand on its last page (place, as the Reader keeps it: { book, end }), or have said that you have read it and not read on since. DONE is
     not enough: in a long book that leaves many pages. */
 export const finished = ({ status }, place, said = null) => /^read$/i.test(status || '') && (!!place?.end || place?.book >= .9999 || (said?.status === 'read' && !said.over && !movedOn(place?.book, said)));

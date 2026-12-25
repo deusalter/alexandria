@@ -3,6 +3,7 @@
 import { makeFlow } from './flow.js';
 import { capitals, h, printed } from './set.js';
 import { capitals as legible } from '../js/script.js';
+import { endsWith } from '../js/how-far.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { bring } from './margin.js';
@@ -161,8 +162,9 @@ export function mount(host, route, ctx) {
     if (named !== at.textId) address(); else sheetKept = setTimeout(rested = address, 250);   // the chapter at once, the words when you rest
   }
   const closing = () => { clearTimeout(sheetKept); rested?.(); }; addEventListener('alexandria:closing', closing);   // or when the window closes: the app opens at the address
+  const final = endsWith(book.chapters), atEnd = () => { const i = book.chapters.findIndex((c) => c.id === at.textId); return i > final || (i === final && at.sheet >= at.sheets); };
   function keep() {   // at once: the window may close
-    const it = { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4, ...(!scan && at.sheet >= at.sheets && at.textId === book.chapters.at(-1).id && { end: true }) };   // end: on the last page of the last chapter
+    const it = { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4, ...(!scan && atEnd() && { end: true }) };   // end: on the last page of its last chapter, or behind it
     const was = visit.on; if (visit.holds(at)) { if (!book.work.guide) store.set('visiting', { ...it, work: book.work.id, began: visit.began, sought }); return; }
     if (was && visit.met) trail = [];   // you have read up to it
     if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); } store.set(KEY.place, it); ctx.readOn?.(book.work);

@@ -24,11 +24,12 @@ await check('near the end is not the end: in a long book the last chapter goes o
   const L = 't-moby-dick-135', p = await t.page('#reader/' + L), label = async () => { await go(p, '#library/w-moby-dick'); await p.waitForSelector('.lib-go .primary'); return way(p).innerText(); };
   for (let i = 0; i < 3; i++) { const was = (await at(p)).sheet; await p.keyboard.press('PageDown'); await p.waitForFunction((n) => AX.state.page.flow.place().sheet > n, was); }
   const far = await p.evaluate(() => AX.store.get('place.w-moby-dick', null)); ok(far.book > .97 && far.book < .99, JSON.stringify(far)); ok(/^Continue/.test(await label()), 'twenty pages before the end');
-  const last = await p.evaluate(() => ALEXANDRIA.get('w-moby-dick').anchorTexts.at(-1)), open = async (id) => { await go(p, '#reader/' + id); await p.waitForFunction((id) => AX.state.page?.id === id, id); }; ok(last !== L, 'there is an epilogue');
+  const last = 't-moby-dick-136', note = 't-moby-dick-end-1', open = async (id) => { await go(p, '#reader/' + id); await p.waitForFunction((id) => AX.state.page?.id === id, id); };
   for (const turned of [false, true]) {
     await open(L); await p.evaluate(async (turned) => { const { flow } = AX.state.page; await flow.setType({ ...flow.type, turned }); }, turned); await p.keyboard.press('End');
     await p.waitForFunction(() => { const x = AX.state.page.flow.place(); return x.sheet === x.sheets; }); ok(/^Continue/.test(await label()), 'the epilogue is still to come');
     await open(last); await p.keyboard.press('End'); await p.waitForFunction(() => AX.store.get('place.w-moby-dick', null)?.end); equal(await label(), 'Read again', turned ? 'turned' : 'scrolled');
+    await open(note); await p.waitForFunction(() => { const x = AX.store.get('place.w-moby-dick', null); return x?.textId.endsWith('-end-1') && x.end; }); equal(await label(), 'Read again', 'at the transcriber’s note behind it');
   }
   await p.close();
 });
