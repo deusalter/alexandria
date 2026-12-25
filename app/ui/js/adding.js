@@ -282,11 +282,11 @@ export const SOURCES = [
   { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
   marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'),
 ];
-/** A word with a menu of them. "A web page" stands after the others: onUrl(word) opens its line. */
-export function addFrom(onUrl) {
+/** A word with a menu of them. "A web page" stands after the others: onUrl(word) opens its line. ten: they are before you already. */
+export function addFrom(onUrl, { ten: shown = false } = {}) {
   const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
   // Where the shelf is before you, the ten that come with Alexandria stand among them.
-  const ten = () => (state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
+  const ten = () => (state.route?.surface === 'library' && !shown ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
   const open = () => openMenu(word, [...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
   return word;
@@ -437,7 +437,7 @@ export function addingLine() {
         : item.state === 'same'
           ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Replace', 'replace'), does(item, 'Keep both', 'keep-both'))
           : item.state === 'failed'
-            ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Try again', 'retry'))
+            ? h('div', null, does(item, 'Leave it', 'dismiss'), /^Unsupported file type/.test(item.error) ? null : does(item, 'Try again', 'retry')) // the same file stays what it is
             : null);
     rows.set(item.id, { key, el }); return el;
   }
