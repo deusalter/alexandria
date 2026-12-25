@@ -237,9 +237,11 @@ async function put(archiveDir, ms, id, got, was) {
 }
 
 // ---- back again, and in ----
+/** What is at work is left alone; what is done and only being put away is waited for. */
+async function settled(archiveDir, ms, id) { const it = ours(archiveDir, ms, id); if (it && (await read(archiveDir, ms, id)).state === 'running') throw httpError(409, 'It is still at work.'); await it?.done; }
 /** Takes back what was done (all, or `only` these ids), or puts in what waits or was taken back. What cannot be done, because you have written there since, is told in `stayed`. */
 async function turn(archiveDir, ms, id, only, back) {
-  if (ours(archiveDir, ms, id)) throw httpError(409, 'It is still at work.');
+  await settled(archiveDir, ms, id);
   return locked(archiveDir, ms, async () => {
     const r = await shown(archiveDir, ms, await read(archiveDir, ms, id)), stayed = [], from = back ? ['made'] : ['waiting', 'left', 'back'], mine = (e) => (!only || only.includes(e.id)) && from.includes(e.state), to = back ? 'back' : 'made', hand = (text, l, key) => { const x = turned(text, r.changes.filter((c) => c[key] === l[0][key] && ['made', 'waiting', 'left', 'back'].includes(c.state) && typeof c.before === 'string'), l.map((c) => c.id), back); return { ...x, done: [...x.done, ...l.filter((c) => !x.done.includes(c.id) && standsAs(x.text, c, back ? c.words : c.instead)).map((c) => c.id)] }; };       // a version you brought back may have done it
     const stand = (beside) => { for (const [cid, at] of beside) { const c = r.changes.find((x) => x.id === cid); Object.assign(c, at); delete c.now; } }, did = (l, done) => { for (const e of l) if (done.includes(e.id)) { e.state = to; delete e.problem; } else stayed.push(e.id); }, by = (key) => Map.groupBy(r.changes.filter((c) => mine(c) && c[key] !== undefined), (c) => c[key]);

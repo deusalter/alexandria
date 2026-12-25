@@ -8,7 +8,7 @@ import { resetConversationRunner, setConversationRunner } from '../server/agents
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
 import { listOutbound, recordOutbound, setExclusion } from '../server/memory/index.mjs';
-import { trashPath } from '../server/notes/store.mjs';
+import { createNote, trashPath } from '../server/notes/store.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { decide } from '../server/team/asked.mjs';
 import { against, changeIn, layIn, putIn, readAnswer, seated, standing, takeOut, turned } from '../server/team/hand.mjs';
@@ -159,7 +159,7 @@ await check('what it said before is not sent on when something that was open to 
   }
 });
 await check('nor when a page it wrote, one that came while it was at work, or one it read elsewhere was closed since', async () => {
-  const late = 'The Salt Assize/World/Late.md', wrote = { page: 'People/Secret', text: 'Hers alone.' }, reads = (a) => ({ first: () => recordOutbound(a.dir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: 'note:Diary/Today.md', kind: 'note', title: 'Today', text: 'x' }] }) }), comes = (a) => ({ first: () => { fs.writeFileSync(path.join(a.dir, 'memory', 'notes', late), 'It came late.\n'); } });
+  const late = 'The Salt Assize/World/Late.md', wrote = { page: 'People/Secret', text: 'Hers alone.' }, reads = (a) => ({ first: () => recordOutbound(a.dir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: 'note:Diary/Today.md', kind: 'note', title: 'Today', text: 'x' }] }) }), comes = (a) => ({ first: () => createNote(a.dir, { path: late, content: 'It came late.\n' }) });
   for (const [with_, ref] of [[() => wrote, 'The Salt Assize/People/Secret.md'], [comes, late], [reads, 'Diary/Today.md'], [reads, null]]) {
     const a = await open(); says(WHY, with_(a)); const { id } = await a.ask(); if (ref) await setExclusion(a.dir, 'note:' + ref, true); says(); await a.ask({ after: id, about: { n: 2 }, ask: 'Go on.' }); equal([seen[0].prompt.includes('You answered: Now it holds.'), seen[0].prompt.includes('The writer asked: Make her reasons')], [!ref, true], ref || 'else it goes along');
   }
