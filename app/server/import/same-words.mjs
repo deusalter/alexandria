@@ -64,7 +64,7 @@ export function wordsOfBook(parts) {
     /**
      * Words that begin in one paragraph and end in another, known by their letters alone: in `here`, or in the first place that has
      * them. table: only its first line and its last are looked for, at the end of this paragraph and in the next: a table that
-     * stands between has no words of this kind.
+     * stands between is not written the same way here.
      */
     apart(quote, here, table = false) {
       const letters = (t) => { const at = []; let said = ''; for (let i = 0; i < t.length; i++) if (isWord(t[i])) { said += t[i]; at.push(i); } return { said, at }; };
@@ -72,7 +72,7 @@ export function wordsOfBook(parts) {
       const spot = (words, lo = 0, hi = Infinity) => { for (let i = bareAll.said.indexOf(words); i >= 0; i = bareAll.said.indexOf(words, i + 1)) { const k = bareAll.at[i]; if (k >= hi) return null; if (k >= lo) return [k, bareAll.at[i + words.length - 1]]; } return null; };
       const lines = quote.split(/\n+/).map((l) => letters(plainOf(l)).said).filter(Boolean), end = home && home.i + home.f.text.length;
       let two = table ? null : (home && spot(q, home.i, end)) || spot(q);
-      if (table && home && lines.length > 1) { const next = starts[starts.indexOf(home) + 1], first = next?.textId === home.textId && spot(lines[0], home.i, end), last = first && spot(lines.at(-1), next.i, next.i + next.f.text.length); if (last) two = [first[0], last[1]]; }
+      if (table && home && lines.length > 1) { let n = starts.indexOf(home) + 1; while (starts[n]?.table) n++; const next = starts[n - 1]?.table ? starts[n] : null, first = next?.textId === home.textId && spot(lines[0], home.i, end), last = first && spot(lines.at(-1), next.i, next.i + next.f.text.length); if (last) two = [first[0], last[1]]; }
       if (!two) return null; const x = partAt(two[0]), z = partAt(two[1]), signs = /^[^\p{L}\p{N}\s]*/u.exec(quote.trimStart())[0], tail = /[^\p{L}\p{N}\s]*$/u.exec(quote.trimEnd())[0];
       const from = x.f.from[two[0] - x.i], to = z.f.to[two[1] - z.i], start = signs && x.words.slice(0, from).endsWith(signs) ? from - signs.length : from, until = tail && z.words.startsWith(tail, to) ? to + tail.length : to;
       return { textId: x.textId, target: x.id, start, end: x.words.length, quote, apart: true, to: z.id, until };
@@ -149,7 +149,7 @@ export function passageNow({ block, start, quote }, { blocks, moved = {}, all })
   }
   const p = all().find(quote, at), n = wordsIn(plainOf(quote)).length; if (!p.why && (p.target === at || n > 4)) return p;
   const cut = p.why && n > 2 && all().apart(quote, at); if (cut && cut.to !== cut.target) return cut;
-  const now = here && mendedIn(here.words, quote, start); if (now) return of({ ...now, mended: true });
   const over = p.why && n > 2 && all().apart(quote, at, true); if (over) return { ...over, table: true };
+  const now = here && mendedIn(here.words, quote, start); if (now) return of({ ...now, mended: true });
   return n > 2 && (p.why === 'twice' ? all().first(quote) : !p.why && p) || null; // a word or two that stand somewhere else are others
 }
