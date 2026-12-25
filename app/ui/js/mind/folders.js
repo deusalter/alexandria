@@ -696,8 +696,11 @@ export async function contents(P) {
 
 // ---------- the trash ----------
 let next = -1; // the row the keyboard goes on from, when the one before it was put back
+/** What it begins with, or nothing: it may have no words, and a single letter says as little. A single sign of Chinese or Japanese is a word. */
+const beginning = s => { const said = s ? opening(s) : ''; return /[\p{L}\p{N}]{2}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(said) ? said : ''; };
 export async function trash(P) {
   const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
+  const on = next; next = -1;
   if (!P.page.isConnected) return;
   const items = [
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
@@ -712,7 +715,7 @@ export async function trash(P) {
       items.map((t, i) => {
         const day = t.at ? when(t.at) : '',
           say = day === last ? '' : day,
-          words = t.isDir ? (t.holds || []).join(', ') : /[\p{L}\p{N}]{2}|\p{Lo}/u.test(t.opening) && opening(t.opening), // a single letter says nothing
+          words = t.isDir ? (t.holds || []).join(', ') : beginning(t.opening),
           days = t.originalPath && !t.isDir && isNote(t.originalPath) && h('a', { class: 'word', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days');
         last = day;
         return h(
@@ -741,6 +744,5 @@ export async function trash(P) {
       }),
     ),
   );
-  if (next >= 0) [...P.leaf.querySelectorAll('.tr-row > button')].slice(0, next + 1).at(-1)?.focus();
-  next = -1;
+  if (on >= 0) [...P.leaf.querySelectorAll('.tr-row > button')].slice(0, on + 1).at(-1)?.focus();
 }

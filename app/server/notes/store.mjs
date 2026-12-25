@@ -1895,11 +1895,12 @@ export async function trashPath(archiveDir, relPath) {
 
 /** What is in the trash, the last thrown away first: a note with its first words, a folder with the first of the notes in it. */
 export async function listTrash(archiveDir) {
+  const note = /\.(?:md|markdown|txt)$/i;
   const items = (await readTrashEntries(archiveDir)).reverse(), at = (e) => path.join(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
   for (let i = 0; i < items.length; i += 24) {
     await Promise.all(items.slice(i, i + 24).map(async (e) => {
-      if (e.isDir) e.holds = (await fsp.readdir(at(e)).catch(() => [])).filter((f) => /\.md$/i.test(f)).sort((a, b) => a.localeCompare(b)).slice(0, 8).map((f) => f.slice(0, -3));
-      else if (/\.md$/i.test(e.trashRelPath)) Object.assign(e, await openingOf(at(e), archiveDir));
+      if (e.isDir) e.holds = (await fsp.readdir(at(e)).catch(() => [])).filter((f) => note.test(f)).sort((a, b) => a.localeCompare(b)).slice(0, 8).map((f) => f.replace(note, ''));
+      else if (note.test(e.trashRelPath)) Object.assign(e, await openingOf(at(e), archiveDir));
     }));
   }
   return { items };
