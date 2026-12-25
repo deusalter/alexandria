@@ -1,6 +1,6 @@
 // The Studio: one manuscript, open where you left it. mount(host, route, ctx) puts it in a place and returns
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
-import { Transaction } from '../vendor/codemirror/state.js';
+import { StateEffect, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
 import { altKey, macsPress, keyed, optionWrites } from '../js/commands.js';
@@ -31,6 +31,7 @@ const TYPE = { size: 20, leading: 1.6, chars: 64, curl: true, held: false };
 export const two = (n) => String(n).padStart(2, '0');
 
 // ctx: { A, api, local, store, go(address), replace(address), furniture(P), remarks(id), ask(), scale(), tuned(), opened(P), quiet(yes), announce(words), over(e), kept(manuscript), bring: an address, ways(id): [[name, address]] }
+const RENAMED = StateEffect.define();   // the names drawn on the page are drawn again
 export function mount(host, route, ctx) {
   const { store } = ctx, wanted = String(route.arg || store.get('last.studio', '') || '').split('/'), all = ctx.A.manuscripts || [];
   const ms = all.find((m) => m.id === wanted[0]) || (route.arg ? null : all[0]);
@@ -78,7 +79,7 @@ export function mount(host, route, ctx) {
   // ---- names ----
   const st = () => view.state, now = () => section(st(), indexAt(st(), st().selection.main.head));
   const chapterNo = (i, state) => state.field(places).slice(0, i + 1).filter((e) => e.kind === 'chapter').length;
-  const generic = (i, state) => { const s = section(state, i); return s.kind === 'part' ? 'Part ' + (state.field(places).slice(0, i + 1).filter((e) => e.kind === 'part').length) : essay ? 'Untitled' : 'Chapter ' + chapterNo(i, state); };
+  const generic = (i, state) => { const s = section(state, i); return s.kind === 'part' ? 'Part ' + (state.field(places).slice(0, i + 1).filter((e) => e.kind === 'part').length) : essay ? (sections(state).filter((x) => x.kind === 'chapter').length === 1 && (draft?.meta?.title || ms.title)?.trim()) || 'Untitled' : 'Chapter ' + chapterNo(i, state); };
   const nameOf = (s, state = st()) => shownName(s.title) || generic(s.i, state);
   function over(i, state) { const s = section(state, i); if (essay || !s.title.trim()) return ''; const g = generic(i, state); return s.title.trim().toLowerCase() === g.toLowerCase() ? '' : g; }
 
@@ -204,7 +205,7 @@ export function mount(host, route, ctx) {
 
   // ---- a book beside it, or another chapter ----
   const refs = (id, pos, state) => String(numberOf(id, pos, state, desk?.printed) || id);
-  const leaf = { of: st, geo: () => geo, at: () => { const p = st().selection.main.head, r = view.coordsAtPos(p), b = page.getBoundingClientRect(); return r && r.top >= b.top && r.bottom <= b.bottom ? p : stood().from; }, go: (pos) => go(pos), name: (s) => nameOf(s), over: (s) => over(s.i, st()), within: (s) => { const e = s.kind === 'chapter' && sections(st()).findLast((x) => x.kind === 'part' && x.i < s.i); return e ? nameOf(e) : draft.meta.title || ms.title; }, set: { label: over, unnamed: generic, refs, picture: (...a) => desk?.pictures.draw(...a) }, lang: ms.lang || 'en', kept: 'second.' + ms.id, get essay() { return essay ? draft.meta.title || ms.title : ''; } };
+  const leaf = { of: st, geo: () => geo, at: () => { const p = st().selection.main.head, r = view.coordsAtPos(p), b = page.getBoundingClientRect(); return r && r.top >= b.top && r.bottom <= b.bottom ? p : stood().from; }, go: (pos) => go(pos), name: (s) => nameOf(s), over: (s) => over(s.i, st()), within: (s) => { const e = s.kind === 'chapter' && sections(st()).findLast((x) => x.kind === 'part' && x.i < s.i); return e ? nameOf(e) : draft.meta.title || ms.title; }, set: { label: over, unnamed: generic, refs, picture: (...a) => desk?.pictures.draw(...a) }, lang: ms.lang || 'en', kept: 'second.' + ms.id, ms: ms.id, get essay() { return essay ? draft.meta.title || ms.title : ''; } };
   const beside = ctx.reader && makeBeside({ page: leaf, host, root, ctx: ctx.reader, store, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function readAt(...a) { shut(null); wake(); beside.at(...a); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // Opened or closed by another hand than yours: you go on typing where you were. True if that changed anything. both: only
@@ -276,7 +277,7 @@ export function mount(host, route, ctx) {
   const chapterless = () => !sections(st()).some((s) => s.kind === 'chapter');
   function aChapter() { if (dead || !chapterless()) return; const spec = add(st(), st().field(places).length - 1, 'chapter', draft.newN()); view.dispatch({ ...spec, annotations: [].concat(spec.annotations || [], Transaction.addToHistory.of(false)) }); }
   async function start() {
-    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { named.textContent = m.title; if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaved: () => noteDay(1200), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
+    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { if (named.textContent !== m.title) { named.textContent = m.title; if (view) { view.dispatch({ effects: RENAMED.of(null) }); tell(); } } if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaved: () => noteDay(1200), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
     desk = ctx.desk?.({ id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, hush, saying: () => foot.classList.contains('saying'), words, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, scale: () => geo.scale, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), to: (pos) => { sides?.still(); go(pos); }, told: (n) => { buttons.suggest.textContent = 'Edits' + (n ? ' ' + n : ''); } }); await desk?.pictures.learn(draft.doc); if (dead) return;
     ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, onChange: update, extensions: [hits, clear, lone, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
     aChapter();

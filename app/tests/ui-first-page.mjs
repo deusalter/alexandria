@@ -59,7 +59,7 @@ await Promise.all([
     const asked = p.waitForEvent('filechooser'); await p.getByRole('button', { name: 'Add your own' }).click(); await asked;
     await p.getByRole('button', { name: 'Read The Guide' }).click(); await p.waitForSelector('.first-book', { state: 'detached' }); await p.waitForSelector('.book .blk'); ok(/^#reader\/t-the-guide/.test(await p.evaluate(() => location.hash)), 'another book');
   })),
-  runner.check('when they cannot be told, the Reader says that no book is open', () => empty(async (p) => { ok((await p.innerText('.page.reader')).includes('No book open'), 'it does not say so'); equal(await p.locator('.first-book').count(), 0, 'half a page'); }, { before: (p) => p.route('**/api/starters', (r) => r.fulfill({ status: 500, json: { error: 'no' } })), ready: '.live-empty-line' })),
+  runner.check('when they cannot be told, the Reader says that no book is open', () => empty(async (p) => { ok((await p.innerText('.page.reader')).includes('No book open'), 'it does not say so'); equal(await p.locator('.first-book').count(), 0, 'half a page'); }, { before: (p) => p.route('**/api/starters', (r) => r.fulfill({ status: 500, json: { error: 'no' } })), ready: '.nothing' })),
 ]);
 await runner.check('no page errors', () => ok(!errors.length, errors.join('; ')));
 await browser.close();

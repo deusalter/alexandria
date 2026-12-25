@@ -39,6 +39,7 @@ import {
   recordObsidianImportFailure,
   movedChapter,
 } from '../notes/obsidian.mjs';
+import { whatArrived } from '../notes/arrival.mjs';
 import {
   listTemplates,
   getTemplate,
@@ -511,6 +512,13 @@ export const routes = [
     async handler(_req, res, { archiveDir, sendJson }) {
       const progress = getObsidianImportProgress(archiveDir);
       sendJson(res, 200, progress);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/import/obsidian/arrival',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, await whatArrived(archiveDir));
     },
   },
   {

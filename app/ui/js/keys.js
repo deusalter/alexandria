@@ -31,7 +31,7 @@ const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pendin
 
 // A number brought you to a place that puts the caret into your words. Another number pressed next, before anything else,
 // goes on from there as it would from anywhere, and is not written down.
-let since = 9; // how many keys ago that was
+let since = 0; // how many keys ago that was. The app itself may open at such a place
 addEventListener('keydown', () => { since++; }, true);
 addEventListener('pointerdown', () => { since = 9; }, true);
 

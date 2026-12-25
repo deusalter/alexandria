@@ -85,7 +85,7 @@
  "divine-comedy": [
   {
    "text": "1",
-   "title": "INFERNO",
+   "title": "Inferno: Canto I",
    "blocks": [
     {
      "kind": "verse",
@@ -849,7 +849,7 @@
  "origin-of-species": [
   {
    "text": "pre-2",
-   "title": "ON THE ORIGIN OF SPECIES",
+   "title": "INTRODUCTION",
    "blocks": [
     {
      "kind": "p",
