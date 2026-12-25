@@ -5,6 +5,7 @@ import { COMMON } from '../ui/js/match.js';
 import { apart, bare, forIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
+import { asWritten, otherWords, vocabulary } from './search-instead.mjs';
 import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 
 const MAX_QUERY_CHARS = 512;
@@ -1374,6 +1375,34 @@ export async function searchArchive(archiveDir, opts = {}) {
       hits,
     };
   });
+}
+
+// ---------- the words put right ----------
+const HARDLY = 3; // fewer found than this, and words a letter from yours are looked for too
+const allOf = (res) => Object.values(res.counts).reduce((n, x) => n + x, 0);
+
+/** searchArchive, and where `typed` (your words as you typed them) found hardly anything, what the words a letter from
+ *  them find instead: then `instead` says what was looked for. Found as typed, nothing more is done. */
+export async function searchForgiving(archiveDir, opts = {}) {
+  const res = await searchArchive(archiveDir, opts);
+  const found = allOf(res);
+  if (!opts.typed || found >= HARDLY || opts.workId || opts.work || opts.manuscript || opts.author || Number(opts.offset) > 0) return res;
+  const other = await withArchiveIndex(archiveDir, async (idx) => {
+    const count = (words) => {
+      try { return idx.db.prepare('SELECT COUNT(*) AS n FROM (SELECT 1 FROM search_fts WHERE search_fts MATCH ? LIMIT ?)').get(parseSearchQuery(words).ftsMatch, HARDLY).n; } catch { return 0; }
+    };
+    return otherWords(idx, opts.typed, found, { fold: (w) => bare(normalizeSimple(w)), count });
+  });
+  if (!other) return res;
+  const better = await searchArchive(archiveDir, { ...opts, q: other.words });
+  if (allOf(better) <= found) return res;
+  return { ...better, instead: asWritten(other, better.hits, (w) => bare(normalizeSimple(w))).trim(), tookMs: Math.round((res.tookMs + better.tookMs) * 100) / 100 };
+}
+
+/** Reads the index's words before they are first wanted, once an answer is away: the first word put right is then as
+ *  quick as the rest. */
+export function readyWords(archiveDir) {
+  setTimeout(() => withArchiveIndex(archiveDir, async (idx) => { if (!idx._words && !idx.isColdIndexing()) await vocabulary(idx); }).catch(() => {}), 20).unref();
 }
 
 // ---------- what an agent asks for ----------

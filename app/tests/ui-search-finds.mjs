@@ -59,6 +59,22 @@ try {
     await page.waitForSelector('#toast >> text=1 book added.', { timeout: 12000 }).catch(async () => { throw new Error('it is not said: ' + await page.locator('#toast').textContent()); }); ok(await at() === '#settings', 'it leads away: ' + await at());
     ok(/^The Added Book/.test((await type('added book'))[0]), (await rows()).join(' / ')); await page.keyboard.press('Escape');
   });
+  await runner.check('a letter missed is put right and said, in your notes too, and your words as typed are one press away', async () => {
+    const said = async () => (await page.locator('.fi-instead span').count() ? page.locator('.fi-instead span').textContent() : '');
+    const drawn = () => page.waitForSelector('.fi-list[aria-busy=false]');
+    let r = await type('lantrn'); ok(await said() === 'lantern' && r.some((x) => /lantern/.test(x)), 'not put right: ' + await said() + ' / ' + r.join(' / '));
+    r = await type('boatz'); ok(await said() === 'boats' && r.some((x) => /Ebb/.test(x)), 'your note is not looked in: ' + await said() + ' / ' + r.join(' / '));
+    await type('lantrn'); await page.locator('.fi-instead button').press('Enter'); await drawn();
+    ok(!await said() && !(await rows()).some((x) => /lantern/.test(x)), 'not as typed: ' + (await rows()).join(' / '));
+    ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'the keyboard is lost');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('what you can do is not asked about as a word to be put right', async () => {
+    const sent = [], note = (q) => { if (q.url().includes('/api/search')) sent.push(new URL(q.url()).searchParams); };
+    page.on('request', note); await type('settin'); page.off('request', note);
+    ok(sent.length && sent.every((p) => !p.has('typed')) && !await page.locator('.fi-instead').count(), sent.map(String).join(' / '));
+    await page.keyboard.press('Escape');
+  });
   await runner.check('a name you type can be a note of yours, also when books have those words', async () => {
     const make = page.locator('#finder').getByRole('button', { name: 'New note' }), opened = (name) => page.waitForFunction((name) => decodeURIComponent(location.hash) === '#human-memory/n/' + name + '.md' && document.querySelector('#finder').hidden, name).catch(async () => { throw new Error(name + ' is not opened: ' + await at()); });
     const writes = async (name, words) => { await page.waitForFunction(() => document.activeElement?.closest?.('.ns-body'), null, { timeout: 5000 }).catch(() => { throw new Error('no caret in ' + name); }); await page.keyboard.type(words); const file = path.join(srv.archiveDir, 'memory', 'notes', name + '.md'); for (let i = 0; i < 100 && !fs.readFileSync(file, 'utf8').includes(words); i++) await page.waitForTimeout(100); ok(fs.readFileSync(file, 'utf8').includes(words), 'not kept: ' + fs.readFileSync(file, 'utf8')); };

@@ -252,11 +252,12 @@ function resolveRelativePath(baseDir, href, opts) {
   return resolveSafeZipPath(baseDir, href, opts);
 }
 
-// A picture whose address leads out of the book (from the root, up past it, or a file: address) is left
-// out: it is never read, and the book is not refused for it.
+// A picture whose address leads out of the book (up past it, or a file: address) is left out: it is never read,
+// and the book is not refused for it. One addressed from a root ("/OEBPS/a.png") is looked for from the book's own.
 function picturePath(baseDir, src) {
   try {
-    return resolveRelativePath(baseDir, src).fullPath;
+    const from = String(src);
+    return (from.startsWith('/') ? resolveRelativePath('', from.replace(/^\/+/, '')) : resolveRelativePath(baseDir, from)).fullPath;
   } catch {
     return null;
   }
