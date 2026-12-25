@@ -3,7 +3,7 @@
 // what an agent's memory claims under its title, a phrase in curly quotes. And its bar stands in the margin.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi } from './ui-harness.mjs';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, pageErrors = [];
 const srv = await startRealServer(), browser = await launchBrowser();
@@ -26,6 +26,7 @@ await post(`/api/manuscripts/${manuscript.id}/chapters/4`, { title: 'Fourth', te
 await post('/api/notes/file', { path: 'Woods/Whole.md', content: bosk + '\n' }); await post('/api/notes/file', { path: 'Woods/Grown.md', content: grown + '\n\n' + grown + '\n' });
 await post(`/api/manuscripts/${manuscript.id}/chapters/6`, { title: 'Growing Bosket', text: 'Nothing yet.' }, 'PUT'); await post(`/api/manuscripts/${manuscript.id}/chapters/7`, { title: 'The Whole Bosk', text: 'Nothing yet.' }, 'PUT');
 await post('/api/notes/file', { path: 'Woods/Apart.md', content: 'The path ends. A bosk begins.\n' }); await post('/api/memory', { title: 'Sunday walk', body: grown });
+await post(`/api/manuscripts/${manuscript.id}/chapters/8`, { title: 'Eighth', text: 'The skerryman rows.' }, 'PUT'); await post('/api/notes/file', { path: 'Hills/Two.md', content: 'We saw the tarns from there.\n' });
 await post('/api/notes/file', { path: 'Hills/Beside.md', content: 'We came by the old tarn.\n' }); await post('/api/notes/file', { path: 'Hills/Near.md', content: 'We came by the tarnet.\n' }); await post('/api/notes/file', { path: 'Hills/Wide.md', content: 'The path ends. ' + 'Nothing stands here. '.repeat(20) + 'A tarn begins.\n' });
 await post('/api/notes/file', { path: 'Coast/Far.md', content: 'The mole is old. A skerry is near.\n\n' + 'Nothing here.\n\n'.repeat(40) + 'We row to the skerry at dusk.\n' });
 await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Wood and Bush', author: 'Ada Wick', chapters: [{ title: 'Shrubs', body: [grown, grown] }, { title: 'Boskets', body: ['Nothing yet.'] }, { title: 'A Bosk of Trees', body: ['Nothing yet.'] }, { title: 'Trees', body: bosk.split('\n\n') }] }), 'wood.epub');
@@ -73,17 +74,27 @@ try {
   });
   const found = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => ({ all: r.innerText.replace(/\s+/g, ' '), marks: [...r.querySelectorAll('.fi-line mark')].map((m) => m.textContent).join('|') })));
   await runner.check('the last word may still be growing, but where it stands whole comes first: in your chapters, in notes and in books', async () => {
+    const only = async (name) => { await page.locator('.fi-chips button', { hasText: name }).click(); return found(); };
     for (const [typed, whole, grows] of [['the bosk', 'the bosk', 'the bosket'], ['bosk', 'bosk', 'bosket']]) {
-      await type(typed); const lines = await found(), at = (name) => lines.findIndex((l) => l.all.includes(name)), said = lines.map((l) => `${l.all} [${l.marks}]`).join(' / ');
-      for (const [first, then] of [['Fifth, ', 'Fourth, '], ['Whole, Woods', 'Grown, Woods'], ['Bush, Trees', 'Bush, Shrubs']]) { ok(at(first) >= 0 && at(first) < at(then), `${typed}: ${first} is not before ${then}: ${said}`); ok(lines[at(first)].marks === whole && lines[at(then)].marks.split('|')[0] === grows, `${typed}: ${said}`); }
+      await type(typed); const all = await found(), names = (lines) => lines.map((l) => `${l.all} [${l.marks}]`).join(' / ');
+      for (const [chip, first, then] of [['Yours', 'Fifth, ', 'Fourth, '], ['Notes', 'Whole, Woods', 'Grown, Woods'], ['In books', 'Bush, Trees', 'Bush, Shrubs']]) {
+        const lines = await only(chip), at = (name) => lines.findIndex((l) => l.all.includes(name)), said = names(lines);
+        ok(at(first) >= 0 && at(first) < at(then), `${typed}: ${first} is not before ${then}: ${said}`); ok(lines[at(first)].marks === whole && lines[at(then)].marks.split('|')[0] === grows, `${typed}: ${said}`);
+        // What only has the longer word does not stand above a book that says it: it is in the list of its kind.
+        const there = (name) => all.some((l) => l.all.includes(name)); ok(there(first) && there(then) === (chip === 'In books'), `${typed}, everything: ${names(all)}`);
+      }
+      await only('Everything');
     }
+    ok((await type('boske')).some((r) => /Fourth, /.test(r)), 'typing on does not find it: ' + (await rows()).join(' / ')); ok(/^“?The skerryman/.test((await type('skerrym'))[0]), (await rows()).join(' / '));
+    ok((await type('tarn')).some((r) => /Two, Hills/.test(r)), 'the same word with an ending is kept back: ' + (await rows()).join(' / '));
     // The same for names, and for your days among your notes.
     const before = (all, ...names) => { const at = names.map((n) => all.findIndex((r) => r.includes(n))); ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), `not ${names.join(', ')}: ${all.join(' / ')}`); };
-    before(await type('bosk'), 'The Whole Bosk', 'Growing Bosket'); before(await type('the bosk'), 'Whole, Woods', 'Apart, Woods', 'Sunday walk', 'Grown, Woods'); before(await type('bosk'), 'A Bosk of Trees Wood and Bush', 'Boskets Wood and Bush'); before(await type('the tarn'), 'Beside, Hills', 'Wide, Hills', 'Near, Hills'); // Wide: so far apart that its line has only one of them
+    before(await type('bosk'), 'The Whole Bosk', 'Growing Bosket'); before(await type('bosk'), 'A Bosk of Trees Wood and Bush', 'Boskets Wood and Bush'); const notes = async (typed) => { await type(typed); const all = page.locator('.fi-hit.more', { hasText: 'notes' }); if (await all.count()) await all.click(); return rows(); }; // the row that leads to all of them; once pressed, the next word is looked for there
+    before(await notes('the bosk'), 'Whole, Woods', 'Apart, Woods', 'Sunday walk', 'Grown, Woods'); before(await notes('the tarn'), 'Beside, Hills', 'Wide, Hills', 'Near, Hills'); await type('the bosk'); await only('Everything'); // Wide: so far apart that its line has only one of them
     await page.keyboard.press('Escape');
   });
   await runner.check('a long note is shown from where the words stand together, as its line is', async () => {
-    const list = await type('the skerry'); ok(list.length === 1 && /We row to the skerry at dusk/.test(list[0]), list.join(' / ')); await page.waitForSelector('.fi-see .fi-note'); ok(/^We row to the skerry/.test((await page.locator('.fi-see .fi-note').innerText()).trim()), 'beside it: ' + (await page.locator('.fi-see .fi-note').innerText()).slice(0, 200)); await page.keyboard.press('Escape');
+    const list = await type('the skerry'); ok(list.length === 1 && /We row to the skerry at dusk/.test(list[0]), list.join(' / ')); /* the skerryman of the eighth chapter is among yours */ await page.waitForSelector('.fi-see .fi-note'); ok(/^We row to the skerry/.test((await page.locator('.fi-see .fi-note').innerText()).trim()), 'beside it: ' + (await page.locator('.fi-see .fi-note').innerText()).slice(0, 200)); await page.keyboard.press('Escape');
   });
   await runner.check('what stands beside the list is what its line says: a note at the foot of the page too, and two words in two paragraphs', async () => {
     const see = async () => { await page.waitForSelector('.fi-see mark', { timeout: 5000 }).catch(() => {}); return (await page.locator('.fi-see').innerText()).replace(/\s+/g, ' '); }, marks = async () => (await page.locator('.fi-see mark').allInnerTexts()).join('|');
@@ -139,7 +150,7 @@ try {
   });
   await runner.check('what you look for next is looked for everywhere, whatever you narrowed the last search to', async () => {
     await post('/api/notes/file', { path: 'Coast/Quay.md', content: 'The quay at low tide.\n' }); const note = async () => (await rows()).some((r) => /^Quay Coast/.test(r)), chosen = () => page.locator('.fi-chips [aria-checked=true]').innerText();
-    await type('lantern quay'); await type('quay'); ok(await note(), (await rows()).join(' / ')); await page.locator('.fi-chips button', { hasText: 'In books' }).click(); ok(!await note(), 'it is not narrowed'); await page.keyboard.press('Escape');
+    await type('lantern quay'); await type('quay'); await waitForCondition(note, 'the note does not come'); await page.locator('.fi-chips button', { hasText: 'In books' }).click(); ok(!await note(), 'it is not narrowed'); await page.keyboard.press('Escape');
     await page.keyboard.press('Control+k'); await page.waitForSelector('#finder .fi-hit'); ok(/^In books/.test(await chosen()), 'opened again it shows something else: ' + await chosen()); await type('lantern'); await type('quay'); ok(/^Everything/.test(await chosen()) && await note(), 'your note is kept from you: ' + await chosen()); await page.keyboard.press('Escape');
   });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
