@@ -17,7 +17,7 @@ import {
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { createVersionSnapshot } from '../manuscripts/versions.mjs';
-import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { manuscriptMetaPath, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import {
   canonicalPathKey,
@@ -30,8 +30,8 @@ import {
   normalizeNfcPath,
   parseConflictFilename,
 } from './names.mjs';
+import { madeOf, settleMade } from './made.mjs';
 import { copyIn } from './pages.mjs';
-import { unfinishedPair } from '../check/scan.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
@@ -65,6 +65,9 @@ const USER_SCAN_ROOTS = [
   'scholar',
   'summons',
   'templates',
+  'errands',
+  'compositions',
+  'mornings',
 ];
 
 const TEXT_EXTENSIONS = new Set([
@@ -687,6 +690,17 @@ export async function reconcileSyncArchive(
 
         const conflictInfo = await inspectFileIntegrity(fullPath, name, st);
         if (conflictInfo.status === 'missing') continue; // put away since, with another one
+        // What agents made is settled without a question (`made.mjs`).
+        if (madeOf(primaryRel) && conflictInfo.status === 'ok' && (autoMerge || conflictInfo.binary)) {
+          const done = await settleMade(base, primaryRel, { copyAbs: fullPath }).catch(() => false);
+          if (done && !conflictInfo.binary) {
+            fileCheckCache.delete(primaryRel);
+            autoMerged += 1;
+            mergedRelPaths.push(primaryRel);
+          }
+          if (done === false) incomplete.push({ relPath, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+          if (done !== null) continue;
+        }
         if (conflictInfo.status === 'incomplete') {
           incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: conflictInfo.reason });
           continue;
@@ -844,6 +858,12 @@ export async function reconcileSyncArchive(
               mergedRelPaths.push(relPath);
               continue;
             }
+          }
+          if (madeOf(relPath) && autoMerge && (await settleMade(base, relPath, { sides: [info.markers.oursText, info.markers.theirsText] }).catch(() => false))) {
+            fileCheckCache.delete(relPath);
+            autoMerged += 1;
+            mergedRelPaths.push(relPath);
+            continue;
           }
           if (relPath === RULES_REL && autoMerge && (await writeJoinedRules(base))) {
             fileCheckCache.delete(relPath);
@@ -1006,6 +1026,7 @@ async function syncConflict(base, conflictId) {
 
 // An unfinished save the archive check found beside its page: two versions, settled like any other two.
 async function unfinishedConflict(base, id) {
+  const { unfinishedPair } = await import('../check/index.mjs');
   const pair = await unfinishedPair(base, id);
   if (!pair) return null;
   const { item, saved, other } = pair;
@@ -1128,8 +1149,7 @@ async function allocateNonConflictSibling(dirAbs, baseName, requestedName = null
   // For manuscript chapters, strip leading chapter number (e.g. `01-opening` -> `opening`) so
   // `discoverUnlistedChapters` treats the kept sibling as a new chapter rather than an interrupted-rename leftover.
   if (domain === 'manuscript') {
-    const stripped = stem.replace(/^\d+[-_\s]*/, '').trim();
-    stem = stripped || 'chapter';
+    stem = stemBesideChapter(stem, 'chapter');
   }
   for (let n = 1; n <= 999; n++) {
     const suffix = n === 1 ? '-other' : `-other-${n}`;
@@ -1162,8 +1182,8 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
   }
 }
 
-/** What you save here takes its turn to write a book's marks, and so does a sync: neither writes over the other. */
-const inTurn = (base, relPath, work) => (classifyArchiveFile(relPath).domain === 'annotations' ? enqueueWrite(archiveQueueKey(base, 'notes'), work) : work());
+/** What you save here takes its turn to write a book's marks, or your words, and so does a sync: neither writes over the other. */
+const inTurn = (base, relPath, work) => { const queue = { annotations: 'notes', words: 'memory::yours' }[classifyArchiveFile(relPath).domain]; return queue ? enqueueWrite(archiveQueueKey(base, queue), work) : work(); };
 
 /** Writes down the rules of both computers as one, and puts the others away. False when that cannot be done now. */
 async function writeJoinedRules(base) {

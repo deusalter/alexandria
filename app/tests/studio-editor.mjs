@@ -73,6 +73,12 @@ await Promise.all([
     await p.evaluate(() => { const d = document.getElementById('d'), w = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'writing-page' })); w.style.cssText = '--write:20px;--line:32px;--f-you:serif;--f-label:sans-serif;width:900px'; d.style.width = '900px'; w.append(d); });
     const [n, bad] = await signsApart(p); ok(n > 400, n + ' signs seen'); ok(!bad.length, bad.length + ' of ' + n + ', such as ' + bad.slice(0, 4).join(', '));
   }),
+  t.runner.check('a word in italics keeps its stop, its quotation marks and its other half, at any width', async () => {
+    const some = ['He has read all of *Walden*, and *Moby-Dick*; most of it.', 'She said “*No*,” and he said “*never*.” Then (*sic*) it went on.', 'An un*believ*able thing, **bold**, and *half*way home.', 'What *a very long evening it was[^1]*. After it, *nothing*—nothing at all, in _Ulysses_.', 'A star\\* and *the* **last *word***.'];
+    const p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': some.map((x) => `${x} ${x} ${x}`).join('\n\n') + '\n\n[^1]: Long.' } }); await p.addStyleTag({ url: '/ui/css/desk.css' });
+    await p.evaluate(() => { const d = document.getElementById('d'), w = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'writing-page' })); w.style.cssText = '--write:20px;--line:32px;--f-you:serif;--f-label:sans-serif;width:900px'; d.style.width = '900px'; w.append(d); });
+    const [, bad] = await signsApart(p, { from: 260, step: 3, words: true }); ok(!bad.length, bad.length + ', such as ' + bad.slice(0, 6).join(', ')); equal(await p.evaluate(() => [...document.querySelectorAll('.ed-em')].map((x) => x.textContent).join('').startsWith('WaldenMoby-Dick')), true, 'and it is still in italics');
+  }),
   t.runner.check('typing cannot break a chapter’s opening', async () => {
     const p = await open(); await p.evaluate(() => at('First')); await press(p, 'Backspace', 'Backspace'); equal(await all(p), WAS, 'Backspace at the beginning');
     await p.evaluate(() => at('Salt')); await press(p, 'Backspace', 'Delete'); await press(p, 'End', 'Delete'); equal((await all(p))[2].slice(0, 2), ['c1', 'alt'], 'only the letter'); await p.keyboard.type('!'); await press(p, 'Enter'); await p.keyboard.type('X'); equal((await all(p))[2][2].slice(0, 6), 'XFirst', 'Enter goes on to the words');
@@ -210,6 +216,12 @@ await Promise.all([
     // Chosen line by line with Shift and an arrow, the choice ends where the next paragraph begins: that one is not in it.
     await p.evaluate(() => { const t = v.state.doc.toString(), a = t.indexOf('One.'); v.dispatch({ selection: { anchor: a, head: t.indexOf('Two[^1]') } }); }); await press(p, 'Alt+ArrowDown'); equal((await now())[0], 'Two[^1]\nand on.\n\nOne.\n\n***\n\n> Three.' + N, 'only the one that is chosen'); equal(await undo(1), was, 'back');
     await p.evaluate(() => { const t = v.state.doc.toString(); v.dispatch({ selection: { anchor: t.indexOf('One.') + 4, head: t.indexOf('and on.') } }); }); await press(p, 'Alt+ArrowUp', 'Alt+ArrowUp'); equal((await now())[0], 'Two[^1]\nand on.\n\nOne.\n\n***\n\n> Three.' + N, 'nor one it begins at the end of'); equal(await undo(1), was, 'back');
+  }),
+  t.runner.check('Ctrl B, a word, Ctrl B: the word is bold and you go on plain; the same with italics, and both together', async () => {
+    const b = 'Control+b', i = 'Control+i', p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': 'One' } });
+    for (const [keys, is] of [[[' ', b, 'two', b, ' three.'], ' **two** three.'], [[' ', b, 'two ', b, 'three.'], ' **two** three.'], [[' ', i, 'two', i, ', three.'], ' *two*, three.'], [[' ', b, i, 'two', i, b, ' three.'], ' ***two*** three.'], [[' ', b, b, 'two.'], ' two.'], [[' ', b, 'two', b, b, ' and three', b, '.'], ' **two and three**.'], [[' ', b, 'two ', i, 'three', i, ' four', b, b, ' five', b, '.'], ' **two *three* four five**.'], [[' ', b, 'two ', i, 'three', b, ' four'], ' **two *three*** four']]) {
+      await p.evaluate(() => { const e = v.state.doc.length; v.dispatch({ changes: { from: v.state.doc.toString().indexOf('One') + 3, to: e } }); at('One', 3); }); for (const k of keys) await (k === b || k === i ? p.keyboard.press(k) : p.keyboard.type(k)); equal(await ch(p, 'c1'), 'One' + is, keys.join(' '));
+    }
   }),
   t.runner.check('italics, quotes and dashes', async () => {
     const p = await open(); await p.evaluate(() => at('First', 2)); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('*First* paragraph'), 'the word'); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('First paragraph'), 'and off');

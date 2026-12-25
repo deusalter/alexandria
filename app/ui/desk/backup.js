@@ -15,7 +15,7 @@ try { brought = JSON.parse(sessionStorage.getItem('backup.brought')); sessionSto
 
 // o: { api(method, url, body), again() reads the whole app again }
 export function backup(host, o) {
-  let set = null, broken = false, open = '', list = [], here = '', busy = false, dead = false;
+  let set = null, broken = false, open = '', list = [], here = '', busy = false, dead = false, turned = 0, making = 0; // making: Daily was turned on, and today's backup is on its way
   const chooser = window.alexandriaDesktop?.chooseFolder;
   const when = h('span', { class: 'back-when', role: 'status' }), say = h('p', { class: 'back-say', role: 'alert' }), go = h('button', { type: 'button', class: 'primary', hidden: true, onclick: () => broken ? mend() : run(now) }, 'Back up now');
   const now = async () => { const made = await o.api('POST', '/api/backup', { save: true, timestamped: true }); set.lastBackupAt = new Date().toISOString(); return made; };
@@ -31,21 +31,26 @@ export function backup(host, o) {
   async function ask() { if (busy) return; if (chooser) { const to = await chooser(set?.folder || ''); if (to && !dead) use(to); return; } typed.value = set?.folder || ''; form.hidden = false; path.hidden = pick.hidden = true; typed.focus(); typed.select(); }
   // The first folder chosen is also the first backup, and one a day from then on.
   const use = (folder) => run(async () => { const first = !set.folder; set = (await o.api('PUT', '/api/backup/settings', { folder, ...(first ? { enabled: true } : {}) })).settings; if (!form.hidden) shut(); await read(); if (!list.length) await now(); });
-  async function daily(enabled) { if (busy || enabled === set.enabled) return; const was = set.enabled; set.enabled = enabled; draw(); try { set = (await o.api('PUT', '/api/backup/settings', { enabled, runNow: enabled })).settings; if (enabled) await read(); } catch (e) { set.enabled = was; tell(e, enabled ? undefined : 'turned off'); } if (!dead) draw(); }
+  async function daily(enabled) {
+    if (busy || enabled === set.enabled) return; const mine = ++turned, was = set.enabled; set.enabled = enabled; if (enabled || !gone) say.textContent = ''; if (enabled) making++; draw(); const slow = enabled && setTimeout(() => { if (mine === turned) when.textContent = 'Backing up'; }, 700);
+    try { const got = await o.api('PUT', '/api/backup/settings', { enabled, runNow: enabled }); if (mine === turned) set = got.settings; if (enabled) { await read(); if (mine === turned) why(got.failed); } } catch (e) { if (mine === turned) { set.enabled = was; tell(e, enabled ? undefined : 'turned off'); } }
+    clearTimeout(slow); if (enabled) making--; if (!dead) draw();
+  }
   const tell = (e, what = 'backed up') => { say.textContent = `It could not be ${what}. ${e.message}`; };
+  const why = (failed) => { if (failed && !say.textContent) tell({ message: failed.error }); };   // the daily one, which nobody was there to see
   // Everything as it was: what there is now is backed up first, and nothing is touched if that fails.
   const bring = (b) => run(async () => { const { filename } = await now(); try { await o.api('POST', '/api/backup/restore', { path: b.path }); } catch (e) { e.what = 'restored'; throw e; } leave(`Everything is as it was ${at(b.mtime)}.`, filename); }, 'Restoring');
   const mend = () => run(async () => { try { await o.api('POST', '/api/backup/recover'); } catch (e) { e.what = 'put back'; throw e; } leave('Everything is as it was before.'); }, 'Putting it back');
   function leave(words, before) { try { sessionStorage.setItem('backup.brought', JSON.stringify({ words, before })); } catch { /* not said */ } o.again(); }
   async function run(what, words = 'Backing up') {
-    if (busy) return; busy = true; say.textContent = ''; go.disabled = true; root.classList.add('busy'); const slow = setTimeout(() => { when.textContent = words; }, 700);
+    if (busy || making) return; busy = true; say.textContent = ''; go.disabled = true; root.classList.add('busy'); const slow = setTimeout(() => { when.textContent = words; }, 700);
     try { await what(); await read(); } catch (e) { if (!dead) { tell(e, e.what); await read().catch(() => {}); } } finally { clearTimeout(slow); busy = false; go.disabled = false; root.classList.remove('busy'); if (!dead) draw(); }
   }
   // What stood in another folder is not in this one. Whether there is anything is not known until it could be read.
   const AWAY = 'The folder is not there.'; let unread = false, gone = false;
   async function read() { list = []; gone = false; unread = !!set.folder; if (set.folder) { const got = await o.api('GET', '/api/backup/list'); list = got.backups; gone = !!got.missing; if (gone) say.textContent ||= AWAY; else if (say.textContent === AWAY) say.textContent = ''; } unread = false; if (!list.some((b) => b.path === open)) open = ''; }
   function draw() {
-    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : gone && set.lastBackupAt ? saidOf(set.lastBackupAt) : unread || gone ? 'Not known' : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = !list.length;
+    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : gone && set.lastBackupAt ? saidOf(set.lastBackupAt) : unread || gone ? 'Not known' : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken || !!making; go.disabled = busy || !!making; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = !list.length;
     days.querySelectorAll('button').forEach((b) => { const is = b.dataset.on === String(set.enabled); b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
     const most = Math.max(1, ...list.map((b) => b.size)); 
     kept.replaceChildren(...list.map((b) => { const d = new Date(b.mtime), name = `${d.getDate()} ${d.toLocaleDateString('en', { month: 'long' })}${d.getFullYear() === new Date().getFullYear() ? '' : ' ' + d.getFullYear()}`, is = open === b.path, row = h('button', { type: 'button', class: 'back-row', 'aria-expanded': String(is), 'aria-label': `${name}, ${time(d)}, ${sizeOf(b.size)}`, title: b.filename, onclick: () => turn(b) }, h('span', { class: 'back-day' }, name), h('span', { class: 'back-time' }, time(d)), h('i', { class: 'back-long', style: { '--long': b.size / most } }), h('span', { class: 'back-size' }, sizeOf(b.size))); return h('li', { class: is ? 'on' : '' }, row, is ? inside(b) : null); }));
@@ -53,8 +58,8 @@ export function backup(host, o) {
   }
   // A backup opened: what it holds, and the way back to it.
   function inside(b) {
-    const what = h('span', { class: 'back-holds' }, b.holds || ''), bringer = h('button', { type: 'button', class: 'word', disabled: broken || busy || !b.sound, onclick: () => bring(b) }, 'Restore');
-    if (!b.holds) o.api('GET', '/api/backup/inspect?file=' + encodeURIComponent(b.filename)).then((x) => { b.holds = holds(x.counts) || 'Nothing in it'; b.sound = true; what.textContent = b.holds; bringer.disabled = broken || busy; }, (e) => { b.holds = 'It cannot be read. ' + e.message; what.textContent = b.holds; });
+    const what = h('span', { class: 'back-holds' }, b.holds || ''), bringer = h('button', { type: 'button', class: 'word', disabled: broken || busy || !!making || !b.sound, onclick: () => bring(b) }, 'Restore');
+    if (!b.holds) o.api('GET', '/api/backup/inspect?file=' + encodeURIComponent(b.filename)).then((x) => { b.holds = holds(x.counts) || 'Nothing in it'; b.sound = true; what.textContent = b.holds; bringer.disabled = broken || busy || !!making; }, (e) => { b.holds = 'It cannot be read. ' + e.message; what.textContent = b.holds; });
     return h('div', { class: 'back-open' }, what, h('p', { class: 'back-warn' }, `This replaces everything here now${here ? ' (' + here + ')' : ''}, which is backed up first.`), h('div', { class: 'back-acts' }, bringer, h('button', { type: 'button', class: 'word', onclick: () => turn(b) }, 'Close')));
   }
   function turn(b) { if (busy) return; open = open === b.path ? '' : b.path; draw(); const i = list.indexOf(b); kept.children[i]?.querySelector('.back-row').focus({ preventScroll: true }); if (open) kept.children[i].scrollIntoView({ block: 'nearest' }); }
@@ -63,6 +68,6 @@ export function backup(host, o) {
     const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by || !e.target.matches('.back-row')) return; e.preventDefault(); const rows = [...kept.querySelectorAll('.back-row')], to = rows[rows.indexOf(e.target) + by]; if (to) { rows.forEach((r) => { r.tabIndex = r === to ? 0 : -1; }); to.focus(); }
   });
   if (brought) { const { words, before } = brought; brought = null; say.append(words, before ? h('button', { type: 'button', class: 'word', onclick: () => { const b = list.find((x) => x.filename === before); if (b) bring(b); } }, 'Undo') : ''); }
-  (async () => { try { const x = await o.api('GET', '/api/backup/settings'); set = x.settings; o.api('GET', '/api/health').then((y) => { here = holds({ ...y.counts, memories: y.counts.memory }); }, () => {}); broken = !!x.interruptedRestore; } catch (e) { if (!dead) { root.hidden = false; say.textContent = e.message; } return; } try { await read(); } catch (e) { say.textContent = 'The folder could not be read. ' + e.message; } if (!dead) draw(); })();
+  (async () => { let failed; try { const x = await o.api('GET', '/api/backup/settings'); set = x.settings; failed = x.failed; o.api('GET', '/api/health').then((y) => { here = holds({ ...y.counts, memories: y.counts.memory }); }, () => {}); broken = !!x.interruptedRestore; } catch (e) { if (!dead) { root.hidden = false; say.textContent = e.message; } return; } try { await read(); why(failed); } catch (e) { say.textContent = 'The folder could not be read. ' + e.message; } if (!dead) draw(); })();
   return () => { dead = true; };
 }
