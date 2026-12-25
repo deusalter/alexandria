@@ -10,9 +10,10 @@ import { tell, youSay } from '../read.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
-import { fitTitle, inHand } from './library.js';
+import { fitTitle, inHand, nextTo } from './library.js';
 
 const CLOTHS = Object.entries({ '#7E1F22': 'Oxblood', '#A3262F': 'Madder', '#B8431F': 'Vermilion', '#A8552D': 'Rust', '#C9952F': 'Ochre', '#D0AE45': 'Straw', '#7C7C38': 'Olive', '#55643A': 'Moss', '#2F4F3A': 'Forest', '#1F3B33': 'Bottle green', '#2A6A6F': 'Teal', '#4F827C': 'Verdigris',
   '#5C7C90': 'Slate', '#1F3F5F': 'Navy', '#27408B': 'Ultramarine', '#232A4D': 'Midnight', '#4B2A45': 'Plum', '#7A2340': 'Wine', '#9C8BA6': 'Lilac', '#C9B79A': 'Sand', '#E0D6C0': 'Linen', '#EDE6D6': 'Ivory', '#5A3A26': 'Tobacco', '#1A1817': 'Black' });
@@ -60,7 +61,8 @@ async function remove(w, button, fields, keepAll) {
   const stay = () => { button.disabled = fields.inert = false; button.textContent = 'Remove'; };
   if (!await keepAll()) { stay(); return; } // something you wrote is not kept yet, and says so
   try {
-    const gone = await api('DELETE', '/api/works/' + encodeURIComponent(w.id));
+    const next = nextTo(w.id), gone = await api('DELETE', '/api/works/' + encodeURIComponent(w.id));
+    if (next) store.set('libSel', next); // you stay where you were on the shelf
     await refresh(); go('#library', { replace: true });
     toast(`Removed “${w.short || w.title}”.`, 12000, { label: 'Undo', run: () => putBack(gone.id) });
   } catch (e) { stay(); toast(e.message, 6000); }
