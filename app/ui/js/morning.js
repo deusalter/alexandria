@@ -411,7 +411,8 @@ function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, p
   }
   else if (s) things.push(Object.assign(open('shelf', workOf(s.ref), chapterOf(s.ref), { block: s.ref, quote: s.quote }), { href: hrefFor(s.ref) }));
   if (q) things.push({ kind: 'question', agent: by, about: q.about, words: q.text, href: hrefFor(q.about), beside: q.beside });
-  const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && (t.kind === k || (k === 'passage' && /^(shelf|marked)$/.test(t.kind))))).filter(Boolean).slice(0, FULL);
+  const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && (t.kind === k || (k === 'passage' && /^(shelf|marked)$/.test(t.kind))))).filter(Boolean);
+  while (stand.length > FULL) stand.splice(stand.findLastIndex((t, i) => i && t.kind !== 'question'), 1); // the question is what it made the page for
   return stand.length ? { page: { lead: stand[0].kind, side: side ? side[0] : page.side, ...(id ? { found: id } : {}) }, things: stand } : null;
 }
 /** What you did with a mark that came back today: change is kept with it, for the day. */
