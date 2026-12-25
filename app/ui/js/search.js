@@ -165,8 +165,8 @@ function find(typed) {
   if (!things) things = gather();
   for (const x of [...things, ...doable(), ...inside()]) {
     if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: at === 0 ? 0 : 1 }); continue; }
-    const { at: i, row } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms);
-    if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: row ? 2 : 2.5, ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
+    const { at: i, how } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms);
+    if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 4, ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
   }
   for (const id in hits) hits[id].sort((a, b) => !!a.work?.guide - !!b.work?.guide || a.rank - b.rank); // the guide after your own
   const { chapters, notes, words: all, total: every, why } = askFor(typed);

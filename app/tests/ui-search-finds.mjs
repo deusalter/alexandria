@@ -20,6 +20,11 @@ await post(`/api/manuscripts/${manuscript.id}/chapters/2`, { title: 'Second', te
 await post(`/api/manuscripts/${manuscript.id}/chapters/3`, { title: 'Third', text: 'On the hill a farolim was planned.\n\n' + last }, 'PUT');
 await post('/api/notes/file', { path: 'Coast/Lights.md', content: last + '\n' });
 await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Lights', author: 'Ada Wick', chapters: [{ title: 'Before', body: ['On the hill a farolim was planned.', long] }, { title: 'After', body: ['On the hill a farolim was planned.', last] }] }), 'lights.epub');
+// "bosk" stands whole in the later of the two, after a "bosket".
+const grown = 'We came by the bosket.', bosk = grown + '\n\n' + long + 'We slept by the bosk.';
+await post(`/api/manuscripts/${manuscript.id}/chapters/4`, { title: 'Fourth', text: grown }, 'PUT'); await post(`/api/manuscripts/${manuscript.id}/chapters/5`, { title: 'Fifth', text: bosk }, 'PUT');
+await post('/api/notes/file', { path: 'Woods/Whole.md', content: bosk + '\n' }); await post('/api/notes/file', { path: 'Woods/Grown.md', content: grown + '\n\n' + grown + '\n' });
+await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Wood and Bush', author: 'Ada Wick', chapters: [{ title: 'Shrubs', body: [grown, grown] }, { title: 'Trees', body: bosk.split('\n\n') }] }), 'wood.epub');
 const asked = (id, prompt, anchor, place) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response: ['Because the winter was long.'], anchor, place, surface: place }));
 asked('s-1', 'Which halyard was it?', { ref: 'library', quote: '' }, 'library');
 asked('s-2', 'Who paid the bosun?', { ref: work, quote: '' }, 'library');
@@ -57,6 +62,14 @@ try {
     await type('lantern'); await page.waitForFunction(() => { const e = document.querySelector('.fi-see'); return e.scrollHeight > e.clientHeight + 40; });
     const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - innerWidth }; });
     ok(far.bar >= 20 && Math.abs(far.end) <= 1 && Math.abs(far.out) <= 1, JSON.stringify(far));
+  });
+  const found = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => ({ all: r.innerText.replace(/\s+/g, ' '), marks: [...r.querySelectorAll('.fi-line mark')].map((m) => m.textContent).join('|') })));
+  await runner.check('the last word may still be growing, but where it stands whole comes first: in your chapters, in notes and in books', async () => {
+    for (const [typed, whole, grows] of [['the bosk', 'the bosk', 'the bosket'], ['bosk', 'bosk', 'bosket']]) {
+      await type(typed); const lines = await found(), at = (name) => lines.findIndex((l) => l.all.includes(name)), said = lines.map((l) => `${l.all} [${l.marks}]`).join(' / ');
+      for (const [first, then] of [['Fifth, ', 'Fourth, '], ['Whole, Woods', 'Grown, Woods'], ['Bush, Trees', 'Bush, Shrubs']]) { ok(at(first) >= 0 && at(first) < at(then), `${typed}: ${first} is not before ${then}: ${said}`); ok(lines[at(first)].marks === whole && lines[at(then)].marks.split('|')[0] === grows, `${typed}: ${said}`); }
+    }
+    await page.keyboard.press('Escape');
   });
   await runner.check('with "the" before it, a word is shown where the two stand together: in your own chapters, in notes and in books, and those come first', async () => {
     await type('the farolim'); const lines = await page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => { const line = r.querySelector('.fi-line'), marks = [...line.querySelectorAll('mark')], box = line.getBoundingClientRect(); return { all: r.innerText.replace(/\s+/g, ' '), marks: marks.map((m) => m.textContent), seen: marks.length > 0 && marks[0].getBoundingClientRect().right <= box.right + 1 }; }));

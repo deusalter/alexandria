@@ -45,18 +45,24 @@ function span(text, { s, whole }, from = 0) {
 export const seek = (text, term, from) => { const at = span(text, term, from); return at ? at[0] : -1; };
 export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(text, t) >= 0);
 
-/** All the words in a row, as they were typed, looked for as one. Null for a single word. */
-const inARow = terms => (terms.length > 1 ? { s: terms.map(t => t.s).join(' '), whole: terms.at(-1).whole } : null);
+/** All the words in a row, as they were typed, looked for as one: to the letter, and with the last of them still growing. */
+const inARow = (terms, whole = terms.at(-1)?.whole) => (terms.length ? { s: terms.map(t => t.s).join(' '), whole } : null);
 const everyOne = (text, term) => { const out = []; for (let x = term && span(text, term); x; x = span(text, term, x[1])) out.push(x); return out; };
-/** Which of these folded paragraphs says it: the first that has the words in a row, or else the first that has them all. { at, row }; at is -1 when none has. */
+/** Which of these folded paragraphs says it: the first that has the words in a row, to the letter before one where the last of them grows ("of the
+    sea" is in "of the season" too), or else the first that has them all. { at, how }: how is 0, 1 or 2, in that order; at is -1 when none has. */
 export function saysIt(paragraphs, terms) {
-  const row = inARow(terms); let at = -1;
-  for (let i = 0; i < paragraphs.length; i++) if (holds(paragraphs[i], terms)) { if (!row || span(paragraphs[i], row)) return { at: i, row: true }; if (at < 0) at = i; }
-  return { at, row: false };
+  const row = inARow(terms), whole = inARow(terms, true), first = [-1, -1, -1];
+  for (let i = 0; i < paragraphs.length; i++) {
+    const p = paragraphs[i]; if (!holds(p, terms)) continue;
+    if (span(p, whole)) return { at: i, how: 0 };
+    const how = terms.length < 2 || (first[1] < 0 && !row.whole && span(p, row)) ? 1 : 2; if (first[how] < 0) first[how] = i;
+  }
+  const how = first.findIndex(i => i >= 0); return { at: first[how] ?? -1, how: Math.max(0, how) };
 }
 /** Where a folded text says it best: where the words stand in a row, or else where those that tell stand closest together. [from, to] of the first of them, or null. */
 export function bestIn(text, terms) {
-  const row = inARow(terms), whole = row && span(text, row); if (whole) return whole;
+  if (!terms.length) return null;
+  const row = span(text, inARow(terms, true)) || span(text, inARow(terms)); if (row) return row;
   const found = telling(terms).flatMap((t, which) => everyOne(text, t).map(x => [...x, which])).sort((a, b) => a[0] - b[0]), near = new Map();
   let best = null, most = 0, wide = Infinity;
   for (let i = 0, j = 0; j < found.length; j++) {
@@ -71,7 +77,7 @@ export function bestIn(text, terms) {
     or from at most `ahead` characters before it, however short the text is. "the" and its like are marked in a row with the others, not wherever they stand. */
 export function marked(text, terms, most = Infinity, ahead = 0) {
   text = String(text || ''); const folded = fold(text);
-  const at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u, rows = everyOne(folded, inARow(terms));
+  const at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u, rows = terms.length > 1 ? everyOne(folded, inARow(terms)) : [];
   const found = rows.length && terms.every(t => SMALL.has(t.s)) ? rows : [...rows, ...telling(terms).flatMap(t => everyOne(folded, t))];
   // The whole word is marked, and words that stand side by side as one.
   for (let [a, b] of found.sort((x, y) => x[0] - y[0])) {

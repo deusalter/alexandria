@@ -1769,10 +1769,11 @@ function buildFtsMatchExpr(rawQuery) {
   return tokens.join(' AND ');
 }
 
-/** All the words of a query one after another, for FTS5; null where that says no more than the query itself. */
-function asTypedExpr(rawQuery) {
-  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [];
-  return parts.length > 1 && words.length > 1 ? `"${words.join(' ')}"${/"$/.test(parts.at(-1)) ? '' : '*'}` : null;
+/** All the words of a query one after another, for FTS5: to the letter, and then with the last of them still growing.
+ *  What says no more than the query itself is left out. */
+function asTypedExprs(rawQuery) {
+  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [], whole = `"${words.join(' ')}"`, grows = !/"$/.test(parts.at(-1) || '"'), many = parts.length > 1 && words.length > 1;
+  return [words.length && (many || grows) && whole, many && grows && whole + '*'].filter(Boolean);
 }
 
 const WORDS = new RegExp(`[${WORD}]+`, 'gu');
@@ -1795,7 +1796,8 @@ function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
   const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
   const where = (words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'gu');
-  let first = asked.length > 1 ? where(asked.flat()).exec(text) : null;
+  const inARow = asked.length > 0 && where(asked.flat()), toTheLetter = inARow && new RegExp(`${inARow.source}(?![${WORD}])`, 'gu').exec(text);
+  let first = toTheLetter || (asked.length > 1 ? inARow.exec(text) : null);
   if (!first) {
     const all = asked.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
     // Where a word is everywhere, those beside the rarer ones count, however far down they stand.
@@ -1948,8 +1950,7 @@ export function queryListSearch(
         ORDER BY rank
         LIMIT 500
       `);
-      const typed = asTypedExpr(q);
-      for (const r of [...(typed ? ranked.all(typed, ...scopeParams) : []), ...ranked.all(matchExpr, ...scopeParams)].slice(0, 500)) {
+      for (const r of [...asTypedExprs(q), matchExpr].flatMap((expr) => ranked.all(expr, ...scopeParams)).slice(0, 500)) {
         if (seen.has(r.path)) continue;
         seen.add(r.path);
         combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
