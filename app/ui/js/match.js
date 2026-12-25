@@ -71,7 +71,7 @@ export function saysIt(paragraphs, terms) {
     if (span(p, whole)) return { at: i, how: 0 };
     const how = terms.length < 2 || (first[1] < 0 && !row.whole && span(p, row)) ? 1 : 2; if (first[how] < 0) first[how] = i;
   }
-  const how = first.findIndex(i => i >= 0); return { at: first[how] ?? -1, how: Math.max(0, how) };
+  const how = first.findIndex(i => i >= 0); return { at: first[how] ?? -1, how: how < 0 ? 2 : how };
 }
 /** Where a folded text says it best: where the words stand in a row, or else where those that tell stand closest together. [from, to] of the first of them, or null. */
 export function bestIn(text, terms) {
