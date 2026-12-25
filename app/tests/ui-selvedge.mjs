@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { equal, ok } from './helpers/bare.mjs';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, dressAll, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-selvedge-')), errors = [];
 let srv = null, browser = null, context = null;
@@ -26,14 +26,14 @@ try {
     ok(all.length >= 10, `${all.length} outlines`); ok(all.every((x) => x.high > 40 && x.clear >= 0), JSON.stringify(all)); ok(new Set(all.map((x) => Math.round(x.high))).size > 2, 'all are as long as each other'); equal(await small(p), [], 'small blackletter'); await p.close();
   });
   await runner.check('names in small letters are not in blackletter', async () => {
-    const p = await open('#morning', '.page'); equal(await p.evaluate(() => {
+    const p = await open('#morning', '.page'); await dressAll(p); equal(await p.evaluate(() => {
       const box = document.body.appendChild(document.createElement('div')); box.className = 'mind';
       box.innerHTML = '<div class="gd-names"><button data-kind="work">On the Origin</button></div><h2 class="fi-group">Books</h2><h1 class="mn-day">Friday</h1><div class="pp-row part"><span class="pp-t">Thaw</span></div><h2 class="pp-book">October</h2><h2 class="lib-title long">October</h2><span class="src-when"><small>BC</small></span><div class="book"><h3 class="blk-h">Usher</h3></div>';
       const out = [...box.querySelectorAll('button, h1, h2, h3, .pp-t, small')].filter((e) => /Jacquard/.test(getComputedStyle(e).fontFamily)).map((e) => e.className || e.textContent); box.remove(); return out;
     }), [], 'in blackletter'); await p.close();
   });
   await runner.check('what you asked stands under the answer in your face, not in capitals', async () => {
-    const p = await open('#morning', '.page'); const [face, yours, capitals] = await p.evaluate(() => { const g = document.body.appendChild(document.createElement('div')); g.className = 'gloss mk-agent'; g.innerHTML = '<div class="gf label">Slowly, or on purpose?</div>'; const s = getComputedStyle(g.firstChild); const bare = (f) => f.replaceAll('"', ''); return [bare(s.fontFamily), bare(getComputedStyle(document.documentElement).getPropertyValue('--f-you').trim()), s.textTransform]; });
+    const p = await open('#morning', '.page'); await dressAll(p); const [face, yours, capitals] = await p.evaluate(() => { const g = document.body.appendChild(document.createElement('div')); g.className = 'gloss mk-agent'; g.innerHTML = '<div class="gf label">Slowly, or on purpose?</div>'; const s = getComputedStyle(g.firstChild); const bare = (f) => f.replaceAll('"', ''); return [bare(s.fontFamily), bare(getComputedStyle(document.documentElement).getPropertyValue('--f-you').trim()), s.textTransform]; });
     equal([face, capitals], [yours, 'none'], 'the question'); await p.close();
   });
   equal([...new Set(errors)], [], 'errors on the pages');
