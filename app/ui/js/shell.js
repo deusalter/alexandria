@@ -34,8 +34,10 @@ function fitHead() {
   html.style.removeProperty('--bar-h');
   const ends = el => !el || el.getBoundingClientRect().right - room(el) <= head.clientWidth - room(head) + 1;
   const fits = () => ends(last) && ends(document.getElementById('places').lastElementChild);
+  // Where you can go and what you can do stand further from each other than any two words of either.
+  const near = () => document.getElementById('stamp').hidden && !html.dataset.lines && document.getElementById('tools').getBoundingClientRect().left - document.getElementById('places').getBoundingClientRect().right < 2 * parseFloat(getComputedStyle(document.querySelector('.place.apart')).marginLeft);
   const some = () => {
-    for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return true; }
+    for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits() && (step || !near())) return true; }
     if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; return fits(); }
   };
   if (innerWidth < 800 * textZoom()) html.dataset.lines = 2;
@@ -51,13 +53,13 @@ function fitHead() {
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery', proposed: 'discovery' }; // screens of a place, marked in the bar as that place
 const DAYS_OF = { notes: 'reader', manuscripts: 'studio' }; // an earlier day of a page is marked as the place of that page
-const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
+const FOUND = 'discovery'; // a space before it: what you read, write and note, and what is found in it
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back'), bar = document.getElementById('places');
   const here = (el, on) => { if (on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
-  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
+  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (p.id === FOUND ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
   PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : (surface === 'days' && DAYS_OF[state.route.arg.split('/')[0]]) || WITHIN[surface] || surface)));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
@@ -93,10 +95,18 @@ let waiting = 0;
 /** Something you did not ask for yourself draws the place again: another light or theme, an agent, words that came. The colours change at once.
     The rest waits as long as you write in a field of it: drawn again, it would lose the caret, and what you go on typing. */
 function drawAgain({ keepScroll = true } = {}) {
-  const was = document.activeElement;
+  const at = document.activeElement, was = at === document.body && lost ? lost.was : at;
+  lost?.stop();
   render({ keepScroll, waits: true });
-  if (!was?.isConnected) twin(was)?.focus({ preventScroll: true });
+  if (!was || was.isConnected) return;
+  const back = late => { if (document.activeElement === document.body) twin(was)?.focus({ preventScroll: !late }); return document.activeElement !== document.body; };
+  if (back()) return;
+  // A list that comes a moment after its place is waited for, unless you go somewhere yourself.
+  const watch = new MutationObserver(() => { if (back(true)) lost?.stop(); }), enough = setTimeout(() => lost?.stop(), 5000);
+  lost = { was, stop() { watch.disconnect(); clearTimeout(enough); lost = null; } };
+  watch.observe(document.getElementById('main'), { childList: true, subtree: true });
 }
+let lost = null; // what had the keyboard, while what stands there now has not come
 function render({ restore = null, keepScroll = false, waits = false } = {}) {
   const waited = !!waiting; clearTimeout(waiting); waiting = 0;
   const r = state.route, main = document.getElementById('main');
@@ -228,7 +238,7 @@ function turnDays() {
     if (location.hash !== at) return;
     if (morning) render({ waits: true }); else if (opens && !inMiddle()) go('#morning');
   };
-  addEventListener('focus', here); document.addEventListener('visibilitychange', here);
+  addEventListener('focus', here); document.addEventListener('visibilitychange', here); on('here', here);
   for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(what, here, { capture: true, passive: true });
 }
 
@@ -245,7 +255,8 @@ export async function start() {
   wireHead();
   on('route', o => {
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
-    if (o.waits) drawAgain(o); else render(o);
+    if (o.waits) return drawAgain(o);
+    lost?.stop(); render(o);
   });
   on('route', rememberPlace);
   on('archive:named', drawHead);
