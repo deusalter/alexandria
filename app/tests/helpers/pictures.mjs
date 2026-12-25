@@ -53,7 +53,8 @@ export async function picturesSuite(checks) {
       };
     });
     const open = async (how = 'fresh&') => {
-      await page.goto(`${srv.baseUrl}/ui/index.html?${how}nohint&theme=mordant#graph/pictures`).then(() => page.reload());
+      await page.goto('about:blank'); // opened once: what is loaded again begins all its drawings again
+      await page.goto(`${srv.baseUrl}/ui/index.html?${how}nohint&theme=mordant#graph/pictures`);
       await page.waitForSelector('.pictures[data-ready]');
     };
     const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
