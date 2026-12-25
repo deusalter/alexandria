@@ -33,6 +33,7 @@ try {
   put('Cut/space.md', 'The tides '.repeat(14) + 'turn.\n');
   put('Cut/run.md', '潮'.repeat(200) + '\n');
   put('Cut/whole.md', 'Out by noon\n');
+  put('Cut/year.md', 'We came in 1851. The ice - all of it - was out.\n');
   put('Cut/said.md', 'The tide '.repeat(12) + 'is out. He said “Come down.” Then nobody spoke.\n');
   put('Cut/comma.md', 'The tide '.repeat(14) + 'is so low, uncovering the bar.\n');
   put('Cut/german.md', 'The tide '.repeat(13) + 'Er rief: „Komm.“ Niemand sprach.\n');
@@ -67,7 +68,7 @@ try {
 
   await runner.check('how a note begins never stops inside a word', async () => {
     await at('/f/Cut');
-    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 11);
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 12);
     const says = async name => (await row('.fp-row', name).locator('.fp-opening').textContent()).trim();
     const whole = 'The tide '.repeat(15).trim();
     must((await says('word')) === whole + '…', await says('word'));
@@ -76,6 +77,7 @@ try {
     must((await says('space')) === 'The tides '.repeat(14).trim() + '…', await says('space'));
     must((await says('run')) === '潮'.repeat(140) + '…', await says('run'));
     must((await says('whole')) === 'Out by noon', await says('whole'));
+    must((await says('year')) === 'We came in 1851. The ice - all of it - was out.', await says('year'));
     must((await says('said')) === 'The tide '.repeat(12) + 'is out. He said “Come down.”', await says('said'));
     must((await says('comma')) === 'The tide '.repeat(14) + 'is so low…', await says('comma'));
     must((await says('german')) === 'The tide '.repeat(13) + 'Er rief: „Komm.“', await says('german'));

@@ -2,7 +2,8 @@
 import { api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
+import { ask, b, called, isNote, stem, toNote } from './folders.js';
+import { asRead, inThree, opening } from './read.js';
 import { failed, sayUndo } from './undo.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
@@ -58,7 +59,7 @@ export function margin(P, n, scroll, body, written = () => null) {
         h(
           'span',
           { class: 'mg-say' },
-          l.start == null ? plainLinks(l.text) : quoted(l.text, l.start, l.end),
+          l.start == null ? asRead(l.text) : quoted(l.text, l.start, l.end),
         ),
       ),
     }));
@@ -275,16 +276,7 @@ const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
 /** A sentence with the words in it that lead here, or could. */
-const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, plainLink(text.slice(start, stop))), plainLinks(text.slice(stop))];
-const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
-const plainLink = s => {
-  const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
-  if (m) {
-    const [to, ...words] = m[1].split('|'),
-      said = words.filter(w => !/^\d+(x\d+)?$/.test(w.trim())).pop(), // the width of a picture is no word
-      [file, view] = to.split('/').pop().split(/#(.*)/s);
-    return said ?? (/\.(canvas|base)$/i.test(file) ? called(file) + (view ? ', ' + view : '') : to.split('/').pop());
-  }
-  const t = /^!?\[([^\]]*)\]\(/.exec(s);
-  return t ? t[1] : s;
+const quoted = (text, start, stop) => {
+  const [before, words, after] = inThree(text, start, stop);
+  return [before, h('u', null, words), after];
 };
