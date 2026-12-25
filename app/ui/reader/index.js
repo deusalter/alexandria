@@ -270,8 +270,11 @@ export function mount(host, route, ctx) {
     for (const b of flow.active?.blocks.values() || []) for (const m of b.el._text?.matchAll(whole) || []) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); }
   };
   // What you looked up, and found, is kept with its place, unless you want none of it kept (Settings).
-  let lookedUp = null; const keepWord = () => { if (lookedUp && store.get('words.keep', true)) ctx.api('POST', '/api/words', lookedUp).then(({ word }) => { if (word) ctx.A.meta.words = true; }).catch((e) => console.error(e)); };
-  const look = ctx.api && makeWord({ host: root, api: ctx.api, width: sideWidth, light: lit, found: keepWord, yours: () => !!ctx.A.meta.words,
+  let lookedUp = null, lookedAt = null; const keepWord = () => { if (lookedUp && store.get('words.keep', true)) ctx.api('POST', '/api/words', lookedUp).then(({ word }) => { if (word) ctx.A.meta.words = true; }).catch((e) => console.error(e)); };
+  // A name is told up to the words you chose, or up to the last paragraph you see.
+  const lastSeen = () => { const s = scroller.getBoundingClientRect(); let on = null; for (const { el } of flow.active.blocks.values()) { if ([...el.getClientRects()].some((r) => r.right > s.left + 1 && r.left < s.right - 1 && r.bottom > s.top + 1 && r.top < s.bottom - 1)) on = el; else if (on) break; } return { textId: flow.active.id, block: on?.dataset.block }; };
+  const met = async (word, chosen) => { const at = chosen && lookedAt ? lookedAt : lastSeen(); if (chosen && !/\p{Lu}/u.test(word)) return null; await book.words(); return book.met(word, at); };
+  const look = ctx.api && makeWord({ host: root, api: ctx.api, width: sideWidth, light: lit, met, found: keepWord, yours: () => !!ctx.A.meta.words,
     go: async (hit, met) => {
       // In another book the address says which words to light.
       if (hit.kind !== 'passage' || !book.chapter(hit.textId)) return ctx.go?.(hit.kind === 'passage' && hit.end > hit.start && hit.open.includes('?at=') ? `${hit.open}&start=${hit.start}&end=${hit.end}` : hit.open);
@@ -283,7 +286,7 @@ export function mount(host, route, ctx) {
     if (!look || !flow.active) return;
     panel.close(); line.close(); notes.hide();
     const block = sel ? sel.parts[0].block : flow.place()?.block, textId = sel?.parts[0].el.closest('.book')?.dataset.text || flow.active.id, word = sel && !sel.other && sel.quote.trim().length <= 80 ? sel.quote : '';
-    getSelection().removeAllRanges(); lookedUp = word && sel.parts.length === 1 ? { workId: book.work.id, textId, block, start: sel.parts[0].start, end: sel.parts[0].end } : null;
+    getSelection().removeAllRanges(); lookedUp = word && sel.parts.length === 1 ? { workId: book.work.id, textId, block, start: sel.parts[0].start, end: sel.parts[0].end } : null; lookedAt = word ? { textId, block, start: sel.parts[0].start } : null;
     look.show(word, { workId: book.work.id, textId, blockId: block }, flow.active.col);
   }
 

@@ -116,10 +116,10 @@ async function everyPlace(archiveDir, asked, found, elsewhere, most) {
   return { places: lists.flatMap((list, i) => list.slice(0, share[i])), more: cut };
 }
 
-/** Other places the word stands, leaving out the chapter you are reading: a handful, or with `all` every one. */
-async function placesOf(archiveDir, forms, here, all) {
+/** Other places the word stands, leaving out the chapter you are reading, or the whole book (`outside`): a handful, or with `all` every one. */
+async function placesOf(archiveDir, forms, here, all, outside) {
   // A book whose title has the word is not a place in its pages.
-  const elsewhere = (hit) => !(hit.kind === 'passage' && !hit.textId) && !(here && (hit.textId === here || hit.id === here));
+  const elsewhere = (hit) => !(hit.kind === 'passage' && !hit.textId) && !(here && (hit.textId === here || hit.id === here)) && !(outside && hit.workId === outside);
   const asked = forms.map((form) => `"${form.replace(/"/g, ' ')}"`);
   const most = all ? ALL_PLACES : PLACES;
   const lists = [];
@@ -181,7 +181,7 @@ export async function lookUp(archiveDir, asked) {
     // The word as you met it, and the words it is a form of: "went" also finds "go".
     const forms = [...new Set([word, ...entries.filter((e) => e.form).map((e) => e.word)].map((w) => w.toLowerCase()))].slice(0, 3);
     // Without the archive's index there is still a meaning to give.
-    const found = await placesOf(archiveDir, forms, asked.textId, asked.places === 'all').catch(() => null);
+    const found = await placesOf(archiveDir, forms, asked.textId, asked.places === 'all', asked.outside).catch(() => null);
     answer.places = found?.places ?? null;
     if (found?.more) answer.more = true;
   }
