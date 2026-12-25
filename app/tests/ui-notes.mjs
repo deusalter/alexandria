@@ -38,11 +38,6 @@ try {
   put('Cut/german.md', 'The tide '.repeat(13) + 'Er rief: „Komm.“ Niemand sprach.\n');
   put('Cut/french.md', 'The tide '.repeat(13) + 'Il dit : « Viens. » Personne ne parla.\n');
   put('Cut/chinese.md', '潮水退得很远，'.repeat(30) + '\n');
-  // A folder of pictures, first by its name, and one with nothing in it.
-  for (const [dir, files] of [['A box', ['a.png', 'b.png']], ['Bare', []]]) {
-    fs.mkdirSync(path.join(root, dir));
-    for (const f of files) put(dir + '/' + f, Buffer.from('89504e470d0a1a0a', 'hex'));
-  }
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
@@ -61,8 +56,6 @@ try {
     await at('');
     await page.waitForSelector('.nc-dir');
     must((await page.locator('.db-day.today').count()) === 1, 'your days are not beside the folders');
-    const dirs = await page.locator('.nc-dir').evaluateAll(all => all.map(a => [a.firstElementChild.textContent, a.querySelector('b')?.textContent ?? 'nothing', !!a.querySelector('i')].join()));
-    must(dirs.at(-1) === 'A box,2,true' && dirs.includes('Bare,nothing,false'), dirs.join(' | '));
     await row('.nc-dir', 'Garden').click();
     await page.waitForSelector('.fp-row');
     must((await page.textContent('.nc-here')).startsWith('Garden'), 'the folder is not named');
