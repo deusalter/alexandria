@@ -190,7 +190,7 @@ export function passageIn(text) {
 function earlier(notes, not) {
   for (const { id, date: d, title, content } of notes) {
     const words = !not.includes(id) && passageIn(content), path = id.startsWith('note:') && id.slice(5); if (!words) continue;
-    if (!path) return { kind: 'note', id, words, href: '#human-memory/' + id, name: date(d), part: !title || title === longDate(d) ? '' : title };
+    if (!path) return { kind: 'note', id, words, href: '#human-memory/' + id, name: date(d), part: calledOf({ title, date: d }) };
     return { kind: 'note', id, words, href: toNote(path), name: title === d ? date(d) : title, part: d && !title.includes(d) ? date(d) : '' };
   }
   return null;

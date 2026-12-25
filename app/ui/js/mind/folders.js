@@ -92,6 +92,8 @@ on('elsewhere', ({ changes, own }) => {
 
 // ---------- the column: one folder, like a page of contents ----------
 const onlyPictures = f => !f.notes && f.pictures > 0 && f.pictures === f.attachments;
+const counted = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), // Day 2 comes before Day 10, and apple before Zoo
+  byName = (list, name) => list.map(x => [name(x), x]).sort((a, b) => counted.compare(a[0], b[0])).map(x => x[1]);
 async function level(folder, again) {
   if (!again && levels.has(folder)) return levels.get(folder);
   const [tree, list] = await Promise.all([
@@ -101,8 +103,8 @@ async function level(folder, again) {
   const it = {
     trail: tree.trail || [],
     folders: [...(tree.folders || [])].sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
-    files: (tree.files || []).filter(f => !isNote(f.path)),
-    notes: (list.notes || []).filter(n => isNote(n.path)),
+    files: byName((tree.files || []).filter(f => !isNote(f.path)), f => called(f.name)),
+    notes: byName((list.notes || []).filter(n => isNote(n.path)), n => n.title || stem(n.path)),
     allowAgents: tree.allowAgents,
   };
   levels.set(folder, it);
@@ -585,12 +587,6 @@ export const opening = s => {
 };
 const TAG = /(`+)[^`]+\1(?!`)|<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gi;
 const INLINE = /^<\/?(?:span|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|a|img)\b/i; // the others end a line
-/* The lines of an opening stand behind each other: in the middle only the mark it began with is one again, or "in 1990." and "a + b" would lose theirs. */
-function unlisted(s) {
-  const began = /^\s*(?:([-*+>])|\d+[.)])\s/.exec(s),
-    words = s.replace(/(^|\n)[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX/-]\]\s+|\[![\w-]+\][+-]?\s*)?)+/g, '$1').replace(/(\s)[-*+]\s+\[[ xX/-]\]\s+/g, '$1');
-  return began ? words.replace(began[1] ? new RegExp(`(\\s)\\${began[1]}\\s+`, 'g') : /(\s)\d{1,2}[.)]\s+/g, '$1') : words;
-}
 /* The line under a table's head tells that it is one, with bars at its sides or without. Its cells stand behind each other. */
 const BAR = /(?<!\S)\|?[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*(?:\|[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*)+\|?(?!\S)/;
 function tabled(s) {
@@ -611,14 +607,15 @@ export const asRead = s => {
 };
 const withoutMarks = s =>
   s
-    .replace(/%%[^%]*(?:%%|$)|<!--.*?(?:-->|$)|\[\^[^\]\s]+\]:?|\^\[(?:\[\[?[^\]]*\]\]?|[^[\]])*(?:\]|\[[^\]]*$|$)/gs, '') // a comment, a footnote or its number
+    .replace(/%%.*?(?:%%|$)|<!--.*?(?:-->|$)|\[\^[^\]\s]+\]:?|\^\[(?:\[\[?[^\]]*\]\]?|[^[\]])*(?:\]|\[[^\]]*$|$)/gs, '') // a comment, a footnote or its number
     .replace(TAG, (all, code) => (code ? all : INLINE.test(all) ? '' : ' '))
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (all, target, shown) => shown || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')) // as the page names it
     .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
     .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
     .replace(/^[^]*$/, tabled)
-    .replace(/^[^]*$/, unlisted)
+    .replace(/^[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)(?:[ \t]+|$)(?:\[[ xX/-]\](?:[ \t]+|$)|\[![\w-]+\][+-]?[ \t]*)?)+/gm, '')
+    .replace(/\s*\n\s*/g, ' ')
     .replace(/[*_=~]{2}|`/g, '')
     .replace(/(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu, '$1$3')
     .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
@@ -640,6 +637,11 @@ function putBack(list, at) {
   put();
   requestAnimationFrame(() => row.isConnected && requestAnimationFrame(() => row.isConnected && put())); // the rows round it have their height now
   return true;
+}
+/** A day as it stands beside a note: this year's without the year, an older one without the day. */
+function when(ms) {
+  const [d, m, y] = longDate(iso(new Date(ms))).split(' ');
+  return y === String(new Date().getFullYear()) ? `${d} ${m}` : `${m} ${y}`;
 }
 /** The folder on the page: its notes, the last one written on first. */
 export async function contents(P) {
@@ -675,11 +677,6 @@ export async function contents(P) {
     P.page.append(nothing('This folder is not here any more', h('a', { class: 'primary', href: HOME }, 'Notes')));
     return;
   }
-  const year = String(new Date().getFullYear()),
-    when = n => {
-      const [d, m, y] = longDate(iso(new Date(n.mtimeMs))).split(' ');
-      return y === year ? `${d} ${m}` : `${m} ${y}`;
-    };
   /* The rows of some notes, and a way to the rest. */
   let last = '',
     asked = 0;
@@ -691,7 +688,7 @@ export async function contents(P) {
       ...notes
         .filter(n => isNote(n.path))
         .map(n => {
-          const now = n.mtimeMs ? when(n) : '',
+          const now = n.mtimeMs ? when(n.mtimeMs) : '',
             say = now === last ? '' : now,
             begins = opening(n.opening || '').trim(); // nothing, when it was only marks
           last = now;
@@ -764,38 +761,55 @@ export async function contents(P) {
 }
 
 // ---------- the trash ----------
+let next = -1; // the row the keyboard goes on from, when the one before it was put back
+/** What it begins with, or nothing: it may have no words, and a single letter says as little. A single sign of Chinese or Japanese is a word. */
+const beginning = s => { const said = s ? opening(s) : ''; return /[\p{L}\p{N}]{2}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(said) ? said : ''; };
 export async function trash(P) {
   const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
+  const on = next; next = -1;
   if (!P.page.isConnected) return;
   const items = [
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
   if (!items.length) return void P.page.append(nothing('The trash is empty'));
+  let last = '';
   P.leaf.append(
     h(
       'div',
-      { class: 'ns scroller' },
-      h('h1', { class: 'ns-title tr-title' }, 'Trash'),
-      items.map(t =>
-        h(
+      { class: 'fp tr scroller' },
+      h('h1', { class: 'ns-title' }, 'Trash'),
+      items.map((t, i) => {
+        const day = t.at ? when(t.at) : '',
+          say = day === last ? '' : day,
+          words = t.isDir ? (t.holds || []).join(', ') : beginning(t.opening),
+          days = t.originalPath && !t.isDir && isNote(t.originalPath) && h('a', { class: 'word', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days');
+        last = day;
+        return h(
           'div',
-          { class: 'tr-row' },
-          h('span', null, t.name),
-          h('i', null, t.from),
-          !t.originalPath || t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
+          { class: 'fp-row tr-row' },
+          h('span', { class: 'fp-when' }, say),
+          h(
+            'span',
+            null,
+            h('b', null, t.title || t.name),
+            words ? h('span', { class: 'fp-opening' }, words) : null,
+            t.from || days ? h('span', { class: 'fp-in' }, t.from ? h('span', null, t.from.split('/').join(' › ')) : null, days || null) : null,
+          ),
           b('Put back', async () => {
             try {
               const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
               forget();
+              next = i;
               redraw();
               if (now && now !== t.name) toast(`“${t.name}” is back as “${now}”.`); // another has its name
             } catch (e) {
               failed(e);
             }
           }),
-        ),
-      ),
+        );
+      }),
     ),
   );
+  if (on >= 0) [...P.leaf.querySelectorAll('.tr-row > button')].slice(0, on + 1).at(-1)?.focus();
 }
