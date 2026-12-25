@@ -217,54 +217,49 @@ try {
   });
 
   await check('what an agent says about the chapter you read comes into the margin, changes there and goes, and what you opened stays open', async () => {
-    const mind = path.join(srv.archiveDir, 'memory', 'agents', 'claude'), talks = path.join(srv.archiveDir, 'summons'), long = 'The lead counts what the eye cannot. '.repeat(9).trim();
-    const reading = (n, text, at = n) => ({ id: 'cl-i-' + n, agent: 'claude', kind: 'interpretation', date: '2026-01-02', target: `${one}:${at}`, title: 'Reading ' + n, text });
-    const says = async (...all) => { fs.mkdirSync(mind, { recursive: true }); fs.writeFileSync(path.join(mind, 'interpretations.jsonl'), all.map(x => JSON.stringify(x) + '\n').join('')); };
+    const talks = path.join(srv.archiveDir, 'summons'), taken = path.join(srv.archiveDir, 'proposals'), long = 'The lead counts what the eye cannot. '.repeat(9).trim();
     const glosses = page.locator('.page.reader .margin.left .gloss, .page.reader .gloss.under'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
+    // Answers you had, written elsewhere: by number, about the paragraph with that number unless it is told another.
+    const file = n => path.join(talks, `s-910${n}.json`), gone = n => fs.rmSync(file(n), { force: true });
+    const talk = (n, answer, at = n) => { fs.mkdirSync(talks, { recursive: true }); fs.writeFileSync(file(n), JSON.stringify({ id: 's-910' + n, agent: 'claude', date: `2026-01-02T03:04:0${n}.000Z`, prompt: 'How deep is it?', response: [answer], anchor: { textId: one, block: `${one}:${at}`, quote: '' } })); };
+    // A claim you took. A long one opens where it stands.
+    const take = async (...claims) => {
+      fs.mkdirSync(taken, { recursive: true });
+      fs.writeFileSync(path.join(taken, 'notes.jsonl'), claims.map(note => JSON.stringify({ id: 'pn-9100', status: 'accepted', by: 'claude', agent: 'claude', target: `${one}:2`, note, reason: 'e-9100: a claim', date: '2026-01-02' }) + '\n').join(''));
+      await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
+    };
     await start('#reader/' + one);
     await page.waitForSelector('.page.reader [data-block]');
     await page.evaluate(() => { document.querySelector('.page-run').scrollTop = 300; document.querySelector('.page.reader [data-block]').kept = true; });
-    await says(reading(2, long));
-    await has('Reading 2');
-    const first = glosses.filter({ hasText: 'Reading 2' });
+    await take(long);
+    await has('The lead counts');
+    const first = glosses.filter({ hasText: 'The lead counts' });
     await first.getByRole('button', { name: 'Read the rest' }).click({ scroll: 'none' });   // Playwright scrolls the page itself when it has to try a click again
     await first.evaluate(e => { e.yours = true; });
-    await says(reading(2, long), reading(4, 'Fathoms are arms held out.'));
+    const asLeft = async what => equal(await first.evaluate(e => [e.yours === true, e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle')]), [true, 'true', true], what);
+    talk(4, 'Fathoms are arms held out.');
     await has('arms held out');
-    equal(await first.evaluate(e => [e.yours === true, e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle')]), [true, 'true', true], 'What you opened stays open, with the keyboard on it');
-    // A word changed far down, past what stands there before you open it.
-    await says(reading(2, long), reading(5, 'A second one about the same paragraph.', 2));
+    await asLeft('What you opened stays open, with the keyboard on it');
+    talk(5, 'A second one about the same paragraph.', 2);
     await has('A second one');
-    await says(reading(2, long.replace(/cannot\.$/, 'could never count.')), reading(5, 'A second one about the same paragraph.', 2));
-    await has('could never count.');
-    equal(await first.evaluate(e => [e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle'), e.getBoundingClientRect().top < [...document.querySelectorAll('.page.reader .gloss')].find(x => x.textContent.includes('A second one')).getBoundingClientRect().top]), ['true', true, true], 'It changed where it stood: open, with the keyboard on it, above the second one');
-    fs.mkdirSync(talks, { recursive: true });
-    const talk = answer => fs.writeFileSync(path.join(talks, 's-9100.json'), JSON.stringify({ id: 's-9100', agent: 'claude', date: '2026-01-02T03:04:05.000Z', prompt: 'How deep is it?', response: [answer], anchor: { textId: one, block: `${one}:3`, quote: 'twelve fathoms' } }));
-    talk('Twelve fathoms, at low water.');
-    await has('at low water');
-    talk('Fourteen, when the tide is in.');
-    await has('when the tide is in'); await has('at low water', 0);
-    await says(reading(2, long), reading(4, 'Fathoms are ropes let down.'));
+    await asLeft('and when another comes beside the same paragraph');
+    talk(4, 'Fathoms are ropes let down.');
     await has('ropes let down'); await has('arms held out', 0);
-    await says(reading(2, long));
-    await has('Reading 4', 0); await has('Reading 2');
-    equal(await page.evaluate(() => [document.querySelector('.page.reader [data-block]').kept === true, Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30]), [true, true], 'The page was not set again and did not move');
-    // A claim you took stands there once, however often something comes after it.
-    const taken = path.join(srv.archiveDir, 'proposals'), claim = { id: 'pn-9100', status: 'accepted', by: 'claude', agent: 'claude', target: `${one}:3`, note: 'The keeper counts in fathoms.', reason: 'e-9100: a claim', date: '2026-01-02' };
-    fs.mkdirSync(taken, { recursive: true });
-    fs.writeFileSync(path.join(taken, 'notes.jsonl'), JSON.stringify(claim) + '\n');
-    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
-    await has('counts in fathoms');
+    gone(5);
+    await has('A second one', 0);
+    // The claim stands there once, however often something comes after it.
     for (const n of [6, 7]) {
-      await says(reading(2, long), reading(n, 'One more, number ' + n + '.'));
+      talk(n, `One more, number ${n}.`, 3);
       await has('One more, number ' + n);
-      await has('counts in fathoms');
+      await has('The lead counts');
     }
+    await asLeft('to the end');
+    equal(await page.evaluate(() => [document.querySelector('.page.reader [data-block]').kept === true, Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30]), [true, true], 'The page was not set again and did not move');
     fs.rmSync(path.join(taken, 'notes.jsonl'));
     await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
-    await has('counts in fathoms', 0);
-    await says(); fs.rmSync(path.join(talks, 's-9100.json'));
-    await has('Reading 2', 0); await has('when the tide is in', 0);
+    await has('The lead counts', 0);
+    for (const n of [4, 6, 7]) gone(n);
+    await has('ropes let down', 0); await has('One more', 0);
   });
 
   await check('a conversation that went on in another window while its card was open here goes on here too once you close it, and one taken away goes', async () => {
@@ -650,18 +645,6 @@ try {
     equal(await page.locator('.th-slip textarea').inputValue(), 'Neither was written near the sea', 'The objection');
     await page.locator('.th-slip').getByRole('button', { name: 'Cancel' }).click();
     await page.locator('.fd-kinds a', { hasText: 'Kept' }).waitFor();
-  });
-
-  await check('a question you are writing over Agents\u2019 memory stays, and what an agent wrote down is there after it', async () => {
-    await page.route('**/api/agents', r => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } })); // so that there is one to ask, on any computer; nothing is sent
-    await start('#agent-memory');
-    await page.waitForSelector('#main .page');
-    await page.keyboard.press('@');
-    await page.locator('.dl-line').fill('What do you make of me');
-    await elsewhere(() => send('POST', '/api/agent-memory', { agent: 'claude', kind: 'hypothesis', title: 'Low water', body: 'You read the tide tables first.', claim: 'You read the tide tables first.', confidence: 0.6 }));
-    equal(await page.locator('.dl-line').inputValue(), 'What do you make of me', 'The question is still there');
-    await page.keyboard.press('Escape');
-    await onPage('tide tables');
   });
 
   await check('what this window writes is not read again', async () => {

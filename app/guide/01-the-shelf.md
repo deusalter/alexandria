@@ -16,9 +16,9 @@ What you marked in another reader can come too: *Kindle highlights*, *Kobo highl
 
 `E` opens a book’s details, where its title, its author, its year, its cloth and its cover can be put right.
 
-Seven numbers lead to seven places. `1` is this shelf, `2` the Reader, `3` the Studio, `4` your Notes, `5` the agents’ memory, `6` Discoveries and `7` the Graph. `/` searches all of them at once: a few letters of a title will do, and so will half a line you remember from somewhere in the middle.
+Six numbers lead to six places. `1` is this shelf, `2` the Reader, `3` the Studio, `4` your Notes, `5` Discoveries and `6` the Graph. `/` searches all of them at once: a few letters of a title will do, and so will half a line you remember from somewhere in the middle.
 
-Numbers and letters are keys only while you are not writing. In the middle of a sentence `Alt 1` takes you to the shelf instead, and so on up to `Alt 7`.
+Numbers and letters are keys only while you are not writing. In the middle of a sentence `Alt 1` takes you to the shelf instead, and so on up to `Alt 6`.
 
 `Alt ←` goes back. Try it: press `1`, look at the shelf, and come back to this page. *Esc* closes what you opened last, one thing at a time.
 
