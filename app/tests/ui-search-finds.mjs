@@ -106,6 +106,19 @@ try {
     await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'Who filled the paraffin tank?').catch(async () => { throw new Error('it leads to ' + await at()); });
     ok(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', 'paraffin.md')), 'a note was made'); await page.unroute('**/api/scholar/for-search');
   });
+  await runner.check('a passage you cut and a note you threw away are found on the last day that had them, also when you looked for the word before', async () => {
+    const chapter = `/api/manuscripts/${manuscript.id}/chapters/1`, today = await page.evaluate(() => new Date().toLocaleDateString('en-GB', { day: 'numeric' })), keep = () => post('/api/history/snapshot', { auto: true }), whole = 'The rope froze.\n\nThe widow counted **ninety** steps in the dark.\n\nNobody asked.';
+    await post(chapter, { title: 'First', text: whole }, 'PUT'); await post('/api/notes/file', { path: 'Coast/Mongoose.md', content: 'It slept in the sail locker.\n' }); await keep();
+    const groups = () => page.locator('.fi-group').allTextContents();
+    await page.evaluate(() => { location.hash = '#settings'; }); await page.waitForSelector('.page.settings'); // from a page where you are writing nothing
+    await page.waitForFunction(() => /ninety/.test(JSON.stringify(ALEXANDRIA.manuscripts))); await type('ninety steps'); await page.waitForTimeout(400); ok(!(await groups()).includes('Earlier days'), 'it still stands: ' + await groups()); await page.keyboard.press('Escape');
+    await post(chapter, { title: 'First', text: 'The rope froze.\n\nNobody asked.' }, 'PUT'); fs.rmSync(path.join(srv.archiveDir, 'memory', 'notes', 'Coast', 'Mongoose.md')); await page.waitForFunction(() => !/ninety/.test(JSON.stringify(ALEXANDRIA.manuscripts)));
+    await page.waitForTimeout(1600); // what is on the disk is looked at again
+    await page.keyboard.press('Control+k'); await page.waitForFunction(() => /ninety/.test(document.querySelector('.fi-hit .fi-line')?.textContent)).catch(async () => { throw new Error((await rows()).join(' / ') || 'nothing'); });
+    ok((await groups()).join() === 'Earlier days', 'groups: ' + await groups()); const row = (await rows())[0]; ok(/First, Field Notes on Ice, /.test(row) && row.includes(today), row); ok(/^The widow counted/.test(await page.locator('.fi-see .fi-text').first().innerText()), await page.locator('.fi-see').innerText());
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#days\/manuscripts\//.test(location.hash) && /ninety/.test(document.querySelector('.tw-text')?.innerText)).catch(async () => { throw new Error('it leads to ' + await at()); });
+    await type('sail locker'); await page.waitForFunction(() => /^Mongoose|sail locker/.test(document.querySelector('.fi-hit')?.innerText)); ok((await groups()).includes('Earlier days'), 'the note: ' + await groups()); await page.keyboard.press('Escape');
+  });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

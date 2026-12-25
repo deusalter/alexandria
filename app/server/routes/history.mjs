@@ -16,6 +16,7 @@ import {
   resolveRefToArchivePath,
   restorePageVersion,
 } from '../history/engine.mjs';
+import { findCutWords } from '../history/cut-words.mjs';
 import { nameOfPage, withNames } from '../history/page-names.mjs';
 import { keepWritten } from '../check/index.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
@@ -63,6 +64,13 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, query, sendJson }) {
       const result = await getHistoryDayFile(archiveDir, params.id, query.get('path'));
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/history/cut',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      sendJson(res, 200, { found: await findCutWords(archiveDir, query.get('q') || '') });
     },
   },
   {

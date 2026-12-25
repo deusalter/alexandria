@@ -1,0 +1,62 @@
+// Words you took out are found on the last day that had them, and only when they stand nowhere now.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { findCutWords } from '../server/history/cut-words.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths } from '../server/history/engine.mjs';
+
+let failed = 0;
+const check = async (name, fn) => { try { await fn(); console.log('PASS: ' + name); } catch (e) { failed += 1; console.log(`FAIL: ${name}\n  ${e.stack}`); } };
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-cut-words-')), at = (rel) => path.join(dir, rel);
+const put = (rel, v) => { fs.mkdirSync(path.dirname(at(rel)), { recursive: true }); fs.writeFileSync(at(rel), typeof v === 'string' ? v : JSON.stringify(v)); };
+const day = (n) => captureArchiveSnapshot(dir, { auto: true, day: `2026-12-${n}`, now: Date.parse(`2026-12-${n}T10:00:00`) });
+const find = (words) => findCutWords(dir, words, { lookAgain: 0 }), lines = async (words) => (await find(words)).map((f) => `${f.day} ${f.path}: ${f.passages[0]}`);
+const draft = (...chapters) => put('manuscripts/ms-salt/manuscript.json', { id: 'ms-salt', title: 'Salt', chapters: chapters.map(([title, file], i) => ({ n: i + 1, title, file })) });
+const entry = (words) => `---\nid: h-2026-12-10\ndate: 2026-12-10\ntitle: Fog\nkind: journal\nvoice: human\n---\n\n${words}\n`, one = 'manuscripts/ms-salt/01-low-water.md';
+try {
+  await ensureArchiveLayout(dir);
+  draft(['Low water', '01-low-water.md'], ['Flood', '02-flood.md']);
+  put(one, 'Sand as far as the post.\n\nThe widow kept a tin of buttons under the stair.\n\nNobody asked.\n'); put('manuscripts/ms-salt/02-flood.md', 'It came at noon, with cormorants.\n');
+  put('memory/notes/Bar/Keepers.md', '# Keepers\n\nThree of them, and a mongoose.\n'); put('memory/notes/Lamps.md', 'Paraffin until 1890.\n'); put('memory/notes/Tar.md', 'Pitch from Riga.\n');
+  put('memory/yours/2026-12-10-fog.md', entry('Fog until noon.\n\nA café in Trouville, shut.')); put('notes/w-tides.jsonl', '{"id":"a-1","workId":"w-tides","quote":"the ebb","note":"Compare the almanac."}\n');
+  await day(10);
+
+  await check('what still stands is not a find of an earlier day', async () => {
+    for (const words of ['buttons', 'mongoose', 'almanac', 'trouville', 'cormorants', 'the']) assert.deepEqual(await find(words), [], words);
+  });
+  await check('a passage you cut is found with what followed it, under the name of its chapter', async () => {
+    put(one, 'Sand as far as the post.\n\nThe widow kept a tin of brass buttons under the stair.\n\nNobody asked.\n'); await day(11);
+    put(one, 'Sand as far as the post.\n\nNobody asked.\n');
+    const [got, ...more] = await find('widow stair');
+    assert.deepEqual([got, more], [{ path: one, domain: 'manuscript', name: 'Low water', of: 'Salt', gone: false, versionId: got.versionId, day: '2026-12-11', at: got.at, passages: ['The widow kept a tin of brass buttons under the stair.', 'Nobody asked.'] }, []]);
+    assert.match(got.versionId, /^snap:2026-12-11-/);
+    assert.deepEqual(await lines('but'), [`2026-12-11 ${one}: ${got.passages[0]}`], 'while you type');
+    assert.deepEqual(await find('"tin of buttons"').then((f) => f.map((x) => x.day)), ['2026-12-10'], 'an older day, when only that one says it so');
+    put('memory/notes/New.md', 'A widow on the stair, in another tale.\n'); assert.equal((await find('widow stair')).length, 1, 'another page that has the words is not where they went');
+    assert.deepEqual(await find('nobody'), []); assert.deepEqual(await find('widow nobody'), [], 'they never stood in one passage');
+  });
+  await check('and not when it went to another chapter, or its chapter got another number', async () => {
+    put('manuscripts/ms-salt/02-flood.md', 'It came at noon, with cormorants.\n\nThe widow kept a tin of brass buttons under the stair.\n');
+    assert.deepEqual(await find('widow stair'), []);
+    fs.renameSync(at('manuscripts/ms-salt/02-flood.md'), at('manuscripts/ms-salt/01-flood.md')); await day(12);
+    assert.deepEqual(await find('cormorants'), []); assert.deepEqual(await find('widow stair'), []);
+  });
+  await check('a note you threw away is found, one that has another folder or name is not', async () => {
+    fs.rmSync(at('memory/notes/Bar/Keepers.md')); fs.renameSync(at('memory/notes/Lamps.md'), at('memory/notes/Bar/Lamps.md')); fs.renameSync(at('memory/notes/Tar.md'), at('memory/notes/Pitch.md')); put('memory/notes/Pitch.md', 'Pitch from Riga.\n\nAnd oakum.\n');
+    assert.deepEqual(await lines('mongoose'), ['2026-12-12 memory/notes/Bar/Keepers.md: Three of them, and a mongoose.']); assert.equal((await find('mongoose'))[0].gone, true);
+    assert.deepEqual(await find('paraffin'), []); assert.deepEqual(await find('riga'), []);
+  });
+  await check('so are the words of a day, and what you wrote beside a book', async () => {
+    put('memory/yours/2026-12-10-fog.md', entry('Fog until noon.')); put('notes/w-tides.jsonl', '{"id":"a-1","workId":"w-tides","quote":"the ebb","note":""}\n');
+    assert.deepEqual(await lines('cafe trouville'), ['2026-12-12 memory/yours/2026-12-10-fog.md: A café in Trouville, shut.']);
+    assert.deepEqual(await lines('almanac'), ['2026-12-12 notes/w-tides.jsonl: Compare the almanac.']);
+    assert.deepEqual(await find('journal voice'), [], 'the lines at the top of the file are no words of yours'); assert.deepEqual(await find('ebb'), [], 'a passage of the book is the book’s');
+  });
+  await check('what you had forgotten on purpose is not found again', async () => {
+    await forgetHistoryPaths(dir, { relPath: 'memory/notes/Bar/Keepers.md' }); assert.deepEqual(await find('mongoose'), []);
+    assert.equal((await find('almanac')).length, 1);
+  });
+} finally { fs.rmSync(dir, { recursive: true, force: true }); }
+console.log(`failed: ${failed}`); process.exit(failed ? 1 : 0);
