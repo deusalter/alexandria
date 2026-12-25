@@ -240,13 +240,14 @@ try {
       await page.waitForTimeout(700); // a second answer would be here by now
       await page.keyboard.press('Control+End');
       await page.keyboard.type(' lantern words');
+      const field = await page.evaluate(() => [document.activeElement.className, document.activeElement.value, document.querySelector('.db-day[data-id="h-2025-03-07"]')?.innerText].join(' | '));
       const kept = await page.evaluate(async () => {
         dispatchEvent(new Event('alexandria:keep'));
         while (document.documentElement.dataset.keeping === 'yes') await new Promise(r => setTimeout(r, 20));
         return document.documentElement.dataset.keeping || 'kept';
       });
       const now = fs.readFileSync(path.join(srv.archiveDir, 'memory/yours/h-2025-03-07.md'), 'utf8');
-      must(kept === 'kept' && /Fog all day\.\s+lantern words/.test(now), `${kept}: ${now}`);
+      must(kept === 'kept' && /Fog all day\.\s+lantern words/.test(now), `${kept}: ${now} The field: ${field}`);
       await page.close();
     }),
     runner.check('a name you chose to write over is still chosen when the note changes elsewhere just then', async () => {
