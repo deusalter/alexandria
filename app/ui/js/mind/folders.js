@@ -561,13 +561,15 @@ export const asRead = s =>
     .replace(TAG, tag => (/^<br/i.test(tag) ? ' ' : ''))
     .replace(/^.*?\s:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+(?=\s|$).*$/s, table => table.replace(/\s:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+/, ' |').replace(/\s\|(?=\s)/g, ' \u00b7')) // a table without bars at its sides
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
-    .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
+    .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (all, target, shown) => shown || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')) // as the page names it
     .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
     .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
     .replace(/^[^]*$/, unlisted)
     .replace(/[*_=~]{2}|`/g, '')
     .replace(/(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu, '$1$3')
-    .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '));
+    .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
+    .replace(/\\(?:([*_`~=#[\]()+.!|$<>-])|(?=\s|$))/g, '$1')
+    .replace(/&(nbsp|amp|lt|gt|quot);/g, (all, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"' })[name]);
 const PART = 200, // so many notes of a folder at a time
   come = new Map(); // folder → how many of them you had come to
 let back = 0; // where you were in the page that Back has brought you to

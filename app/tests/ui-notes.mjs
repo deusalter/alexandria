@@ -46,6 +46,7 @@ try {
   put('Typed/foot.md', 'Low water is at noon.^[So says the [[Harbour]] master.] Then it turns.\n');
   put('Typed/table.md', 'Boat | Sails\n--- | ---\nHeron | two\n');
   put('Typed/year.md', 'She left in 1990. Then $a + b$ - so she said - was all.\n');
+  put('Typed/part.md', 'See [[Garden/South wall#Soil]] \\*first\\*,&nbsp;then dig.\n');
   put('Typed/list.md', '1. Bread\n2. Salt\n');
   put('Typed/tasks.md', 'To do:\n- [ ] Dig\n- [x] Sow\n');
   put('Typed/plain.md', 'If a < b, use `<br>` and <3 of them.\n');
@@ -92,8 +93,8 @@ try {
     must((await says('french')) === 'The tide '.repeat(13) + 'Il dit : « Viens. »', await says('french'));
     must(/^[^…]*远…$/.test(await says('chinese')), await says('chinese'));
     await at('/f/Typed');
-    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 7);
-    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['year', 'She left in 1990. Then $a + b$ - so she said - was all.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 8);
+    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['year', 'She left in 1990. Then $a + b$ - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });
