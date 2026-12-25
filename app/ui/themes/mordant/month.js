@@ -12,22 +12,28 @@ const LEAF = [[.44, .6, .58], [.5, .64, .48], [.6, .76, .36], [.52, .74, .32], [
 const BLOOM = [[.34, .5, .84], [.56, .3, .7], [.97, .78, .18], [.95, .46, .62], [.88, .2, .42], [.18, .44, .88], [.94, .3, .14], [.96, .56, .1], [.48, .26, .74], [.36, .32, .72], [.93, .62, .5], [.83, .12, .14]];
 
 export function month(el, { w, h, u, night, seed, day, days, month: m, left, free, rule, wrote }) {
-  const r = G.rng(seed * 7 + 3), way = left ? -1 : 1, floor = Math.max(h * .52, Math.min(h * .74, rule ?? h * .7)), under = rule ?? floor;
+  const r = G.rng(seed * 7 + 3), way = left ? -1 : 1, floor = Math.max(h * (.52 + .08 * (day - 1) / (days - 1)), Math.min(h * .74, rule ?? h * .7)), under = rule ?? floor;
   const top = 30 * u, high = floor - top;
-  // The way the stem will have gone by the end of the month: to the words, away from them, and to them again.
-  const wide = free.w * .25, path = [], N = 400; let s = 0;
-  for (let i = 0; i <= N; i++) { const t = i / N, x = way * wide * Math.sin(t * Math.PI * 2.42) * (.72 + .34 * t) + (G.n1(t * 9, seed % 53) - .5) * 26 * u * t, y = -high * (.1 + .84 * t ** .96) - Math.sin(t * Math.PI * 4.84) * high * .035; if (i) s += Math.hypot(x - path[i - 1][0], y - path[i - 1][1]); path.push([x, y, s]); }
-  const total = s, node = (n) => { const at = total * Math.min(1, (n - .1) / days); let i = 1; while (i < N && path[i][2] < at) i++; const a = path[i - 1], b = path[i], q = (at - a[2]) / (b[2] - a[2] || 1), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return { x: a[0] + (b[0] - a[0]) * q, y: a[1] + (b[1] - a[1]) * q, dx: (b[0] - a[0]) / l, dy: (b[1] - a[1]) / l, i }; };
-  const size = Math.sqrt(free.w * high / days) * 1.1, chance = Array.from({ length: days + 1 }, () => [r(), r(), r(), r()]);
-  const leaves = []; for (let n = 1; n <= day; n++) {
-    const p = node(n), c = chance[n], side = n % 2 ? 1 : -1, old = Math.min(1, (day - n) / 5), flower = n % 5 === 0 || n === days || (day === days && n % 5 === 2); let ang = Math.atan2(p.dy, p.dx) + side * (1.12 + .4 * c[0] + .2 * old);
-    const len = size * (.74 + .26 * old) * (.88 + .3 * c[1]) * (1.12 - .34 * n / days) * (1 + .5 / n ** 1.6), stalk = size * (.16 + .16 * c[2] + .1 * old);
-    for (let k = 0; k < 30 && p.y + Math.sin(ang) * (len + stalk) + len * .3 > -8 * u; k++) ang -= .07 * Math.sign(Math.cos(ang) || 1); // none lies on the shelf
-    leaves.push({ n, p, ang, flower, len, stalk, bend: (c[3] - .5) * .34 });
-  }
-  // How near it is seen: so near that what there is of it fills its place.
-  let x0 = 0, x1 = 0, y0 = 0; for (const l of leaves) { const reach = l.len + l.stalk, x = l.p.x + Math.cos(l.ang) * reach, y = l.p.y + Math.sin(l.ang) * reach, r2 = l.len * .3; x0 = Math.min(x0, x - r2, l.p.x); x1 = Math.max(x1, x + r2, l.p.x); y0 = Math.min(y0, y - r2, l.p.y - size * (l.n === days ? 1.75 : .3)); }
-  const lo = free.x + (left ? -10 : 14) * u, hi = free.x + free.w + (left ? -14 : 10) * u, near = Math.min(4.2, high / -y0, (hi - lo) / (x1 - x0)), fx = Math.max(lo - x0 * near, Math.min(hi - x1 * near, free.x + free.w * (left ? .56 : .44))), X = (x) => fx + x * near, Y = (y) => floor + y * near, fine = Math.min(1.25, .55 + .3 * near);
+  const size = Math.sqrt(free.w * high / days) * 1.1, chance = Array.from({ length: days + 1 }, () => [r(), r(), r(), r()]), lo = free.x + (left ? -10 : 14) * u, hi = free.x + free.w + (left ? -14 : 10) * u, N = 400;
+  // The way the stem will have gone by the end of the month: to the words, away from them, and to them again; so many days of it.
+  const grow = (wide, until) => {
+    const path = []; let s = 0;
+    for (let i = 0; i <= N; i++) { const t = i / N, x = way * wide * Math.sin(t * Math.PI * 2.42) * (.72 + .34 * t) + (G.n1(t * 9, seed % 53) - .5) * 26 * u * t, y = -high * (.1 + .84 * t ** .96) - Math.sin(t * Math.PI * 4.84) * high * .035; if (i) s += Math.hypot(x - path[i - 1][0], y - path[i - 1][1]); path.push([x, y, s]); }
+    const total = s, node = (n) => { const at = total * Math.min(1, (n - .1) / days); let i = 1; while (i < N && path[i][2] < at) i++; const a = path[i - 1], b = path[i], q = (at - a[2]) / (b[2] - a[2] || 1), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return { x: a[0] + (b[0] - a[0]) * q, y: a[1] + (b[1] - a[1]) * q, dx: (b[0] - a[0]) / l, dy: (b[1] - a[1]) / l, i }; };
+    const leaves = []; for (let n = 1; n <= until; n++) {
+      const p = node(n), c = chance[n], side = n % 2 ? 1 : -1, old = Math.min(1, (until - n) / 5), flower = n % 5 === 0 || n === days || (until === days && n % 5 === 2); let ang = Math.atan2(p.dy, p.dx) + side * (1.12 + .4 * c[0] + .2 * old);
+      const len = size * (.74 + .26 * old) * (.88 + .3 * c[1]) * (1.12 - .34 * n / days) * (1 + .5 / n ** 1.6), stalk = size * (.16 + .16 * c[2] + .1 * old);
+      for (let k = 0; k < 30 && p.y + Math.sin(ang) * (len + stalk) + len * .3 > -8 * u; k++) ang -= .07 * Math.sign(Math.cos(ang) || 1); // none lies on the shelf
+      leaves.push({ n, p, ang, flower, len, stalk, bend: (c[3] - .5) * .34 });
+    }
+    // How near it is seen: so near that what there is of it fills its place.
+    let x0 = 0, x1 = 0, y0 = 0; for (const l of leaves) { const reach = l.len + l.stalk, x = l.p.x + Math.cos(l.ang) * reach, y = l.p.y + Math.sin(l.ang) * reach, r2 = l.len * .3; x0 = Math.min(x0, x - r2, l.p.x); x1 = Math.max(x1, x + r2, l.p.x); y0 = Math.min(y0, y - r2, l.p.y - size * (l.n === days ? 1.75 : .3)); }
+    const near = Math.min(4.2, high / -y0, (hi - lo) / (x1 - x0));
+    return { path, leaves, near, x0, x1 };
+  };
+  // It winds as far to the sides as it has room on its last day.
+  let wide = free.w * .2; for (let i = 0; i < 8; i++) { const all = grow(wide * 1.12, days); if ((all.x1 - all.x0) * all.near >= (hi - lo) * .995 || all.near < .9) break; wide *= 1.12; }
+  const { path, leaves, near, x0, x1 } = grow(wide, day), fx = Math.max(lo - x0 * near, Math.min(hi - x1 * near, free.x + free.w * (left ? .56 : .44))), X = (x) => fx + x * near, Y = (y) => floor + y * near, fine = Math.min(1.25, .55 + .3 * near);
   const pen = sheet(el, { w, h }), ink = (list, to = pen) => G.draw(to, list, { inks: INKS[night ? 'night' : 'day'], h });
   const rib = (pts) => G.S(new Float32Array(pts), 'earth');
 
