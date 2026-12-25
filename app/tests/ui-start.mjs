@@ -88,6 +88,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.page.reader .flash'));
     await scrollTo(page, 1200); const there = await reading(page);
     await until('the server has the new position', async () => await keptPlace(srv) === there);
+    await page.waitForFunction(() => !location.hash.includes('?at=')); // the address follows when you have rested for a moment
     const back = async how => { await page.waitForSelector('.page.reader'); await page.waitForFunction(() => AX.state.page?.flow?.place()); await page.waitForTimeout(700); expect(await reading(page), there, how); };
     await page.reload(); await back('the position after a reload');
     await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: away }) });

@@ -62,7 +62,9 @@ export function runs(raw, at = null) {
     i += long - 1;
   }
 }
-/** The sentence a place in a text is in, and the one before it: { before, words, at }, at being the place in words, or null when the sentence was finished. */
+const lastOf = text => { const all = sentences(text); return all.length ? text.slice(...all.at(-1)).trim() : ''; };
+/** The sentence a place in a text is in, and the one before it: { before, words, at }, at being the place in words, or null when the sentence was finished.
+    A few words that begin a paragraph would say little alone: before them stands the end of the one above. */
 export function brokenAt(text, at) {
   text = text.replace(/\r\n?/g, '\n');
   at = Math.min(Math.max(0, at), text.length);
@@ -78,8 +80,8 @@ export function brokenAt(text, at) {
   let i = all.findIndex(([, end]) => here < end);
   if (i < 0) i = all.length - 1;
   else if (i > 0 && !para.slice(all[i][0], here).trim()) i--; // between two sentences: the one that was finished
-  const [a, b] = all[i], words = para.slice(a, b).trimEnd();
-  return { before: i > 0 ? para.slice(...all[i - 1]).trim() : '', words, at: ENDED.test(words) ? null : Math.min(here - a, words.length) };
+  const [a, b] = all[i], words = para.slice(a, b).trimEnd(), above = !i && count(words) < 8 ? text.slice(0, from).trimEnd().split('\n').at(-1).replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim() : ''; // a picture says nothing
+  return { before: i > 0 ? para.slice(...all[i - 1]).trim() : !says(above) || above.startsWith('#') ? '' : lastOf(above.replace(/^(>\s?|[-*+]\s+)/, '')), words, at: ENDED.test(words) ? null : Math.min(here - a, words.length) };
 }
 const CLAUSE = /[;:,—–、，；：،؛]\s*(?=\S)/g;
 const wordly = new Intl.Segmenter('en', { granularity: 'word' });
@@ -135,15 +137,20 @@ function inDraft() {
   const [id, nn] = String(store.get('last.studio', '') || '').split('/'), drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => bodyOf(c)));
   const ms = drafts.find(m => m.id === id) || drafts.sort((a, b) => (edited(a) < edited(b) ? 1 : -1))[0];
   if (!ms) return null;
-  const kept = store.get('place.' + ms.id, null), isIt = n => c => c.n === n && bodyOf(c);
+  const kept = store.get('place.' + ms.id, null), named = kept && kept.kind !== 'part' ? ms.chapters.findIndex(c => c.n === kept.n && c.title?.trim() && !bodyOf(c)) : -1, isIt = n => c => c.n === n && bodyOf(c);
+  if (named >= 0) { // a chapter you gave its name and nothing else yet
+    const c = ms.chapters[named], above = bodyOf(ms.chapters.slice(0, named).findLast(bodyOf) || {});
+    return stopped(ms, c, { before: brokenAt(above, above.length)?.words || '', words: c.title, at: c.title.length });
+  }
   const c = (kept && kept.kind !== 'part' && ms.chapters.find(isIt(kept.n))) || ms.chapters.find(isIt(Number(nn))) || ms.chapters.findLast(x => bodyOf(x)) || firstChapterOf(ms);
   const body = bodyOf(c);
   // The Studio counts from the head of the chapter: its mark, its name and the line they stand on (ui/studio/text.js).
   let at = kept && kept.kind !== 'part' && kept.n === c.n ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length;
   if (at <= 0) at = body.length; // opened, and nothing written: where the words end
   const found = brokenAt(body, at) || brokenAt(body, body.length); // above the first words: where they end
-  return found && { kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: partOf(c.title, ms.title), keys: ['last.studio', 'place.' + ms.id], mark: `${c.id} ${hash(found.words)}`, ...found };
+  return found && stopped(ms, c, found);
 }
+const stopped = (ms, c, found) => ({ kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: c.title === found.words ? '' : partOf(c.title, ms.title), keys: ['last.studio', 'place.' + ms.id], mark: `${c.id} ${hash(found.words)}`, ...found });
 const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.lastEdited : d), '');
 
 // ---------- the page you stopped reading at ----------
@@ -290,12 +297,17 @@ export function askedIn(text) {
   const all = sentences(String(text || '')).map(s => text.slice(...s).trim()).filter(s => /[?？؟]["”’')*_]*$/.test(s) && count(s) > 3 && count(s) < 41);
   return all.at(-1) || '';
 }
+/** What you have asked, in your days and beside your marks. The day you last wrote in is taken as it is now: the archive may not have heard of it yet. */
+function asking() {
+  const last = noted?.day ? [{ id: noted.day, date: noted.date, text: noted.content }] : [];
+  const mine = [...last, ...A.memories.filter(m => m.voice !== 'correspondent' && m.kind !== 'letter' && m.id !== noted?.day).map(m => ({ id: m.id, date: m.date, text: [].concat(m.text || []).join('\n') })), ...A.annotations.map(a => ({ id: a.id, date: a.date || a.created, text: a.note || '', name: bookName(a.workId) }))];
+  return mine.map(m => ({ ...m, words: askedIn(plainAt(m.text)[0]) })).filter(m => m.words);
+}
 /** said: what already stands on the page as what you wrote last is not asked a second time. */
 function question(id, shown, said = '') {
-  const mine = [...A.memories.filter(m => m.voice !== 'correspondent' && m.kind !== 'letter').map(m => ({ id: m.id, date: m.date, text: [].concat(m.text || []).join('\n') })), ...A.annotations.map(a => ({ id: a.id, date: a.date || a.created, text: a.note || '', name: bookName(a.workId) }))];
-  const asked = mine.map(m => ({ ...m, words: askedIn(m.text) })).filter(m => m.words && !said.includes(m.words) && (m.id === id || !shown.has(m.id)));
+  const asked = asking().filter(m => !said.includes(m.words) && (m.id === id || !shown.has(m.id)));
   const q = asked.find(m => m.id === id) || asked.sort((a, b) => (String(a.date) < String(b.date) ? 1 : -1))[0];
-  return q ? { kind: 'question', id: q.id, href: hrefFor(q.id), words: q.words, name: q.name || date(q.date), part: q.name ? date(q.date) : '' } : null;
+  return q ? { kind: 'question', id: q.id, href: hrefFor(q.id) || '#human-memory/' + q.id, words: q.words, name: q.name || date(q.date), part: q.name ? date(q.date) : '' } : null;
 }
 
 /** Where the words stand that an agent's question is about: { words, name, part, yours }, or null when they are no longer there as they were. */
@@ -347,7 +359,7 @@ function plan(now, by = null, back = null) {
   const day = dayOf(now), kept = store.get('morning', null) || {}, past = (kept.past || []).slice(-60);
   let page = kept.page || null;
   if (page && page.day !== day) { past.push(page); page = null; }
-  const shown = new Set(past.flatMap(p => [p.found, p.question, p.shelf, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
+  const shown = new Set(past.flatMap(p => [p.found, p.question, p.asked, p.shelf, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
   const places = [writing(), reading()].filter(Boolean), resting = places.filter(t => left(t, past));
   const wrote = places.filter(t => t.kind === 'writing' && !resting.includes(t)).map(t => `${t.before} ${t.words}`).join();
   let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown), question(page && page.question, shown, wrote)].filter(Boolean);
@@ -368,6 +380,8 @@ function plan(now, by = null, back = null) {
   // Four things have room. What was found, a mark and an old question of yours take turns when there are more.
   const own = by ? things : things.filter(t => t.kind !== outOf(page, things));
   for (const t of own) if (t.id && t.kind !== 'marked') page[t.kind] = t.id;
+  const told = wrote && asking().find(m => wrote.includes(m.words)); // a question that stood there as what you wrote last has been asked
+  if (told) page.asked = told.id;
   const agents = by && laidBy(by, page, [...new Set([...places, ...things])], shown);
   if (agents) page.theirs = agents.page; else delete page.theirs;
   // Today counts: the next page may be made ahead this evening, before this one is over.
