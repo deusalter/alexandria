@@ -10,17 +10,19 @@ import { createRunner } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), temp = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-careless-'));
 const LONG = 'The road went down to the water in long turns, white at the edges where the salt had run from the sacks. '.repeat(6).trim();
-let made = 0;
-/** files: { name: what is in its body }; contents: [[label, where it leads]]. Gives the chapters as they are kept. */
+let made = 0, point = 0, contentsOf = null;
+/** files: { name: what is in its body }; contents: [[label, where it leads, what stands under it]]. Gives the chapters as they are kept. */
+const points = (list) => list.map(([label, to, under]) => `<navPoint id="n${++point}" playOrder="${point}"><navLabel><text>${label}</text></navLabel><content src="${to}"/>${points(under || [])}</navPoint>`).join('');
 async function bring(files, contents) {
   const zip = new AdmZip(), names = Object.keys(files), put = (name, text) => zip.addFile(name, Buffer.from(text)), dir = path.join(temp, String(++made));
   put('mimetype', 'application/epub+zip');
   put('META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
   for (const [name, body] of Object.entries(files)) put(name, `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Unknown</title></head><body>${body}</body></html>`);
   put('content.opf', `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Salt Road</dc:title><dc:creator>Nobody</dc:creator><dc:language>en</dc:language><dc:identifier id="u">careless-${made}</dc:identifier></metadata><manifest>${names.map((n, i) => `<item id="i${i}" href="${n}" media-type="application/xhtml+xml"/>`).join('')}<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx">${names.map((_, i) => `<itemref idref="i${i}"/>`).join('')}</spine></package>`);
-  put('toc.ncx', `<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>${contents.map(([label, to], i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${label}</text></navLabel><content src="${to}"/></navPoint>`).join('')}</navMap></ncx>`);
+  put('toc.ncx', `<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>${points(contents)}</navMap></ncx>`);
   fs.mkdirSync(path.join(dir, 'books'), { recursive: true });
   const { work } = await importEpubBuffer(dir, zip.toBuffer(), 'book.epub'), at = path.join(dir, 'books', work.id, 'text');
+  contentsOf = work.toc;
   return fs.readdirSync(at).sort().map((f) => JSON.parse(fs.readFileSync(path.join(at, f), 'utf8')));
 }
 const said = (chapter) => chapter.blocks.map((b) => b.text), kinds = (chapter) => chapter.blocks.map((b) => b.kind);
@@ -52,6 +54,11 @@ try {
   await check('the way back to the text, before the words of a note, is left out', async () => {
     const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>A word<a id="t1" href="#f1"><sup>1</sup></a> and another<a id="t2" href="#f2"><sup>2</sup></a>. ${LONG}</p><div class="footnotes"><div class="footnote"><a id="f1"></a><b>Footnote 1</b>: <a href="#t1">(return)</a><p>Written in the winter.</p></div><p class="footnote"><a id="f2"></a>2. <a href="#t2">(return)</a> Written later.</p></div>` }, [['One', 'one.xhtml']]);
     assert.deepEqual(one.footnotes.map((n) => [n.mark, n.paragraphs]), [['1', ['Written in the winter.']], ['2', ['Written later.']]]);
+  });
+  await check('the words of an index are one index, and not a chapter each', async () => {
+    const all = await bring({ 'one.xhtml': `<h2 id="a">One</h2><p>${LONG}</p><h2 id="i">INDEX.</h2><blockquote><h4 id="i1">Brine</h4>, what it is, 4.<br/><h4 id="i2">Bread</h4>, and salt, 7;<br/>, for whoever keeps the gate, 9.<br/></blockquote>` }, [['One', 'one.xhtml#a'], ['INDEX.', 'one.xhtml#i', [['Brine', 'one.xhtml#i1'], ['Bread', 'one.xhtml#i2']]]]);
+    assert.deepEqual(all.map((c) => c.title), ['One', 'INDEX']); assert.ok(['Brine', 'what it is, 4.', 'Bread', 'keeps the gate, 9.'].every((w) => said(all[1]).join('\n').includes(w)), said(all[1]).join('|'));
+    assert.deepEqual(contentsOf.map((e) => [e.label, e.children?.length || 0]), [['One', 0], ['INDEX', 0]]);
   });
   await check('one heap of text with empty lines in it is paragraphs, also where they are pushed in with hard spaces', async () => {
     const p = [1, 2, 3].map((n) => `${n} came by. ${LONG}`), sp = '&nbsp;&nbsp;&nbsp;';

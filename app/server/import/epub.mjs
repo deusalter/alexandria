@@ -1002,6 +1002,10 @@ function chaptersInBoldLines(docs, named) {
   return true;
 }
 
+/** What stands under an index in the contents of a file are the words of the index: they are no chapters of their own. */
+const INDEX_RE = /^(?:(?:general|analytical|subject|alphabetical) )?index(?: (?:of|to) .{1,60})?$/i;
+const inIndex = (sec) => (sec.tocAncestors || []).some((a) => INDEX_RE.test(cleanHeadingTitle(a)));
+
 function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFlags) {
   const { footnoteEntries, footnoteById } = docData, items = docData.items.map((it) => it.kind === 'h' && EDITIONS_RE.test(it.text) ? { ...it, kind: 'p' } : it);   // a notice set large is no title
 
@@ -1626,7 +1630,11 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
       sec.isBeforeBodymatter = !passedBodymatter;
-      if (
+      const index = rawSections.at(-1);
+      if (index && inIndex(sec) && (inIndex(index) || INDEX_RE.test(cleanHeadingTitle(index.tocTitle || index.leadingHeadings[0] || '')))) {
+        index.bodyItems.push(...sec.leadingHeadings.map((text) => ({ kind: 'p', text, em: [], strong: [[0, text.length]], sc: [], ids: [], fnHrefs: [] })), ...sec.bodyItems);
+        for (const id of sec.matchedFrags) index.matchedFrags.add(id);
+      } else if (
         si === 0 &&
         rawSections.length > 0 &&
         sec.leadingHeadings.length === 0 &&
@@ -2181,7 +2189,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       (node.fragment && fileFragToTextId.get(`${pLower}#${node.fragment}`)) ||
       (pLower && fileFirstTextId.get(pLower)) ||
       null;
-    const children = (node.children || []).map(mapTocNode).filter(Boolean);
+    const children = INDEX_RE.test(cleanHeadingTitle(node.label)) ? [] : (node.children || []).map(mapTocNode).filter(Boolean);
     if (!resolvedId && children.length === 0) return null;
     return {
       label: EDITIONS_RE.test(node.label) ? 'Other editions' : cleanHeadingTitle((node.fragment && ownWords.get(`${pLower}#${node.fragment}`)) || node.label) || 'Section',
