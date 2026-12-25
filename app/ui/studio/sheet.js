@@ -20,14 +20,14 @@ function write(view, what) {
 const inText = (view) => view.dispatch({ selection: { anchor: view.state.doc.length } });
 const WORDS = 'first.words', NONE = 'Untitled'; let handing = false;   // the words are kept there while they are nowhere else
 /** The window was closed before the Studio had your first words: they go into the piece they began. */
-export function firstWords(view, ms, store) {
-  const kept = store.get(WORDS, null); if (!kept || handing || !view || ms.title !== (kept.title.trim() || NONE) || (ms.chapters || []).some((c) => (c.rawText || '').trim())) return;
-  store.set(WORDS, null); inText(view); write(view, kept.text);
+export function firstWords(view, ms, store, entitle) {
+  const kept = store.get(WORDS, null), title = kept?.title.trim(); if (!kept || handing || !view || (kept.id ? kept.id !== ms.id : ms.title !== (title || NONE)) || (ms.chapters || []).some((c) => (c.rawText || '').trim())) return;
+  store.set(WORDS, null); if (title && title !== ms.title) entitle(title); inText(view); write(view, kept.text);
 }
 
 // o: { ctx, open(id): the Studio over this one, table(all): those there are }
 export function blankSheet(host, { ctx, open, table }) {
-  let kind = 'novel', making = null, made = null, going = null, under = null, dead = false, composing = false, before = [], shown = '';
+  let kind = 'novel', making = null, made = null, sent = '', going = null, under = null, dead = false, composing = false, hurry = null, at_once = false, before = [], shown = '';
   const title = h('input', { type: 'text', class: 'blank-title', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '300' }), text = h('textarea', { class: 'blank-text', 'aria-label': 'Text', autocomplete: 'off', rows: '3' }), said = h('p', { class: 'begin-said', role: 'status' }), pick = kinds((id) => { kind = id; });
   const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }), layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), left = h('div', { class: 'margin left' }), col = h('div', { class: 'column', 'aria-hidden': 'true' }), right = h('div', { class: 'margin right' }), body = h('div', { class: 'reading-body desk-sides' }, layer, left, col, right);
   const page = h('div', { class: 'page reading studio writing-page even narrow blank-sheet' }, h('div', { class: 'blank-paper', 'aria-hidden': 'true' }), furniture, h('div', { class: 'desk-run' }, h('div', { class: 'cm-scroller' }, h('div', { class: 'cm-content ed' }, h('div', { class: 'cm-line ed-opening' }, title), h('div', { class: 'cm-line' }, text)), body))), beside = h('div', { class: 'begin-new blank-beside' }, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, said);
@@ -40,24 +40,31 @@ export function blankSheet(host, { ctx, open, table }) {
     for (const [k, v] of Object.entries({ write, line, measure, gutter: Math.round(30 * scale), 'margin-w': 0 })) for (const el of [root, page]) el.style.setProperty('--' + k, v + 'px'); const w = measure + 12 + 2 * side; root.style.setProperty('--blank-w', w + 'px'); page.style.width = w + 'px'; root.classList.toggle('blank-close', (W - measure - 2 * side) / 2 < 170 * scale); high();
     furniture.replaceChildren(); layer.replaceChildren(); ctx.furniture?.({ page, furniture, body, col, left, right, layer, items: { left: [], right: [] }, notes: () => [], progress: 0, title: '', onProgress: null, onNotes: null });
   }
-  const high = () => { text.style.height = 'auto'; text.style.height = text.scrollHeight + 'px'; };
+  // While the sheet is all there is, what goes over its end is scrolled in the text itself.
+  const high = () => { text.style.height = 'auto'; const all = text.scrollHeight, room = root.getBoundingClientRect().bottom - text.getBoundingClientRect().top - 24; text.style.height = Math.min(all, Math.max(room, 72)) + 'px'; text.style.overflowY = all > room ? 'auto' : ''; };
 
-  const keep = () => ctx.store.set(WORDS, title.value || text.value ? { title: title.value, text: text.value } : null);
+  const keep = () => ctx.store.set(WORDS, title.value || text.value ? { title: title.value, text: text.value, ...(made && { id: made.id }) } : null);
   // What you pasted goes in as it was, with its italics; if you changed it here meanwhile, as you changed it.
   const all = () => (text.value.startsWith(shown) ? [...before, text.value.slice(shown.length)] : [text.value, ...before.filter((x) => typeof x !== 'string' && !x.getData('text/plain'))]);
+  // The Studio does not take over in the middle of a sign you are composing, or of the title.
+  const until = (el, what) => new Promise((done) => { hurry = () => { at_once = true; done(); }; el.addEventListener(what, () => setTimeout(done), { once: true }); });
+  async function rested() { while (!dead && (composing || (!at_once && document.activeElement === title))) await (composing ? until(text, 'compositionend') : until(title, 'blur')); hurry = null; }
+  const late = () => { const t = title.value.trim(); return t && t !== sent ? t : ''; };
   async function start() {
     said.textContent = ''; return going ||= (async () => {
       try {
-        made ||= (await (making = ctx.api('POST', '/api/manuscripts', { title: title.value.trim() || NONE, kind }))).manuscript; await ctx.made?.(made); if (dead) return;
+        if (!made) { sent = title.value.trim(); made = (await (making = ctx.api('POST', '/api/manuscripts', { title: sent || NONE, kind }))).manuscript; if (!dead) keep(); } await ctx.made?.(made); if (dead) return;
         root.classList.add('blank-over'); handing = true; under = open(made.id); await under.ready; if (dead) return;
-        if (composing) await new Promise((done) => text.addEventListener('compositionend', () => setTimeout(done), { once: true })); if (!dead) handed();
+        await rested(); if (!dead) handed();
       } catch (e) { handing = false; under?.destroy(); under = null; root.classList.remove('blank-over'); going = null; said.textContent = 'It could not be begun. ' + e.message; }
     })();
   }
   // The Studio stands under the sheet, with the same line at the same place: your words go into it, the caret too, and only the edge of the sheet goes.
   function handed() {
     const { view } = under, at = made.id + '/' + nn(1); if (!view) throw new Error('');
-    dead = true; handing = false; off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); view.focus(); inText(view); for (const x of all()) write(view, x); ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
+    dead = true; handing = false; off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); view.focus(); if (late()) under.entitle(late()); inText(view);
+    const parts = all(), last = parts.at(-1), to = text.value.startsWith(shown) ? text.selectionStart - shown.length : -1; if (to < 0 || to >= last.length) for (const x of parts) write(view, x); else { for (const x of [...parts.slice(0, -1), last.slice(0, to)]) write(view, x); const { head } = view.state.selection.main; write(view, last.slice(to)); view.dispatch({ selection: { anchor: head } }); }   // the caret where you had put it
+    ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
   }
   text.addEventListener('compositionstart', () => { composing = true; }); text.addEventListener('compositionend', () => { composing = false; });
   text.addEventListener('input', () => { high(); keep(); if (text.value.trim()) start(); }); title.addEventListener('input', keep);
@@ -73,13 +80,13 @@ export function blankSheet(host, { ctx, open, table }) {
   const faces = () => { if (!dead) dress(); }, off = () => { ro.disconnect(); document.fonts?.removeEventListener('loadingdone', faces); }; document.fonts?.addEventListener('loadingdone', faces);
 
   return { beginning: true, ready: Promise.resolve(), key: () => false, id: null, show: () => false, again: () => requestAnimationFrame(() => { if (!dead) dress(); }), retune: dress, focus: () => text.focus(),
-    save: () => (going ? going.then(() => under?.save?.()) : null),
+    save: () => { hurry?.(); return going ? going.then(() => under?.save?.()) : null; },
     // One came from elsewhere: it lies on the table with the others, unless you have begun here.
     follow(all) { if (!all.length || going || dead || text.value.trim() || title.value.trim()) return; const at = root.contains(document.activeElement); dead = true; off(); root.remove(); const it = table(all); ctx.became?.(it); if (at) it.focus(); },
     // You left before the Studio had them: they go into the archive all the same.
     destroy() {
-      if (dead) return under ? under.destroy() : null; dead = true; handing = false; off(); root.remove(); const last = text.value; if (!going) return null;
-      return making.then(async (r) => { made ||= r.manuscript; const closed = await under?.destroy(); if (!last.trim()) return closed; const url = '/api/manuscripts/' + encodeURIComponent(made.id) + '/draft', got = await ctx.api('GET', url), k = nn(got.manuscript.chapters[0]?.n ?? 1), rev = got.texts[k]?.rev;
+      if (dead) return under ? under.destroy() : null; dead = true; handing = false; off(); root.remove(); hurry?.(); const last = text.value, title = late(); if (!going) return null;
+      return making.then(async (r) => { made ||= r.manuscript; const closed = await under?.destroy(), its = '/api/manuscripts/' + encodeURIComponent(made.id), url = its + '/draft'; if (title) await ctx.api('PATCH', its, { title }); if (!last.trim()) return closed; const got = await ctx.api('GET', url), k = nn(got.manuscript.chapters[0]?.n ?? 1), rev = got.texts[k]?.rev;
         await ctx.api('PUT', url, { base: rev ? { [k]: rev } : {}, order: [{ n: Number(k), title: '' }], texts: { [k]: last.trim().replace(/\r\n?/g, '\n').replace(/\n+/g, '\n\n') + '\n' } }); ctx.store.set(WORDS, null); await ctx.made?.(made); return true; }).catch(() => false);   // then they are kept here
     } };
 }
