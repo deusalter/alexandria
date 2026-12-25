@@ -41,8 +41,10 @@ export function firstBook(host, otherwise) {
     if (dead || mine !== turn) { next.destroy(); run.remove(); return; }
     flow?.destroy(); shown?.remove(); flow = next; shown = run; run.classList.remove('coming'); measured();
   }
+  const under = () => h('i', { 'aria-hidden': 'true' });
   const measured = () => { const col = shown?.querySelector('.column'); if (col) sheet.style.setProperty('--first-in', Math.round(col.getBoundingClientRect().left - sheet.getBoundingClientRect().left) + 'px'); }, sized = new ResizeObserver(() => requestAnimationFrame(measured)); sized.observe(leaf);
-  const line = () => { [...list.children].forEach((row, i) => i !== at && row.lastChild.replaceChildren()); handLine(list.children[at].lastChild, books[at].title); };
+  const line = () => { [...list.children].forEach((row, i) => i !== at && row.lastChild.replaceWith(under())); // a fresh one: the line of the old one may still come, and is drawn again with the window
+    handLine(list.children[at].lastChild, books[at].title); };
   function draw() {
     const b = books[at], [name, second] = b.title.split(/(?<=;) /); last = b.name; said.textContent = ''; // as a title page has it: Moby-Dick; whole, and smaller, or, The Whale
     [...list.children].forEach((row, i) => row.setAttribute('aria-selected', String(i === at))); list.setAttribute('aria-activedescendant', 'first-' + at); list.children[at].scrollIntoView({ block: 'nearest' }); act.setAttribute('aria-label', 'Read ' + b.title);
@@ -56,7 +58,7 @@ export function firstBook(host, otherwise) {
   const off = on('theme', () => { if (page.isConnected && books.length) { line(); set(); } });
   Promise.all([api('GET', '/api/starters'), api('GET', '/api/starters/first-pages')]).then(([got, first]) => {
     if (dead) return; pages = first; books = [...(got.guide ? [{ ...got.guide, name: 'guide' }] : []), ...got.books]; if (!books.length) throw new Error('none'); at = Math.max(0, books.findIndex(b => b.name === last));
-    list.append(...books.map((b, i) => h('div', { class: 'first-row', role: 'option', id: 'first-' + i, 'aria-label': `${b.title}, ${b.author}`, onclick: () => to(i), ondblclick: read }, h('b', null, b.short || b.title), h('i', { 'aria-hidden': 'true' }))));
+    list.append(...books.map((b, i) => h('div', { class: 'first-row', role: 'option', id: 'first-' + i, 'aria-label': `${b.title}, ${b.author}`, onclick: () => to(i), ondblclick: read }, h('b', null, b.short || b.title), under())));
     return draw().finally(() => { page.classList.add('here'); if (!dead && document.activeElement === document.body) list.focus({ preventScroll: true }); });
   }).catch(() => { if (!dead) page.replaceWith(otherwise()); });
   return () => { dead = true; off(); sized.disconnect(); flow?.destroy(); page.remove(); };

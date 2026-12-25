@@ -1,7 +1,7 @@
 /* The Reader before you have a book (js/places/first-book.js): the names at the left, and one of them open at its first page. */
 .first-book { display: grid; grid-template-columns: calc(340 * var(--u)) minmax(0, 1fr); height: 100%; box-sizing: border-box; padding: 0 0 0 var(--edge); } .first-book:not(.here) { visibility: hidden; }
 .first-side { display: flex; flex-direction: column; min-height: 0; padding: var(--s-5) 0; } .first-side > .word { align-self: flex-start; margin-top: var(--s-4); }
-.first-list { flex: 0 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: none; margin-left: calc(var(--s-3) * -1); }
+.first-list { flex: 0 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: none; margin-left: calc(var(--s-3) * -1); } .first-list:focus-visible { outline-offset: calc(-2 * var(--u)) !important; box-shadow: none !important; } /* inside: the page beside it would cut it off */
 .first-row { position: relative; padding: 0 var(--s-3); height: calc(50 * var(--u)); display: flex; align-items: center; cursor: pointer; color: var(--ground-soft); font: var(--title-style) var(--title-weight) var(--t-5)/1 var(--f-display); letter-spacing: -.01em; }
 .first-row b { font-weight: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; } .first-row:hover, .first-row[aria-selected=true] { color: var(--ground-ink); }
 .first-row i { position: absolute; left: var(--s-3); right: var(--s-3); bottom: calc(-6 * var(--u)); height: calc(16 * var(--u)); color: var(--accent); pointer-events: none; z-index: 1; } .first-row svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }

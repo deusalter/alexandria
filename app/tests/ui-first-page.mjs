@@ -52,7 +52,9 @@ await Promise.all([
   })),
   runner.check('by mouse: a name, then Read; what cannot be added says so and can be tried again', () => empty(async (p) => {
     let refuse = true; await p.route('**/api/starters/walden*', (r) => (refuse ? r.fulfill({ status: 507, json: { error: 'There is no room left on this disk.' } }) : r.continue()));
-    await p.getByRole('option', { name: /^Walden/ }).click(); await p.waitForSelector(SET); await p.getByRole('button', { name: 'Read Walden' }).click(); await waitForCondition(async () => /no room left/.test(await p.innerText('.first-do [role=alert]')), 'it does not say why');
+    await p.getByRole('option', { name: /^Walden/ }).click(); await p.waitForSelector(SET);
+    await p.waitForSelector('.first-row[aria-selected=true] svg', { state: 'attached' }); await p.evaluate(() => { document.querySelector('.first-row[aria-selected=true] svg').id = 'before'; }); await p.setViewportSize({ width: 1000, height: 800 }); await p.waitForFunction(() => document.querySelector('.first-row[aria-selected=true] svg:not(#before)')); await p.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); })); equal(await p.locator('.first-row svg').count(), 1, 'names with a line under them in another window');
+    await p.getByRole('button', { name: 'Read Walden' }).click(); await waitForCondition(async () => /no room left/.test(await p.innerText('.first-do [role=alert]')), 'it does not say why');
     equal([await p.innerText('.first-do .primary'), (await chosen(p))[0]], ['Read', 'Walden'], 'not as it was'); refuse = false; await p.getByRole('button', { name: 'Read Walden' }).click(); await p.waitForSelector('.first-book', { state: 'detached' }); await p.locator('.book .blk', { hasText: 'When I wrote the following pages' }).first().waitFor();
   })),
   runner.check('the guide opens like the others, and your own book is asked for', () => empty(async (p) => {
