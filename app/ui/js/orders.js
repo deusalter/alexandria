@@ -109,7 +109,7 @@ const LIST = `(?:${THE}${NOUN}|memory|these|them|it|all|everything)`;
 const FIRST = `(?:the )?(?:${any('newest oldest strongest weakest highest lowest latest earliest longest shortest most_marked most_recent recent')}|(?:highest|lowest|least|most) (?:confidence|marks|certain|marked))(?: ${NOUN})?`;
 const TOP = `(?:first|last|on top|(?:up |down )?(?:at|to) the (?:top|bottom|front|end)(?: of ${THE}${NOUN})?)`;
 const BY = `(?:by ${KEY}(?: (?:added|read|acquired))?(?: and (?:then )?(?:by )?${KEY})?|alphabetical(?:ly)?|in alphabetical order|in order of ${KEY}|chronological(?:ly)?|in chronological order|${FIRST} ${TOP})`;
-const KIND = `(?:${any('contested dismissed unreviewed research readings? believes hypothes[ei]s kept')}(?: (?:ones|notes|beliefs|entries|things))?|${THE}notes)`;
+const KIND = `(?:${any('contested dismissed unreviewed kept')}(?: (?:ones|notes|beliefs|entries|things))?|${THE}notes)`;
 const LISTS = whole(
   BY, `(?:sort|order|group|arrange|list|show|show me|put|set|make|review)(?: ${LIST})?(?: again)?:? ${BY}`, `(?:sort|group|arrange) (?:${LIST} )?by (?!.*\\b(?:into|for|as|with)\\b)[^,.;:!?]{2,40}`, `(?:put|bring|move|show|show me|keep) ${FIRST} ${TOP}`, `(?:sort|rearrange|reorder)(?: ${LIST})?`, `make ${LIST}(?: order)? alphabetical`,
   `(?:show|show me|see|keep|hide|filter by|filter to|without)? ?(?:(?:only|just|all|the|everything) )+${KIND}(?: only)?`, `(?:show|hide|see|without) ${KIND}(?: only)?`, 'kept only',
@@ -138,6 +138,9 @@ const MORNING = whole(
   `(?:take|leave|put|move|clear) ${PIECE} (?:off|out|away|aside)(?: (?:of )?(?:the|this) (?:morning )?page)?${TAIL}`, `make ${PIECE} ${BIT}${MORE}${TAIL}`, `turn off ${PIECE}${TAIL}`,
   `something ${BIT}${MORE}${TAIL}`,
 );
+
+// ---- a picture of your graph, however you wish it: "paint my graph like the sea" ----
+const PAINT = whole('(?:re)?paint(?: me)? my graph\\b.*', '(?:(?:make|paint|draw|give|show)(?: me)? )?(?:a|another|a new) picture of my graph\\b.*');
 
 // Said before a request, and nothing by themselves: "please", "hey". Then what makes a request of a question: "could you", "can we have".
 const HEY = /^(?:(?:please|pls|kindly|hey|hi|hello|ok|okay|so|and|now|then|just(?! the\b)|do)\b[\s,]*)+(?=\S)/i;
@@ -174,7 +177,7 @@ export function isOrder(said, place, names = []) {
   const themed = name && whole(`(?:(?:put|set|show|make|change|switch|turn|use|try|give me|show me|go back to|go to|switch to|change to|back to) )?(?:(?:it|this|the page) )?(?:(?:to|in|into) )?(?:the )?${name} theme`, `(?:go(?: back)? to|switch(?: back)? to|change(?: back)? to|use|try|(?:put|set|show|change|switch) (?:it|this|the page) (?:in|to)|make (?:it|this|the page) look like) ${name}`);
   const doubt = (x, own) => studio && ((TONE.test(x) && !own) || DOUBT.test(x) || UNDO.test(x));
   const page = (x) => ((PAGE.test(x) || ALONE.test(x)) && (!!wish || !NAMES_IT.test(x))) || BACK.test(x) || (!studio && TIDY.test(x)) || (!!name && themed.test(x));
-  const order = (x, own = ours(x)) => (page(x) && !doubt(x, own)) || (studio && AIM.test(x)) || (place === 'morning' && MORNING.test(x)) || (lists && LISTS.test(x)) || ((lists || place === 'morning') && ANY_BACK.test(x));
+  const order = (x, own = ours(x)) => (page(x) && !doubt(x, own)) || PAINT.test(x) || (studio && AIM.test(x)) || (place === 'morning' && MORNING.test(x)) || (lists && LISTS.test(x)) || ((lists || place === 'morning') && ANY_BACK.test(x));
   if (order(core) || NIGHT.test(core)) return true;
   // More than one thing said: each is an order, or says why.
   const parts = clauses(core).map((p) => (WHOLE.test(p.x) ? { ...p, x: '' } : p)), why = parts.map(({ x, tied }, i) => WHY.test(x) || (i > 0 && !tied && REASON.test(x) && !BOOK.test(x)));

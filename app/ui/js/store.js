@@ -181,6 +181,9 @@ function hold(key, value) {
   clearTimeout(timers[key]);
 }
 
+/** Before the last of it is told: whoever notes something a moment late (where you are in a text) notes it now. */
+const closing = () => dispatchEvent(new Event('alexandria:closing'));
+
 export const store = {
   get(key, fallback) { return key in memory ? memory[key] : fallback; },
   /** When this was last set, in milliseconds, on this computer or another; 0 when it is not remembered. */
@@ -207,6 +210,13 @@ export const store = {
     keepDeeds(key);
     return (sending = sending.then(() => tell(key)).catch(() => {}));
   },
+  /** Tells the archive now what it has not been told yet. Resolves when it has answered. */
+  settled() {
+    closing();
+    for (const key of unsent) clearTimeout(timers[key]);
+    const now = [...Object.keys(deeds).map(key => tell(key, {})), ...[...unsent].map(key => send(key, {}))]; // all at once: what stands in line does not wait its turn
+    return Promise.all([sending, ...now.map(one => one.catch(() => {}))]);
+  },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() {
     memory = {};
@@ -219,6 +229,7 @@ export const store = {
 
 // The window closes: whatever is still waiting or in flight goes now, and outlives the page.
 addEventListener('pagehide', () => {
+  closing();
   for (const key of Object.keys(deeds)) tell(key).catch(() => {});
   for (const key of new Set([...unsent, ...inFlight])) {
     clearTimeout(timers[key]);

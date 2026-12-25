@@ -140,6 +140,26 @@ try {
     await page.evaluate(() => window.alexandria.stepBack());
     await graph().waitForFunction(() => window.MURM.sun() < -6);
   });
+  await runner.check('the lights on the water glow in any night, and not on plain paper', async () => {
+    const glows = much => graph().waitForFunction(m => Math.abs(window.MURM.glow() - m) < 0.05, much);
+    await glows(1);
+    await graph().evaluate(() => window.MURM.setDeco(false));
+    await glows(0);
+    await graph().evaluate(() => window.MURM.setDeco(true));
+    await turn();
+    await glows(0);
+    await page.evaluate(() => {
+      const list = [{ agent: 'codex', verb: 'light', target: null, params: { sun: -8.5, mood: 'night' }, reason: 'Night.' }];
+      window.alexandria.direct([
+        { agent: 'codex', verb: 'graph.direct', target: { graph: 'murmuration' }, params: { list }, reason: 'Night.' },
+      ]);
+    });
+    await glows(1);
+    await page.evaluate(() => window.alexandria.stepBack());
+    await glows(0);
+    await turn();
+    await glows(1);
+  });
   await runner.check('the light changes while the graph is still being drawn, with an agent’s hand on it', async () => {
     const held = () => page.evaluate(() => import('/ui/js/hand.js').then(m => m.hand.graphHeld('murmuration')));
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=tacet&light=night#graph`); // its own graph is Murmuration

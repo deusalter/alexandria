@@ -254,6 +254,7 @@ try {
     await p.goto(at, { timeout: 45000 }); await pick(); equal(await holds(), ['', '', 'false'], 'nothing to begin with');
     await p.click('.ev-note'); await p.keyboard.type('Half a thought'); await p.click('.ev-side[data-side="contradicts"]'); await p.click('.ev-new'); await p.keyboard.type('And a ques'); await p.mouse.click(5, 400); await shut();
     await pick(); equal(await holds(), ['Half a thought', 'And a ques', 'true'], 'after a click beside it'); await p.keyboard.press('Escape'); await shut();
+    await pick(SECOND_WORDS.slice(2, -3)); equal(await holds(), ['Half a thought', 'And a ques', 'true'], 'chosen anew, a little shorter'); await p.keyboard.press('Escape'); await shut();
     await pick(SECOND_WORDS.slice(0, 14)); equal(await holds(), ['', '', 'false'], 'another passage has its own'); await p.keyboard.press('Escape'); await shut();
     await waitForCondition(() => { try { return fs.readFileSync(path.join(root, 'state.json'), 'utf8').includes('And a ques'); } catch { return false; } }, 'kept on disk', 10000); await p.reload(); await pick(); equal(await holds(), ['Half a thought', 'And a ques', 'true'], 'after a reload');
     await p.fill('.ev-new', ''); await p.click('.ev-row.ev-q:has-text("Why build harbors?")'); await shut(); ok(notesOnDisk().some((f) => f.includes('Half a thought') && f.includes('contradicts')), 'laid as it was written');

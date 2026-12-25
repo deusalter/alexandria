@@ -390,6 +390,19 @@ try {
         "music: [drum 'n bass, reels]",
         'broken: [never closed',
         'after: still here',
+        "years: ['90s]",
+        'next: its own',
+        'moods: [calm, #mine',
+        '  # not "one" of them',
+        '  still] # the end',
+        'colours:',
+        '  [blue,',
+        '  grey]',
+        'shelves: # all of them',
+        '  - read:',
+        '      - Dune',
+        '      - Emma',
+        '  - to read',
         '---',
         '',
         'One^[see [b] and [^1] too] two.',
@@ -412,6 +425,7 @@ try {
     is(await page.locator('.md-prop-sub').allTextContents(), ['names: Ada, Bo', 'boats: Heron, Tern', 'hands: name: Cy, role: mate', 'port: Sund']);
     must((await says('words')).includes('as said: [not a list'), 'prose was read as a list: ' + (await says('words')));
     is([await says('era'), await says('music'), await says('broken'), await says('after')], ["the '90s", "drum 'n bass, reels", '[never closed', 'still here']);
+    is([await says('years'), await says('next'), await says('moods'), await says('colours'), await says('shelves')], ["'90s", 'its own', 'calm, still', 'blue, grey', 'read: Dune, Emma, to read']);
     await page.locator('.md-fn-inline').click();
     is(await page.locator('.md-fn-inline-body').evaluate(el => el.innerText.replace(/\s+/g, ' ').trim()), 'see [b] and 1 too');
     const cells = await page.locator('.md-table tbody tr').evaluateAll(trs => trs.map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent)));
