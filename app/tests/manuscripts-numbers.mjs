@@ -8,10 +8,13 @@ import path from 'node:path';
 
 import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { contentRevision, moveToTrash } from '../server/fs-atomic.mjs';
+import { loadManuscriptForExport } from '../server/export/markdown-ast.mjs';
 import { captureArchiveSnapshot, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
 import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
+import { chapterFilesOf } from '../server/manuscripts/paths.mjs';
+import { createNamedVersion, getVersion } from '../server/manuscripts/versions.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 
@@ -182,6 +185,132 @@ try {
     const [chapters, nextN] = await shown();
     assert.deepEqual([chapters.map((c) => c[0]), nextN], [[1, 2, 3, 4], 5]);
     assert.deepEqual(chapters.map((c) => c[1]).sort(), ['A walk.', 'Another walk.', 'First, and more.', 'Notes.']);
+  });
+
+  await check('a new chapter that comes without words is empty: it gets none of a file that begins with a year or with noughts', async () => {
+    for (const trashed of [false, true]) {
+      const dir = path.join(root, String((made += 1)));
+      await ensureArchiveLayout(dir);
+      const { manuscript: { id } } = await createManuscript(dir, { title: 'Days' });
+      const at = path.join(dir, 'manuscripts', id);
+      const save = async (order, texts = {}) => saveDraft(dir, id, { base: Object.fromEntries(Object.entries((await getDraft(dir, id)).texts).map(([k, v]) => [k, v.rev])), order, texts });
+      await save([{ n: 1, title: 'One' }], { '01': 'First.\n' });
+      await fs.writeFile(path.join(at, '0003-feb.md'), 'Of February.\n');
+      if (trashed) await moveToTrash(dir, path.join(at, '0003-feb.md'));
+      else assert.equal((await getDraft(dir, id)).texts['02'].text, 'Of February.\n');
+      await save([{ n: 1, title: 'One' }, ...(trashed ? [] : [{ n: 2, title: 'Feb' }]), { n: 3, title: 'New' }]);
+      assert.equal((await getDraft(dir, id)).texts['03'].text, '', trashed ? 'in the trash' : 'in the folder');
+    }
+  });
+
+  await check('a chapter whose file has another name by now has yours, not the version of another computer or a file of that year', async () => {
+    const dir = path.join(root, String((made += 1)));
+    await ensureArchiveLayout(dir);
+    const { manuscript: { id } } = await createManuscript(dir, { title: 'Coast' });
+    const at = path.join(dir, 'manuscripts', id), file = path.join(at, 'manuscript.json');
+    await saveDraft(dir, id, { base: {}, order: [{ n: 1, title: 'One' }], texts: { '01': 'Mine.\n' } });
+    await fs.rename(path.join(at, '01-one.md'), path.join(at, '01-one-and-only.md'));
+    const COPY = "01-one-and-only (Desk's conflicted copy 2025-03-01).md";
+    await fs.writeFile(path.join(at, COPY), 'Theirs.\n');
+    await fs.writeFile(path.join(at, '0001-early.md'), 'Early.\n');
+    const seen = async () => { const { manuscript: { chapters }, texts } = await getDraft(dir, id); return chapters.map((c) => texts[`0${c.n}`].text.trim()); };
+    assert.deepEqual(await seen(), ['Mine.', 'Early.']);
+    const found = (await loadArchive(dir)).manuscripts.find((m) => m.id === id).chapters.map((c) => c.text.join());
+    assert.deepEqual(found, ['Mine.', 'Early.'], 'and the search finds the same');
+    const { file: kept } = JSON.parse(await fs.readFile(file, 'utf8')).chapters[0];
+    assert.equal(kept, '01-one.md');
+    // When nothing else is left of it, the other version is better than an empty page.
+    await fs.unlink(path.join(at, '01-one-and-only.md'));
+    assert.deepEqual(await seen(), ['Theirs.', 'Early.']);
+  });
+
+  // A chapter keeps the file it has when a file of yours has the name it would get, so its name may say another number.
+  const ALL = ['First.', '', 'Third.'];
+  const besideItsNumber = async () => {
+    const dir = path.join(root, String((made += 1)));
+    await ensureArchiveLayout(dir);
+    const { manuscript: { id } } = await createManuscript(dir, { title: 'Coast' });
+    const at = path.join(dir, 'manuscripts', id), file = path.join(at, 'manuscript.json');
+    await saveDraft(dir, id, { base: {}, order: [[1, 'One'], [2, 'Two'], [3, 'Three']].map(([n, title]) => ({ n, title })), texts: { '01': 'First.\n', '02': 'Second.\n', '03': 'Third.\n' } });
+    const meta = JSON.parse(await fs.readFile(file, 'utf8'));
+    meta.chapters[2].file = '02-three.md';
+    await fs.writeFile(file, JSON.stringify(meta));
+    await fs.rename(path.join(at, '03-three.md'), path.join(at, '02-three.md'));
+    await fs.writeFile(path.join(at, '03-three.md'), 'A file of yours.\n');
+    await fs.unlink(path.join(at, '02-two.md'));
+    const texts = async () => Object.values((await getDraft(dir, id)).texts).map((t) => t.text.trim());
+    const save = async (order) => saveDraft(dir, id, { base: Object.fromEntries(Object.entries((await getDraft(dir, id)).texts).map(([k, v]) => [k, v.rev])), order: order.map(([n, title]) => ({ n, title })), texts: {} });
+    return { dir, id, at, texts, save };
+  };
+
+  await check('a chapter whose file is gone is empty, and does not show the words of another whose file has its number', async () => {
+    const d = await besideItsNumber();
+    assert.deepEqual(await d.texts(), ALL);
+    const found = (await loadArchive(d.dir)).manuscripts.find((m) => m.id === d.id).chapters.map((c) => c.text.join());
+    assert.deepEqual(found, ALL, 'and the search finds the same');
+    const meta = JSON.parse(await fs.readFile(path.join(d.at, 'manuscript.json'), 'utf8'));
+    assert.deepEqual((await chapterFilesOf(d.dir, d.id, meta)).map((c) => c.file), ['01-one.md', null, '02-three.md']);
+    assert.deepEqual((await loadManuscriptForExport(d.dir, d.id)).chapters.map((c) => c.rawText.trim()), ALL, 'and so does the export');
+    const { version } = await createNamedVersion(d.dir, d.id, { name: 'Now' });
+    assert.deepEqual(Object.values((await getVersion(d.dir, d.id, version.id)).texts).map((t) => (t.text ?? t).trim()), ALL, 'and a version that is kept');
+  });
+
+  await check('nor the version that another computer has of that other chapter, or what a rename left of it', async () => {
+    const copies = ["02-three (Desk's conflicted copy 2025-03-01).md", '02-three.sync-conflict-20250301-120000-ABCD123.md', '02-three-DESKTOP-ABC1234.md', '02-three 2.md', '02-three.conflict-20250301-120000-desk.md'];
+    for (const [theirs, former] of [...copies.map((c) => [c, false]), [copies[0], true], ['02-three.md', true]]) {
+      const d = await draft({ remove: false });
+      await fs.unlink(path.join(d.at, '02-two.md'));
+      const meta = JSON.parse(await fs.readFile(d.file, 'utf8'));
+      if (former) meta.chapters[2].formerFiles = ['02-three.md'];
+      else {
+        meta.chapters[2].file = '02-three.md';
+        await fs.rename(path.join(d.at, '03-three.md'), path.join(d.at, '02-three.md'));
+      }
+      await fs.writeFile(d.file, JSON.stringify(meta));
+      await fs.writeFile(path.join(d.at, theirs), 'Third, from there.\n');
+      const say = `${theirs}${former ? ', a name it had' : ''}`;
+      assert.equal((await d.open()).texts['02'].text, '', say);
+      assert.equal((await loadManuscriptForExport(d.dir, d.id)).chapters[1].rawText, '', say);
+      await d.save([[1, 'One'], [2, 'Too'], [3, 'Three']]);
+      assert.equal(await fs.readFile(path.join(d.at, theirs), 'utf8'), 'Third, from there.\n', `${say}, after another title`);
+      await d.save([[1, 'One'], [3, 'Three']]);
+      assert.ok((await fs.readdir(d.at)).includes(theirs), `${say}, after the chapter was removed`);
+    }
+  });
+
+  await check('naming or removing a chapter whose file is gone leaves the file of another where it is', async () => {
+    for (const second of [[[2, 'Too']], []]) {
+      const d = await besideItsNumber();
+      await d.save([[1, 'One'], ...second, [3, 'Three']]);
+      assert.deepEqual(await d.texts(), ALL.filter((t) => t || second.length));
+    }
+  });
+
+  await check('a chapter that is saved alone never takes the file of another, neither by its number nor by its title', async () => {
+    for (const title of ['Two', 'Three']) {
+      const d = await besideItsNumber();
+      await saveManuscriptChapter(d.dir, d.id, 2, { title, text: 'Second, again.\n' });
+      assert.deepEqual(await d.texts(), ['First.', 'Second, again.', 'Third.'], title);
+      assert.equal(await fs.readFile(path.join(d.at, '02-three.md'), 'utf8'), 'Third.\n');
+    }
+  });
+
+  await check('a file whose name you wrote in other letters, small for capital, is one chapter where the system sees no difference', async () => {
+    const dir = path.join(root, String((made += 1)));
+    await ensureArchiveLayout(dir);
+    const { manuscript: { id } } = await createManuscript(dir, { title: 'Coast' });
+    const at = path.join(dir, 'manuscripts', id), file = path.join(at, 'manuscript.json');
+    await saveDraft(dir, id, { base: {}, order: [{ n: 1, title: 'One' }], texts: { '01': 'First.\n' } });
+    const meta = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...meta, nextN: 3, chapters: [...meta.chapters, { id: `${id}/02`, manuscriptId: id, n: 2, title: 'Prologue', file: 'Prologue.md' }] }));
+    await fs.writeFile(path.join(at, 'prologue.md'), 'Before it all.\n');
+    const theSame = await fs.readFile(path.join(at, 'Prologue.md')).then(() => true, () => false);
+    const { manuscript: { chapters }, texts } = await getDraft(dir, id);
+    const found = (await loadArchive(dir)).manuscripts.find((m) => m.id === id).chapters.map((c) => [c.n, c.text.join()]);
+    if (theSame) {
+      assert.deepEqual(chapters.map((c) => [c.n, texts[`0${c.n}`].text.trim()]), [[1, 'First.'], [2, 'Before it all.']]);
+      assert.deepEqual(found, [[1, 'First.'], [2, 'Before it all.']], 'and the search finds it once');
+    } else assert.equal(chapters.length, 3);
   });
 
   await check('a chapter that is saved alone mends a count that was taken from a date', async () => {

@@ -20,6 +20,7 @@ import {
   thinBackups,
   runScheduledBackupIfDue,
   startBackupScheduler,
+  whyNotWritten,
 } from '../server/export/backup.mjs';
 import { loadArchive } from '../server/archive.mjs';
 import { closeEventStreams, subscribeArchiveEvents } from '../server/events.mjs';
@@ -1403,6 +1404,31 @@ try {
       setTimeout(reject, 5000, new Error('nobody was told')).unref();
     }).finally(() => { stopBackupScheduler(archive); closeEventStreams(archive); });
     assert.deepEqual(heard, [{ kind: 'backup', action: 'failed', id: '', last }]);
+  });
+
+  await check('a backup folder that was renamed is not made anew, and what goes wrong is said plainly', async () => {
+    const archive = path.join(rootTmp, 'renamed-archive'), folder = path.join(rootTmp, 'renamed-backups'), away = folder + ' of mine', tomorrow = new Date(Date.now() + 864e5);
+    await writeFileEnsuringDir(path.join(archive, 'state.json'), '{}\n');
+    await updateBackupSettings(archive, { enabled: true, folder });
+    assert.equal((await runScheduledBackupIfDue(archive)).ran, true, 'the first one makes its folder');
+    await fs.rename(folder, away);
+    await assert.rejects(runScheduledBackupIfDue(archive, { now: tomorrow }), { statusCode: 409, message: 'The folder is not there.' });
+    await assert.rejects(fs.stat(folder), { code: 'ENOENT' }, 'an empty folder of the old name hides that it is gone');
+    await fs.writeFile(folder, 'a file of that name');
+    await assert.rejects(runScheduledBackupIfDue(archive, { now: tomorrow }), { statusCode: 409, message: 'The folder is not there.' });
+    await updateBackupSettings(archive, { folder: away });
+    assert.equal((await runScheduledBackupIfDue(archive, { now: tomorrow })).ran, true, 'chosen under its new name it goes on');
+    assert.equal((await listBackups(away)).length, 2);
+    const at = path.join(away, 'one.zip'), fail = (code, p) => whyNotWritten(Object.assign(new Error(code + ': as the system says it'), { code, path: p }), at).message;
+    assert.deepEqual([fail('ENOSPC'), fail('EACCES', at), fail('EACCES', path.join(archive, 'state.json'))], ['The disk is full.', 'Nothing can be written in the folder.', 'EACCES: as the system says it']);
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      await fs.chmod(away, 0o555);
+      try {
+        await assert.rejects(createArchiveBackup(archive, { destDir: away, timestamped: true }), { statusCode: 403, message: 'Nothing can be written in the folder.' });
+      } finally {
+        await fs.chmod(away, 0o755);
+      }
+    }
   });
 
   await check('exFAT/FAT32 without hardlinks: restore falls back cleanly when fs.link throws ENOTSUP/EINVAL/EPERM/ENOSYS', async () => {
