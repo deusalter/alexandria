@@ -31,21 +31,29 @@ export function range(main) {
   /** Gives the empty side back to the list, or takes it. */
   const aside = (yes) => leaf.parentElement?.classList.toggle('has-range', !yes);
   /** Where a note ends. Notes out of sight are laid out this once, to know their true height, and keep it. */
-  function measure(rows, top) {
-    const fresh = rows.filter((r) => !feet.has(r)); for (const r of fresh) r.style.contentVisibility = 'visible'; const boxes = fresh.map((r) => r.getBoundingClientRect());
+  function measure(rows) {
+    const fresh = rows.filter((r) => !feet.has(r)); for (const r of fresh) r.style.contentVisibility = 'visible';
+    const boxes = fresh.map((r) => r.getBoundingClientRect()), top = list.getBoundingClientRect().top - list.scrollTop; // read last: the browser may have moved the list for the heights above
     fresh.forEach((r, i) => { feet.set(r, boxes[i].bottom - top); r.style.containIntrinsicHeight = boxes[i].height - pad + 'px'; r.style.contentVisibility = ''; });
+  }
+  /** Does something that gives notes other heights, and leaves the first one in sight where it stands. */
+  function held(change) {
+    const at = () => list.getBoundingClientRect().top, first = list?.scrollTop > 0 && [...list.querySelectorAll('a.fp-row')].find((r) => r.getBoundingClientRect().bottom > at()), was = first && first.getBoundingClientRect().top - at();
+    if (!first) return change();
+    list.style.overflowAnchor = 'none'; change();
+    const off = first.getBoundingClientRect().top - at() - was; if (Math.abs(off) > .5) list.scrollTop += off; list.style.overflowAnchor = '';
   }
   function forget() { if (!list) return; for (const r of list.querySelectorAll('a.fp-row')) if (feet.has(r)) r.style.containIntrinsicHeight = ''; feet = new WeakMap(); }
   function draw(anew) {
     if (!here()) return stop();
     if (!list?.isConnected) return clear(); if (!all) return void look();
-    if (anew !== false) { clear(); forget(); } // else there are only more notes than before, under the others
+    if (anew !== false) clear(); // else there are only more notes than before, under the others, or it is another light
     const u = kit.scale, title = list.querySelector('.ns-title'), rows = [...list.querySelectorAll(`:scope > a.fp-row[href^="${HOME}"]`)]; if (!rows.length) return clear();
     aside(false); const left = parseFloat(getComputedStyle(list, '::before').left), w = list.clientWidth - left;
     if (!(w > 120)) return clear(); // a small window has the list alone
     if (title.clientWidth < 4.2 * parseFloat(getComputedStyle(title).fontSize)) { aside(true); return clear(); } // and so has one with very large letters
     pad ||= parseFloat(getComputedStyle(rows[0]).paddingTop) + parseFloat(getComputedStyle(rows[0]).paddingBottom);
-    const night = root.dataset.light === 'night', top = list.getBoundingClientRect().top - list.scrollTop; measure(rows, top);
+    const night = root.dataset.light === 'night'; held(() => { if (anew !== false) forget(); measure(rows); });
     const about = rows.map((row) => { let it = known.get(row); if (!it) { const path = pathOf(row), { size = 0, from = 0 } = all.get(path) || {}; known.set(row, it = { path, from, size: letters(size, row.querySelector('.fp-opening')?.textContent || row.querySelector('b').textContent) }); } return it; });
     const longest = about.reduce((most, r) => Math.max(most, r.size), 1);
     const hills = about.map(({ path, from, size }, i) => {
@@ -57,7 +65,7 @@ export function range(main) {
     sheet = kit.h('div', { class: 'p-range', 'aria-hidden': 'true', style: { left: left + 'px', width: w + 'px', height: h + 'px' } });
     sheet.hills = hills; sheet.longest = longest;
     // Of the sheet that was there the bands stay that look as they did: those well above the first of the new notes.
-    const same = old && old.longest === longest && old.style.width === sheet.style.width ? hills[old.hills.length - 1].foot - 420 * u : 0;
+    const same = old && old.ink.night === night && old.longest === longest && old.style.width === sheet.style.width ? hills[old.hills.length - 1].foot - 420 * u : 0;
     for (const band of [...old?.children || []]) if (band.from + BAND < same) sheet.append(band);
     sheet.has = new Set([...sheet.children].map((band) => band.from)); sheet.ink = { w, u, night }; sheet.high = h;
     list.append(sheet); near();
@@ -66,6 +74,7 @@ export function range(main) {
   let turn = 0;
   function near(go = 2) {
     turn = 0; if (!sheet) return; const top = list.scrollTop, end = Math.min(sheet.high, top + list.clientHeight + 600);
+    for (const band of [...sheet.children]) if (band.from < top - 5 * BAND || band.from > end + 5 * BAND) { sheet.has.delete(band.from); band.remove(); } // far away
     for (let y = Math.max(0, Math.floor((top - 500) / BAND)) * BAND; y < end; y += BAND) {
       if (sheet.has.has(y)) continue; if (!go--) return next();
       const band = kit.h('div', { style: { top: y + 'px', height: Math.min(BAND, sheet.high - y) + 'px' } }); band.from = y; sheet.has.add(y); sheet.append(band); print(band, sheet.hills, sheet.ink);
@@ -83,8 +92,8 @@ export function range(main) {
     try { const got = all || measured((await api('GET', '/api/notes/rows')).rows); if (list !== now) return; all = got; draw(other); } catch { count = -1; aside(true); } // the list has the side until it is drawn again, and then they are asked for again
   }
   const later = () => { clearTimeout(soon); soon = setTimeout(draw, 60); }, resized = () => { const now = list?.clientWidth + ' ' + list?.clientHeight; if (now !== wide) { wide = now; later(); } };
-  const watch = new MutationObserver(look), light = new MutationObserver(() => here() ? draw() : stop()), size = new ResizeObserver(resized);
-  function stop() { has.delete(leaf); watch.disconnect(); light.disconnect(); size.disconnect(); clearTimeout(soon); cancelAnimationFrame(turn); list?.removeEventListener('scroll', next); clear(); forget(); aside(true); }
+  const watch = new MutationObserver(look), light = new MutationObserver(() => here() ? draw(false) : stop()), size = new ResizeObserver(resized);
+  function stop() { has.delete(leaf); watch.disconnect(); light.disconnect(); size.disconnect(); clearTimeout(soon); cancelAnimationFrame(turn); list?.removeEventListener('scroll', next); clear(); if (list?.isConnected) held(forget); aside(true); }
   watch.observe(leaf, { childList: true, subtree: true }); watch.observe(main, { childList: true }); light.observe(root, { attributeFilter: ['data-light', 'data-theme'] });
   document.fonts.ready.then(later); look();
 }

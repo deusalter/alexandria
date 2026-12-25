@@ -18,6 +18,7 @@ try {
   for (let i = 1; i <= 9; i++) put(`Else/N${i}.md`, `To [[Half]], twice to [[Half|it]]${i < 3 ? ', and ![[Élan & Ünter]]' : ''}.`);
   put('Scripts/Kana.md', '氷の上を歩く。'.repeat(100)); put('Scripts/Latin.md', 'Ice on it. '.repeat(64)); // about 700 letters each
   for (let i = 1; i <= 205; i++) put(`Many/L${i}.md`, 'x'.repeat(i));
+  for (let i = 1; i <= 100; i++) put(`Diary/On keeping a diary ${i}.md`, 'The ice has a grain, like wood. '.repeat(i % 3 * 3) + '[[Half]]');
   browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
   const page = await context.newPage(), errors = []; page.on('pageerror', (e) => errors.push(e.message));
@@ -66,6 +67,19 @@ try {
     const [printed, tall, hills] = await few(); must(printed < 6 && tall > 9000 && hills < 205, `${printed} bands on ${tall} pixels, ${hills} hills`);
     await page.evaluate(() => { document.querySelector('.fp').scrollTop = 1e6; }); await waitForCondition(async () => page.evaluate(() => { const fp = document.querySelector('.fp'), at = fp.getBoundingClientRect(); return [...document.querySelectorAll('.p-range canvas')].some((c) => { const r = c.getBoundingClientRect(); return r.top < at.bottom - 60 && r.bottom > at.bottom - 60; }); }), 'the foot is not printed', 5000);
     await page.getByRole('button', { name: '5 more' }).click(); await waitForCondition(async () => (await few())[2] === 205, 'the rest has no hills', 8000);
+  });
+  await runner.check('halfway down a folder the hills stand at their notes and the list stays where it is', async () => {
+    const state = () => page.evaluate(() => { const fp = document.querySelector('.fp'), at = fp.getBoundingClientRect(), rows = [...fp.querySelectorAll('a.fp-row')], first = rows.find((r) => r.getBoundingClientRect().bottom > at.top), sheet = document.querySelector('.p-range'); if (!sheet) return null; const top = sheet.getBoundingClientRect().top;
+      const here = [...sheet.querySelectorAll('canvas')].some((c) => { const r = c.getBoundingClientRect(); return r.top < at.top + 300 && r.bottom > at.top + 300; });
+      return { first: first.querySelector('b').textContent, y: Math.round(first.getBoundingClientRect().top - at.top), off: Math.round(Math.max(...rows.map((r, i) => Math.abs(r.getBoundingClientRect().bottom - top - sheet.hills[i].foot)))), here, rows: rows.length, night: document.documentElement.dataset.light }; });
+    const stays = async (what, before, ready) => { await waitForCondition(async () => { const s = await state(); return s?.here && ready(s); }, what + ': nothing is drawn', 8000); await page.waitForTimeout(400); const s = await state(); must(s.off <= 1, `${what}: a hill is ${s.off} from its note`); must(s.first === before.first && Math.abs(s.y - before.y) <= 2, `${what}: ${JSON.stringify(before)}, and then ${JSON.stringify(s)}`); return s; };
+    const down = async () => { await open('Diary'); await drawn(); await page.evaluate(() => { document.querySelector('.fp').scrollTop = 4800; }); /* at once, so that the notes between were never in sight */ await page.waitForTimeout(400); return state(); };
+    let was = await down(); must(!/ 100$/.test(was.first) && was.off <= 1, 'it did not go down ' + JSON.stringify(was));
+    const link = page.locator('a.fp-row', { hasText: was.first.replace(/\d+$/, (n) => n - 2) }).last(); await link.click(); await page.waitForFunction(() => location.hash.includes('/n/')); await page.waitForSelector('.ns'); await page.goBack(); await page.waitForSelector('.fp > a.fp-row'); await stays('back from a note', was, () => true);
+    was = await down(); await page.evaluate(() => { document.documentElement.dataset.light = 'night'; }); was = await stays('another light', was, (s) => s.night === 'night');
+    was = await down(); fs.writeFileSync(path.join(notes, 'Diary', 'New.md'), 'Written elsewhere.\n'); await stays('a note written elsewhere', was, (s) => s.rows === 101);
+    await page.setViewportSize({ width: 1240, height: 800 }); await page.waitForTimeout(500); must((await state()).off <= 1, 'after another width'); await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(async () => { const fp = document.querySelector('.fp'); for (let y = 0; y < fp.scrollHeight; y += 400) { fp.scrollTop = y; await new Promise(requestAnimationFrame); } }); must(await page.locator('.p-range canvas').count() < 16, 'bands far away stay');
   });
   await runner.check('it changes with the light, and goes with the theme', async () => {
     await open('Quay'); await drawn(); const ink = () => page.evaluate(() => { const c = document.querySelector('.p-range canvas'), d = c?.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; d && i < d.length; i += 4) if (d[i + 3] && d[i + 2] > 150) return [...d.slice(i, i + 3)].join(); return ''; }), day = await ink();
