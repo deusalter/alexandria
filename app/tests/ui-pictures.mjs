@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: the pictures of your graph (ui/js/mind/pictures.js). An agent is asked, sees what it made and mends it; what is left
 // is kept, leafed to, worn until you choose something else, thrown away and had back, handed on and taken in again.
+// What you stop, and what need not wait: ui-pictures-wait.mjs.
 // The agent is a stand-in; the graphs, the server and the files are real.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -193,7 +194,8 @@ try {
     await page.keyboard.press('Delete');
     await paintings(0);
     must(!kept(), `still there: ${kept()}`);
-    await page.click('#toast button');
+    await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
+    await page.evaluate(() => document.querySelector('#toast button').click()); // on a slow machine the word has gone by now
     await middle(MADE.title);
     must(kept() === 'embers-under-glass.jpg,embers-under-glass.json', kept());
   });
@@ -297,35 +299,6 @@ try {
       must((await page.locator('.sh-blank[data-over]').count()) === 0, 'the sheet still lies on it');
     },
   );
-
-  await runner.check('stopped, nothing is kept and the wish is still there', async () => {
-    await page.keyboard.press('Home');
-    const before = kept(),
-      n = await page.evaluate(() => window.asked.length);
-    await page.fill('.sh-blank input.sh-title', 'the sea at night');
-    await page.click('.sh-who button[data-agent=antigravity]');
-    await page.click('.sh-blank >> text=Send it');
-    await asked(n + 1);
-    await page.click('.sh-stop');
-    await page.waitForSelector('.sh-blank:not([data-making])');
-    must((await page.inputValue('.sh-blank input.sh-title')) === 'the sea at night', 'the wish has gone');
-    must(kept() === before, 'something was kept');
-  });
-
-  await runner.check('Paint lays the blank sheet over one of the five, and Wear gives you that one as it is', async () => {
-    await page.click('.sh-blank .choice >> text=Planet');
-    await page.evaluate(() => document.activeElement.blur());
-    await page.waitForTimeout(760);
-    await page.keyboard.press('End');
-    await page.click('.sh[data-here] >> text=Paint');
-    await page.waitForFunction(() => /Pixelfield/.test(document.querySelector('.sh-blank .choice [aria-checked=true]')?.textContent));
-    await page.evaluate(() => document.activeElement.blur());
-    await page.waitForTimeout(760);
-    await page.keyboard.press('End');
-    await page.click('.sh[data-here] >> text=Wear');
-    await page.waitForSelector('#graph-host[data-state=ready][data-graph=pixelfield]');
-    must(/^Pixelfield/.test(await page.locator('.gfoot-which').innerText()), 'its name is not at the foot');
-  });
   must(!errors.length, errors.join(' | '));
 } finally {
   if (browser) await browser.close();
