@@ -9,7 +9,7 @@ import { edge } from '../edge.js';
 import { marksApart } from '../marks.js';
 import { mount as allDays, named } from './all-days.js';
 import { iso, isYours, longDate } from '../mind/daybook.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { changes, forks, together, words } from '../two.js';
 
@@ -197,10 +197,10 @@ export function mount(main, route, ctx) {
     }, 'dy-forget');
     return ask;
   }
-  const empty = (line, ...more) => { strip?.destroy(); strip = null; page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, line), ...more)); };
+  const empty = (line, ...more) => { strip?.destroy(); strip = null; page.replaceChildren(nothing(line, ...more)); };
   async function read(want = route.query.get('v'), given) {
     try { all = await api('GET', '/api/history/page?' + (path ? 'path=' : 'ref=') + encodeURIComponent(path || asked)); }
-    catch (e) { if (!gone) empty('It could not be read', press('Try again', () => { page.replaceChildren(head, tops, scroll, side); read(); }, 'main big')); return; }
+    catch (e) { if (!gone) empty('It could not be read', h('button', { type: 'button', class: 'primary', onclick: () => { page.replaceChildren(head, tops, scroll, side); read(); } }, 'Try again')); return; }
     if (gone) return;
     path = all.path; yours = writer();
     if (all.domain === 'memory' && yours && asked.includes('/')) { // two files of one day may go by the same id: only the one it leads to is written from here
@@ -211,7 +211,7 @@ export function mount(main, route, ctx) {
     if (ofBook()) chapters = await api('GET', '/api/works/' + encodeURIComponent(path.split('/').pop().replace(/\.jsonl$/, '')) + '/texts').then(r => r.texts || [], () => []); // of a book that is gone only the marks are left
     if (gone) return;
     list = changes(all);
-    if (!list.length) return empty('No earlier days yet', h('a', { class: 'mbt main big', href: home() }, ofBook() ? 'Back to the book' : all.currentExists ? 'Back to the page' : 'Notes'));
+    if (!list.length) return empty('No earlier days yet', h('a', { class: 'primary', href: home() }, ofBook() ? 'Back to the book' : all.currentExists ? 'Back to the page' : 'Notes'));
     // A copy like the one before it has no line of its own: the line it belongs to is the one where those words began.
     const nth = new Map(all.versions.map((v, i) => [v.id, i])), first = (nth.has(want) && list.find(v => nth.get(v.id) >= nth.get(want))) || list[0];
     strip?.destroy();

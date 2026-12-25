@@ -10,7 +10,7 @@ import { store } from '../store.js';
 import { fold } from '../match.js';
 import { iso, longDate } from './daybook.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
-import { announce, nowhere, toast } from '../pieces.js';
+import { announce, nothing, nowhere, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
@@ -637,14 +637,7 @@ export async function contents(P) {
     who = await portraits;
   if (!P.page.isConnected) return;
   if (!at || !at.trail.length) {
-    P.leaf.append(
-      h(
-        'div',
-        { class: 'mind-empty' },
-        h('p', null, 'This folder is not here any more.'),
-        h('a', { class: 'mbt main big', href: HOME }, 'Notes'),
-      ),
-    );
+    P.page.append(nothing('This folder is not here any more', h('a', { class: 'primary', href: HOME }, 'Notes')));
     return;
   }
   const year = String(new Date().getFullYear()),
@@ -738,7 +731,7 @@ export async function trash(P) {
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
-  if (!items.length) return P.leaf.append(h('div', { class: 'mind-empty' }, h('h1', null, 'The trash is empty')));
+  if (!items.length) return void P.page.append(nothing('The trash is empty'));
   P.leaf.append(
     h(
       'div',

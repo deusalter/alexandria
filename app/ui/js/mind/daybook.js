@@ -4,7 +4,7 @@ import { A, AGENTS, agentName, api, putWords, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { inDay } from './embed.js';
 import { keeps } from './keeping.js';
@@ -236,14 +236,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   else fill(days);
   scroll.classList.toggle('is-first', writing && at.length === 1); // your first day is a page of its own
   if (!writing && !days.length)
-    scroll.append(
-      h(
-        'div',
-        { class: 'mind-empty' },
-        h('h1', null, only === 'marks' ? 'No marks yet' : 'No notes yet'),
-        h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library'),
-      ),
-    );
+    P.page.append(nothing(only === 'marks' ? 'No marks yet' : 'No notes yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library')));
   // A day two computers wrote on leads to both, and one that has not come whole says so.
   const marks = () => at.forEach(({ row }) => {
     const id = row.dataset.id === 'today' ? own && own.id : row.dataset.id, c = twoOfDay(id), says = row.querySelector('.db-two');

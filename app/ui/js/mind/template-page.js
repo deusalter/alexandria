@@ -3,7 +3,7 @@ import { api } from '../archive.js';
 import { afterYou, onFiles } from '../bus.js';
 import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
 import { comeBack, keeps, leaves, renamed } from './keeping.js';
@@ -82,9 +82,7 @@ async function one(P, path, naming) {
     [{ template: t }, mine] = await comeBack(file(path), () => api('GET', file(path)), () => P.page.isConnected);
   } catch (e) {
     if (!P.page.isConnected) return;
-    P.leaf.append(
-      h('div', { class: 'mind-empty' }, h('p', null, e.status === 404 ? 'This template is not here any more.' : 'This template could not be read.'), h('a', { class: 'mbt main big', href: TEMPLATES }, 'Templates')),
-    );
+    P.page.append(nothing(e.status === 404 ? 'This template is not here any more' : 'This template could not be read', h('a', { class: 'primary', href: TEMPLATES }, 'Templates')));
     return;
   }
   if (!P.page.isConnected) return;

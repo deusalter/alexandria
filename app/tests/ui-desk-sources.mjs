@@ -16,7 +16,7 @@ async function open(sources = [PLATO, YATES], hash = '#sources', books = []) {
   for (const b of books) fs.cpSync(path.join(BOOKS, b), path.join(dir, 'books', b), { recursive: true });
   const server = await startRealServer({ archiveDir: dir, keepArchive: true }); servers.push(server); const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', acceptDownloads: true }); await authenticateContext(c, server);
   const p = await c.newPage(), asked = []; p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); p.on('request', (r) => { if (/^https?:/.test(r.url()) && !r.url().startsWith(server.baseUrl)) asked.push(r.url()); });
-  await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint${hash}`, { timeout: 45000 }); await p.waitForSelector('.page.sources .src, .page.sources .pp-none');
+  await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint${hash}`, { timeout: 45000 }); await p.waitForSelector('.page.sources .src, .page.sources .nothing');
   const kept = (id) => { try { return JSON.parse(fs.readFileSync(path.join(at, id + '.json'), 'utf8')); } catch { return null; } };
   const until = async (fn, what) => { for (let i = 0; i < 200; i++) { if (await fn()) return; await p.waitForTimeout(25); } throw new Error('never: ' + what); };
   return { p, c, kept, until, asked, dir };
@@ -76,7 +76,7 @@ const checks = [
     equal(await p.locator('.src.one:has-text("Art of Memory")').count(), 0, 'and stays away'); ok(kept('plato-phaedrus'), 'the first is back');
   }),
   () => check('an empty page takes a first one, Search finds the way, and Esc goes back', async () => {
-    const { p, until, dir } = await open([], '#sources'); equal(await p.textContent('.pp-none'), 'No sources yet', 'empty'); await p.fill('.pp-find', 'Orality'); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.activeElement.dataset.field === 'author'); await p.keyboard.type('Ong, Walter J.'); await p.keyboard.press('Enter');
+    const { p, until, dir } = await open([], '#sources'); equal(await p.textContent('.pp-list .nothing p'), 'No sources yet', 'empty'); await p.fill('.pp-find', 'Orality'); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.activeElement.dataset.field === 'author'); await p.keyboard.type('Ong, Walter J.'); await p.keyboard.press('Enter');
     const dirs = path.join(dir, 'scholar', 'sources'); await until(() => fs.readdirSync(dirs).some((f) => f.endsWith('.json') && /Ong/.test(fs.readFileSync(path.join(dirs, f), 'utf8'))), 'kept');
     await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.sources', { state: 'detached' }); await p.keyboard.press('Control+k'); await p.keyboard.type('sources'); await p.keyboard.press('Enter'); await p.waitForSelector('.page.sources .src.one'); await p.focus('.pp-find'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForSelector('.page.sources', { state: 'detached' });
   }),
