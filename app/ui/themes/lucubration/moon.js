@@ -17,7 +17,7 @@ export function phaseOf(day) {
 /** How large the large one is under an edge of so many lines, and how far down: smaller as your days grow more, then gone, and never back. It asks for the room each line
     and each name would have on its own, whatever the edge makes of them. */
 export function large({ lines, months, years }, { w, h, u }) {
-  const under = lines < 2 ? 0 : lines * 3.4 + (months * 36 + years * 34) * u, room = h - under - 68 * u, D = Math.round(Math.min(236 * u, w * .62, room));
+  const under = lines < 2 ? 0 : lines * 3.4 + (months * 29 + years * 27) * u, room = h - under - 68 * u, D = Math.round(Math.min(236 * u, w * .62, room));
   return D < 96 * u ? null : { D, top: under + 34 * u + Math.min(room * .5 - D / 2, 116 * u) };
 }
 
