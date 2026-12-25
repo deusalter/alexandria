@@ -64,7 +64,7 @@ try {
     for (const name of ['Third', 'Lights, Coast', 'After']) ok(of(name).marks.join('|') === 'the farolim' && of(name).seen, `${name}: ${JSON.stringify(of(name))}`);
     for (const name of ['Second', 'Before']) ok(of(name).marks.join('|') === 'farolim' && of(name).seen, `${name}: ${JSON.stringify(of(name))}`);
     const order = (a, b) => lines.indexOf(of(a)) < lines.indexOf(of(b)); ok(order('Third', 'Second') && order('After', 'Before'), 'not in this order: ' + lines.map((l) => l.all).join(' / '));
-    await page.locator('#finder .fi-hit', { hasText: 'Third' }).click(); ok(await page.locator('.fi-see mark').allInnerTexts().then((all) => all.join('|')) === 'the farolim', 'beside it: ' + await page.locator('.fi-see').innerText()); await page.keyboard.press('Escape');
+    ok(lines[0].all.includes('Third') && (await page.locator('.fi-see mark').allInnerTexts()).join('|') === 'the farolim', 'beside the first of them: ' + await page.locator('.fi-see').innerText());
   });
   await runner.check('books are added from Search, wherever you are, and you stay there', async () => {
     ok(/^Add books/.test((await type('add bo'))[0]), (await rows()).join(' / '));
