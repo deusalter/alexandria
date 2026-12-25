@@ -8,8 +8,9 @@ async function open(how, media = 'no-preference') {
   await p.addInitScript((how) => {
     const G = WebGL2RenderingContext.prototype, was = {}, done = new WeakSet(), DONE = 0x91b1; window.__waits = []; window.__asked = 0; window.__go = how !== 'held'; window.__half = 0;
     for (const k of ['getExtension', 'getProgramParameter', 'getShaderParameter', 'getProgramInfoLog', 'getShaderInfoLog', 'getUniformLocation', 'getAttribLocation', 'getActiveUniform', 'getActiveAttrib', 'useProgram', 'getError']) was[k] = G[k];
-    if (how === 'none') G.getExtension = function (n) { return n === 'KHR_parallel_shader_compile' ? null : was.getExtension.call(this, n); };
-    G.getProgramParameter = function (p, what) { if (what !== DONE) { if (!done.has(p)) window.__waits.push('getProgramParameter'); return was.getProgramParameter.call(this, p, what); } window.__asked++; const is = window.__go && was.getProgramParameter.call(this, p, what); if (is) done.add(p); return is; };
+    // A card that can say it is told apart from one that cannot by this check, not by the machine it runs on.
+    let can = false; G.getExtension = function (n) { const x = was.getExtension.call(this, n); if (n !== 'KHR_parallel_shader_compile') return x; can = !!x; return how === 'none' ? null : x || { COMPLETION_STATUS_KHR: DONE }; };
+    G.getProgramParameter = function (p, what) { if (what !== DONE) { if (!done.has(p)) window.__waits.push('getProgramParameter'); return was.getProgramParameter.call(this, p, what); } window.__asked++; const is = window.__go && (!can || was.getProgramParameter.call(this, p, what)); if (is) done.add(p); return is; };
     for (const k of ['getProgramInfoLog', 'getUniformLocation', 'getAttribLocation', 'getActiveUniform', 'getActiveAttrib', 'useProgram']) G[k] = function (p, ...more) { if (p && !done.has(p)) window.__waits.push(k); return was[k].call(this, p, ...more); };
     for (const k of ['getShaderParameter', 'getShaderInfoLog', 'getError']) G[k] = function (...a) { window.__waits.push(k); return was[k].apply(this, a); };
     const C = window.CanvasRenderingContext2D.prototype, lay = C.drawImage; C.drawImage = function (...a) { if (this.globalAlpha > 0 && this.globalAlpha < 1 && this.canvas.closest?.('.m-shelf')) window.__half++; return lay.apply(this, a); };
