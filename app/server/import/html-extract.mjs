@@ -690,23 +690,46 @@ function getImageSrcFromNode(node, cssHints = null) {
 }
 
 // A first letter set in a block of its own, over the paragraph it begins (`<div class="initial"><img alt="O"></div>`
-// and then `<p>ld Roger…`), goes to the head of that paragraph: it is the first letter of its first word.
+// or `<div class="initial">O</div>` and then `<p>ld Roger…</p>`), goes to the head of that paragraph: it is the first letter of its first word.
 // times: how often a word stands in the book. twoWords: whether this letter is a word of its own before that one.
 function joinLoneInitial(block, next, cssHints, times, twoWords) {
   const words = (el) => { const first = el.children?.find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim())); return tagName(el) === 'p' || (tagName(el) === 'div' && !!first && (!isElement(first) || /^(?:span|i|em|b|strong|small|big|a)$/.test(tagName(first)))); };
   if (!['div', 'p'].includes(tagName(block)) || !next || !words(next)) return false;
   const inside = (block.children || []).filter((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
-  const letter = inside.length === 1 && isElement(inside[0]) ? inside[0] : null;
-  if (!letter) return false;
+  if (inside.length !== 1) return false;
+  let named = isDropcapNode(block, cssHints);
+  let letter = null;
+  let looseText = false;
+  if (inside[0].type === 'text') {
+    if (!named) return false;
+    const raw = collapseProseWhitespace(inside[0].data);
+    if (!/^[“"‘'«]?\p{Lu}$/u.test(raw)) return false;
+    looseText = true;
+    letter = { type: 'tag', name: 'span', attribs: { class: 'dropcap' }, children: [{ type: 'text', data: raw }] };
+  } else if (isElement(inside[0])) {
+    letter = inside[0];
+    if (isDropcapNode(letter, cssHints)) named = true;
+    // Unwrap up to two single-child wrappers (e.g. `<div class="initial"><span><img alt="O"/></span></div>`)
+    for (let depth = 0; depth < 2 && tagName(letter) !== 'img'; depth++) {
+      const kids = (letter.children || []).filter((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
+      if (kids.length === 1 && isElement(kids[0]) && /^(?:span|a|b|strong|em|i|div)$/.test(tagName(letter))) {
+        letter = kids[0];
+        if (isDropcapNode(letter, cssHints)) named = true;
+      } else {
+        break;
+      }
+    }
+  } else {
+    return false;
+  }
   const image = tagName(letter) === 'img';
-  const named = isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints);
   if (!named && !image) return false;
   const said = collapseProseWhitespace(image ? getAttr(letter, 'alt') : extractPlainTextSimple(letter));
   const rest = extractPlainTextSimple(next).replace(/^[\s“"‘'«]+/, '');
   if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\p{L}/u.test(rest)) return false;
-  // Any picture that is called by one letter is the first of a word, when the paragraph goes on in the middle of one.
-  // Of "T was" too, where the letter left is no word, and stands nowhere else or the book has "it".
-  if (!named && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(/^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
+  // Any picture that is called by one letter (or loose text in a block like `<div class="initial">B</div>`) is the first
+  // of a word only when the paragraph goes on in the middle of one (lowercase or ALL-CAPS), not a Title-Case label/section.
+  if ((!named || looseText) && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(!looseText && /^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
   // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
   if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
@@ -776,6 +799,9 @@ const readingText = (n) => n.type === 'text' ? n.data || '' : (n.children || [])
 // Note: Footnote marker text is KEPT in `text` with exact `[markerStart, markerEnd)` offsets,
 // so `epub.mjs` strips it ONLY when the reference actually resolves to a real footnote!
 
+const EAST_CORE_CP_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF01-\uFF60]$/u;
+const EAST_PUNCT_CP_RE = /^[“”‘’—―…]$/;
+
 // twoWords: whether a letter is a word of its own before the word after it, where that is known.
 function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = null } = {}) {
   if (!preserveBreaks) {
@@ -797,6 +823,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
     let pendingSpaceFlags = null;
     let spaceOutsideDropcap = false;
     let spaceBreaksLine = false;   // a source file's own line break after the letter, as often inside a word as not
+    let pendingLineBreak = false;  // any \r or \n seen in the pending whitespace run (for CJK wraps across inline tags)
+    let pendingFromBr = false;     // an explicit <br> break in the pending whitespace run (never collapsed in CJK)
 
     const pushChar = (ch, flags) => {
       const pos = out.length;
@@ -836,6 +864,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
           if (seenNonSpace) {
             pendingSpace = true;
+            if (seg.fromBr) pendingFromBr = true;
+            if (ch === '\n' || ch === '\r') pendingLineBreak = true;
             if (!seg.dropcap) {
               spaceOutsideDropcap = true;
               if (ch === '\n' || ch === '\r') spaceBreaksLine = true;
@@ -854,12 +884,24 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
             // Do not insert a spurious space right after a dropcap letter before the rest of the word
             // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
             // A letter that is a word of its own keeps the space the source has after it: "A wonderful", "I was".
-            // Where the source breaks its line there, the book's other words say whether it is one: "hope" is a word, "fter" is none.
-            const goesOn = spaceBreaksLine && twoWords ? /^[\p{L}’']+/u.exec(str.slice(i))?.[0] || '' : '';
-            const apart = !spaceBreaksLine || (goesOn !== '' && twoWords(out.at(-1), goesOn));
-            const itsOwnWord = spaceOutsideDropcap && apart && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
+            // Where the source breaks its line there, or the letter is a picture, the book's other words say whether it is one.
+            const wordAfter = twoWords ? /^[\p{L}’']+/u.exec(str.slice(i))?.[0] || '' : '';
+            const apart = dropcapDrawn
+              ? (wordAfter !== '' && twoWords(out.at(-1), wordAfter))
+              : (!spaceBreaksLine || (wordAfter !== '' && twoWords(out.at(-1), wordAfter)));
+            const itsOwnWord = spaceOutsideDropcap && apart && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
             const suppressAfterDropcap = !itsOwnWord && dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
-            if (!suppressAfterDropcap) {
+            // A source line break right next to an inline tag (<ruby>, <em>, <span>, <a>) between CJK characters adds no space,
+            // unless the author placed an explicit <br> break there.
+            let suppressEastWrap = false;
+            if (pendingLineBreak && !pendingFromBr && out.length > 0) {
+              const prevCp = out.length >= 2 && (out.charCodeAt(out.length - 1) & 0xfc00) === 0xdc00 ? out.slice(-2) : out.slice(-1);
+              const nextCp = String.fromCodePoint(str.codePointAt(i));
+              suppressEastWrap =
+                (EAST_CORE_CP_RE.test(prevCp) && (EAST_CORE_CP_RE.test(nextCp) || EAST_PUNCT_CP_RE.test(nextCp))) ||
+                (EAST_PUNCT_CP_RE.test(prevCp) && EAST_CORE_CP_RE.test(nextCp));
+            }
+            if (!suppressAfterDropcap && !suppressEastWrap) {
               pushChar(' ', {
                 em: pendingSpaceFlags.em && seg.em,
                 strong: pendingSpaceFlags.strong && seg.strong,
@@ -871,6 +913,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
             pendingSpaceFlags = null;
             spaceOutsideDropcap = false;
             spaceBreaksLine = false;
+            pendingLineBreak = false;
+            pendingFromBr = false;
           }
           seenNonSpace = true;
           pushChar(ch, seg);
@@ -1089,7 +1133,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       if (preserveBreaks) {
         segments.push({ lineBreak: true, indent: state.indent });
       } else {
-        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: 0 });
+        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: 0, fromBr: true });
       }
       return;
     }
@@ -3120,6 +3164,7 @@ export function extractHtmlDocument(html, {
         cssHints: mergedCss,
         sourcePath,
         resolveImage,
+        twoWords,
       });
       if (!rich.text) continue;
       if (isPgLicenseText(rich.text)) {
@@ -3160,8 +3205,20 @@ export function extractHtmlDocument(html, {
       if (!isElement(ch)) continue;
       const t = tagName(ch);
       if (FORBIDDEN_TAGS.has(t)) continue;
-      // What follows it at once: words standing between would be the ones it begins.
-      const after = container.children.slice(at + 1).find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
+      // What follows it at once: words standing between would be the ones it begins,
+      // but empty anchors and page-number markers do not stand in the way.
+      const isSkipBetween = (c) => {
+        if (c.type === 'comment' || (c.type === 'text' && !c.data.trim())) return true;
+        if (!isElement(c)) return false;
+        const cls = getClasses(c);
+        const ep = getEpubType(c);
+        const r = getAttr(c, 'role').trim().toLowerCase();
+        if (cls.includes('pagenum') || cls.includes('pagebreak') || cls.includes('x-ebookmaker-pageno') || ep.includes('pagebreak') || r === 'doc-pagebreak') {
+          return !hasBlockDescendant(c, footnoteNodeSet) && collapseProseWhitespace(extractPlainTextSimple(c)).length <= 16;
+        }
+        return !containsNonDropcapImage(c) && !countElements(c, (el) => tagName(el) === 'img' || tagName(el) === 'svg' || tagName(el) === 'hr') && !collapseProseWhitespace(extractPlainTextSimple(c)) && collectAnchorIds(c).size > 0;
+      };
+      const after = container.children.slice(at + 1).find((c) => !isSkipBetween(c));
       const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
       if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss, times, twoWords)) {
         flushInline();
