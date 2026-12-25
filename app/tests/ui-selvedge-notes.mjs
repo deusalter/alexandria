@@ -1,0 +1,29 @@
+#!/usr/bin/env node
+// Selvedge: a sheet in Notes is a cloth with a woven edge, which is that of its folder, by day and by night.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { equal, ok } from './helpers/bare.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-selvedge-')), errors = [];
+const put = (file, text) => { const at = path.join(dir, file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, text); };
+let srv = null, browser = null, context = null;
+const open = async (hash, wait) => { const p = await context.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=selvedge&light=day&nohint${hash}`, { timeout: 45000 }); await p.waitForSelector(wait); return p; };
+const edge = (p) => p.waitForFunction(() => document.querySelector('.nt-leaf')?.style.getPropertyValue('--sv-band')).then((x) => x.jsonValue());
+
+try {
+  put('memory/notes/Essays/On ponds.md', '# On ponds\n\nStill water.\n'); put('memory/notes/Essays/On ice.md', '# On ice\n\nIt rings.\n'); put('memory/notes/Travel/The ferry.md', '# The ferry\n\nLate again.\n');
+  srv = await startRealServer({ archiveDir: dir, keepArchive: true }); browser = await launchBrowser();
+  context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
+
+  await runner.check('a sheet in Notes has the woven edge of its folder, by day and by night, and no word lies on it', async () => {
+    const p = await open('#human-memory/n/Essays/On%20ponds.md', '.nt-leaf .ns-title'), first = await edge(p);
+    equal(await p.evaluate(() => { const leaf = document.querySelector('.nt-leaf'), wide = parseFloat(getComputedStyle(leaf, '::before').width), from = leaf.getBoundingClientRect().left; return wide > 4 && [...leaf.querySelectorAll('.ns-title, .sheet')].every((e) => e.getBoundingClientRect().left >= from + wide); }), true, 'words clear of the edge');
+    await p.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight()); await p.waitForFunction((was) => { const now = document.querySelector('.nt-leaf')?.style.getPropertyValue('--sv-band'); return document.documentElement.dataset.light === 'night' && now; }, first);
+    const { weave } = await import('../ui/themes/selvedge/band.js'), dyes = (a) => weave(a).dyes.join();
+    equal(dyes('n/Essays/On%20ice.md'), dyes('n/Essays/On%20ponds.md'), 'two notes of one folder'); equal(dyes('f/Essays'), dyes('n/Essays/Deeper/On%20ice.md'), 'a folder and what lies deeper in it'); equal(weave('n/Essays/On%20ice.md'), weave('n/Essays/On%20ice.md'), 'the same every time'); equal(dyes('n/100%.md'), dyes(null), 'a note in no folder, and the daybook');
+    await p.locator('.nc-day', { hasText: 'Daybook' }).click(); await p.waitForSelector('.nt-leaf .db'); ok(await edge(p) !== first, 'the daybook has the edge of Essays'); await p.close();
+  });
+  equal([...new Set(errors)], [], 'errors on the pages');
+} catch (err) { console.log('FAIL ' + (err?.stack || err)); process.exitCode = 1; } finally { await browser?.close(); await srv?.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (runner.finish()) process.exitCode = 1; }
