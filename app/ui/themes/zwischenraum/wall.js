@@ -25,19 +25,23 @@ export function hang(sizes, w, h, u) {
 const SIGNS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu, NO_GAPS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
 /** How long some words are, in letters: a sign of Chinese, Japanese or Korean says as much as three. */
 const letters = (text) => [...text].length + 2 * (text.match(SIGNS)?.length || 0);
-/** How long a note is. The archive counts what stands between spaces, which says nothing where words are written without them: there its beginning, and the size of its file, say it. */
-function length({ opening = '', words = 0, size = 0 } = {}) {
-  const signs = opening.replace(/\s/g, ''), begun = letters(opening); if ((signs.match(NO_GAPS)?.length || 0) < [...signs].length * 0.3) return words * 6;
-  return [...opening].length < 100 ? begun : Math.max(begun, size / new TextEncoder().encode(opening).length * begun);
+const bytes = (text) => new TextEncoder().encode(text).length;
+/** How long a note is, in letters. The archive counts what stands between spaces, which says nothing where words are written without them. There it is estimated: its first paragraph, and as much more as its file is larger than that, its title and its properties. */
+function length({ title = '', opening = '', words = 0, size = 0, hasFrontMatter } = {}) {
+  const signs = opening.replace(/\s/g, ''), begun = letters(opening); if (!signs || (signs.match(NO_GAPS)?.length || 0) < [...signs].length * 0.3) return words * 6;
+  return begun + Math.max(0, size - bytes(opening) - bytes(title) - (hasFrontMatter ? 160 : 8)) * begun / bytes(opening);
 }
 
-/** What the drawing is made of: the notes of the list, how long they are, when you wrote in them, and what links to what. */
+/** What the prints are made of: the notes of the list, how long they are, and when you wrote in them. */
 async function known(folder, paths) {
   const parts = await Promise.all(Array.from({ length: Math.ceil(paths.length / PART) }, (_, i) => api('GET', '/api/notes/list?' + new URLSearchParams({ folder, sort: 'updated', limit: PART, offset: i * PART }))));
-  const by = new Map(parts.flatMap((p) => p.notes).map((n) => [n.path, n])), notes = paths.map((path) => ({ path, title: by.get(path)?.title || '', opening: by.get(path)?.opening || '', long: length(by.get(path)), at: by.get(path)?.mtimeMs || 0 })), at = new Map(paths.map((p, i) => [p, i])), ties = new Set();
-  const { rows } = await api('GET', '/api/notes/rows').catch(() => ({ rows: [] })); // without them the prints hang there all the same, and no thread
-  for (const r of rows) { const a = at.get(r.path); if (a != null) for (const l of r.links) { const b = at.get(l); if (b != null && a !== b) ties.add(Math.min(a, b) + ' ' + Math.max(a, b)); } }
-  return { notes, ties: [...ties].map((t) => t.split(' ').map(Number)) };
+  const by = new Map(parts.flatMap((p) => p.notes).map((n) => [n.path, n])); return paths.map((path) => ({ path, title: by.get(path)?.title || '', opening: by.get(path)?.opening || '', long: length(by.get(path)), at: by.get(path)?.mtimeMs || 0 }));
+}
+/** What links to what among them, each pair once. */
+async function linked(paths) {
+  const here = new Set(paths), pairs = new Map(), { rows } = await api('GET', '/api/notes/rows');
+  for (const r of rows) if (here.has(r.path)) for (const l of r.links) if (l !== r.path && here.has(l)) { const pair = [r.path, l].sort(); pairs.set(pair.join('\n'), pair); }
+  return [...pairs.values()];
 }
 
 /** A note as its page looks from there: its title, the very words it begins with, and as many lines more as it has. What finds no room goes on under the edge. */
@@ -51,7 +55,8 @@ function written(n, x, y, wide, high, u, ink) {
   return [line({ d: `M${x.toFixed(1)} ${y.toFixed(1)}h${Math.min(wide, [...n.title].length * sign * 1.5).toFixed(1)}`, 'stroke-width': sign * 1.9 }), ...(d ? [line({ class: 'z-lines', d, 'stroke-width': sign * 0.8, opacity: 0.72 })] : [])];
 }
 
-function draw(art, { notes, ties }, w, h, u) {
+function draw(art, notes, pairs, w, h, u) {
+  const nth = new Map(notes.map((n, i) => [n.path, i])), ties = pairs.map((p) => p.map((x) => nth.get(x))).filter((t) => t.every((i) => i != null));
   const night = kit.state.light === 'night', most = Math.max(1, ...notes.map((n) => n.long)), { shape } = kit, svg = shape('svg', { width: w, height: h });
   const pin = 4.2 * u, at = hang(notes.map((n) => 0.4 + 0.6 * Math.sqrt(n.long / most)), w, h - pin, u), hole = (p) => [p.x + p.w / 2, pin + p.y + Math.min(pin * 1.3, p.h * 0.12)];
   const wires = shape('g', { class: 'z-ties', style: `--thin: ${Math.max(0.2, Math.min(1, 30 / Math.max(1, ties.length))).toFixed(2)}` }); // many threads are thin ones
@@ -78,16 +83,18 @@ function draw(art, { notes, ties }, w, h, u) {
 /** Hangs the folder that is open beside its list, and again when the list, or the room for it, is another. */
 export function wall(page, folder) {
   const leaf = page.querySelector('.nt-leaf'), side = page.querySelector('.nt-side'), art = kit.h('div', { class: 'z-wall', 'aria-hidden': 'true' }); if (!leaf || !side) return;
-  let got = null, of = '', drawn = '', mark = () => {};
+  let got = null, pairs = [], of = '', drawn = '', mark = () => {};
   const rows = () => [...leaf.querySelectorAll('a.fp-row')], here = () => leaf.querySelector('a.fp-row:is(:hover, :focus-visible)');
   const point = () => { const row = here(); mark(row ? pathOf(row) : null); };
   const show = () => {
     const w = side.clientWidth, h = side.clientHeight - parseFloat(getComputedStyle(art).top || 0) - 28 * kit.scale, key = of + w + ' ' + h; if (!got || !w || h < 80 || key === drawn) return;
-    drawn = key; mark = draw(art, got, w, h, kit.scale); point();
+    drawn = key; mark = draw(art, got, pairs, w, h, kit.scale); point();
   };
   const look = async () => {
     const paths = rows().map(pathOf).filter(Boolean), name = paths.join('\n'); if (paths.length < 2 || page.querySelector('.fp.cs')) { of = ''; got = null; drawn = ''; art.replaceChildren(); return; } // portraits hang there by themselves
-    of = name; const now = await known(folder, paths).catch(() => null); if (of === name && now && art.isConnected) { got = now; drawn = ''; show(); }
+    of = name; const now = await known(folder, paths).catch(() => null); if (of !== name || !now || !art.isConnected) return;
+    got = now; drawn = ''; show(); // the threads there were stay until the new ones come, and the prints wait for neither
+    const ties = await linked(paths).catch(() => []); if (of === name && art.isConnected && ties.join('\n') !== pairs.join('\n')) { pairs = ties; drawn = ''; show(); }
   };
   side.append(art); new ResizeObserver(show).observe(side); new MutationObserver(look).observe(leaf, { childList: true, subtree: true });
   for (const e of ['pointerover', 'pointerout', 'focusin', 'focusout']) leaf.addEventListener(e, () => requestAnimationFrame(point));
