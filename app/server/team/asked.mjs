@@ -308,6 +308,7 @@ export async function renamedInAsked(archiveDir, from, to) {
     if (ids.length) await locked(archiveDir, ms, async () => { for (const id of ids) {
       const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue; if (r.about?.path) r.about.path = now(r.about.path);
       for (const e of [...r.changes, ...r.pages, ...r.gone.filter((g) => g.state !== 'made')]) if (e.path) { const was = e.path; e.path = now(was); if (e.ref) e.ref = ref(e.ref); for (const k of ['where', 'title']) if (e[k] === stem(was)) e[k] = stem(e.path); }
+      for (const s of (r.found || []).flatMap((f) => [f.first, f.second])) if (s?.ref?.startsWith('note:')) { const was = s.ref.slice(5); s.ref = ref(s.ref); if (s.path) s.path = now(s.path); if (s.where === stem(was)) s.where = stem(s.ref); }
       if (r.within) { r.within.notes = (r.within.notes || []).map(now); for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref); } if (r.state === 'running') r.moved = [...(r.moved || []), [from, to]];
       if (JSON.stringify(r) !== old) await keep(archiveDir, ms, r);
     } });
