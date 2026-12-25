@@ -4,10 +4,14 @@ import { stands } from '../desk/passage.js';
 
 export const known = (c) => (c.now ? [c, { ...c, ...c.now }, { ...c, before: c.now.before }, { ...c, after: c.now.after }] : [c]);
 const letters = (s) => (s.match(/[\p{L}\p{N}]/gu) || []).length, once = (text, s) => { const i = text.indexOf(s); return i >= 0 && text.indexOf(s, i + 1) < 0 ? i : -1; };
-/** Where these words (its own, or those it took the place of) stand; -1 when they do not. Where no word is left, the place is known by what stands on both sides of it, or on one side by enough of it. */
+/** Where these words (its own, or those it took the place of) stand; -1 when they do not. Where no word is left, the place is known by what stands on both sides of it, or on one side by enough of it: but not when the other words, those of before or those it put there, are there already. */
 export function placeOf(text, c, words) {
   if (letters(words)) { for (const k of known(c)) { const i = stands(text, { ...k, words }); if (i >= 0) return i; } return -1; }
+  const other = (words === c.instead ? c.words : c.instead) || '', core = other.trim(), next = (i) => letters(core) > 0 && (text.slice(i + words.length).trimStart().startsWith(core) || text.slice(0, i).trimEnd().endsWith(core));
+  const there = (i) => next(i) || (core.length > 24 && [core.slice(0, 24), core.slice(-24)].some((s) => text.slice(Math.max(0, i - other.length - 48), i + words.length + other.length + 48).includes(s)));
   const sides = known(c).map((k) => [k.before.slice(-24), k.after.slice(0, 24)]);
-  for (const [l, r] of sides) { const i = letters(l + r) ? once(text, l + words + r) : -1; if (i >= 0) return i + l.length; }
-  for (const [l, r] of sides) { const i = letters(l) > 11 ? once(text, l + words) : -1, j = letters(r) > 11 ? once(text, words + r) : -1; if (i >= 0) return i + l.length; if (j >= 0) return j; } return -1;
+  for (const [l, r] of sides) { const i = letters(l + r) ? once(text, l + words + r) : -1; if (i >= 0 && !next(i + l.length)) return i + l.length; }
+  for (const [l, r] of sides) {
+    const i = letters(l) > 11 ? once(text, l + words) : -1, j = letters(r) > 11 ? once(text, words + r) : -1; if (i >= 0 && !there(i + l.length)) return i + l.length; if (j >= 0 && !there(j)) return j;
+  } return -1;
 }
