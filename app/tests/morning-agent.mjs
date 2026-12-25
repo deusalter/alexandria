@@ -178,6 +178,8 @@ try {
     put('state.json', { ...was, 'place.w-sea': sea }); let { text } = await morningBrief(dir); assert.match(text, /The Sea, A\. Writer/, 'the only one you opened');
     put('state.json', { ...was, 'place.w-sea': sea, 'place.w-shore': { textId: 't-shore-1', block: 't-shore-1:1', at: 0, book: .4 } }); ({ text } = await morningBrief(dir)); assert.ok(/The Shore, B\. Writer/.test(text) && !/The Sea, A\. Writer/.test(text), text.slice(0, 600));
     put('state.json', { ...was, 'place.w-sea': { ...sea, book: .5 }, 'place.w-shore': { textId: 't-shore-1', block: 't-shore-1:1', at: 0, book: .4 } }); ({ text } = await morningBrief(dir)); assert.match(text, /The Sea, A\. Writer/, 'the one you were last in');
+    const guide = 'w-guide'; put(`books/${guide}/meta.json`, { id: guide, title: 'The Guide', author: 'Nobody', guide: '1', textIds: ['t-guide-1'] }); put(`books/${guide}/text/001.json`, { id: 't-guide-1', workId: guide, n: 1, title: 'Keys', blocks: [{ id: 't-guide-1:1', n: 1, kind: 'p', text: 'Press a key.' }] });
+    put('state.json', { ...was, 'place.w-sea': sea, ['place.' + guide]: { textId: 't-guide-1', block: 't-guide-1:1', at: 0, book: .2 } }); ({ text } = await morningBrief(dir)); assert.ok(!/The Guide/.test(text) && /The Sea, A\. Writer/.test(text), 'the guide is not a book you are in');
   });
 
   await check('of a book of scanned pages no words are sent until they have been read out of the pictures', async () => {

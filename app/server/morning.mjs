@@ -98,10 +98,10 @@ const rests = (state, kind, ...keys) => state.morning?.page?.rests?.[kind] === J
 
 /** The book you are in: the one you were last in, or, when you have read that to its end, the one you were in before it that you have not (ui/js/morning.js). Without any, the last one still. */
 async function stillReading(archiveDir, archive, state, was) {
-  const through = (w) => { const at = state[`place.${w.id}`]?.book, said = state[`said.${w.id}`] || null; return finished(howFar(w, at, said), at, said); };
+  const through = (w) => { const at = state[`place.${w.id}`] || null, said = state[`said.${w.id}`] || null; return finished(howFar(w, at?.book, said), at, said); };
   if (!through(was)) return was;
-  const { keys } = (await getStateWithMeta(archiveDir)).meta, been = (w) => keys[`place.${w.id}`] || 0;
-  return archive.works.filter((w) => state[`place.${w.id}`] && !through(w)).sort((a, b) => been(b) - been(a))[0] || was;
+  const { keys } = (await getStateWithMeta(archiveDir)).meta, been = (w) => keys[`place.${w.id}`] || 0, marked = new Set((archive.annotations || []).map((a) => a.workId));   // the guide is one of your books once you have marked something in it
+  return archive.works.filter((w) => state[`place.${w.id}`] && (!w.guide || marked.has(w.id)) && !through(w)).sort((a, b) => been(b) - been(a))[0] || was;
 }
 
 /** Everything the page can be made of, as { kind, ref, title, text }, with the same text as `runs`, which say where its words stand (morning-words.mjs): nothing you keep from agents is in it. asked: you asked for the page, so what rests is there too. */

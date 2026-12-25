@@ -21,7 +21,7 @@ export function tell(w) {
   const word = readOn(w), said = howFar(had, placeIn(w), word); Object.assign(w, said); came.set(w, { had, said });
 }
 /** You are through with it: opening it is reading it again, from its beginning. */
-export const through = w => { tell(w); return finished(w, placeIn(w), store.get('said.' + w.id, null)); };
+export const through = w => { tell(w); return finished(w, store.get('place.' + w.id, null), store.get('said.' + w.id, null)); };
 /** Every book does. */
 export const tellAll = () => A.works.forEach(tell);
 on('archive:changed', tellAll);

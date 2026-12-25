@@ -3,8 +3,9 @@ const BEGUN = .005, DONE = .97, MOVED = .01; // of the whole book: a look at its
 
 /** Whether you have read on since you said it, or turned back: then it is over, also when you come by there again. */
 export const movedOn = (place, said) => Math.abs((place ?? 0) - (said.at ?? 0)) >= MOVED;
-/** Whether you have come to its end, or have said that you have read it and not read on since. It is given what howFar is. */
-export const finished = ({ status }, place, said = null) => /^read$/i.test(status || '') && ((place ?? 0) >= DONE || (said?.status === 'read' && !said.over && !movedOn(place, said)));
+/** Whether you stand on its last page (place, as the Reader keeps it: { book, end }), or have said that you have read it and not read on since. DONE is
+    not enough: in a long book that leaves many pages. */
+export const finished = ({ status }, place, said = null) => /^read$/i.test(status || '') && (!!place?.end || place?.book >= .9999 || (said?.status === 'read' && !said.over && !movedOn(place?.book, said)));
 /** { status, progress } of a book. It is given what the archive says, how far in it you are, and what you said last, with where you were.
     What you say is written into the book too. If that says something else now, something else wrote it later, and that counts. */
 export function howFar({ status = 'unread', progress = 0 }, place, said = null) {
