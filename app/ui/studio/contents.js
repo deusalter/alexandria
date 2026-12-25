@@ -5,7 +5,7 @@ import { EditorSelection } from '../vendor/codemirror/state.js';
 import { h } from '../reader/set.js';
 import { lay, mark as only } from './rows.js';
 import { beginIn, writeIn } from './blank.js';
-import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, propsEnd, reach, remove, rename, scenes, section, sectionOf, sections } from './text.js';
+import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, propsEnd, reach, remove, rename, scenes, section, sectionOf, sections, UNTITLED } from './text.js';
 import { carryScene } from './carry.js';
 import { shownName, spoken } from './setting.js';
 
@@ -13,7 +13,8 @@ import { shownName, spoken } from './setting.js';
 export function makeContents(o) {
   const { view, draft } = o, st = () => view.state; let open = false, rows = [], on = 0, from = null, was = null, wait = 0, drag = null, trail = [];
   const field = (cls, name, more = {}) => h('input', { type: 'text', class: 'pp-field ' + cls, placeholder: name, autocomplete: 'off', ...more });
-  const title = field('pp-book', 'Title of the manuscript', { onchange: () => { const t = title.value.trim(), now = () => { title.value = o.meta().title; }; if (!t) now(); else if (t !== o.meta().title) draft.patch({ title: t }).catch(() => { if (title.value.trim() === t) now(); o.say('The title could not be saved.'); }); } });
+  const titled = () => o.meta().title === UNTITLED ? '' : o.meta().title;
+  const title = field('pp-book', 'Title of the manuscript', { placeholder: UNTITLED, 'aria-label': 'Title of the manuscript', onchange: () => { const t = title.value.trim(), now = () => { title.value = titled(); }; if (!t) now(); else if (t !== o.meta().title) draft.patch({ title: t }).catch(() => { if (title.value.trim() === t) now(); o.say('The title could not be saved.'); }); } });
   const unkept = () => { later(); o.say('The number could not be saved.'); }, goal = (name, get, set) => { const el = h('input', { type: 'text', inputmode: 'numeric', class: 'pp-goal', 'aria-label': name, title: name, 'aria-description': '', placeholder: '–', onchange: () => { const n = parseInt(el.value.replace(/[^\d]/g, ''), 10); set(n > 0 ? n : null); el.value = n > 0 ? o.num(n) : ''; }, onfocus: () => el.select() }); el.sync = () => { if (document.activeElement !== el) el.value = get() ? o.num(get()) : ''; }; return el; };
   const count = h('span'), day = h('span'), bookGoal = goal('Words you want in the whole', () => o.goals().words, (n) => o.want(n ? { targetWords: n } : { targetWords: null, targetDate: null }).then(later, unkept)), dayGoal = goal('Words you want in a day', () => o.goals().day, (n) => o.want({ dayTarget: n }).then(later, unkept)),
     by = h('input', { type: 'date', class: 'pp-goal pp-date', 'aria-label': 'The day you want it by', title: 'The day you want it by', 'aria-description': '', onfocus: () => { asked = o.goals().until || null; }, onchange: () => { if (whole()) by.keep(); }, onblur: () => { if (whole()) by.keep(); else by.value = o.goals().until || ''; } }), until = h('span', { class: 'pp-until' }, ' by ', by);
@@ -69,7 +70,7 @@ export function makeContents(o) {
     }
     lay(list, [...out, gap]); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && !r.inner); choose(Math.max(0, at), keep ? 'nearest' : null); sums();
   }
-  function sums() { count.textContent = o.num(o.total()) + ' words'; day.textContent = o.today() === null ? '–' : o.num(o.today()); for (const g of [bookGoal, dayGoal, chapterGoal]) g.sync(); const { words, until: d, day: own } = o.goals(), due = o.share(); until.hidden = !words; if (document.activeElement !== by) by.value = d || ''; by.classList.toggle('none', !d); dayGoal.placeholder = !own && due ? o.num(due) : '–'; if (document.activeElement !== title) title.value = o.meta().title; }
+  function sums() { count.textContent = o.num(o.total()) + ' words'; day.textContent = o.today() === null ? '–' : o.num(o.today()); for (const g of [bookGoal, dayGoal, chapterGoal]) g.sync(); const { words, until: d, day: own } = o.goals(), due = o.share(); until.hidden = !words; if (document.activeElement !== by) by.value = d || ''; by.classList.toggle('none', !d); dayGoal.placeholder = !own && due ? o.num(due) : '–'; if (document.activeElement !== title) title.value = titled(); }
   function choose(i, into = 'nearest') {
     if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); on = i; only(rows, on); const r = rows[on], last = trail.at(-1); if (last?.doc === st().doc) last.key = r.key; list.setAttribute('aria-activedescendant', r.el.id); if (into) r.el.scrollIntoView({ block: into });
     card.hidden = !!r.inner; if (card.hidden) return; const ch = r.s.kind === 'chapter', m = draft.more.get(r.s.n); if (document.activeElement !== name) name.value = r.s.title; name.placeholder = o.generic(r.i, st()); about.hidden = long.parentNode.hidden = !ch; if (document.activeElement !== about) about.value = (ch && m?.summary) || ''; if (ch) long.textContent = o.num(o.words(r.s)) + ' words'; chapterGoal.sync(); names.sync();
