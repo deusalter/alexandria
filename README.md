@@ -12,7 +12,7 @@ Needs Node 22.13 or newer; on a Mac, `npm` for `npm.cmd`. Everything stays on th
 cd app
 npm.cmd install      (first time only)
 npm.cmd run seed     ten public-domain books to start with
-npm.cmd start        then open the address it prints
+npm.cmd start        then open the address it prints after "Open"
 npm.cmd run desktop  in a window of its own, with the archive in your Documents
 ```
 
