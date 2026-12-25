@@ -15,7 +15,7 @@ export function mount(main, route, ctx) {
   const projectId = !isMs && /^[a-z0-9][a-z0-9._-]*$/i.test(arg) ? arg : null;
   if ((isMs && !ms?.title) || (arg && !ms?.title && !projectId)) { ctx.go('#studio', { replace: true }); return {}; }
   let page = null, dead = false; makeQuestions({ host: main, api, slot, coming, ...(ms?.title ? { ms } : { projectId }), bookOf: bookName, draftTitle: (id) => A.get(id)?.title || null, store, works: A.works || [], agentName, agents: AGENTS, hear: askServer, go: ctx.go,
-    chapter: async (id) => { await openChapter(id); return { blocks: A.get(id)?.blocks || [] }; }, toast: (text, undo) => toast(text, undo ? 6000 : 4000, undo ? { label: 'Undo', run: undo } : null) }).then((p) => { page = p; if (dead) p.destroy(); });
+    marked: (e) => A.annotations.filter((a) => a.quote && a.textId === e.textId).map((a) => a.quote), chapter: async (id) => { await openChapter(id); return { blocks: A.get(id)?.blocks || [] }; }, toast: (text, undo) => toast(text, undo ? 6000 : 4000, undo ? { label: 'Undo', run: undo } : null) }).then((p) => { page = p; if (dead) p.destroy(); });
   ctx.onKey(['Escape'], () => ctx.back());
   /** Another light or theme is the stylesheet's affair: it stays as it is, with what you are writing. */
   const again = () => { const same = !!page && state.route.surface === 'questions' && state.route.arg === route.arg; if (same) page.look(); return same; };
