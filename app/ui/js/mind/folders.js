@@ -712,7 +712,7 @@ export async function trash(P) {
       items.map((t, i) => {
         const day = t.at ? when(t.at) : '',
           say = day === last ? '' : day,
-          words = t.isDir ? (t.holds || []).join(', ') : t.opening && opening(t.opening),
+          words = t.isDir ? (t.holds || []).join(', ') : /[\p{L}\p{N}]{2}|\p{Lo}/u.test(t.opening) && opening(t.opening), // a single letter says nothing
           days = t.originalPath && !t.isDir && isNote(t.originalPath) && h('a', { class: 'word', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days');
         last = day;
         return h(
