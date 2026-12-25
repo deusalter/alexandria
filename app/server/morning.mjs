@@ -58,7 +58,7 @@ const round = (s, at, room) => { const from = at > room ? s.indexOf(' ', at - ro
 const hash = (s) => { let n = 7; for (const c of s) n = (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0; return n >>> 3; };
 const theState = async (archiveDir) => (await getState(archiveDir)).state || {};
 /** Where you are in your draft and your book: when this changes, a page made earlier may be made again. */
-const stands = (state) => JSON.stringify([state['last.studio'] ?? null, state['last.reader'] ?? null, ...Object.keys(state).filter((k) => k.startsWith('place.')).sort().map((k) => [k, state[k]?.textId ?? state[k]?.n ?? null, state[k]?.block ?? null, state[k]?.at ?? null])]);
+const stands = (state) => JSON.stringify([...(state['last.note'] ? [state['last.note']] : []), state['last.studio'] ?? null, state['last.reader'] ?? null, ...Object.keys(state).filter((k) => k.startsWith('place.')).sort().map((k) => [k, state[k]?.textId ?? state[k]?.n ?? null, state[k]?.block ?? null, state[k]?.at ?? null])]);
 
 /** A chapter without your notes to yourself, and without the paragraphs that quote something you keep from agents. What is taken out keeps its place until `closed`. */
 function forAgents(body, open) {
@@ -69,15 +69,22 @@ function forAgents(body, open) {
   // Each is found in the words as they stand: a note may begin in a paragraph that is left out, and end below it.
   return struck(body, NOTES).replace(/[^\0]+/g, (part, at) => quoted.slice(at, at + part.length));
 }
+/** What stands in a chapter and is not its words: a caption is not read on from, and neither is a heading. */
+const NOT_WORDS = /^(h|image|table|break|pdf-page|chapter-marker)$/;
+/** The paragraph you are at in a chapter: the one under it, if you stopped at a picture or a heading, or have only just opened it. */
+function paragraphAt(blocks, place) {
+  const at = Math.max(0, blocks.findIndex((b) => b.id === place?.block)), words = (b) => b.text && !NOT_WORDS.test(b.kind);
+  const under = blocks.findIndex((b, i) => i >= at && words(b));
+  return under < 0 ? { at, here: blocks.slice(0, at).reverse().find(words) } : { at: under, here: blocks[under] };
+}
 /** Whether words lie further on in a book you have opened than where you stopped in it. What you marked you have read. No agent sets such a passage on your page, made ahead or asked for. */
 const furtherOn = (archive, state) => ({ ref, quote } = {}) => {
   const texts = archive.texts || [], text = texts.find((t) => (t.blocks || []).some((b) => b.id === ref)), last = String(state['last.reader'] || '');
   if (!text) return false;
-  const book = texts.filter((t) => t.workId === text.workId).sort((a, b) => a.n - b.n), place = state[`place.${text.workId}`];
+  const book = texts.filter((t) => t.workId === text.workId), place = state[`place.${text.workId}`];
   const begun = book.find((t) => t.id === place?.textId) || book.find((t) => t.id === last) || (last === text.workId ? book[0] : null);
   if (!begun || (archive.annotations || []).some((a) => a.target === ref && whole(a.quote || '', String(quote || '').trim()))) return false;
-  const nth = (t, id) => Math.max(0, t.blocks.findIndex((b) => b.id === id));
-  return text === begun ? nth(text, ref) > nth(text, place?.block) : book.indexOf(text) > book.indexOf(begun);
+  return text === begun ? text.blocks.findIndex((b) => b.id === ref) > paragraphAt(text.blocks, place).at : book.indexOf(text) > book.indexOf(begun);
 };
 /** The same for whoever checks a page you asked for (server/arrange.mjs, server/agents/threads.mjs): null when no passage is set on it. */
 export async function unreadIn(archiveDir, directives) {
@@ -85,13 +92,18 @@ export async function unreadIn(archiveDir, directives) {
   return sets ? furtherOn(...(await Promise.all([loadArchive(archiveDir), theState(archiveDir)]))) : null;
 }
 
-/** Everything the page can be made of, as { kind, ref, title, text }, with the same text as `runs`, which say where its words stand (morning-words.mjs): nothing you keep from agents is in it. */
-async function gather(archiveDir, archive, state, day) {
+/** Whether you stopped at a place mornings ago and have not been there since: the page has let it rest (ui/js/morning.js), and so does one made ahead. */
+const rests = (state, kind, ...keys) => state.morning?.page?.rests?.[kind] === JSON.stringify(keys.map((k) => state[k] ?? null));
+
+/** Everything the page can be made of, as { kind, ref, title, text }, with the same text as `runs`, which say where its words stand (morning-words.mjs): nothing you keep from agents is in it. asked: you asked for the page, so what rests is there too. */
+async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   const privacy = await buildPrivacyChecker(archiveDir, archive), all = await loadAllDiscoveries(archiveDir);
   const open = (ref) => { const d = ref && all.find((x) => x.id === ref); return d ? (d.nodes || []).every((n) => open(n.ref)) : !!ref && !privacy.isExcluded({ ref }); };
   const items = [], kinds = [], put = (x, runs) => items.push({ ...x, runs, text: runs.map((r) => r.text ?? r).join('') });
   const [msId, nn] = String(state['last.studio'] || '').split('/'), ms = (archive.manuscripts || []).find((m) => m.id === msId);
-  if (ms) {
+  // What they wrote last may be a note (ui/js/morning.js). It can stand on the page; its words are not sent.
+  if (state['last.note']) { if (asked || !rests(state, 'writing', 'last.note')) kinds.push('writing'); }
+  else if (ms && (asked || !rests(state, 'writing', 'last.studio', `place.${ms.id}`))) {
     const at0 = state[`place.${ms.id}`], kept = at0?.kind === 'part' ? null : at0, c = ms.chapters.find((x) => x.n === kept?.n) || ms.chapters.find((x) => x.n === Number(nn));
     const body = String(c?.rawText ?? (c?.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
     if (body) kinds.push('writing');
@@ -104,10 +116,10 @@ async function gather(archiveDir, archive, state, day) {
   }
   const last = String(state['last.reader'] || ''), inHand = (archive.texts || []).find((t) => t.id === last), work = archive.works.find((w) => w.id === (inHand?.workId || last));
   const place = work && state[`place.${work.id}`], text = work && ((archive.texts || []).find((t) => t.id === place?.textId) || inHand || archive.texts.find((t) => t.workId === work.id));
-  if (text) {
+  if (text && (asked || !rests(state, 'reading', 'last.reader', `place.${work.id}`))) {
     kinds.push('reading');
-    const blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.findIndex((b) => b.id === place?.block));
-    if (open(text.id) && open(work.id)) put({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, what: `The page they stopped reading at, in [${blocks[i]?.id}]` }, blocks.slice(Math.max(0, i - 4), i + 1).flatMap((b, k) => [`${k ? '\n' : ''}[${b.id}] `, { ref: b.id, text: b === blocks[i] ? round(b.text, place?.at || 0, 900) : cut(b.text, 700) }]));
+    const { here } = paragraphAt(text.blocks || [], place), blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.indexOf(here));
+    if (open(text.id) && open(work.id)) put({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, what: `The page they stopped reading at, in [${blocks[i]?.id}]` }, blocks.slice(Math.max(0, i - 4), i + 1).flatMap((b, k) => [`${k ? '\n' : ''}[${b.id}] `, { ref: b.id, text: b === blocks[i] ? round(b.text, (b.id === place?.block && place.at) || 0, 900) : cut(b.text, 700) }]));
   }
   const finds = all.filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
   if (finds.length) kinds.push('found');
@@ -243,7 +255,7 @@ function standsNow(standing, items) {
 
 /** For an agent that is asked for a page (server/arrange.mjs): the same brief, so that it need not go and look, what is in it for the record of what was sent, how its question gets the words it is about, and the second look at it. */
 export async function morningBrief(archiveDir, { now = Date.now(), standing = null } = {}) {
-  const day = dayOf(now), { items, kinds, pieces } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day);
+  const day = dayOf(now), { items, kinds, pieces } = await gather(archiveDir, await loadArchive(archiveDir), await theState(archiveDir), day, { asked: true });
   if (!items.length) return null;
   const has = standsNow(standing, items);
   return { text: `${brief({ items, kinds, now: has, before: await stood(archiveDir, day, items) })}\n\nThis is all the page needs. Look something up only when the request names what is not here.`, beside: (q) => besideWords(q, pieces), look: (directive, ask) => lookedAt(directive, items, ask), items: [...(has ? [{ ref: 'morning-page', kind: 'state', title: 'What stands on the morning page', text: has }] : []), ...items.map(({ ref, kind, title, text }) => ({ ref, kind, title, text }))] };
