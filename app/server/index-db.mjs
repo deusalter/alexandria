@@ -14,6 +14,7 @@ import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { sourceFileChanged } from './scholar/sources.mjs';
 import { madeOf } from './sync/made.mjs';
 import { watchTree } from './watch-tree.mjs';
 
@@ -827,6 +828,7 @@ function toPosixRel(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
 }
 
+const SOURCES = 'scholar/sources/';
 // What the index itself does not hold, and a window that shows it wants to be told of: the kind of news, by its place.
 const TOLD_OF = [
   ['rules', /^privacy\/exclusions\.json$/],
@@ -835,7 +837,7 @@ const TOLD_OF = [
   ['composition', /^compositions\/([^/]+)\.json$/],
   ['morning', /^mornings\/([^/]+)\.json$/],
   ['template', /^templates\/.+\.md$/],
-  ['research', /^scholar\/.+\.(?:json|md)$/],
+  ['research', /^scholar\/(?:.+\.(?:json|md|csl)|projects\/[^/.]+)$/],
   ['people', /^manuscripts\/([^/]+)\/people\.json$/],
 ];
 /** `{ kind, id }` of such a file, or null. */
@@ -845,6 +847,16 @@ function toldOf(rel) {
     if (its) return { kind, id: its[1] || '' };
   }
   return null;
+}
+
+/** Whether a sync program may have given this name to a second version of a file, or to one that has not come yet. */
+function maybeSecond(rel) {
+  const base = path.posix.basename(rel);
+  return (
+    /^privacy\/exclusions.+\.json$/i.test(rel) ||
+    /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
+    / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
+  );
 }
 
 function isIgnoredWatchPath(relPosix) {
@@ -2462,7 +2474,7 @@ export class ArchiveIndex extends EventEmitter {
       }
       // Sync ONLY this mutation's own scope, so that unrelated hand edits in _watchDirtyPaths are never merged into it.
       try {
-        others = clearedPaths.filter(toldOf);
+        others = clearedPaths.filter((rel) => toldOf(rel) || maybeSecond(rel));
         result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
       } catch (err) {
         for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
@@ -2474,8 +2486,8 @@ export class ArchiveIndex extends EventEmitter {
       this._watchDirtyPaths.clear();
       this._watchNeedsFullScan = false;
       try {
-        others = clearedPaths.filter(toldOf);
-        result = await this.sync({ force: true, clientId: clientId || null });
+        others = clearedPaths.filter((rel) => toldOf(rel) || maybeSecond(rel));
+        result = await this.sync({ force: true, clientId: clientId || null, missed: hadFullScan });
       } catch (err) {
         for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
         if (hadFullScan) this._watchNeedsFullScan = true;
@@ -2540,6 +2552,8 @@ export class ArchiveIndex extends EventEmitter {
 
     const clientId = opts.clientId || null;
 
+    let missed = Boolean(opts.missed);
+    let second = missed; // whether to look for second versions, though the files are not known
     let dirtySet = null;
     if (opts.dirtyPaths && opts.dirtyPaths.size > 0 && !opts.force && this._hasSyncedOnce) {
       dirtySet = new Set(opts.dirtyPaths);
@@ -2553,6 +2567,8 @@ export class ArchiveIndex extends EventEmitter {
       dirtySet = new Set([...this._watchDirtyPaths, ...this._pendingMutationScopes.keys()]);
       this._watchDirtyPaths.clear();
     } else {
+      missed ||= this._watchNeedsFullScan;
+      second = missed || [...this._watchDirtyPaths].some(maybeSecond);
       this._watchDirtyPaths.clear();
       this._watchNeedsFullScan = false;
     }
@@ -2584,7 +2600,50 @@ export class ArchiveIndex extends EventEmitter {
         clientId
       );
     }
-    return this._doFullStatSync(t0);
+    // Nobody can say which files the watcher missed: a window reads again what it shows of these.
+    if (missed) await sourceFileChanged(this.archiveDir);
+    const news = missed ? TOLD_OF.map(([kind]) => ({ kind, action: 'updated', id: '' })) : [];
+    if (second) {
+      news.push(...(await this._secondVersions([], true)).changes);
+      this._foundBy.add(null); // nobody knows whose they are
+    }
+    return this._doFullStatSync(t0, news);
+  }
+
+  /**
+   * What is new of second versions, when one of these paths is a sync program's copy, a placeholder, or has git's
+   * conflict markers in it; `sure`: look in any case. Ordinary edits are not kept waiting by it.
+   */
+  async _secondVersions(paths, sure = false) {
+    const changes = [];
+    invalidateSyncCache(this.archiveDir);
+    let look = sure;
+    for (const rawRel of paths) {
+      if (look) break;
+      const rel = toPosixRel(rawRel);
+      const lower = rel.toLowerCase();
+      look = maybeSecond(rel);
+      if (!look && (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || lower === 'privacy/exclusions.json' || madeOf(rel))) {
+        try {
+          const abs = path.join(this.archiveDir, ...rel.split('/'));
+          const st = await safeStat(abs);
+          look = Boolean(st && st.isFile() && st.size > 0 && st.size <= 4 * 1024 * 1024) && (await fsp.readFile(abs, 'utf8')).includes('<<<<<<<');
+        } catch {}
+      }
+    }
+    if (!look) return { changes, merged: [] };
+    try {
+      const { status, conflicts } = await reconcileSyncArchive(this.archiveDir, { autoMerge: true, cleanCache: false });
+      if (status.autoMerged > 0) changes.push({ kind: 'sync', action: 'merged', count: status.autoMerged });
+      for (const c of conflicts) {
+        changes.push({ kind: 'sync', action: 'conflict', id: c.id, relPath: c.relPath, otherRelPath: c.otherRelPath, conflictsCount: conflicts.length });
+      }
+      // The last second version is gone: say so too, or an open window goes on showing it.
+      if (!conflicts.length) changes.push({ kind: 'sync', action: 'resolved' });
+      return { changes, merged: status.mergedRelPaths || [] };
+    } catch {
+      return { changes, merged: [] }; // the index goes on without it
+    }
   }
 
   async _doTargetedSync(dirtySet, t0, clientId = null) {
@@ -2614,61 +2673,11 @@ export class ArchiveIndex extends EventEmitter {
     const dirtyPaths = new Set(dirtySet);
     const syncChanges = [];
 
-    // When external files arrive via a sync program (no clientId), check if any touched file
-    // is a sync conflict copy, cloud placeholder, or contains git conflict markers, and run
-    // reconciliation only when needed so ordinary external edits index immediately.
+    // Files that a sync program may have brought (no clientId).
     if (!clientId) {
-      invalidateSyncCache(this.archiveDir);
-      let maybeSyncArtifact = false;
-      for (const rawRel of dirtyPaths) {
-        const rel = toPosixRel(rawRel);
-        const base = path.posix.basename(rel);
-        const lower = base.toLowerCase();
-        if (
-          /^privacy\/exclusions.+\.json$/i.test(rel) ||
-          /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
-          / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
-        ) {
-          maybeSyncArtifact = true;
-          break;
-        }
-        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || rel === 'privacy/exclusions.json' || madeOf(rel)) {
-          try {
-            const abs = path.join(this.archiveDir, ...rel.split('/'));
-            const st = await safeStat(abs);
-            if (st && st.isFile() && st.size > 0 && st.size <= 4 * 1024 * 1024) {
-              const raw = await fsp.readFile(abs, 'utf8');
-              if (raw.includes('<<<<<<<')) {
-                maybeSyncArtifact = true;
-                break;
-              }
-            }
-          } catch {}
-        }
-      }
-      if (maybeSyncArtifact) {
-        try {
-          const syncRes = await reconcileSyncArchive(this.archiveDir, { autoMerge: true, cleanCache: false });
-          if (syncRes.status.autoMerged > 0) {
-            for (const mr of syncRes.status.mergedRelPaths || []) dirtyPaths.add(mr);
-            syncChanges.push({ kind: 'sync', action: 'merged', count: syncRes.status.autoMerged });
-          }
-          for (const c of syncRes.conflicts) {
-            syncChanges.push({
-              kind: 'sync',
-              action: 'conflict',
-              id: c.id,
-              relPath: c.relPath,
-              otherRelPath: c.otherRelPath,
-              conflictsCount: syncRes.conflicts.length,
-            });
-          }
-          // The last second version is gone: say so too, or an open window goes on showing it.
-          if (!syncRes.conflicts.length) syncChanges.push({ kind: 'sync', action: 'resolved' });
-        } catch {
-          // Non-fatal: continue normal indexing
-        }
-      }
+      const { changes: found, merged } = await this._secondVersions(dirtyPaths);
+      syncChanges.push(...found);
+      for (const rel of merged) dirtyPaths.add(rel);
     }
 
     for (const rawRel of dirtyPaths) {
@@ -2749,7 +2758,8 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (needsFallbackFull) {
-      return this._doFullStatSync(t0);
+      const others = [...dirtyPaths].map((x) => [toPosixRel(x), toldOf(toPosixRel(x))]).filter(([, other]) => other);
+      return this._doFullStatSync(t0, [...syncChanges, ...(await this._newsOf(others))]);
     }
 
     const changes = [...syncChanges];
@@ -2763,15 +2773,7 @@ export class ArchiveIndex extends EventEmitter {
       this._told.set(rel, now);
       changes.push({ kind: 'note-file', action: st ? 'updated' : 'removed', id: '', relPath: rel.slice('memory/notes/'.length) });
     }
-    for (const [rel, { kind, id }] of touchedOthers) {
-      const file = path.join(this.archiveDir, ...rel.split('/'));
-      const st = await safeStat(file);
-      const now = st ? stateOf(st.mtimeMs, st.size) : null;
-      if (this._told.has(rel) && this._told.get(rel) === now) continue;
-      this._told.set(rel, now);
-      this._foundBy.add(takeWriter(file, now ?? undefined));
-      changes.push({ kind, action: st ? 'updated' : 'removed', id, relPath: rel });
-    }
+    changes.push(...(await this._newsOf(touchedOthers)));
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;
@@ -3057,13 +3059,30 @@ export class ArchiveIndex extends EventEmitter {
     return { scanned, updated, removed, changes };
   }
 
-  async _doFullStatSync(t0) {
+  /** What is new of the files no table holds: `touched` is path -> { kind, id }. */
+  async _newsOf(touched) {
+    const news = [];
+    for (const [rel, { kind, id }] of touched) {
+      const file = path.join(this.archiveDir, ...rel.split('/'));
+      const st = await safeStat(file);
+      // Of a folder only that it came or went: what changes in it is told of by itself.
+      const now = st?.isDirectory() ? 'folder' : st ? stateOf(st.mtimeMs, st.size) : null;
+      if (this._told.get(rel) === now) continue;
+      this._told.set(rel, now);
+      this._foundBy.add(takeWriter(file, now ?? undefined));
+      if (rel.startsWith(SOURCES)) await sourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});
+      news.push({ kind, action: st ? 'updated' : 'removed', id, relPath: rel });
+    }
+    return news;
+  }
+
+  async _doFullStatSync(t0, news = []) {
     const existingFiles = new Map();
     for (const row of this._stmts.allFiles.all()) {
       existingFiles.set(row.rel_path, row);
     }
 
-    const changes = [];
+    const changes = [...news];
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;
