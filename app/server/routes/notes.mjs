@@ -64,7 +64,7 @@ function parseBoolParam(val, fallback) {
 async function notHere(archiveDir, relPath, err, res, sendJson) {
   if (err?.statusCode !== 404) throw err;
   let now = await noteThatWas(archiveDir, relPath);
-  // The index still has it: another program renamed it a moment ago, and that is not written down yet.
+  // The index still has it: another program renamed it a moment ago, and nobody has looked since.
   if (!now && (await openNoteIndex(archiveDir)).prepare('SELECT 1 FROM files WHERE path = ?').get(relPath)) {
     await syncNoteIndex(archiveDir);
     now = await noteThatWas(archiveDir, relPath);

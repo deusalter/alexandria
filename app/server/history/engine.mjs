@@ -20,6 +20,7 @@ import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVers
 import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { forgetRenames, namesOfNote, nameThen, wentElsewhere } from './renamed.mjs';
+import { renamedOutside } from '../notes/renamed-outside.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
@@ -159,7 +160,7 @@ async function pageOf(archiveDir, relPath, manifests = null) {
   const clean = normalizePosix(relPath);
   const [area, msId, name, ...more] = clean.split('/');
   const page = { relPath: clean, chapter: null, others: [] };
-  const names = await namesOfNote(archiveDir, clean, (p) => safeStat(safeResolve(archiveDir, ...p.split('/'))));
+  const names = await namesOfNote(archiveDir, clean, async (p, since) => (await safeStat(safeResolve(archiveDir, ...p.split('/')))) || thrownAway(archiveDir, p, since));
   if (names) page.names = names;
   if (area !== 'manuscripts' || !isManuscriptId(msId) || !name?.toLowerCase().endsWith('.md') || more.length) return page;
   const key = pageKey(clean);
@@ -318,6 +319,7 @@ async function copiesOf(archiveDir, manifests, page) {
   const shared = new Set(others.length ? [pageKey(relPath)] : []);
   const own = new Set();
   const theirs = new Set();
+  for (const n of page.names || []) if (n.shared) shared.add(pageKey(n.name)); // a day of the other one may still come
   for (const m of manifests) {
     const at = pageKey((await pathOnDay(archiveDir, m, page)) ?? '');
     for (const f of m.files) {
@@ -1911,19 +1913,36 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
 /** A name that a note had leads to the note, unless another has it or had it after that one. */
 async function noteNow(archiveDir, relPath) {
   const there = (p) => safeStat(safeResolve(archiveDir, ...p.split('/')));
-  const went = await wentElsewhere(archiveDir, relPath);
-  if (!went || (await there(relPath)) || !(await there(went.relPath))) return relPath;
-  // Another one had the name later: a day has it, or it was thrown away.
+  const all = await wentElsewhere(archiveDir, relPath);
+  if (!all.length || (await there(relPath))) return relPath;
+  for (const went of all) {
+    if (await there(went.relPath)) {
+      // Another one had the name later: it was thrown away, or a day has it.
+      const again = (await thrownAway(archiveDir, relPath, went.since))
+        || (await readAllSnapshotManifests(archiveDir)).some((m) => m.at > went.since && m.files.some((f) => pageKey(f.path) === pageKey(relPath)));
+      return again ? relPath : went.relPath;
+    }
+    if (await thrownAway(archiveDir, went.relPath, went.since)) return relPath;
+    // None went there: only the folder got another name, after the note was moved out of it.
+  }
+  return relPath;
+}
+
+/** Whether a note of this name, or a folder it was in, was thrown away since. */
+async function thrownAway(archiveDir, relPath, since) {
   const { listTrash } = await import('../notes/store.mjs');
-  const again = (await listTrash(archiveDir)).items.some((t) => t.trashedAt > went.since && `${pageKey(relPath)}/`.startsWith(`${pageKey(`memory/notes/${t.originalPath}`)}/`))
-    || (await readAllSnapshotManifests(archiveDir)).some((m) => m.at > went.since && m.files.some((f) => pageKey(f.path) === pageKey(relPath)));
-  return again ? relPath : went.relPath;
+  return (await listTrash(archiveDir)).items.some((t) => t.trashedAt > since && `${pageKey(relPath)}/`.startsWith(`${pageKey(`memory/notes/${t.originalPath}`)}/`));
 }
 
 /** Where the note is that was called so among your notes, by its path there. Null when none is, or the last one of that name is gone. */
 export async function noteThatWas(archiveDir, notePath) {
-  const top = 'memory/notes/', was = normalizePosix(top + notePath), now = await noteNow(path.resolve(archiveDir), was);
-  return now === was ? null : now.slice(top.length);
+  const base = path.resolve(archiveDir), top = 'memory/notes/', was = normalizePosix(top + notePath);
+  const now = await noteNow(base, was);
+  if (now !== was) return now.slice(top.length);
+  const out = renamedOutside(base, was.slice(top.length));
+  if (!out || (await thrownAway(base, was, out.at))) return null;
+  const last = await noteNow(base, top + out.to); // the app may have renamed it since
+  return (await safeStat(safeResolve(base, ...last.split('/')))) ? last.slice(top.length) : null;
 }
 
 function parseTrashTimestampIso(tsStr) {

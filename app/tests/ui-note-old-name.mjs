@@ -30,7 +30,7 @@ try {
   const elsewhere = (from, to) => { for (let i = 0; ; i++) try { return fs.renameSync(file(from), file(to)); } catch (e) { if (i > 40) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); } }; // Windows, while somebody reads it
 
   await runner.check('back to a note that got its name when you left it', async () => {
-    await open('human-memory/new'); await page.waitForSelector('.md-edit'); await page.click('.md-edit');
+    await open('human-memory'); await page.waitForSelector('.nc-list'); await page.keyboard.press('n'); await page.waitForSelector('textarea.ns-title:focus'); await page.keyboard.press('Enter'); await page.waitForSelector('.md-edit:focus');
     await page.keyboard.type('The gulls came in before the wind.'); await page.waitForFunction(() => location.hash.endsWith('/n/Untitled.md'));
     await page.evaluate(() => { location.hash = '#library'; }); await waitForCondition(() => is('The gulls came in before the wind'), names());
     await page.goBack(); await at('The gulls came in before the wind'); await shows('The gulls came in');
