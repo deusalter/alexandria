@@ -17,13 +17,14 @@ function dark(age, x, y, r) {
   return `${up}A${f(r)} ${f(r)} 0 0 ${waxing ? 0 : 1} ${down}A${wide} ${f(r)} 0 0 ${waxing === more ? 0 : 1} ${back}Z`;
 }
 
-function table({ w, u, year, month, wrote, most, today }) {
-  const days = new Date(year, month + 1, 0).getDate(), pad = 11 * u, each = (w - 2 * pad) / 31, r = Math.min(10 * u, each * .44), y = 17 * u, foot = 34 * u, at = (d) => pad + (d - .5) * each, paths = { round: '', dark: '', ticks: '', long: '', cut: '', now: '' };
+function table({ w, u, year, month, wrote, there, most, today }) { // there: the days that have a place in the list
+  const days = new Date(year, month + 1, 0).getDate(), pad = 11 * u, each = (w - 2 * pad) / 31, r = Math.min(10 * u, each * .44), y = 17 * u, foot = 34 * u, at = (d) => pad + (d - .5) * each, paths = { round: '', dark: '', ticks: '', long: '', cut: '', now: '', go: '' };
   for (let d = 1; d <= days; d++) {
     const x = at(d), age = moon(new Date(year, month, d, 21)), size = wrote.get(d) || 0;
     paths.round += `M${f(x - r)} ${f(y)}a${f(r)} ${f(r)} 0 1 0 ${f(2 * r)} 0a${f(r)} ${f(r)} 0 1 0 ${f(-2 * r)} 0Z`; paths.dark += dark(age, x, y, r);
     if (size) paths.cut += `M${f(x)} ${f(foot)}v${f((4 + 18 * Math.sqrt(size / most)) * u)}`;
   }
+  for (const d of there) paths.go += `M${f(pad + (d - 1) * each)} 0h${f(each)}V${f(58 * u)}h${f(-each)}Z`;
   // The scale: a cut between two days, a long one where a week begins.
   for (let d = 1; d <= days + 1; d++) paths[new Date(year, month, d).getDay() === 1 || d === 1 || d > days ? 'long' : 'ticks'] += `M${f(pad + (d - 1) * each)} ${f(foot)}v${f((new Date(year, month, d).getDay() === 1 || d === 1 || d > days ? -6 : -3) * u)}`;
   if (today) paths.now = `M${f(at(today))} ${f(1 * u)}l${f(-3 * u)} ${f(-5 * u)}h${f(6 * u)}Z`;
@@ -61,14 +62,14 @@ export function moons(main) {
   function read(head) {
     const rows = [], days = new Map(); for (let at = head.nextElementSibling; at && !at.matches('.db-month'); at = at.nextElementSibling) if (at.matches('.db-day')) rows.push(at);
     for (const row of rows) { const size = lengthOf(row, rows), d = +row.dataset.date.slice(8, 10); if (size) days.set(d, (days.get(d) || 0) + size); }
-    const is = rows[0]?.dataset.date.slice(0, 7); wrote.set(head, { days, is: rows.every((r) => r.dataset.date.slice(0, 7) === is) ? is : null }); // null: put in another order, by an agent
+    const is = rows[0]?.dataset.date.slice(0, 7); wrote.set(head, { days, there: new Set(rows.map((r) => +r.dataset.date.slice(8, 10))), is: rows.every((r) => r.dataset.date.slice(0, 7) === is) ? is : null }); // null: put in another order, by an agent
     return Math.max(1, ...days.values());
   }
   /** Draws these months, or all of them when one has a day longer than any before. */
   function draw(heads, all = heads) {
     const longest = step(Math.max(...heads.map(read))); if (heads === all) scale = longest; else if (longest > scale) { scale = longest; heads = all; }
     const u = kit.scale * root, w = all[0].parentElement.clientWidth, now = new Date();
-    const drawn = heads.map((head) => { const { is, days } = wrote.get(head) || {}; if (!is) return null; const year = +is.slice(0, 4), month = +is.slice(5, 7) - 1; return table({ w, u, year, month, wrote: days, most: scale, today: now.getFullYear() === year && now.getMonth() === month ? now.getDate() : 0 }); });
+    const drawn = heads.map((head) => { const { is, days, there } = wrote.get(head) || {}; if (!is) return null; const year = +is.slice(0, 4), month = +is.slice(5, 7) - 1; return table({ w, u, year, month, wrote: days, there, most: scale, today: now.getFullYear() === year && now.getMonth() === month ? now.getDate() : 0 }); });
     heads.forEach((head, i) => { head.dataset.moons = drawn[i] ? 'yes' : 'no'; head.querySelector('.pe-moons')?.remove(); if (drawn[i]) head.append(drawn[i]); });
   }
   const soon = () => { clearTimeout(timer); timer = setTimeout(look, 400, true); };
