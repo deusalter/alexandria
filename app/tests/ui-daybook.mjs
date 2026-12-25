@@ -463,6 +463,7 @@ try {
     await words.first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     must((await heading.count()) === 1 && !(await heading.isVisible()), 'it says its date twice');
+    must(await words.locator('p').first().evaluate(p => Math.abs(p.getBoundingClientRect().top - p.closest('.db-text').getBoundingClientRect().top) < 1), 'its first words stand lower than those of other days');
     await words.locator('p', { hasText: 'The gate was open.' }).click();
     const open = page.locator('.db-text', { has: page.locator('textarea') });
     await open.waitFor();
