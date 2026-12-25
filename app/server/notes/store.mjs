@@ -1601,7 +1601,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
     markInAppPath(archiveDir, fromPath);
     markInAppPath(archiveDir, toPath);
-    await movedInApp(archiveDir, fromPath, toPath, isDir);
+    const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir);
     if (isCaseOnlyRename) {
       const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
       await moveFileOrDirAtomic(srcAbs, tmpAbs);
@@ -1613,6 +1613,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     // Keep privacy exclusions attached to the moved note/folder
     await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
+    await rulesMoved();
 
     const updatedFiles = [];
     const skippedFiles = [];
