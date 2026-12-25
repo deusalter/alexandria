@@ -4,6 +4,7 @@ import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
 import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { writeKey } from '../../key.js';
 import { fitName, ownName } from '../../title.js';
 import { composeFor, facts, strength } from '../../composed.js';
 
@@ -298,17 +299,18 @@ RMQ.addEventListener && RMQ.addEventListener('change', (e) => { reduced = e.matc
 const clock = () => (performance.now() - t0) / 1000;
 
 // ------------------------------------------------------------------------------ views and camera
+let foot = FRAME.bottom;   // what is kept free under the window: in the app, the line at its foot
 function computeFit() {
   const [x0, y0, x1, y1] = W.bounds;
   const availW = Math.max(100, state.W - 2 * FRAME.side);
-  const availH = Math.max(100, state.H - FRAME.top - FRAME.bottom);
+  const availH = Math.max(100, state.H - FRAME.top - foot);
   const padX = Math.max(18, Math.round(availW * 0.025));
   const padY = Math.max(16, Math.round(availH * 0.032));
   fitZoom = Math.min((availW - 2 * padX) / (x1 - x0), (availH - 2 * padY) / (y1 - y0));   // contain: whole window fits with dark margin on all four sides
   minZoom = HOSTED ? fitZoom * 0.35 : fitZoom;
   maxZoom = 185 / W.meanR;                                          // close-up antique glass: rich detail without oversized empty panes
 }
-function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - FRAME.bottom) / 2 / fitZoom, fitZoom]; }
+function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - foot) / 2 / fitZoom, fitZoom]; }
 function resolveFocus(f) {
   if (!f) return null;
   const low = f.toLowerCase();
@@ -344,7 +346,7 @@ function clampPan() {
     return;
   }
   const loX = x0 + (state.W / 2 - FRAME.side) / z, hiX = x1 - (state.W / 2 - FRAME.side) / z;
-  const loY = y0 + (state.H / 2 - FRAME.bottom) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
+  const loY = y0 + (state.H / 2 - foot) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
   state.cx = loX > hiX ? (loX + hiX) / 2 : Math.max(loX, Math.min(hiX, state.cx));
   state.cy = loY > hiY ? (loY + hiY) / 2 : Math.max(loY, Math.min(hiY, state.cy));
 }
@@ -382,9 +384,10 @@ canvas.addEventListener('wheel', (e) => {
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
-canvas.addEventListener('pointerdown', (e) => { if (!ready) return; userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   state.mouse = [e.clientX, e.clientY];
+  if (state.dragging && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!ready) return;
   if (!state.dragging && Math.hypot(e.clientX - state.lastMouse[0], e.clientY - state.lastMouse[1]) > 2) {
     state.hoverMoved = true;
@@ -399,7 +402,7 @@ canvas.addEventListener('pointermove', (e) => {
   state.vx += (dx / dt - state.vx) * 0.35; state.vy += (dy / dt - state.vy) * 0.35;
 });
 canvas.addEventListener('pointerup', (e) => {
-  if (!ready) return;
+  if (!ready || !state.dragging || e.button) return;
   state.dragging = false;
   if (state.moved < 5) {
     const s = pickAt(e.clientX, e.clientY);
@@ -904,6 +907,24 @@ function textW(s, font) {
   return w;
 }
 
+// A title inside the glass is measured in the letters it is set in (.ins .tt in index.html), or its last letter falls to a line of its own.
+function titleW(i, s, px) {
+  const weight = W.real[i] ? 500 : 400;
+  if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond"`) + s.length * px * 0.92 * 0.03;
+  return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond"`);
+}
+/** The lines a title takes with every word whole; Infinity when one of them is wider than the room. */
+function titleLines(i, title, px, room) {
+  let lines = 1, line = '';
+  for (const word of title.split(/\s+/)) {
+    if (titleW(i, word, px) > room) return Infinity;
+    const longer = line ? line + ' ' + word : word;
+    if (titleW(i, longer, px) <= room) line = longer; else { lines++; line = word; }
+  }
+  return lines;
+}
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); if (sched) sched.nudge(); });
+
 // bloom nameplates at far zoom: engraved pewter tablets soldered into the leading, never colliding or clipping
 const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [];
 let nameFontsReady = false, namesFading = false;
@@ -1100,15 +1121,11 @@ function placeInscriptions(nameAlpha, panels = []) {
     const maxHFrac = mayQuote ? 0.58 : 0.86;
     const baseTfs = Math.max(12.5 * vps, Math.min((rpx > 110 * vps ? 19.5 : 17) * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
+    const roomW = Math.min(availW, boxW - (mayQuote ? 20 : 14)) - 1; // inside the card's own edges
     let tfs = baseTfs, lines = 99, fitsTitle = false;
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
-      const font = `${tfs}px "EB Garamond"`;
-      let maxWordW = 0;
-      for (const wd of title.split(/\s+/)) { const ww = textW(wd, font); if (ww > maxWordW) maxWordW = ww; }
-      if (maxWordW > availW) { if (tfs <= minTfs + 0.05) break; continue; }
-      const tw = textW(title, font);
-      lines = Math.ceil(tw / (availW * 0.96));
+      lines = titleLines(i, title, tfs, roomW);
       const maxLines = Math.min(3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
@@ -1442,46 +1459,24 @@ function relight() {
   flash('Relighting by year (T to finish).', 2.4);
 }
 function buildLegend() {
-  const a = W.adjacency;
-  const notes = rest.cur && !rest.untouched ? rest.cur.notes : [];
-  const nearNote = notes.find((n) => n.enc === "nearness");
-  const changed = notes.length ? `<div class="changed">${notes.map((n) => `<p style="border-color:${AGC[n.agent]}"><span class="foil f${n.agent}"></span><b class="a${n.agent}c">Changed by ${AGN[n.agent]}</b> — ${esc(n.text)}</p>`).join("")}</div>` : "";
-  const pct = (x) => (Number.isFinite(x) ? (x * 100).toFixed(0) : '0') + '%';
-  const rows = [
-    ['sec', 'Gold — relations, and nothing else'],
-    [seamSample(KIND.contains, 0), '<i>contains, wrote</i> — heavy wire'],
-    [seamSample(KIND.cites, 0), '<i>cites, annotates</i> — fine wire'],
-    [seamSample(KIND.echoes, 1), '<i>echoes, recalls, drafts</i> — beaded wire'],
-    [seamSample(KIND.bridges, 1), '<i>bridges</i> — twisted cable: a discovery across blooms'],
-    [seamSample(KIND.inferred, 2), '<i>inferred</i> by an agent — broken white gold; the gaps widen as its confidence falls'],
-    ['<span class="sw" style="background:#f2c25a"></span><span class="sw" style="background:#f0925c"></span><span class="sw" style="background:#d9dcd2"></span>', 'who made the link: yellow gold a book, red gold you, white gold an agent (always broken, so it reads without colour)'],
-    [seamSample('agg', 0), 'far and middle distance: one cable per pair of blooms or lots, as thick as the relations between them; an agent strand runs beside it, broken'],
-    ['<span class="stud"></span>', 'a stud: the seam ends in that cell'],
-    ['sec', 'Glass — what a thing is and who made it'],
-    ['<span class="chip" style="background:linear-gradient(90deg,#b01030,#e0a024,#2440b8,#00808a)"></span>', 'a bloom is a work or collection: one colour family per bloom, with chapters and notes nested inside it'],
-    ['<span class="leads"><b></b><b></b><b></b></span>', 'lead: heavy between blooms, medium between lots, fine between cells'],
-    ['<span class="chip area"></span>', 'a cell’s area grows with how many relations it has (relations<sup>0.72</sup>, a little more for works)'],
-    ['<span class="pearl big"></span>', 'a pearl: a record with text behind it'],
-    ['<span class="glassk g0"></span><span class="glassk g1"></span><span class="glassk g2"></span><span class="glassk g3"></span><span class="glassk g4"></span>', 'the glass is cut by who made the thing: clear (a book), rippled (you), seeded (Claude), reeded (Codex), fractured (Antigravity)'],
-    ['<span class="chip dark"></span>', 'plain dark glass: no record — it fills the window between blooms'],
-    ['<span class="chip unlit"></span>', 'unglazed: not yet in the archive at the year on the scale'],
-    ['<span class="chip matt"></span>', 'pewter nameplates soldered into the leading carry each bloom’s name cleanly across every glass colour; inscriptions sit on compact smoked-glass grounds'],
-    ['sec', 'The agents’ hand — restorations, always marked'],
-    ['<span class="foil f1"></span><span class="foil f2"></span><span class="foil f3"></span>', 'panes an agent changed are set in foil instead of lead: copper for Claude, tin for Codex, verdigris for Antigravity. Whole-window refires or reorders use a lighter foil edge and are declared on the plaque. Foil stays when D puts decoration out'],
-    ['<span class="lozenge a1c"></span><span class="lozenge a2c"></span><span class="lozenge a3c"></span>', 'the restorer’s lozenge, etched low in each pane an agent touched (seen close to)'],
-    ['<svg width="64" height="14"><rect x="2" y="2" width="60" height="10" fill="none" stroke="#060504" stroke-width="5"/><rect x="2" y="2" width="60" height="10" fill="none" stroke="#d07a48" stroke-width="1.3"/></svg>', 'an inlaid figure: a double rule in the agent’s foil with a cartouche naming it and the agent (name); never gold, never on the lead'],
-    ['<span class="chip" style="background:#141110"></span>', 'dark plating: glass an agent folded away. It is still there; <b>O</b> shows the window as it was'],
-    ['sec', 'Nearness'],
-    ...(nearNote ? [['<span class="foil f' + nearNote.agent + '"></span>', '<b>' + esc(nearNote.text) + '</b>']] : []),
-    ['', `${nearNote ? 'Before the re-leading, cells' : 'Cells'} touch because the layout put related things close where it could: lots gather around their work, blooms around their work. A shared lead is not a relation. In this window ${a.neighbourPairs ? pct(a.relatedNeighbours / a.neighbourPairs) : '0%'} of touching cells are related, and ${a.relations ? pct(a.relationsAdjacent / a.relations) : '0%'} of relations join touching cells; the rest travel along the lead as gold.`],
-    ['sec', 'Decoration — not data, D removes it'],
-    ['<span class="chip deco"></span>', 'the sun behind the window and its slow travel, light through the glass, bevels, glints, the jewel rims, opal fire, bloom, dust'],
-  ];
-  $('#legend').innerHTML = `<h3>The glazier’s key</h3>${changed}<div class="cnt">${fmt(W.N)} records · ${fmt(W.E)} relations · ${W.C} blooms · ${W.L} lots · ${fmt(W.V)} panes of plain glass</div>
-    <div class="rule">Colour is work; area is relation count; only gold is a real relation — solid where a book or you made the link, beaded for an echo, twisted for a discovery, broken where an agent inferred it. The light, weather and lamp are the glazier’s, and <b>D</b> puts them out.</div>
-    <table>${rows.map((r) => r[0] === 'sec' ? `<tr><td colspan="2" class="sec">${r[1]}</td></tr>` : `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>
-    <div class="keys"><b>drag</b> / <b>wheel</b> pan and zoom · <b>arrows</b> pan · <b>+ −</b> zoom · <b>0</b> whole window · <b>/</b> find · <b>click</b> hold a cell · <b>Enter</b> open its page · <b>Esc</b> back · <b>D</b> decoration · <b>T</b> relight by year · <b>H</b> hour of the light · <b>R</b> conservation record · <b>O</b> as it was · <b>A</b> ambient · <b>L</b> this key · <b>P</b> timing</div>`;
+  const wire = (k) => (k === 'bridges' ? seamSample(KIND.bridges, 1) : k === 'inferred' ? seamSample(KIND.inferred, 2) : seamSample([KIND.contains, KIND.cites, KIND.echoes][kindStyle(KIND[k])[0]], 0));
+  const foils = rest.cur && !rest.untouched ? [...new Set((rest.cur.notes || []).map((n) => n.agent))] : [];
+  writeKey(W.g, {
+    name: 'Cloisonné',
+    notes: ['#f1ece0', '#e6e3ec', '#e2ebe5'].map((c) => `<span class="glassk" style="background:${c}"></span>`).join(''),
+    things: [
+      ['<span class="glassk" style="background:#b01030"></span><span class="glassk" style="background:#e0a024"></span><span class="glassk" style="background:#2440b8"></span>', 'one colour, one book'],
+      ['<span class="chip area"></span><span class="chip area"></span>', 'more ties, larger'],
+      ['<span class="pearl big"></span>', 'has words to read'],
+      ['<span class="chip dark"></span>', 'nothing'],
+    ],
+    hand: (p) => { const k = PROV_NAMES.indexOf(p); return `<span class="glassk g${k}"></span><span class="sw${k > 1 ? ' broken' : ''}" style="--wire:${['#f2c25a', '#f0925c', '#d9dcd2'][Math.min(k, 2)]}"></span>`; },   // an agent's wire is broken
+    ties: [[seamSample('agg', 0), 'many ties together']],
+    tie: wire,
+  });
+  if (foils.length) $('#legend .signs ul:last-child').insertAdjacentHTML('beforeend', foils.map((n) => `<li><span class="sign" aria-hidden="true"><span class="foil f${n}"></span></span>changed by ${AGN[n]}</li>`).join(''));
 }
+$('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
 // the year scale
 (function scrubber() {
   const el = $('#scrub'), track = el.querySelector('.track');
@@ -3171,6 +3166,7 @@ const joinApp = () => hosted({
   move(dx, dy) { state.fly = null; state.anchor = null; state.vx = state.vy = 0; state.cx += dx * state.W / state.zoom; state.cy -= dy * state.H / state.zoom; clampPan(); },
   zoom: (times) => zoomBy(Math.log(times)),
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
+  below(px) { if (px === foot) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; resize(); if (whole) setView(...farView()); sched.wake(); },
 });
 
 // ---- parent-window postMessage bridge (unified Round 3C reply shape)

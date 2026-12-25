@@ -235,7 +235,12 @@ float settledOfNode(int i){
 }
 void main(){
   int i = gl_InstanceID; ivec2 tc = ivec2(i % uTexW, i / uTexW);
-  vec4 S = texelFetch(uState, tc, 0), H = texelFetch(uHome, tc, 0), M = texelFetch(uMeta, tc, 0), M2 = texelFetch(uMeta2, tc, 0);
+  vec4 S = texelFetch(uState, tc, 0);
+#ifndef MADE
+  // a bird far outside the window, further than the largest is wide, is left out before anything is worked out
+  if (any(greaterThan(abs(S.xy - uCenter) * uZoom, uViewport * 0.5 + 600.0 * uDpr))) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+#endif
+  vec4 H = texelFetch(uHome, tc, 0), M = texelFetch(uMeta, tc, 0), M2 = texelFetch(uMeta2, tc, 0);
   int c = int(M.x + 0.5), kind = int(M.y + 0.5), ref = int(M.z + 0.5);
   float seed = M.w;
   int leader = kind == 0 ? i : kind == 1 ? ref : int(H.x + 0.5);
@@ -322,6 +327,7 @@ void main(){
   float madeRim = length(H.zw), madeTurn = clamp(gEdge, 0.0, 1.0), madeSize = 1.0, madeLight = 0.0, madeSeen = 1.0;
   vec3 madeColour = vec3(0.75, 0.0, 0.0);
   MADE_BIRD
+  if (kind == 0) madeSeen = max(madeSeen, 0.25);   // a thing can be faint, and is never gone
   ink = f_light(madeColour); bird *= madeSize; node *= mix(1.0, madeSize, 0.5); a *= madeSeen; if (kind == 1) a = min(1.0, a * 2.1);
   p += madeMove * clu(c, 0).z * (1.0 - s); glow = 0.0; gild = 0.0; vLight = madeLight;
 #endif
@@ -659,7 +665,7 @@ precision highp float;
 in vec2 vUv; out vec4 o;
 uniform sampler2D uSky, uAbs;
 uniform highp int uOne;   // always 1 (../../programs.js)
-uniform float uTime, uGrain, uFlat, uNight, uCloud, uHaze, uWind, uWater, uGlint, uLights, uMist, uAurora;
+uniform float uTime, uGrain, uFlat, uNight, uCloud, uHaze, uWind, uWater, uGlint, uLights, uMist, uAurora, uEmber;
 uniform vec2 uRes;
 uniform vec3 uWB, uSun, uSkyTop, uSkyLow, uCloudWarm, uWaterDeep, uGlintCol;
 uniform vec3 uFwd, uRight, uUp;
@@ -690,13 +696,20 @@ vec3 skyLand(vec3 rd, float pxEl, out float landM){
   float sunVis = clamp(1.0 + uSun.y * 6.5, 0.0, 1.0);
   float sunFan = pow(toSun, 4.2) * exp(-max(rd.y, 0.0) * 6.0) * sunVis;
   sky += uCloudWarm * sunFan * (0.34 + 0.18 * uGlint) * (1.0 - uMist * 0.55);
+  // the last of the day: an ember line along the hills, and slate blue standing over it, as light as the sky was there
+  if (uEmber > 0.0) {
+    float up = smoothstep(0.0, 0.075, rd.y);
+    vec3 slate = mix(vec3(0.64, 0.95, 1.58), vec3(0.48, 0.92, 1.86), smoothstep(0.06, 0.42, rd.y));
+    sky = mix(sky, dot(sky, vec3(0.28, 0.52, 0.20)) * slate * (1.0 + 0.05 * up), up * 0.9 * uEmber);
+    sky += uCloudWarm * exp(-max(rd.y, 0.0) * 60.0) * (0.35 + 0.65 * toSun * toSun) * 0.45 * uEmber;
+  }
   // subtle physical crepuscular dusk rays fanning upward from behind the western hills
   if (sunVis > 0.08 && uCloud > 0.12 && uMist < 0.7 && rd.y > 0.0) {
     vec2 sunTan = vec2(-uSun.z, uSun.x);
     float rAng = atan(rd.y + 0.032, dot(rd.xz, normalize(sunTan)) + 0.001);
     float rayPat = 0.5 + 0.5 * sin(rAng * 13.0 + fbm1(rAng * 2.8 + 1.3) * 3.6);
     float rays = pow(rayPat, 2.0) * pow(toSun, 2.8) * exp(-rd.y * 4.4) * smoothstep(0.0, 0.04, rd.y);
-    sky += uCloudWarm * rays * sunVis * uCloud * (1.0 - uMist) * 0.24;
+    sky += uCloudWarm * rays * sunVis * uCloud * (1.0 - uMist) * 0.24 * (1.0 - smoothstep(0.1, 0.4, uNight));   // the sun is too low for them
   }
   // crisp starfield in deep twilight / night / aurora high overhead
   if (uNight > 0.22 && rd.y > 0.05) {
@@ -923,7 +936,7 @@ void main(){
   vec3 lit = aces(scene) * T;                                                // ink on the print
   vec3 emisCol = mix(mix(uGlintCol, uCloudWarm, 0.28), uGlintCol, uAurora);
   lit += emisCol * (1.0 - exp(-emis * (1.18 + 0.65 * uAurora))) * (0.68 + 0.32 * uAurora);
-  lit += vec3(0.52, 0.58, 0.78) * (1.0 - T) * uNight * 0.10 * (1.0 - uAurora);
+  lit += vec3(0.52, 0.58, 0.78) * (1.0 - T) * smoothstep(0.4, 0.9, uNight) * 0.10 * (1.0 - uAurora);   // birds are darker than the sky for as long as it has light
   vec2 r = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
   lit *= 1.0 - 0.14 * smoothstep(0.32, 1.24, length(r));                     // subtle lens fall-off of the photograph
   vec3 paper = vec3(0.80, 0.775, 0.735) * exp(-Ab.rgb);                      // decoration off: flat printed paper

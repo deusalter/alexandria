@@ -279,7 +279,7 @@ export function shelf(el, ctx) {
     const was = now, same = c.all === was.all && c.groups === was.groups; const before = el._chosen;
     now = c; el._chosen = c.selected;
     if (!p) return;
-    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && r.done) paintCase(r); } bringIn(c.selected, true, c.first); } else draw();
+    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); } /* the chosen book is there at once, to be said, whether or not its row has been come to */ bringIn(c.selected, true, c.first); } else draw();
   };
   el._chosen = ctx.selected;
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
