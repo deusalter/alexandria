@@ -191,7 +191,7 @@ export async function authenticateContext(ctx, srv) {
   await ctx.addInitScript(({ token, origin }) => {
     if (window.location.origin === origin) {
       window.localStorage.setItem('alexandria.token', token);
-      window.addEventListener('keydown', (e) => { if (e.key.length === 1) window.__lastLetter = performance.now(); }, true);
+      window.__lastLetter = -1000; window.addEventListener('keydown', (e) => { if (e.key.length === 1) window.__lastLetter = performance.now(); }, true);
     }
   }, payload);
   for (const p of ctx.pages()) {
@@ -471,8 +471,9 @@ export async function selectSubstringInBlock(page, blockSelector, needle) {
 }
 
 // The shell ignores printable keys pressed within 700ms of another printable key (typing-burst guard). Waits until that
-// long has gone by since the last one, which is often so already: authenticateContext() has the page note when it was.
-export const lettersApart = (page) => page.waitForFunction(() => performance.now() - (window.__lastLetter ?? -1000) > 720, null, { polling: 20 });
+// long has gone by since the last one, which is often so already: authenticateContext() has the page note when it was. A page
+// that does not know waits all of it.
+export const lettersApart = (page) => page.waitForFunction(() => performance.now() - (window.__lastLetter ??= performance.now()) > 720, null, { polling: 20 });
 export async function pressShortcut(page, key, { waitGuard = true } = {}) {
   if (waitGuard) await lettersApart(page);
   await page.keyboard.press(key);
