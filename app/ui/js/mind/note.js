@@ -562,7 +562,12 @@ export async function note(P, at) {
     h('div', { class: 'ns-body' }, body.el, names),
   );
   P.leaf.append(scroll);
+  // Its height is measured again whenever it has another width: a narrower window, or a word that has come to stand beside it.
   fit();
+  let broad = title.clientWidth;
+  const sized = new ResizeObserver(() => title.clientWidth !== broad && ((broad = title.clientWidth), fit()));
+  sized.observe(title);
+  P.stop.push(() => sized.disconnect());
   document.fonts.ready.then(fit);
   const aside = margin(P, n, scroll, body.el, body.written),
     heads = outline(P.col, scroll, body);
