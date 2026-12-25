@@ -455,11 +455,11 @@ try {
       const { A } = await import('/ui/js/archive.js'), { leaf } = await import('/ui/js/mind/join.js'), chapter = A.get('ms-room/01'), was = chapter.text;
       chapter.text = ['Before.', '<!-- Is this', '', 'too much? -->', 'Clara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung off the jetty.', 'After it.', '<!-- never ended', 'To the end.'];
       try {
-        const of = (n) => { const el = leaf(n, 'l'); return [el.querySelector('.lf-words').textContent.replace(/\s+/g, ' '), el.querySelectorAll('.lf-p').length, /too|ended|<!|-->/.test(el.textContent), el.querySelector('.lf-head').getAttribute('href')]; };
+        const of = (n) => { const el = leaf(n, 'l'); return [el.querySelector('.lf-words').textContent.replace(/\s+/g, ' '), el.querySelectorAll('.lf-p').length, /too|ended|<!|-->/.test(el.textContent), decodeURIComponent(el.querySelector('.lf-head').getAttribute('href'))]; };
         return [of({ ref: 'ms-room/01', quote: 'Clara lowered the wick while the ferry hung off the jetty.' }), of({ ref: 'ms-room/01:5', quote: 'the wick while the ferry' })];
       } finally { chapter.text = was; }
     });
-    equal(leaves.map(([words, ...rest]) => [words.replace(/\[?\^?1\]?(?= )/, ''), ...rest]), [['Clara lowered the wick while the ferry hung off the jetty.', 3, false, '#studio/ms-room/01'], ['the wick while the ferry', 3, false, '#studio/ms-room/01']], 'The leaf');
+    equal(leaves.map(([words, ...rest]) => [words.replace(/\[?\^?1\]?(?= )/, ''), ...rest]), [['Clara lowered the wick while the ferry hung off the jetty.', 3, false, '#studio/ms-room/01?at=Clara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung off the jetty'], ['the wick while the ferry', 3, false, '#studio/ms-room/01?at=the wick[^1] <!-- too abrupt? --> while the ferry']], 'The leaf, and the way to the words as they are written');
   });
 
   await check('two who agree in everything: it stands once between their names, and is still heard at every point', async () => {
