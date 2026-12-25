@@ -51,6 +51,26 @@ try {
   assert.deepEqual(to(await look2()), { '': 'daybook', Life: 'notes', 'Life/Daily': 'daybook', Papers: 'sources', Novel: 'manuscript', 'Novel/Part one': 'manuscript', Slips: 'notes' });
   await closeNoteIndex(archive2);
   await closeArchiveIndex(archive2);
+  // Papers, web pages and pictures beside days, chapters and books: more of them than of the others, look after look.
+  const beside = path.join(tmp, 'beside');
+  fs.renameSync(vault, path.join(tmp, 'other vault'));
+  fs.mkdirSync(beside);
+  for (const f of ['Home.md', 'Daily/2026-01-01.md', 'Daily/2026-01-02.md', 'Daily/a.pdf', 'Daily/a.html', 'Daily/b.html', 'Daily/c.html', 'Novel/01 Bell.md', 'Novel/02 Rope.md', 'Novel/03 Tide.md', ...[1, 2, 3, 4].map((n) => `Novel/${n}.pdf`), 'Books/a.pdf', ...[1, 2, 3].map((n) => `Books/${n}.png`), 'Scans/a.pdf', 'Life/Days/2026-02-01.md', 'Life/Days/2026-02-02.md']) put(f);
+  const looks = () => dryRunObsidianVault(beside, { vaultPath: vault });
+  const send = async (more = {}) => {
+    const where = { ...to(await looks()), ...more };
+    return importObsidianVault(beside, { vaultPath: vault, folders: Object.entries(where).map(([p, action]) => ({ path: p, action })) });
+  };
+  await send({ Scans: 'notes', Novel: 'manuscript' });
+  for (const n of [3, 4, 5]) {
+    for (const f of [`Daily/2026-01-0${n}.md`, `Daily/${n}.pdf`, `Daily/${n}x.pdf`, `Novel/0${n + 1} More.md`, `Novel/${n}x.pdf`, `Books/${n}x.png`, `Scans/${n}.pdf`]) put(f);
+    if (n === 3) put('Life/Idea.md');
+    assert.deepEqual(to(await looks()), { '': 'notes', Books: 'sources', Daily: 'daybook', Life: 'notes', 'Life/Days': 'daybook', Novel: 'manuscript', Scans: 'notes' }, `look ${n}`);
+    const got = await send();
+    assert.deepEqual([got.copied, got.conflicts, got.errors], [n === 3 ? 8 : 7, [], []], `look ${n}`);
+  }
+  await closeNoteIndex(beside);
+  await closeArchiveIndex(beside);
   console.log('PASS each folder is proposed where it went before, and a new one by what is in it');
 } catch (e) {
   failed++;
