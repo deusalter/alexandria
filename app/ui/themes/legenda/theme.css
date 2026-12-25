@@ -976,6 +976,7 @@ html[data-theme=legenda] .even, html[data-theme=legenda] body :not(.look, .look 
 @media (min-width: 1200px) and (max-width: 1539px) { html[data-theme=legenda] body.hand-open .nts .nt-leaf:has(> .fp:not(.cs, .tr)) { overflow: hidden; --lg-side: 0px; } }
 .lg-seg { position: absolute; left: calc(100% + var(--s-6)); pointer-events: none; }
 .lg-seg canvas { position: absolute; top: 0; }
+@media (forced-colors: active) { .lg-seg { forced-color-adjust: none; --p-you: CanvasText; } }
 
 /* People: no columns, so no rules between them */
 html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }

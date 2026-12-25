@@ -12,8 +12,8 @@ const put = (at, words, day, dir = a.dir) => { const f = path.join(dir, 'memory/
 for (const [name, words, day] of NOTES) put('Winter/' + name, words, day);
 for (let i = 0; i < 230; i++) put('Many/Day ' + i, 40, '2026-05-05'); put('One/Alone', 60, '2026-03-03', own.dir); fs.mkdirSync(path.join(a.dir, 'memory/notes/Bare'), { recursive: true });
 
-const open = async (folder, { light = 'day', theme = 'legenda', size = [1280, 800], from = a } = {}) => {
-  const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] } })).newPage()); p.asked = []; p.on('request', (r) => { if (/notes\/list.*sort=updated.*limit=200/.test(r.url())) p.asked.push(r.url()); });
+const open = async (folder, { light = 'day', theme = 'legenda', size = [1280, 800], from = a, more = {} } = {}) => {
+  const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); p.asked = []; p.on('request', (r) => { if (/notes\/list.*sort=updated.*limit=200/.test(r.url())) p.asked.push(r.url()); });
   await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory/f/${folder}`); await p.waitForSelector('.fp'); await p.evaluate(() => document.fonts.ready); return p;
 };
 const drawn = (p, n) => p.waitForFunction((n) => document.querySelectorAll('.lg-seg canvas').length >= n, n);
@@ -63,6 +63,10 @@ await Promise.all([
     const p = await open('Winter', { size: [700, 800] }); await p.waitForTimeout(500); equal([await p.locator('.lg-seg').count(), p.asked.length], [0, 1]); await p.setViewportSize({ width: 1280, height: 800 }); await drawn(p, 5); await p.setViewportSize({ width: 700, height: 800 }); await p.waitForFunction(() => ![...document.querySelectorAll('.lg-seg')].some((x) => x.checkVisibility()));
     await p.setViewportSize({ width: 1280, height: 800 }); await drawn(p, 5); await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && document.querySelector('a.fp-row')); await p.waitForTimeout(300); equal(await p.locator('.lg-seg').count(), 0);
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('legenda')); await drawn(p, 5); await p.evaluate(() => { location.hash = '#human-memory/trash'; }); await p.waitForFunction(() => !document.querySelector('.lg-seg')); await p.evaluate(() => { location.hash = '#human-memory/f/Bare'; }); await p.waitForSelector('.fp .mbt.main'); await p.waitForTimeout(300); equal(await p.locator('.lg-seg').count(), 0); await p.context().close();
+  }),
+  check('in forced colours the pen has the colour of the text', async () => {
+    const p = await open('Winter', { more: { forcedColors: 'active', colorScheme: 'dark' } }); await drawn(p, 5);
+    const [white, pen] = await p.evaluate(() => { const c = document.querySelector('.lg-seg canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let white = 0, pen = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) white++; if (Math.hypot(d[i] - 36, d[i + 1] - 56, d[i + 2] - 200) < 30) pen++; } return [white, pen]; }); ok(white > 1000 && pen < 20, `${white} of the text's colour, ${pen} of the day's blue`); await p.context().close();
   }),
 ]);
 await t.finish();
