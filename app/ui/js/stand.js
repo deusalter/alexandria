@@ -86,8 +86,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   function partsOf(t) {
     if (known.has(t)) return known.get(t);
     el.append(name); name.textContent = t;
-    const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, parts = [], half = 10 * units();
-    const letters = [...new Intl.Segmenter().segment(t)].filter(g => g.segment.trim()).map(({ segment, index }) => { const end = index + segment.length, to = box(0, end).width; return { index, end, at: [to - box(index, end).width, to] }; });
+    const range = document.createRange(), box = (a, b) => { range.setStart(name.firstChild, a); range.setEnd(name.firstChild, b); return range.getBoundingClientRect(); }, parts = [], half = 10 * units(); let x = 0;
+    const letters = [...new Intl.Segmenter().segment(t)].map(({ segment, index }) => { const end = index + segment.length, from = x; x += box(index, end).width; return { index, end, at: [from, x], blank: !segment.trim() }; }).filter(g => !g.blank); // one after the other as they are read, whichever way they run
     name.classList.add('apart'); let top = -Infinity;
     for (const g of letters) { const y = box(g.index, g.end).top; if (y > top + half) { parts.push([]); top = y; } parts.at(-1).push(g.at); }
     name.classList.remove('apart'); name.remove(); known.set(t, parts); return parts;
@@ -176,7 +176,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     stage.style.height = ''; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'st-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
-    holdStill(); el.scrollTop = standAgain(p, was, s);
+    el.scrollTop = standAgain(p, was, s); holdStill();
     watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rows.find(x => x.el === s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '600px 0px' });
     rows.forEach(r => watch.observe(r.el)); fillNear();
   }
@@ -188,7 +188,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
     if (to == null || Math.abs(to - s) <= 1) return;
     const glide = smooth && !calm && Math.abs(to - s) < H * 1.5;
-    holdStill(); stood = to; el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); if (!glide) fillNear(); // no empty shelf for a moment after a jump
+    stood = to; el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) fillNear(); // no empty shelf for a moment after a jump
   }
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
     const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);

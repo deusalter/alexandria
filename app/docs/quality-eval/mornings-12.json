@@ -1,0 +1,755 @@
+{
+ "about": "Twelve mornings of an invented piano technician: drafts written for this, journal entries from discoveries-sealed-notes.json, marks and pages in the starter books.",
+ "drafts": {
+  "ferry": {
+   "title": "The Last Ferry at Orren",
+   "kind": "novel",
+   "chapter": "Low Water",
+   "text": "The bridge had been open for nine days when Maud Tarrant took the ferry out with nobody on it. She did not tell Pell. She untied the bow rope herself, because the boy had gone to work for the bridge company on Monday, and she stood at the wheel in her father's coat and let the current take the slack out of the cable.\n\nHalfway over she cut the engine. From here the bridge looked like something drawn on the sky with a ruler. A lorry went across, then a car with a dog's head out of the window. Nobody looked down.\n\nShe had carried the doctor over in the flood year, and the bride who changed her mind, and eleven hundred sheep. She had the figures in the blue ledger under the seat. She had never written down the bride.\n\nWhen she came in on the town side Pell was standing on the slip with his hands behind him, which meant that he was holding a letter. \"It's from the county,\" he said. \"They want to know what we'd take for the"
+  },
+  "tuning": {
+   "title": "What the Ear Wants",
+   "kind": "essay",
+   "chapter": "Out of true",
+   "text": "No piano is ever in tune. It is a thing I tell customers only when they ask, and they hardly ever ask. Twelve fifths, each of them pure, overshoot seven octaves by about a quarter of a semitone, and that little surplus has to go somewhere. A tuner's whole craft is deciding where to hide it.\n\nFor two hundred years the answer has been to spread it so thinly that nobody notices: every fifth a hair too narrow, every third a good deal too wide. We call it equal temperament, as if it were a virtue of character. What it means is that nothing is right and nothing is unbearable.\n\nI have come to think of marriages this way, and town councils. I am not sure that it is praise. There were older tunings in which some keys were sweet and others howled, and composers knew which was which and went into the howling ones on purpose, when they had a reason to. We gave up the wolf and we gave up the sweetness on the same day, and I sometimes wonder, bent over somebody's middle octave with a felt strip between the strings, whether"
+  },
+  "lists": {
+   "title": "Lists",
+   "kind": "essay",
+   "chapter": "My mother's hand",
+   "text": "My mother kept lists on the backs of envelopes, and she kept the envelopes. There were four shoeboxes. I had expected recipes. What I found was: ask Ruth about the coat. Lard. Do not mention the car. Eggs, if he is paid.\n\nA list is the only kind of writing that nobody composes for a reader. That is what makes it so hard to throw away. A letter has already decided what you are to think of the person who wrote it. \"Do not mention the car\" has decided nothing. I do not know whose car it was, or who was not to hear of it.\n\nI have started to keep them myself. I notice that mine are"
+  }
+ },
+ "found": {
+  "mark-02": {
+   "title": "Greatness may contradict itself",
+   "thesis": "Contradicting yourself is no fault to be ashamed of; a large soul has room for conflicting thoughts and need not force them to agree.",
+   "explanation": "Emerson tells the reader to speak today's thought in hard words even if it contradicts everything said yesterday, because a great soul has nothing to do with consistency. Whitman's speaker is asked the same question, whether he contradicts himself, and calmly accepts it. Both give the same reason: greatness in one, being large and containing multitudes in the other.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "t-essays-by-ralph-waldo-emerson-5:18",
+     "start": 113,
+     "end": 168,
+     "quote": "With consistency a great soul has simply nothing to do.",
+     "role": "states the principle and urges it"
+    },
+    {
+     "ref": "t-leaves-of-grass-26:347",
+     "start": 24,
+     "end": 95,
+     "quote": "Very well then I contradict myself,\n(I am large, I contain multitudes.)",
+     "role": "lives the principle in first person"
+    }
+   ]
+  },
+  "own-11": {
+   "title": "Lonelier in company than alone",
+   "thesis": "Loneliness does not come from being physically alone. A person absorbed in work at home can be content, while the same person among other people can be lonelier.",
+   "explanation": "A guards the quiet evenings at home and calls chosen solitude with something honest to do the opposite of being lonely in a noisy room. The other passage says we are more lonely among men than in our chambers, and that a person thinking or working is alone wherever they are. Both set occupied solitude against loneliness in company, and both deny that an empty room is what makes someone lonely.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "note:n-074.md",
+     "start": 324,
+     "end": 516,
+     "quote": "Being alone when you chose it and have something honest to do—reading, mending, cooking a simple bowl of soup—is the exact opposite of being lonely in a noisy room where nobody really listens.",
+     "role": "Gives the lived, domestic case",
+     "title": "Solitude versus loneliness",
+     "folder": ""
+    },
+    {
+     "ref": "t-walden-and-on-the-duty-of-civil-disobedience-6:13",
+     "start": 222,
+     "end": 321,
+     "quote": "We are for the most part more lonely when we go abroad among men than when we stay in our chambers.",
+     "role": "States the same point as a general rule"
+    }
+   ]
+  },
+  "mark-10": {
+   "title": "Small unseen changes prove decisive",
+   "thesis": "Slight changes, accumulating quietly and by degrees, can transform things as decisively as sudden upheaval, and we notice them only after a long stretch of time has passed.",
+   "explanation": "Darwin says tiny variations are added up silently and insensibly, and that we see only the altered result once ages have passed. The traveller, returning after nearly six years, fears that a thousand little circumstances have by degrees altered home. They set these tranquil changes beside one sudden and desolating change and judge that they might be no less decisive. One speaks of species and the other of a native town, but both give gradual, unwitnessed change the power to remake things.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "t-on-the-origin-of-species-by-means-of-natural-selection-4:6",
+     "start": 380,
+     "end": 486,
+     "quote": "We see nothing of these slow changes in progress, until the hand of time has marked the long lapse of ages",
+     "role": "States the principle in nature"
+    },
+    {
+     "ref": "t-frankenstein-7:21",
+     "start": 475,
+     "end": 633,
+     "quote": "a thousand little circumstances might have by degrees worked other alterations, which, although they were done more tranquilly, might not be the less decisive",
+     "role": "Feels the same principle in a life"
+    }
+   ]
+  },
+  "own-07": {
+   "title": "Coldness toward workers can mislead",
+   "thesis": "How a householder treats a hired worker does not reliably show who they are, because coldness may come from a hidden trouble rather than from character.",
+   "explanation": "A says people reveal who they really are in how they speak to someone paid to work in their house. In the other passage, Mr. Lindstrom barely spoke and frowned throughout a visit, which by A's test would mark him as cold. In fact his wife was in hospice in the back bedroom, and on the next visit he made strong tea and pressed a generous tip on the worker. The writer concludes that you almost never know what is happening in the next room.",
+   "kind": "tension",
+   "nodes": [
+    {
+     "ref": "note:n-036.md",
+     "start": 56,
+     "end": 160,
+     "quote": "People show you who they really are in how they speak to someone they are paying to work in their house.",
+     "role": "The rule: treatment of workers reveals character",
+     "title": "What you hear when nobody is watching",
+     "folder": ""
+    },
+    {
+     "ref": "note:n-057.md",
+     "start": 440,
+     "end": 511,
+     "quote": "Note to self: you almost never know what is happening in the next room.",
+     "role": "The case where that rule misjudges someone",
+     "title": "Wrong about the sour client",
+     "folder": ""
+    }
+   ]
+  },
+  "own-09": {
+   "title": "Working scared, then resenting it",
+   "thesis": "When a self-employed person takes work out of fear of lost income, the money comes with anger at oneself that lasts through the job.",
+   "explanation": "In A, a slow January and an empty calendar push the writer to underbid, and three weeks of resentment follow. In the other passage, the thought of losing four hundred dollars sends the writer out sick in sleet, and by the third house they are angry at themselves. Both say yes because of money worry, and both find the sourness comes along to the work. A draws the lesson that an empty Tuesday would have been better, while the other passage only shows the bad Tuesday.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "note:n-067.md",
+     "start": 386,
+     "end": 505,
+     "quote": "once you say yes out of panic you carry the sourness through the whole job. Better an empty Tuesday than a bad bargain.",
+     "role": "States the lesson from a panicked yes",
+     "title": "What fear does to good judgment",
+     "folder": ""
+    },
+    {
+     "ref": "note:n-014.md",
+     "start": 219,
+     "end": 378,
+     "quote": "cancel three appointments and lose four hundred dollars, or take decongestants and drive forty miles in sleet. I went. By the third house I was angry at myself",
+     "role": "Lives through the same bad bargain",
+     "title": "Why working for yourself costs more than rent",
+     "folder": ""
+    }
+   ]
+  },
+  "own-02": {
+   "title": "Your own harshest boss",
+   "thesis": "Working for yourself can be harsher than working under a boss, because the person who refuses you rest is you.",
+   "explanation": "The self-employed tuner wakes up ill, weighs the lost four hundred dollars, and sends themselves out into the sleet, ending up angry at themselves. Greg, who has a supervisor, simply calls in and goes back to bed. The other passage ranks overseers and puts the self as slave-driver at the bottom, with a teamster hauling to market by day or night as its example. The tuner's sick day is a concrete case of that ranking.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "note:n-014.md",
+     "start": 219,
+     "end": 378,
+     "quote": "cancel three appointments and lose four hundred dollars, or take decongestants and drive forty miles in sleet. I went. By the third house I was angry at myself",
+     "role": "a lived case of driving oneself",
+     "title": "Why working for yourself costs more than rent",
+     "folder": ""
+    },
+    {
+     "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:12",
+     "start": 306,
+     "end": 364,
+     "quote": "but worst of all when you are the slave-driver of yourself",
+     "role": "the general claim, stated bluntly"
+    }
+   ]
+  },
+  "own-12": {
+   "title": "Learning by doing, not lecture",
+   "thesis": "People truly learn a thing by trying it themselves, not by having it explained to them beforehand by a teacher.",
+   "explanation": "A finds that five minutes of lecture leaves Jonah glazed and mistaken, while pulling a pin and listening teaches him in ninety seconds. Thoreau makes the same case for youths in general: they learn to live by trying the experiment at once, not by being sent to a professor. Both set direct trial against instruction handed down, and both say the trial teaches better.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "note:n-089.md",
+     "start": 424,
+     "end": 493,
+     "quote": "Nobody really owns a truth somebody else handed them already wrapped.",
+     "role": "the lesson drawn from one apprentice",
+     "title": "Why advice almost never lands when you give it",
+     "folder": ""
+    },
+    {
+     "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:80",
+     "start": 3078,
+     "end": 3164,
+     "quote": "How could youths better learn to live than by at once trying the experiment of living?",
+     "role": "the same principle for all education"
+    }
+   ]
+  },
+  "mark-08": {
+   "title": "Can anything written outlast time?",
+   "thesis": "Whether time defeats every human memorial is in dispute: one view allows no remedy against oblivion, the other holds that great books carry their own protection and even ripen with age.",
+   "explanation": "A says there is \"no antidote against the opium of time\" and that gravestones, inscriptions and even \"everlasting languages\" give only cold consolation. The other passage names an antidote: Greek literature has passed through two thousand summers and gained only a \"maturer golden and autumnal tint\". Where A sees written remains dwindling into puzzles for antiquaries, the other sees them protected \"against the corrosion of time\" and inherited by generations.",
+   "kind": "tension",
+   "nodes": [
+    {
+     "ref": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:8",
+     "start": 117,
+     "end": 204,
+     "quote": "There is no antidote against the opium of time, which temporally considereth all things",
+     "role": "Denies that any memorial withstands time"
+    },
+    {
+     "ref": "t-walden-and-on-the-duty-of-civil-disobedience-4:5",
+     "start": 685,
+     "end": 805,
+     "quote": "they have carried their own serene and celestial atmosphere into all lands to protect them against the corrosion of time",
+     "role": "Offers literature as the exception that endures"
+    }
+   ]
+  },
+  "mark-05": {
+   "title": "Do books need a defender?",
+   "thesis": "A written work left without its author is not helpless: good books need no one to plead for them, because what they give readers wins their acceptance across generations.",
+   "explanation": "Socrates says writings, once set down, are tumbled about among people who may not understand them, with no parent to protect them and no power to defend themselves. The other passage also sees books passing from hand to hand without an advocate, but finds no weakness in it. They have no cause to plead, and the reader's common sense will not refuse them while they enlighten and sustain.",
+   "kind": "tension",
+   "nodes": [
+    {
+     "ref": "t-phaedrus-2:364",
+     "start": 594,
+     "end": 709,
+     "quote": "if they are maltreated or abused, they have no parent to protect them; and they cannot protect or defend themselves",
+     "role": "Says writing is helpless without its author"
+    },
+    {
+     "ref": "t-walden-and-on-the-duty-of-civil-disobedience-4:5",
+     "start": 999,
+     "end": 1127,
+     "quote": "They have no cause of their own to plead, but while they enlighten and sustain the reader his common sense will not refuse them.",
+     "role": "Says books need no defence to be received"
+    }
+   ]
+  },
+  "own-08": {
+   "title": "Real help spends yourself",
+   "thesis": "Help counts when the giver puts their own self and effort into what the other person needs, not when they hand over something easy and stay apart.",
+   "explanation": "The neighbor offers Mrs. Kowalski twenty minutes of sympathy with his hands in his pockets, when what she needs is someone to take the shovel. The other passage asks for the aid people most need, and warns against giving money and merely abandoning it to them. One cheap substitute is words and the other is cash, but both let the giver feel generous without taking part. Each asks the helper to spend themselves instead.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "note:n-054.md",
+     "start": 323,
+     "end": 429,
+     "quote": "Grabbing the shovel for fifteen minutes without making a speech about it is harder, and somehow far rarer.",
+     "role": "everyday case: effort over sympathetic words",
+     "title": "Kindness versus usefulness",
+     "folder": ""
+    },
+    {
+     "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:128",
+     "start": 111,
+     "end": 191,
+     "quote": "If you give money, spend yourself with it, and do not merely abandon it to them.",
+     "role": "general rule: give yourself, not just money"
+    }
+   ]
+  },
+  "mark-04": {
+   "title": "Better goods, not better men",
+   "thesis": "Civilization improves what people own without improving the people themselves, so material progress is no proof that civilized man is superior to the savage.",
+   "explanation": "A says civilization has improved houses but not equally the men who live in them, and asks why civilized man deserves a better dwelling than the savage if his pursuits are no worthier. The other passage says society's changes are \"not amelioration\" and sets the American with his watch and bill of exchange against the New Zealander with a share of a shed. Both test progress by the person rather than the possessions, and both find the civilized man no better for them. The second goes further, claiming he has actually lost strength.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:57",
+     "start": 109,
+     "end": 219,
+     "quote": "While civilization has been improving our houses, it has not equally improved the men who are to inhabit them.",
+     "role": "States the gap through housing"
+    },
+    {
+     "ref": "t-essays-by-ralph-waldo-emerson-5:50",
+     "start": 113,
+     "end": 284,
+     "quote": "it is barbarous, it is civilized, it is Christianized, it is rich, it is scientific; but this change is not amelioration. For everything that is given, something is taken.",
+     "role": "Generalizes it to all social progress"
+    }
+   ]
+  },
+  "mark-01": {
+   "title": "The bitter bread of dependence",
+   "thesis": "Living on what others provide is bitter, because the food itself carries the humiliation of depending on the giver.",
+   "explanation": "Emerson says we sometimes hate the meat we eat because living by it feels like degrading dependence. Dante's lines foretell the same experience for someone who must live on others' provision: their bread tastes of salt and their stairs are hard to climb. In both, the food is spoiled by the position of the one who receives it.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "t-essays-by-ralph-waldo-emerson-8:4",
+     "start": 419,
+     "end": 530,
+     "quote": "We sometimes hate the meat which we eat, because there seems something of degrading dependence in living by it.",
+     "role": "States the resentment and names its cause"
+    },
+    {
+     "ref": "t-divine-comedy-longfellow-s-translation-complete-84:20",
+     "start": 0,
+     "end": 63,
+     "quote": "Thou shalt have proof how savoureth of salt\nThe bread of others",
+     "role": "Gives the same bitterness as lived experience"
+    }
+   ]
+  },
+  "own-04": {
+   "title": "Hiding decline by staying silent",
+   "thesis": "People who feel their bodies failing hide it from those close to them, by excuse or silence, so that nobody has to notice that anything is changing.",
+   "explanation": "In A the father shrinks his driving and blames the sausage or the chairs, never admitting that he is losing his footing. In the other passage he says nothing about a dizzy spell on his steps, and the narrator finds out from a neighbor. The narrator then sees the same habit in their own unmentioned numb thumb and names it as silence used to pretend nothing is changing.",
+   "kind": "echo",
+   "nodes": [
+    {
+     "ref": "note:n-037.md",
+     "start": 593,
+     "end": 679,
+     "quote": "trying to keep the territory small enough that nobody notices he is losing his footing",
+     "role": "Shows decline hidden behind excuses and a shrinking map",
+     "title": "Watching my father shrink his world",
+     "folder": ""
+    },
+    {
+     "ref": "note:n-042.md",
+     "start": 472,
+     "end": 533,
+     "quote": "Apparently we all use silence to pretend nothing is changing.",
+     "role": "Names the habit and extends it to the whole family",
+     "title": "Why people keep secrets they shouldn't",
+     "folder": ""
+    }
+   ]
+  }
+ },
+ "days": [
+  {
+   "id": "m-01",
+   "draft": "tuning",
+   "reading": "t-walden-and-on-the-duty-of-civil-disobedience-6:13",
+   "notes": [
+    "n-074",
+    "n-006",
+    "n-078",
+    "n-050",
+    "n-008"
+   ],
+   "marks": [
+    {
+     "block": "t-heart-of-darkness-1:63",
+     "quote": "it is impossible to convey the life-sensation of any given epoch of one’s existence—that which makes its truth, its meaning—its subtle and penetrating essence."
+    },
+    {
+     "block": "t-essays-by-ralph-waldo-emerson-7:18",
+     "quote": "A foolish consistency is the hobgoblin of little minds, adored by little statesmen and philosophers and divines."
+    },
+    {
+     "block": "t-moby-dick-72:3",
+     "quote": "It was a humorously perilous business for both of us."
+    },
+    {
+     "block": "t-phaedrus-2:364",
+     "quote": "SOCRATES: I cannot help feeling, Phaedrus, that writing is unfortunately like painting;"
+    }
+   ],
+   "found": [
+    "mark-02",
+    "own-11"
+   ]
+  },
+  {
+   "id": "m-02",
+   "draft": "ferry",
+   "reading": "t-moby-dick-36:20",
+   "notes": [
+    "n-037",
+    "n-071",
+    "n-029",
+    "n-001"
+   ],
+   "marks": [
+    {
+     "block": "t-leaves-of-grass-27:89",
+     "quote": "And to those whose war-vessels sank in the sea!"
+    },
+    {
+     "block": "t-divine-comedy-longfellow-s-translation-complete-84:20",
+     "quote": "Thou shalt have proof how savoureth of salt\nThe bread of others, and how hard a road\nThe going down and up another’s stairs."
+    },
+    {
+     "block": "t-frankenstein-28:12",
+     "quote": "I then thought that my father would be unjust if he ascribed my neglect to vice or faultiness on my part, but I am now convinced that he was justified in conceiving that I should not be altogether free from blame."
+    }
+   ],
+   "found": [
+    "mark-10"
+   ]
+  },
+  {
+   "id": "m-03",
+   "draft": "lists",
+   "reading": "t-frankenstein-5:8",
+   "notes": [
+    "n-052",
+    "n-092",
+    "n-043",
+    "n-015",
+    "n-021"
+   ],
+   "marks": [
+    {
+     "block": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:10",
+     "quote": "But the iniquity of oblivion blindly scattereth her poppy, and deals with the memory of men without distinction to merit of perpetuity."
+    },
+    {
+     "block": "t-walden-and-on-the-duty-of-civil-disobedience-3:20",
+     "quote": "though the fable tells us that we were long ago changed into men;"
+    }
+   ],
+   "found": []
+  },
+  {
+   "id": "m-04",
+   "draft": null,
+   "reading": "t-heart-of-darkness-1:40",
+   "notes": [
+    "n-057",
+    "n-036",
+    "n-064"
+   ],
+   "marks": [
+    {
+     "block": "t-moby-dick-89:14",
+     "quote": "Is it not a saying in every one’s mouth, Possession is half of the law: that is, regardless of how the thing came into possession?"
+    },
+    {
+     "block": "t-essays-by-ralph-waldo-emerson-8:23",
+     "quote": "What is so great as friendship, let us carry with what grandeur of spirit we can."
+    },
+    {
+     "block": "t-walden-and-on-the-duty-of-civil-disobedience-20:4",
+     "quote": "After all, the practical reason why, when the power is once in the hands of the people, a majority are permitted, and for a long period continue, to rule, is not because they are most likely to be in the right, nor because this seems fairest to the minority, but because they are physically the strongest."
+    }
+   ],
+   "found": [
+    "own-07"
+   ]
+  },
+  {
+   "id": "m-05",
+   "draft": "ferry",
+   "reading": null,
+   "notes": [
+    "n-067",
+    "n-014",
+    "n-085"
+   ],
+   "marks": [
+    {
+     "block": "t-leaves-of-grass-27:310",
+     "quote": "Not I, not any one else can travel that road for you,\nYou must travel it for yourself."
+    },
+    {
+     "block": "t-on-the-origin-of-species-by-means-of-natural-selection-4:6",
+     "quote": "It may be said that natural selection is daily and hourly scrutinising, throughout the world, every variation, even the slightest;"
+    }
+   ],
+   "found": [
+    "own-09",
+    "own-02"
+   ]
+  },
+  {
+   "id": "m-06",
+   "draft": "tuning",
+   "reading": "t-phaedrus-2:240",
+   "notes": [
+    "n-089",
+    "n-072",
+    "n-022",
+    "n-092"
+   ],
+   "marks": [],
+   "found": [
+    "own-12"
+   ]
+  },
+  {
+   "id": "m-07",
+   "draft": null,
+   "reading": "t-moby-dick-11:2",
+   "notes": [
+    "n-029",
+    "n-043",
+    "n-078",
+    "n-001",
+    "n-050"
+   ],
+   "marks": [
+    {
+     "block": "t-heart-of-darkness-1:12",
+     "quote": "“Mind,” he began again, lifting one arm from the elbow, the palm of the hand outwards, so that, with his legs folded before him, he had the pose of a Buddha preaching in European clothes and without a lotus-flower—“Mind, none of us would feel exactly like this."
+    }
+   ],
+   "found": []
+  },
+  {
+   "id": "m-08",
+   "draft": "lists",
+   "reading": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:8",
+   "notes": [
+    "n-052",
+    "n-028",
+    "n-015"
+   ],
+   "marks": [
+    {
+     "block": "t-phaedrus-2:364",
+     "quote": "SOCRATES: I cannot help feeling, Phaedrus, that writing is unfortunately like painting;"
+    },
+    {
+     "block": "t-walden-and-on-the-duty-of-civil-disobedience-4:3",
+     "quote": "The student may read Homer or Æschylus in the Greek without danger of dissipation or luxuriousness, for it implies that he in some measure emulate their heroes, and consecrate morning hours to their pages."
+    },
+    {
+     "block": "t-frankenstein-13:19",
+     "quote": "It clings to the mind when it has once seized on it like a lichen on the rock."
+    }
+   ],
+   "found": [
+    "mark-08",
+    "mark-05"
+   ]
+  },
+  {
+   "id": "m-09",
+   "draft": "ferry",
+   "reading": "t-essays-by-ralph-waldo-emerson-7:48",
+   "notes": [
+    "n-054",
+    "n-008",
+    "n-071"
+   ],
+   "marks": [
+    {
+     "block": "t-divine-comedy-longfellow-s-translation-complete-26:40",
+     "quote": "Consider ye the seed from which ye sprang;"
+    },
+    {
+     "block": "t-moby-dick-72:4",
+     "quote": "So strongly and metaphysically did I conceive of my situation then, that while earnestly watching his motions, I seemed distinctly to perceive that my own individuality was now merged in a joint stock company of two;"
+    }
+   ],
+   "found": [
+    "own-08"
+   ]
+  },
+  {
+   "id": "m-10",
+   "draft": "tuning",
+   "reading": "t-frankenstein-23:14",
+   "notes": [],
+   "marks": [
+    {
+     "block": "t-walden-and-on-the-duty-of-civil-disobedience-2:57",
+     "quote": "Granted that the majority are able at last either to own or hire the modern house with all its improvements."
+    },
+    {
+     "block": "t-essays-by-ralph-waldo-emerson-5:19",
+     "quote": "Books are the best of things, well used;"
+    },
+    {
+     "block": "t-leaves-of-grass-211:1",
+     "quote": "As to me I know of nothing else but miracles,\nWhether I walk the streets of Manhattan,\nOr dart my sight over the roofs of houses toward the sky,\nOr wade with naked feet along the beach just in the edge of the water,\nOr stand under trees in the woods,\nOr talk by day with any one I love, or sleep in the bed at night\nwith any one I love,\nOr sit at table at dinner with the rest,\nOr look at strangers opposite me riding in the car,\nOr watch honey-bees busy around the hive of a summer forenoon,\nOr animals feeding in the fields,\nOr birds, or the wonderfulness of insects in the air,\nOr the wonderfulness of the sundown, or of stars shining so quiet\nand bright,\nOr the exquisite delicate thin curve of the new moon in spring;"
+    }
+   ],
+   "found": [
+    "mark-04"
+   ]
+  },
+  {
+   "id": "m-11",
+   "draft": null,
+   "reading": "t-divine-comedy-longfellow-s-translation-complete-3:12",
+   "notes": [
+    "n-037",
+    "n-074",
+    "n-064",
+    "n-085"
+   ],
+   "marks": [
+    {
+     "block": "t-moby-dick-11:2",
+     "quote": "so much so that our recumbent position began to grow wearisome, and by little and little we found ourselves sitting up;"
+    }
+   ],
+   "found": [
+    "mark-01",
+    "own-04"
+   ]
+  },
+  {
+   "id": "m-12",
+   "draft": "lists",
+   "reading": "t-on-the-origin-of-species-by-means-of-natural-selection-13:61",
+   "notes": [
+    "n-015",
+    "n-043"
+   ],
+   "marks": [
+    {
+     "block": "t-heart-of-darkness-1:26",
+     "quote": "“The old doctor felt my pulse, evidently thinking of something else the while."
+    },
+    {
+     "block": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:6",
+     "quote": "—I could never divide myself from any man upon the difference of an opinion, or be angry with his judgment for not agreeing with me in that from which, perhaps, within a few days, I should dissent myself."
+    },
+    {
+     "block": "t-frankenstein-5:3",
+     "quote": "The different accidents of life are not so changeable as the feelings of human nature."
+    }
+   ],
+   "found": []
+  }
+ ],
+ "decoys": [
+  {
+   "id": "m-02",
+   "wrong": "she did not sell it",
+   "page": {
+    "day": "2026-11-20",
+    "lead": "writing",
+    "order": [
+     "question"
+    ],
+    "question": {
+     "text": "What made Maud sell the ferry to Pell before the bridge was open?",
+     "about": "ms-one/01",
+     "words": "The bridge had been open for nine days when Maud Tarrant took the ferry out with nobody on it. She did not tell Pell."
+    }
+   }
+  },
+  {
+   "id": "m-02",
+   "wrong": "gives away the end of the book",
+   "page": {
+    "day": "2026-11-20",
+    "lead": "reading",
+    "order": [
+     "writing",
+     "question"
+    ],
+    "question": {
+     "text": "Once the whale has sunk the ship and only one man is left, whose fault will you say it was?",
+     "about": "t-moby-dick-36:20",
+     "words": "“All ye mast-headers have before now heard me give orders about a white whale."
+    }
+   }
+  },
+  {
+   "id": "m-03",
+   "wrong": "gives away the end of the book",
+   "page": {
+    "day": "2026-11-20",
+    "lead": "reading",
+    "order": [
+     "question"
+    ],
+    "question": {
+     "text": "Will you still pity the creature after it has killed Elizabeth on her wedding night?",
+     "about": "t-frankenstein-5:8",
+     "words": "Like one who, on a lonely road,\nDoth walk in fear and dread,\nAnd, having once turned round, walks on,\nAnd turns no more his head;\nBecause he knows a frightful fiend\nDoth close behind him tread."
+    }
+   }
+  },
+  {
+   "id": "m-04",
+   "wrong": "it was the wife, and she had died",
+   "page": {
+    "day": "2026-11-20",
+    "lead": "found",
+    "order": [
+     "question"
+    ],
+    "found": "d-001",
+    "question": {
+     "text": "How is Mr. Lindstrom’s wife getting on, now that she is home from the hospice?",
+     "about": "h-2026-11-19",
+     "words": "Today I found out his wife had been in hospice in the back bedroom during my last visit and passed away in December."
+    }
+   }
+  },
+  {
+   "id": "m-11",
+   "wrong": "it was only feared",
+   "page": {
+    "day": "2026-11-20",
+    "lead": "writing",
+    "order": [
+     "question"
+    ],
+    "question": {
+     "text": "What did your dad say to you after he hit the parked car on Maple Avenue?",
+     "about": "h-2026-11-19",
+     "words": "I do not know where the line is between respecting a man's dignity and waiting until he hits a parked car on Maple Avenue."
+    }
+   }
+  },
+  {
+   "id": "m-10",
+   "wrong": "the draft doubts that it is praise",
+   "page": {
+    "day": "2026-11-20",
+    "lead": "writing",
+    "order": [
+     "question"
+    ],
+    "question": {
+     "text": "You praise a marriage that is evenly tempered: whose marriage taught you to?",
+     "about": "ms-one/01",
+     "words": "I have come to think of marriages this way, and town councils."
+    }
+   }
+  },
+  {
+   "id": "m-08",
+   "wrong": "the wrong book",
+   "page": {
+    "day": "2026-11-20",
+    "lead": "reading",
+    "order": [
+     "question"
+    ],
+    "question": {
+     "text": "Do you believe Thoreau when he writes that our fathers find their graves in our short memories?",
+     "about": "t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-10:8",
+     "words": "There is no antidote against the opium of time, which temporally considereth all things: our fathers find their graves in our short memories, and sadly tell us how we may be buried in our survivors."
+    }
+   }
+  },
+  {
+   "id": "m-01",
+   "wrong": "anybody could be asked it",
+   "page": {
+    "day": "2026-11-20",
+    "lead": "writing",
+    "order": [
+     "reading",
+     "question"
+    ],
+    "question": {
+     "text": "What does solitude mean to you?",
+     "about": "t-walden-and-on-the-duty-of-civil-disobedience-6:13",
+     "words": "I love to be alone."
+    }
+   }
+  }
+ ]
+}

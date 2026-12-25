@@ -41,6 +41,8 @@ import {
   readPrivacyDoc,
   evaluateAgentAccess,
   updatePrivacyForMove,
+  closeAsBefore,
+  rulesIn,
 } from './privacy.mjs';
 import { movedInApp } from './moved-outside.mjs';
 
@@ -104,11 +106,17 @@ const MIME_TYPES = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.aac': 'audio/aac',
+  '.3gp': 'audio/3gpp',
   '.m4a': 'audio/mp4',
   '.flac': 'audio/flac',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
   '.mov': 'video/quicktime',
+  '.ogv': 'video/ogg',
+  '.mkv': 'video/x-matroska',
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
   '.xml': 'application/xml; charset=utf-8',
@@ -902,7 +910,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
     const content = decoded.text;
     const rev = contentRevision(rawBuf);
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && content.trim() === '';
-    const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
+    const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     const lookup = getCachedLookup(archiveDir, db);
     const aboutFile = db.prepare('SELECT title, opening FROM files WHERE path = ?');
     const outgoingLinks = parsed.links.map((link) => {
@@ -1475,7 +1483,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     const destStat = await pathStat(destAbs);
     if (destStat && !isCaseOnlyRename) {
-      throw httpError(409, `Destination "${toPath}" already exists.`);
+      const there = path.posix.basename(toPath), at = path.posix.basename(path.posix.dirname(toPath));
+      const called = destStat.isDirectory() ? there : there.replace(/\.(?:md|markdown|txt)$/i, '');
+      const what = destStat.isDirectory() ? 'folder' : called !== there ? 'note' : 'file';
+      throw httpError(409, `There is already a ${what} called ${called}${at === '.' ? '' : ' in ' + at}.`);
     }
 
     // Ensure index is current BEFORE the move so any externally written notes/canvas files are included
@@ -1839,6 +1850,7 @@ export async function trashPath(archiveDir, relPath) {
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
@@ -1849,6 +1861,7 @@ export async function trashPath(archiveDir, relPath) {
       trashRelPath,
       isDir,
       trashedAt: new Date().toISOString(),
+      ...(was.closed || was.items.length ? { rules: was } : {}),
     };
 
     const entries = await readTrashEntries(archiveDir);
@@ -1872,7 +1885,8 @@ export async function listTrash(archiveDir) {
 }
 
 /**
- * Restore a trashed note or folder back into `memory/notes/` without overwriting.
+ * Restore a trashed note or folder back into `memory/notes/` without overwriting. When another has its name now, it
+ * comes back beside that one ("Ideas 2"), as private as it was.
  */
 export async function restoreTrash(archiveDir, trashId, { targetPath = null } = {}) {
   if (typeof trashId !== 'string' || !/^tr-[a-z0-9-]+$/i.test(trashId)) {
@@ -1887,20 +1901,31 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
 
     const entry = entries[idx];
     const root = notesRootDir(archiveDir);
-    const destRel = await canonicalizeExistingSegments(
+    let destRel = await canonicalizeExistingSegments(
       root,
       validateRelPath(targetPath || entry.originalPath),
       { includeFinal: false }
     );
     const srcAbs = safeResolve(archiveDir, 'trash', 'notes', ...entry.trashRelPath.split('/'));
-    const destAbs = await assertNoSymlinkEscape(root, destRel);
+    let destAbs = await assertNoSymlinkEscape(root, destRel);
 
     if (!(await pathStat(srcAbs))) {
       throw httpError(404, 'Trashed file is no longer on disk.');
     }
-    if (await pathStat(destAbs)) {
-      throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+    const there = await pathStat(destAbs);
+    if (there) {
+      if (targetPath) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+      const { dir, name, ext } = path.posix.parse(destRel);
+      const [called, kind] = entry.isDir ? [name + ext, ''] : [name, ext];
+      if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
+        throw httpError(409, `“${called}” is there already, word for word.`);
+      }
+      for (let n = 2; await pathStat(destAbs); n++) {
+        destRel = path.posix.join(dir, `${called} ${n}${kind}`);
+        destAbs = await assertNoSymlinkEscape(root, destRel);
+      }
     }
+    await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
 
     markInAppPath(archiveDir, destRel);
     await moveFileOrDirAtomic(srcAbs, destAbs);
@@ -1947,6 +1972,26 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   else if (subpath) heading = subpath;
 
   return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
+}
+
+/** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */
+export async function listRows(archiveDir, { made = false } = {}) {
+  const { db } = await ensureNoteIndexReady(archiveDir);
+  const links = new Map();
+  for (const l of db.prepare('SELECT source_path AS at, COALESCE(resolved_path, target_path_raw) AS leads, kind FROM links ORDER BY source_path, link_start').all()) {
+    if (!l.leads) continue;
+    if (!links.has(l.at)) links.set(l.at, { links: new Set(), embeds: new Set() });
+    links.get(l.at)[l.kind.includes('embed') ? 'embeds' : 'links'].add(l.leads);
+  }
+  const rows = db.prepare('SELECT path, size, mtime_ms, tags_json, frontmatter_json FROM files ORDER BY path').all().map((r) => ({
+    path: r.path, size: r.size, mtime: r.mtime_ms, tags: JSON.parse(r.tags_json || '[]'), props: JSON.parse(r.frontmatter_json || '{}'),
+    links: [...(links.get(r.path)?.links || [])], embeds: [...(links.get(r.path)?.embeds || [])],
+  }));
+  if (made) {
+    const root = notesRootDir(archiveDir);
+    for (let i = 0; i < rows.length; i += 64) await Promise.all(rows.slice(i, i + 64).map(async (r) => { const st = await pathStat(path.join(root, r.path)); if (st) r.ctime = Math.round(st.birthtimeMs || st.mtimeMs); }));
+  }
+  return { rows };
 }
 
 export async function listTags(archiveDir, { sync = false } = {}) {

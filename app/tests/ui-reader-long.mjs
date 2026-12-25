@@ -53,7 +53,8 @@ await check('the place is the first words in sight, wherever you jump', async ()
     const s = document.querySelector('.page-run'), P = document.querySelector(`.book[data-text="${id}"]`), blocks = [...P.querySelectorAll('[data-block]')], out = [];
     for (const f of [.5, .52, .02, .99, .98, .3, .301, .299, .7]) {
       s.scrollTop = P.offsetTop + P.offsetHeight * f; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
-      const y = s.getBoundingClientRect().top + 8, first = blocks.find((b) => b.getBoundingClientRect().bottom > y).dataset.block, said = AX.state.page.flow.place().block; if (first !== said) out.push([f, first, said]);
+      // Of a paragraph with less than about half a line left at the top, the next one is told.
+      const y = s.getBoundingClientRect().top + 8 + AX.state.page.flow.geo.line * .6, first = blocks.find((b) => b.getBoundingClientRect().bottom > y).dataset.block, said = AX.state.page.flow.place().block; if (first !== said) out.push([f, first, said]);
     } return out;
   }, ID); equal(JSON.stringify(wrong), '[]', 'every place'); 
   await p.evaluate(async (id) => { await AX.state.page.flow.go(id, { block: id + ':2000', at: 12 }); }, ID); const there = await p.evaluate(() => AX.state.page.flow.place()); equal(there.block + ' ' + there.at, ID + ':2000 12', 'the words you asked for'); await p.close();
