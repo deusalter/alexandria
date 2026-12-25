@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // Every theme's Library at 3, 10, 80 and 500 books and two sizes of window (docs/design/frame.md): its own drawing, and
 // in all of them no two books overlap, no title is cut or runs into another, and the chosen book is in sight.
+import fs from 'node:fs';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 
+// All of them together take longer than a suite may: two are looked at here, the others in ui-shelves-b to -f.mjs. Mordant's has a test of its own.
+const PARTS = [['habitus', 'proof'], ['engine', 'glossa'], ['fairsheet', 'legenda'], ['selvedge', 'zwischenraum'], ['tacet'], ['lucubration']];
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
 await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
@@ -66,7 +69,8 @@ const turn = async (page, by) => {
 };
 
 try {
-  const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof', 'habitus', 'engine', 'legenda']; // the other five are in ui-shelves-b.mjs, and Mordant's has a test of its own
+  const part = /^part=(\d)$/.exec(process.argv[2])?.[1] || 1, themes = process.argv[2] && !/^part=/.test(process.argv[2]) ? process.argv.slice(2) : PARTS[part - 1];
+  if (!process.argv[2]) await runner.check('every theme has its turn in one of these suites', async () => { const here = fs.readdirSync(new URL('../ui/themes', import.meta.url)).filter((x) => x !== 'mordant').sort().join(); ok(PARTS.every((_, i) => !i || fs.existsSync(new URL(`ui-shelves-${'abcdefghi'[i]}.mjs`, import.meta.url))), 'a part that no suite runs'); ok(PARTS.flat().sort().join() === here, `${PARTS.flat()} and not ${here}`); });
   for (const n of [3, 10, 80, 500]) {
     const pages = await Promise.all([[1280, 800], [1920, 1080]].map(async ([width, height]) => {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(page.context(), srv);
