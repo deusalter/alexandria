@@ -1,12 +1,16 @@
 // A manuscript laid out on the table, page by page and as small as it has to be. Every page is made from your own words:
 // each line is as long as yours, a chapter begins lower down, stars and pictures stand where you put them.
 import { h } from '../reader/set.js';
+import { directionOf } from '../js/script.js';
 import { pictureIn } from './picture.js';
 import { markOf, nn } from './text.js';
 
 const WIDE = 58, LONG = 31, SUNK = 7, TALL = 1.44;   // letters in a line, lines on a page, lines above a chapter's name, how much higher than wide
 const SIZES = [92, 78, 66, 56, 47, 40, 34, 29, 24.5, 21, 18, 15, 13, 11];
 const BREAK = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/, DEF = /^\[\^[^\]\s]+\]:/, LEAD = /^\s*(#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)?/;
+const RULED = /^(?=.*\|)(?=.*-)[\s:|-]+$/, EAST = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;   // the line under the head of a table; letters that are written without spaces and are twice as wide
+// Signs that are not read are \u0001 here: they take no room, and every letter stays where it is counted from.
+const quiet = (t) => t.replace(/\[([^[\]]*)\]\([^()\s]*\)/g, (m, said) => said && '\u0001' + said + '\u0001'.repeat(m.length - said.length - 1) || m).replace(/\[\^[^\]\s]+\]|\*+|\\(?=[^\w\s])/g, (m) => '\u0001'.repeat(m.length)), read = (word) => word.replaceAll('\u0001', '').length;
 const plain = (t) => t.replace(/\[\^[^\]\s]+\]|\*+|\\(?=[^\w\s])/g, '');
 
 // The words of a chapter -> its pages: [{ from: where in the words it begins, lines: [{ in, words: [lengths], kind }] }]
@@ -17,11 +21,16 @@ export function leaves(title, text) {
   for (const line of seen.split('\n')) {
     const from = at; at += line.length + 1; if (!/[^\s\0]/.test(line)) { if (!line.includes('\0')) open = false; continue; }
     if (DEF.test(line)) { note = true; continue; } if (note && /^(?: {4}|\t)/.test(line)) continue; note = false;   // footnotes stand in the margin, not on the page
+    if (RULED.test(line)) continue;
     if (BREAK.test(line)) { space(1); put({ stars: true }, from); space(1); open = false; continue; }
     if (pictureIn(line)) { space(1); if (pages.at(-1).lines.length > LONG - 9) pages.push({ from, lines: [] }); put({ picture: 8 }, from); for (let i = 0; i < 7; i++) put(null, from); space(1); open = false; continue; }
     const lead = LEAD.exec(line)[1] || '', head = lead[0] === '#', quote = lead[0] === '>', item = lead && !head && !quote, side = quote ? 5 : item ? 4 : 0, most = WIDE - side * (quote ? 2 : 1);
-    if (head) space(1); let now = { in: side + (!lead && open ? 3 : 0), words: [], head, item: !!item }, x = now.in - side, start = from;
-    for (const m of plain(line.slice(lead.length)).matchAll(/[^\s\0|]+/g)) { const n = Math.min(m[0].length, most); if (now.words.length && x + n > most) { put(now, start); now = { in: side, words: [], head }; x = 0; start = from + lead.length + m.index; } now.words.push(n); x += n + 1; }
+    const right = directionOf(line) === 'rtl'; if (head) space(1); let now = { in: side + (!lead && open ? 3 : 0), words: [], head, right, item: !!item }, x = now.in - side, start = from;
+    for (const m of quiet(line.slice(lead.length)).matchAll(/[^\s\0|]+/g)) {
+      const wide = EAST.test(m[0]) ? 2 : 1; let n = read(m[0]) * wide, at = m.index; if (!n) continue;
+      while (n > most || (x && x + n > most)) { const part = wide > 1 || n > most ? Math.floor((most - x) / wide) * wide : 0; if (part > 0) { now.words.push(part); n -= part; at += part / wide; } put(now, start); now = { in: side, words: [], head, right }; x = 0; start = from + lead.length + at; }
+      if (n) { now.words.push(n); x += n + 1; }
+    }
     if (now.words.length) put(now, start); if (!lead) open = true; else if (head) { open = false; }
   }
   return pages;
@@ -47,7 +56,7 @@ function named(g, name, width) {
   return rows;
 }
 /** One size for all of them, so that long looks long: the largest with which the first fits the window whole, and the others do not go on for ever. */
-export function fitting(works, width, room, u = 1) { for (const s of SIZES) { const w = s * u; if (w < width && lay(works[0], width, w).high <= room && works.reduce((n, c) => n + lay(c, width, w).high, 0) <= room * 2.6) return w; } return SIZES.at(-1) * u; }
+export function fitting(works, width, room, u = 1) { for (const s of SIZES) { const w = s * u; if (w < width && lay(works[0], width, w).high <= room && works.reduce((n, c) => n + lay(c, width, w).high, 0) <= room * 4) return w; } return SIZES.at(-1) * u; }
 
 // o: { chapters, name, kept: your place { n, at }, open(chapter, from), said(chapter or null): which one it is about }
 export function laid(o) {
@@ -69,12 +78,12 @@ export function laid(o) {
     for (const { p, x, y } of set.all) {
       g.globalAlpha = .1; g.fillStyle = ink; g.fillRect(x + 1, y + 1.5, w, tall); g.globalAlpha = 1; g.fillStyle = leaf; g.fillRect(x, y, w, tall); g.strokeStyle = edge; g.strokeRect(x + .5, y + .5, w - 1, tall - 1); g.fillStyle = ink;
       p.lines.forEach((l, i) => {
-        if (!l) return; const top = y + head + i * pitch, a = x + side + (l.in || 0) * letter;
-        if (l.title) { const size = pitch * 2.7; g.globalAlpha = .95; if (size >= 5.5) { g.font = `${css.fontStyle} ${css.fontWeight} ${size}px ${css.fontFamily}`; const rows = named(g, plain(l.title), w - 2 * side + 1); rows.forEach((t, k) => g.fillText(t, x + side, top + pitch * .8 - (rows.length - 1 - k) * size * 1.08)); } else g.fillRect(x + side, top, Math.min(w - 2 * side, plain(l.title).length * letter * 2), Math.max(1.2, pitch * 1.5)); return; }
+        if (!l) return; const top = y + head + i * pitch, a = x + side + (l.in || 0) * letter, right = l.right || (l.title && directionOf(l.title) === 'rtl'), bar = (a, top, long, high) => g.fillRect(right ? 2 * x + w - a - long : a, top, long, high);
+        if (l.title) { const size = pitch * 2.7; g.globalAlpha = .95; if (size >= 5.5) { g.font = `${css.fontStyle} ${css.fontWeight} ${size}px ${css.fontFamily}`; const rows = named(g, plain(l.title), w - 2 * side + 1); g.textAlign = right ? 'right' : 'left'; rows.forEach((t, k) => g.fillText(t, right ? x + w - side : x + side, top + pitch * .8 - (rows.length - 1 - k) * size * 1.08)); } else bar(x + side, top, Math.min(w - 2 * side, plain(l.title).length * letter * 2), Math.max(1.2, pitch * 1.5)); return; }
         if (l.stars) { g.globalAlpha = .75; for (const k of [-1, 0, 1]) g.fillRect(x + w / 2 + k * w * .09 - thick / 2, top, Math.max(1, thick), Math.max(1, thick)); return; }
         if (l.picture) { g.globalAlpha = .28; g.fillRect(x + side, top, w - 2 * side, l.picture * pitch); return; }
         if (i % step && !l.head) return; g.globalAlpha = l.head ? .9 : .56; const high = l.head ? thick * 1.5 : thick;
-        if (words) { let at = a; if (l.item) g.fillRect(x + side + letter, top, letter * 1.6, high); for (const n of l.words) { g.fillRect(at, top, n * letter - .15, high); at += (n + 1) * letter; } } else g.fillRect(a, top, (l.words.reduce((n, k) => n + k + 1, 0) - 1) * letter, high);
+        if (words) { let at = a; if (l.item) bar(x + side + letter, top, letter * 1.6, high); for (const n of l.words) { bar(at, top, n * letter - .15, high); at += (n + 1) * letter; } } else bar(a, top, (l.words.reduce((n, k) => n + k + 1, 0) - 1) * letter, high);
       });
     }
     g.globalAlpha = 1; if (mine) { g.fillStyle = red; const b = Math.max(2, w * .1); g.fillRect(mine.x + w * .74, mine.y - w * .14, b, tall * .34); }
