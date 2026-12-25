@@ -121,7 +121,7 @@ try {
     must(!items.some(i => i.file === file), 'listed: ' + JSON.stringify(items));
   });
   await runner.check('the marks of a book that you removed come back without opening another book', async () => {
-    must((await api('DELETE', '/api/works/w-pilots')).status === 200, 'not removed'); put(file, now); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${file}?v=${encodeURIComponent(fourth)}`); await shows('The winter again.');
+    must((await api('DELETE', '/api/works/w-pilots')).status === 200, 'not removed'); put(file, now); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${file}?v=${encodeURIComponent(fourth)}`); await shows('The winter again.'); must((await page.textContent('.tw-head h1')) === 'The Pilots', 'called ' + await page.textContent('.tw-head h1'));
     await button('Bring back').press('Enter'); await page.waitForFunction(() => /^#days(\?|$)/.test(location.hash)); must(fs.readFileSync(at(file), 'utf8') === then, 'not brought back');
   });
   await runner.check('nothing failed on the page', () => must(!errors.length, errors.join('; ')));
