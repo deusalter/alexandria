@@ -495,6 +495,90 @@ try {
     }
     await at.srv.close();
   });
+
+  // A draft of forty paragraphs in its first chapter; one is a note to yourself that runs over three of them.
+  async function draft(dir, id = 'ms-room') {
+    const at = path.join(dir, 'manuscripts', id), scene = Array.from({ length: 40 }, (_, i) => `Scene line ${i + 1}: Mara counts the oil again, and the stairs, and says nothing of either.`);
+    scene[18] = '<!-- ask Tobias whether\n\nthe harbour bell\n\nwas ever rung -->';
+    scene[20] = 'She **turned** the lamp down <!-- too soon? --> before the boat came in.';
+    await fs.mkdir(at, { recursive: true });
+    await atomicWriteJson(path.join(at, 'manuscript.json'), { id, title: 'The Lamp Room', chapters: [{ n: 1, title: 'Dusk', file: '01-dusk.md' }, { n: 2, title: 'Low Water', file: '02-low-water.md' }] });
+    await fs.writeFile(path.join(at, '01-dusk.md'), scene.join('\n\n') + '\n');
+    await fs.writeFile(path.join(at, '02-low-water.md'), 'Of the second chapter nothing is asked.\n');
+    return scene;
+  }
+  const onDraft = (said) => async ({ prompt }) => JSON.stringify({ claims: isRead(prompt) ? [{ id: 'c1', say: 'agree', why: 'So it stands there.', evidence: said }] : [{ text: 'The lamp goes down before the boat is in.', evidence: said }, { text: 'Nobody says why.', evidence: [] }] });
+
+  await check('asked about words of your draft, both have what stands around them, and never your notes to yourself', async () => {
+    const at = await open('draft'), scene = await draft(at.dir), seen = [];
+    const answers = onDraft([{ ref: 'ms-room/01:23', quote: 'the lamp down before the boat came in' }]);
+    setConversationRunner(async (o) => (seen.push(o.prompt), answers(o)));
+    const anchor = { textId: 'ms-room/01', quote: 'She turned the lamp down  before the boat came in.' };
+    const { id } = await at.ask({ prompt: 'Does the lamp go out too soon?', anchor, place: 'studio' }), c = await at.until(id);
+    assert.equal(seen.length, 4);
+    assert.equal(new Set(seen.map(material)).size, 1, 'They were given different passages');
+    const given = material(seen[0]);
+    // The note took three paragraphs of the file, so the words stand in the 23rd, as in the Studio.
+    assert.ok(given.includes('== Their draft: The Lamp Room, Dusk ==') && given.includes('[ms-room/01:23] She **turned** the lamp down  before the boat came in.'), given);
+    assert.ok(given.includes(`[ms-room/01:18] ${scene[17]}`) && given.includes(`[ms-room/01:24] ${scene[21]}`) && !given.includes('second chapter'), given);
+    assert.ok(given.includes(LAMP) && given.includes(WIND), 'What the books say of it goes along as before');
+    for (const p of seen) assert.ok(!/Tobias|harbour bell|too soon\? -->|ever rung|<!--|\0/.test(p), p);
+    assert.ok(seen.every((p) => p.includes('"Their draft" is what this person is writing now')) && seen.every((p) => p.length < 32_000));
+    assert.deepEqual(c.turns[1].claims[0].evidence.map((e) => [e.ref, e.title, e.textId]), [['ms-room/01:23', 'The Lamp Room, Dusk', null]]);
+    const sent = (await listOutbound(at.dir, {})).filter((r) => r.threadId === id);
+    assert.ok(sent.length === 4 && sent.every((r) => r.items.some((i) => i.ref === 'ms-room/01:23' && i.kind === 'chapter')), JSON.stringify(sent[0].items.map((i) => [i.ref, i.kind])));
+    // A note stands in the margin of a book, so there is none to keep here, and none is made.
+    assert.equal((await at.call('PUT', `/api/two/${id}/claims/${c.turns[1].id}/c1`, { state: 'taken' })).status, 409);
+    assert.equal(await fs.readFile(path.join(at.dir, 'manuscripts', 'ms-room', '01-dusk.md'), 'utf8'), scene.join('\n\n') + '\n');
+    await at.srv.close();
+  });
+
+  await check('a draft alone is enough to ask about; words not saved yet go as they are, and over several paragraphs', async () => {
+    const at = await open('draft-alone', {}), scene = await draft(at.dir), seen = [];
+    const answers = onDraft([{ ref: 'ms-room/01', quote: 'the lamp down before the boat came in' }]);
+    setConversationRunner(async (o) => (seen.push(o.prompt), answers(o)));
+    const asked = async (anchor) => { seen.length = 0; const { id } = await at.ask({ prompt: 'Is it too slow?', anchor, place: 'studio' }); await at.until(id); return material(seen[0]); };
+    assert.ok((await asked({ textId: 'ms-room/01', quote: `${scene[1].slice(30)}\n\n${scene[2]}\n\n${scene[3].slice(0, 40)}` })).startsWith(`== Their draft: The Lamp Room, Dusk ==\n[ms-room/01:1] ${scene[0]}\n[ms-room/01:2] ${scene[1]}`));
+    assert.equal(await asked({ textId: 'ms-room/01', quote: 'Words you typed this very second.' }), '== Their draft: The Lamp Room, Dusk ==\n[ms-room/01] Words you typed this very second.');
+    const second = path.join(at.dir, 'manuscripts', 'ms-room', '02-low-water.md');
+    await fs.writeFile(second, Array.from({ length: 120 }, (_, i) => `Line ${i + 1}: the tide went out by inches, and nobody spoke of the boat that was late.\n`).join('\n'));
+    const end = await asked({ textId: 'ms-room/02', quote: '' }); // on the empty line you were about to write
+    assert.ok(/\[ms-room\/02:119\] Line 119: [^\n]*\n\[ms-room\/02:120\] Line 120: [^\n]*late\.$/.test(end) && !end.includes('[ms-room/02:1]'), end.slice(0, 200) + end.slice(-300));
+    await fs.writeFile(second, `${'The tide went out by inches. '.repeat(300)}Then the **bell** was heard. ${'The tide went out by inches. '.repeat(300)}\n`);
+    const long = await asked({ textId: 'ms-room/02', quote: 'Then the bell was heard.' });
+    assert.ok(/^== Their draft: The Lamp Room, Low Water ==\n\[ms-room\/02:1\] … \w/.test(long) && long.includes('Then the **bell** was heard.') && long.endsWith(' …') && long.length < 3_200, long.slice(0, 200) + long.length);
+    const last = await asked({ textId: 'ms-room/02', quote: '' }); // at the end of a very long paragraph you write on after its end
+    assert.ok(/\] … \w/.test(last) && last.endsWith('The tide went out by inches.') && !last.includes('the **bell**') && last.length < 3_200, last.slice(0, 200) + last.length);
+    await fs.writeFile(second, 'The first line.\n\nClara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung.\n\nThe last line.\n\n[^1]: A wick.\n');
+    const marked = await asked({ textId: 'ms-room/02', quote: 'Clara lowered the wick while the ferry hung.' });
+    assert.ok(marked.includes('[ms-room/02:1] The first line.') && marked.includes('[ms-room/02:3] The last line.') && !marked.includes('abrupt'), marked);
+    await at.srv.close();
+  });
+
+  await check('of a draft or a chapter that is private nothing goes, also when you close it while they answer', async () => {
+    const at = await open('draft-shut'), seen = [], anchor = { textId: 'ms-room/01', quote: 'before the boat came in' };
+    await draft(at.dir);
+    setConversationRunner(async (o) => (seen.push(o.prompt), onDraft([])(o)));
+    for (const rule of ['ms-room', 'ms-room/01', 'all:manuscripts']) {
+      await setExclusion(at.dir, rule, true, { label: rule });
+      const r = await at.call('POST', '/api/two', { agents: ['claude', 'codex'], prompt: 'Is it too slow?', anchor, place: 'studio' });
+      assert.deepEqual([r.status, seen.length], [403, 0], `${rule}: ${JSON.stringify(r.body)}`);
+      const one = await at.call('POST', '/api/two', { agents: ['claude', 'codex'], prompt: 'Is it too slow?', anchor: { ref: 'ms-room/01:3', quote: 'before the boat' }, place: 'studio' });
+      assert.deepEqual([one.status, seen.length], [403, 0], `${rule}, one paragraph: ${JSON.stringify(one.body)}`);
+      await setExclusion(at.dir, rule, false);
+    }
+    // Another chapter of it is private: that one is not named or sent.
+    await setExclusion(at.dir, 'ms-room/02', true, { label: 'Low Water' });
+    const { id } = await at.ask({ prompt: 'Is it too slow?', anchor, place: 'studio' });
+    await at.until(id);
+    assert.ok(seen.length === 4 && seen.every((p) => p.includes('Mara counts the oil') && !/second chapter|Low Water/.test(p)));
+    seen.length = 0;
+    setConversationRunner(async (o) => { seen.push(o.prompt); if (seen.length === 2) await setExclusion(at.dir, 'ms-room', true, { label: 'The Lamp Room' }); return onDraft([])(o); });
+    const next = await at.ask({ prompt: 'And the ending?', anchor, place: 'studio' }), c = await at.until(next.id);
+    assert.equal(seen.length, 2, 'It was closed before either read the other');
+    assert.ok(c.turns.slice(1).every((t) => t.read?.status === 'failed'), JSON.stringify(c.turns.map((t) => t.read)));
+    await at.srv.close();
+  });
 } finally {
   resetConversationRunner();
   setTwoFreeMemory(null);
