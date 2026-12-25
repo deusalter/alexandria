@@ -7,7 +7,7 @@
  * Hindi is typed with the dot under a letter or without it, and हिन्दी as हिंदी. Letters and digits that are typed for one
  * another (đ and d, ی and ي, ١ and 1) are one here: see `alike`.
  */
-import { GOES_ON, alike, dotted, inHebrew, leads } from '../ui/js/match.js';
+import { GOES_ON, alike, begunDotted, dotted, inHebrew, leads } from '../ui/js/match.js';
 
 const MARKED = /[\u0370-\u03ff\u1f00-\u1fff\u0401\u0451\u0591-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 const PIECES = /[\u0400-\u052f][\u0300-\u036f]|[\u1100-\u11ff\u3099\u309a\u0958-\u095f\u09dc-\u09df\u0a33-\u0a5e\u0b5c\u0b5d]/;
@@ -62,6 +62,7 @@ export function forIndex(words, grows, exactly = false) {
   }
   said.push(words);
   if (grows) said.push(...said.filter((s) => /[aos]$/i.test(s)).map((s) => s.slice(0, -1) + GROWN[s.at(-1).toLowerCase()])); // half typed: vertebra, of vertebræ
+  if (grows && begunDotted(words)) said.push(begunDotted(words));
   if (!exactly) said.push(...leads(words).map((w) => w + words));
   const all = [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`);
   return all.length > 1 ? `(${all.join(' OR ')})` : all[0];

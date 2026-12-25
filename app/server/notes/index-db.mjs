@@ -1850,11 +1850,17 @@ function buildFtsMatchExpr(rawQuery) {
 
 /** Chinese, Japanese and Thai have no spaces between words, so the index does not know them one by one: the notes that have them all, the last written first. */
 function unspacedRows(db, q, scopeSql, scopeParams) {
-  const words = UNSPACED.test(q) ? (bare(q).match(/[\p{L}\p{N}\p{M}]+/gu) || []) : [];
-  if (!words.length) return [];
-  const has = words.map(() => "(b.title || ' ' || b.tags || ' ' || b.body) LIKE ? ESCAPE '\\'").join(' AND ');
-  return db.prepare(`SELECT b.rowid AS fts_rowid, b.path AS path FROM notes_fts b JOIN files f ON f.path = b.path WHERE ${has} ${scopeSql} ORDER BY f.mtime_ms DESC LIMIT 500`)
-    .all(...words.map((w) => `%${escapeSqlLike(w)}%`), ...scopeParams);
+  const asked = UNSPACED.test(q) ? [...bare(inHebrew(q)).matchAll(/"([^"]+)"|([^\s"]+)/g)].map((m) => (m[1] || m[2]).match(/[\p{L}\p{N}\p{M}]+/gu)).filter(Boolean) : [];
+  if (!asked.length) return [];
+  const words = asked.flat(), all = "(b.title || ' ' || b.tags || ' ' || b.body)";
+  const together = asked.filter((some) => some.length > 1).map((some) => new RegExp(some.join('[^\\p{L}\\p{N}\\p{M}]*'), 'iu')); // in quotation marks, or with a comma between
+  const found = [];
+  for (const r of db.prepare(`SELECT b.rowid AS fts_rowid, b.path AS path${together.length ? `, ${all} AS text` : ''} FROM notes_fts b JOIN files f ON f.path = b.path WHERE ${words.map(() => `${all} LIKE ? ESCAPE '\\'`).join(' AND ')} ${scopeSql} ORDER BY f.mtime_ms DESC`)
+    .iterate(...words.map((w) => `%${escapeSqlLike(w)}%`), ...scopeParams)) {
+    if (together.every((rx) => rx.test(r.text))) found.push(r);
+    if (found.length >= 500) break;
+  }
+  return found;
 }
 
 /** All the words of a query one after another, for FTS5: to the letter, and then with the last of them still growing.

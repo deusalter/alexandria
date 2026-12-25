@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { COMMON, GOES_ON, UNSPACED, alike, bestIn, dotted, fold, inHebrew, isSmall, leads, seek, telling, termsOf } from '../ui/js/match.js';
+import { COMMON, GOES_ON, UNSPACED, alike, begunDotted, bestIn, dotted, fold, inHebrew, isSmall, leads, seek, telling, termsOf } from '../ui/js/match.js';
 import { apart, bare, forIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
@@ -64,13 +64,20 @@ const NASAL = /^[ङञणनम]्$/;
 /** These words one after another in normalized text, with `between` between them. grows: the last may go on. Where a
  *  script has no spaces they stand anywhere; in Arabic and Hebrew the small words set against the first are part of it. */
 function saying(words, { between = '[^\\p{L}\\p{N}\\p{M}]+', grows = false } = {}) {
-  const said = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const said = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), begun = grows && begunDotted(words.at(-1));
+  if (begun) said.push(`(?:${said.pop()}|${begun})`);
   if (words.some((w) => UNSPACED.test(w))) return `(${said.join('[^\\p{L}\\p{N}\\p{M}]*')})`;
   const before = leads(words.join(' ')), open = grows || GOES_ON.test(words.at(-1));
   return `(?<!${IN_WORD})(${before.length ? `(?:${before.join('|')})?` : ''}${said.join(between)}${open ? `${IN_WORD}*` : `(?!${IN_WORD})`})`;
 }
 
+const lower = new Map(); // a page has the same few thousand signs again and again
 function normalizeCharLower(cluster) {
+  let to = lower.get(cluster);
+  if (to === undefined) { if (lower.size > 50000) lower.clear(); lower.set(cluster, (to = readCharLower(cluster))); }
+  return to;
+}
+function readCharLower(cluster) {
   // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
   // Arabic, Hebrew and ё, composing the rest of the NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が) to NFC lowercase.
   if (LATIN_CHAR_RE.test(cluster)) {
@@ -267,7 +274,7 @@ export function parseSearchQuery(rawQuery) {
 
   const last = lastUnquotedKind === 'term' ? terms.at(-1) : lastUnquotedKind === 'compound' ? phrases.at(-1) : null;
   // What is set against a word in Korean, Arabic or Hebrew needs more than its letters: such a word is a phrase of one.
-  for (const t of terms.filter((t) => leads(t.word).length || GOES_ON.test(t.word))) {
+  for (const t of terms.filter((t) => leads(t.word).length || GOES_ON.test(t.word) || (t.prefix && begunDotted(t.word)))) {
     phrases.push({ words: [t.word], text: t.word, prefix: t.prefix, term: true, re: new RegExp(saying([t.word], { grows: t.prefix }), 'gu') });
   }
   if (phrases.some((ph) => ph.term)) terms.splice(0, Infinity, ...terms.filter((t) => !phrases.some((ph) => ph.term && ph.text === t.word)));
@@ -323,7 +330,7 @@ function textMatchesAllParsed(rawText, parsed) {
   const norm = normalizeSimple(rawText);
   if (!norm) return false;
   for (const ph of parsed.phrases) {
-    if (norm.indexOf(ph.words[0]) === -1) return false;
+    if (!ph.term && norm.indexOf(ph.words[0]) === -1) return false;
     ph.re.lastIndex = 0;
     if (!ph.re.test(norm)) return false;
   }
@@ -370,7 +377,7 @@ function findMatchRangesInText(rawText, parsed, met = null) {
   // 1. Exact phrases (words separated by non-word runs)
   for (const ph of parsed.phrases) {
     // Fast pre-check: first word must appear in norm
-    if (norm.indexOf(ph.words[0]) === -1) continue;
+    if (!ph.term && norm.indexOf(ph.words[0]) === -1) continue;
     const re = ph.re, isPhrase = ph.words.length > 1, small = isSmall(ph.text); // Search sends every finished word in quotes
     re.lastIndex = 0;
     let m, some = 0;

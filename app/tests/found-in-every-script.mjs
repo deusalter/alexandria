@@ -24,7 +24,7 @@ const WRITTEN = {
   ja: ['吾輩は猫である', ['吾輩は猫である。名前はまだ無い。', 'どこで生れたかとんと見当がつかぬ。コーヒーを飲む。'], { つかぬ: 'つかぬ', 猫: '猫', ｺｰﾋｰ: 'コーヒー' }],
   ko: ['홍길동전', ['학교에서 도서관으로 갔다. 책을 읽었습니다.'], { 책: '책을', 도서관: '도서관으로', '학교 도서관': '학교에서|도서관으로' }],
   hi: ['गोदान', ['किताब पढ़ना अच्छा है। हिन्दी में क्या लिखा है? ज़िंदगी सुंदर है।', 'के लिए कुल कील। सन् १९३६ में।'],
-    { किता: 'किताब', हिंदी: 'हिन्दी', हिन्दी: 'हिन्दी', जिंदगी: 'ज़िंदगी', पढना: 'पढ़ना', सुन्दर: 'सुंदर', 1936: '१९३६' }],
+    { किता: 'किताब', हिन्: 'हिन्दी', हिंदी: 'हिन्दी', हिन्दी: 'हिन्दी', जिंदगी: 'ज़िंदगी', पढना: 'पढ़ना', सुन्दर: 'सुंदर', 1936: '१९३६' }],
   el: ['Ὀδύσσεια', ['Ἄνδρα μοι ἔννεπε, Μοῦσα, πολύτροπον.', 'Ο Οδυσσέας γύρισε. ΤΟ ΤΑΞΙΔΙ.'], { ανδρα: 'Ἄνδρα', οδυσσεας: 'Οδυσσέας', ταξίδι: 'ΤΑΞΙΔΙ' }],
   vi: ['Truyện Kiều', ['Đường phố Hà Nội đẹp, những điều trông thấy.'], { duong: 'Đường', dep: 'đẹp', đường: 'Đường', 'nhung dieu': 'những|điều', 'Hà Nội': 'Hà Nội' }],
 };
@@ -66,6 +66,10 @@ try {
   });
   await check('the signs of Hindi spell its words: काल is not के लिए, nor कुल or कील', async () => {
     assert.equal((await api('GET', '/api/search?q=' + encodeURIComponent('काल'))).total, 0);
+  });
+  await check('Chinese words in quotation marks stand together', async () => {
+    const found = async (q) => (await api('GET', '/api/notes/list?q=' + encodeURIComponent(q))).notes.length;
+    assert.deepEqual([await found('天下 不争'), await found('"天下 不争"'), await found('"上善若水 水善利"')], [1, 0, 1]);
   });
   await check('a name in Chinese or Korean is seen where other words touch it, and in no longer word of English', async () => {
     await api('POST', '/api/notes/file', { title: '东京', content: 'x\n' }); await api('POST', '/api/notes/file', { title: '홍길동', content: 'x\n' }); await api('POST', '/api/notes/file', { title: 'Harbourn', content: 'x\n' });

@@ -5,7 +5,7 @@ const PLAIN = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—
 const ALIKE = { 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ى': 'ي', 'ی': 'ي', 'ک': 'ك', 'ة': 'ه', 'ٱ': 'ا', 'ँ': 'ं' };
 const DIGIT = /\p{Nd}/u, digit = c => { let n = 0; while (DIGIT.test(String.fromCharCode(c.charCodeAt() - n - 1))) n++; return String(n); };
 /** One sign for one sign: these letters, the digits of every script (١٩٤٨ is 1948), and the wide and narrow forms of Japanese type. */
-export const alike = c => ALIKE[c] || (c > '\x7f' && DIGIT.test(c) ? digit(c) : c >= '\uff01' && c <= '\uff9d' ? c.normalize('NFKC') : c);
+export const alike = c => ALIKE[c] || (c.length > 1 ? c.normalize('NFKC') : c > '\x7f' && DIGIT.test(c) ? digit(c) : c >= '\uff01' && c <= '\uff9d' ? c.normalize('NFKC') : c);
 const LATIN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}ёЁ]/u, folded = new Map();
 const foldOne = c => { let to = folded.get(c); if (to == null) folded.set(c, to = PLAIN[c] || alike(LATIN.test(c) ? c.normalize('NFD')[0] : c)); return to; };
 export const fold = s => String(s || '').replace(/[^\x00-\x7f]/g, foldOne).toLowerCase().replace(/ς/g, 'σ');
@@ -20,6 +20,8 @@ export const leads = word => (/^[א-ת]{2}(?:[א-ת]|[ "״-][א-ת])/.test(word)
 /** Hindi writes an n or m before its own kind of letter as a dot too (हिन्दी, हिंदी): here always as the dot. */
 const NASAL = /ङ्(?=[क-घ])|ञ्(?=[च-झ])|ण्(?=[ट-ढ])|न्(?=[त-ध])|म्(?=[प-भ])/g;
 export const dotted = s => s.replace(NASAL, 'ं').replace(/(?<=्)[\u200c\u200d]/g, '');
+/** हिन् is on its way to हिन्दी, or to उन्हें: with the dot, or null. */
+export const begunDotted = s => (/[ङञणनम]्$/.test(s) ? s.slice(0, -2) + 'ं' : null);
 /** Hebrew writes short forms with what looks like a quotation mark, צה"ל: between two of its letters it is none. */
 export const inHebrew = s => s.replace(/(?<=[א-ת])["“”״](?=[א-ת])/g, '״');
 /** What a word is made of, for a class in a regular expression: letters, digits, and in the scripts of India the signs that
@@ -66,6 +68,8 @@ export function termsOf(typed) {
 /** Where a term next stands in folded text: [from, to], or null. */
 function span(text, { s, whole }, from = 0) {
   if (whole && GOES_ON.test(s)) whole = false;
+  const begun = !whole && begunDotted(s);
+  if (begun) { const a = span(text, { s: begun, whole }, from), b = at(text, `(?<![${WORD}])${spelled(s)}`, from); return a && b ? (a[0] <= b[0] ? a : b) : a || b; }
   if (UNSPACED.test(s)) {
     if (!BETWEEN.test(s)) { const i = text.indexOf(s, from); return i < 0 ? null : [i, i + s.length]; }
     return at(text, s.split(BETWEEN).map(w => spelled(w)).join(`[^${WORD}]*`), from);
