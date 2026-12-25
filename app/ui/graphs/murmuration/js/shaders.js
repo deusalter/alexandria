@@ -227,6 +227,7 @@ precision highp float; precision highp int; precision highp sampler2D;
 layout(location=0) in vec2 aCorner;
 uniform sampler2D uState, uHome, uMeta, uMeta2, uFocus;
 uniform int uTexW, uNTexW, uSel, uSel2, uHov;
+uniform ivec4 uBody;                      // the followers: from which on, how many are drawn, every how many-th, how many are not
 uniform vec2 uCenter, uViewport;
 uniform float uZoom, uZ0, uDpr, uTime, uDeco, uFocusOn, uNight, uGlint, uVpScale, uMist, uAurora;
 out vec2 vQ; out float vLand, vBird, vNode, vFlap, vA, vRing, vGlow, vGild; out vec3 vInk; flat out int vShape;
@@ -245,7 +246,9 @@ float settledOfNode(int i){
   return max(settleOf(clu(int(M.x + 0.5), 7).x, M2.x), F.g);
 }
 void main(){
-  int i = gl_InstanceID; ivec2 tc = ivec2(i % uTexW, i / uTexW);
+  int i = gl_InstanceID;
+  if (i >= uBody.x) i = i < uBody.x + uBody.y ? uBody.x + (i - uBody.x) * uBody.z : i + uBody.w;
+  ivec2 tc = ivec2(i % uTexW, i / uTexW);
   vec4 S = texelFetch(uState, tc, 0);
 #ifndef MADE
   // a bird far outside the window, further than the largest is wide, is left out before anything is worked out
@@ -320,7 +323,7 @@ void main(){
     // followers lend the flock its mass: as many as the arrangement asks for, never when landed
     bird *= 0.70;
     float edgeSoft = mix(1.0, 0.54, smoothstep(0.64, 1.0, length(H.zw)));
-    a = 0.28 * (1.0 + 0.38 * uAurora) * edgeSoft * (1.0 - s) * uDeco * C5.y * step(hh(seed * 5.1), C5.x);
+    a = 0.28 * float(uBody.z) * (1.0 + 0.38 * uAurora) * edgeSoft * (1.0 - s) * uDeco * C5.y * step(hh(seed * 5.1), C5.x);
   } else {
     int ia = int(H.x + 0.5), ib = int(H.y + 0.5);
     vec4 R = stream(ref, M2.w, H.z, uTime, stateOf(ia).xy, stateOf(ib).xy);
