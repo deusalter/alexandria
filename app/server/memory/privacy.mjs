@@ -1291,7 +1291,8 @@ export async function previewOutbound(
       });
       continue;
     }
-    const body = String(mem.claim || mem.text || mem.summary || '');
+    // What you once answered goes with it (agents/prompt.mjs).
+    const body = [mem.claim || mem.text || mem.summary, mem.reply?.text && `Reader reply: ${String(mem.reply.text).replace(/\s*\n\s*/g, ' ')}`].filter(Boolean).join('\n');
     willSend.push({
       ref: mem.id || null,
       workId: null,
