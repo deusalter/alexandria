@@ -4,7 +4,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   safeResolve,
-  slugify,
   ensureDir,
   atomicWriteFile,
   atomicWriteJson,
@@ -17,7 +16,7 @@ import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
-import { parseFrontMatter } from '../front-matter.mjs';
+import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
@@ -1019,9 +1018,7 @@ function readEntry(dir, entry) {
     let read = null;
     try {
       const { fm, body } = parseFrontMatter(readFileSync(path.join(dir, entry.file), 'utf8').replace(/^\uFEFF/, ''));
-      const name = path.basename(entry.file, '.md');
-      const named = /^\d{4}-\d{2}-\d{2}-(.+)$/.exec(name)?.[1] || slugify(name, 'entry'); // as the index names one without a title
-      read = { title: (typeof fm.title === 'string' && fm.title) || named.replace(/-/g, ' '), body, has: excerptsOf(body) };
+      read = { title: entryTitle(fm, path.basename(entry.file, '.md')), body, has: excerptsOf(body) };
     } catch {}
     entriesRead.set(entry, read);
   }

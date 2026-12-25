@@ -5,12 +5,13 @@ import { createRest } from '../../rest.js';
 import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
-import { composeFor, facts, lettering, moments, hexOf, ON_LIGHT } from '../../composed.js';
+import { wornAs, facts, lettering, moments, hexOf } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { createCame, EVER } from '../../came.js';
 import { page } from './yours.js';
 import { lay } from './ways.js';
+import { crossed, pieces, stepAside } from './aside.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
 let notesAt = null, pageAt = null;   // where that page lies in the window, and on the map
@@ -305,7 +306,7 @@ function* findWays() {
   const found = yield* lay({
     books: CL, cell, box: { x: home.x - w / 2 / z0, y: home.y - (h / 2 + foot() / 2) / z0, w: w / z0, h: h / z0 }, shut: own ? [[own[0] - room, own[1] - room, own[2] + room, own[3] + room]] : [],
     ...(MANY ? { most: 16, far: 1.6, cross: false } : C > 7 ? { most: 10, far: 1.7 } : {}), pairs: AGG.ties.map((o) => ({ a: o.a, b: o.b, n: o.n + 2 * (o.strands.find((s) => s.red)?.n || 0) })),
-    land: toneOn, hidden: (x, y) => { for (let k = 1; k <= 6; k++) if (toneOn(x, y + k * up) > TONES[k]) return true; return false; },
+    land: toneOn, hidden: (x, y) => { for (let k = 1; k <= 6; k++) for (const aside of [0, -0.4, 0.4]) if (toneOn(x + aside * cell, y + k * up + 0.4 * cell) > TONES[k]) return true; return false; },   // the tip of a hill can be narrower than a lane
   });
   AGG.ties.forEach((o, k) => { o.way = found[k]; });
   AGG.streams = AGG.ties.filter((o) => !o.way); yield* fdeb(AGG.streams);
@@ -416,14 +417,15 @@ function measureHigh() {
   const far = CL.map((c) => { const all = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => { let r = 0; while (r < 1500 && toneOn(c.x + r * Math.cos(k * Math.PI / 4), c.y + r * Math.sin(k * Math.PI / 4)) > TONES[1]) r += FS2 / 4; return r; }).sort((a, b) => a - b); return all[3]; }).sort((a, b) => a - b);
   high = C ? clamp(0.85 * far[Math.floor((far.length - 1) * 0.8)], 12 / z0, Hc * 0.11 / z0) : 0;
 }
-const hill = { up: 0, from: 0, to: 0, t0: 0, tall: 0, css: 0 };   // up: 0 to 1; tall, css: one step in the window's pixels, as it should be and as it is printed
+const hill = { near: false, up: 0, from: 0, to: 0, t0: 0, tall: 0, css: 0 };   // up: 0 to 1; tall, css: one step in the window's pixels, as it should be and as it is printed
 const canRise = () => N > 0 && !made && !arrQuiet() && (state.original || (ARR.st.screen || 0) < 4);
-const nearing = () => 1 - smooth(1.05, 1.6, ratio());
+/** It sinks when you have come a good deal nearer, and rises again only when you are farther off than that. */
 function raise(now) {
-  const to = !AGG.routeArr || selected >= 0 || hasAlone() ? 0 : 1;
+  hill.near = ratio() > (hill.near ? 1.15 : 1.4);
+  const to = hill.near || !AGG.routeArr || selected >= 0 || hasAlone() ? 0 : 1;
   if (to !== hill.to) { hill.from = hill.up; hill.to = to; hill.t0 = now; }
   const f = REDUCED ? 1 : clamp((now - hill.t0) / (to ? 700 : 350), 0, 1); hill.up = hill.from + (to - hill.from) * f * f * (3 - 2 * f);
-  hill.tall = shownP >= 4 && canRise() ? high / 6 * zoom() * nearing() * hill.up : 0;
+  hill.tall = shownP >= 4 && canRise() ? high / 6 * zoom() * hill.up : 0;
 }
 const grain = (P) => (P >= 4 && canRise() ? P / 2 : P);   // the land that stands up is printed finer
 const stepIn = (v) => Math.round(hill.tall / bufToCss(v, 1));
@@ -658,13 +660,12 @@ function pal() { return made || (!state.original && ARR.st.ink) || PALETTES[palI
 /* What an agent composed (../../composed.js), worn instead of the inks: the palette all names are printed in. */
 let made = null, wears = 0;
 async function wear(composition) {
-  let c = composition && composeFor('pixelfield', composition);
+  const c = composition && wornAs('pixelfield', composition);
   let look = null, lines = null;
   if (c) {
     const spots = [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.8, -0.4, 0, 0.4, 0.8].map((y) => [x, y]));
     const plate = (land) => moments(c.parts.plate, REDUCED).flatMap((time) => spots.map(([x, y], k) => c.parts.plate.value('colour', { x, y, wx: x, wy: y, time, land, shore: 0, dither: (k * 0.618) % 1, printed: +(land > (k * 0.618) % 1), age: 0.5, ties: 0.5, read: 0.5, crowd: 0.5, group: k % 9, yours: 0, book: 1, agent: 0, one: (k * 0.37) % 1 })));
     const l = lettering(plate(0));
-    if (!l.dark) c = composeFor('pixelfield', composition, ON_LIGHT.pixelfield);
     const dim = l.dark ? [0.62, 0.6, 0.55] : [0.07, 0.06, 0.06];
     const tie = (strength, agent) => [...(c.parts.ties?.value('colour', { strength, agent }) || dim), c.parts.ties?.value('seen', { strength, agent }) ?? 0.8];
     const ties = [tie(0.3, 0), tie(0.3, 1), tie(1, 0)], middle = (list) => hexOf([0, 1, 2].map((q) => list.reduce((s, v) => s + v[q], 0) / list.length)), readable = (light) => hexOf(light.map((v) => (l.dark ? Math.max(v, 0.3) : Math.min(v, 0.16))));
@@ -751,27 +752,11 @@ function drawFaded(b, x, y, f, v, k = 1, sc = 1) {
 const TITLE_FONT = '"Redaction 35", "Redaction"';
 const LABEL_FONT = '"Departure Mono"';
 let shownLabels = new Set(), lastDeclutter = 0, labelPlan = [];
-const traceOverlap = (q, v, sem) => (selected >= 0 ? 0 : tracesUnder(q, v, sem)[0]);
-// the ways under a box: how many of their pieces touch it, and how long they are in it. Its second strand lies below it, or to its right.
-function tracesUnder(q, v, sem) {
-  if (!sem || !(sem.routes > 0) || arrQuiet()) return [0, 0];
-  const pad = v.P >= 4 ? 1 : 2, both = 12 / bufToCss(v, 1);
-  const rx0 = q[0] - pad, ry0 = q[1] - pad, rx1 = q[2] + pad, ry1 = q[3] + pad;
-  let hits = 0, long = 0;
-  for (const p of ((state.original && AGG.base) || AGG).ties) {
-    if (!p.way || !p.verts || p.verts.length < 2) continue;
-    for (let i = 0; i + 1 < p.verts.length; i++) {
-      const [ax, ay] = toBuf(v, p.verts[i][0], p.verts[i][1]);
-      const [bx, by] = toBuf(v, p.verts[i + 1][0], p.verts[i + 1][1]);
-      const lx0 = Math.min(ax, bx), lx1 = Math.max(ax, bx);
-      const ly0 = Math.min(ay, by), ly1 = Math.max(ay, by);
-      if (lx1 + both >= rx0 && lx0 <= rx1 && ly1 + both >= ry0 && ly0 <= ry1) hits++;
-      const ox = Math.min(lx1, q[2]) - Math.max(lx0, q[0]), oy = Math.min(ly1, q[3]) - Math.max(ly0, q[1]);
-      if (ox >= 0 && oy >= 0) long += Math.max(ox, oy, 1);
-    }
-  }
-  return [hits, long];
-}
+// how near the ways come to a box (aside.js), each with the strand that runs beside it
+let red = null;   // the ways of this picture, once something is laid on it
+const redOn = (v, sem) => (red ??= !sem || !(sem.routes > 0) || arrQuiet() ? new Float64Array(0) : pieces(((state.original && AGG.base) || AGG).ties.map((o) => ({ n: 1, verts: o.way && o.verts })), 1, v.w, v.h, ([x, y]) => toBuf(v, x, y)));
+const redNear = (v) => (v.P >= 4 ? 1 : 2);
+const traceOverlap = (q, v, sem) => (selected >= 0 ? 0 : crossed(redOn(v, sem), q, redNear(v), 12 / bufToCss(v, 1)));
 // Where land is, as the shader draws it, so that a title can step off its own shore: how much of it there is above and to the left of
 // each place, so that any box is asked with four numbers. Land that stands up covers what lies behind it.
 let shore = { of: -1 }, stepped = { of: '', to: [] };
@@ -789,7 +774,7 @@ function landAt(sem) {
     shore = { of: R.fields, D, E, m, cell, side, tone: 0, up: 0, sum: null, strong: -1, ways: null };
   }
   const L = shore, tone = Math.max(0.025, Math.floor((0.07 / Math.max(0.071, sem.fieldW)) * 40) / 40);   // the first tone the shader prints, in steps
-  const up = hill.to && shownP >= 4 && canRise() ? Math.round(high * nearing() / L.cell) : 0;   // how many rows of this grid the highest land stands up
+  const up = hill.to && shownP >= 4 && canRise() ? Math.round(high / L.cell) : 0;   // how many rows of this grid the highest land stands up
   if (tone !== L.tone || up !== L.up) {
     const { D, m, side } = L, far = -Math.log(1 - Math.min(0.99, tone)), sum = new Int32Array((side + 1) * (side + 1)), tier = new Uint8Array(side * side);
     for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
@@ -816,19 +801,8 @@ function landAt(sem) {
   return L;
 }
 const flowGain = () => FGF * (Wc > 1800 ? 0.56 : 0.72);
-// the ways a title may go from the middle of its shape: below it first, then above, beside, and between these
-const WAYS = [4, 12, 0, 8, 2, 6, 14, 10, 3, 5, 13, 11, 1, 7, 15, 9].map((k) => [Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)]);
-// how much land lies under a box on the sheet
-const landUnder = (q, v, L) => under(q, v, L, L.sum)[0];
-// the part of a box that a road covers
-const roadUnder = (q, v, L) => { const [much, cells] = under(q, v, L, L.ways); return much / cells; };
-function under(q, v, L, sum) {
-  const at = (n, mid, half, from) => clamp(Math.round((mid + (n - half) / v.scale - from) / L.cell), 0, L.side), w = L.side + 1;
-  const x0 = at(q[0], v.cx, v.hx, bounds[0]), x1 = Math.max(x0 + 1, at(q[2], v.cx, v.hx, bounds[0]) + 1), y0 = at(q[1], v.cy, v.hy, bounds[1]), y1 = Math.max(y0 + 1, at(q[3], v.cy, v.hy, bounds[1]) + 1);
-  if (x0 >= L.side || y0 >= L.side) return [0, 1];
-  const X1 = Math.min(L.side, x1), Y1 = Math.min(L.side, y1);
-  return [sum[Y1 * w + X1] - sum[y0 * w + X1] - sum[Y1 * w + x0] + sum[y0 * w + x0], (X1 - x0) * (Y1 - y0)];
-}
+/** Where the title of a shape stood in the picture before (aside.js), if the land is as it was. */
+const held = (c, v, land) => { const l = c.lastStep, by = l && v.scale / l.scale; return l && l.of === `${v.P} ${land.up} ${R.fields}` && by > 0.8 && by < 1.25 ? { ...l, by: Math.abs(by - 1) < 1e-6 ? 1 : by } : null; };
 function drawOverlay(v, sem, now) {
   // Overlay canvas runs at 1 CSS pixel per overlay pixel (K = v.P) regardless of dpr so title sizes
   // scale predictably with the viewport at both --scale 1 and --scale 2 while keeping crisp 1-bit pixel type.
@@ -838,6 +812,7 @@ function drawOverlay(v, sem, now) {
   octx.setTransform(1, 0, 0, 1, 0, 0); octx.imageSmoothingEnabled = false;
   octx.clearRect(0, 0, ov.width, ov.height);
   octx.setTransform(K, 0, 0, K, 0, 0);
+  red = null;
   if (!state.loaded) return;
   const occ = [];
   // the chrome is part of the sheet: type never runs underneath it (including the 1:1 reading glass)
@@ -962,7 +937,7 @@ function drawOverlay(v, sem, now) {
       options.push(() => ({ ...minorBmp(c), tag: 'm' }));
       let placed = null;
       const tryOne = (b, ci, relax = false) => {
-        const list = cands(rr, b.w, b.h);
+        const list = (b.places ||= cands(rr, b.w, b.h));
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];
@@ -1021,79 +996,21 @@ function drawOverlay(v, sem, now) {
       occ.push(placed.q); letterOcc.push(placed.q); laid.push({ c, placed, bx, by, rr });
     });
     // Once all have their place, a title that lies on land or across a road steps straight off it to free paper, or else to the nearest there is around
-    // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own.
-    const away = (r, x, y) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]));
+    // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own. Land that stands up
+    // is seen from its middle on the map to as much further up as it stands (rise).
     const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, land.up, land.strong, land.gain, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
-    if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
-      const w = q[2] - q[0], h = q[3] - q[1], ROAD = 0.02, BARE = 0.04;
-      const covered = (r) => roadUnder(r, v, land) + tracesUnder(r, v, sem)[1] / (w * h);   // across one trace is bare enough, along one is not
-      const ashore = landUnder(q, v, land) > 0;
-      if (!ashore && roadUnder(q, v, land) <= ROAD && covered(q) <= BARE) return null;
-      const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = tracesUnder(q, v, sem)[0], others = occ.filter((o) => o !== q);
-      const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
-      const beside = 120 / bufToCss(v, 1);   // of the window’s pixels, not of the drawing’s
-      let little = 0;   // how much of a road it may cover, where there is no bare paper near its shape
-      let roads = true, loose = false;   // whether it keeps off the roads, and whether, close to its shape, it may stand about as near to the edge of another as to its own
-      const edge = (k, d) => Math.max(0, d - Math.max(CL[k].r * 1.12, CL[k].core * 1.55, 28) * v.scale);
-      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && own <= beside && edge(k, d) * 1.3 > edge(c.k, own)); }); };
-      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > (little || ROAD) || covered(o) > (little || BARE))) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
-      // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
-      const far = ashore ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
-        for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
-          const r = [x, y, x + w, y + h];
-          if (free(r, most)) { r.forEach((n, k) => { q[k] = n; }); return r; }
-        }
-        return null;
-      };
-      // Bare paper can lie between those ways: then everywhere around it, in squares, a little farther than where its own shape ends.
-      const between = () => {
-        loose = true;
-        const x0 = Math.round(bx - w / 2), y0 = Math.round(by - h / 2);
-        for (let s = 2, on = true, end = far; on && s <= end; s += 2) {
-          on = false;
-          for (let d = 0; d <= s; d = d > 0 ? -d : 2 - d) for (const [x, y] of [[x0 + s, y0 + d], [x0 - s, y0 + d], [x0 + d, y0 + s], [x0 + d, y0 - s]]) {
-            const r = [x, y, x + w, y + h];
-            if (!nearest(r)) continue;
-            on = true;
-            if (landUnder(r, v, land)) continue;
-            end = Math.min(end, s + h * 6);
-            if (free(r, Infinity)) { r.forEach((n, k) => { q[k] = n; }); return r; }
-          }
-        }
-        loose = false;
-        return null;
-      };
-      // One large shape can leave no paper of that size: then where the least of it is covered, if that is little, looking outward in
-      // squares for as long as its own shape is the nearest. Among many shapes that is soon over, and the title stays where it was.
-      const least = () => {
-        let most = landUnder(q, v, land) / 4, to = null;
-        const x0 = Math.round(bx - w / 2), y0 = Math.round(by - h / 2);
-        for (let s = 0, on = true; on && s <= far; s += 4) {
-          on = false;
-          for (let d = -s; d <= s; d += 4) for (const [x, y] of [[x0 + d, y0 - s], [x0 + d, y0 + s], [x0 - s, y0 + d], [x0 + s, y0 + d]]) {
-            const r = [x, y, x + w, y + h];
-            if (r[0] < 2 || r[1] < 2 || r[2] > v.w - 2 || r[3] > v.h - 2 || !nearest(r)) continue;
-            on = true;
-            const much = landUnder(r, v, land);
-            if (much < most && open(r)) { most = much; to = r; }
-          }
-        }
-        if (to) to.forEach((n, k) => { q[k] = n; });
-        return to;
-      };
-      const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
-      const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
-      const straight = () => off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]));
-      if (!ashore) {   // off a trace it lies along: a little up or down, still beside its shape. Without free paper the road goes on behind it.
-        const aside = () => roadUnder(q, v, land) <= ROAD && off(1, (s) => [[q[0], q[1] - s], [q[0], q[1] + s]]), to = aside() || straight();
-        loose = true;
-        return to || aside() || straight() || off(2, around);
-      }
-      const steps = () => straight() || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
-      const to = straight() || off(2, around) || between() || (little = 0.08, between()); roads = false;
-      return to || steps() || least();
+    const cell = (mid, half, from) => (n) => clamp(Math.round((mid + (n - half) / v.scale - from) / land.cell), 0, land.side);
+    if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : stepAside(laid.map(({ c, placed: { q }, bx, by }) => ({ of: c.k, q, x: bx, y: by, held: held(c, v, land) })), {
+      sheet: { wide: v.w, high: v.h, atX: cell(v.cx, v.hx, bounds[0]), atY: cell(v.cy, v.hy, bounds[1]) }, land, taken: occ, cores, centers,
+      reach: CL.map((c) => Math.max(c.r * 1.12, c.core * 1.55, 28) * v.scale), rise: land.up ? CL.map((c) => stepOf(toneOn(c.x, c.y)) / 6 * land.up * land.cell * v.scale) : null,
+      red: redOn(v, sem), pad: redNear(v), strand: 12 / bufToCss(v, 1), beside: 120 / bufToCss(v, 1),   // of the window’s pixels, not of the drawing’s
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
+    if (land) laid.forEach(({ c, placed: { q }, bx, by }, i) => {
+      const h = held(c, v, land), at = stepped.to[i] ? [(q[0] + q[2]) / 2 - bx, (q[1] + q[3]) / 2 - by] : null;
+      if (h && !h.at === !at && (!at || Math.hypot(at[0] - h.at[0] * h.by, at[1] - h.at[1] * h.by) < 2)) return;   // it was held
+      c.lastStep = { at, w: q[2] - q[0], h: q[3] - q[1], scale: v.scale, of: `${v.P} ${land.up} ${R.fields}` };
+    });
     for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
       if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
@@ -1414,7 +1331,7 @@ function updateCamera(dt, now) {
     let lo = world.fx0 + hw * 0.5 - mx - shiftX * 2, hi = world.fx1 - hw * 0.5 + mx; if (lo > hi) lo = hi = cx0; cam.x = clamp(cam.x, lo, hi);
     lo = world.fy0 + hh * 0.5 - my; hi = world.fy1 - hh * 0.5 + my; if (lo > hi) lo = hi = cy0; cam.y = clamp(cam.y, lo, hi);
     if (N > 0 && state.loaded && !cam.drag && !ARR.st.sort && zz / z0 > 1.8 && Math.hypot(cam.vx, cam.vy) * zz < 140 && Math.abs(cam.tLogZ - cam.logZ) < 0.04) {
-      if (countVisibleNodes(cam.x, cam.y, hw * 0.88, hh * 0.88, 3) < 3) {
+      if (countVisibleNodes(cam.x, cam.y, hw * 0.88, hh * 0.88, 1) < 1) {
         const ni = nearestNode(cam.x, cam.y);
         if (ni >= 0) {
           const pull = REDUCED ? 1 : (1 - Math.exp(-dt * 4.5));
@@ -3314,7 +3231,7 @@ const joinApp = () => mine.join({
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
   at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = seenAt(v, i), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
-  view: () => { syncFly(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
+  view: () => { if (syncFly()) sched.wake(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
   zoom: (times) => { cam.brought = false; zoomBy(Math.log(times)); },
@@ -3393,7 +3310,8 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = seenAt(v, f.node); return [bufToCss(v, bx), bufToCss(v, by)]; },
   titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
-  shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
+  /** The middle of each shape in the window, and how far further up it is seen. */
+  shapes: () => CL.map((c) => [...toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b)), stepOf(toneOn(c.x, c.y)) * hill.css]),
   /** How high the highest land is seen, and the ways between the books as they lie in the window. */
   high: () => 6 * hill.css, notes: () => notesAt?.() || null, ways: () => AGG.ties.map((o) => ({ of: [CL[o.a].name, CL[o.b].name], n: o.n, way: o.way && o.verts.map(([x, y]) => toBuf(state.view, x, y).map((b) => bufToCss(state.view, b))) })),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };

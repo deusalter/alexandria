@@ -2,7 +2,7 @@
 // its own, takes a lane to itself, and crosses another only where there is no way round, straight across and never at a bend.
 
 const STEP = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-const TURN = 3, CROSS = 4, NEAR = 1.2, HID = 4; // a bend, a crossing, a step along a coast, one behind a hill
+const TURN = 3, CROSS = 4, NEAR = 1.2, HID = 8; // a bend, a crossing, a step along a coast, one behind a hill
 
 /** land(x, y): how much land is there, 0 to 1; hidden(x, y): whether a hill stands before it. books: [{ x, y }]; pairs:
     [{ a, b, n }], the strongest first where not all find a way; far: how much longer than straight one may be; cross: whether one may cross another; shut: [[x0, y0, x1, y1]…] is kept free. Gives each pair its corners [[x, y]…], or null; a generator, so that it can be done a little at a time. */

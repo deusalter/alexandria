@@ -56,7 +56,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #main { position: fixed; top: var(--bar-h); left: 0; right: 0; bottom: 0; z-index: 1; outline: none; }
 .page { position: relative; height: 100%; }
 .scroller { height: 100%; overflow-y: auto; overflow-x: hidden; }
-.scroller-y { overflow-y: auto; min-height: 0; }
 .where { padding: 30px 56px 0; display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
 .place-title { margin: 0; font-family: var(--f-display); font-size: var(--title-size); font-weight: var(--title-weight); font-style: var(--title-style); line-height: 1; letter-spacing: -.01em; }
 .place-title .ep { font-family: var(--f-label); font-size: 13px; font-style: normal; letter-spacing: var(--label-track); text-transform: var(--label-case); color: var(--ink-soft); margin-left: 16px; vertical-align: middle; }
@@ -198,10 +197,6 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 .hn blockquote { margin: 6px 0; font-size: 17px; line-height: 1.5; }
 .hn p { margin: 4px 0; font-style: italic; font-size: 17px; }
 .go { font: 12.5px var(--f-label); }
-/* agents' memory: a different place, a different material */
-.agents .scroller { flex: 1; min-height: 0; height: auto; padding: 22px 56px 80px; }
-.not-yours { margin-top: 6px; }
-.ai-t { font-size: 15.5px; font-weight: 600; line-height: 1.35; }
 .your-reply { margin-top: 8px; padding: 8px 10px; background: var(--leaf); color: var(--ink-you); font-size: 14px; }
 
 /* ---------- discoveries ---------- */
@@ -292,7 +287,6 @@ button { text-transform: inherit; letter-spacing: inherit; }
 
 html[data-surface=graph] #main { pointer-events: none; }
 
-/* agents' memory: an index and one item at a time, as calm as the reader */
 
 /* the head at narrower windows: the same controls in the same order, tighter. Plain weight, so a theme's own
    head sizes win; the head is then fitted by core.js (AX.fitHead), which condenses step by step. */
