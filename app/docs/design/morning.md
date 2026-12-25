@@ -10,7 +10,7 @@ At most four things, and only those there are. Nothing is said about one that is
 | --- | --- | --- |
 | **The sentence you stopped writing at** | Your draft, or a note or a day of yours if you wrote there last, at the caret, which stands where you left it. A sentence you finished stands whole, without a caret. A few words that begin a paragraph have the end of the one above before them, softly. A chapter that has only its name stands by its name. The words of a note are never sent to an agent for this | The Studio, the note or the day, there |
 | **The page you stopped reading at** | Your book, from the word you had reached to the end of a sentence; what is before it in that sentence, or the sentence before, is soft, because you have read it. A sentence too long for the page ends with a line of verse or at a semicolon; if it has neither, the next one stands there. A book of scanned pages: its name and the page | The Reader, there |
-| **What was found** | The newest discovery you have not answered: both passages, and the thought on a dotted thread between them | Discoveries, at it |
+| **What was found** | The newest discovery you have not answered: both passages, and the thought on the line between them | Discoveries, at it |
 | **What you marked** | A passage you marked some time ago, as it stands in its book: the words round it soft, your mark on it as the theme draws your marks, and your note in the margin at its height | The Reader, there |
 | **One question** | An agent's, with the sentence of yours or of a book that it is about; without an agent, one you wrote yourself, with the day you wrote it | Where it comes from |
 
@@ -18,28 +18,30 @@ Every word is yours, a book's, or an agent's with its name. There is no greeting
 
 ## Three pages were drawn
 
-1. **Broken off.** The sentence you stopped at is set as large as the page allows and breaks off at the caret. Everything else stands small under one rule. It pulls you back into the draft harder than anything else I drew.
+1. **Broken off.** The sentence you stopped at is set as large as the page allows and breaks off at the caret. Everything else stands small under one line. It pulls you back into the draft harder than anything else I drew.
 2. **The plate.** Your book stands at the side as tall as the page, as the theme binds it, with the passage beside it at the size of a heading. It is the front page with a picture, and each theme already knows how to draw the picture.
 3. **The branch.** A drawn branch crosses the page and the four things hang on it. Beautiful in Mordant, but it scatters the order of reading, and it is an ornament: another ten would have to be drawn, and none of them would say anything.
 
-The first two are both right, on different days. So neither is *the* morning page. **What leads today gives the page its form**, and the branch is dropped.
+The first two are both right, on different days. So neither is *the* morning page. **What leads today gives the page its form.** The branch came back for the one thing it says better than anything else: that two books belong together. Every theme draws it, because every theme can draw a line.
 
 ## What leads
 
-One thing leads and has the upper part of the page to itself; the others stand under a rule. Each has its own form, and none is a smaller copy of another.
+One thing is large and rules the page; the others are small beside it. Each has its own form, and none is a smaller copy of another.
 
-- **Your sentence** runs across the whole page, as large as its length allows, and ends at the caret.
-- **The book** stands at one side as tall as the page. The passage is beside it, and the rest under the passage. One book is drawn on a page: if the one you are reading stands under another, it is only its words.
-- **What was found**: the two passages stand apart, one high and one low, and the thread runs from one to the thought to the other, across the page.
+- **Your sentence** has nine of twelve columns, or on its other day the whole width at the foot of the page, as large as its length allows, and ends at the caret.
+- **The book** stands at one side as tall as the page. The passage is beside it, and the rest under the passage.
+- **What was found**: the two books stand at the two sides, and a line grows from one to the other over the thought that joins them. Each passage stands beside its book. In one book, or where there is none to draw, as with two notes, one passage stands before the thought and one after it, and the line runs from the one to the thought to the other.
 - **What you marked** has the page the way a leaf of the book has it: the passage at one side with what stands before and after it, and the margin at the other, in your hand.
 - **The question** stands alone, large, in the voice of whoever asks it, in from the edge.
 
-The date is the title, in the theme's own display face. No thing has a label: a caret, a bound book, a thread and a question mark say what they are.
+Whatever leads, a book is drawn large: the one you are in stands beside your sentence or the question, as large as on its shelf, with its words under it. Under what was found and beside a book that leads it is only its words, so that there are never more books than belong together.
+
+The day is the title, and it is a drawn thing. Its number is made in the theme's own material (the slot `day`): cut out of a vine, stitched, engraved, burning; the weekday and the month stand beside it. What leads stands on a line of the theme's too, not on a grey rule: its `tie`, or its `strand` laid along the way (`js/places/morning-lines.js`). No thing has a label: a caret, a bound book, a line between two and a question mark say what they are.
 
 ## Never the same twice
 
 - What led yesterday does not lead today if something else is new.
-- The side the book stands on, which passage is high, and the order under the rule change with the day. Your sentence stands at the head of the page one time and breaks off at its foot the next. On a page narrower than 1100 what leads always comes first, and below 860 the rest stands under it one below the other; the page is scrolled and nothing is left out.
+- The side the book stands on, which passage is high, and the order under the rule change with the day. Your sentence stands at the head of the page one time and breaks off at its foot the next. On a page narrower than 1160 what leads always comes first, and below 860 the rest stands under it one below the other; the page is scrolled and nothing is left out.
 - Words that stood on yesterday's page do not lead. When you have neither read nor written since, and nothing was found, what you marked leads, and there are as many marks as there is room for. When none comes back, another book of yours stands open at its first page, each once in sixty days. When there is not even that, no page is made and the app opens where you stopped.
 - A place you stopped at stands on three mornings as you left it. Then it rests, so that a draft you have put aside does not look at you every day. It is back once you have been there; `Enter` goes there as before.
 - A question is not asked twice, and a discovery that has led does not lead again.
