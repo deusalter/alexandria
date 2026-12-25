@@ -153,7 +153,7 @@ export function mount(main, route, ctx) {
   // One that comes while this page is open, from another window or your other computer, is laid too, but not while you answer here.
   const come = () => { if (gone) return; if (page.querySelector('.mn-line:focus')) afterYou(700, come); else lay().catch(e => console.error(e)); };
   const heard = onFiles('morning', come, dayOf(now));
-  Promise.all([lay().then(() => (gone ? null : today(now, laid()))), import('../month.js')]).then(([made, { month }]) => {
+  const set = Promise.all([lay().then(() => (gone ? null : today(now, laid()))), import('../month.js')]).then(([made, { month }]) => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
     let placed = () => {};
@@ -207,6 +207,7 @@ export function mount(main, route, ctx) {
     placed = () => { drawing.flatten(); settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); drawing.draw(); };
     keepSettled(sheet, placed); seen(made.things.filter((t, i) => !things[i].hidden));
     page.classList.add('is-set'); if (back) { back = false; page.querySelector('.mn-it')?.focus(); }
+    return Promise.race([drawing.there, new Promise(r => setTimeout(r, 400))]); // the page is seen with its drawing, unless that takes long
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
 
   const step = by => {
@@ -216,5 +217,6 @@ export function mount(main, route, ctx) {
   ctx.onKey(['ArrowRight', 'ArrowDown', 'j'], () => step(1));
   ctx.onKey(['ArrowLeft', 'ArrowUp', 'k'], () => step(-1));
   ctx.onKey(['Enter'], onward);
-  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
+  let here = false; set.finally(() => { here = true; });
+  return { get arriving() { return here || gone ? null : set; }, focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
 }
