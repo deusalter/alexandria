@@ -294,12 +294,21 @@ async function canonicalizeExistingSegments(rootDir, relPath, { includeFinal = f
   return out.join('/');
 }
 
+/** Changes in a text, as changes in the JSON string that says it: what stays keeps its signs, also one written as \u00f8. */
+function editsInLiteral(rawText, span, edits) {
+  const at = [];
+  for (let i = span.start + 1; i < span.end - 1; i += rawText[i] !== '\\' ? 1 : rawText[i + 1] === 'u' ? 6 : 2) at.push(i);
+  at.push(span.end - 1);
+  return edits.map((e) => ({ start: at[e.start], end: at[e.end], replacement: JSON.stringify(e.replacement).slice(1, -1) }));
+}
+
 /**
  * Surgically rewrite `"file"` string values inside `"type": "file"` nodes of an
- * Obsidian `.canvas` JSON document without reformatting, losing BOM, or altering
+ * Obsidian `.canvas` JSON document, and the links in its text cards (`inCard`: the
+ * changes in a card's text, as rewriteLinksInMarkdown gives them), without reformatting, losing BOM, or altering
  * whitespace, key order, trailing newlines, or large integer precision.
  */
-function rewriteCanvasFileRefs(rawText, movedMap) {
+function rewriteCanvasFileRefs(rawText, movedMap, inCard) {
   // Confirm valid JSON canvas structure before scanning tokens
   let parsed;
   try {
@@ -314,7 +323,7 @@ function rewriteCanvasFileRefs(rawText, movedMap) {
 
   // Tokenize JSON strictly enough to track object scopes and string key/value spans
   const edits = [];
-  const stack = []; // frames: { kind: 'obj'|'arr', expectingKey, lastKey, isFileNode, fileSpan, fileNorm }
+  const stack = []; // frames: { kind: 'obj'|'arr', expectingKey, lastKey, isFileNode, fileSpan, fileNorm, isCard, words }
   let i = rawText.startsWith('\uFEFF') ? 1 : 0;
   const n = rawText.length;
 
@@ -349,7 +358,7 @@ function rewriteCanvasFileRefs(rawText, movedMap) {
 
     if (ch === '{') {
       if (top && top.kind === 'obj') top.lastKey = null;
-      stack.push({ kind: 'obj', expectingKey: true, lastKey: null, isFileNode: false, fileSpan: null, fileNorm: null });
+      stack.push({ kind: 'obj', expectingKey: true, lastKey: null, isFileNode: false, fileSpan: null, fileNorm: null, isCard: false, words: null });
       i++;
       continue;
     }
@@ -363,6 +372,7 @@ function rewriteCanvasFileRefs(rawText, movedMap) {
           replacement: JSON.stringify(nextVal),
         });
       }
+      if (frame?.isCard && frame.words?.value?.includes('[')) edits.push(...editsInLiteral(rawText, frame.words, inCard(frame.words.value)));
       i++;
       continue;
     }
@@ -403,6 +413,10 @@ function rewriteCanvasFileRefs(rawText, movedMap) {
             const norm = str.value.replace(/\\/g, '/').replace(/^\/+/, '');
             top.fileSpan = { start: str.start, end: str.end };
             top.fileNorm = norm;
+          } else if (top.lastKey === 'type' && str.value === 'text') {
+            top.isCard = true;
+          } else if (top.lastKey === 'text' && typeof str.value === 'string') {
+            top.words = str;
           }
           top.lastKey = null;
         }
@@ -417,12 +431,14 @@ function rewriteCanvasFileRefs(rawText, movedMap) {
   if (edits.length === 0) {
     return { content: rawText, changes: 0 };
   }
-  edits.sort((a, b) => b.start - a.start);
-  let out = rawText;
+  edits.sort((a, b) => a.start - b.start);
+  const parts = [];
+  let from = 0;
   for (const e of edits) {
-    out = out.slice(0, e.start) + e.replacement + out.slice(e.end);
+    parts.push(rawText.slice(from, e.start), e.replacement);
+    from = e.end;
   }
-  return { content: out, changes: edits.length };
+  return { content: parts.join('') + rawText.slice(from), changes: edits.length };
 }
 
 async function pathStat(absPath) {
@@ -1644,17 +1660,11 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
     }
 
-    // What each page says after the move, which is known before it
-    const linksIn = (oldSourceRel, rawBuf) => {
+    /** For the links in one file, named as it was before: where each has to lead now. `cannot`: called when no link can say it. */
+    const following = (oldSourceRel, cannot) => {
       const newSourceRel = movedMap.get(oldSourceRel) || oldSourceRel;
-      // Never corrupt non-UTF-8 files (e.g. Windows-1252 / Latin-1) during automated link rewrites
-      const decoded = decodeStrictUtf8(rawBuf);
-      if (!decoded.ok) return { path: newSourceRel, skipped: 'non-utf8' };
-      const raw = decoded.text;
       const sourceMoved = movedMap.has(oldSourceRel);
-
-      let fileHasUnrepresentableLink = false;
-      const { content: rewritten, changes } = rewriteLinksInMarkdown(raw, (link) => {
+      return (link) => {
         if (link.external || !link.target) return null;
 
         // Resolve using the PRE-move index from the PRE-move source path
@@ -1668,8 +1678,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         const postCheck = resolveLinkTarget(postLookup, link, newSourceRel);
         const wouldRepointOrBreak = postCheck.resolvedPath !== expectedNewTarget;
 
-          const leadsThere = (target) =>
-            resolveLinkTarget(postLookup, { ...link, target }, newSourceRel).resolvedPath === expectedNewTarget;
+        const leadsThere = (target) =>
+          resolveLinkTarget(postLookup, { ...link, target }, newSourceRel).resolvedPath === expectedNewTarget;
 
         // Helper: ensure any wiki-link target we emit never contains `# ^ [ ]` (e.g. when a note moves
         // into a pre-existing folder like `C#/` or `Papers [2024]/`). Prefer bare stem when unambiguous;
@@ -1688,7 +1698,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           ) {
             return { target: bareStem };
           }
-          fileHasUnrepresentableLink = true;
+          cannot();
           return null;
         };
 
@@ -1716,10 +1726,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         if (link.kind === 'wikilink' || link.kind === 'embed') {
           if (link.target.startsWith('./') || link.target.startsWith('../')) {
             if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return null;
-              const way = (withEnding) =>
-                computeRelativeTarget(newSourceRel, expectedNewTarget, link.target.startsWith('./'), withEnding);
-              const nextRel = way(isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget));
-              return pickSafeWikiTarget(leadsThere(nextRel) ? nextRel : way(true));
+            const way = (withEnding) =>
+              computeRelativeTarget(newSourceRel, expectedNewTarget, link.target.startsWith('./'), withEnding);
+            const nextRel = way(isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget));
+            return pickSafeWikiTarget(leadsThere(nextRel) ? nextRel : way(true));
           }
           let nextWiki = formatNewWikiTarget(
             link.target,
@@ -1738,8 +1748,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
               { forceFullPath: true }
             );
           }
-            // Beside another of the same name with another ending (Plan.md, Plan.markdown) only its ending says which.
-            if (isMarkdownPath(expectedNewTarget) && !leadsThere(nextWiki)) nextWiki = expectedNewTarget;
+          // Beside another of the same name with another ending (Plan.md, Plan.markdown) only its ending says which.
+          if (isMarkdownPath(expectedNewTarget) && !leadsThere(nextWiki)) nextWiki = expectedNewTarget;
           return pickSafeWikiTarget(nextWiki);
         }
 
@@ -1755,18 +1765,28 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           preserveDotSlash,
           preserveMdExt
         );
-          // A name alone is looked for from the first folder on: where another stands there, the way says that it begins here.
-          return { target: leadsThere(nextRel) || nextRel.startsWith('.') ? nextRel : `./${nextRel}` };
-      });
-
-      return { path: newSourceRel, was: contentRevision(rawBuf), text: changes > 0 ? rewritten : null, changes, ...(fileHasUnrepresentableLink && { skipped: 'unrepresentable-wikilink-target' }) };
+        // A name alone is looked for from the first folder on: where another stands there, the way says that it begins here.
+        return { target: leadsThere(nextRel) || nextRel.startsWith('.') ? nextRel : `./${nextRel}` };
+      };
+    };
+    // What each page says after the move, which is known before it. Non-UTF-8 files (Windows-1252, Latin-1) stay as they are.
+    const linksIn = (oldSourceRel, rawBuf) => {
+      const newSourceRel = movedMap.get(oldSourceRel) || oldSourceRel;
+      const decoded = decodeStrictUtf8(rawBuf);
+      if (!decoded.ok) return { path: newSourceRel, skipped: 'non-utf8' };
+      let lost = false;
+      const { content, changes } = rewriteLinksInMarkdown(decoded.text, following(oldSourceRel, () => (lost = true)));
+      return { path: newSourceRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
     };
     const boardOf = (oldCanvasRel, rawBuf) => {
       const newCanvasRel = movedMap.get(oldCanvasRel) || oldCanvasRel;
       const decoded = decodeStrictUtf8(rawBuf);
       if (!decoded.ok) return { path: newCanvasRel, skipped: 'non-utf8' };
-      const { content, changes } = rewriteCanvasFileRefs(decoded.text, movedMap);
-      return { path: newCanvasRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes };
+      let lost = false;
+      const { content, changes } = rewriteCanvasFileRefs(decoded.text, movedMap, (words) =>
+        rewriteLinksInMarkdown(words, following(oldCanvasRel, () => (lost = true))).edits
+      );
+      return { path: newCanvasRel, was: contentRevision(rawBuf), text: changes > 0 ? content : null, changes, ...(lost && { skipped: 'unrepresentable-wikilink-target' }) };
     };
     const readIfThere = (rel) => fsp.readFile(safeResolve(root, rel)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
     const pages = [];
