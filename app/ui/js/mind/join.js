@@ -16,6 +16,7 @@ export const svg = (tag, attrs) => {
 export const sureWord = s => (s >= 0.85 ? 'sure' : s >= 0.68 ? 'fairly sure' : 'a guess');
 
 const HEIGHT = 0.42; // where on a leaf the lifted words stand
+const FADE = 28; // how far the edge of a page that scrolls fades
 const textOf = b => b.text || (b.lines || []).map(l => (typeof l === 'string' ? l : l.text)).join('\n');
 const isVerse = s => s.includes('\n');
 const rect = el => el.getBoundingClientRect();
@@ -25,7 +26,7 @@ export async function readFor(nodes) {
   const notes = readNotes(nodes.map(n => n.ref));
   if (typeof A.loadText !== 'function') return notes;
   const read = id => (A.get(id)?.blocks || []).length > 0;
-  const chapters = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(id => id.startsWith('t-'));
+  const chapters = [...new Set(nodes.map(n => String(n.ref || '').split(/[:#]/)[0]))].filter(id => id.startsWith('t-'));
   // The archive may be read again meanwhile, as it is after every answer. Then what was here and what came is gone, and is asked for once more.
   let came = false;
   for (let from = null; from !== A.loadText;) {
@@ -39,7 +40,7 @@ export async function readFor(nodes) {
 
 /** The book or the draft some words are in. A chapter that was not read yet goes by an id made from its book's. */
 export function wholeOf(ref) {
-  const [id] = String(ref || '').split(':'),
+  const [id] = String(ref || '').split(/[:#]/),
     t = A.get(id);
   if (t) return A.get(t.workId || t.manuscriptId) || null;
   const books = A.works.filter(w => id.startsWith('t-' + w.id.slice(2) + '-'));
@@ -50,7 +51,7 @@ export function wholeOf(ref) {
    When the words are no longer where they were, they are looked for again; if they are gone, they stand alone. */
 function pageOf(n) {
   if (isNote(n.ref)) return { ...noteAsPage(n), href: hrefFor(n.ref) };
-  const [textId] = String(n.ref || '').split(':');
+  const [textId] = String(n.ref || '').split(/[:#]/);
   const chapter = A.get(textId);
   // A chapter of your own has its paragraphs as plain text.
   const blocks =
@@ -69,18 +70,21 @@ function pageOf(n) {
   }
   const found = own && start >= 0 && end > start;
   const name = (work && called(work)) || n.title || '';
+  // A passage, also when only its chapter is named: you come to look at it, and the place where you are reading stays yours.
+  const mine = chapter && chapter.manuscriptId;
+  const to = mine || !blocks.length ? (at < 0 ? textId : n.ref) : blocks[Math.max(at, 0)].id;
   return {
     name,
     chapter: chapter && chapter.title !== name ? chapter.title || '' : '',
     cloth: work && work.spineColor,
-    href: chapter ? hrefFor(at < 0 ? textId : n.ref) || '#reader/' + textId : null,
+    href: chapter ? hrefFor(to) || '#reader/' + textId : null,
     text: found ? own : n.quote,
     start: found ? start : 0,
     end: found ? end : n.quote.length,
     blocks: found ? blocks : [],
     at,
-    yours: !!(n.yours || (chapter && chapter.manuscriptId)),
-    draws: chapter && chapter.manuscriptId ? noteWords : null, // its marks are drawn, not shown
+    yours: !!(n.yours || mine),
+    draws: mine ? noteWords : null, // its marks are drawn, not shown
   };
 }
 
@@ -169,9 +173,10 @@ export function keepSettled(el, settle) {
   room.observe(el);
 }
 
-/** Sets the leaf so its words stand at the given height, and shows whole lines only. On a small leaf many words may be
-    set smaller, lines and all, down to a part of their size, so that every one is there to read. */
-export function settleLeaf(el, height = HEIGHT, least = 1) {
+/** Sets the leaf so its words stand at the given height, or up to half a line from it: a page that goes on from the one
+    before begins with a whole line, at the same height as the page beside it, and shows whole lines only. Many words are set
+    smaller, lines and all, down to a part of their size, so that every one is there to read; a page of them scrolls. */
+export function settleLeaf(el, height = HEIGHT, least = 0.6) {
   const { view, text, words } = el;
   const box = words.parentElement;
   box.style.fontSize = '';
@@ -181,29 +186,58 @@ export function settleLeaf(el, height = HEIGHT, least = 1) {
   }
   text.style.transform = 'none';
   view.style.clipPath = 'none';
+  const was = view.classList.contains('long'),
+    long = least < 1 && words.offsetHeight > view.clientHeight;
+  view.classList.toggle('long', long);
+  view.removeAttribute('tabindex');
+  if (long) {
+    view.tabIndex = 0;
+    if (!was) view.scrollTop = rect(words).top - rect(view).top - FADE;
+    return;
+  }
+  view.scrollTop = 0;
   const v = rect(view),
     w = rect(words);
   // On a small leaf the first of the words comes before their middle: they are never cut at the top.
-  text.style.transform = `translateY(${Math.round(Math.max(0, view.clientHeight * height - w.height / 2) - (w.top - v.top))}px)`;
-  let top = v.top,
-    foot = v.bottom;
+  const y = Math.max(0, view.clientHeight * height - w.height / 2) - (w.top - v.top);
+  text.style.transform = `translateY(${y}px)`;
+  const lines = [],
+    line = parseFloat(getComputedStyle(text).lineHeight) || 0,
+    edge = line * 4;
   for (const p of text.children) {
     const r = rect(p);
-    if (r.bottom < v.top - 2 || r.top > v.bottom + 2 || (r.top > v.top + 60 && r.bottom < v.bottom - 60)) continue;
-    // The lines of its text alone: an element in it would count as one tall line.
+    if (r.bottom < v.top - edge || r.top > v.bottom + edge || (r.top > v.top + edge && r.bottom < v.bottom - edge)) continue;
+    // The lines of its text alone: an element in it would count as one tall line. Each with the air it is set in, as the
+    // letters of some typefaces reach out of what the typeface says is theirs.
     const texts = document.createTreeWalker(p, NodeFilter.SHOW_TEXT),
-      lines = [];
+      high = parseFloat(getComputedStyle(p).lineHeight) || 0;
     while (texts.nextNode()) {
       const range = document.createRange();
       range.selectNodeContents(texts.currentNode);
-      lines.push(...range.getClientRects());
-    }
-    for (const l of lines) {
-      if (l.top < v.top - 1 && l.bottom > v.top) top = Math.max(top, l.bottom + 4);
-      if (l.bottom > v.bottom + 1 && l.top < v.bottom) foot = Math.min(foot, l.top - 3); // its tallest letters stand a little above it
+      const own = words.contains(texts.currentNode); // the words are set close
+      for (const { top, bottom } of range.getClientRects()) {
+        const air = own ? 0 : Math.max(0, (high - bottom + top) / 2);
+        lines.push({ top: top - air - v.top, bottom: bottom + air - v.top, over: own ? 3 : 0 });
+      }
     }
   }
-  view.style.clipPath = `inset(${top - v.top}px -20px ${v.bottom - foot}px -20px)`;
+  let by = 0;
+  if (rect(text).top < v.top - 1) {
+    const cut = lines.filter(l => l.top < -0.5 && l.bottom > 0.5).map(l => -l.top), // the line at the edge, if there is one
+      down = cut.length ? Math.max(...cut) : Infinity,
+      up = Math.min(...lines.filter(l => l.top >= -0.5).map(l => l.top));
+    if (down < up && down <= v.bottom - rect(words).bottom) by = down;
+    else if (up < line * 2 && up <= rect(words).top - v.top + 1) by = -up;
+  }
+  by = Math.round(y + by) - y; // letters stand on whole pixels
+  text.style.transform = `translateY(${y + by}px)`;
+  let top = 0,
+    foot = v.height;
+  for (const l of lines) {
+    if (l.top + by < -1 && l.bottom + by > 1) top = Math.max(top, l.bottom + by);
+    if (l.bottom + by > v.height + 1 && l.top + by < v.height) foot = Math.min(foot, l.top + by - l.over); // its tallest letters stand a little above it
+  }
+  view.style.clipPath = `inset(${top}px -20px ${v.height - foot}px -20px)`;
 }
 
 /** A dotted thread with its knot at x1, y1. Coordinates are the window's. With an edge it does not go straight there: it

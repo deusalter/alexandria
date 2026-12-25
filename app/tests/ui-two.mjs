@@ -199,6 +199,11 @@ try {
     const [mine, other] = [await note.evaluate(look), await note.locator('.gx-other').evaluate(look)];
     ok(mine[0] !== other[0] && mine[1] !== other[1], 'It wears its own colour and letters: ' + JSON.stringify([mine, other]));
     equal(await page.locator('.gloss', { hasText: 'The keeper put the lamp out.' }).count(), 1, 'The claim stands there once, the conversation behind it');
+    // Something else is written meanwhile: the page is not drawn again, and what stands beside it is not added again.
+    const mark = { textId: 't-harbour-1', block: 1, start: 2, end: 15, quote: 'quiet evening', kind: 'mark' };
+    equal((await fetch(srv.baseUrl + '/api/annotations', { method: 'POST', headers: { 'X-Alexandria-Token': raw.token, 'Content-Type': 'application/json' }, body: JSON.stringify(mark) })).ok, true, 'A mark from another window');
+    await page.locator('mark[data-a]', { hasText: 'quiet evening' }).waitFor();
+    equal(await note.count(), 1, 'And still once when the archive was read again');
     const took = (state) => page.evaluate(async ([url, token, body]) => (await fetch(url, { method: 'PUT', headers: { 'X-Alexandria-Token': token, 'Content-Type': 'application/json' }, body })).status, [`${srv.baseUrl}/api/two/${id}/claims/turn-2/c2`, raw.token, JSON.stringify({ state })]);
     await took('open');
     const talk = page.locator('.gloss[data-two]');
@@ -213,6 +218,19 @@ try {
     equal(await text('.du-point.on .du-side:not(.said) .du-say'), 'The keeper put the lamp out.', 'It opens at that claim');
   });
 
+  await check('an objection you take says whom it is against, and what it was said of; it is not said to be disputed', async () => {
+    const put = state => fetch(`${srv.baseUrl}/api/two/${id}/claims/turn-2/c2`, { method: 'PUT', headers: { 'X-Alexandria-Token': raw.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ state, said: true }) });
+    const back = await page.evaluate(() => location.hash);
+    equal((await put('taken')).status, 200, 'Taken');
+    await open('#reader/t-harbour-1?at=t-harbour-1:2');
+    const note = page.locator('.gloss[data-taken][data-agent=codex]');
+    await note.waitFor();
+    equal([await note.locator('.who').innerText(), (await note.locator('.gx-other').textContent()).trim()], ['Codex · against Claude Code', 'Claude Code The keeper put the lamp out.'], 'The note');
+    await put('open');
+    await open(back);
+    await page.locator('.du-point.on').waitFor();
+  });
+
   await check('a reply goes to both; the question before stays one press away', async () => {
     mood = {};
     await page.getByRole('button', { name: 'Reply to both' }).click();
@@ -222,6 +240,10 @@ try {
     equal([await page.locator('.du-reply').count(), calls], [0, 4], 'Escape sends nothing');
     await page.getByRole('button', { name: 'Reply to both' }).click();
     equal(await page.locator('.du-reply textarea').inputValue(), 'k and x are letters here', 'What you wrote is still there');
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#finder input');
+    await page.keyboard.press('Escape');
+    equal(await page.evaluate(() => [document.activeElement.matches('.du-reply textarea'), document.activeElement.value]), [true, 'k and x are letters here'], 'Search opens from there too, and gives the line back');
     await page.locator('.du-about').click();
     await page.locator('[data-block="t-harbour-1:2"]').waitFor();
     await page.goBack();

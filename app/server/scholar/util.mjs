@@ -1,3 +1,4 @@
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -31,6 +32,9 @@ export function assertSafeId(value, label = 'id') {
   }
   return value;
 }
+
+/** Whether a book says of its author only that nobody knows who it was. In print it then begins with its title. */
+export const isNameless = (author) => /^unknown(?: author)?$/i.test(String(author ?? '').trim());
 
 export function nowIso() {
   return new Date().toISOString();
@@ -114,6 +118,7 @@ export async function moveToTrash(archiveDir, targetPath, category = 'general') 
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(resolvedTarget);
       await fs.rename(resolvedTarget, destPath);
       return path.relative(resolvedArchive, destPath).replaceAll('\\', '/');
     } catch (err) {

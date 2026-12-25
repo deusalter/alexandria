@@ -9,9 +9,10 @@ import { store } from '../store.js';
 import { askServer } from '../stream.js';
 import { enc, forget, HOME } from './folders.js';
 import { arrow, openMenu } from '../menu.js';
+import { toTemplate } from './templates.js';
 
 const MANY = 6; // names given for one reason
-const TO = { notes: 'Notes', daybook: 'Your days', manuscript: 'Studio', sources: 'Library', exclude: 'Leave out' };
+const TO = { notes: 'Notes', daybook: 'Your days', manuscript: 'Studio', sources: 'Library', templates: 'Templates', exclude: 'Leave out' };
 const num = n => Number(n || 0).toLocaleString('en');
 const count = (n, one, many) => (n ? `${num(n)} ${n === 1 ? one : many}` : null);
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
@@ -149,9 +150,10 @@ function table(page) {
       plain = why => (/metadata/i.test(why) ? 'System files' : why.replace(/ \(\.\w+\)$/, ''));
     for (const f of S.folders) if (goesTo(f.path) === 'exclude' && (f.path ? goesTo(up(f.path)) !== 'exclude' : true)) add('You leave it out', f.path || last(S.path));
     for (const x of S.skipped) add(plain(x.why), x.path);
-    const odd = new Map();
+    const odd = new Map(),
+      templater = S.odd.filter(x => x.kind === 'templater' && goesTo(up(x.path)) === 'templates').map(x => last(x.path).replace(/\.md$/i, ''));
     for (const x of S.odd)
-      if (goesTo(up(x.path)) !== 'exclude') {
+      if (x.kind !== 'templater' && goesTo(up(x.path)) !== 'exclude') {
         const reason = x.kind === 'non-utf8' ? 'Its letters cannot be read' : 'Only Obsidian can show it';
         odd.set(reason, [...(odd.get(reason) || []), last(x.path)]);
       }
@@ -162,6 +164,7 @@ function table(page) {
     stays.replaceChildren(
       ...part('Stays behind', [...why]),
       ...part('Comes as a plain file', [...odd]),
+      ...part('Templates', templater.length ? [['Templater’s commands stay as they are', templater]] : []),
     );
   }
 
@@ -238,16 +241,16 @@ function table(page) {
       h('span', { class: 'mv-n', role: 'cell' }, count(n.notes, 'note', 'notes') || count(n.attachments, 'other file', 'other files')),
       h('span', { class: 'mv-n', role: 'cell' }, status),
       h('span', { role: 'cell' }, where),
-      h('span', { role: 'cell' }, to === 'exclude' ? null : may(f, mayRead(f.path), `Agents may read ${name}`)),
+      h('span', { role: 'cell' }, to === 'exclude' || to === 'templates' ? null : may(f, mayRead(f.path), `Agents may read ${name}`)),
     );
   }
   function draw() {
     const at = list.scrollTop,
       key = document.activeElement?.dataset?.key;
-    const come = S.folders.filter(f => goesTo(f.path) !== 'exclude'),
+    const come = S.folders.filter(f => !['exclude', 'templates'].includes(goesTo(f.path))), // agents are never given templates
       read = come.filter(f => mayRead(f.path)).length;
     list.replaceChildren(
-      h('div', { class: 'mv-top', role: 'row' }, h('span', { role: 'cell' }, may({ path: '' }, read ? (read === come.length ? true : 'mixed') : false, 'Agents may read all of it', 'Agents may read'))),
+      h('div', { class: 'mv-top', role: 'row' }, h('span', { role: 'cell' }, !come.length ? null : may({ path: '' }, read ? (read === come.length ? true : 'mixed') : false, 'Agents may read all of it', 'Agents may read'))),
       ...S.folders.filter(shown).map(row),
     );
     list.scrollTop = at;
@@ -286,7 +289,7 @@ function copy() {
     '/api/notes/import/obsidian/run?stream=1',
     {
       vaultPath: S.path,
-      folders: [...new Set(['', ...S.to.keys(), ...S.may.keys()])].map(path => ({ path, action: goesTo(path), allowAgents: mayRead(path) })),
+      folders: [...new Set(['', ...S.to.keys(), ...S.may.keys()])].map(path => ({ path, action: goesTo(path), allowAgents: mayRead(path) && goesTo(path) !== 'templates' })),
     },
     {
       ctrl: run.ctrl,
@@ -310,8 +313,16 @@ function arrived(at, report) {
   at.report = report;
   forget();
   emit('archive:changed', { changes: [] });
-  refresh().catch(e => console.error(e));
+  const known = refresh().catch(e => console.error(e));
   again();
+  known.then(lead);
+}
+/** What has just come has its place a moment later, when the archive was read again: then its name leads there. */
+function lead() {
+  for (const n of document.querySelectorAll('.mv-report [data-ref]')) {
+    const href = hrefFor(n.dataset.ref);
+    if (href) n.replaceWith(h('a', { href }, n.textContent));
+  }
 }
 /** A copy goes on while the page is away: it is shown again, and says true when there was one. */
 async function underWay(at) {
@@ -394,7 +405,7 @@ function report(page) {
   /** You said agents may read it, and it was closed before: it opens where it is, for you to say so there. */
   const closed = x => {
     const href = x.ref ? hrefFor(x.ref) : toNote(x.path);
-    return href ? h('a', { href }, x.path) : from(x);
+    return href ? h('a', { href }, x.path) : h('span', { 'data-ref': x.ref }, x.path);
   };
   page.append(
     h(
@@ -418,6 +429,7 @@ function report(page) {
           count(R.daybookEntries, 'day', 'days'),
           count((R.manuscripts || []).length, 'manuscript', 'manuscripts'),
           count((R.sources || []).length, 'book', 'books'),
+          count(R.templates, 'template', 'templates'),
           count(R.attachments, 'other file', 'other files'),
           R.stopped ? count(R.remaining, 'file still to come', 'files still to come') : null,
           R.stopped ? null : count(R.linksKept, 'link kept', 'links kept'),
@@ -433,7 +445,7 @@ function report(page) {
       ),
       some('file could not be read', 'files could not be read', R.errors, x => from(x, x.error)),
       some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
-        isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : toChapter(x.kept) ? h('a', { href: toChapter(x.kept) }, x.path) : from(x),
+        /^templates\//.test(x.kept || '') ? h('a', { href: toTemplate(x.kept.slice('templates/'.length)) }, x.path) : isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : toChapter(x.kept) ? h('a', { href: toChapter(x.kept) }, x.path) : from(x),
       ),
       R.staysPrivate?.every(x => isNote('memory/notes/' + x.path))
         ? some('note stays private', 'notes stay private', R.staysPrivate, closed)

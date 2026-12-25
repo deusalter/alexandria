@@ -9,7 +9,7 @@ import { Transform } from 'node:stream';
 import { MAX_DRAFT_BYTES, MAX_UPLOAD_BYTES } from '../http.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
-import { safeResolve } from '../fs-atomic.mjs';
+import { safeResolve, todayIso } from '../fs-atomic.mjs';
 import { getExportOptionsForArchive } from '../export/options.mjs';
 import { exportManuscriptDocx } from '../export/docx.mjs';
 import { exportManuscriptEpub } from '../export/epub.mjs';
@@ -17,15 +17,17 @@ import { exportManuscriptPdf } from '../export/pdf.mjs';
 import { exportManuscriptMarkdown, formatPassageCitation } from '../export/markdown.mjs';
 import { canPreview, previewExport } from '../export/preview.mjs';
 import {
-  previewDraftBuffer,
+  previewDraftWithPictures,
   previewDraftPath,
   importDraftBuffer,
   importDraftPath,
   commitDraftSplit,
 } from '../export/draft-import.mjs';
+import { asForm, fromForm } from '../export/draft-pictures.mjs';
 import {
   MAX_BACKUP_UNCOMPRESSED_BYTES,
   createArchiveBackup,
+  ensureBackupFolder,
   inspectBackup,
   restoreArchiveBackup,
   recoverInterruptedRestore,
@@ -34,6 +36,7 @@ import {
   listBackups,
   thinBackups,
   runScheduledBackupIfDue,
+  sameFolder,
   startBackupScheduler,
 } from '../export/backup.mjs';
 
@@ -52,16 +55,21 @@ export function ensureBackupScheduler(archiveDir) {
   return entry.handle;
 }
 
-/** A daily backup that was due and could not be made, and none was made since: { at, error }. */
-function failedBackup(archiveDir, settings) {
-  const failed = activeSchedulers.get(path.resolve(archiveDir))?.handle.failed;
-  return failed && settings.enabled && !(settings.lastBackupAt > failed.at) ? failed : null;
+const schedulerOf = (archiveDir) => activeSchedulers.get(path.resolve(archiveDir))?.handle;
+
+/** A daily backup that was due and could not be made, and none was made since: { at, error }. What went wrong with
+ *  another folder, or while this one was away, is over. */
+async function failedBackup(archiveDir, settings) {
+  const failed = schedulerOf(archiveDir)?.failed;
+  if (!failed || !settings.enabled || settings.lastBackupAt > failed.at || !settings.folder || !sameFolder(failed.folder, settings.folder)) return null;
+  const back = failed.away && (await ensureBackupFolder(settings.folder, { make: false }).then(() => true, () => false));
+  return back ? null : { at: failed.at, error: failed.error };
 }
 
 /** When the daily backup could not be made: { last }, the time of the last one or null. */
 export async function noBackup(archiveDir) {
   const settings = await getBackupSettings(archiveDir);
-  return failedBackup(archiveDir, settings) ? { last: settings.lastBackupAt || null } : null;
+  return (await failedBackup(archiveDir, settings)) ? { last: settings.lastBackupAt || null } : null;
 }
 
 export function stopBackupScheduler(archiveDir) {
@@ -422,7 +430,14 @@ export const routes = [
         if (!filename) {
           throw httpError(400, 'Provide x-filename header (with extension .docx, .md, .txt, or .scriv.zip).');
         }
-        result = await previewDraftBuffer(buf, filename, parseDraftQueryOptions(query));
+        const { preview, pictures } = await previewDraftWithPictures(buf, filename, parseDraftQueryOptions(query));
+        if (pictures.size && String(req.headers.accept || '').includes('multipart/form-data')) {
+          const { type, body } = await asForm(preview, pictures);
+          res.writeHead(200, { 'Content-Type': type, 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+          res.end(body);
+          return;
+        }
+        result = preview;
       }
       sendJson(res, 200, result);
     },
@@ -434,13 +449,15 @@ export const routes = [
       assertLocalOrigin(req, httpError);
       const ct = contentTypeOf(req);
       let result;
-      if (ct === 'application/json') {
+      if (ct === 'application/json' || ct === 'multipart/form-data') {
         let body;
+        let pictures = null;
         try {
-          body = await readJsonBody(req, MAX_DRAFT_BYTES);
+          if (ct === 'application/json') body = await readJsonBody(req, MAX_DRAFT_BYTES);
+          else ({ draft: body, pictures } = await fromForm(await readRawBody(req, MAX_DRAFT_BYTES + MAX_UPLOAD_BYTES), req.headers['content-type']));
         } catch (err) {
           if (err && err.statusCode === 413) {
-            throw httpError(413, 'Draft exceeds the 64 MB limit.');
+            throw httpError(413, ct === 'application/json' ? 'Draft exceeds the 64 MB limit.' : 'The draft and its pictures are too large.');
           }
           throw err;
         }
@@ -454,7 +471,7 @@ export const routes = [
               throw httpError(400, `Chapter ${i + 1} must include a text string.`);
             }
           }
-          result = await commitDraftSplit(archiveDir, body);
+          result = await commitDraftSplit(archiveDir, body, pictures);
         } else if (typeof body.path === 'string' && body.path.trim()) {
           result = await importDraftPath(archiveDir, body.path, body);
         } else {
@@ -498,6 +515,8 @@ export const routes = [
           throw httpError(400, 'Choose a backup folder first (or pass destDir).');
         }
         assertLocalFolderParam(targetDir, 'Backup folder', httpError);
+        const usual = Boolean(settings.folder) && sameFolder(targetDir, settings.folder);
+        if (usual) await ensureBackupFolder(targetDir, { make: !settings.lastBackupAt });
         const created = await createArchiveBackup(archiveDir, {
           destDir: targetDir,
           includeTrash,
@@ -505,7 +524,7 @@ export const routes = [
           returnBuffer: false,
           timestamped: Boolean(body.timestamped),
         });
-        if (settings.folder && path.resolve(targetDir) === path.resolve(settings.folder)) {
+        if (usual) {
           await updateBackupSettings(archiveDir, { lastBackupAt: new Date().toISOString(), lastBackupFile: created.filename });
         }
         let thinned = null;
@@ -532,7 +551,7 @@ export const routes = [
       }
 
       // Stream direct downloads via a temporary file so archives of any size (including > 512 MiB) work without buffering in RAM.
-      const dateStr = new Date().toISOString().slice(0, 10);
+      const dateStr = todayIso();
       const tmpZip = path.join(os.tmpdir(), `alex-backup-dl-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.zip`);
       let cleanupDone = false;
       const cleanup = () => {
@@ -579,7 +598,7 @@ export const routes = [
       } catch {
         interruptedRestore = false;
       }
-      const failed = failedBackup(archiveDir, settings);
+      const failed = await failedBackup(archiveDir, settings);
       sendJson(res, 200, { settings, interruptedRestore, ...(failed ? { failed } : {}) });
     },
   },
@@ -597,11 +616,14 @@ export const routes = [
       const patch = { ...body };
       delete patch.runNow;
       const settings = await updateBackupSettings(archiveDir, patch);
-      let scheduled = null;
+      // The folder you have just chosen is made. If it cannot be, the first backup says so.
+      if (patch.folder && settings.folder) await ensureBackupFolder(settings.folder).catch(() => {});
+      let scheduled = null, failed = null;
       if (runNow && settings.enabled && settings.folder) {
-        scheduled = await runScheduledBackupIfDue(archiveDir);
+        // What was asked for is kept, also when today's backup cannot be made.
+        scheduled = await (schedulerOf(archiveDir)?.run() ?? runScheduledBackupIfDue(archiveDir)).catch((err) => { failed = { at: new Date().toISOString(), error: err.message }; });
       }
-      sendJson(res, 200, scheduled ? { settings, scheduled } : { settings });
+      sendJson(res, 200, { settings: scheduled?.settings || settings, ...(scheduled ? { scheduled } : {}), ...(failed ? { failed } : {}) });
     },
   },
   {
@@ -618,7 +640,7 @@ export const routes = [
       assertLocalFolderParam(folder, 'Backup folder', httpError);
       const listAll = query.get('all') === 'true' || query.get('all') === '1';
       const backups = await listBackups(folder, listAll ? {} : { archiveDir });
-      const missing = !backups.length && !(await fs.stat(folder).catch((err) => !/^ENO(ENT|TDIR)$/.test(err.code)));
+      const missing = !backups.length && !(await fs.stat(folder).then((s) => s.isDirectory(), (err) => !/^ENO(ENT|TDIR)$/.test(err.code)));
       sendJson(res, 200, { folder, backups, ...(missing ? { missing } : {}) });
     },
   },

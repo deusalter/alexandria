@@ -39,11 +39,12 @@ await runner.check('a shelf or a grid that scrolls has whole rows in its window,
   for (const make of [plan, cells, low]) for (const n of [150, 500]) for (const [W, H, u] of [[960, 370, 1], [1176, 450, 1], [1800, 640, 1.167], [2400, 900, 1.5]]) for (const sets of [1, 9]) {
     const books = shelf(n), caseH = H + 90 * u, groups = Array.from({ length: sets }, (_, g) => ({ name: sets > 1 ? 'G' + g : '', ids: books.filter((_, i) => i % sets === g).map((b) => b.id) }));
     const p = make({ books, groups, W, H, caseH, u, chosen: 'w0', measure }), at = `${make.name || 'grid'}, ${n} books at ${W}, ${sets} groups`; if (!p.scrolls) continue;
-    ok(Math.abs(p.shown * p.rowH - caseH) < .01, `${at}: ${p.shown} rows of ${p.rowH} in ${caseH}`); ok(p.over <= Math.max(0, p.rowH - p.growth - Math.max(...p.rows[0].books.map((b) => b.h))) + .01, `${at}: at the top the last row is cut`);
+    ok(Math.abs(p.shown * p.rowH - caseH) < p.shown / 64 + .01 && Number.isInteger(p.rowH * 64), `${at}: ${p.shown} rows of ${p.rowH} in ${caseH}`); ok(p.over <= Math.max(0, p.rowH - p.growth - Math.max(...p.rows[0].books.map((b) => b.h))) + .01, `${at}: at the top the last row is cut`);
     let s = 0; for (const i of [0, p.shown, p.rows.length - 1, 3, p.rows.length >> 1, 1, 0]) {
       const to = standAt(p, i, s); if (to != null) s = to; const first = s ? (s - p.over) / p.rowH : 0;
       ok(Math.abs(first - Math.round(first)) < .001, `${at}: stands at row ${first}`); ok(i >= first - .001 && i < first + p.shown, `${at}: row ${i} is not in sight`); ok(standAt(p, i, s) === null, `${at}: moves again for the same book`);
     }
+    const last = p.rows.length - 1; ok(standAt(p, last, standAt(p, last, 0) - 1.9) === null, `${at}: a window of whole pixels stops short of the last row, and that counts as out of sight`);
   }
 });
 await runner.check('the last of several rows does not stand on the line below it, while there is room', () => {
