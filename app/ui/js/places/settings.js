@@ -216,7 +216,7 @@ function keys(host) {
     host.append(lines(line('Note from anywhere', valueBtn, note)));
   }
 
-  const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', { class: /^.$/u.test(keyLabel(key)) && !/[^\x20-\x7e]/.test(keyLabel(key)) ? 'one' : null }, keyLabel(key))))));
+  const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', { class: /^.$/u.test(keyLabel(key)) && !/[^\x20-\x7e]/.test(keyLabel(key)) ? 'one' : null }, keyLabel(key).split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k)]))))));
   const typing = whileTyping();
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
