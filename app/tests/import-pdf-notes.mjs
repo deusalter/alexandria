@@ -90,6 +90,15 @@ try {
     for (const said of [...list, 'The rules were kept for a year.', 'Bridge', 'Island']) assert.ok(blocks.some((b) => b.text.includes(said)), said);
   });
 
+  await runner.check('notes go on over a page that ends with a full stop in the middle of one', async () => {
+    for (const size of [8, 10]) {
+      const list = (t, y) => t.map((l, i) => [l, LEFT, y + i * (size + 3), size]);
+      const pages = [chapter('The River', [1, 2, 3]), [['Notes', LEFT, 60, 16], ...list([`1. ${ends[0]}`, '2. The lamp was made in the town.'], 90)], list(['It was sold there in the spring.', `3. ${ends[2]}`], 60)];
+      const { texts } = await read(archive, typed([...pages.slice(0, 1), lines([...PROSE, ...PROSE, 'and thawed.'], 60), ...pages.slice(1)]));
+      assert.deepEqual(texts.flatMap((t) => t.footnotes.map((n) => n.paragraphs[0])), [ends[0], 'The lamp was made in the town. It was sold there in the spring.', ends[2]], `in size ${size}`);
+    }
+  });
+
   await runner.check('the last note ends before the chapter that comes after it', async () => {
     const notes = lines([`1. ${ends[0]}`, `2. ${ends[1]}`, 'down in a book of his own.', `3. ${ends[2]}`], 300);
     const pages = [[...chapter('The River', [1, 2, 3]), ['Notes', LEFT, 280, 12], ...notes], lines(['The Bridge', ...PROSE, 'and thawed.'], 60), lines([...PROSE, 'and thawed.'], 60)];
