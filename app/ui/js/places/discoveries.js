@@ -362,7 +362,7 @@ function draw(page, r) {
   } // it stays when it is answered
   if (known.items.length) return none(page);
   if (!known.near || known.nearOld) {
-    readNear().then(other => other && page.isConnected && !asking && redraw({ waits: true }));
+    readNear().then(other => other && here() && !asking && redraw({ waits: true })); // this page may have been drawn again meanwhile
   }
   if (!known.near) return page.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Discoveries')), foot(null));
   return known.near.length ? nearby(page) : choose(page);
