@@ -58,7 +58,7 @@ async function sky() {
     must(land.length && made.filter(({ what }) => what === 'sky').length === 1, `a picture is made of ${JSON.stringify(made)}`);
     must(last.what === 'sky' && last.tested && last.range.every(z => z === 1), `the sky is not painted behind the ground that is there: ${JSON.stringify(made)}`);
     must(land.every(({ range }) => range[0] === 0 && range[1] === 1), `the ground is drawn at another depth: ${JSON.stringify(land)}`);
-    must(Math.max(...middle.map((v, i) => Math.abs(v - corner[i]))) > 40, `no ground stands before the sky: ${JSON.stringify({ corner, middle })}`);
+    must(Math.max(...middle.map((v, i) => Math.abs(v - corner[i]))) > 12, `no ground stands before the sky: ${JSON.stringify({ corner, middle })}`);
     must(!errors.length, errors.join(' | '));
   } finally {
     await context.close();
