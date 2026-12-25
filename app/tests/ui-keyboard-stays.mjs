@@ -48,12 +48,19 @@ try {
     const button = (word, i) => page.locator('.db-note', { hasText: order[i] }).getByRole('button', { name: word });
     await button('Edit', 1).focus(); await page.keyboard.press('Enter'); await page.keyboard.type(' more'); await page.keyboard.press('Enter'); await stands(`Edit, ${order[1]} more`);
     await button('Delete', 1).focus(); await page.keyboard.press('Enter'); await stands(`Delete, ${order[2]}`); await page.keyboard.press('Enter'); await stands(`Delete, ${order[0]}`);
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => !document.querySelector('.live-note-del') && document.activeElement.id === 'main');
   });
 
   await runner.check('Your name on the Export page is kept by Enter, and you are still in its field', async () => {
     await go(`#export/${manuscript.id}`, '.press-by'); await page.focus('.press-by'); await page.keyboard.type('Ann Lee');
     const kept = page.waitForResponse((r) => r.request().method() !== 'GET' && r.url().includes(manuscript.id)); await page.keyboard.press('Enter'); ok((await kept).ok(), 'not kept');
     equal(await name(), 'Author', 'the keyboard');
+    // Written on while the first of it is being kept: all of it is kept.
+    const byline = () => JSON.parse(fs.readFileSync(path.join(srv.archiveDir, 'manuscripts', manuscript.id, 'manuscript.json'), 'utf8')).byline, slow = async (r) => { if (r.request().method() !== 'GET') await new Promise((then) => setTimeout(then, 500)); await r.fallback(); };
+    await page.route('**/api/manuscripts/**', slow); await page.keyboard.type('-Moss'); await page.keyboard.press('Enter'); await page.keyboard.type(' Jr'); await page.keyboard.press('Tab');
+    for (let i = 0; i < 60 && byline() !== 'Ann Lee-Moss Jr'; i++) await page.waitForTimeout(100);
+    equal(byline(), 'Ann Lee-Moss Jr', 'the archive'); await page.unroute('**/api/manuscripts/**', slow);
+    await page.focus('.press-by'); await page.keyboard.type('x'); await page.keyboard.press('Escape'); equal([await name(), await page.inputValue('.press-by')], ['Author', 'Ann Lee-Moss Jr'], 'Esc takes back what is not kept'); await page.keyboard.press('Escape'); equal(await name(), 'Pages', 'and then leaves the field');
   });
 
   await runner.check('A proposed note you leave is said to be left once, and Undo has the keyboard', async () => {

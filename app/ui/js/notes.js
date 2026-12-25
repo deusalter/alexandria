@@ -148,7 +148,7 @@ export function noteActions(a, row, done) {
       removedNotes.push(entry);
       const all = [...document.querySelectorAll('.live-note-del')], i = all.indexOf(del), next = (all[i + 1] || all[i - 1])?.closest('[data-id]')?.dataset.id;
       done();
-      if (next) goOn(row, () => buttonOf(next, '.live-note-del'));
+      goOn(row, () => (next ? buttonOf(next, '.live-note-del') : document.getElementById('main')));
       sayUndo(a.note ? 'Note removed.' : 'Mark removed.', () => restoreRemoved(entry));
     });
   }, 'live-note-act live-note-del');
