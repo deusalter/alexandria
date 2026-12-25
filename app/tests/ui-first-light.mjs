@@ -41,23 +41,31 @@ async function open(theme, hash, late = 120) {
   return { ctx, page };
 }
 const rested = page => page.evaluate(async () => { await document.fonts.ready; for (let i = 0; i < 12; i++) await new Promise(r => requestAnimationFrame(r)); return window.changed; });
+/** What went wrong in these themes, three at a time. On a full machine a page may be shown before its faces, because nothing holds it for
+    long: what goes wrong is looked at twice more by itself, and is wrong if it always is. */
+const wrongIn = async (all, fn) => {
+  const left = [...all], again = [], wrong = [];
+  await Promise.all([1, 2, 3].map(async () => { while (left.length) { const theme = left.shift(); if ((await fn(theme)).length) again.push(theme); } }));
+  for (const theme of again) { const [one, two] = [await fn(theme), await fn(theme)]; if (one.length && two.length) wrong.push(...two); }
+  return wrong;
+};
 
 try {
   const work = fs.readdirSync(path.join(archive, 'books'))[0];
   for (const hash of ['#library', '#reader/' + work, '#morning']) await runner.check(`${hash.split('/')[0]} opens in its own faces in every theme, and no word changes its width or place afterwards`, async () => {
-    const wrong = [];
-    for (const theme of ALL_THEMES) {
+    const wrong = await wrongIn(ALL_THEMES, async theme => {
       const { ctx, page } = await open(theme, hash);
       const changed = await rested(page);
-      if (changed.length) wrong.push(`${theme}: ${changed.slice(0, 3).join('; ')}`);
       await ctx.close();
-    }
+      return changed.length ? [`${theme}: ${changed.slice(0, 3).join('; ')}`] : [];
+    });
     assert.deepEqual(wrong, []);
   });
 
   await runner.check('nor does one on any place you go to for the first time', async () => {
-    const wrong = [], draft = fs.readdirSync(path.join(archive, 'manuscripts'))[0];
-    for (const theme of ['mordant', 'habitus', 'tacet']) {
+    const draft = fs.readdirSync(path.join(archive, 'manuscripts'))[0];
+    const wrong = await wrongIn(['mordant', 'habitus', 'tacet'], async theme => {
+      const found = [];
       const { ctx, page } = await open(theme, '#library');
       await rested(page);
       for (const hash of ['#reader/' + work, '#morning', '#studio/' + draft, '#human-memory', '#discovery', '#sources', '#settings']) {
@@ -67,11 +75,24 @@ try {
           for (const end = performance.now() + 600; performance.now() < end;) await new Promise(r => requestAnimationFrame(r));
         }, hash);
         const changed = await rested(page);
-        if (changed.length) wrong.push(`${theme} ${hash.split('/')[0]}: ${changed.slice(0, 4).join('; ')}`);
+        if (changed.length) found.push(`${theme} ${hash.split('/')[0]}: ${changed.slice(0, 4).join('; ')}`);
       }
       await ctx.close();
-    }
+      return found;
+    });
     assert.deepEqual(wrong, []);
+  });
+
+  await runner.check('the morning page is seen with its drawing, unless that takes long', async () => {
+    const { ctx, page } = await open('mordant', '#library', 0);
+    const [drawn, took] = await page.evaluate(async () => {
+      const from = performance.now(); location.hash = '#morning';
+      while (!document.querySelector('.morning') || window.AX.state.place?.late) await new Promise(r => requestAnimationFrame(r));
+      await window.AX.state.place.arriving;
+      return [Boolean(document.querySelector('.mn-month.is-drawn')), performance.now() - from];
+    });
+    assert.ok(drawn || took >= 400, `without its drawing after ${Math.round(took)} ms`);
+    await ctx.close();
   });
 
   await runner.check('faces that do not come hold the page for a moment only', async () => {

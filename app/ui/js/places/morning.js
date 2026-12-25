@@ -202,6 +202,7 @@ export function mount(main, route, ctx) {
     placed = () => { drawing.flatten(); settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); drawing.draw(); };
     keepSettled(sheet, placed); seen(made.things.filter((t, i) => !things[i].hidden));
     page.classList.add('is-set'); if (back) { back = false; page.querySelector('.mn-it')?.focus(); }
+    return Promise.race([drawing.there, new Promise(r => setTimeout(r, 400))]); // the page is seen with its drawing, unless that takes long
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
 
   const step = by => {
@@ -211,5 +212,6 @@ export function mount(main, route, ctx) {
   ctx.onKey(['ArrowRight', 'ArrowDown', 'j'], () => step(1));
   ctx.onKey(['ArrowLeft', 'ArrowUp', 'k'], () => step(-1));
   ctx.onKey(['Enter'], onward);
-  return { get arriving() { return page.classList.contains('is-set') || gone ? null : set; }, focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
+  let here = false; set.finally(() => { here = true; });
+  return { get arriving() { return here || gone ? null : set; }, focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
 }

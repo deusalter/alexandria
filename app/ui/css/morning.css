@@ -7,7 +7,7 @@
 /* It lies under the words, from the bar to the foot, and moves with them where the page is scrolled. The theme's ornament rests meanwhile. */
 .mn-sheet > .mn-month { grid-area: auto; position: absolute; inset: 0 0 auto; overflow: clip; pointer-events: none; } .mn-month canvas, .mn-month svg { position: absolute; display: block; } html:has(.morning) #ornament { visibility: hidden; }
 @media (prefers-reduced-motion: no-preference) { .mn-month.is-new .is-today { animation: mn-today 1.6s .5s ease-out backwards; } @keyframes mn-today { from { opacity: 0; } } }
-.morning:not(.is-set) .mn-sheet > * { visibility: hidden; } .is-set .mn-sheet > * { animation: mn-in var(--m-3) ease-out; } @keyframes mn-in { from { opacity: 0; } }
+.morning:not(.is-set) .mn-sheet > * { visibility: hidden; } .is-set .mn-sheet > * { animation: mn-in var(--m-3) ease-out; } .mn-month { transition: opacity var(--m-3) ease-out; } .mn-month:not(.is-drawn) { opacity: 0; } @keyframes mn-in { from { opacity: 0; } }
 /* The date grows with the month, on one line. A face whose thin strokes vanish at this size, so that 14 is read as 11, is drawn a little firmer (--title-firm). */
 .mn-day { margin: 0; -webkit-text-stroke: var(--title-firm, 0); font: var(--title-style) var(--title-weight) min(calc(var(--t-5) + (1.35 * var(--t-6) - var(--t-5)) * var(--grown, 0)), 4.4cqi)/1.2 var(--f-display); }
 .mn-it { display: block; position: relative; color: inherit; text-decoration: none; }
