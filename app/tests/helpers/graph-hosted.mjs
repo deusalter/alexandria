@@ -232,7 +232,42 @@ async function behaves(name) {
       await still();
       must(behind < before && (await books()) === before, `the books behind a note without any: ${behind}, before: ${before}`);
     }
-    if (name === 'pixelfield') must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
+    if (name === 'pixelfield') {
+      must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
+      const over = await page.evaluate(() => graph().__pf.overNotes());
+      must(over?.length === 0, `${over} on the page of your notes`);
+      // What a chapter is tied to beyond the window is named inside the part the app leaves free.
+      await ask({ op: 'go', id: link.source.id });
+      for (let i = 0; i < 8 && !(await page.evaluate(() => graph().__pf.atEdge().length)); i++) {
+        await ask({ op: 'nearer' });
+        await still();
+      }
+      const edge = await page.evaluate(() => graph().__pf.atEdge());
+      must(edge.length, 'what lies beyond the window has no name');
+      const [w, h] = [SIZE.width - ROOM.right, SIZE.height - ROOM.bottom];
+      must(
+        edge.every(([x0, y0, x1, y1]) => x0 > ROOM.left + 8 && y0 > ROOM.top + 8 && x1 < w - 8 && y1 < h - 8),
+        `a name at the edge is not in the free part: ${JSON.stringify(edge)}`,
+      );
+      await ask({ op: 'clear', back: true });
+      await still();
+    }
+    if (name === 'planet') {
+      const [ring, crossed] = await page.evaluate(() => {
+        const ring = graph().__planet.S.ringed;
+        return [
+          ring.length,
+          [...graph().document.querySelectorAll('#labels .lb .nm')]
+            .filter(el => getComputedStyle(el.closest('.lb')).opacity > 0.5 && el.getClientRects().length)
+            .filter(el => {
+              const b = el.getBoundingClientRect();
+              return ring.some(r => r[0] + 5 < b.right && r[2] - 5 > b.left && r[1] + 5 < b.bottom && r[3] - 5 > b.top);
+            })
+            .map(el => el.textContent),
+        ];
+      });
+      must(ring > 0 && !crossed.length, `${ring} letters round the globe, across ${crossed.join(', ')}`);
+    }
     // A link between a note and a book: both are in sight, wherever in the drawing the book lies.
     const across = await page.evaluate(() => {
       const note = i => G.nodes[i].id.startsWith('note:');
@@ -363,6 +398,40 @@ async function behaves(name) {
   }
 }
 
+/** Notes and no book yet: the drawing is made of them, and they are found, followed and let go as they are beside books. */
+async function alone(name) {
+  const { page, context, errors, until, still, ask } = await open(name);
+  const seen = ids => page.evaluate(({ ids, size }) => (ids || G.nodes.map(n => n.id)).filter(id => {
+    const at = graph().graph.at(G.nodes.findIndex(n => n.id === id));
+    return !!at && at[0] > 0 && at[0] < size.width && at[1] > 0 && at[1] < size.height;
+  }).length, { ids, size: SIZE });
+  try {
+    await still();
+    const all = await page.evaluate(() => (G.nodes.every(n => n.id.startsWith('note:')) ? G.nodes.length : 0)), there = await seen();
+    must(all > 20, 'this archive has more than notes');
+    must(there > all / 2, `${there} of ${all} notes are in sight`);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-alone.png` });
+    const start = await page.evaluate(() => graph().graph.view());
+    await ask({ op: 'find', text: 'soundings' });
+    const { id } = await page.evaluate(() => last('graph.found').nodes[0]);
+    await ask({ op: 'find', text: '' });
+    must(await ask({ op: 'go', id }), 'a note was refused');
+    const tie = (await page.evaluate(() => last('graph.select').node)).ties.find(t => t.kind === 'links');
+    await still();
+    must(await ask({ op: 'link', id: tie.id }), 'a link between two notes was refused');
+    await still();
+    must((await seen([id, tie.to.id])) === 2, 'both notes of a link should be in sight');
+    await page.evaluate(() => { heard.length = 0; graph().focus(); });
+    await page.keyboard.press('Escape');
+    await until(() => last('graph.select')?.node === null);
+    await still();
+    must(near(await page.evaluate(() => graph().graph.view()), start), 'not back where you were');
+    must(!errors.length, errors.join(' | '));
+  } finally {
+    await context.close();
+  }
+}
+
 /** The part all drawings share (yours.js), with a drawing that only writes down what it is told. */
 async function letsGo() {
   const page = await (await browser.newContext()).newPage();
@@ -424,10 +493,10 @@ async function letsGo() {
     await say({ op: 'go', id: 'note:a' });
     app.pressed(-1, 500, 500);
     see();
-    // A long thread is taken anywhere along it.
+    // A long thread is taken anywhere along it, close to its ends too.
     [where.x[0], where.seen[0]] = [2000, 1];
     let missed = 0;
-    for (let s = 0.2; s < 0.8; s += 0.0137) {
+    for (let s = 0.03; s < 0.97; s += 0.0137) {
       await say({ op: 'go', id: 'note:a' });
       const had = taken.length;
       app.pressed(-1, 2000 * (1 - s), 2 * s * (1 - s) * 240);
@@ -440,6 +509,78 @@ async function letsGo() {
   must(told === '[[0],-1,true] [null,1,true] [[1],-1,false] missed 0', told);
 }
 
+/** Pixelfield's page for your notes, given folders of any names: none runs into the next one, or out of the page. */
+async function folderNames() {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(`${srv.baseUrl}/ui/graphs/yours.js?hosted=1`);
+  const wrong = await page.evaluate(async () => {
+    const sheet = (await import('/ui/graphs/pixelfield/js/yours.js')).page;
+    const long = 'Zusammenfassungen der Vorlesungen über die Geschichte der Seefahrt';
+    const sets = {
+      four: ['Navigation', 'Reading', 'Essays', 'Fieldnotes'],
+      long: ['Navigation and Dead Reckoning', 'Reading', long, 'Fieldnotes from the Salt Marsh, 1908'],
+      unbroken: ['x'.repeat(90), 'Reading', '航海日誌'.repeat(9)],
+      one: ['Notes'],
+      many: Array.from({ length: 34 }, (_, i) => ['Letters', 'Commonplace books', 'Harbours of the northern coast'][i % 3] + ' ' + i),
+    };
+    const wrong = [];
+    for (const [which, names] of Object.entries(sets))
+      for (const [w, h] of [
+        [1280, 800],
+        [1920, 1080],
+        [900, 560],
+      ]) {
+        const list = names.map((name, f) => ({ name, notes: Array.from({ length: 1 + ((f * 7) % 5) }, (_, q) => f * 5 + q) })),
+          count = names.length * 5,
+          many = () => new Float32Array(count),
+          size = { x: 0, y: 0, z: 1, w, h, home: 1 };
+        const clouds = Array.from({ length: 9 }, (_, i) => ({
+          x: Math.cos(i * 0.698) * w * 0.4,
+          y: Math.sin(i * 0.698) * h * 0.4,
+          r: h * 0.1,
+        }));
+        const painter = sheet({ eye: () => size, clouds: () => clouds, ink: () => ({ id: 1, ink: '#123', paper: '#fff' }), bring() {} })({
+          count,
+          folders: list,
+          weight: many(),
+          x: many(),
+          y: many(),
+          r: many(),
+          seen: many(),
+          begun: names.map(() => 1),
+          title: k => `A note, the ${k}th of them`,
+        });
+        await document.fonts.load('20px "La Belle Aurore"');
+        // as it is, and in a window that has become smaller
+        for (const z of [1, 0.9, 0.5]) {
+          Object.assign(size, { z, home: z, w: w * z, h: h * z });
+          painter.step(0, 0, size);
+          const at = [];
+          let f = 0,
+            paper = null;
+          const pen = {
+            fillRect: (x, y, w, h) => (paper = [x, y, x + w, y + h]),
+            drawImage: (c, x, y, w, h) => at.push([f, x, y + h * 0.27, x + w, y + h * 0.73]),
+          };
+          painter.under(pen);
+          painter.names(pen, k => ((f = k), 1));
+          const say = what => wrong.push(`${which} ${w}x${h} at ${z}: ${what}`);
+          if (new Set(at.map(a => a[0])).size < names.length) say('a folder has no name');
+          for (const [i, a] of at.entries()) {
+            if (a[1] < paper[0] || a[2] < paper[1] || a[3] > paper[2] || a[4] > paper[3])
+              say(`${names[a[0]].slice(0, 12)} leaves the page`);
+            for (const b of at.slice(0, i))
+              if (a[0] !== b[0] && a[1] < b[3] && b[1] < a[3] && a[2] < b[4] && b[2] < a[4])
+                say(`${names[a[0]].slice(0, 12)} lies on ${names[b[0]].slice(0, 12)}`);
+          }
+        }
+      }
+    return wrong;
+  });
+  await page.close();
+  must(!wrong.length, `${wrong.length}: ${wrong.slice(0, 6).join('; ')}`);
+}
+
 export async function hostedSuite(graphs) {
   try {
     srv = await startRealServer();
@@ -448,6 +589,8 @@ export async function hostedSuite(graphs) {
       path.join(srv.archiveDir, 'memory', 'notes', 'Fieldnotes', 'Benchmarks.md'),
       '# Benchmarks\n\nThe hydrographer cut a benchmark into the stone above the highest tide. A conscientious one draws no shoal he has not sounded, and leaves the doubt visible.\n',
     );
+    browser = await launchBrowser();
+    for (const name of graphs) await runner.check(`${name}: notes and no book yet`, () => alone(name));
     const second = {
       title: 'Letters from the Salt Marsh',
       author: 'Thomas Aldridge',
@@ -474,8 +617,8 @@ export async function hostedSuite(graphs) {
       });
       if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
     }
-    browser = await launchBrowser();
     await runner.check('what a note lights among the books goes out with it', letsGo);
+    if (graphs.includes('pixelfield')) await runner.check('the name of a folder stands over its own notes alone', folderNames);
     // One at a time where the processor draws: two would only keep each other waiting.
     const queue = [...graphs];
     const lane = async () => {

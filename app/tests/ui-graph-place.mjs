@@ -37,6 +37,47 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#library'));
   });
 
+  await runner.check('with a note and no book yet: the graph of your notes', async () => {
+    const send = (method, place, body) => fetch(srv.baseUrl + place, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+    const { note } = await send('POST', '/api/notes/file', { folder: 'Garden', title: 'Leaf mould', content: 'It takes a winter.\n' });
+    await at('graph');
+    await ready();
+    must(await page.locator('.gfoot').count(), 'there is no line at its foot');
+    must(!(await page.getByText('Add a book').count()), 'it asks for a book');
+    // One you add in the app is drawn when you come back, and the last one you throw away takes the graph with it.
+    const goTo = hash => page.evaluate(x => { location.hash = x; }, hash);
+    const own = (method, place, body) => page.evaluate(async x => (await import('/ui/js/archive.js')).api(...x), [method, place, body]);
+    await page.evaluate(() => { document.querySelector('.graph-frame').dataset.was = 'yes'; });
+    await goTo('#human-memory');
+    await page.waitForSelector('#main .page.mind');
+    const second = await own('POST', '/api/notes/file', { folder: 'Garden', title: 'Frost', content: 'It came early.\n' });
+    await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).forget('Garden')); // as the page of a note does
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
+    await goTo('#human-memory');
+    for (const path of [note.path, second.note.path]) await page.evaluate(async x => (await import('/ui/js/mind/folders.js')).throwAway(x, '#human-memory'), path);
+    await goTo('#graph');
+    await page.getByText('Add a book').waitFor();
+    // You leave before it is known whether there is a note, and write one: what is known then is not true any more.
+    await goTo('#library');
+    let answered = null;
+    const late = new Promise(ok => { answered = ok; });
+    await page.route('**/api/graph?notesLimit=1', async r => { const got = await r.fetch(); await new Promise(ok => setTimeout(ok, 700)); await r.fulfill({ response: got }); answered(); }, { times: 1 });
+    await goTo('#graph');
+    await page.waitForTimeout(100);
+    await goTo('#library');
+    await late;
+    await page.waitForTimeout(200);
+    const third = await own('POST', '/api/notes/file', { folder: 'Garden', title: 'Seeds', content: 'Peas.\n' });
+    await goTo('#graph');
+    await page.waitForSelector('.gfoot');
+    must(!(await page.getByText('Add a book').count()), 'it asks for a book though there is a note');
+    await send('DELETE', '/api/notes/file?path=' + encodeURIComponent(third.note.path));
+    await at('graph');
+    await page.getByText('Add a book').waitFor();
+  });
+
   const res = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
     headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'one.epub' },
@@ -88,6 +129,29 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
     await page.goBack();
     await ready();
+  });
+
+  await runner.check('a long word stands whole in the card, and a year before Christ is said as one', async () => {
+    const said = await page.evaluate(async () => {
+      const { graphHost } = await import('/ui/js/places/graph.js');
+      const told = data => dispatchEvent(new MessageEvent('message', { data, source: graphHost.win() }));
+      const n = title => ({ id: 'nowhere', title, kind: 'passage', by: 'book', year: -370, tied: 0, ties: [] });
+      const card = document.querySelector('.gc');
+      const outside = () => [...card.querySelectorAll('h2, .gc-name')].filter(t => t.scrollWidth > t.clientWidth).length || card.scrollWidth > card.clientWidth;
+      const size = () => parseFloat(getComputedStyle(card.querySelector('h2, .gc-name')).fontSize);
+      const seen = [];
+      for (const title of ['The Sea', 'INTRODUCTION', 'INCOMPREHENSIBILITIES', 'x'.repeat(90)]) {
+        told({ type: 'graph.select', node: n('Phaedrus · ' + title) });
+        seen.push({ title, outside: outside(), size: size(), above: card.querySelector('.gc-kind').textContent });
+        told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'book', why: '', source: n('A · ' + title), target: { ...n('B · I'), id: 'elsewhere' } } });
+        seen.push({ title, outside: outside(), size: size() });
+      }
+      told({ type: 'graph.select', node: null });
+      return seen;
+    });
+    must(!said.some(s => s.outside), `runs out of the card: ${JSON.stringify(said.filter(s => s.outside))}`);
+    must(said[0].size > said.at(-2).size && said[1].size > said.at(-1).size, 'a short title is as small as a long one');
+    must(said[0].above === 'Phaedrus · 370 BC', `the year: ${said[0].above}`);
   });
 
   await runner.check('a link shows both ends and why; an end goes to it; Esc closes', async () => {
@@ -303,6 +367,117 @@ try {
     await page.click('.mind-menu >> text=Uranographia');
     await page.waitForSelector('.gfoot-which >> text=Uranographia');
     await page.waitForSelector('#stamp', { state: 'hidden' });
+  });
+
+  await runner.check('the window of Cloisonné ends above the line at the foot, whatever the size', async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Cloisonné');
+    await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]', { state: 'attached' });
+    const apart = () =>
+      page.evaluate(() => {
+        const frame = [...document.querySelectorAll('#graph-host iframe')].find(f => f.src.includes('/cloisonne/'));
+        const { W, state } = frame.contentWindow.__cloisonne,
+          { top, bottom } = frame.getBoundingClientRect();
+        const ends = top + state.H / 2 - (W.bounds[1] - state.cy) * state.zoom,
+          begins = top + state.H / 2 - (W.bounds[3] - state.cy) * state.zoom;
+        const line = document.querySelector('.gfoot').getBoundingClientRect().top;
+        return {
+          room: Math.round(line - ends),
+          over: Math.round(begins - top),
+          fills: (ends - begins) / (bottom - top),
+          full: Math.abs(innerHeight - state.H - top) < 2,
+        };
+      });
+    const wide = page.viewportSize();
+    for (const size of [wide, { width: 1920, height: 1080 }, { width: 900, height: 600 }, wide]) {
+      await page.setViewportSize(size);
+      let a;
+      for (const end = Date.now() + 20000; Date.now() < end; await page.waitForTimeout(100)) {
+        a = await apart();
+        if (a.full && a.room >= 4 && a.over >= 4) break;
+      }
+      must(a.full && a.room >= 4 && a.over >= 4, `at ${size.width}×${size.height}: ${JSON.stringify(a)}`);
+      must(size.width / size.height > 1.6 || a.fills > 0.5, `it is small: ${JSON.stringify(a)}`);
+    }
+  });
+
+  await runner.check('day or night comes to the graph you look at: what you chose, the keyboard and the whole window stay', async () => {
+    await page.setViewportSize({ width: 900, height: 560 });
+    await at('graph');
+    const now = () =>
+      page.evaluate(() => {
+        const a = document.activeElement;
+        return JSON.stringify({
+          drawing: (document.querySelector('#graph-host iframe').contentWindow.drawing ??= Math.random()),
+          at: [a.className, a.value ?? a.textContent],
+          card: document.querySelector('.gc:not([hidden]) h2')?.textContent,
+          scrolled: document.querySelector('.gc')?.scrollTop,
+          hits: document.querySelector('.gfoot-hits:not([hidden])')?.textContent,
+          wide: document.body.classList.contains('graph-wide'),
+        });
+      });
+    const light = () => page.evaluate(() => document.documentElement.dataset.light);
+    const plate = ink => page.waitForFunction(i => document.querySelector('#graph-host iframe').contentWindow.__pf?.state.ink === i, ink);
+    const stays = async (name, where) => {
+      const before = await now(),
+        was = await light();
+      await key('Alt+d');
+      await page.waitForFunction(l => document.documentElement.dataset.light !== l, was);
+      if (name === 'Pixelfield') await plate(was === 'day' ? 'night' : 'proof');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      must((await now()) === before, `${name}, ${where}: ${before}, and after the light changed: ${await now()}`);
+    };
+    const find = async () => {
+      await key('/');
+      await page.keyboard.type(book.title);
+      await page.waitForSelector('.gfoot-hits button');
+    };
+    // One is the same by day and by night, the other has a plate for each.
+    for (const name of ['Uranographia', 'Pixelfield']) {
+      await page.click('.gfoot-which');
+      await page.click(`.mind-menu >> text=${name}`);
+      await ready();
+      await find();
+      await page.keyboard.press('ArrowUp');
+      const listed = () => page.evaluate(() => !!document.activeElement.closest('.gfoot-hits'));
+      must(await listed(), 'the keyboard is not in the list');
+      await page.evaluate(async text => {
+        const { graphHost } = await import('/ui/js/places/graph.js'),
+          found = new Promise(r => addEventListener('message', e => e.data?.type === 'graph.found' && setTimeout(r)));
+        graphHost.post({ type: 'graph.control', op: 'find', text });
+        await found;
+      }, book.title);
+      must(await listed(), 'found again, the list has lost the keyboard');
+      await stays(name, 'on what was found');
+      await page.keyboard.press('Enter');
+      await card.waitFor();
+      await key('f');
+      await page.locator('.gc-ties button').last().focus();
+      await stays(name, 'on the last tie, in the whole window');
+      await key('f');
+      await find();
+      await stays(name, 'in Find, with a card open');
+      await key('Escape');
+      await key('Escape');
+      must(!(await card.isVisible()), 'Esc does not close it any more');
+    }
+    // What an agent arranged stays too, and a Step back does not bring the other plate.
+    const screens = () => page.evaluate(() => document.querySelector('#graph-host iframe').contentWindow.__pf.state.screen);
+    const was = await light(),
+      plain = await screens();
+    await page.evaluate(() => {
+      const list = [{ agent: 'codex', verb: 'screen', target: null, params: { screen: 'line' }, reason: 'Lines.' }];
+      window.alexandria.direct([
+        { agent: 'codex', verb: 'graph.direct', target: { graph: 'pixelfield' }, params: { list }, reason: 'Lines.' },
+      ]);
+    });
+    await page.waitForFunction(s => document.querySelector('#graph-host iframe').contentWindow.__pf.state.screen !== s, plain);
+    const lines = await screens();
+    await stays('Pixelfield', 'arranged');
+    must((await screens()) === lines, 'the light took the agent’s lines away');
+    await page.evaluate(() => window.alexandria.stepBack());
+    await page.waitForFunction(s => document.querySelector('#graph-host iframe').contentWindow.__pf.state.screen === s, plain);
+    await plate(was === 'day' ? 'night' : 'proof');
   });
 
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));

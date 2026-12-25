@@ -32,7 +32,7 @@ const long = Array.from({ length: 24 }, (_, c) => ({ title: `Chapter ${c + 1}`, 
 function makeLibrary(library, books) {
   fs.mkdirSync(library, { recursive: true });
   const db = new DatabaseSync(path.join(library, 'metadata.db'));
-  db.exec(`CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, pubdate TEXT, series_index REAL DEFAULT 1.0, author_sort TEXT, isbn TEXT DEFAULT '', path TEXT, has_cover BOOL DEFAULT 0);
+  db.exec(`CREATE TABLE annotations (id INTEGER PRIMARY KEY, book INTEGER, annot_type TEXT, annot_data TEXT); CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, pubdate TEXT, series_index REAL DEFAULT 1.0, author_sort TEXT, isbn TEXT DEFAULT '', path TEXT, has_cover BOOL DEFAULT 0);
     CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT); CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
     CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT, sort TEXT); CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INTEGER, series INTEGER);
     CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE books_tags_link (id INTEGER PRIMARY KEY, book INTEGER, tag INTEGER);
@@ -64,7 +64,7 @@ try {
   const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: ms });
   const comes = async fn => { for (const end = Date.now() + ms; !await fn(); await page.waitForTimeout(40)) if (Date.now() > end) throw new Error('It never came: ' + fn); }; // waitForFunction takes a promise for yes
   const main = said => until(t => document.querySelector('.lib-go .primary')?.textContent === t, said), word = name => page.locator('.lib-hand .word', { hasText: name });
-  const choose = async (which, item) => { await page.locator(`[aria-label^="${which}"]`).first().click(); await page.locator('.menu-list button', { hasText: item }).click(); };
+  const choose = async (which, item) => { await page.getByRole('button', { name: new RegExp('^' + which) }).first().click(); await page.locator('.menu-list button', { hasText: item }).click(); };
   const shelf = () => page.locator('.shelf [role=option]').evaluateAll(all => all.map(b => [b.getAttribute('aria-label').split(',')[0], b.classList.contains('offered')]));
   const open = async (theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&nohint#library`); };
   const lookInside = async folder => {
@@ -155,6 +155,21 @@ try {
     const [light, salt] = [real('harbour'), real('salt')];
     must(colours[1] && colours[1] === light.spineColor, `From its cover: ${colours[1]}, and here it is ${light.spineColor}`);
     must(!colours[3] && told.find(b => b.id === 3).spineColor === salt.spineColor, `Without a cover: ${told.find(b => b.id === 3).spineColor}, and here it is ${salt.spineColor}`);
+  });
+
+  await runner.check('what you marked in Calibre since comes for a book that is here already', async () => {
+    const db = new DatabaseSync(path.join(library, 'metadata.db')), mark = (id, text) => db.prepare("INSERT INTO annotations (book, annot_type, annot_data) VALUES (?, 'highlight', ?)").run(id, JSON.stringify({ type: 'highlight', uuid: 'u' + id, highlighted_text: text, timestamp: '2024-03-05T21:14:09.000Z' }));
+    mark(1, 'there is no other like it'); db.close();
+    await open(); await lookInside(library); await main('Bring in 1 book and 1 highlight');
+    await page.getByRole('button', { name: 'None' }).click(); await main('Bring in 1 highlight');
+    await choose('Which books', 'Here already'); await page.locator('.shelf').focus(); await page.keyboard.press('Home');
+    for (let i = 0; i < 3 && !/^Harbour Light/.test(await page.locator('.lib-title').textContent()); i++) await page.keyboard.press('ArrowRight');
+    must(/ · 1 new highlight$/.test(await page.locator('.lib-of').textContent()), 'Of the book it says: ' + await page.locator('.lib-of').textContent());
+    await page.locator('.lib-go .primary').click(); await until(() => location.hash === '#library');
+    const notes = path.join(srv.archiveDir, 'notes'), all = () => (fs.existsSync(notes) ? fs.readdirSync(notes) : []).map(n => fs.readFileSync(path.join(notes, n), 'utf8')).join('');
+    await comes(() => all().includes('there is no other like it'));
+    must(!here().some(id => id.includes('tide')), 'The book that was left out came');
+    await open(); await lookInside(library); await main('Bring in 1 book');
   });
 
   await runner.check('many say how many are left, and go on when the app was closed half way', async () => {

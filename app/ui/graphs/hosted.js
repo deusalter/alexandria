@@ -26,6 +26,7 @@
      light(set)                 a Set of nodes that stand out while the rest recedes; null: as it was
      bring(nodes, free)         eases the camera until these nodes lie inside the rectangle free { x, y, w, h } and can be read
      freed(free)                that rectangle has another size while something is chosen; only a drawing that keeps to it needs this
+     below(px)                  so much at the foot belongs to the app; only a drawing with an edge of its own needs this
      at(i)                      [x, y] of node i in the window, or null when it is out of sight
      view(), giveBack(view)     where the camera is; and easing back to exactly there
      move(dx, dy)               by a part of the window, 1 being all of it
@@ -173,8 +174,14 @@ export function hosted(g) {
   const bring = list => {
     before ??= g.view();
     g.bring(list, free());
+    freed();
   };
+  // The card is open while something is chosen, however it was chosen and wherever the view goes then.
   const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0) && g.freed(free());
+  const whole = () => {
+    g.whole();
+    freed();
+  };
   addEventListener('resize', freed);
   // The app's card is there while something is chosen: the legend stands beside it.
   const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
@@ -184,6 +191,7 @@ export function hosted(g) {
     g.choose((chosen = i));
     beside();
     if (seek) bring([i]);
+    else freed();
     const ties = touching[i].toSorted((a, b) => edges[b].weight - edges[a].weight);
     const tie = k => ({ ...aboutLink(k), to: about(edges[k].source === i ? edges[k].target : edges[k].source) });
     say({ type: 'graph.select', node: { ...about(i), tied: ties.length, ties: ties.slice(0, TIES).map(tie) } });
@@ -237,10 +245,11 @@ export function hosted(g) {
       // The page's own leaves, such as the legend, end above what the app shows at the foot.
       document.documentElement.style.setProperty('--foot', `${room.bottom}px`);
       document.documentElement.dataset.light = m.night ? 'night' : 'day';
+      g.below?.(room.bottom);
       beside();
       freed();
     },
-    whole: () => g.whole(),
+    whole,
     nearer: () => g.zoom(1.5),
     further: () => g.zoom(1 / 1.5),
     index: () => void say({ type: 'graph.index', nodes: indexNodes() }),
@@ -251,7 +260,7 @@ export function hosted(g) {
     if (STEPS[e.key]) g.move(...STEPS[e.key]);
     else if (e.key === '+' || e.key === '=') g.zoom(1.35);
     else if (e.key === '-') g.zoom(1 / 1.35);
-    else if (e.key === '0') g.whole();
+    else if (e.key === '0') whole();
     else if (e.key === 'Enter' && chosen >= 0) open(chosen);
     else if (e.key === 'Escape') return clear({ back: true });
     else return false;

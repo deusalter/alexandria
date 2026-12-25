@@ -25,6 +25,8 @@ const oneOf = (list, least, most, what) => {
 };
 const titled = p => (typeof p.title === 'string' && p.title.trim() ? null : 'It needs a title.');
 const here = text => state.route.surface === 'reader' && state.route.arg === text;
+const isDay = s => /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
+const aimed = p => [p.words && `${p.words.toLocaleString('en')} words${p.until ? ' by ' + new Date(p.until + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(p.until.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) }) : ''}`, p.day && `${p.day.toLocaleString('en')} a day`].filter(Boolean);
 const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /* as: its name in hand.layout.laid. check: why it cannot be done, or null. said: in the list of what was done.
@@ -72,6 +74,19 @@ export const LAID = {
     in: atDesk,
     way: book,
   },
+  'draft.aim': {
+    as: 'aim',
+    check: p => {
+      const count = x => x === undefined || (Number.isInteger(x) && x > 0);
+      if (A.typeOf(p.manuscript) !== 'manuscript') return `“${p.manuscript}” is not a manuscript in your archive.`;
+      if (!count(p.words) || !count(p.day) || !(p.words || p.day)) return 'It needs a number of words.';
+      return p.until === undefined || (p.words && isDay(p.until)) ? null : 'It needs a length and a day.';
+    },
+    said: p => `set a target for “${A.get(p.manuscript)?.title || 'your manuscript'}”: ${aimed(p).join(', ')}`,
+    short: p => aimed(p)[0],
+    goes: p => (LAID['draft.aim'].in(p) ? null : '#studio/' + p.manuscript),
+    in: p => state.route.surface === 'studio' && (state.route.arg || '').split('/')[0] === p.manuscript,
+  },
   'library.group': {
     as: 'shelves',
     check: p => {
@@ -97,7 +112,7 @@ export const LAID = {
       if (!kinds.includes(lead) || !Array.isArray(order) || order.length > 3 || order.some(k => !kinds.includes(k))) return `The page holds up to four of these: ${kinds.join(', ')}.`;
       if (found && A.typeOf(found) !== 'discovery') return `“${found}” is not a discovery of yours.`;
       if (s ? !real(s.ref) || !String(s.quote || '').trim() : lead === 'passage') return 'That passage is not in your archive.';
-      return q && !(String(q.text || '').trim() && hrefFor(q.about)) ? 'That question is about nothing in your archive.' : null;
+      return q && !(String(q.text || '').trim() && String(q.words || '').trim() && hrefFor(q.about)) ? 'That question is about nothing in your archive.' : null;
     },
     said: () => 'composed the morning page',
     short: () => 'the morning page',

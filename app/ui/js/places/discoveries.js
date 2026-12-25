@@ -7,7 +7,7 @@ import { A, AGENTS, agentName, api } from '../archive.js';
 import { modeNow, question as mayRead, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { errandsLink } from '../errands.js';
+import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
@@ -15,7 +15,7 @@ import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf 
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { toast } from '../pieces.js';
+import { announce, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -41,8 +41,19 @@ async function readAll() {
   }
   return items;
 }
+let saving = Promise.resolve();
+let answered = 0; // how often you answered one: a list read meanwhile may not know of it
+/** All of it, as it stands once what you answered is kept. */
+async function readNow() {
+  for (;;) {
+    await saving;
+    const before = answered;
+    const all = await Promise.all([readAll(), api('GET', '/api/discoveries/settings').catch(() => null), readFolders()]);
+    if (before === answered) return all;
+  }
+}
 function load() {
-  known.loading ||= Promise.all([readAll(), api('GET', '/api/discoveries/settings').catch(() => null), readFolders()])
+  known.loading ||= readNow()
     .then(
       ([items, settings]) => {
         known.items = A.discoveries = items;
@@ -110,18 +121,34 @@ function comeBack() {
 }
 const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
 on('archive:changed', () => {
-  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw());
+  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
-let saving = Promise.resolve();
 
 async function answer(d, verdict, reason) {
   d = current(d);
   const was = { status: d.status, response: d.response };
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
-  redraw();
+  // The button you pressed is gone: the keyboard goes to what stands in its place.
+  // One you have gone to since stays yours when this is drawn again.
+  const said = x => (x.getAttribute('aria-label') || x.textContent).trim();
+  let page = '';
+  const drawn = () => {
+    const shows = JSON.stringify([d.status, d.response?.text, d.answers]);
+    if (shows === page && document.querySelector('.thought')) return; // the lists are put in order anew
+    page = shows;
+    const at = document.querySelector('.page')?.contains(document.activeElement) && document.activeElement,
+      name = at && said(at);
+    redraw();
+    if (!at || !nowhere()) return;
+    const same = [...document.querySelectorAll('.page :is(a, button)')].find(x => x.localName === at.localName && said(x) === name);
+    (same || document.querySelector('.thought .th-acts button'))?.focus({ preventScroll: true });
+  };
+  drawn();
+  announce(KINDS[verdict]);
+  answered += 1;
   const req = api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
   saving = saving.then(() => req).catch(() => {});
   try {
@@ -137,7 +164,7 @@ async function answer(d, verdict, reason) {
     if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
-  if (here()) redraw();
+  if (here()) drawn();
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
 let answering = null; // { id, agent, text, ctrl }
@@ -384,6 +411,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      proposedLink(),
       errandsLink(),
       mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
@@ -406,7 +434,7 @@ function one(page, d) {
 
   let acts;
   if (d.status === 'new') {
-    const why = h('textarea', { class: 'mk-you', rows: 3, 'aria-label': 'Why not?', placeholder: 'Why not?', 'data-unsent': '' });
+    const why = h('textarea', { class: 'mk-you', rows: 3, placeholder: 'Why not?', 'data-unsent': '' });
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -461,7 +489,7 @@ function one(page, d) {
               redraw();
             }),
           ]
-        : [h('span', { class: 'th-verdict', role: 'status' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
+        : [h('span', { class: 'th-verdict' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
   }
@@ -680,13 +708,14 @@ const clothOf = id => (isFolder(id) ? 'var(--p-you)' : (id && A.get(id) && A.get
 function choose(page) {
   const books = A.works.filter(w => !w.guide && (w.anchorTexts || []).length),
     sources = [...known.folders, ...books];
-  if (books.length + known.notes < 2) {
+  const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => (c.rawText || (c.text || []).join('')).trim())).length;
+  if (books.length + known.notes + drafts < 2) {
     page.append(
       h(
         'div',
         { class: 'mind-empty', 'data-empty': 'true' },
         h('h1', null, 'Discoveries'),
-        h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : 'Add two books'),
+        h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books'),
       ),
       foot(null),
     );
@@ -734,7 +763,7 @@ function choose(page) {
     const el = pile({
       side: k,
       label: k === 'l' ? 'On the left' : 'On the right',
-      any: known.folders.length ? 'Anything' : 'Any book',
+      any: known.folders.length || drafts ? 'Anything' : 'Any book',
       things,
       on: wanted[k],
       choose(id) {
@@ -891,7 +920,7 @@ function question(page) {
         'div',
         { class: 'thought' },
         h('p', { class: 'th-working', id: 'may-look', tabindex: -1 }, mayRead(s)),
-        h('div', { class: 'th-acts', role: 'group', 'aria-labelledby': 'may-look' }, b('Yes', () => answer(true), 'main big'), b('No', () => answer(false), 'big')),
+        h('div', { class: 'th-acts', role: 'group', 'aria-labelledby': 'may-look' }, unread(b('Yes', () => answer(true), 'main big')), b('No', () => answer(false), 'big')),
       ),
       blank('r'),
     ),

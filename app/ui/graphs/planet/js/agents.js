@@ -368,7 +368,7 @@ export function createAgents(ctx) {
       case 'orient': { const t = resolve(d.target); const dist = p.distance ?? 'region'; wait = ctx.orient(t, dist, p.heading || 'keep', over(p.over ?? 2.5), ag.key); entry.say = `${d.verb === 'frame' ? 'framed' : 'turned the world to'} ${t.what}, at ${typeof dist === 'number' ? 'distance ' + dist : dist}${p.heading && p.heading !== 'keep' ? ', heading ' + p.heading : ''}`; break; }
       case 'tour': { const stops = (p.stops || []).map((s) => resolve(s)).filter((s) => s); wait = ctx.tour(stops, p.distance || 'region', instant ? 0 : fast ? 0.6 : (p.dwell ?? 2.5), fast, instant); entry.say = `toured ${stops.map((s) => s.what).join(', then ')}`; break; }
       case 'wait': wait = instant ? 0 : fast ? Math.min(0.5, +p.s || 0) : (+p.s || 0); entry.say = `waited ${wait.toFixed(1)} s`; entry.quiet = true; break;
-      case 'years': { const known = (y, none) => Math.max(FIRST_YEAR, Math.min(LAST_YEAR, Math.round(+y) || none)), to = known(p.to, LAST_YEAR), from = Math.min(to, known(p.from, FIRST_YEAR)); wait = ctx.years(from, to, fast ? 0 : (p.over ?? 10)); entry.say = fast ? `showed the land as it stood in ${to} (the years cut, motion reduced)` : `let the years rise from ${from} to ${to}`; break; }
+      case 'years': { const known = (y, none) => Math.max(FIRST_YEAR, Math.min(LAST_YEAR, Math.round(num(y, none)))), to = known(p.to, LAST_YEAR), from = Math.min(to, known(p.from, FIRST_YEAR)); wait = ctx.years(from, to, fast ? 0 : (p.over ?? 10)); entry.say = fast ? `showed the land as it stood in ${to} (the years cut, motion reduced)` : `let the years rise from ${from} to ${to}`; break; }
       case 'light': { a.light = { az: num(p.az, a.light.az), alt: Math.max(-12, Math.min(88, num(p.alt, a.light.alt))), warmth: Math.max(0, Math.min(1, num(p.warmth, a.light.warmth))), season: Math.max(-1, Math.min(1, num(p.season, a.light.season))) }; a.lightBy = ag.key; ctx.fade('light', over(p.over ?? 1.5)); entry.say = `set the sun ${a.light.alt.toFixed(0)}° ${a.light.alt < 0 ? 'below' : 'above'} the horizon from the ${compass(a.light.az)}${a.light.warmth > 0.6 ? ', warm' : a.light.warmth < 0.1 ? ', white' : ''}${Math.abs(a.light.season) > 0.1 ? `, season toward the ${a.light.season > 0 ? 'north' : 'south'}` : ''}`; break; }
       case 'atmosphere': {
         const VALID = ['clear', 'alpenglow', 'nocturne', 'frost', 'eclipse'];
@@ -424,7 +424,7 @@ export function createAgents(ctx) {
         entry.say = `inked an expedition, “${p.title || 'untitled'}”, over ${legs.length} real ${legs.length === 1 ? 'road' : 'roads'} (${legs.reduce((s, k) => s + W.routes[k].count, 0)} relations)`; break;
       }
       case 'annotate': { const t = resolve(d.target); a.notes.push({ d: t.d, i: t.i, text: String(p.text || '').slice(0, 140), agent: ag.key }); entry.say = `noted at ${t.what}: “${String(p.text || '').slice(0, 60)}${String(p.text || '').length > 60 ? '…' : ''}”`; break; }
-      case 'publish': { const title = String(p.title || 'Untitled sheet').slice(0, 80); const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toISOString().slice(0, 10); const sh = { title, agent: ag.key, arr: clone(a), cam: ctx.camState(), date: dt, n: G.log.filter((e) => e.ok && !e.d.verb.match(/^(wait|publish)$/)).length + 1 }; G.sheets.push(sh); a.sheet = { title, agent: ag.key, n: G.sheets.length, date: dt }; saveViews(); entry.say = `published Sheet ${roman(G.sheets.length)}: “${title}”`; break; }
+      case 'publish': { const title = String(p.title || 'Untitled sheet').slice(0, 80); const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toLocaleDateString('sv'); const sh = { title, agent: ag.key, arr: clone(a), cam: ctx.camState(), date: dt, n: G.log.filter((e) => e.ok && !e.d.verb.match(/^(wait|publish)$/)).length + 1 }; G.sheets.push(sh); a.sheet = { title, agent: ag.key, n: G.sheets.length, date: dt }; saveViews(); entry.say = `published Sheet ${roman(G.sheets.length)}: “${title}”`; break; }
     }
     if (ok && !entry.quiet) {
       a.n = (a.n || 0) + 1; a.by = ag.key;
@@ -493,7 +493,7 @@ export function createAgents(ctx) {
     else ctx.clearOwnerProjection && ctx.clearOwnerProjection();
     changed();
   }
-  function keep(name) { const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toISOString().slice(0, 10); const v = { name: String(name || `View ${G.views.length + 1}`).slice(0, 60), arr: clone(G.arr), cam: ctx.camState(), agent: G.arr.by, at: dt }; G.views.push(v); saveViews(); changed(); return v; }
+  function keep(name) { const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toLocaleDateString('sv'); const v = { name: String(name || `View ${G.views.length + 1}`).slice(0, 60), arr: clone(G.arr), cam: ctx.camState(), agent: G.arr.by, at: dt }; G.views.push(v); saveViews(); changed(); return v; }
   function openView(v) { G.arr = clone(v.arr); ctx.fadeAll(REDUCED ? 0.2 : 1); ctx.restoreCam(v.cam); changed(); }
   function json() { return JSON.stringify(G.log.map((e) => e.d), null, 2); }
   function loadViews() { try { return JSON.parse(localStorage.getItem('planet.views') || '[]'); } catch (e) { return []; } }

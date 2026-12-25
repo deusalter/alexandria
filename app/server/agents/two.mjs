@@ -12,7 +12,8 @@ import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { previewOutbound, recordOutbound } from '../memory/index.mjs';
+import { todayIso } from '../fs-atomic.mjs';
+import { markUnsent, previewOutbound, recordOutbound } from '../memory/index.mjs';
 import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { findPassages } from '../search.mjs';
@@ -20,7 +21,7 @@ import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, stre
 import { DATA_RULE, blockText, evidenceIn, fence, keepClaim, letGoOfClaim, oneLine, privacyOf, roomOf } from './errands.mjs';
 import {
   activeRuns, filterPriorTurnsForPrivacy, getConversation, loadAnchorContextBlocks, makeGloss, nextThreadId,
-  normalizeAnchorInput, normalizeSurface, saveThreadRecord,
+  normalizeAnchorInput, normalizeSurface, runKey, saveThreadRecord,
 } from './threads.mjs';
 
 const CALLS = 4;
@@ -184,12 +185,16 @@ function earlierOf(turns) {
   return said.filter((t) => out.has(t)).map((t) => out.get(t)).join('\n\n');
 }
 
+/** Your question as it stands in a prompt. What you typed yourself goes as you typed it; told by its line, it is not taken
+    for the same words in a passage or in what was said before. */
+const asks = (question) => `The question: ${question}`;
+
 function answerPrompt({ agent, question, quote, passages, earlier }) {
   const nonce = crypto.randomBytes(8).toString('hex');
   return [
     `You are ${AGENT_DISPLAY_NAME[agent]}. Somebody asks two agents the same question about their books, with the same passages. You are one of them. You do not see the other's answer, and it does not see yours.`,
     '',
-    `The question: ${question}`,
+    asks(question),
     ...(quote ? [`It is asked about these words: "${quote}"`] : []),
     '',
     'Answer it as a list of claims, in the order somebody would want to read them. Rules:',
@@ -211,7 +216,7 @@ function readPrompt({ agent, question, quote, passages, claims }) {
   return [
     `You are ${AGENT_DISPLAY_NAME[agent]}. Somebody asked a question about their books, and another agent answered it with the claims below. You had the same passages.`,
     '',
-    `The question: ${question}`,
+    asks(question),
     ...(quote ? [`It is asked about these words: "${quote}"`] : []),
     '',
     'Go through its claims one by one and say of each what the passages bear out. Rules:',
@@ -263,13 +268,14 @@ const unlessStopped = (signal) => {
   if (signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
 };
 
-async function call(archiveDir, { agent, prompt, items, excluded, thread, purpose, signal }) {
+async function call(archiveDir, { agent, prompt, question, items, excluded, thread, purpose, signal }) {
   unlessStopped(signal);
   // It may have been switched off for this archive since the first of the four.
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
+  if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, archiveDir, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
+  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
   unlessStopped(signal);
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
   if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
@@ -293,7 +299,7 @@ async function answer(archiveDir, id, agent, signal) {
   if (prior.excludedIds.has(question.id)) throw new Error('That question draws on material marked never to be sent to agents.');
   const before = prior.allowed.filter((t) => t.id !== question.id);
   const { claims, outboundId } = await call(archiveDir, {
-    agent, thread, signal, excluded: prior.excluded, purpose: 'conversation',
+    agent, thread, signal, question: question.text, excluded: prior.excluded, purpose: 'conversation',
     prompt: answerPrompt({ agent, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, earlier: earlierOf(before) }),
     items: [...itemsOf(thread, question, passages), ...before.filter((t) => t.text).map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `${t.by === 'you' ? 'You' : AGENT_DISPLAY_NAME[t.by]}, earlier`, text: shown(t) }))],
   });
@@ -315,7 +321,7 @@ async function read(archiveDir, id, agent, signal) {
   if (excludedIds.has(question.id) || excludedIds.has(other.id)) throw new Error('The other answer draws on material marked never to be sent to agents.');
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
   const { claims, outboundId } = await call(archiveDir, {
-    agent, thread, signal, excluded, purpose: 'conversation:read',
+    agent, thread, signal, question: question.text, excluded, purpose: 'conversation:read',
     prompt: readPrompt({ agent, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, claims: other.claims }),
     items: [...itemsOf(thread, question, passages), { ref: `${id}:${other.id}`, kind: 'conversation-turn', title: `The answer of ${AGENT_DISPLAY_NAME[other.by]}`, text: other.text }],
   });
@@ -371,12 +377,12 @@ async function run(archiveDir, id, controllers) {
 }
 
 function start(archiveDir, id, agents) {
-  if (closing.has(archiveDir)) { activeRuns.delete(id); return; } // it stands there as stopped
+  if (closing.has(archiveDir)) { activeRuns.delete(runKey(archiveDir, id)); return; } // it stands there as stopped
   const controllers = Object.fromEntries(agents.map((agent) => [agent, new AbortController()]));
   const controller = { abort: () => Object.values(controllers).forEach((c) => c.abort()) };
-  activeRuns.set(id, { runId: `${id}:two:${Date.now()}`, controller, controllers, turnId: null, agent: agents.join('+') });
+  activeRuns.set(runKey(archiveDir, id), { runId: `${id}:two:${Date.now()}`, controller, controllers, turnId: null, agent: agents.join('+') });
   const done = run(archiveDir, id, controllers).catch(() => {}).finally(() => {
-    activeRuns.delete(id);
+    activeRuns.delete(runKey(archiveDir, id));
     runs.delete(id);
     tell(archiveDir, id);
   });
@@ -434,7 +440,7 @@ export async function askTwo(archiveDir, body = {}) {
   const thread = await withArchiveLock(archiveDir, 'summons', async () => {
     const at = new Date().toISOString();
     return saveThreadRecord(archiveDir, {
-      id: await nextThreadId(archiveDir), date: at.slice(0, 10), createdAt: at, updatedAt: at,
+      id: await nextThreadId(archiveDir), date: todayIso(), createdAt: at, updatedAt: at,
       surface: normalizeSurface(place), place, agent: agents[0], participants: agents, two: agents,
       anchor: anchor || { ref: place, quote: '' }, prompt, response: [],
       turns: [{ id: 'turn-1', by: 'you', text: prompt, at, status: 'done', passages: passages.map(placeOf) }, waitingTurn(2, agents[0]), waitingTurn(3, agents[1])],
@@ -457,14 +463,14 @@ async function mustBe(archiveDir, id) {
 export async function goOnTwo(archiveDir, rawId, body = {}) {
   const id = idOf(rawId);
   const thread = await mustBe(archiveDir, id);
-  if (activeRuns.has(id)) throw httpError(409, 'They are still answering. Stop them first.');
+  if (activeRuns.has(runKey(archiveDir, id))) throw httpError(409, 'They are still answering. Stop them first.');
   await bothOf(archiveDir, thread.two);
   const prompt = body.prompt === undefined ? null : questionOf(body.prompt);
   await mayBeSent(archiveDir, { prompt: prompt || lastRound(thread).question.text, anchor: thread.anchor, place: thread.place });
   const passages = prompt ? await gather(archiveDir, { prompt: `${prompt} ${thread.prompt}`, anchor: thread.anchor }) : null;
   if (closing.has(archiveDir)) throw httpError(503, 'Alexandria is closing.');
-  if (activeRuns.has(id)) throw httpError(409, 'They are still answering. Stop them first.');
-  activeRuns.set(id, { controller: new AbortController(), turnId: null });
+  if (activeRuns.has(runKey(archiveDir, id))) throw httpError(409, 'They are still answering. Stop them first.');
+  activeRuns.set(runKey(archiveDir, id), { controller: new AbortController(), turnId: null });
   try {
     await withArchiveLock(archiveDir, 'summons', async () => {
       const t = await mustBe(archiveDir, id);
@@ -480,7 +486,7 @@ export async function goOnTwo(archiveDir, rawId, body = {}) {
       await saveThreadRecord(archiveDir, t);
     });
   } catch (err) {
-    activeRuns.delete(id);
+    activeRuns.delete(runKey(archiveDir, id));
     throw err;
   }
   start(archiveDir, id, thread.two);
@@ -491,7 +497,7 @@ export async function goOnTwo(archiveDir, rawId, body = {}) {
 export async function getTwo(archiveDir, rawId) {
   const id = idOf(rawId);
   const thread = await mustBe(archiveDir, id);
-  const running = activeRuns.has(id);
+  const running = activeRuns.has(runKey(archiveDir, id));
   if (!running) {
     for (const t of thread.turns) {
       if (t.status === 'streaming') t.status = 'stopped';
@@ -507,7 +513,7 @@ export async function getTwo(archiveDir, rawId) {
 export async function stopTwo(archiveDir, rawId, agent = null) {
   const id = idOf(rawId);
   await mustBe(archiveDir, id);
-  const active = activeRuns.get(id);
+  const active = activeRuns.get(runKey(archiveDir, id));
   const one = agent ? active?.controllers?.[normalizeAgentId(agent)] : active?.controller;
   one?.abort();
   return getTwo(archiveDir, id);

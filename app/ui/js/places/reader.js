@@ -9,7 +9,7 @@ import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
-import { emptyState, toast } from '../pieces.js';
+import { announce, emptyState, toast } from '../pieces.js';
 import { go, lastText } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -22,24 +22,24 @@ import { createEvidencePicker } from '../../desk/evidence.js';
 let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
 
 // What agents said about this chapter: thoughts from their memory, and answers you asked for here.
-/** A claim you took from an errand or from two agents, signed by who made it. Where the other one disputes it, that
+/** A note you took: one that was proposed, or a claim from an errand or from two agents, signed by who made it. Where the other one disputes it, that
     stands beside the name, so that it is seen when the margin is folded too, and the objection hangs from it. */
 function takenNote(x) {
   const { lead: text, rest } = lead(x.text, 34);
   const el = agentGloss(x.agent, { kind: x.disputed ? agentName(x.disputed.agent) + ' disagrees' : '', text, fullText: rest ? x.text : null,
-    foot: /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, 'asked of two agents') : h('a', { href: '#errands/' + x.from }, 'from an errand') });
+    foot: !x.from ? h('a', { href: '#proposed/' + x.id }, 'a note it proposed') : /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, 'asked of two agents') : h('a', { href: `#errands/${x.from}?note=${x.id}` }, 'from an errand') });
   if (x.disputed) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': x.disputed.agent }, h('b', { class: 'mk-name' }, agentName(x.disputed.agent)), ' ', x.disputed.note)); // in its own colour and letters, hanging from the claim
   el.dataset.taken = x.id;
-  return { agent: x.agent, target: x.target, el };
+  return { id: 'taken/' + x.id, agent: x.agent, target: x.target, el };
 }
-const beside = P => id => (P.blocks.has(id) ? id : (P.chapter.footnotes || []).find(f => f.id === id && P.blocks.has(f.block))?.block);
+const beside = P => id => (P.blocks.has(id) ? id : id === P.id ? P.chapter.blocks[0]?.id : (P.chapter.footnotes || []).find(f => f.id === id && P.blocks.has(f.block))?.block);
 on('taken', () => {
   const flow = now?.reader?.flow, work = flow && A.get(now.reader.work);
   if (work) flow.stay(() => {
     for (const P of (work.anchorTexts || []).map(id => flow.pageOf(id)).filter(Boolean)) {
       const both = i => i.el.dataset.taken || i.el.dataset.two;
       for (const i of P.items.left.filter(both)) flow.drop(P, i.el);
-      for (const g of saidBeside(P).filter(both)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons });
+      for (const g of saidBeside(P).filter(both)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id });
       flow.settle(P);
     }
   });
@@ -89,7 +89,7 @@ export const unsaved = () => dispatchEvent(new Event('ax:unsaved'));
 export const asset = (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`; // a picture is written down as assets/<name>
 // A line of a folded chapter was opened: the page is laid again, on the same words. Where pages turn, the keyboard turns them too.
 const lay = {
-  opened(P, block) { const flow = now?.reader?.flow; if (flow) flow.type.turned ? flow.reflow({ textId: P.id, block, at: 0 }) : flow.settle(P); },
+  opened(P, block) { const flow = now?.reader?.flow; if (flow) flow.type.turned ? flow.reflow({ textId: P.id, block, at: 0 }) : flow.unfold(P); },
   at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reveal(P, el); },
 };
 const choose = { label: 'Choose a book', onclick: () => go('#library') };
@@ -102,7 +102,7 @@ async function missing(id, e) {
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
-  A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
+  A, store, api, voice, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
@@ -158,7 +158,7 @@ function pageOf(it, id) {
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
-  else if (now?.reader?.flow && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
+  else if (now?.reader?.flow && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };

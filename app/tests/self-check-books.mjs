@@ -11,6 +11,7 @@ import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
 import { importBuffer } from '../server/import/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { CHAPTERS, epub } from './helpers/small-book.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -24,23 +25,6 @@ async function check(name, fn) {
 }
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-self-check-books-'));
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGP4z8CAB+GTG8HSALfKY52fTcuYAAAAAElFTkSuQmCC', 'base64');
-const CHAPTERS = [['Loomings', 'Call me what you like, said the harbour master.'], ['The Carpet-Bag', 'I stuffed a shirt or two into my old bag.'], ['The Counterpane', 'Upon waking next morning about daylight, it rained.'], ['Breakfast', 'I quickly followed suit, and went down.']];
-
-function epub({ title = 'The Whale', chapters = CHAPTERS } = {}) {
-  const zip = new AdmZip();
-  const add = (name, text) => zip.addFile(name, Buffer.isBuffer(text) ? text : Buffer.from(text));
-  const each = (fn) => chapters.map(fn).join('');
-  add('mimetype', 'application/epub+zip');
-  add('META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
-  add('content.opf', `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" unique-identifier="id" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${title}</dc:title><dc:creator>Ada Tester</dc:creator><dc:language>en</dc:language><dc:identifier id="id">${title}</dc:identifier><meta name="cover" content="cover"/></metadata><manifest><item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/><item id="sea" href="sea.png" media-type="image/png"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${each((_, i) => `<item id="c${i}" href="c${i}.xhtml" media-type="application/xhtml+xml"/>`)}</manifest><spine>${each((_, i) => `<itemref idref="c${i}"/>`)}</spine></package>`);
-  add('nav.xhtml', `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>${each(([name], i) => `<li><a href="c${i}.xhtml">${name}</a></li>`)}</ol></nav></body></html>`);
-  add('cover.png', PNG);
-  add('sea.png', PNG);
-  chapters.forEach(([name, text], i) => add(`c${i}.xhtml`, `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${name}</title></head><body><h1>${name}</h1><p>${text}</p>${i === 1 ? '<p><img src="sea.png" alt="The sea"/></p>' : ''}<p>${text.split(' ').reverse().join(' ')}</p></body></html>`));
-  return zip.toBuffer();
-}
-
 function pdf(pages) {
   const objs = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] >>`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
   pages.forEach((text, i) => {
@@ -214,7 +198,7 @@ await check('a cover you chose is not traded for the book’s own', async () => 
   await fs.writeFile(file, JSON.stringify({ ...meta, coverCustom: true }));
   await lose(dir, `${book}/cover.png`);
   const { items } = await run(dir);
-  assert.deepEqual([items[0].problem, items[0].fix.kind], ['Its cover is gone.', 'open']);
+  assert.deepEqual([items[0].problem, items[0].fix.kind], ['Its cover is gone. No copy was found.', 'open']);
   await close(dir);
 });
 
@@ -226,10 +210,10 @@ await check('what cannot be brought back stays listed, and the rest is back', as
   await lose(dir, `${book}/cover.png`);
   await lose(dir, `${book}/text/004.json`);
   const { items } = await run(dir);
-  assert.equal(items[0].fix.label, 'Bring it back');
+  assert.equal((await getCheck(dir)).items[0].fix.label, 'Bring it back');
   assert.equal((await resolveCheck(dir, { id: items[0].id })).done, 'Part of it is back; the rest is still listed.');
   assert.equal((await all(path.join(dir, book)))['text/004.json'], files['text/004.json']);
-  assert.deepEqual((await run(dir)).items.map((i) => i.problem), ['Its cover is gone.']);
+  assert.deepEqual((await run(dir)).items.map((i) => i.problem), ['Its cover is gone. No copy was found.']);
   await close(dir);
 });
 
@@ -243,16 +227,30 @@ await check('a chapter that cannot go back to its own place is not written over,
   const [two, three] = await Promise.all(['002', '003'].map((n) => fs.readFile(path.join(dir, book, `text/${n}.json`))));
   await fs.writeFile(path.join(dir, book, 'text/002.json'), three);
   await fs.writeFile(path.join(dir, book, 'text/003.json'), two);
-  let { items } = await run(dir);
-  assert.deepEqual(items.map((i) => [i.problem, i.fix.kind]), [['Its chapters are out of order.', 'open']]);
-  assert.deepEqual(await fs.readFile(path.join(dir, book, 'text/003.json')), two);
-  // When it stands in its own place too, only the copy is written over.
-  await fs.writeFile(path.join(dir, book, 'text/002.json'), two);
-  ({ items } = await run(dir));
-  assert.deepEqual(items.map((i) => [i.problem, i.fix.label]), [['The chapter “The Counterpane” is gone.', 'Bring it back']]);
+  const put = (n, bytes) => fs.writeFile(path.join(dir, book, `text/${n}.json`), bytes);
+  const now = () => Promise.all(['001', '002', '003', '004'].map((n) => fs.readFile(path.join(dir, book, `text/${n}.json`), 'utf8')));
+  const [one, four] = await Promise.all(['001', '004'].map((n) => fs.readFile(path.join(dir, book, `text/${n}.json`))));
+  const whole = [one, two, three, four].map(String);
+  // Both are there: each goes back to its place as it is.
+  await run(dir);
+  let { items } = await getCheck(dir);
+  assert.deepEqual(items.map((i) => [i.problem, i.fix.label]), [['Its chapters are out of order.', 'Put them in order']]);
   await resolveCheck(dir, { id: items[0].id });
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, book, 'text/003.json'), 'utf8')), JSON.parse(three));
-  assert.deepEqual(await fs.readFile(path.join(dir, book, 'text/002.json')), two);
+  assert.deepEqual(await now(), whole);
+  // A copy of it in the place of one that is gone, and of two that are gone.
+  for (const lost of [['003'], ['003', '004'], ['001', '003']]) {
+    for (const n of lost) await put(n, two);
+    if (lost[0] === '001') await put('002', three); // and nowhere in its own
+    ({ items } = await run(dir));
+    assert.deepEqual(items.map((i) => i.fix.kind), ['book'], lost.join());
+    await resolveCheck(dir, { id: items[0].id });
+    assert.deepEqual((await now()).map((text) => JSON.parse(text)), whole.map((text) => JSON.parse(text)), lost.join());
+    await Promise.all([one, two, three, four].map((bytes, i) => put(`00${i + 1}`, bytes)));
+  }
+  // One of that name with other words is no copy of it, and neither is a file that no page is read from.
+  await put('002', String(two).replace('Read otherwise then.', 'Read in a third way.')); await put('003', two); await fs.writeFile(path.join(dir, book, 'text/003.json.bak'), two);
+  assert.deepEqual((await run(dir)).items.map((i) => [i.problem, i.fix.kind]), [['The chapter “The Counterpane” is gone. No copy was found.', 'open']]);
+  await fs.rm(path.join(dir, book, 'text/003.json.bak'));
   // One book whole again, and one of which only a part comes back.
   const other = await importBuffer(dir, epub({ title: 'The Lighthouse', chapters: CHAPTERS.map(([n, t]) => [`${n} again`, `${t} Once more.`]) }), 'light.epub');
   await fs.writeFile(path.join(dir, book, 'text/002.json'), two);

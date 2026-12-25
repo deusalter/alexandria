@@ -61,11 +61,11 @@ export const ring = ({ S, C, reduced }) => (notes) => {
     font: (px) => `400 ${px}px "La Belle Aurore", "EB Garamond", cursive`,
     moving: () => !!after || Math.abs(goal - turn) > 1e-3,
     step(dt, wind) {
-      if (after) { aim(after); if (reduced || (after.left -= dt) <= 0) after = null; }
-      if (Math.abs(goal - turn) > 1e-3 && !reduced) turn += (goal - turn) * (1 - Math.exp(-dt / 0.28)); else turn = goal;
-      if (!reduced) drift += dt * wind * 0.006;
       const E = C.Ew, d = (v) => -(v[0] * E[0] + v[1] * E[1] + v[2] * E[2]);
       cx = d(C.R); cy = d(C.U); cz = d(C.F); cc = cx * cx + cy * cy + cz * cz;
+      if (after) { aim(after); if (reduced || (after.left -= dt) <= 0) after = null; }   // from where the globe stands now
+      if (Math.abs(goal - turn) > 1e-3 && !reduced) turn += (goal - turn) * (1 - Math.exp(-dt / 0.28)); else turn = goal;
+      if (!reduced) drift += dt * wind * 0.006;
       shown = (1 - ss(0.5, 1.15, C.rel)) * (1 - Math.min(1, S.morph * 3));
       const now = [cx.toFixed(4), cy.toFixed(4), cz.toFixed(4), C.fpx, S.vcx, S.vcy, shown.toFixed(3), (turn + drift).toFixed(5)].join();
       if (now === last) return false;
@@ -91,6 +91,7 @@ export const ring = ({ S, C, reduced }) => (notes) => {
       pen.globalAlpha = 1;
     },
     names(pen, shade) {
+      S.ringed = []; // where these stand in the window: the names on the land keep clear of them (labels.js)
       if (shown <= 0) return;
       const px = Math.round(21 * S.uiScale); pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
       arcs.forEach((a, f) => {
@@ -108,6 +109,7 @@ export const ring = ({ S, C, reduced }) => (notes) => {
         }
         if (!whole) return;
         const drop = above ? 0 : px * 0.72;
+        if (shown > 0.3) for (const [, gx, gy, rot, w] of glyphs) { const cx = gx - Math.sin(rot) * drop, cy = gy + Math.cos(rot) * drop; S.ringed.push([cx - w / 2 - 5, cy - px * 0.8, cx + w / 2 + 5, cy + px * 0.4]); }
         for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shown * shade(f);
           if (pass) { pen.fillStyle = '#fff4d8'; pen.fillText(c, -w / 2, drop); } else { pen.strokeStyle = 'rgba(12, 10, 18, .7)'; pen.lineWidth = 4; pen.strokeText(c, -w / 2, drop); }

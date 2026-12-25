@@ -3,7 +3,7 @@
    soon as that cannot take anything from under your hands. What this window writes, it already knows. */
 import { askOpen } from './ask.js';
 import { WINDOW, api, refresh } from './archive.js';
-import { afterYou, emit } from './bus.js';
+import { afterYou, emit, pressing } from './bus.js';
 import { redraw } from './router.js';
 import { searching } from './search.js';
 import { state } from './state.js';
@@ -20,13 +20,13 @@ let timer = null, revision = null, reached = false; // reached: the server is th
 /** Whether something is in your hands that drawing again would take away. The places draw themselves again when
     the archive is read, so while this holds it is not read either: what came is kept until you are done. */
 function busy() {
-  if (askOpen() || searching()) return true;
+  if (!state.route || askOpen() || searching()) return true; // no route: the window is only opening
   const { surface } = state.route;
   if (surface === 'studio') return inHand('.desk-beside'); // the manuscript has its words from the server, not from what is read here (studio/draft.js)
   if (surface === 'human-memory' && !days()) return false; // nor is a note, or a folder
   if (surface === 'graph') return true;   // it would begin again from nothing: it is drawn afresh when you come back
   const sel = getSelection();
-  return !!(sel && !sel.isCollapsed)
+  return !!(sel && !sel.isCollapsed) || pressing('#main')
     || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
     // Your days keep your words when the page is drawn again (mind/daybook.js), and a box there you have not written in holds none.
     || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) : !t.matches('.days .db-write, .days .md-edit')));
@@ -51,6 +51,9 @@ function show() {
   if (same) same.focus({ preventScroll: true });
 }
 
+/** What the open place shows is not so any more, and nobody else will tell it: a title the archive did not take, after you had left the Studio. */
+export function drawn() { if (busy()) setTimeout(drawn, 1000); else show(); }
+
 async function read() {
   timer = null;
   if (!busy()) {
@@ -72,6 +75,8 @@ async function read() {
     all = all || everything;
   }
   // What is in your hands leaves them only when you do something, so until then nothing is looked at again.
+  if (timer === true) return; // it waits for you already
+  clearTimeout(timer);
   timer = true; // set, so that soon() leaves it to this
   afterYou(1000, read);
 }
@@ -104,9 +109,11 @@ export async function listen() {
     if (own) return;
     if (c.changes.some(x => x.kind === 'errand')) emit('errands:changed');
     for (const x of c.changes) if (x.kind === 'two') emit('two:changed', x.id);
+    if (c.changes.some(x => x.kind === 'proposal')) emit('proposed:changed');
     if (c.changes.some(x => x.kind === 'check')) emit('check');
+    for (const x of c.changes) if (x.kind === 'backup') emit('backup', x);
     const held = c.changes.filter(x => HELD.has(x.kind));
     if (held.length) { news.push(...held); soon(); }
   });
-  told('reset', (r, id) => { heard = id; all = true; soon(); emit('elsewhere', { changes: null }); emit('errands:changed'); emit('two:changed'); });
+  told('reset', (r, id) => { heard = id; all = true; soon(); emit('elsewhere', { changes: null }); emit('errands:changed'); emit('two:changed'); emit('proposed:changed'); });
 }

@@ -15,6 +15,11 @@ export function locate(text, p) {
   }
   return best;
 }
+// The same, but not where a letter or a hyphen has come to an end of it that was none before: twenty is not in twenty-one.
+const GOES_ON = /[\p{L}\p{M}\p{N}-]/u;
+export function stands(text, p) {
+  const i = locate(text, p), grown = (now, was) => GOES_ON.test(now || ' ') && !GOES_ON.test(was || ' '); return i < 0 || grown(text[i - 1], (p.before || '').at(-1)) || grown(text[i + p.words.length], (p.after || '')[0]) ? -1 : i;
+}
 export const anchor = (text, from, to) => ({ before: text.slice(Math.max(0, from - NEAR), from), words: text.slice(from, to), after: text.slice(to, to + NEAR), at: from });
 
 const TOKEN = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*|\s+|[^\p{L}\p{N}\s]/gu, isWord = (t) => /[\p{L}\p{N}]/u.test(t);
@@ -33,3 +38,7 @@ export function runs(words, instead) {
   return out;
 }
 export const reworded = (words, list) => { let out = '', at = 0; for (const r of list) { out += words.slice(at, r.from) + r.insert; at = r.to; } return out + words.slice(at); };
+
+/** A claim you took from an errand or from two agents is kept among the notes agents proposed, with its passage from there.
+    It is no such note. */
+export const ofErrand = p => !p.source && /^[es]-\d+: /.test(p.reason || '');

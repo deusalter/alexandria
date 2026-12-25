@@ -1,20 +1,22 @@
 /* A page of Markdown you edit where you read it. Everything is drawn except the block under your hands,
    which shows its own source. Only the characters you type change: the rest of the file is kept as it was. */
 import { h } from '../dom.js';
+import { announce } from '../pieces.js';
 import { direct, directionOf, languageOf, speak } from '../script.js';
+import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
-import { blocksOf, draw, sourceOffset } from './markdown.js';
+import { blocksOf, draw, headOf, linksByName, sourceOffset } from './markdown.js';
 import { samePlace } from './same-place.js';
 
-const calls = d => [d, ...d.querySelectorAll('.md-call')].filter(c => c.dataset.fold);
+const calls = d => [d, ...d.querySelectorAll('[data-fold]')].filter(c => c.dataset.fold);
 const nameOf = c => c.dataset.fold + c.querySelector('.md-call-name').textContent;
 /** Which callouts stand open in what is taken off the page. A field remembers those of the block it stands for. */
 const foldsOf = d => d.folds || calls(d).map(c => ({ name: nameOf(c), shut: c.classList.contains('is-folded') }));
 
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
-export function sheet({ text, ctx, onChange, complete }) {
+export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   // One kind of line end is put back as it was. A file that mixes them is left alone, but for the block you write in.
   const ends = t => t.includes('\r\n') && !/(^|[^\r])\n/.test(t),
     plain = t => (ends(t) ? t.replaceAll('\r\n', '\n') : t);
@@ -24,7 +26,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     open = null;
   const before = [],
     after = [];
-  const el = h('div', { class: 'sheet' });
+  const el = h('div', { class: 'sheet', role: 'group', 'aria-label': label });
   let told = src; // what onChange last heard
   const words = () => {
     const s = bare() ? open.was : src;
@@ -45,7 +47,9 @@ export function sheet({ text, ctx, onChange, complete }) {
     close();
     remember();
     src = src.slice(0, at) + (on ? 'x' : ' ') + src.slice(at + 1);
+    const box = [...el.querySelectorAll('.md-box')].indexOf(document.activeElement);
     paint();
+    if (box >= 0) el.querySelectorAll('.md-box')[box]?.focus({ preventScroll: true }); // drawn again under your hand
     change();
   };
 
@@ -67,22 +71,36 @@ export function sheet({ text, ctx, onChange, complete }) {
   /** Where a place in the page as drawn is in the source now. */
   const moved = at => (at > editedAt ? at + src.length - painted.length : at);
 
+  /** What stands on the page in place of the block under your hands: your words, or the table they are in. */
+  const held = () => open && (open.cell ? open.cell.td.closest('.md-block') : open.box);
   function paint() {
     stale = false;
     painted = src;
     blocks = blocksOf(src);
-    // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn.
+    const links = linksByName(src),
+      led = JSON.stringify([...links]),
+      wordsOf = b => src.slice(b.start, b.end);
+    // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn. Those
+    // above what you wrote and those below it are known by where they stand, the others by what they say.
+    const fresh = [],
+      want = [],
+      mine = held(),
+      reading = blocks.map(b => b.kind + wordsOf(b) + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
+      known = new Map(), // the number of a block → the element it was
+      kids = [...el.children].filter(d => d !== end);
+    let top = 0,
+      low = 0;
+    while (top < reading.length && kids[top]?.reads === reading[top]) known.set(top, kids[top++]);
+    while (low < Math.min(reading.length, kids.length) - top && kids.at(-1 - low).reads === reading.at(-1 - low)) known.set(reading.length - 1 - low, kids.at(-1 - low++));
     const had = new Map();
-    for (const d of el.children) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
-    const fresh = [];
-    const want = [];
+    for (const d of kids.slice(top, kids.length - low)) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
     blocks.forEach((b, i) => {
-      if (open && b.end > open.start && b.start < open.end) return; // under your hands
-      if (open && b.start >= open.end && !want.includes(open.box)) want.push(open.box);
-      const reads = b.kind + src.slice(b.start, b.end);
-      let d = had.has(reads) && had.get(reads).shift();
+      if (open && b.end > open.start && b.start < open.end) return void (mine.dataset.i = i); // under your hands
+      if (open && b.start >= open.end && !want.includes(mine)) want.push(mine);
+      const reads = reading[i];
+      let d = known.get(i) || had.get(reads)?.shift();
       if (!d) {
-        d = draw({ ...b, start: 0, end: b.end - b.start }, src.slice(b.start, b.end), { ...ctx, tick: (at, on) => tick(d, at, on) });
+        d = draw({ ...b, start: 0, end: b.end - b.start }, wordsOf(b), { ...ctx, links, tick: (at, on) => tick(d, at, on) });
         d.classList.add('md-block');
         d.reads = reads;
         fresh.push(d);
@@ -90,9 +108,11 @@ export function sheet({ text, ctx, onChange, complete }) {
       d.dataset.i = i;
       want.push(d);
     });
-    if (open && !want.includes(open.box)) want.push(open.box);
+    if (open && !want.includes(mine)) want.push(mine);
     direct(want);
     want.push(end);
+    const wide = [...el.children].find(d => d.reads === null), // a table you were in
+      left = wide?.scrollLeft;
     const stays = new Set(want);
     const gone = [...el.children].filter(d => !stays.has(d));
     // A callout you opened stays open when its block is drawn again, and one you shut stays shut.
@@ -104,9 +124,14 @@ export function sheet({ text, ctx, onChange, complete }) {
     for (const d of gone) d.remove();
     want.forEach((d, i) => {
       // The block under your hands is never moved itself, since that would take the caret out of it.
-      if (d === open?.box) while (el.children[i] !== d) el.append(el.children[i]);
+      if (d === mine) while (el.children[i] !== d) el.append(el.children[i]);
       else if (el.children[i] !== d) el.insertBefore(d, el.children[i] || null);
     });
+    const again = left && el.children[wide.dataset.i];
+    if (again) {
+      again.style.contentVisibility = 'visible'; // or it has no width yet to move in
+      again.scrollLeft = left;
+    }
     if (el.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
       import('./enhance.js').then(m => m.enhance(el)).catch(() => {});
     }
@@ -156,8 +181,9 @@ export function sheet({ text, ctx, onChange, complete }) {
     else if (src.length - rest <= open.start) start = open.start + now.length - src.length;
     else {
       // Changed above and below it, or moved: found by its words, where they stand once.
-      const once = s => (s.indexOf(open.box.value) === s.lastIndexOf(open.box.value) ? s.indexOf(open.box.value) : -1);
-      if (open.box.value.trim() && once(src) >= 0) start = once(now);
+      const block = src.slice(open.start, open.end),
+        once = s => (s.indexOf(block) === s.lastIndexOf(block) ? s.indexOf(block) : -1);
+      if (block.trim() && once(src) >= 0) start = once(now);
     }
     if (start < 0) return null;
     // It has to be whole blocks there too, or something would stand in the file that the page does not show.
@@ -170,10 +196,10 @@ export function sheet({ text, ctx, onChange, complete }) {
   function steady(moves) {
     const view = el.closest('.scroller');
     if (!view) return () => {};
-    const edge = view.getBoundingClientRect().top, box = open?.box, was = box?.getBoundingClientRect().top;
+    const edge = view.getBoundingClientRect().top, box = open?.box, was = box?.getBoundingClientRect().top, mine = held();
     const seen = [...el.children].flatMap((d, i) => {
       const r = d.getBoundingClientRect();
-      return d === end || d === box || !blocks[i] || r.bottom <= edge + 1 || r.top >= innerHeight ? [] : [{ d, first: i === 0, top: r.top, to: moves(moved(blocks[i].start)) }];
+      return d === end || d === mine || !blocks[i] || r.bottom <= edge + 1 || r.top >= innerHeight ? [] : [{ d, first: i === 0, top: r.top, to: moves(moved(blocks[i].start)) }];
     });
     return () => {
       const x = open ? { d: open.box, top: was } : seen.find(x => x.d.isConnected || x.to !== null);
@@ -186,7 +212,8 @@ export function sheet({ text, ctx, onChange, complete }) {
   /** The change is in the block under your hands, and all you wrote is saved: it is opened again as it is now, with your
       caret at the word it was at. When that word is gone it is let go: what you type must not land in another. */
   function reopen(now, crlfNow, moves) {
-    const { box, start } = open, [a, z] = [box.selectionStart, box.selectionEnd].map(x => moves(x + start)), back = steady(moves);
+    const { box, start, end, cell, kind } = open, at = x => (cell ? placeInTable(src.slice(start, end), cell.r, cell.c, x) : x);
+    const [a, z] = [box.selectionStart, box.selectionEnd].map(x => moves(at(x) + start)), back = steady(moves);
     src = told = now;
     crlf = crlfNow;
     before.length = after.length = 0;
@@ -195,12 +222,18 @@ export function sheet({ text, ctx, onChange, complete }) {
     paint();
     if (a !== null && blocks.length) {
       const i = blockAt(a), b = blocks[i], within = x => Math.max(0, Math.min(x, b.end) - b.start);
-      edit(b, within(a), el.children[i]);
-      open.box.setSelectionRange(within(a), within(z ?? a));
+      if (b.kind === 'table' && kind !== 'table') {
+        cells.enter(i, within(a));
+        const to = cellAt(src.slice(b.start, b.end), within(z ?? a)), { r, c } = open.cell;
+        if (to.r === r && to.c === c && to.n > open.box.selectionStart) open.box.selectionEnd = to.n;
+      } else {
+        edit(b, within(a), el.children[i]);
+        open.box.setSelectionRange(within(a), within(z ?? a));
+      }
     } else el.focus({ preventScroll: true });
     back();
   }
-  const CODE = new Set(['code', 'math', 'front']);
+  const CODE = new Set(['code', 'math', 'front', 'indented']);
   /** The way what stands above it runs. */
   const over = box => {
     let x = box.previousElementSibling;
@@ -208,30 +241,32 @@ export function sheet({ text, ctx, onChange, complete }) {
     return x ? x.dir : 'auto';
   };
 
-  /* Opens a stretch of the source for editing in place of `at`. */
-  function edit(b, caret, at) {
+  /* Opens a stretch of the source for editing in place of `at`, or one cell of the table there (see cells.js). */
+  function edit(b, caret, at, cell) {
     const box = h('textarea', {
-      class: 'md-edit is-' + b.kind + (b.kind === 'head' ? ' n' + (/^#+/.exec(src.slice(b.start)) || ['#'])[0].length : ''),
+      class: 'md-edit is-' + (cell ? 'cell' : b.kind) + (b.kind === 'head' ? ' n' + headOf(b, src).level : ''),
       rows: 1,
       spellcheck: 'true',
       'aria-label': 'Your words',
       'data-kept': 'yes',
     });
-    box.value = src.slice(b.start, b.end);
-    open = { box, start: b.start, end: b.end, first: box.value, kind: b.kind };
-    box.folds = foldsOf(at);
+    box.value = cell ? cell.words : src.slice(b.start, b.end);
+    open = { box, start: b.start, end: b.end, first: box.value, kind: cell ? 'cell' : b.kind, cell, block: src.slice(b.start, b.end) };
+    if (!cell) box.folds = foldsOf(at);
     editedAt = b.start;
     remember();
-    if (at.classList.contains('sheet-end')) at.before(box);
+    if (cell) cell.put(box);
+    else if (at.classList.contains('sheet-end')) at.before(box);
     else at.replaceWith(box);
     const runs = () => {
       const ways = CODE.has(b.kind) ? ['ltr'] : box.value.split('\n').map(x => directionOf(x)).filter(Boolean);
       box.runs = ways[0]; // so that it keeps it when the page is drawn around it
-      box.dir = ways[0] || over(box);
+      box.dir = ways[0] || (cell ? 'auto' : over(box));
       speak(box, !CODE.has(b.kind) && languageOf(box.value));
       box.classList.toggle('both', new Set(ways).size > 1);
     };
     const fit = () => {
+      if (cell) return cell.fit(box);
       box.style.height = '0';
       box.style.height = box.scrollHeight + 'px';
     };
@@ -242,8 +277,9 @@ export function sheet({ text, ctx, onChange, complete }) {
     seeCaret(box);
     box.addEventListener('input', () => {
       if (!open || open.box !== box) return;
-      src = src.slice(0, open.start) + box.value + src.slice(open.end);
-      open.end = open.start + box.value.length;
+      const now = cell ? cell.write(box.value) : box.value;
+      src = src.slice(0, open.start) + now + src.slice(open.end);
+      open.end = open.start + now.length;
       runs();
       fit();
       change();
@@ -257,6 +293,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       }
     });
     box.addEventListener('keydown', keys);
+    if (cell) box.addEventListener('paste', e => cells.paste(e) && e.stopPropagation());
   }
   function close() {
     if (!open) return void (stale && paint());
@@ -264,9 +301,10 @@ export function sheet({ text, ctx, onChange, complete }) {
     paint();
   }
   const near = (pos, dir) => (dir < 0 ? blocks.findLastIndex(b => b.end <= pos) : blocks.findIndex(b => b.start >= pos));
+  /** Out of this block into the one above or below it. */
   function step(dir) {
-    // out of this block into the one above or below it
-    const { start, end } = open;
+    const { start, end, box } = open,
+      x = caretSpot(box, box.selectionStart).x;
     close();
     const i = near(dir < 0 ? start : end, dir);
     if (i < 0) {
@@ -275,7 +313,12 @@ export function sheet({ text, ctx, onChange, complete }) {
       return;
     }
     const b = blocks[i];
-    edit(b, dir < 0 ? b.end - b.start : 0, el.children[i]);
+    enter(i, dir < 0 ? b.end - b.start : 0, x);
+  }
+  /** Opens a block with the caret at a place in it; in a table, under x on the page. */
+  function enter(i, at, x) {
+    if (blocks[i].kind === 'table') cells.enter(i, at, x);
+    else edit(blocks[i], at, el.children[i]);
   }
   function keys(e) {
     const box = open && open.box,
@@ -283,7 +326,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       flat = at === box.selectionEnd;
     if (e.isComposing) return;
     if (choosing && pick(e)) return;
-    if (chosen.beyond(e)) return;
+    if (chosen.beyond(e) || (open.cell && cells.key(e))) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -300,6 +343,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       const i = blocks.findLastIndex(b => b.end <= open.start);
       if (i < 0) return;
       e.preventDefault();
+      if (blocks[i].kind === 'table') return step(-1); // it would be words of its last line
       const from = blocks[i].end,
         to = open.start;
       close();
@@ -309,6 +353,20 @@ export function sheet({ text, ctx, onChange, complete }) {
       paint();
       const k = blocks.findIndex(b => b.start <= from && b.end >= from);
       if (k >= 0) edit(blocks[k], from - blocks[k].start, el.children[k]);
+    } else if (e.key === 'F2' && open.kind === 'table') {
+      e.preventDefault();
+      cells.leaveSigns();
+    } else if (e.key === 'Enter' && flat && !e.shiftKey && at === box.value.length && begun(box.value)) {
+      // | a | b | is the head of a table
+      e.preventDefault();
+      const { start, end } = open,
+        table = begun(box.value);
+      close();
+      swap(start, end, table);
+      enter(
+        blocks.findIndex(b => b.start === start),
+        table.lastIndexOf('\n') + 2,
+      );
     } else if (e.key === 'Enter' && flat && !e.shiftKey) {
       // a list goes on; an empty item ends it
       const line = box.value.slice(box.value.lastIndexOf('\n', at - 1) + 1, at),
@@ -337,6 +395,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       const back = /z/i.test(e.key) && !e.shiftKey;
       if (!back) return;
       e.preventDefault();
+      e.stopPropagation(); // the page would hear it too, and take back one more
       close();
       el.focus({ preventScroll: true });
       undo(before, after);
@@ -355,9 +414,9 @@ export function sheet({ text, ctx, onChange, complete }) {
 
   // Pressing a block opens it with the cursor where you pressed. Links and boxes do their own work.
   el.addEventListener('click', e => {
-    if (e.target.closest('a, button, .md-edit') || !getSelection().isCollapsed) return;
+    if (e.target.closest('a, button, input, video, .md-edit') || !getSelection().isCollapsed) return;
     const d = e.target.closest('.md-block');
-    if (!d) return;
+    if (!d || (open?.cell && open.cell.td.contains(e.target))) return;
     const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
     let drawn = '';
     if (pos && d.contains(pos.offsetNode) && !d.classList.contains('md-mermaid') && !d.classList.contains('md-math')) {
@@ -366,11 +425,18 @@ export function sheet({ text, ctx, onChange, complete }) {
       r.setEnd(pos.offsetNode, pos.offset);
       drawn = r.toString();
     }
-    const start = moved(blocks[+d.dataset.i].start);
+    const b0 = blocks[+d.dataset.i],
+      start = moved(b0.start),
+      cell = b0.kind === 'table' && cells.press(e, d, pos);
     close();
     const i = blocks.findLastIndex(x => x.start <= start),
       b = blocks[i];
-    if (b) edit(b, sourceOffset(src.slice(b.start, b.end), drawn), el.children[i]);
+    if (cell && b?.kind === 'table') cell(i);
+    else if (b) edit(b, sourceOffset(src.slice(b.start, b.end), drawn), el.children[i]);
+  });
+  el.addEventListener('mousedown', e => {
+    // beside the words in the cell you write in
+    if (open?.cell && e.target !== open.box && open.cell.td.contains(e.target)) e.preventDefault();
   });
   el.addEventListener('pointerdown', pressed);
   addEventListener('pointerup', released);
@@ -386,6 +452,32 @@ export function sheet({ text, ctx, onChange, complete }) {
     if (left != null && open) open.was = left;
     change();
   }
+  /** Other words in place of a stretch, as one step to undo. */
+  function swap(from, to, words) {
+    remember();
+    src = src.slice(0, from) + words + src.slice(to);
+    paint();
+    change();
+  }
+  const cells = grid({
+    el,
+    edit,
+    close,
+    swap,
+    step,
+    replace,
+    onEdgeLine,
+    write: at => write(at),
+    get src() {
+      return src;
+    },
+    get blocks() {
+      return blocks;
+    },
+    get open() {
+      return open;
+    },
+  });
   const chosen = chooser({
     el,
     close,
@@ -421,7 +513,16 @@ export function sheet({ text, ctx, onChange, complete }) {
   let choosing = null,
     asked = 0,
     caret = 0; // where you last wrote: names are only offered there
+  // The names are not where your caret is, so the one Enter would take is said, when it is another than before.
+  let named = '';
+  function sayChosen() {
+    const f = choosing?.found[choosing.i];
+    if (!f || f.insert === named) return;
+    named = f.insert;
+    announce(`${f.label}${f.where ? ', ' + f.where : ''}. ${choosing.i + 1} of ${choosing.found.length}.`);
+  }
   function hide() {
+    named = '';
     if (choosing) {
       choosing.el.remove();
       choosing = null;
@@ -474,6 +575,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     const size = list.getBoundingClientRect();
     if (size.bottom > innerHeight) list.style.top = Math.max(8, spot.y - size.height - 36) + 'px';
     choosing = { el: list, found, i: on, box, from: at - m[1].length, words: m[1] };
+    sayChosen();
   }
   function take(i) {
     const { box, found, from } = choosing;
@@ -481,6 +583,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       shut = box.value.startsWith(']]', at) ? 2 : 0;
     hide();
     put(box, found[i].insert + ']]', from, at + shut);
+    announce(`Linked to ${found[i].label}.`);
   }
   /** Enter came before the names did: the link holds what you typed until the first name that fits is known. */
   async function takeFirst(box, from, words) {
@@ -493,6 +596,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       kept = [box.selectionStart, box.selectionEnd].map(x => (x >= at ? x + more : x));
     put(box, first.insert, from, at);
     box.setSelectionRange(...kept);
+    announce(`Linked to ${first.label}.`);
   }
   function pick(e) {
     if (open.box.selectionStart !== caret || open.box.selectionEnd !== caret) return hide(); // you went elsewhere
@@ -504,6 +608,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       choosing.i = (choosing.i + s + k.length) % k.length;
       k[choosing.i].classList.add('on');
       k[choosing.i].scrollIntoView({ block: 'nearest' });
+      sayChosen();
       return true;
     }
     if (e.key === 'Enter' || e.key === 'Tab') {
@@ -527,7 +632,7 @@ export function sheet({ text, ctx, onChange, complete }) {
   function write(at) {
     const i = blocks.findLastIndex(b => b.start <= at),
       b = blocks[i];
-    if (b && at <= b.end) return edit(b, at - b.start, el.children[i]);
+    if (b && at <= b.end) return enter(i, at - b.start);
     if (b && !src.slice(b.end, at).includes('\n')) return edit({ ...b, end: at }, at - b.start, el.children[i]);
     const room = h('div'); // a place of its own, between two blocks
     el.insertBefore(room, el.children[i + 1] || null);
@@ -541,20 +646,51 @@ export function sheet({ text, ctx, onChange, complete }) {
     el,
     close,
     /** Writes a whole text in for you, so that Ctrl+Z takes it back; the cursor at `at`, or nowhere.
-        `stay`: you are busy elsewhere, so it is where you begin when you come into the page. */
-    fill(t, at, stay) {
+        `stay`: you are busy elsewhere, so it is where you begin when you come into the page.
+        `again`: the same text with another name in it, which is no step of its own and nothing to save yet. */
+    fill(t, at, stay, again) {
+      const here = open && el.contains(document.activeElement); // you have come into the page already
       close();
-      remember();
+      if (!again) remember();
       src = plain(t);
       crlf = ends(t);
       paint();
-      change();
+      if (!again) change();
       if (at == null) return;
       const to = plain(t.slice(0, at)).length;
-      if (stay) next = { to, src };
+      if (stay && !here) next = { to, src };
       else write(to);
     },
     isOpen: () => !!open,
+    /** While you write, a link there is not drawn. For each list of ways a link is written: on which line of the words under
+        your hands the first of them stands, from the top of their field. */
+    written(links) {
+      if (!open || ['code', 'math', 'comment'].includes(open.kind)) return null;
+      const { box, cell } = open,
+        blank = s => s.replace(DEAD, (m, link) => link || ' '.repeat(m.length)),
+        live = blank(box.value),
+        first = way => {
+          const raw = way && (cell ? way.replaceAll('\\|', '|') : way), // in a cell the upright line needs no sign
+            seen = raw && blank(raw);
+          if (!seen?.trim()) return -1;
+          for (let at = live.indexOf(seen); at >= 0; at = live.indexOf(seen, at + 1)) if (live[at - 1] !== '!' && box.value.startsWith(raw, at)) return at; // after ! it is shown, not led to
+          return -1;
+        },
+        places = links.map(ways => ways.map(first).filter(at => at >= 0)).map(ats => (ats.length ? Math.min(...ats) : -1)),
+        parts = [],
+        marks = new Map();
+      let from = 0;
+      for (const at of [...new Set(places)].filter(at => at >= 0).sort((a, b) => a - b)) {
+        marks.set(at, h('span', null, box.value[at]));
+        parts.push(box.value.slice(from, at), marks.get(at));
+        from = at + 1;
+      }
+      if (!marks.size) return { box, lines: links.map(() => null) };
+      const copy = copyOf(box, el.parentElement, ...parts, box.value.slice(from)),
+        lines = places.map(at => (at < 0 ? null : { y: marks.get(at).offsetTop, high: marks.get(at).offsetHeight }));
+      copy.remove();
+      return { box, lines };
+    },
     /** One step back, or on again. */
     undo(on) {
       close();
@@ -567,7 +703,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       if (begin != null) return write(begin);
       const i = blocks.findIndex(b => b.kind !== 'front');
       if (i < 0) atEnd();
-      else edit(blocks[i], blocks[i].end - blocks[i].start, el.children[i]);
+      else enter(i, blocks[i].end - blocks[i].start);
     },
     set(t) {
       src = plain(t);
@@ -609,7 +745,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       before.length = after.length = 0; // going back would take away what the other wrote
       if (open) {
         editedAt = open.start;
-        before.push(bare() ? src : src.slice(0, open.start) + open.first + src.slice(open.end));
+        before.push(bare() ? src : src.slice(0, open.start) + open.block + src.slice(open.end));
       }
       paint();
       back();
@@ -625,22 +761,34 @@ export function sheet({ text, ctx, onChange, complete }) {
 }
 
 // ---------- where the cursor is ----------
-function mirror(box, upTo) {
+/** An empty copy of a field, to lay its words out in. */
+function twin(box) {
   const c = getComputedStyle(box),
     m = h('div', {
       style: {
         position: 'absolute',
         visibility: 'hidden',
         whiteSpace: 'pre-wrap',
-        overflowWrap: 'break-word',
-        width: box.clientWidth + 'px',
+        width: c.width, // to the fraction: a cell is as wide as its words
       },
     });
-  for (const p of ['font', 'fontSizeAdjust', 'lineHeight', 'letterSpacing', 'padding', 'textIndent', 'tabSize']) m.style[p] = c[p];
-  const mark = h('span', null, '\u200b');
-  m.append(box.value.slice(0, upTo), mark, box.value.slice(upTo));
-  box.parentElement.append(m);
-  const y = mark.offsetTop,
+  for (const p of ['font', 'fontSizeAdjust', 'lineHeight', 'letterSpacing', 'wordSpacing', 'textTransform', 'overflowWrap', 'padding', 'boxSizing', 'textIndent', 'tabSize']) m.style[p] = c[p];
+  return m;
+}
+/** What looks like a link and is none: in code, in a comment, in mathematics, after a backslash. A link itself is passed over whole. */
+const DEAD =
+  /(\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\([^)\n]+\))|\\[[!`$%\\]|(`+)(?!`)[\s\S]*?(?<!`)\2(?!`)|%%[\s\S]*?%%|\$\$[^$\n]+?\$\$|(?<!\$)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s|\\)\$(?!\$|\d)/g;
+/** The words of a field, laid out as it lays them, so that a place in them can be measured. Whoever asks takes it away. */
+function copyOf(box, into, ...words) {
+  const m = twin(box);
+  m.append(...words);
+  into.append(m);
+  return m;
+}
+function mirror(box, upTo) {
+  const mark = h('span', null, '\u200b'),
+    m = copyOf(box, box.parentElement, box.value.slice(0, upTo), mark, box.value.slice(upTo)),
+    y = mark.offsetTop,
     x = mark.offsetLeft,
     line = mark.offsetHeight,
     all = m.scrollHeight;
@@ -652,9 +800,23 @@ const caretSpot = (box, at) => {
     m = mirror(box, at);
   return { x: r.left + m.x, y: r.top + m.y + m.line + 6 };
 };
+/* The words stay in one piece here: a mark between two letters would make a word wider than the cell it fits in. */
 const onEdgeLine = (box, at, dir) => {
-  const m = mirror(box, at);
-  return dir < 0 ? m.y < m.line : m.y + m.line * 1.6 > m.all;
+  const m = twin(box),
+    r = document.createRange();
+  m.append(box.value + '\u200b');
+  box.parentElement.append(m);
+  let here;
+  for (const i of [at, at - 1]) {
+    // a line's end has no place of its own everywhere: the letter before it has
+    if (i < 0 || here?.height) continue;
+    r.setStart(m.firstChild, i);
+    r.setEnd(m.firstChild, i + 1);
+    here = r.getBoundingClientRect();
+  }
+  const all = m.getBoundingClientRect();
+  m.remove();
+  return dir < 0 ? here.top - all.top < here.height : here.top - all.top + here.height * 1.6 > all.height;
 };
 function seeCaret(box) {
   const s = box.closest('.scroller');
