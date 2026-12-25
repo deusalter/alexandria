@@ -240,19 +240,41 @@ function followed(rules, come, { names, folders }, prints) {
   return { next, found, opened, moves: [...moves.values()] };
 }
 
-/** The app itself gives a note or folder another name, and takes its rules along: only the names it had are kept. */
+/**
+ * The app itself gives a note or folder another name, and takes its rules along: only the names it had are kept. Called before
+ * the move; what it answers is called when the rules have moved too. Whoever learnt in between saw the new name without its
+ * rule, and let the old one go.
+ */
 export async function movedInApp(archiveDir, from, to, isFolder) {
-  await withArchiveLock(archiveDir, 'privacy', async () => {
+  const names = await withArchiveLock(archiveDir, 'privacy', async () => {
     const prints = await readPrints(archiveDir);
-    if (!prints) return;
+    if (!prints) return null;
     const now = (rel) => (low(rel) === low(from) ? to : isFolder && low(rel).startsWith(`${low(from)}/`) ? to + rel.slice(from.length) : null);
     const without = (list) => Object.fromEntries(Object.entries(list).filter(([rel]) => !now(rel)));
     const { was, foldersWas } = prints, at = Date.now();
-    goAlong(was, new Set([...Object.keys(prints.files), ...endsOf(was)]), [[from, to]], at);
-    if (isFolder) goAlong(foldersWas, new Set([...foldersIn(await readPrivacyDoc(archiveDir)), ...endsOf(foldersWas)]), [[from, to]], at);
+    const notes = [...new Set([...Object.keys(prints.files), ...endsOf(was)])].filter((rel) => now(rel));
+    const folders = isFolder ? [...new Set([...foldersIn(await readPrivacyDoc(archiveDir)), ...endsOf(foldersWas)])].filter((rel) => now(rel)) : [];
+    goAlong(was, notes, [[from, to]], at);
+    goAlong(foldersWas, folders, [[from, to]], at);
     const next = (list) => [...new Set(list.map((rel) => now(rel) || rel))];
     await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ files: without(prints.files), open: without(prints.open), seen: next(prints.seen), folders: next(prints.folders), was, foldersWas }));
-  }).catch(() => {});
+    // Every way that leads to where it is now.
+    const isNew = lowSet([...notes, ...folders].map((rel) => now(rel)));
+    return [was, foldersWas].map((ways) => [...ways].filter(([, { rel }]) => cameOf(ways, rel).some((end) => isNew.has(low(end)))));
+  }).catch(() => null);
+  return async () => {
+    if (!names) return;
+    await withArchiveLock(archiveDir, 'privacy', async () => {
+      const prints = await readPrints(archiveDir);
+      if (!prints) return;
+      const kept = JSON.stringify(asJson(prints));
+      [prints.was, prints.foldersWas].forEach((ways, i) => {
+        for (const [key, one] of names[i]) ways.set(key, { ...one, to: [...new Set([...one.to, ...(ways.get(key)?.to || [])])] });
+      });
+      const next = asJson(prints);
+      if (JSON.stringify(next) !== kept) await atomicWriteJson(safeResolve(archiveDir, ...CACHE), next);
+    }).catch(() => {});
+  };
 }
 
 /** Lets the rules about notes follow them now, and again whenever a note or a rule changes. `await stop()` ends it. */

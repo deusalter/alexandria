@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 
 import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
-import { followNoteRules } from '../server/notes/moved-outside.mjs';
+import { followNoteRules, learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { createFolder, moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
 import { check, drewOn, runChecks, TWO } from './helpers/former-names.mjs';
@@ -30,6 +30,13 @@ check('the note is moved twice in the app, and then its folder', async (o) => {
   const hidden = await more(o);
   await inApp(o.dir, TWO[0], 'Shut/Plain.md'); await inApp(o.dir, 'Shut/Plain.md', 'Shut/Plainer.md'); await inApp(o.dir, TWO[1], 'Shut/Sums.xlsx'); await inApp(o.dir, 'Shut', 'Later');
   await hidden('then'); await o.quiet('then');
+});
+check('moved in the app while the names are being learnt', async (o) => {
+  await setExclusion(o.dir, `note:${TWO[0]}`, true); await setExclusion(o.dir, `note:${TWO[1]}`, true); await setFoldersAgentAccess(o.dir, [{ folder: 'Shut', allowAgents: true }]);
+  let on = true; const learning = (async () => { while (on) await learnNoteRules(o.dir); })();
+  for (const [from, to] of [[TWO[0], 'Shut/Plain.md'], ['Shut/Plain.md', 'Shut/Plainer.md'], [TWO[1], 'Open/Sums.xlsx'], ['Shut', 'Later'], ['Later', 'Last']]) await inApp(o.dir, from, to);
+  on = false; await learning;
+  assert.doesNotMatch(await o.read(), /quince/i);
 });
 check('deleted, and then its folder is moved in the app', async (o) => {
   const hidden = await more(o);
