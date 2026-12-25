@@ -7,7 +7,7 @@ import { A, AGENTS, agentName, api } from '../archive.js';
 import { modeNow, question as mayRead, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { errandsLink } from '../errands.js';
+import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
@@ -15,7 +15,7 @@ import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf 
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { toast, unread } from '../pieces.js';
+import { announce, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -121,7 +121,7 @@ function comeBack() {
 }
 const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
 on('archive:changed', () => {
-  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw());
+  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -131,7 +131,23 @@ async function answer(d, verdict, reason) {
   const was = { status: d.status, response: d.response };
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
-  redraw();
+  // The button you pressed is gone: the keyboard goes to what stands in its place.
+  // One you have gone to since stays yours when this is drawn again.
+  const said = x => (x.getAttribute('aria-label') || x.textContent).trim();
+  let page = '';
+  const drawn = () => {
+    const shows = JSON.stringify([d.status, d.response?.text, d.answers]);
+    if (shows === page && document.querySelector('.thought')) return; // the lists are put in order anew
+    page = shows;
+    const at = document.querySelector('.page')?.contains(document.activeElement) && document.activeElement,
+      name = at && said(at);
+    redraw();
+    if (!at || !nowhere()) return;
+    const same = [...document.querySelectorAll('.page :is(a, button)')].find(x => x.localName === at.localName && said(x) === name);
+    (same || document.querySelector('.thought .th-acts button'))?.focus({ preventScroll: true });
+  };
+  drawn();
+  announce(KINDS[verdict]);
   answered += 1;
   const req = api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/verdict`, reason ? { verdict, reason } : { verdict });
   saving = saving.then(() => req).catch(() => {});
@@ -148,7 +164,7 @@ async function answer(d, verdict, reason) {
     if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
-  if (here()) redraw();
+  if (here()) drawn();
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
 let answering = null; // { id, agent, text, ctrl }
@@ -395,6 +411,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      proposedLink(),
       errandsLink(),
       mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
@@ -477,7 +494,7 @@ function one(page, d) {
               redraw();
             }),
           ]
-        : [h('span', { class: 'th-verdict', role: 'status' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
+        : [h('span', { class: 'th-verdict' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
   }
