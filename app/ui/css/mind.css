@@ -107,7 +107,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
   /* the date stands over its day */
   .nts .db { padding-inline: var(--s-4); } .mind.nts .db-month { margin-left: 0; } .nts .db-day { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-1); }
   .nts .db-date { display: flex; align-items: baseline; gap: var(--s-2); padding: 0; text-align: start; } .nts .db-day > :first-child:has(> .db-then:not(.is-day)) { min-height: calc(24 * var(--u)); }
-  .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; }
+  .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; } .nts .tr-row { grid-template-columns: minmax(0, 1fr) auto; } .nts .tr-row .fp-when { grid-column: 1 / -1; }
   .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
   .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
 }

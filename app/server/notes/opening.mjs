@@ -10,9 +10,9 @@ const HEAD = 16 * 1024; // as much of it is read: enough for what stands before 
 export async function openingOf(file, archiveDir) {
   let handle;
   try {
-    handle = await fs.open(file, 'r');
-    const stat = await handle.stat();
+    const stat = await fs.lstat(file);
     if (!stat.isFile() || isOnlineOnly(stat, isSyncedFolder(archiveDir))) return {};
+    handle = await fs.open(file, 'r');
     const { bytesRead, buffer } = await handle.read(Buffer.alloc(Math.min(HEAD, stat.size)), 0, Math.min(HEAD, stat.size), 0);
     const { title, opening } = parseMarkdown(buffer.toString('utf8', 0, bytesRead).replace(/^\uFEFF/, '').replace(/\uFFFD$/, ''), { fallbackTitle: path.parse(file).name, fileName: path.parse(file).name });
     return { title, ...(opening ? { opening } : {}) };
