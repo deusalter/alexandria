@@ -114,13 +114,16 @@ try {
     })));
     await Promise.all(pages.map(({ page }) => page.close()));
   }
-  if (themes.includes('habitus')) await runner.check('habitus: books of one kind, one age and one length are each a creature of their own, and the same one tomorrow', async () => {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(page.context(), srv);
-    await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(13) + ";ALEXANDRIA.works.forEach((w, i) => Object.assign(w, { kind: ['novel', 'essays', 'poetry', 'reference'][i % 4], year: 1850, pages: 200, annotationCount: 0, timesRead: 0 }));" }));
+  if (themes.includes('habitus')) await runner.check('habitus: twelve novels of one age and one length are twelve creatures, read or not, and so is every other book; tomorrow they are the same', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(page.context(), srv); let progress = 0;
+    await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(18) + `;ALEXANDRIA.works.forEach((w, i) => Object.assign(w, { kind: i < 12 ? 'novel' : ['essays', 'poetry', 'reference'][i % 3], year: 1850, pages: 200, progress: ${progress}, annotationCount: 0, timesRead: 0 }));` }));
     await page.route('**/api/state', (r) => r.fulfill({ json: { state: {} } }));
     const drawn = async () => { await page.goto(`${srv.baseUrl}/ui/index.html?theme=habitus&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.st-book[aria-selected=true] .hb-morph'); return page.locator('.shelf .hb-morph').evaluateAll((all) => all.map((x) => x.innerHTML)); };
-    const first = await drawn(), again = await drawn(); await page.close();
-    ok(first.length === 13, first.length + ' books are drawn'); ok(new Set(first).size === 13, `13 books, and ${new Set(first).size} creatures`); ok(first.join() === again.join(), 'another one on another day');
+    // How far from its middle the body and the dotted or the inked lines of a creature reach: the same however it is turned.
+    const reach = (svg, cls) => [...svg.matchAll(/<path class="(\w+)" d="([^"]+)"/g)].filter((m) => cls.includes(m[1])).flatMap(([, , d]) => [...d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)(?:a([\d.]+))?|C(?:-?[\d.]+ ){4}(-?[\d.]+) (-?[\d.]+)/g)].map((m) => m[4] ? Math.hypot(m[4], m[5]) : Math.hypot(Number(m[1]) + Number(m[3] || 0), m[2])));
+    const same = (x, y) => [[x, y], [y, x]].every(([p, q]) => p.every((r) => q.some((o) => Math.abs(o - r) < .3))), kinds = (list, cls) => { const met = []; for (const x of list) { const r = reach(x, cls); if (!met.some((m) => same(m, r))) met.push(r); } return met.length; };
+    for (const [now, name, cls] of [[0, 'unread', ['mg', 'md']], [1, 'read', ['mg', 'mk', 'mgk']]]) { progress = now; const first = await drawn(), again = await drawn(); ok(first.length === 18, first.length + ' books are drawn'); const n = kinds(first, cls); ok(n === 18, `${name}: 18 books, and ${n} creatures`); ok(first.join() === again.join(), 'another one on another day'); }
+    await page.close();
   });
   await runner.check('no page threw an error', async () => ok(!pageErrors.length, [...new Set(pageErrors)].slice(0, 5).join('; ')));
 } finally { await browser.close(); await srv.stop(); }
