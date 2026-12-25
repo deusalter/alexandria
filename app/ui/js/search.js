@@ -15,7 +15,6 @@ import { choice, toast } from './pieces.js';
 import { PLACES, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import { handLine, wholeLine } from './whole.js';
 
 const host = document.getElementById('finder');
 const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Chapters', 4], ['yours', 'Yours', 4], ['notes', 'Notes', 4], ['marked', 'Marked', 4], ['questions', 'Questions', 4], ['sources', 'Sources', 4], ['agents', 'Agents', 3], ['words', 'In books', Infinity]]; // and how many of each at first
@@ -379,7 +378,7 @@ function mark(into = true) {
 function underline(row, afresh = false) {
   for (const old of list.querySelectorAll('.fi-hand')) if (afresh || old.parentNode !== row) old.remove();
   if (!row || row.lastChild?.matches?.('.fi-hand')) return;
-  const el = h('i', { class: 'fi-hand', 'aria-hidden': 'true' }), marks = [...row.querySelectorAll('.fi-line mark, .fi-name mark')]; row.append(el); handLine(el, row.id, { under: marks, size: 1.6 });
+  const el = h('i', { class: 'fi-hand', 'aria-hidden': 'true' }), marks = [...row.querySelectorAll('.fi-line mark, .fi-name mark')]; row.append(el); inHand(m => m.handLine(el, row.id, { under: marks, size: 1.6 }));
 }
 /** The chapter a book begins with, past the title page and the thanks. */
 function firstChapter(book) {
@@ -439,6 +438,7 @@ function listOf(some) {
   el.more(); return el;
 }
 /* The whole of a book or a piece of yours, as one line above the passage. What was asked for the last ones is kept while the archive stays as it is. */
+let whole = null; const inHand = then => (whole ? then(whole) : import('./whole.js').then(m => then(whole = m)).catch(e => console.error(e))); // its script comes when Search is first opened
 const whereOf = new Map(); let line = null, lineSoon = 0, sought = ''; // sought: the words that were looked for, yours or those a letter from them. line: { key, it }: the one that is drawn
 /** Where in a piece of yours the words stand, as the server says it of a book. */
 function inPiece(m) {
@@ -463,17 +463,18 @@ function wholeOf(x) {
 function lineOver(x) {
   const w = wholeOf(x); if (!w) return null;
   const key = w.of.id + ' ' + sought; if (line?.key === key && line.it.el.isConnected) { line.it.at(w.here); return line.it.el.parentNode; }
-  const room = h('div', { class: 'fi-whole' }), known = w.piece ? inPiece(w.of) : whereOf.get(key);
+  const room = h('div', { class: 'fi-whole' }), known = w.piece ? inPiece(w.of) : whereOf.get(key), by = sought;
   const put = got => {
     if (!got.at.length) { room.hidden = true; return; }
+    if (!whole) { inHand(() => { if (room.isConnected && sought === by) put(got); }); return; }
     if (line?.key === key) line.it.at(w.here); else {
       const chapters = got.chapters.map(([f, id, title]) => ({ f, id, title }));
-      line = { key, it: wholeLine({ name: w.of.short || w.of.title, words: sought.trim(), chapters, here: w.here, hits: got.at.map(([f, block, i, n]) => ({ f, block, n, chapter: chapters[i].id })), go: hit => toPlace(w, chapters.find(c => c.id === hit.chapter), hit) }) };
+      line = { key, it: whole.wholeLine({ name: w.of.short || w.of.title, words: sought.trim(), chapters, here: w.here, hits: got.at.map(([f, block, i, n]) => ({ f, block, n, chapter: chapters[i].id })), go: hit => toPlace(w, chapters.find(c => c.id === hit.chapter), hit) }) };
     }
     room.append(line.it.el);
   };
   if (known) put(known); else {
-    clearTimeout(lineSoon); const by = sought; // not for every book you only pass on your way
+    clearTimeout(lineSoon); // not for every book you only pass on your way
     lineSoon = setTimeout(() => api('GET', `/api/search/places?work=${encodeURIComponent(w.of.id)}&q=${encodeURIComponent(by)}`).then(got => { whereOf.set(key, got); if (whereOf.size > 60) whereOf.delete(whereOf.keys().next().value); if (room.isConnected && sought === by) put(got); }, () => { room.hidden = true; }), 60);
   }
   return room;
@@ -551,7 +552,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   if (show === !host.hidden) { if (show) field.select(); return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   if (!show) { host.hidden = true; stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
-  emit('search:open');
+  emit('search:open'); inHand(() => {});
   host.hidden = false;
   from = document.activeElement;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });

@@ -17,7 +17,6 @@ import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
-import { castMoved, castOf, choose, plates } from './cast.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -457,7 +456,7 @@ async function folderMenu(P, button) {
       label: 'Move',
       act: () => startMoving(P.folder, true),
     },
-    P.faces != null && { label: P.faces ? 'Show as a list' : 'Show as portraits', act: () => { choose(P.folder, !P.faces); getSelection().removeAllRanges(); P.redrawFolder?.(); } },
+    P.faces != null && { label: P.faces ? 'Show as a list' : 'Show as portraits', act: () => { faces.choose(P.folder, !P.faces); getSelection().removeAllRanges(); P.redrawFolder?.(); } },
     null,
     { label: 'Private', on: !at.allowAgents, act: () => mayRead(P, false) },
     { label: 'Agents may read', on: !!at.allowAgents, act: () => mayRead(P, true) },
@@ -505,17 +504,18 @@ export function movesAhead() {
   if (next < 0) next = moves.length;
   return { any: () => next < moves.length, next: () => moves[next++].done };
 }
+let faces = null; const cast = () => import('./cast.js').then(m => (faces = m)); // the portraits come when a folder is first opened
 async function move(from, to, isFolder) {
-  const here = openPage;
+  const here = openPage, portraits = cast().catch(() => null);
   await openPage?.save?.(); // the last words go with it
   const posted = api('POST', '/api/notes/move', { from, to, updateLinks: true }),
     one = { over: false };
   one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
   moves.push(one);
-  const done = await posted;
+  const done = await posted; await portraits;
   lastWroteMoved(from, to);
   renamed(place => newName(place, { from, to }));
-  castMoved(from, to);
+  faces?.castMoved(from, to);
   forget();
   linksFollowed(done);
   // The note on screen takes its new name first: what it saves as it closes goes there.
@@ -627,7 +627,7 @@ export async function contents(P) {
     if (!putBack(now, at)) now.scrollTop = top;
     if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
   };
-  const portraits = castOf(P.folder);
+  const portraits = cast().then(m => m.castOf(P.folder)).catch(() => null);
   // As many as you had come to: you may be back from one of them, or something in the folder has changed.
   const part = offset => ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: PART, offset }),
     parts = [];
@@ -701,8 +701,8 @@ export async function contents(P) {
     ].filter(Boolean);
   };
   P.faces = who ? true : deep.notes.some(n => isNote(n.path)) ? false : null; // null: there is nobody to show
-  const cast = who && plates(P.folder, who),
-    some = rows(cast ? { notes: cast.rest.map(r => deep.notes.find(n => n.path === r.path) || { ...r, folder: parent(r.path) }) } : deep), here = new Set(deep.notes.map(n => n.path));
+  const shown = who && faces.plates(P.folder, who),
+    some = rows(shown ? { notes: shown.rest.map(r => deep.notes.find(n => n.path === r.path) || { ...r, folder: parent(r.path) }) } : deep), here = new Set(deep.notes.map(n => n.path));
   // What the other computer has and this one has not got yet.
   const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
     .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
@@ -712,17 +712,17 @@ export async function contents(P) {
     h(
       'div',
       {
-        class: 'fp scroller' + (cast ? ' cs' : ''),
+        class: 'fp scroller' + (shown ? ' cs' : ''),
         onclick: e => {
           const row = e.target.closest(ROWS);
           if (row) opened.set(P.folder, spot(e.currentTarget, row));
         },
       },
       h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
-      cast?.el,
+      shown?.el,
       some,
       late,
-      cast || some.length ? null : b('New note', () => newNote(P), 'main big'),
+      shown || some.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || (P.leaf.firstElementChild.scrollTop = back);
