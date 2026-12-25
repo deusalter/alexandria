@@ -177,8 +177,13 @@ for (let e = 0; e < E; e++) (sky.edgeFlags[e] & 2 ? listB : listE).push(e);
   listB.sort((a, b) => turn.get(a) - turn.get(b) || (between.get(pair(b)) || 0) - (between.get(pair(a)) || 0) || T.edgeWeight[b] - T.edgeWeight[a]);
 }
 const WEB = 90, bridgeAt = new Map(listB.map((e, k) => [e, k]));
-/** How many of the bridges are seen from here; the last quarter of them faintly. */
-const web = () => { const m = WEB * 4 ** Math.max(0, zl); return m * 0.75 >= listB.length ? 1e9 : m; };
+/** How many of the bridges are seen from here; the last quarter of them faintly. Looking back, those that had not come yet do not count. */
+const web = () => {
+  const m = WEB * 4 ** Math.max(0, zl); if (m * 0.75 >= listB.length) return 1e9;
+  if (!came?.on) return m;
+  let k = 0; for (let there = 0; k < listB.length && there < m; k++) if (tieVis(listB[k]) && epochVis(sky.src[listB[k]]) && epochVis(sky.dst[listB[k]])) there++;
+  return k < listB.length ? k : 1e9;
+};
 // constellation lines last so they sit on top of nothing (additive is order-free; this is only for clarity)
 const vE = edgeVAO(listE, stripE), vB = edgeVAO(listB, stripB);
 const vC = edgeVAO(listE.filter((e) => sky.edgeFlags[e] & 1), stripE);   // the lines of the constellations alone
@@ -4244,10 +4249,11 @@ function pickLink(x, y) {
   const f = focusNode(); if (f >= 0) { for (let k = adjO[f]; k < adjO[f + 1]; k++) if (drawnSet.has(adjN[k])) test(adjE[k], 16); return best; }
   if (st.lit) return -1;
   const onS = (i) => sth[i] < tm && sx[i] > -30 && sx[i] < W + 30 && sy[i] > -30 && sy[i] < H + 30;
+  const seen = web() * 0.95;
   for (let e = 0; e < E; e++) {
     const fl = sky.edgeFlags[e], con = fl & 1, br = fl & 2, ac = fl & 4, a = sky.src[e], b = sky.dst[e];
     if (!con && !(onS(a) && onS(b))) continue;
-    if (br && bridgeAt.get(e) > web() * 0.95) continue;   // too faint from here to be meant
+    if (br && bridgeAt.get(e) > seen) continue;   // too faint from here to be meant
     if (!con && !br && (zl < 1.5 || (ac && zl < 3.6) || (Math.min(sky.mag[a], sky.mag[b]) >= 3.5 && zl < 3.0))) continue;
     const pad = br ? 80 : 20;
     if (x < Math.min(sx[a], sx[b]) - pad || x > Math.max(sx[a], sx[b]) + pad || y < Math.min(sy[a], sy[b]) - pad || y > Math.max(sy[a], sy[b]) + pad) continue;
