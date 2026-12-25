@@ -7,7 +7,7 @@ import { altKey, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { looks, quoted } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
-import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
+import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, unseen, wordsIn } from './text.js';
 import { shownName } from './setting.js';
 import { makeEditor } from './editor.js';
 import { enter } from './keys.js';
@@ -104,7 +104,8 @@ export function mount(host, route, ctx) {
   // Without what is never seen of a picture: its caption alone is words. And footnotes, out of sight at the chapter's end, are chosen with their numbers.
   const outOfSight = (text, from, to) => { const { notes } = apart(text), its = notes.length && apart(text.slice(from, to)).shown; return [...hiddenIn(text), ...notes.filter((n) => !its.has(n.id)).map((n) => [n.from, n.to])].sort((x, y) => x[0] - y[0]); };
   const shownIn = (a, b, from, to) => { let out = '', at = from; for (const [x, y] of outOfSight(st().sliceDoc(a, b), from - a, to - a)) if (a + y > at && a + x < to) { out += st().sliceDoc(at, Math.max(at, a + x)); at = a + y; } return at < to ? out + st().sliceDoc(at, to) : out; };
-  const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], [s.body, s.end]].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(shownIn(a, b, Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
+  const read = (s) => { const u = unseen(st(), s); return u ? [[s.body, u.from], [u.to, s.end]] : [[s.body, s.end]]; };   // the words of a chapter without the name said once more that nobody sees
+  const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], ...read(s)].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(shownIn(a, b, Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
 
   // ---- the foot ----
   let telling = 0, sayTimer = 0, numbers = [], yields = []; const AND = '  ·  ';
@@ -284,7 +285,7 @@ export function mount(host, route, ctx) {
     sides = makeSides({ printed: desk?.printed, press: desk?.press, placed: desk?.seat, seen: aside, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], letGo: () => ctx.letGo?.(), clear: () => shut(null), furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node, own = told(from, to), nth = own ? open.slice(0, from - (s?.pos ?? 0)).split(own).length : 0; return { nth, el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(own)), near: r.empty, block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
     view.contentDOM.addEventListener('focus', () => { atName(true); if (tabbed) requestAnimationFrame(sight); });
-    const room = { ways: ctx.ways?.(ms.id) || [], host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, goals, want, share, noteDay, num, say, hush, announce: ctx.announce, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
+    const room = { ways: ctx.ways?.(ms.id) || [], everywhere: ctx.everywhere, host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, goals, want, share, noteDay, num, say, hush, announce: ctx.announce, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
     contents = makeContents({ ...room, onClose: (from) => { press(buttons.contents, false); refocus(from); } }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } });
     const out = (what) => (from) => { press(buttons[what], false); refocus(from); };
     later = {

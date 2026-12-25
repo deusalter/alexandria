@@ -963,5 +963,11 @@ html[data-theme=selvedge] .today .db-date b { font-size: calc(var(--t-6) * 1.2);
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
 
+/* A key must be told from every other: not in blackletter. */
+html[data-theme=selvedge] .set-sheet dd.one, html[data-theme=selvedge] .set-name:not(.voice) { font-family: var(--f-text); }
+
 /* The names of places, before you type, are read at a glance: not in blackletter. */
 html[data-theme=selvedge] .alone .fi-name { font-family: var(--f-text); }
+
+/* Nothing here yet (nothing.js): the words stand where the threads part, and what you press is the shuttle. */
+html[data-theme=selvedge] .nothing { --no-x: 21%; --no-y: 40%; } html[data-theme=selvedge] .no-ways { flex-direction: column; align-items: flex-start; margin-left: calc(38 * var(--u)); }

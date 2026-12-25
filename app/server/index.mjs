@@ -39,6 +39,7 @@ import {
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
 import { closeErrands, forgetErrands } from './agents/errands.mjs';
 import { closeTwo, forgetTwo } from './agents/two.mjs';
+import { closeAsked, forgetAsked } from './team/asked.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
@@ -417,7 +418,7 @@ export async function startServer({
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
-      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir)]).catch(() => {});
+      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir), closeAsked(resolvedArchiveDir)]).catch(() => {});
       const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
@@ -436,6 +437,7 @@ export async function startServer({
         } finally {
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);
+          forgetAsked(resolvedArchiveDir);
           releaseIndexOnce();
         }
         if (err) reject(err);
