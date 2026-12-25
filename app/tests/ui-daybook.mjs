@@ -500,16 +500,20 @@ try {
       await line(2).waitFor();
       await page.evaluate(() => document.fonts.ready);
       must(!(await day.innerText()).includes('May'), 'it says its date twice: ' + (await day.innerText()).slice(0, 80));
-      if (where === 'gap') {
-        await line(2).scrollIntoViewIfNeeded();
-        const a = await line(2).boundingBox(), b = await line(3).boundingBox();
-        await page.mouse.click(a.x + 40, (a.y + a.height + b.y) / 2);
-      } else {
-        await line(2).evaluate(el => (el.closest('.db').scrollTop += el.getBoundingClientRect().top - innerHeight + 14));
-        const a = await line(2).boundingBox();
-        await page.mouse.click(a.x + 40, a.y + 6);
-      }
-      const box = page.locator('.db-text textarea');
+      const box = page.locator('.db-text textarea'), opened = () => box.waitFor({ timeout: 5000 }).then(() => true, () => false);
+      const press = async () => {
+        if (where === 'gap') {
+          await line(2).scrollIntoViewIfNeeded();
+          const a = await line(2).boundingBox(), b = await line(3).boundingBox();
+          await page.mouse.click(a.x + 40, (a.y + a.height + b.y) / 2);
+        } else {
+          await line(2).evaluate(el => (el.closest('.db').scrollTop += el.getBoundingClientRect().top - innerHeight + 14));
+          const a = await line(2).boundingBox();
+          await page.mouse.click(a.x + 40, a.y + 6);
+        }
+      };
+      await press();
+      if (!(await opened())) await press(); // the days were drawn again under the first one
       await box.waitFor();
       must(/^Line [23] of the third\.$/.test(await box.inputValue()), what + ': ' + JSON.stringify(await box.inputValue()));
       await page.keyboard.press('Escape');
