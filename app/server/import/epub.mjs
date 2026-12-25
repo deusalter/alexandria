@@ -997,7 +997,7 @@ function chaptersInBoldLines(docs, named) {
   for (const d of found) {
     const [title, under] = first(d);
     Object.assign(title, { kind: 'h', tag: 'h2', level: 2, em: [], strong: [] });
-    if (bold(under)) Object.assign(under, { kind: 'h', tag: 'h3', level: 3, em: [], strong: [] });
+    if (bold(under) && under !== first(d).at(-1)) Object.assign(under, { kind: 'h', tag: 'h3', level: 3, em: [], strong: [] });
   }
   return true;
 }
@@ -1156,7 +1156,8 @@ function deriveChapterHeading(sec, fallbackIndex) {
   let explicit = null;
 
   if (headings.length >= 2) {
-    const firstInfo = parseExplicitChapterInfo(headings[0]);
+    const bare = /^\d{1,3}$/.test(headings[0]) && Number(headings[0]);   // a number, and the title in the line below
+    const firstInfo = bare ? { unit: 'Chapter', number: bare, label: `Chapter ${bare}`, rest: '' } : parseExplicitChapterInfo(headings[0]);
     if (firstInfo && !firstInfo.rest) {
       explicit = {
         ...firstInfo,

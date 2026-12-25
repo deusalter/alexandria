@@ -1,0 +1,78 @@
+// E-books that were made carelessly come in as books: notes in a list of terms, chapters that begin with a bold line and
+// nothing else, paragraphs that are only parted by empty lines, the mark of a note in a title.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { importEpubBuffer } from '../server/epub.mjs';
+import { createRunner } from './ui-harness.mjs';
+
+const { check, finish } = createRunner(), temp = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-careless-'));
+const LONG = 'The road went down to the water in long turns, white at the edges where the salt had run from the sacks. '.repeat(6).trim();
+let made = 0;
+/** files: { name: what is in its body }; contents: [[label, where it leads]]. Gives the chapters as they are kept. */
+async function bring(files, contents) {
+  const zip = new AdmZip(), names = Object.keys(files), put = (name, text) => zip.addFile(name, Buffer.from(text)), dir = path.join(temp, String(++made));
+  put('mimetype', 'application/epub+zip');
+  put('META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+  for (const [name, body] of Object.entries(files)) put(name, `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Unknown</title></head><body>${body}</body></html>`);
+  put('content.opf', `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Salt Road</dc:title><dc:creator>Nobody</dc:creator><dc:language>en</dc:language><dc:identifier id="u">careless-${made}</dc:identifier></metadata><manifest>${names.map((n, i) => `<item id="i${i}" href="${n}" media-type="application/xhtml+xml"/>`).join('')}<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx">${names.map((_, i) => `<itemref idref="i${i}"/>`).join('')}</spine></package>`);
+  put('toc.ncx', `<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>${contents.map(([label, to], i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${label}</text></navLabel><content src="${to}"/></navPoint>`).join('')}</navMap></ncx>`);
+  fs.mkdirSync(path.join(dir, 'books'), { recursive: true });
+  const { work } = await importEpubBuffer(dir, zip.toBuffer(), 'book.epub'), at = path.join(dir, 'books', work.id, 'text');
+  return fs.readdirSync(at).sort().map((f) => JSON.parse(fs.readFileSync(path.join(at, f), 'utf8')));
+}
+const said = (chapter) => chapter.blocks.map((b) => b.text), kinds = (chapter) => chapter.blocks.map((b) => b.kind);
+
+try {
+  await check('notes in a list of terms are a note each, beside the words that call them, and nothing of them is left at the end', async () => {
+    const call = (n) => `<a href="notes.xhtml#note_${n}" id="ref_${n}"><sup>${n}</sup></a>`;
+    const [one, two, ...more] = await bring({
+      'one.xhtml': `<h2>One</h2><p>The first word${call(1)} of it. ${LONG}</p><p>And a second${call(2)} place. <span class="tei tei-pb" id="page7">[pg 007]</span>${LONG}</p>`,
+      'two.xhtml': `<h2>Two</h2><p>A third${call(3)} one. ${LONG}</p>`,
+      'notes.xhtml': `<div id="footnotes"><h1>Footnotes</h1><dl><dt><a id="note_1" href="one.xhtml#ref_1">1.</a></dt><dd>Of the word.</dd><dt><a id="note_2" href="one.xhtml#ref_2">2.</a></dt><dd><p>Of the place, <i>and</i> more.</p><p>In two paragraphs.</p></dd><dt><a id="note_3" href="two.xhtml#ref_3">3.</a></dt><dd>5 of these were lost.</dd></dl></div>`,
+    }, [['One', 'one.xhtml'], ['Two', 'two.xhtml'], ['Footnotes', 'notes.xhtml']]);
+    assert.deepEqual(one.footnotes.map((n) => [n.mark, n.paragraphs]), [['1', ['Of the word.']], ['2', ['Of the place, and more.', 'In two paragraphs.']]]);
+    assert.deepEqual(two.footnotes.map((n) => [n.mark, n.paragraphs]), [['3', ['5 of these were lost.']]]);
+    assert.ok(said(one)[0].startsWith('The first word of it.') && said(one)[1].startsWith('And a second place. The road'), said(one)[1].slice(0, 60));
+    assert.equal(more.length, 0, 'nothing after them: ' + more.map((c) => c.title));
+  });
+  await check('a list of terms that calls nothing stays a list of terms', async () => {
+    const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>${LONG}</p><dl><dt>Brine</dt><dd>Water that has kept its salt.</dd><dt>a</dt><dd>The first letter.</dd></dl>` }, [['One', 'one.xhtml']]);
+    assert.deepEqual(one.footnotes, []); assert.ok(['Brine', 'Water that has kept its salt.', 'The first letter.'].every((w) => said(one).join('\n').includes(w)), said(one).join('|').slice(-120));
+  });
+  await check('the mark of a note is no part of a title, on the page or in the contents, and the note is in the chapter', async () => {
+    const [one, two] = await bring({
+      'one.xhtml': `<h2 id="a">Of Salt<a href="notes.xhtml#n9"><sup>9</sup></a></h2><p>${LONG}</p><h2 id="b">Of Bread</h2><p>${LONG}</p>`,
+      'notes.xhtml': `<div class="footnotes"><p id="n9">9. Written in the winter.</p></div>`,
+    }, [['Of Salt9', 'one.xhtml#a'], ['Of Bread', 'one.xhtml#b']]);
+    assert.equal(one.title, 'Of Salt'); assert.equal(two.title, 'Of Bread'); assert.deepEqual(one.footnotes.map((n) => n.paragraphs), [['Written in the winter.']]); assert.deepEqual(two.footnotes, []);
+  });
+  await check('one heap of text with empty lines in it is paragraphs, also where they are pushed in with hard spaces', async () => {
+    const p = [1, 2, 3].map((n) => `${n} came by. ${LONG}`), sp = '&nbsp;&nbsp;&nbsp;';
+    for (const [what, body] of [['empty lines', `<h2>One</h2><div>${p.join('<br/><br/>')}</div>`], ['empty lines and hard spaces', `<h2>One</h2><p>${sp}${p.join(`<br/>&nbsp;<br/>${sp}`)}</p>`], ['hard spaces', `<h2>One</h2><p>${sp}${p.join(`<br/>${sp}`)}</p>`], ['a span around it all', `<h2>One</h2><p class="calibre1"><span class="calibre2">${p.join('<br/><br/>')}</span></p>`], ['straight in the body', `<h2>One</h2>${p.join('<br/><br/>')}`]]) {
+      const [one] = await bring({ 'one.xhtml': body }, [['One', 'one.xhtml']]);
+      assert.deepEqual(said(one), p, what); assert.deepEqual(kinds(one), ['p', 'p', 'p'], what);
+    }
+  });
+  await check('what leans or is bold over an empty line stays so on both sides', async () => {
+    const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>Before. <i>${LONG}<br/><br/>Another of them.</i> After.</p>` }, [['One', 'one.xhtml']]);
+    assert.deepEqual(said(one), [`Before. ${LONG}`, 'Another of them. After.']); assert.deepEqual(one.blocks.map((b) => b.em), [[[8, 8 + LONG.length]], [[0, 16]]]);
+  });
+  await check('the stanzas of a poem stay a poem', async () => {
+    const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>White on the sleeve,<br/>white on the sill,<br/><br/>and the road gone up<br/>without us, still.</p>` }, [['One', 'one.xhtml']]);
+    assert.ok(kinds(one).every((k) => k === 'verse'), kinds(one).join()); assert.deepEqual(said(one).join('\n').split(/\n+/), ['White on the sleeve,', 'white on the sill,', 'and the road gone up', 'without us, still.']);
+  });
+  await check('a book without headings, whose contents say only “Start”, has the chapters its bold lines begin', async () => {
+    const page = (title, under = '') => `<p class="c1"><span><b>${title}</b></span></p>${under && `<p class="c1"><b>${under}</b></p>`}<p class="c1">&nbsp;</p><p>${LONG}</p><p>${LONG}</p>`;
+    const start = [['Start', 'zero.xhtml']], zero = '<p><b>THE SALT ROAD</b></p><p>Scanned by nobody.</p>';
+    const all = await bring({ 'zero.xhtml': zero, 'a.xhtml': page('The Coast'), 'b.xhtml': page('2', 'In Which the Road Is Mended'), 'c.xhtml': page('4. Bread'), 'd.xhtml': `<p>${LONG}</p>` }, start);
+    assert.deepEqual(all.map((c) => c.title), ['The Coast', 'In Which the Road Is Mended', 'Bread', 'Start'], 'and the page of the title is no chapter'); assert.equal(all[2].blocks.length, 3, 'a file that begins with no title goes on with the chapter before');
+    const words = await bring({ 'a.xhtml': page('CHAPTER ONE'), 'b.xhtml': page('CHAPTER TWO'), 'c.xhtml': page('CHAPTER THREE') }, [['Start', 'a.xhtml']]); assert.equal(words.length, 3, words.map((c) => c.title).join());
+    // Where the contents name the chapters, a bold first line is what it was.
+    const named = await bring({ 'a.xhtml': page('Notice'), 'b.xhtml': page('Notice'), 'c.xhtml': page('Notice') }, [['The Coast', 'a.xhtml'], ['The Road', 'b.xhtml'], ['Bread', 'c.xhtml']]);
+    assert.deepEqual(named.map((c) => [c.title, said(c)[0]]), [['The Coast', 'Notice'], ['The Road', 'Notice'], ['Bread', 'Notice']]);
+  });
+} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+process.exit(finish() ? 1 : 0);
