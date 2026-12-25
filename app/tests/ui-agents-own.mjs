@@ -12,7 +12,7 @@ try {
   // The other side: one entry for each agent, changed only by /connect and /disconnect.
   let agents, asked, hold, fail, available, warnings, installed;
   const fresh = () => { agents = ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: id !== 'antigravity', version: '2.1.4', connected: false, leftBehind: false, problem: null, scope: null, projects: [] })); asked = []; hold = fail = null; available = true; warnings = []; installed = ['claude', 'codex']; };
-  const status = () => ({ enabled: agents.some(a => a.connected), available, launcher: '', readable: { summary: '3 books, 2 notes (1 private folder kept back)' }, agents, warnings });
+  const status = () => ({ enabled: agents.some(a => a.connected), available, launcher: '', readable: { summary: '3 books, 2 notes (1 private folder kept back)' }, agents: agents.map(a => ({ ...a, installed: installed.includes(a.id) })), warnings });
   await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: installed.includes(id), version: '2.1.4' })) }));
   await page.route('**/api/mcp/external**', async r => {
     const way = r.request().url().split('/external')[1].slice(1), said = r.request().postDataJSON();
@@ -99,6 +99,46 @@ try {
     await page.evaluate(() => { location.hash = '#settings/keys'; }); await page.locator('.own-agent').first().waitFor({ state: 'detached' });
     await page.evaluate(() => { location.hash = '#settings/agents'; }); await own('codex').getByText('Connecting…').waitFor();
     hold.go(); await at('codex', 'Everywhere'); ok(!await own('codex').getByText('Connecting…').count(), 'it still says so');
+  });
+
+  await check('what fails while you are somewhere else is said when you come back, once', async () => {
+    fresh(); await start(); holding(); await radio('codex', 'Everywhere').click(); await own('codex').getByText('Connecting…').waitFor();
+    const leave = async () => { await page.evaluate(() => { location.hash = '#settings/keys'; }); await page.locator('.own-agent').first().waitFor({ state: 'detached' }); };
+    // Also when you looked in once while it was still under way.
+    await leave(); await page.evaluate(() => { location.hash = '#settings/agents'; }); await own('codex').getByText('Connecting…').waitFor(); await leave();
+    fail = { status: 502, error: 'Codex did not take the archive.' }; const over = page.waitForResponse('**/external/connect'); hold.go(); await over; fail = null;
+    const back = async () => { await page.evaluate(() => { location.hash = '#settings/agents'; }); await at('codex', 'Off'); };
+    await back(); await own('codex').getByRole('alert').getByText('did not take the archive').waitFor(); await own('codex').getByRole('button', { name: 'Connect it yourself' }).waitFor();
+    await page.evaluate(() => { location.hash = '#settings/keys'; }); await page.locator('.own-agent').first().waitFor({ state: 'detached' });
+    await back(); ok(!await own('codex').getByRole('alert').count(), 'it is said again');
+  });
+
+  await check('a folder you gave up on is not asked for again when something else fails', async () => {
+    fresh(); await start(); await radio('claude', 'In these projects').click(); fail = { status: 400, error: 'Project folder does not exist: D:\\Nowhere' }; await page.keyboard.type('D:\\Nowhere'); await page.keyboard.press('Enter');
+    await own('claude').getByRole('alert').getByText('does not exist').waitFor(); await page.getByRole('textbox', { name: 'Folder for Claude Code' }).press('Escape');
+    fail = { status: 502, error: 'Claude Code did not take the archive.' }; await radio('claude', 'Everywhere').click(); await own('claude').getByRole('alert').getByText('did not take').waitFor(); fail = null;
+    ok(!await page.getByRole('textbox', { name: 'Folder for Claude Code' }).count(), 'it is asked for again');
+  });
+
+  await check('a folder that was added in another window stays when you add one here', async () => {
+    fresh(); Object.assign(agents[0], { connected: true, scope: 'projects', projects: ['D:\\Thesis'] }); await start(); await at('claude', 'In these projects'); agents[0].projects = ['D:\\Thesis', 'D:\\Letters'];
+    await own('claude').getByRole('button', { name: 'Add a folder' }).click(); await page.keyboard.type('D:\\Maps'); await page.keyboard.press('Enter');
+    await waitForCondition(async () => (await folders('claude')).length === 3, 'one of them is gone'); equal(await folders('claude'), ['Thesis', 'Letters', 'Maps'], 'Folders');
+  });
+
+  await check('loaded again while an agent is being connected, the page shows that and what comes of it', async () => {
+    fresh(); agents[1].busy = { to: 'all', projects: [] }; await start(); await own('codex').getByText('Connecting…').waitFor(); equal(await own('codex').locator('[aria-checked=true]').textContent(), 'Everywhere', 'Where it stands');
+    await radio('codex', 'Off').click({ force: true }); equal(asked, [], 'Asked for meanwhile'); Object.assign(agents[1], { busy: null, connected: true, scope: 'all' }); await at('codex', 'Everywhere');
+  });
+
+  await check('connected in another window, it is switched off here with one press all the same', async () => {
+    fresh(); await start(); await at('codex', 'Off'); Object.assign(agents[1], { connected: true, scope: 'all' });
+    await radio('codex', 'Off').click(); await waitForCondition(() => !agents[1].connected, 'it still reads'); equal(asked, [['POST', 'disconnect', { agent: 'codex' }]], 'Asked for'); await at('codex', 'Off');
+  });
+
+  await check('an agent whose program is gone can still be switched off', async () => {
+    fresh(); installed = ['claude']; Object.assign(agents[1], { connected: true, scope: 'all' }); await start(); await own('codex').getByText('Not installed').waitFor(); await at('codex', 'Everywhere');
+    await radio('codex', 'Off').click(); await at('codex', 'Off'); ok(!agents[1].connected, 'it still reads');
   });
 
   await check('an entry that stayed behind is said, and can be tried again', async () => {
