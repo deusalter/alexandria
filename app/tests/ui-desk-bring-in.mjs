@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
+import { draws, head, p as para, png, says, under, word } from './helpers/word-draft.mjs';
 import { cut, gapsOf, join } from '../ui/desk/bringin.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-bring-')), browser = await launchBrowser(), { check, finish } = createRunner(), errors = [];
@@ -80,6 +81,18 @@ const checks = [
     }, [files, folder]);
     await drop([['Quay.scriv/Quay.scrivx', project('Lantern')], ['Quay.scriv/Files/Data/A-1/content.rtf', rtf('One lamp was lit.')], ['Quay.scriv/Files/Data/C-3/content.rtf', rtf('Two were not.')]], true); await p.waitForFunction(() => document.querySelector('.bring-title').value === 'Quay'); equal(await names(), ['Lantern at dawn', 'The Quarry'], 'dropped'); ok((await words()).includes('One lamp was lit.'), 'its words');
     await drop([['Quay.scrivx', project('Lantern')]], false); await p.waitForFunction(() => document.querySelector('.bring-said').textContent); equal(await said(), 'Quay.scrivx could not be read. Its words are in the folder around it.', 'the list alone');
+  }),
+  () => check('the pictures of a Word draft are seen where they stand, stay with their words when it is cut, and come into the manuscript', async () => {
+    const { p, give, names } = await open(), wide = png(900, 300), lamp = png(40, 20, [200, 0, 0], [0, 0, 200]), media = { rId1: ['media/image1.png', wide], rId2: ['media/image2.png', lamp], rId3: ['media/image3.png', png(30, 30)] };
+    await give('lamps.docx', word(`${head('One')}${para(says('First words here.'))}${para(draws('rId1'))}${under('The old map')}${para(says('Middle words.'))}${para(draws('rId2', { cut: '<a:srcRect t="50000"/>', lies: 'flipH="1" rot="5400000"' }))}${head('Two')}${para(draws('rId3'))}${para(says('Second words.'))}`, media));
+    await p.waitForFunction(() => { const all = [...document.querySelectorAll('.bring-plate img')]; return all.length === 3 && all.every((i) => i.naturalWidth); }); const seen = () => p.locator('.bring-piece').evaluateAll((all) => all.map((s) => [...s.querySelectorAll('p')].map((x) => (x.querySelector('img') ? ['picture', x.querySelector('img').naturalWidth, x.querySelector('img').naturalHeight, ''].join(' ') : '') + x.textContent)));
+    equal(await seen(), [['First words here.', 'picture 900 300 The old map', 'Middle words.', 'picture 10 40 '], ['picture 30 30 ', 'Second words.']], 'each in its place, cut and turned as Word shows it'); equal(await p.locator('.bring-w').allTextContents(), ['8', '2'], 'where they lie is no words');
+    equal(await p.evaluate(() => { const i = document.querySelectorAll('.bring-plate img')[1], c = document.createElement('canvas'); c.width = 10; c.height = 40; const g = c.getContext('2d'); g.drawImage(i, 0, 0); return [5, 35].map((y) => (g.getImageData(5, y, 1, 1).data[0] > 100 ? 'red' : 'blue')); }), ['blue', 'red'], 'left for right first, and then turned to the right');
+    ok(await p.evaluate(() => [...document.querySelectorAll('.bring-plate img')].every((i) => { const r = i.getBoundingClientRect(), box = i.parentElement.getBoundingClientRect(); return r.width <= box.width + .5 && Math.abs(r.width / r.height - i.naturalWidth / i.naturalHeight) < .1; })), 'whole, and not wider than the words');
+    const map = await p.locator('.bring-plate').first().boundingBox(); await p.mouse.move(map.x + 40, map.y + 3); await p.click('.bring-cut span'); equal([await names(), (await seen()).map((x) => x[0])], [['One', 'Chapter 2', 'Two'], ['First words here.', 'picture 900 300 The old map', 'picture 30 30 ']], 'a cut above a picture takes it along');
+    await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.bringin', { state: 'detached' }); await p.evaluate(() => { location.hash = '#bring-in'; }); await p.waitForFunction(() => [...document.querySelectorAll('.bring-plate img')].filter((i) => i.naturalWidth).length === 3); await act(p, 2, 'Leave out');
+    await p.click('.bring-do .primary'); await p.waitForFunction(() => location.hash.startsWith('#studio/')); const [id] = kept('Lamps'), files = fs.readdirSync(path.join(at, id, 'pictures')).sort(); equal(files, ['image1.png', 'image2.png'], 'those of the chapters you kept'); ok(fs.readFileSync(path.join(at, id, 'pictures', 'image1.png')).equals(wide), 'as it was'); equal(fs.readFileSync(path.join(at, id, 'pictures', 'image2.png')).readUInt32BE(16), 10, 'and what was cut off is not in the archive');
+    await p.waitForFunction(() => [...document.querySelectorAll('.ed-plate img')].filter((i) => i.naturalWidth).length === 2);
   }),
   () => check('a last chapter too short to stand at the head of the page is still the one you are in, and so is one you have just cut', async () => {
     const { p, give } = await open(), para = 'The river ran on past the mill, and nobody at the mill was awake to hear it go. '.repeat(8).trim(), on = () => p.locator('.bring-row.on input').evaluate((i) => i.value || i.placeholder), rest = () => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
