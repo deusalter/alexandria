@@ -112,6 +112,7 @@ function promptFor(r, reach, novel, { text, nonce, earlier }) {
       `- read_passage with a reference from the list below gives you a whole chapter or note, search_archive finds places, list_notes shows notes. Read what the request needs before you change anything${first ? `, beginning with ${first}` : ''}.`,
       '- You cannot write files. What you hand in below is put into the novel by the app, with your name on it, and the writer sees every change.',
       '- Do what was asked and no more. "change" is for what the request itself calls for. Whatever goes further, above all another event, another fact, or something else that somebody did or knows, which the writer did not ask about, you hand in as "propose", even when it would serve the request.',
+      '- Give what is missing rather than take away what the writer wrote. To take out more than a sentence, when the request does not ask for that, is a proposal too.',
       '- Only chapters and notes from the list below can be changed. Something wrong that you were not asked about goes into "say".',
       '- Keep the writer’s voice, language, tense and spelling. Agree with what stands elsewhere in the novel and its notes. Change as few words as the request needs.',
       '- Never invent facts about the real world, quotations or sources. Leave [^1], [@source] and quoted words of others as they are.',
@@ -198,6 +199,7 @@ async function newPage(archiveDir, rel, content) {
   for (let i = 1; ; i++) try { return await createNote(archiveDir, { path: i > 1 ? rel.replace(/\.md$/, ` ${i}.md`) : rel, content }); } catch (e) { if (e.statusCode !== 409 || i > 30) throw e; }
 }
 const nameOfVersion = (r) => short(`Before ${AGENT_DISPLAY_NAME[r.agent]}: ${r.ask}`, 90);
+const further = (e) => (e.beyond ? { beyond: e.beyond, ...(e.story && { story: e.story }) } : {});       // beside your words too it says that it goes further than you asked
 const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words: c.words, after: c.after, at: c.at, instead: c.instead, ...(c.now && { now: c.now }), ...(c.seat && { seat: c.seat }), state }); delete e.asked; };
 
 async function put(archiveDir, ms, id, got, was) {
@@ -219,7 +221,7 @@ async function put(archiveDir, ms, id, got, was) {
       }, { before: async ({ list }) => { r.version ||= (await createNamedVersion(archiveDir, ms, { name: nameOfVersion(r) })).version.id; await jot(list); } });
       for (const c of work.list) settledAs(entry(fresh, c), c, 'made'); later.push(...work.waits);
     }
-    const beside = later.filter((c) => c.place !== false && c.words.trim()), ids = beside.length ? await addSuggestions(archiveDir, ms, beside.map((c) => { const e = entry(fresh, c); return { agent: r.agent, asked: r.ask, chapter: e.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: e.why, at: c.at, from: id }; })) : [];
+    const beside = later.filter((c) => c.place !== false && c.words.trim()), ids = beside.length ? await addSuggestions(archiveDir, ms, beside.map((c) => { const e = entry(fresh, c); return { agent: r.agent, asked: r.ask, chapter: e.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: e.why, ...further(e), at: c.at, from: id }; })) : [];
     for (const c of later) { const e = entry(fresh, c), i = beside.indexOf(c); settledAs(e, c, 'waiting'); if (i >= 0) e.suggestion = ids[i]; else if (c.place === false) e.problem = 'lost'; }
     for (const [rel, l] of notes) {
       let d = null; try { await intoNote(archiveDir, rel, (text) => (d = decide(text, was.get(`note:${rel}`), l, { note: true, showFirst })), (d) => jot(d.made)); } catch (e) { for (const x of l) if (!x.problem) Object.assign(x, { state: 'lost', problem: short(e.message, 200) }); continue; }
@@ -241,12 +243,12 @@ async function put(archiveDir, ms, id, got, was) {
 // ---- back again, and in ----
 /** What is at work is left alone; what is done and only being put away is waited for. */
 async function settled(archiveDir, ms, id) { const it = ours(archiveDir, ms, id); if (it && (await read(archiveDir, ms, id)).state === 'running') throw httpError(409, 'It is still at work.'); await it?.done; }
-/** Takes back what was done (all, or `only` these ids), or puts in what waits or was taken back. What cannot be done, because you have written there since, is told in `stayed`. */
+/** Takes back what was done (all, or `only` these ids), or puts in what was taken back or waits. What goes further than you asked, and what you left, goes in only by its id; what waited when all was taken back waits again. What cannot be done, because you have written there since, is told in `stayed`. */
 async function turn(archiveDir, ms, id, only, back) {
   await settled(archiveDir, ms, id);
   return locked(archiveDir, ms, async () => {
-    const r = await shown(archiveDir, ms, await read(archiveDir, ms, id)), stayed = [], from = back ? ['made'] : ['waiting', 'left', 'back'], mine = (e) => (!only || only.includes(e.id)) && from.includes(e.state), to = back ? 'back' : 'made', hand = (text, l, key) => { const x = turned(text, r.changes.filter((c) => c[key] === l[0][key] && ['made', 'waiting', 'left', 'back'].includes(c.state) && typeof c.before === 'string'), l.map((c) => c.id), back); return { ...x, done: [...x.done, ...l.filter((c) => !x.done.includes(c.id) && standsAs(x.text, c, back ? c.words : c.instead)).map((c) => c.id)] }; };       // a version you brought back may have done it
-    const stand = (beside) => { for (const [cid, at] of beside) { const c = r.changes.find((x) => x.id === cid); Object.assign(c, at); delete c.now; } }, did = (l, done) => { for (const e of l) if (done.includes(e.id)) { e.state = to; delete e.problem; } else stayed.push(e.id); }, by = (key) => Map.groupBy(r.changes.filter((c) => mine(c) && c[key] !== undefined), (c) => c[key]);
+    const r = await shown(archiveDir, ms, await read(archiveDir, ms, id)), stayed = [], again = !back && !only && r.state === 'back', from = back ? ['made'] : only ? ['waiting', 'left', 'back'] : again ? ['back'] : ['waiting', 'back'], mine = (e) => (only ? only.includes(e.id) : back || e.state === 'back' || !e.beyond) && from.includes(e.state), to = back ? 'back' : 'made', hand = (text, l, key) => { const x = turned(text, r.changes.filter((c) => c[key] === l[0][key] && ['made', 'waiting', 'left', 'back'].includes(c.state) && typeof c.before === 'string'), l.map((c) => c.id), back); return { ...x, done: [...x.done, ...l.filter((c) => !x.done.includes(c.id) && standsAs(x.text, c, back ? c.words : c.instead)).map((c) => c.id)] }; };       // a version you brought back may have done it
+    const stand = (beside) => { for (const [cid, at] of beside) { const c = r.changes.find((x) => x.id === cid); Object.assign(c, at); delete c.now; } }, did = (l, done) => { for (const e of l) if (done.includes(e.id)) { e.state = to; delete e.problem; delete e.along; } else stayed.push(e.id); }, by = (key) => Map.groupBy(r.changes.filter((c) => mine(c) && c[key] !== undefined), (c) => c[key]);
     const chapters = by('n'); if (chapters.size) {
       const got = await intoDraft(archiveDir, ms, (textOf) => { const texts = new Map(), list = [], beside = []; for (const [n, l] of chapters) { const text = textOf(n); if (text === null) continue; const x = hand(text, l, 'n'); if (x.text !== text) texts.set(n, x.text); list.push(...l.filter((c) => x.done.includes(c.id))); beside.push(...x.beside); } return { texts, list, beside }; }, { back, before: async () => { if (!back) r.version ||= (await createNamedVersion(archiveDir, ms, { name: nameOfVersion(r) })).version.id; } });
       const done = got.list.map((c) => c.id); did([...chapters.values()].flat(), done); stand(got.beside);
@@ -256,7 +258,8 @@ async function turn(archiveDir, ms, id, only, back) {
       if (back) { const n = await getNote(archiveDir, p.path).catch(() => null); if (n && n.rev !== p.rev) { stayed.push(p.id); continue; } if (n) p.trash = (await trashPath(archiveDir, p.path)).trashed.id; } else if (p.trash) { try { await restoreTrash(archiveDir, p.trash); delete p.trash; } catch { stayed.push(p.id); continue; } } else if (p.text) { const n = await newPage(archiveDir, p.path, p.text); Object.assign(p, { path: n.path, rev: n.rev }); delete p.text; } else { stayed.push(p.id); continue; } p.state = to;
     }
     for (const g of r.gone.filter(mine)) try { if (back) { await restoreTrash(archiveDir, g.trash); delete g.trash; } else g.trash = (await trashPath(archiveDir, g.path)).trashed.id; g.state = to; } catch { stayed.push(g.id); }
-    if (back) for (const e of [...r.changes, ...r.pages, ...r.gone]) if (e.state === 'waiting' && (!only || only.includes(e.id))) e.state = 'left';
+    if (back) for (const e of [...r.changes, ...r.pages, ...r.gone]) if (e.state === 'waiting' && (!only || only.includes(e.id))) { e.state = 'left'; if (!only) e.along = true; }
+    if (again) for (const e of [...r.changes, ...r.pages, ...r.gone]) if (e.along) { if (e.state === 'left') e.state = 'waiting'; delete e.along; }
     const told = Object.fromEntries(r.changes.filter((c) => c.suggestion).map((c) => [c.suggestion, c.state === 'made' ? 'taken' : c.state === 'waiting' ? 'open' : 'left'])); if (Object.keys(told).length) { await settleSuggestions(archiveDir, ms, told); await placeSuggestions(archiveDir, ms, new Map(r.changes.filter((c) => c.suggestion && c.state === 'waiting').map((c) => [c.suggestion, { before: c.before, after: c.after, at: c.at }]))); }
     if (['done', 'back'].includes(r.state)) r.state = [...r.changes, ...r.pages, ...r.gone].some((e) => ['made', 'waiting'].includes(e.state)) || !back && r.state === 'done' ? 'done' : 'back'; await keep(archiveDir, ms, r); return { ...r, ...(stayed.length && { stayed }) };
   });
@@ -264,7 +267,7 @@ async function turn(archiveDir, ms, id, only, back) {
 export const backAsked = (archiveDir, ms, id, only = null) => turn(archiveDir, ms, id, only, true);
 export const takeAsked = (archiveDir, ms, id, only = null) => turn(archiveDir, ms, id, only, false);
 /** Left as it is, where it waits: your words stand. */
-export async function leaveAsked(archiveDir, ms, id, only) { await locked(archiveDir, ms, async () => { const r = await shown(archiveDir, ms, await read(archiveDir, ms, id)), l = [...r.changes, ...r.pages, ...r.gone].filter((e) => only.includes(e.id) && e.state === 'waiting'); for (const e of l) e.state = 'left'; const told = Object.fromEntries(l.filter((c) => c.suggestion).map((c) => [c.suggestion, 'left'])); if (Object.keys(told).length) await settleSuggestions(archiveDir, ms, told); await keep(archiveDir, ms, r); }); return getAsked(archiveDir, ms, id); }
+export async function leaveAsked(archiveDir, ms, id, only) { await locked(archiveDir, ms, async () => { const r = await shown(archiveDir, ms, await read(archiveDir, ms, id)), l = [...r.changes, ...r.pages, ...r.gone].filter((e) => only.includes(e.id) && e.state === 'waiting'); for (const e of l) { e.state = 'left'; delete e.along; } const told = Object.fromEntries(l.filter((c) => c.suggestion).map((c) => [c.suggestion, 'left'])); if (Object.keys(told).length) await settleSuggestions(archiveDir, ms, told); await keep(archiveDir, ms, r); }); return getAsked(archiveDir, ms, id); }
 
 // ---- what is seen of it ----
 /** The record as things stand: what you took or left in the Studio, and what was being done when the light went out. */
@@ -292,7 +295,7 @@ export async function besideAsked(archiveDir, ms, id, only) {
     const r = await read(archiveDir, ms, id), { texts } = await getDraft(archiveDir, ms), gone = [];
     for (const c of r.changes) if (c.n && c.state === 'made' && only.includes(c.id)) { const text = plain(texts[formatChapterKey(c.n)]?.text || ''); if (standsAs(text, c, c.instead)) continue; c.state = 'waiting'; delete c.seen; const at = locate(text, c); if (at >= 0 && c.words.trim()) { gone.push([c, { ...c, at }]); continue; }
       const now = standing(text, c); if (now) { Object.assign(c, now); gone.push([c, c]); } else c.problem = 'lost'; }       // you changed the very words: it is laid over what you made of them, or told as not put in
-    const ids = gone.length ? await addSuggestions(archiveDir, ms, gone.map(([, c]) => ({ agent: r.agent, asked: r.ask, chapter: c.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: c.why, at: c.at, from: id }))) : []; gone.forEach(([c], i) => { c.suggestion = ids[i]; });
+    const ids = gone.length ? await addSuggestions(archiveDir, ms, gone.map(([, c]) => ({ agent: r.agent, asked: r.ask, chapter: c.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: c.why, ...further(c), at: c.at, from: id }))) : []; gone.forEach(([c], i) => { c.suggestion = ids[i]; });
     return keep(archiveDir, ms, r);
   });
 }
