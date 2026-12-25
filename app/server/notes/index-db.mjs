@@ -3,8 +3,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, Worker } from 'node:worker_threads';
-import { anyForm, apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
-import { dotted, enough, fold, GOES_ON, inHebrew, isSmall, leads, loosely, nearly, spelled, telltale, UNSPACED, WORD } from '../../ui/js/match.js';
+import { anyForm, apart, bare, bareWithPlaces, forIndex, nearForIndex, plain } from '../bare.mjs';
+import { dotted, enough, fold, GOES_ON, hasLast, HOW, inHebrew, isPhrase, isSmall, leads, loosely, nearly, spelled, telltale, termsOf, unbroken, UNSPACED, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { drawnWords, isDrawing, sayings, wordsOnly } from '../../ui/js/mind/drawing-read.js';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
@@ -2079,11 +2079,21 @@ function unspacedRows(db, q, scopeSql, scopeParams) {
   return found;
 }
 
-/** All the words of a query one after another, for FTS5: to the letter, and then with the last of them still growing.
- *  What says no more than the query itself is left out. */
-function asTypedExprs(rawQuery) {
-  const parts = bare(inHebrew(rawQuery)).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || [], phrase = words.join(' '), grows = !/"$/.test(parts.at(-1) || '"'), many = parts.length > 1 && words.length > 1;
-  return [words.length && (many || grows || leads(phrase).length) && forIndex(phrase, false, true), many && grows && forIndex(phrase, true, true)].filter(Boolean);
+/** What FTS5 is asked for a query, what answers it best first: { expr, how }, how as HOW of match.js counts it. The words to
+ *  the letter, one after another, close together, or anywhere; and then the same where they are still growing.
+ *  What says no more than one before it is left out. In a row is without the small words that Korean, Arabic and Hebrew set against a word: those come after. */
+function exprsOf(rawQuery) {
+  const asked = [...bare(inHebrew(rawQuery)).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => [((m[1] || m[2]).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || []).join(' '), !m[1]]).filter(([words]) => words);
+  if (!asked.length) return [];
+  const words = asked.map(([w]) => w.toLowerCase()), tell = asked.filter((x, i) => !isSmall(words[i])), last = asked.at(-1)[1];
+  const row = (grows) => forIndex(words.join(' '), grows && last, true), sought = tell.length > 1 ? tell : asked;
+  const near = (grows) => { // the small words may stand anywhere, and are there. Null where the others can be printed in too many ways to ask for
+    const close = nearForIndex(sought.map(([w, open]) => [w, grows && open]), CLOSE);
+    return close && [close, ...asked.filter((x) => !sought.includes(x)).map(([w, open]) => forIndex(w, grows && open))].join(' AND ');
+  };
+  const all = [[row(false), HOW.row], [isPhrase(words) && row(true), HOW.phrase], [near(false), HOW.near], [asked.map(([w]) => forIndex(w)).join(' AND '), HOW.apart],
+    [row(true), HOW.rowGrows], [near(true), HOW.nearGrows], [buildFtsMatchExpr(rawQuery), HOW.apartGrows]];
+  return all.filter(([expr], i) => expr && all.findIndex((x) => x[0] === expr) === i).map(([expr, how]) => ({ expr, how }));
 }
 
 const WORDS = new RegExp(`[${WORD}]+`, 'gu');
@@ -2099,16 +2109,20 @@ function placeIn(said, index) {
 }
 
 const AROUND = 160; // letters of a note that are shown
-const NEAR = 100, MANY = 300; // words so close stand together; of a word that is everywhere only so many are looked at
+const CLOSE = 15, NEAR = 100, MANY = 300; // so many words or letters apart at most, words stand together: words so close stand together; of a word that is everywhere only so many are looked at
 
 /** What a note says where the words asked for stand as typed, or else where most of those that tell are together ("the" and its like say nothing of a place), from the text as it was written. */
 function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
-  const asked = [...dotted(inHebrew(plain(rawQuery))).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
+  const asked = [...dotted(inHebrew(plain(rawQuery))).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => { const words = (m[1] || m[2]).match(WORDS); return words && Object.assign(words, { open: !m[1] }); }).filter(Boolean);
   const spaced = (words) => !words.some((w) => UNSPACED.test(w)), before = (words) => (leads(words.join(' ')).length ? `(?:${leads(words.join(' ')).join('|')})?` : '');
-  const where = (words) => { const say = words.map((w, i) => spelled(w, i === words.length - 1)); return new RegExp(spaced(words) ? `(?<![${WORD}])${before(words)}${say.join(`[^${WORD}]+`)}` : say.join(`[^${WORD}]*`), 'gu'); };
-  const inARow = asked.length > 0 && where(asked.flat()), toTheLetter = inARow && new RegExp(`${inARow.source}${spaced(asked.flat()) && !GOES_ON.test(asked.flat().at(-1)) ? `(?![${WORD}])` : ''}`, 'gu').exec(text);
-  let first = toTheLetter || (asked.length > 1 ? inARow.exec(text) : null);
+  const as = (words, grows) => {
+    const say = words.map((w, i) => spelled(w, grows && i === words.length - 1)), open = grows || GOES_ON.test(words.at(-1));
+    return new RegExp(spaced(words) ? `(?<![${WORD}])${before(words)}${say.join(`[^${WORD}]+`)}${open ? '' : `(?![${WORD}])`}` : say.join(`[^${WORD}]*`), 'gu');
+  };
+  // A word that stands whole in it is not looked for in longer ones. One that does not may still be growing, if it is not in quotation marks.
+  const grown = new Map(asked.map((words) => [words, words.open && text.search(as(words, false)) < 0])), where = (words) => as(words, grown.get(words));
+  const row = asked.flat(); let first = asked.length > 1 ? as(row, false).exec(text) || ((grown.get(asked.at(-1)) || (asked.at(-1).open && isPhrase(row))) && as(row, true).exec(text)) : null;
   if (!first) {
     const tell = asked.filter((words) => words.length > 1 || !isSmall(words[0])), sought = tell.length ? tell : asked;
     const all = sought.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
@@ -2125,11 +2139,11 @@ function saidAround(all, rawQuery) {
       }
     });
     found.sort((a, b) => a.index - b.index);
-    let most = 0, apart = 0; // the most of the words, and among those places the one where they are closest
+    let most = 0, apart = 0; // the most of the words, and among those places the one where they are closest, or one alone that is rarer here
     for (let i = 0; i < found.length && (most < sought.length || apart); i++) {
       const near = new Set(); let to = 0;
       for (let j = i; j < found.length && found[j].index - found[i].index < NEAR; j++) if (!near.has(found[j].which)) { near.add(found[j].which); to = found[j].index - found[i].index; }
-      if (near.size > most || (near.size === most && to < apart)) { most = near.size; apart = to; first = found[i]; }
+      if (near.size > most || (near.size === most && (to < apart || (most === 1 && all[found[i].which].length < all[first.which].length)))) { most = near.size; apart = to; first = found[i]; }
     }
   }
   if (!first) return { text: said.slice(0, AROUND).trim(), start: 0, end: 0 };
@@ -2287,7 +2301,7 @@ export function queryListSearch(
   add(near.filter((r) => r.far < 2));
 
   // 2. Words (body/tags) matches via FTS5 (rank without snippet first; compute snippets only for the returned page)
-  // Those that say it as it was typed come before those that have the words somewhere.
+  // Those that say it as it was typed come before those that have the words somewhere, and a whole word before the beginning of a longer one.
   const matchExpr = buildFtsMatchExpr(q);
   if (matchExpr) {
     try {
@@ -2301,10 +2315,14 @@ export function queryListSearch(
         LIMIT 500
       `);
       const most = combined.length + 500;
-      for (const r of [...asTypedExprs(q), matchExpr].flatMap((expr) => ranked.all(expr, ...scopeParams))) { // one that is in two of them counts once
+      for (const { expr, how } of exprsOf(q)) {
+        if (combined.length >= most) break;
+        let rows = []; try { rows = ranked.all(expr, ...scopeParams); } catch { /* one that cannot be asked for does not take the others with it */ }
+        for (const r of rows) { // one that is in two of them counts once
         if (seen.has(r.path) || combined.length >= most) continue;
         seen.add(r.path);
-        combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
+          combined.push({ path: r.path, _ftsRowid: r.fts_rowid, _how: how });
+        }
       }
     } catch {
       // Malformed FTS syntax falls back cleanly to title matches
@@ -2328,11 +2346,13 @@ export function queryListSearch(
     // SQLite's snippet() takes a second or more for a hundred long notes and a word of one letter; reading them does not.
     const file = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
     const body = db.prepare('SELECT coalesce(said, body) AS text FROM notes_fts WHERE rowid = ?');
+    const terms = termsOf(q);
     for (const r of ftsPageRows) {
-      const id = r._ftsRowid;
-      delete r._ftsRowid;
-      Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0 } });
-      try { r.match = (r.has_frontmatter ? saidInside : saidAround)(body.get(id)?.text || '', q); } catch {}
+      const id = r._ftsRowid, how = r._how;
+      delete r._ftsRowid; delete r._how;
+      Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0, how } });
+      const said = body.get(id)?.text || ''; if (how >= HOW.rowGrows && terms.length && !hasLast(fold(unbroken(said.slice(0, 200_000))), terms)) r.match.longer = true;
+      try { Object.assign(r.match, (r.has_frontmatter ? saidInside : saidAround)(said, q)); } catch {}
     }
   }
 

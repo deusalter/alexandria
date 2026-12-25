@@ -54,6 +54,11 @@ export const apart = (text) => String(text || '').replace(/[æœß]/gi, (c) => T
  * too). `grows`: the last word may go on. A word of Korean, Arabic or Hebrew has small words set against it: `exactly` is without them.
  */
 export function forIndex(words, grows, exactly = false) {
+  const all = waysOf(words, grows, exactly);
+  return all.length > 1 ? `(${all.join(' OR ')})` : all[0];
+}
+
+function waysOf(words, grows, exactly = false) {
   if (!exactly && GOES_ON.test(words)) grows = true;
   let said = [''];
   for (const part of apart(words).split(/(ae|oe|ss)/i)) {
@@ -64,8 +69,18 @@ export function forIndex(words, grows, exactly = false) {
   if (grows) said.push(...said.filter((s) => /[aos]$/i.test(s)).map((s) => s.slice(0, -1) + GROWN[s.at(-1).toLowerCase()])); // half typed: vertebra, of vertebræ
   if (grows && begunDotted(words)) said.push(begunDotted(words));
   if (!exactly) said.push(...leads(words).map((w) => w + words));
-  const all = [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`);
-  return all.length > 1 ? `(${all.join(' OR ')})` : all[0];
+  return [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`);
+}
+
+/** Several of them, [words, grows] each, with at most `within` other words between the first and the last. Null for one alone, and where they can be printed in too many ways. */
+export function nearForIndex(parts, within) {
+  if (parts.length < 2) return null;
+  let sets = [[]];
+  for (const [words, grows] of parts) {
+    sets = sets.flatMap((set) => waysOf(words, grows).map((way) => [...set, way]));
+    if (sets.length > 32) return null;
+  }
+  return `(${sets.map((set) => `NEAR(${set.join(' ')}, ${within})`).join(' OR ')})`;
 }
 /** Any one of these words, [{ s, whole }], for FTS5. */
 export const anyForm = (forms) => `(${forms.map((f) => forIndex(f.s, !f.whole)).join(' OR ')})`;
