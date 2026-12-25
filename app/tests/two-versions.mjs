@@ -21,6 +21,13 @@ check('they part only where they differ', () => {
   assert.deepEqual(at[0], { mine: 'Nine feet.', theirs: 'Seven feet.' });
   assert.equal(at[1].mine, null);
 });
+check('a sentence that both have is not said to differ for the sake of the empty lines around it', () => {
+  const parts = forks(computeLineDiff('Midnight.\n\nNobody asked.\n\nThe lamp was out.\n', 'Dawn.\n\nShe counted ninety steps.\n\nNobody asked.\n'));
+  assert.deepEqual(parts.filter(x => /asked/.test(x.mine) || /asked/.test(x.theirs)), []);
+  assert.equal(together(parts, [{ mine: true }, { theirs: true }, { mine: true }]), 'Midnight.\n\nShe counted ninety steps.\n\nNobody asked.\n\nThe lamp was out.\n');
+  const long = Array.from({ length: 600 }, (_, i) => `Line ${i}.`), cut = long.filter((_, i) => i !== 300); cut[0] = 'Another first.'; cut[598] = 'Another last.';
+  assert.equal(forks(computeLineDiff(cut.join('\n\n'), long.join('\n\n'))).filter(x => !('same' in x)).length, 3, 'a long chapter is gone through too');
+});
 check('what you did not choose between is kept twice', () => {
   const one = together(forks(computeLineDiff(A, B)));
   assert.ok(one.includes('Nine feet.\n\nSeven feet.') && one.endsWith('Box 14.'), one);
