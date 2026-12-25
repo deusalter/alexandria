@@ -53,7 +53,7 @@ async function add(books, counted = books.length > 1) {
   if (came) try { await refresh(); } catch (e) { toast(e.message); }
   wanted.forEach(b => { adding.delete(b.name); inLine.delete(b.name); }); count();
   if (failed) toast((wanted.length > 1 ? `${failed} not added. ` : '') + why, 6000);
-  if (changed) { changed(); if (!failed) tell(wanted, `${came === 1 && what === wanted[0].title ? what : came} added to your books.`); }
+  if (changed) { changed(); if (!failed) tell(wanted, `${came === wanted.length ? what : came === 1 ? '1 book' : came + ' books'} added to your books.`); }
   else if (state.route.surface === 'library') redraw({ waits: true }); // you may be writing there
   else if (!failed) toast(`${came} added to your books.`);
 }
