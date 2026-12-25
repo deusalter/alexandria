@@ -75,8 +75,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
 
-  // Every check begins with no card open. When the one before it broke off somewhere, the next has a new page: it says
-  // nothing about what that one left behind, and does not wait for it.
+  // Every check has a page of its own: it says nothing about what the one before it left behind, and does not wait for it.
   let page, ear, cdp;
   const open = async () => {
     await page?.close();
@@ -89,20 +88,26 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`, { waitUntil: 'load' });
     await page.waitForSelector('#graph-host[data-state="ready"]', { state: 'attached', timeout: PATIENCE });
   };
-  let broken = true;
   const check = (name, fn) => runner.check(name, async () => {
-    if (broken) await open();
-    broken = true;
+    await open();
     await fn();
     ok(await page.locator('.gc:not([hidden]), .gc-over').count() === 0, 'A card is left open');
-    broken = false;
   });
 
-  /** Reads the page until it is as it should be, and gives back what stood there last. The picture is drawn a frame or more after the card. */
+  /** Lets the picture draw a few frames of its own. */
+  const drawn = () => page.evaluate(() => new Promise(done => {
+    const w = document.querySelector('#graph-host iframe.graph-frame:not([hidden])').contentWindow;
+    let n = 0;
+    const next = () => (++n > 4 ? done() : w.requestAnimationFrame(next));
+    next();
+  }));
+  /** Reads the page until it is as it should be, and still is some frames later: the picture is drawn after the card, so
+      that nothing is in the way can be true only because nothing has moved yet. Gives back what stood there last. */
   const settled = async (read, good, given) => {
     const end = Date.now() + PATIENCE;
     for (;;) {
-      const now = await page.evaluate(read, given);
+      let now = await page.evaluate(read, given);
+      if (good(now)) { await drawn(); now = await page.evaluate(read, given); }
       if (good(now) || Date.now() > end) return now;
       await page.waitForTimeout(50);
     }
@@ -257,6 +262,14 @@ try {
     }));
     ok(inOver.overOpen && inOver.activeInOver, 'ArrowDown inside discovery overlay escaped or closed it: ' + JSON.stringify(inOver));
 
+    // The passages cannot take the focus: they are heard with Open, each once and with its book.
+    const way = await page.evaluate(() => ({
+      said: [...document.querySelectorAll('.gc-over a.main')].map(a => a.getAttribute('aria-description')).join(),
+      seen: [...document.querySelectorAll('.gc-over .leaf')].map(l => ['.lf-words', '.lf-book', '.lf-chapter'].map(c => l.querySelector(c).textContent.trim())),
+    }));
+    ok(way.seen.length === 2 && way.seen.flat().every(w => w && way.said.split(w).length === 2), 'The passages are not heard: ' + JSON.stringify(way));
+    way.last = way.seen.findIndex(l => way.said.endsWith(l.slice(1).join(', ')));
+
     // ArrowLeft on .gc-over steps back cleanly to "Two benchmarks" (closing .gc-over)
     await page.keyboard.press('ArrowLeft');
     await waitForCondition(async () => !await page.locator('.gc-over').count() && (await page.locator('.gc h2').textContent())?.trim() === 'Two benchmarks', 'ArrowLeft from .gc-over did not step back to Two benchmarks');
@@ -269,6 +282,21 @@ try {
     await waitForCondition(async () => !await page.locator('.gc-over').count() && (await page.locator('.gc:not([hidden]) h2').count()) === 1, 'ArrowRight from .gc-over did not cross to far end');
     const farTitle = (await page.locator('.gc h2').textContent())?.trim();
     ok(farTitle && farTitle !== 'Two benchmarks', 'ArrowRight from .gc-over stayed on same node: ' + farTitle);
+    const farBook = (await page.locator('.gc .gc-head .gc-kind').textContent())?.trim();
+    ok(way.last >= 0 && farBook.startsWith(way.seen[way.last][1]), `The passage heard last is not the one → leads to: ${farBook}, ${JSON.stringify(way)}`);
+
+    // From that passage straight to the other: heard the other way round, the far one last.
+    const over = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].findIndex(b => !b.dataset.inside && b.getAttribute('aria-label').startsWith('echoes: ')));
+    if (over >= 0) {
+      const names = await page.evaluate(i => { const b = document.querySelectorAll('.gc-ties button')[i]; b.focus(); return b.getAttribute('aria-label'); }, over);
+      await page.keyboard.press('ArrowRight');
+      await page.waitForSelector('.gc-over a.main');
+      const back = await page.evaluate(() => document.querySelector('.gc-over a.main').getAttribute('aria-description'));
+      const other = way.seen[1 - way.last];
+      ok(back.endsWith(other.slice(1).join(', ')) && names.includes(other[1]), 'From a passage to the other, heard: ' + JSON.stringify({ names, back }));
+      await page.keyboard.press('ArrowLeft');
+      await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() === farTitle, 'ArrowLeft did not come back to the passage');
+    } else throw new Error('The passage is not tied to the other one: ' + JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map(b => b.getAttribute('aria-label')))));
 
     // ArrowLeft from the far end still remembers the trail back to "Two benchmarks"
     await page.keyboard.press('ArrowLeft');
@@ -290,6 +318,20 @@ try {
     for (const [key, heard] of walk) ok(heard.length === 1 && !twice(heard).length, `${key} is not said once: ${JSON.stringify(heard)}`);
     ok(!ear.kept.length, 'Keys the screen reader would keep for itself: ' + ear.kept.join(' '));
 
+    // Find says that there is nothing, once, however much more you write.
+    await page.locator('.gfoot-find').focus();
+    await ear.said();
+    await page.keyboard.type('qzxv', { delay: 60 });
+    const none = await ear.said({ quiet: 400 });
+    ok(none.filter(l => l.includes('Nothing by that name')).length === 1, 'Heard when nothing is found: ' + JSON.stringify(none));
+    await page.locator('.gfoot-which').focus(); // and not again when you come back to it
+    await page.locator('.gfoot-find').focus();
+    await ear.said();
+    await page.keyboard.type('j');
+    const still = await ear.said({ quiet: 400 });
+    ok(!still.some(l => l.includes('Nothing by that name')), 'Heard again after coming back: ' + JSON.stringify(still));
+    await page.keyboard.press('Escape');
+
     // Chosen while you are somewhere else, it is announced, both ends and why, and the focus stays.
     await page.locator('#to-search').focus();
     await ear.said();
@@ -302,6 +344,20 @@ try {
     const away = await ear.said({ quiet: 400 });
     ok(id && away.length === 1 && away[0].startsWith('¶ '), 'Heard from elsewhere: ' + JSON.stringify(away));
     ok(await page.evaluate(() => document.activeElement.id === 'to-search'), 'The focus was taken');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.gc[hidden]', { state: 'attached' });
+
+    // A thing with more ties than are listed says so at the last of them, as the line under it does.
+    const drawing = page.frames().find(x => x.url().includes('/graphs/'));
+    await drawing.evaluate(() => {
+      const to = i => ({ id: String(i), kind: 'cites', by: 'book', why: null, discovery: null, to: { id: 'x-' + i, title: 'Tide ' + i, kind: 'note', by: 'you' } });
+      window.parent.postMessage({ type: 'graph.select', node: { id: 'x-0', title: 'Tides', kind: 'note', by: 'you', tied: 9, ties: [to(1), to(2)] } }, '*');
+    });
+    await page.waitForSelector('.gc-ties button >> text=Tide 2');
+    await page.locator('.gc-ties button').first().focus();
+    await ear.said();
+    const last = await ear.press('ArrowDown');
+    ok(last.length === 1 && last[0].includes('Tide 2') && last[0].split('and 7 more').length === 2, 'Heard at the last tie: ' + JSON.stringify(last));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.gc[hidden]', { state: 'attached' });
   });

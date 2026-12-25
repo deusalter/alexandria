@@ -26,6 +26,16 @@ try {
   fs.mkdirSync(days, { recursive: true });
   fs.writeFileSync(path.join(days, '2026-12-20-20-december-2026.md'), day('Fog until noon.'));
   fs.writeFileSync(path.join(days, `2026-12-20-20-december-2026.${COPY}.md`), day('Fog until three.'));
+  const half = path.join(days, '2026-12-18-18-december-2026.md'), come = day('Rain.').replaceAll('12-20', '12-18').replace('20 Dec', '18 Dec');
+  fs.writeFileSync(half, Buffer.concat([Buffer.from(come), Buffer.from([0xc3])]));
+
+  // A chapter that changed here and in Obsidian, as the move leaves it.
+  const novel = path.join(srv.archiveDir, 'manuscripts', 'ms-bar');
+  fs.mkdirSync(novel, { recursive: true });
+  fs.writeFileSync(path.join(novel, 'manuscript.json'), JSON.stringify({ id: 'ms-bar', title: 'The Bar', kind: 'novel', chapters: [{ id: 'ms-bar/01', n: 1, title: 'Low water', file: '01-low-water.md' }, { id: 'ms-bar/02', n: 2, title: 'Flood', file: '02-flood.md' }] }));
+  fs.writeFileSync(path.join(novel, '01-low-water.md'), 'Sand as far as the post.\n');
+  fs.writeFileSync(path.join(novel, '02-flood.md'), 'It came at noon.\n');
+  fs.writeFileSync(path.join(novel, '02-flood (from Obsidian 2026-12-21).md'), 'It came at dusk.\n');
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -65,7 +75,24 @@ try {
     must((await page.textContent('.tw-head h1')) === '20 December 2026', await page.textContent('.tw-head h1'));
     await page.locator('.tw-keep').nth(1).press('Enter');
     await page.waitForFunction(() => /Fog until three/.test(document.querySelector('.db-day[data-id="h-2026-12-20"]')?.textContent || ''));
-    must((await page.locator('.db-two').count()) === 0, 'the day still says two');
+    must((await page.locator('a.db-two').count()) === 0, 'the day still says two');
+    // One that has come only in part says so, until the rest is here.
+    const late = page.locator('.db-day[data-id="h-2026-12-18"] .db-two');
+    must((await late.textContent()) === 'Still arriving', await late.textContent());
+    must(parseFloat(await late.evaluate(el => getComputedStyle(el).marginTop)) > 0, 'it stands close under the date');
+    await goTo('#human-memory/h-2026-12-18'); await late.waitFor();
+    must((await page.getByText('Still arriving').count()) === 1, 'the day says it, and the bar once more');
+    fs.writeFileSync(half, come); await page.evaluate(() => dispatchEvent(new Event('focus'))); await late.waitFor({ state: 'detached' });
+  });
+  await runner.check('a chapter kept from Obsidian stands beside yours, and says where it is from', async () => {
+    await goTo('#studio/ms-bar/02'); await page.waitForSelector('a#two');
+    await page.press('a#two', 'Enter'); await page.waitForSelector('.tw-fork');
+    must((await page.textContent('.tw-tops')).includes('Obsidian'), await page.textContent('.tw-tops'));
+    must((await page.locator('.tw-side mark').allTextContents()).join('|') === 'noon|dusk', 'marked: ' + await page.locator('.tw-side mark').allTextContents());
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    await page.locator('.tw-keep').nth(1).press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#studio/ms-bar') && !document.getElementById('two'));
+    must(fs.readFileSync(path.join(novel, '02-flood.md'), 'utf8') === 'It came at dusk.\n' && !fs.readdirSync(novel).some(x => /Obsidian/.test(x)), 'the files: ' + fs.readdirSync(novel));
   });
   await runner.check('it is one text, and parts where they differ; only that is marked', async () => {
     await open('This');
@@ -143,6 +170,43 @@ try {
     must(await page.evaluate(() => ['He counts the masts.', 'He counts the men.'].every(n => window.ALEXANDRIA.annotations.some(a => a.note === n))), 'the page knows only one of them');
     const kept = fs.readFileSync(path.join(notes, work + '.jsonl'), 'utf8');
     must(kept.includes('the masts') && kept.includes('the men'), kept);
+  });
+  await runner.check('a second version that comes while the page is open is said at once, and so is its going', async () => {
+    await goTo(note('One')); await page.waitForSelector('.ns .sheet'); must(!(await page.locator('#two').count()), 'a tab before there are two');
+    fs.writeFileSync(file(`One.${COPY}.md`), 'Somebody else did.\n'); await page.waitForSelector('a#two');
+    fs.unlinkSync(file(`One.${COPY}.md`)); await page.waitForSelector('a#two', { state: 'detached' });
+  });
+  await runner.check('both versions follow what is written elsewhere, but not while you have taken something', async () => {
+    two('Live'); await open('Live');
+    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Six')); await page.waitForFunction(() => /Six feet/.test(document.querySelector('.tw-text').textContent));
+    await page.locator('.tw-side').first().click();
+    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Five')); await page.waitForTimeout(1000);
+    must(/Six feet/.test(await page.textContent('.tw-text')) && (await page.locator('.tw-side[aria-pressed=true]').count()) === 1, 'what you took is gone');
+    await page.locator('.tw-side').first().click();
+    fs.unlinkSync(file(`Live.${COPY}.md`)); await page.getByRole('link', { name: 'Open the page' }).press('Enter'); await at('Live');
+  });
+  await runner.check('words you wrote by hand stay when the other version changes, also after you went back to both', async () => {
+    two('Words'); await open('Words'); await button('Put together').press('Enter');
+    await page.fill('.tw-hand', 'My own words.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
+    fs.writeFileSync(file(`Words.${COPY}.md`), theirs.replace('Seven', 'Ten')); await page.waitForTimeout(1000);
+    await button('Put together').press('Enter'); must((await page.inputValue('.tw-hand')) === 'My own words.', 'they are gone');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('what you write by hand is not thrown away when the page was settled elsewhere', async () => {
+    two('Settled'); await open('Settled'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Only here.');
+    fs.unlinkSync(file(`Settled.${COPY}.md`)); await page.waitForTimeout(600); await button('Keep this').press('Enter');
+    await page.waitForFunction(() => /Your words are still here/.test(document.querySelector('#toast').textContent)); must((await page.inputValue('.tw-hand')) === 'Only here.', 'they are gone');
+    must(read('Settled.md') === mine, 'the page was written over');
+  });
+  await runner.check('when it is settled and then parts again, both come back', async () => {
+    two('Again'); await open('Again'); fs.unlinkSync(file(`Again.${COPY}.md`)); await page.getByRole('link', { name: 'Open the page' }).waitFor();
+    two('Again'); await page.waitForSelector('.tw-fork');
+  });
+  await runner.check('when the last one in the archive is settled elsewhere, the page and the tab know', async () => {
+    const all = dir => fs.readdirSync(dir, { recursive: true }).map(x => path.join(dir, String(x))).filter(x => /sync-conflict/.test(x)), copies = () => all(path.join(srv.archiveDir, 'memory')).concat(all(path.join(srv.archiveDir, 'notes')));
+    two('Last'); await open('Last'); for (const x of copies()) fs.unlinkSync(x);
+    await page.getByRole('link', { name: 'Open the page' }).waitFor(); await page.getByRole('link', { name: 'Open the page' }).press('Enter'); await at('Last');
+    await page.waitForSelector('a#two', { state: 'detached' });
   });
   await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
 } catch (e) {

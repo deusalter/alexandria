@@ -84,6 +84,7 @@ try {
     await open(`library/${work.id}/details`);
   });
   await runner.check('Esc closes what lies over the details first, and Skip goes to the first field', async () => {
+    await page.locator('#det-title').waitFor(); // the Library is fetched after the start, and Skip goes to what is there
     await page.locator('#skip').focus(); await page.keyboard.press('Enter'); ok(await page.evaluate(() => document.activeElement.id) === 'det-title', 'not the first field'); await page.keyboard.press('Escape');
     await page.keyboard.press('h'); await page.locator('#hand').waitFor(); await page.keyboard.press('Escape'); await page.locator('#hand').waitFor({ state: 'hidden' }); ok(await page.locator('#det-title').isVisible(), 'the details closed too');
   });

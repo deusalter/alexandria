@@ -27,6 +27,7 @@ function formatStateSnapshot(state) {
   if (state.lastOpen) snap.lastOpen = state.lastOpen;
   if (Array.isArray(state.motifs) && state.motifs.length > 0) snap.motifs = state.motifs;
   if (state.graphName) snap.graphName = state.graphName;
+  if (Array.isArray(state.pictures) && state.pictures.length > 0) snap.pictures = state.pictures.slice(0, 40);
   if (typeof state.graphDescription === 'string' && state.graphDescription.trim()) {
     snap.graphDescription = state.graphDescription.trim().slice(0, 1200);
   }
@@ -154,6 +155,7 @@ export function buildConversationPrompt({
     hasVerb('passages.gather') ||
     hasVerb('thread.follow') ||
     hasVerb('page.fold') ||
+    hasVerb('morning.compose') ||
     hasVerb('library.group');
   const rearrangeExamples = hasAnyArchiveVerb
     ? ' ("put what I wrote about X beside this chapter", "show me the three chapters where the argument turns", "which of my notes contradict this page", "lay out everything I have on solitude, oldest first", "make the graph show only what touches this essay", "make it look like a winter sky")'
@@ -196,6 +198,7 @@ export function buildConversationPrompt({
       if (hasVerb('passages.gather')) hints.push('compare passages or contradicting notes side by side -> passages.gather');
       if (hasVerb('thread.follow')) hints.push('trace turning chapters or lay out items on a topic in order -> thread.follow');
       if (hasVerb('page.fold')) hints.push('fold a chapter to key paragraphs -> page.fold');
+      if (hasVerb('morning.compose')) hints.push('what the morning page begins with and holds -> morning.compose');
       hints.push("sort/filter Notes, Agents' memory, or Discoveries -> list.arrange");
       hints.push(
         hasVerb('library.group')

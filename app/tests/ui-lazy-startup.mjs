@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Lazy startup (ui/js/loader.js): at open only the worn theme and the opening screen are fetched. No screen may
 // stand without a stylesheet it needs, and no change of theme may show a page whose sheet is not here yet.
+/* global CSSStyleSheet */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -43,6 +44,8 @@ const missing = page => page.evaluate(async () => {
       for (const rule of rules) {
         if (rule.cssRules?.length) walk(rule.cssRules);
         if (!rule.selectorText) continue;
+        const lit = /::highlight\(([\w-]+)\)/.exec(rule.selectorText);
+        if (lit && !CSS.highlights.has(lit[1])) continue; // paints nothing until something lights it
         const selector = rule.selectorText.replace(/::[\w-]+(\([^)]*\))?|:(hover|focus-visible|focus-within|focus|active)\b/g, '');
         try { if (document.querySelector(selector)) found.push(`${link.dataset.lazy}: ${rule.selectorText}`); } catch { /* a pseudo-element alone */ }
       }
@@ -60,7 +63,8 @@ try {
   await runner.check('opening the Library fetches the worn theme and the Library, and nothing of the other screens', async () => {
     const got = re => first.asked.filter(p => re.test(p));
     assert.deepEqual(got(/themes\/[^/]+\/theme\.css$/), ['/ui/themes/mordant/theme.css']);
-    assert.deepEqual(got(/\/(reader|studio|desk|vendor\/codemirror)\//), []);
+    // Small parts of the reader and of the desk may come with the start: the morning page and what stands in every screen need them.
+    assert.deepEqual(got(/\/(studio|vendor\/codemirror)\/|\/desk\/(?!(sentences|withheld|passage)\.js)|\/reader\/index\.js$/), []);
     assert.deepEqual(got(/js\/places\/(reader|studio|settings|sources|export)\.js$/), []);
     const blocking = await first.page.evaluate(() => performance.getEntriesByType('resource')
       .find(e => e.name.endsWith('themes/mordant/theme.css')).renderBlockingStatus);
@@ -69,7 +73,7 @@ try {
   await first.ctx.close();
 
   const screens = ['library', 'morning', `reader/${work}`, 'studio', 'human-memory', 'agent-memory', 'discovery', 'graph', // side by side needs an agent's table: ui-arrange opens it
-    'settings', 'settings/agents', `export/${manuscript}`, 'bring-in', 'sources', `questions/${manuscript}`, 'versions/none', 'days/memory/notes/none'];
+    'settings', 'settings/agents', `export/${manuscript}`, 'bring-in', 'sources', `questions/${manuscript}`, 'versions/none', 'days/memory/notes/none', 'days', 'settings/archive', 'errands', 'two/none'];
   await runner.check('every screen opened straight away has the sheets it needs', async () => {
     const bare = [];
     for (const address of screens) {
@@ -101,6 +105,22 @@ try {
     await ctx.close();
   });
 
+  await runner.check('the frame’s own parts have their looks from the start, and any screen but the first waits for every sheet', async () => {
+    const { ctx, page } = await open('#library');
+    // The tab that says a page has two versions is the frame's: it stands on any screen.
+    assert.equal(await page.evaluate(() => {
+      const tab = Object.assign(document.createElement('p'), { id: 'two' });
+      document.getElementById('main').before(tab);
+      const stands = getComputedStyle(tab).position;
+      tab.remove();
+      return stands;
+    }), 'fixed');
+    await page.evaluate(() => window.AX.go('#studio'));
+    await drawn(page, 'studio');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('link[data-lazy^="css/"]')].filter(l => !l.sheet).map(l => l.dataset.lazy)), []);
+    await ctx.close();
+  });
+
   await runner.check('a screen that does not say what it needs still works', async () => {
     const { ctx, page } = await open('#library');
     await page.evaluate(async () => {
@@ -110,6 +130,19 @@ try {
     });
     await page.waitForSelector('.plain-screen', { state: 'attached' });
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('link[data-lazy]')].filter(l => !l.sheet).length), 0);
+    await ctx.close();
+  });
+
+  await runner.check('a screen whose sheet index.html does not list gets it when opened', async () => {
+    const { ctx, page } = await open('#library');
+    await page.evaluate(async () => {
+      const { places } = await import('/ui/js/places/index.js');
+      const mount = main => { const p = document.createElement('p'); p.className = 'plain-screen'; main.append(p); };
+      places.gathered = { css: ['quick-note'], load: async () => ({ mount }) };
+      window.AX.go('#gathered');
+    });
+    await page.waitForSelector('.plain-screen', { state: 'attached' });
+    assert.ok(await page.evaluate(() => document.querySelector('link[href="css/quick-note.css"]')?.sheet.cssRules.length));
     await ctx.close();
   });
 
@@ -149,13 +182,20 @@ try {
 
   await runner.check('a screen that could not be fetched comes by itself once it can', async () => {
     const { ctx, page } = await open('#library');
+    // Ask is shut where no agent is installed, as on the machines at GitHub.
+    await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] }));
     let down = true;
-    await page.route(/js\/mind\/movein\.js/, route => (down ? route.abort() : route.continue()));
+    await page.route(/js\/places\/your-memory\.js/, route => (down ? route.abort() : route.continue()));
+    await page.click('#ask');
+    const field = page.locator('.dl-dock textarea, .dl-dock input, .dl-dock [contenteditable]').first();
+    await field.fill('a question not yet sent');
+    const typed = () => field.evaluate(el => el.value ?? el.textContent);
     await page.evaluate(() => window.AX.go('#human-memory'));
     await page.waitForSelector('#main > .err');
     await page.evaluate(() => { window.blank = 0; const main = document.getElementById('main'); new MutationObserver(() => { if (!main.firstChild) window.blank++; }).observe(main, { childList: true }); });
     await page.evaluate(() => new Promise(r => setTimeout(r, 4500)));
     assert.equal(await page.evaluate(() => window.blank), 0, 'what it says stays while it is asked for again');
+    assert.equal(await typed(), 'a question not yet sent', 'what you typed beside it stays');
     down = false;
     await page.waitForSelector('.page.mind');
     await ctx.close();
@@ -190,7 +230,8 @@ try {
       await page.evaluate(h => window.AX.go(h), '#' + address);
       await drawn(page, address.split('/')[0]);
     }
-    assert.deepEqual(asked.slice(before).filter(p => /\.(js|css)$/.test(p) && !/^\/api\/|wash|hyphen/.test(p)), []); // the paint worker and word-breaking are read as they are used
+    // A screen may still fetch a part of itself as it is used; its module and its sheets have come.
+    assert.deepEqual(asked.slice(before).filter(p => /\/js\/places\/[^/]+\.js$|\.css$/.test(p)), []);
     await ctx.close();
   });
 

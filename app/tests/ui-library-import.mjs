@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, importEpubApi, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-epub-'));
@@ -55,12 +55,14 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector('.lib-picker', { state: 'attached', timeout: 6000 });
     await page.evaluate(() => { window.__noReloadSentinel = 'alive'; });
+    const over = page.waitForEvent('requestfailed', { predicate: r => r.url().endsWith('/api/import/events'), timeout: 20000 }); // the page stops listening when all is added
     await page.locator('.lib-picker').first().setInputFiles(epub1);
     await page.waitForFunction(() => !document.querySelector('.lib-start') && document.querySelector('.lib-title'), undefined, { timeout: 10000 });
     const title = await page.locator('.lib-title').innerText();
     if (!title.includes('Northern Soundings')) throw new Error('Expected Northern Soundings, got: ' + title);
     const sentinel = await page.evaluate(() => window.__noReloadSentinel);
     if (sentinel !== 'alive') throw new Error('Page reloaded during import');
+    await over; // the next book is one of its own, and not the second of these
   });
 
   // 4. Drag-and-drop second EPUB onto Library
@@ -76,7 +78,7 @@ try {
     await page.waitForFunction(() => {
       const el = document.querySelector('.lib-title');
       return el && el.textContent.includes('Second Voyage');
-    }, { timeout: 10000 });
+    }, undefined, { timeout: 10000 });
   });
 
   // 5. Reload Library and confirm imported books persist
@@ -85,6 +87,20 @@ try {
     await page.waitForSelector('.lib-title', { timeout: 6000 });
     const count = await page.evaluate(() => window.ALEXANDRIA.works.length);
     if (count !== 2) throw new Error(`Expected 2 works after reload, got ${count}`);
+  });
+
+  // Books of one day, in the order they came
+  await runner.check('by date added, the books of one day stand as they came', async () => {
+    const book = (title, line) => createSampleEpub({ title, author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'Chapter I', body: [line] }] });
+    for (const title of ['Zebra Shoals', 'Middle Water', 'Anchor Bay']) await importEpubApi(srv.baseUrl, book(title, title + ' lay under fog until the bells of the evening boat.'), title + '.epub');
+    const shelf = async () => {
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' });
+      await page.waitForFunction(() => document.querySelectorAll('.shelf [role=option]').length === 5);
+      await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name: 'by date added' }).click();
+      return page.evaluate(() => [...document.querySelectorAll('.shelf [role=option]')].sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(b => ALEXANDRIA.works.find(w => 'book-' + w.id === b.id).title));
+    };
+    const want = ['The Northern Soundings', 'The Second Voyage', 'Zebra Shoals', 'Middle Water', 'Anchor Bay'].join();
+    const got = (await shelf()).join(); if (got !== want) throw new Error('They stand as ' + got);
   });
 
   // 6. Theme & state persistence across reload
