@@ -19,8 +19,9 @@ export function measured(rows) {
 export const high = (size, longest) => Math.sqrt(size / Math.max(1, longest));
 export const round = (from) => from ? Math.min(1, .3 + .175 * Math.sqrt(from - 1)) : 0;
 
+const has = new WeakSet(); // a place that is drawn twice before this file is here asks twice for the same leaf
 export function range(main) {
-  const leaf = main.querySelector('.nts > .nt-leaf'); if (!leaf) return;
+  const leaf = main.querySelector('.nts > .nt-leaf'); if (!leaf || has.has(leaf)) return; has.add(leaf);
   const root = document.documentElement, here = () => leaf.isConnected && root.dataset.theme === 'proof';
   let list = null, count = 0, all = null, sheet = null, seen = null, soon = 0;
 
@@ -54,7 +55,7 @@ export function range(main) {
   }
   const later = () => { clearTimeout(soon); soon = setTimeout(draw, 60); };
   const watch = new MutationObserver(look), light = new MutationObserver(() => here() ? draw() : stop()), size = new ResizeObserver(later);
-  function stop() { watch.disconnect(); light.disconnect(); size.disconnect(); clearTimeout(soon); clear(); }
+  function stop() { has.delete(leaf); watch.disconnect(); light.disconnect(); size.disconnect(); clearTimeout(soon); clear(); }
   watch.observe(leaf, { childList: true, subtree: true }); watch.observe(main, { childList: true }); light.observe(root, { attributeFilter: ['data-light', 'data-theme'] });
   document.fonts.ready.then(later); look();
 }
