@@ -170,3 +170,14 @@ export function roam(row, choose) {
 /** The yes to a question that has just come up, perhaps in the place of another: the second half of a double click is no yes. */
 export function unread(yes) { yes.style.pointerEvents = 'none'; setTimeout(() => { yes.style.pointerEvents = ''; }, 600); return yes; }
 export function markChoice(row, id) { row.querySelectorAll('[role=radio]').forEach(b => { const is = b.dataset.id === id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; }); }
+
+/** A page with nothing on it yet, standing in a large drawing of the theme's own, which comes when it is there (nothing.js).
+    name: its heading, in words or as an element. ways: what can be done, the first of them the one that counts. */
+export function nothing(name, ...ways) {
+  const title = name.nodeType ? name : h('h1', null, name), acts = h('div', { class: 'no-ways' }, ways.flat().filter(Boolean));
+  const el = h('div', { class: 'nothing', 'data-empty': 'true' }, h('div', { class: 'no-words' }, title, acts));
+  import('./nothing.js').then(m => m.picture(el, title, acts)).catch(e => console.error('nothing', e));
+  return el;
+}
+/** On a page with only a few lines, the drawing alone, in the room below them: from their left edge, or the window's, when wide. */
+export const below = (lines, name, wide = false) => { import('./nothing.js').then(m => lines.isConnected && m.under(lines, name, wide)).catch(e => console.error('nothing', e)); };

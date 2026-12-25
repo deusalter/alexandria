@@ -36,6 +36,7 @@ kit.registerTheme({
   reading: 'The book is set in type. Your words stand in relief, in earth ink, on the right. An agent’s words are white letters bitten out of its own ground: Prussian and stippled for Claude Code, green-black and ruled for Codex, madder and blotted for Antigravity. A dotted edge is an inference. On the shelf, what grows from a spine is how much you have marked it.',
   slots: {
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     shelf(el, ctx) { shelf(el, ctx); if (!ctx.plate) washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
     ornament(el, ctx) { if (!['graph', 'library'].includes(ctx.surface)) washes(el); },
     // Page furniture: one vine down the outside of your margin, a leaf at every note that stands in it.

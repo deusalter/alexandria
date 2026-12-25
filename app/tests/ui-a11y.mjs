@@ -182,7 +182,7 @@ try {
     ['studio', `#studio/${msId}/01`, '.writing-page .cm-content'],
     ['export', `#export/${msId}`, '.page'],
     ['bring-in', '#bring-in', '.page'],
-    ['errands', '#errands', '.page h1, .mind-empty h1'],
+    ['errands', '#errands', '.page h1'],
     ['sources', '#sources', '.page'],
     ['questions', `#questions/${msId}`, '.page'],
     ['human-memory', '#human-memory', '.page.nts'],
@@ -291,7 +291,7 @@ try {
     const samplePlaces = [
       ['library', '#library', '.page.library'],
       ['reader', `#reader/${ch1}`, '.page.reader .blk'],
-      ['discovery', '#discovery', '.page.finds h1, .mind-empty h1'],
+      ['discovery', '#discovery', '.page.finds h1, .nothing h1'],
       ['settings', '#settings', '.page.settings .look'],
     ];
     for (const [key, hash, sel] of samplePlaces) {
