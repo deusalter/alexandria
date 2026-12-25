@@ -19,15 +19,19 @@ export async function ownTime(context) {
 
 export const hasOwnTime = (page) => asked.has(page);
 
-/** So many milliseconds go by, and what the page does in them is done. */
+/** So many milliseconds go by, and what the page does in them is done. What it asks for is answered before the clock goes
+    on, as if the server were quick: nothing in the page grows impatient because a check is in a hurry. */
 export async function pass(page, ms) {
-  const open = asked.get(page);
+  const open = asked.get(page), end = Date.now() + 20000;
   if (!open) throw new Error('this page has no time of its own: ownTime(context) first');
-  for (let quiet = 0, end = Date.now() + 20000; quiet < 2;) { // twice: what an answer set going has its time as well
-    for (let gone = 0; gone < ms; gone += STEP) await page.clock.fastForward(Math.min(STEP, ms - gone));
-    await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
-    if (!open.size) quiet++;
-    else if (Date.now() > end) throw new Error('never answered: ' + [...open].map((r) => r.url()).join(', '));
-    else { quiet = 0; ms = Math.min(ms, 50); await new Promise((r) => setTimeout(r, 20)); }
-  }
+  const answered = async () => {
+    for (let any = true; any;) {
+      await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
+      any = open.size > 0;
+      if (any && Date.now() > end) throw new Error('never answered: ' + [...open].map((r) => r.url()).join(', '));
+      if (any) await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  await answered();
+  for (let gone = 0; gone < ms; gone += STEP) { await page.clock.fastForward(Math.min(STEP, ms - gone)); await answered(); }
 }

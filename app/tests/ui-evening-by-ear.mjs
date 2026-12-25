@@ -49,16 +49,16 @@ function note(what, lines, says) {
   for (const s of [says].flat().filter(Boolean)) if (!lines.some((l) => s.test(l))) throw new Error(`${what}: never heard ${s}. Heard: ${lines.join(' | ') || 'nothing'}`);
   return lines;
 }
-async function press(key, says, more) {
-  const kept = ear.kept.length, lines = await ear.press(key, QUIET);
-  if (more && !lines.some((l) => more.test(l))) lines.push(...await said(more));
+async function press(key, says, more, real = false) {
+  const kept = ear.kept.length, lines = await ear.press(key, { ...QUIET, real });
+  if (more && !lines.some((l) => more.test(l))) lines.push(...await said(more, real));
   return note(`You press ${key}.${ear.kept.length > kept ? ' (Your screen reader keeps this key until you are in focus mode.)' : ''}`, lines, says);
 }
 // Waits for something that comes from the server, and then for quiet.
-async function said(until) {
+async function said(until, real = false) {
   const lines = [];
   for (const end = Date.now() + patient(10000); ;) {
-    lines.push(...await ear.said(QUIET));
+    lines.push(...await ear.said({ ...QUIET, real }));
     if (!until || lines.some((l) => until.test(l)) || Date.now() > end) return lines;
   }
 }
@@ -83,11 +83,11 @@ await check('the library and a book: found, opened and read by ear', async () =>
   await type('phaedrus', /Phaedrus Plato/, /Phaedrus Plato/);
   await rest();
   await press('Enter', /Reader · Phaedrus/, /Reader · Phaedrus/);
-  await rest();
-  // With motion on the page slides, and where you are is said once it has come to rest.
+  // With motion on the page slides, and where you are is said once it has come to rest: that takes its own time.
+  await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(900); // letters that come during the slide set the page anew, and it stays where it was
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const from = await page.locator('.read-n').textContent(), turned = await press('Space', /Page \d+ of \d+/, /Page \d+ of/);
-  await rest(); await page.waitForFunction((was) => document.querySelector('.read-n').textContent !== was, from); // the slide itself takes its own time
+  const from = await page.locator('.read-n').textContent(), turned = await press('Space', /Page \d+ of \d+/, /Page \d+ of/, true);
+  await page.waitForTimeout(900);
   const now = await page.locator('.read-n').textContent();
   if (now === from || !turned.some((l) => new RegExp(`Page ${now}(\\D|$)`).test(l))) throw new Error(`turned from ${from} to ${now}, and heard ${turned.join(' | ')}`);
   await page.emulateMedia({ reducedMotion: 'reduce' });
