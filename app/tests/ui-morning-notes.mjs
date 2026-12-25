@@ -31,6 +31,12 @@ try {
     await p.context().close();
   });
 
+  await runner.check('an older day of yours has its date for its name, and a title only where it says more than the date', async () => {
+    const p = await start('2027-03-01T08:00:00Z', '#library'), got = await p.evaluate(async () => { const { earlier } = await import('/ui/js/morning.js'), content = 'He kept two books, and only one of them was for the Board to read.';
+      return ['', '2026-05-02', 'Saturday 2 May 2026', 'The estuary'].map((title) => { const { name, part } = earlier([{ id: 'h-2026-05-02', date: '2026-05-02', title, content }], []); return [/\b2\b/.test(name) && /May/.test(name), part]; }); });
+    assert.deepEqual(got, [[true, ''], [true, ''], [true, ''], [true, 'The estuary']]); await p.context().close();
+  });
+
   let first;
   await runner.check('at the very first start the Library opens; the next morning an older note has the page, as it stands and with its name, and opens', async () => {
     let p = await start('2027-03-01T08:00:00Z'); assert.equal(await surface(p), 'library'); await kept((s) => s.opened === '2027-03-01', 'the day was not kept'); await p.context().close();

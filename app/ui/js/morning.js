@@ -187,10 +187,10 @@ export function passageIn(text) {
   return long(ended, 14) || long(ended, 8) || long(other.filter(s => !/[:,;–—-]$/.test(s)), 12) || '';
 }
 /** The first of some notes that has such a passage. not: what stands on the page already, as a question or as what you wrote last. */
-function earlier(notes, not) {
+export function earlier(notes, not) {
   for (const { id, date: d, title, content } of notes) {
     const words = !not.includes(id) && passageIn(content), path = id.startsWith('note:') && id.slice(5); if (!words) continue;
-    if (!path) return { kind: 'note', id, words, href: '#human-memory/' + id, name: date(d), part: !title || title === longDate(d) ? '' : title };
+    if (!path) return { kind: 'note', id, words, href: '#human-memory/' + id, name: date(d), part: calledOf({ title, date: d }) };
     return { kind: 'note', id, words, href: toNote(path), name: title === d ? date(d) : title, part: d && !title.includes(d) ? date(d) : '' };
   }
   return null;
