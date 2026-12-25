@@ -54,11 +54,14 @@ await check('they are counted before, and stand in the book after, with your not
 await check('later only what is new comes, also when the book is here already, and only of the books you chose', async () => {
   await fs.rm(library, { recursive: true });
   await calibreLibrary(library, [book('Harbour Light', { marks: [...MARKS, { text: 'was quiet when' }] }), book('Tide Bell', { marks: [{ text: LINE }] })]);
+  const fresh = async () => (await dryRunCalibreLibrary(archive, { folder: library })).books.map((b) => b.newHighlights);
+  assert.deepEqual(await fresh(), [1, 1], 'and they are counted before');
   await runCalibreImport(archive, { folder: library, bookIds: [1] });
   assert.equal((await over(archive)).at(-1).highlights.placed, 1);
   assert.equal((await marksOf(archive)).length, 4);
   const none = await runCalibreImport(archive, { folder: library, bookIds: [] });
   assert.deepEqual([none.enqueued, none.highlights], [0, 0]);
+  assert.deepEqual(await fresh(), [0, 1]);
 });
 
 closeImportQueue(archive);
