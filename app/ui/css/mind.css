@@ -204,7 +204,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-note .mk-you { font-size: var(--t-3); line-height: 1.55; }
 .db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-1); }
 .db-quote q { display: block; quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ink-soft); text-wrap: balance; }
-.db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
+.db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; overflow-wrap: anywhere; }
 .db-from:hover { text-decoration: underline; }
 .nts .db-do, .nts .db-do .live-note-acts:not([hidden]) { display: flex; align-items: baseline; gap: var(--s-3); flex-wrap: nowrap; }
 .nts .db-do .live-note-acts { flex: none; } .nts .db-do .db-from { min-width: 0; overflow-wrap: anywhere; } /* a long name breaks, and what can be done stays beside its first line */

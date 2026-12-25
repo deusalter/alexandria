@@ -362,6 +362,8 @@ try {
     must(JSON.stringify(order) === '[[true,true],[false,false]]', 'they do not stand as you read them, under the name of their chapter: ' + JSON.stringify(order));
     const named = await page.evaluate(() => ALEXANDRIA.works[0].title);
     must((await page.textContent('.db-note .db-from')).startsWith(named), 'it does not say which book they are from');
+    const over = await page.locator('.db-note > .db-from').first().evaluate(from => { const was = from.textContent; from.textContent = 'Lanterns'.repeat(50); const over = from.scrollWidth - from.clientWidth; from.textContent = was; return over; });
+    must(over <= 0, `a name without a space runs ${over} px out of the day`);
     await page.locator('.db-from', { hasText: named }).waitFor(); // and you can see it
     await row.locator('.db-quote').click();
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
