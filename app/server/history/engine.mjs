@@ -19,6 +19,7 @@ import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
 import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
+import { forgetRenames, namesOfNote, nameThen, wentElsewhere } from './renamed.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
@@ -152,12 +153,14 @@ const chapterInfo = (msId, ch, now, manifests) => ({ msId, chNum: Number(ch.n), 
  * The page a path stands for: `{ relPath, chapter, others }`. A chapter keeps its days under every name it had, and a file
  * of yours beside the chapters may have one of these names before or after it. A file that is there and that no chapter has
  * is itself. For a name that is gone, the newest of them that had it is the one that is meant. `chapter` is null for any
- * other page, and `others` are the chapters that had its name.
+ * other page, and `others` are the chapters that had its name. A note that was renamed has `names`, and the time of each.
  */
 async function pageOf(archiveDir, relPath, manifests = null) {
   const clean = normalizePosix(relPath);
   const [area, msId, name, ...more] = clean.split('/');
   const page = { relPath: clean, chapter: null, others: [] };
+  const names = await namesOfNote(archiveDir, clean, (p) => safeStat(safeResolve(archiveDir, ...p.split('/'))));
+  if (names) page.names = names;
   if (area !== 'manuscripts' || !isManuscriptId(msId) || !name?.toLowerCase().endsWith('.md') || more.length) return page;
   const key = pageKey(clean);
   const isIt = (file) => lower(file) === lower(name); // the Studio changes capitals, and says nothing of it
@@ -195,7 +198,8 @@ async function pageOf(archiveDir, relPath, manifests = null) {
 }
 
 /** The file a page was on a day. For a page that was not there it is null, or a path that this day does not have. */
-async function pathOnDay(archiveDir, manifest, { relPath, chapter, others }) {
+async function pathOnDay(archiveDir, manifest, { relPath, chapter, others, names }) {
+  if (names) return nameThen(names, manifest.at);
   if (chapter) return chapterPathOnDay(archiveDir, manifest, chapter);
   for (const info of others) if (await wasOnDay(archiveDir, manifest, info, relPath)) return null;
   return relPath;
@@ -305,10 +309,10 @@ const wasOnDay = async (archiveDir, manifest, chapter, relPath) =>
  */
 async function copiesOf(archiveDir, manifests, page) {
   const { relPath, chapter, others } = page;
-  if (!chapter && !others.length) return { paths: [relPath], shared: new Set(), own: new Set(), theirs: new Set() };
+  if (!chapter && !others.length && !page.names) return { paths: [relPath], shared: new Set(), own: new Set(), theirs: new Set() };
   const [, folder] = relPath.split('/');
-  const names = chapter ? [...(await daysOf(archiveDir, chapter)).names].map((name) => chapterPath(chapter.msId, name)) : [];
-  const here = chapter?.now ? pageKey(chapterPath(chapter.msId, chapter.file)) : null;
+  const names = chapter ? [...(await daysOf(archiveDir, chapter)).names].map((name) => chapterPath(chapter.msId, name)) : (page.names || []).map((n) => n.name);
+  const here = chapter?.now ? pageKey(chapterPath(chapter.msId, chapter.file)) : page.names ? pageKey(relPath) : null;
   const paths = [...new Set([relPath, ...names])];
   const keys = new Set(paths.map(pageKey));
   const shared = new Set(others.length ? [pageKey(relPath)] : []);
@@ -326,7 +330,7 @@ async function copiesOf(archiveDir, manifests, page) {
   for (const p of names) {
     if (pageKey(p) !== here && (await safeStat(safeResolve(archiveDir, ...p.split('/'))))) shared.add(pageKey(p));
   }
-  return { paths, shared, own, theirs };
+  return { paths, shared, own, theirs, ...(page.names ? { names: page.names } : {}) };
 }
 
 /** Whether a copy in the trash is one of this page: true, false, or null when another page had the name and no day its words. */
@@ -1597,6 +1601,8 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
       await atomicWriteJson(safeResolve(daysDir, fname), updated);
       updatedSnapshots += 1;
     }
+    const named = pages.flatMap((page) => page.names?.lines || []);
+    if (named.length) await forgetRenames(base, named);
     // stuck: kept copies of what was forgotten that are still on the disk
     const gone = await finishForgetting(base, [rec, ...earlier], manifests, manifests._unreadable);
     let { removedObjects, freedBytes } = gone;
@@ -1861,7 +1867,7 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
     // proves nothing: `01-research.md` may be a file of yours beside chapter 1.
     const { chapter } = await pageOf(base, clean);
     if (chapter?.now) return chapterPath(chapter.msId, chapter.file);
-    return clean;
+    return noteNow(base, clean);
   }
   if (typeof ref !== 'string' || !ref.trim()) {
     throw httpError(400, 'path or ref is required.');
@@ -1869,7 +1875,7 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
   const r = ref.trim();
 
   if (r.startsWith('note:')) {
-    return normalizePosix(`memory/notes/${r.slice(5)}`);
+    return noteNow(base, normalizePosix(`memory/notes/${r.slice(5)}`));
   }
   if (r.startsWith('ms-') && r.includes('/')) {
     const [msId, chStr] = r.split('/');
@@ -1900,6 +1906,15 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
     return normalizePosix(`notes/${r}.jsonl`);
   }
   throw httpError(400, `Unsupported ref "${r}". Pass ?path= instead.`);
+}
+
+/** A name that a note had leads to the note, unless another has it or had it after that one. */
+async function noteNow(archiveDir, relPath) {
+  const there = (p) => safeStat(safeResolve(archiveDir, ...p.split('/')));
+  const went = await wentElsewhere(archiveDir, relPath);
+  if (!went || (await there(relPath)) || !(await there(went.relPath))) return relPath;
+  const again = (await readAllSnapshotManifests(archiveDir)).some((m) => m.at > went.since && m.files.some((f) => pageKey(f.path) === pageKey(relPath)));
+  return again ? relPath : went.relPath;
 }
 
 function parseTrashTimestampIso(tsStr) {
@@ -1977,7 +1992,8 @@ async function listTrashVersionsForPath(archiveDir, copies) {
     if (text === null) continue;
     const tsIso = parseTrashTimestampIso(rawTs);
     if (!tsIso) continue;
-    const its = isCopyOf(copies, e.name, sha256Buf(buf));
+    const then = copies.names && nameThen(copies.names, tsIso); // of a note it is known what it was called when the copy was made
+    const its = copies.names ? Boolean(then && trashFilenameMatchesRelPath(e.name, then)) : isCopyOf(copies, e.name, sha256Buf(buf));
     if (its === false || (its === null && !trashFilenameMatchesRelPath(e.name, relPath))) continue; // listed under its own name
     items.push({
       id: `trash:${e.name}`,
