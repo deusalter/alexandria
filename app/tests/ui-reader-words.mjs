@@ -14,8 +14,8 @@ chapter.blocks[i].text = RAIN + text; chapter.blocks[1].text = 'Of this nothing 
 
 /** What is lit when you come to an address, and what the foot of the page says. */
 async function comes(hash) {
-  const p = await t.page('#library', { ready: '.page.library' }); await p.evaluate(() => { window.lit = []; const set = Highlight.prototype.add; Highlight.prototype.add = function (r) { window.lit.push(r.toString().replaceAll('\u00ad', '')); return set.call(this, r); }; });
-  await p.evaluate((h) => AX.go(h), hash); await p.waitForSelector('.book .blk.came, .book .flash, .read-foot.saying'); return { p, lit: await p.evaluate(() => window.lit), said: await p.evaluate(() => document.querySelector('.read-foot.saying .read-status')?.textContent || '') };
+  const p = await t.page('#library', { ready: '.page.library' }); await p.evaluate(() => { window.lit = []; window.told = []; new MutationObserver(() => { const x = document.querySelector('.read-foot.saying .read-status')?.textContent; if (x && !window.told.includes(x)) window.told.push(x); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); const set = Highlight.prototype.add; Highlight.prototype.add = function (r) { window.lit.push(r.toString().replaceAll('\u00ad', '')); return set.call(this, r); }; });
+  await p.evaluate((h) => AX.go(h), hash); await p.waitForSelector('.book .blk.came, .book .flash, .read-foot.saying'); return { p, lit: await p.evaluate(() => window.lit), said: await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(() => r(window.told.join(' ')), 60)))) };
 }
 await t.together([
   () => check('a passage is lit at its words, though a sentence stands before them now', async () => { const { p, lit, said } = await comes(inBook(link)); ok(lit.includes(WORDS), JSON.stringify(lit)); equal(said, '', 'nothing to say'); ok(await p.evaluate((b) => { const r = document.querySelector(`[data-block="${b}"]`).getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }, BLOCK), 'in sight'); }),
