@@ -432,5 +432,7 @@ const checks = [
     }
   }),
 ];
-await Promise.all([0, 1, 2, 3].map(async () => { while (checks.length) await checks.shift()(); }));
+// A suite has five minutes: every second one of these belongs to ui-studio-more, which calls this file for them.
+const other = +new URL(import.meta.url).searchParams.has('more'), mine = checks.filter((_, i) => i % 2 === other);
+await Promise.all([0, 1, 2, 3].map(async () => { while (mine.length) await mine.shift()(); }));
 await t.finish();
