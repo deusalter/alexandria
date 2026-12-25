@@ -134,7 +134,7 @@ export function mount(main, route, ctx) {
   const page = h('div', { class: 'page morning even' }, sheet);
   const name = h('h1', { class: 'mn-day' }, new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(now).replace(',', ''));
   main.append(page); sheet.append(name);
-  let gone = false;
+  let gone = false, stop = () => {}; // the drawing, once it is there
   // Where you stopped: the last place you were in, whatever it was.
   const onward = () => { const left = leftOff(); ctx.go(left && !/^#library\b/.test(left) ? left : page.querySelector('.mn-reading, .mn-writing')?.getAttribute('href') || '#library'); };
   // The page an agent made for today while you were away is laid once, signed, and one Step back leaves the app's own.
@@ -158,7 +158,7 @@ export function mount(main, route, ctx) {
     });
     const [lead, ...rest] = things, first = made.things[0], under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     Object.assign(page.dataset, { lead: formOf(first), side: made.side, rest: rest.length });
-    const drawing = month(page, sheet, now, made.side);
+    const drawing = month(page, sheet, now, made.side); stop = drawing.stop;
     sheet.append(lead, under);
     // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the line under it: a passage that leads or was found
     // ends sooner, a mark and its note too, and of a long sentence of yours the end is shown.
@@ -211,5 +211,5 @@ export function mount(main, route, ctx) {
   ctx.onKey(['ArrowRight', 'ArrowDown', 'j'], () => step(1));
   ctx.onKey(['ArrowLeft', 'ArrowUp', 'k'], () => step(-1));
   ctx.onKey(['Enter'], onward);
-  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
+  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); stop(); } };
 }

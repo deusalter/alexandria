@@ -24,7 +24,7 @@ function wrote(now, say) {
   });
 }
 
-/** Lays it into the sheet. now: the day. Returns what draws it, and what takes its height away while the words are laid out. */
+/** Lays it into the sheet. now: the day. Returns what draws it, what takes its height away while the words are laid out, and what stops it when the page is left. */
 export function month(page, sheet, now, side) {
   const el = h('div', { class: 'mn-month', 'aria-hidden': 'true' }), day = now.getDate(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(); let drawn = '', written = null;
   page.style.setProperty('--grown', (day - 1) / (days - 1)); sheet.prepend(el);
@@ -44,9 +44,9 @@ export function month(page, sheet, now, side) {
     drawn = key; if (kept?.key === key) el.replaceChildren(...kept.parts); else { el.replaceChildren(); slot('month', el, ctx); kept = { key, parts: [...el.childNodes] }; } el.classList.add('is-drawn');
     if (store.get('month.seen', '') !== now.toDateString()) { store.set('month.seen', now.toDateString()); el.classList.add('is-new'); } // today's piece comes to it before your eyes, once
   };
-  const again = () => requestAnimationFrame(() => document.fonts.ready.then(draw)), stop = on('theme', () => { if (el.isConnected) again(); else stop(); });
+  const again = () => requestAnimationFrame(() => document.fonts.ready.then(draw)), stop = on('theme', again);
   document.fonts.ready.then(() => wrote(now, days => { written = days; draw(); }));
-  return { draw, flatten };
+  return { draw, flatten, stop };
 }
 
 /** In how many lines so many pieces stand largest in a box. of: how large a piece may be with so many lines and so many in each. */
