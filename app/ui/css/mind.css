@@ -396,14 +396,18 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mg .mg-page.short .mg-in, .mg .on-it-goes:not(.short) :is(.mg-title, .mg-in) { display: none; }
 .mg .on-it-goes .mg-say { margin-top: 0; }
 .mg path.of-book { stroke: var(--ground-soft); }
+.mg-strand { display: block; width: calc(100% + 16 * var(--u)); margin: calc(-2 * var(--u)) calc(-8 * var(--u)) calc(4 * var(--u)); overflow: visible; color: var(--ground-ink); }
+.mg-draft :is(ol, p) { margin: 0; padding: 0; list-style: none; font: var(--t-3)/1.45 var(--f-you); font-variant-numeric: oldstyle-nums; }
+.mg-draft i { display: inline-block; min-width: calc(22 * var(--u)); font-style: normal; color: var(--ground-soft); }
+.mg-draft a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mg-more, .mg-link { justify-content: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
 /* What only names this note is not a link yet: the line is under what you press, and goes to the words after. */
 .mg-named u { text-decoration: none; }
 .mg-link { text-decoration-line: underline; text-decoration-color: var(--p-you); text-underline-offset: 3px; }
 .mg-named > a { display: block; }
 .mg-named > a:hover .mg-by { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.mg svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
-.mg path { fill: none; stroke: var(--p-you); stroke-width: 1; opacity: .7; }
+.mg > svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.mg > svg path { fill: none; stroke: var(--p-you); stroke-width: 1; opacity: .7; }
 .wl.lit { background: var(--wash-2); text-decoration-thickness: 2px; }
 .ns-file { padding: var(--s-5); display: grid; place-items: center; min-height: 0; }
 .is-pdf > .ns-head { max-width: calc(760 * var(--u)); }
