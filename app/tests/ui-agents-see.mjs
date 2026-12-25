@@ -286,6 +286,22 @@ try {
     equal(await sent.count(), count + 9, 'One row for it');
   });
 
+  await check('in a small window every name stands together, clear of what is beside it, and the line under the open part is as long as the part', async () => {
+    await start();
+    const wrong = () => page.evaluate(async () => {
+      const html = document.documentElement, was = html.dataset.theme, out = [], end = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
+      for (const t of [...document.querySelectorAll('link[href*="themes/"]')].map((l) => /themes\/([\w-]+)\/theme\.css/.exec(l.getAttribute('href'))?.[1]).filter(Boolean)) {
+        html.dataset.theme = t; await document.fonts.ready; await new Promise((r) => requestAnimationFrame(r));
+        for (const e of document.querySelectorAll('.set-agents .set-line > .set-name')) { const words = end(e), tall = words.height / parseFloat(getComputedStyle(e).fontSize); if (!words.width) continue; if (tall > 2.9) out.push(`${t} ${innerWidth}: ${e.textContent} is ${Math.round(words.height)} high`); if (words.right > e.nextElementSibling.getBoundingClientRect().left - 4) out.push(`${t} ${innerWidth}: ${e.textContent} runs into what is beside it`); }
+        for (const e of document.querySelectorAll('.see-open .see-agent')) { const words = end(e), box = e.getBoundingClientRect(); if (words.width && (words.right > box.right + 1 || words.height / parseFloat(getComputedStyle(e).fontSize) > 2)) out.push(`${t} ${innerWidth}: ${e.textContent} has no room`); }
+      }
+      html.dataset.theme = was; return out;
+    });
+    const off = () => page.evaluate(() => { const a = document.querySelector('.set-nav a.on'), line = a?.querySelector('svg g'); return line ? Math.abs(line.getBoundingClientRect().width - a.querySelector('svg').getBoundingClientRect().width) : 1e3; });
+    for (const width of [1090, 900, 700, 1600]) { await page.setViewportSize({ width, height: 800 }); equal(await wrong(), [], 'Names'); await waitForCondition(async () => await off() < 24, `${width} wide the line is not as long as the part`); }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await check('no script failed', () => equal(errors, [], 'Errors'));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(finish() ? 1 : 0);
