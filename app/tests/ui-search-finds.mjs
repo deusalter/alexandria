@@ -67,6 +67,23 @@ try {
     await type('lantern quay'); await make.click(); await opened('lantern quay'); await type('"lantern on the quay"'); ok(!await make.isVisible(), 'a phrase in quotation marks is no name');
     await type('bosun lamp hook'); ok(!await make.isVisible() && await page.locator('.fi-none').count() === 1, 'offered twice when nothing was found'); await type(''); ok(!await make.isVisible(), 'offered without a name'); await type('bosun lamp hook'); await page.keyboard.press('Enter'); await opened('bosun lamp hook'); await writes('bosun lamp hook', 'Bent, but it holds.');
   });
+  await runner.check('a question of yours, a claim under it and a source are found by their words, and each opens where it stands', async () => {
+    const project = (await post('/api/scholar/projects', { title: 'Who kept the light?' })).project.id, line = async (body) => (await post(`/api/scholar/projects/${project}/notes`, body)).note.id;
+    await line({ kind: 'question', title: 'Who came first?' }); const q = await line({ kind: 'question', title: 'Who filled the paraffin tank?' }), c = await line({ kind: 'claim', title: 'The boy did, on Sundays.', parentId: q });
+    await line({ kind: 'evidence', title: 'Two gallons, says the ledger.', parentId: c }); await line({ kind: 'claim', title: 'It was the widow.', parentId: q, proposedBy: 'claude' });
+    await post('/api/scholar/sources', { type: 'book', title: 'Harbour Dues', author: [{ family: 'Pellworm', given: 'Ada' }], issued: { 'date-parts': [[1901]] } }); await post('/api/scholar/sources/from-work/' + work, {});
+    const shown = () => page.locator('.fi-see').innerText(), under = (name) => page.locator('.fi-group').allTextContents().then((all) => ok(all.includes(name), 'not under ' + name + ': ' + all));
+    const comes = async (words, first) => { await type(words); await page.waitForFunction((f) => document.querySelector('#finder .fi-hit')?.innerText.replace(/\s+/g, ' ').includes(f), first).catch(async () => { throw new Error(`${words}: ${(await rows()).join(' / ') || 'nothing'}`); }); };
+    await comes('paraffin', 'Who filled the paraffin tank? Who kept the light?'); await under('Questions'); ok(/The boy did, on Sundays\./.test(await shown()), 'its claims do not stand beside it: ' + await shown());
+    ok(await page.locator('.fi-see .fi-text').evaluateAll((all) => all.map((p) => p.dataset.agent || (p.classList.contains('mk-you') ? 'you' : '')).join()) === 'you,claude', 'whose they are is not said');
+    await comes('widow', 'It was the widow. Claude, Who filled the paraffin tank?');
+    await comes('sundays', 'The boy did, on Sundays. Who filled the paraffin tank?'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'The boy did, on Sundays.'); ok(await at() === '#questions/' + project, 'the address: ' + await at());
+    await comes('gallons', 'Two gallons, says the ledger. The boy did'); await page.keyboard.press('Escape');
+    await comes('paraffin', 'Who filled'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'Who filled the paraffin tank?'); // from the same page
+    await comes('pellworm', 'Harbour Dues Ada Pellworm, 1901'); await under('Sources'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#sources\//.test(location.hash) && document.querySelector('#main')?.innerText.includes('Harbour Dues'));
+    ok((await type('long quay')).filter((r) => /Long Quay/.test(r)).length === 1, 'a book in the Library stands twice: ' + (await rows()).join(' / '));
+    await type('bollard'); await line({ kind: 'question', title: 'Which bollard held?' }); await page.waitForFunction(() => /Which bollard held/.test(document.querySelector('.fi-list').innerText)); await page.keyboard.press('Escape');
+  });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

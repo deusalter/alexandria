@@ -16,7 +16,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 
 const host = document.getElementById('finder');
-const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Chapters', 4], ['yours', 'Yours', 4], ['notes', 'Notes', 4], ['marked', 'Marked', 4], ['agents', 'Agents', 3], ['words', 'In books', Infinity]]; // and how many of each at first
+const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Chapters', 4], ['yours', 'Yours', 4], ['notes', 'Notes', 4], ['marked', 'Marked', 4], ['questions', 'Questions', 4], ['sources', 'Sources', 4], ['agents', 'Agents', 3], ['words', 'In books', Infinity]]; // and how many of each at first
 // A name with Arabic or Hebrew in it keeps to itself (\u2068 … \u2069), or it would draw the number after it to its other side.
 const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
@@ -47,6 +47,19 @@ function gather() {
   for (const s of A.summons) add({ group: 'agents', name: s.prompt, under: joined([(s.two || [s.agent]).map(agentName).join(', '), date(s.date)]), hash: s.two ? '#two/' + s.id : s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, run: () => showQuestion(s.id), asked: true, agent: s.two ? null : s.agent, text: paras(s.response) });
   for (const x of out) { x.folded = fold([x.name, x.short, x.group === 'yours' || x.group === 'notes' || x.group === 'marked' ? '' : x.under].filter(Boolean).join(' ')); x.inside = x.text.map(fold); }
   return out.filter(x => x.hash || x.run);
+}
+/* Your questions with the claims under them, and your sources: asked for each time Search is opened. What was here stands until then. */
+let studied = [];
+async function study() {
+  const { lines, sources } = await api('GET', '/api/scholar/for-search'), by = new Map(lines.map(n => [n.project.id + ' ' + n.id, n])), under = new Map(), said = agent => (agent ? agentName(agent) : null);
+  for (const n of lines) { const up = n.project.id + ' ' + n.parentId; if (by.has(up)) under.set(up, [...(under.get(up) || []), { words: n.title, agent: n.agent }]); }
+  const out = lines.map(n => {
+    const key = n.project.id + ' ', draft = n.project.manuscriptId && A.get(n.project.manuscriptId), over = by.get(key + n.parentId)?.title || draft?.title || n.project.title;
+    return { group: 'questions', name: n.title, under: joined([said(n.agent), over]), hash: `#questions/${encodeURIComponent(draft ? draft.id : n.project.id)}?at=${encodeURIComponent(n.id)}`, asked: !n.agent, you: !n.agent, agent: n.agent, text: n.text.flatMap(paras), below: under.get(key + n.id), folded: fold(n.title) };
+  });
+  for (const s of sources) if (!s.workId || !A.get(s.workId)) out.push({ group: 'sources', name: s.title, under: joined([s.author, s.year]), hash: '#sources/' + encodeURIComponent(s.id), text: s.text.flatMap(paras), folded: fold([s.title, s.author, s.year].join(' ')) }); // that of a book in the Library is found as the book
+  for (const x of out) x.inside = x.text.map(fold);
+  studied = out; if (searching() && field.value.trim()) look(false);
 }
 /** What you can do: the places, and the commands. */
 const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () => go('#' + p.id) })), ...commands().filter(c => !c.id.startsWith('go.') && c.id !== 'search').map(c => ({ name: c.name, key: c.keys && c.keys.at(-1), run: () => c.run() }))]
@@ -155,7 +168,7 @@ function find(typed) {
   const terms = termsOf(typed), loose = terms.map(t => ({ ...t, whole: false })), hits = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
   if (!terms.length) { cancelAsking(); return { terms, hits, count: () => 0 }; }
   if (!things) things = gather();
-  for (const x of [...things, ...doable()]) {
+  for (const x of [...things, ...studied, ...doable()]) {
     if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: at === 0 ? 0 : 1 }); continue; }
     const i = x.quiet ? -1 : x.inside ? x.inside.findIndex(p => holds(p, terms)) : -1;
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2, ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
@@ -411,6 +424,7 @@ function show(x, failed = false) {
   const words = around ? around.map((b, i) => (others.length ? excerpt(b.text, 300, 700) : i || !x.block ? b.text : excerpt(b.text, 300))) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
   see.append(...[header(),
     x.drawn, ...(x.drawn ? [] : words).map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
+    ...(x.below || []).map(b => h('p', { class: 'fi-text' + (b.agent ? '' : ' mk-you'), 'data-agent': b.agent || null }, text(b.words))),
     first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
     besides.length ? listOf(besides) : null].filter(Boolean));
   see.scrollTop = at; const rest = see.querySelector('.fi-places'); // as many of the other places as you had come past
@@ -448,6 +462,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
   host.append(h('div', { class: 'fi-field' }, field, make, clear, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   look(); field.focus(); field.select();
+  study().catch(e => console.error(e));
   lastNotes().then(got => { recent = got; if (searching() && !terms.length) look(false); }).catch(() => {});
 
   field.addEventListener('input', () => {
@@ -486,4 +501,5 @@ host.addEventListener('keydown', e => {
 // What is in the archive changed: it is gathered again when it is next asked.
 // So did your notes, maybe by the last words you wrote before you came here: an Enter already pressed still counts.
 for (const what of ['archive:changed', 'notes:changed']) on(what, () => { const enter = wanted, got = asked.get(typed); if (!searching()) stood = null; else if (got) stood = { words: typed, got }; cancelAsking(); things = null; asked.clear(); if (searching()) { look(false); wanted = enter; } }); // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
+on('elsewhere', ({ changes }) => { if (searching() && (!changes || changes.some(c => c.kind === 'research'))) study().catch(e => console.error(e)); });
 on('manuscripts:changed', () => { things = null; if (searching()) look(false); });
