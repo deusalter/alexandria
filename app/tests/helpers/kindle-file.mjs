@@ -93,9 +93,13 @@ function table(kinds, rows, words = []) {
   const tagx = Buffer.concat([ascii('TAGX'), u32(12 + (kinds.length + 1) * 4, 1), Buffer.from([...kinds.flatMap((k) => [...k, 0]), 0, 0, 0, 1])]);
   const head = (count, idxt) => { const b = Buffer.alloc(192); b.write('INDX', 0, 'latin1'); b.writeUInt32BE(192, 4); b.writeUInt32BE(idxt, 20); b.writeUInt32BE(count, 24); return b; };
   const entries = rows.map((r) => Buffer.concat([Buffer.from([r.name.length]), ascii(r.name), Buffer.from([r.control]), ...r.values.map(forward)]));
-  let at = 192;
-  const starts = entries.map((e) => { const s = at; at += e.length; return s; });
-  const records = [Buffer.concat([head(1, 192 + tagx.length), tagx, ascii('IDXT')]), Buffer.concat([head(rows.length, at), ...entries, ascii('IDXT'), u16(...starts)])];
+  const some = [];
+  for (let i = 0; i === 0 || i < entries.length; i += 1000) some.push(entries.slice(i, i + 1000));
+  const records = [Buffer.concat([head(some.length, 192 + tagx.length), tagx, ascii('IDXT')]), ...some.map((list) => {
+    let at = 192;
+    const starts = list.map((e) => { const s = at; at += e.length; return s; });
+    return Buffer.concat([head(list.length, at), ...list, ascii('IDXT'), u16(...starts)]);
+  })];
   if (words.length) records.push(Buffer.concat(words.flatMap((w) => [forward(w.length), w])));
   return records;
 }
@@ -179,9 +183,10 @@ export const olderKindle = (book) => database([...olderRecords(book), ascii('\xe
 
 /**
  * The newer kind. pages: [{ skeleton: '…|…', pieces: ['…', …] }], the pieces stand where the bar is.
+ * `again`: how often the tables name the whole text once more, as pages and as files.
  * In the text {{piece:3:name}} is a link to the element with this id in piece 3, {{flow:1:text/css}} and {{pic:1}} are files.
  */
-function newerRecords({ pages, flows = [], title, contents = [], guide = [], pictures = [], packing = 'palm', trailing = 3, ...rest }) {
+function newerRecords({ pages, flows = [], title, contents = [], guide = [], pictures = [], packing = 'palm', trailing = 3, again = {}, ...rest }) {
   const five = (n, width) => n.toString(32).toUpperCase().padStart(width, '0');
   const all = pages.flatMap((p) => p.pieces);
   const offOf = (n, id) => { const i = Buffer.from(fill(all[n], true)).indexOf(`id="${id}"`); return i < 0 ? 0 : Buffer.from(fill(all[n], true)).lastIndexOf('<', i); };
@@ -206,6 +211,7 @@ function newerRecords({ pages, flows = [], title, contents = [], guide = [], pic
       at += bytes.length;
     }
   }
+  for (let i = 0; i < (again.pages || 0); i++) skeletons.push({ name: `SKEL${String(pages.length + i).padStart(10, '0')}`, control: 10, values: [0, 0, 0, text.length, 0, text.length] });
   const parts = [text, ...flows.map((f) => Buffer.from(fill(f)))];
   const whole = Buffer.concat(parts);
   const { records, dictionary, compression } = textRecords(whole, packing, trailing);
@@ -220,7 +226,7 @@ function newerRecords({ pages, flows = [], title, contents = [], guide = [], pic
   if (guide.length) put('guide', table([[1, 1, 1], [6, 2, 2]], guide.map((g) => ({ name: g.type, control: 3, values: [0, g.piece, 0] })), [ascii('x')]));
   put('pictures', pictures);
   let end = 0;
-  put('fdst', [Buffer.concat([ascii('FDST'), u32(12, parts.length), ...parts.map((p) => { const line = u32(end, end + p.length); end += p.length; return line; })])]);
+  put('fdst', [Buffer.concat([ascii('FDST'), u32(12, parts.length + (again.files || 0)), ...parts.map((p) => { const line = u32(end, end + p.length); end += p.length; return line; }), ...Array.from({ length: again.files || 0 }, () => u32(0, text.length))])]);
   return [firstRecord({ text: whole, records, compression, version: 8, codepage: 65001, title, exth: said(rest), trailing, encryption: rest.encryption, at }), ...records, ...more];
 }
 export const newerKindle = (book) => database([...newerRecords(book), ascii('\xe9\x8e\r\n')], { name: book.title.replace(/[^\w]+/g, '_') });

@@ -9,7 +9,7 @@ import { closeArchiveIndex } from '../server/archive.mjs';
 import { resolveCheck, runCheck } from '../server/check/index.mjs';
 import { runCalibreImport } from '../server/import/calibre.mjs';
 import { importBuffer, detectImportFormat } from '../server/import/index.mjs';
-import { epubFromMobi } from '../server/import/mobi.mjs';
+import { epubFromMobi, importMobiFile } from '../server/import/mobi.mjs';
 import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { calibreLibrary, picture } from './helpers/calibre-library.mjs';
@@ -154,6 +154,7 @@ await check('a plain text for the Palm keeps its paragraphs', async () => {
 // ---------- not reading them ----------
 
 await check('a protected book says so, another kind says so, and nothing of them stays', async () => {
+  assert.equal(said(() => epubFromMobi(bothKindles(older, { ...newer, encryption: 2 })))?.message, 'This Kindle file is protected against copying and cannot be opened here.');
   const shut = 'This Kindle file is protected against copying and cannot be opened here.';
   const other = 'This kind of Kindle file cannot be read here. MOBI and AZW3 can.';
   const archive = path.join(root, 'closed');
@@ -190,7 +191,7 @@ await check('damaged files, cut off or with wrong bytes, end in a plain sentence
       broken.push(copy);
     }
   }
-  const plain = /^(?:This Kindle file is (?:damaged and cannot be read|protected against copying and cannot be opened here)|This Kindle file holds more text than can be read safely|This kind of Kindle file cannot be read here\. MOBI and AZW3 can|File is not a Kindle book)\.$/;
+  const plain = /^(?:This Kindle file is (?:damaged and cannot be read|protected against copying and cannot be opened here)|This Kindle file holds more than can be read safely|This kind of Kindle file cannot be read here\. MOBI and AZW3 can|File is not a Kindle book)\.$/;
   const heard = { read: 0, damaged: 0 };
   let slowest = 0;
   const readable = [];
@@ -211,6 +212,39 @@ await check('damaged files, cut off or with wrong bytes, end in a plain sentence
   }
 });
 
+await check('a small file that names one place thousands of times is refused at once, and a long one is read soon', async () => {
+  const much = { status: 413, message: 'This Kindle file holds more than can be read safely.' };
+  const soon = (bytes, what) => { const start = performance.now(); const err = said(() => epubFromMobi(bytes)); assert.ok(performance.now() - start < 2500, `${what}: ${Math.round(performance.now() - start)} ms`); return err; };
+  const long = { ...newer, packing: 'none', pages: [page('One', `<h2 id="c1">Chapter 1. The Quay</h2>${'<p>The boats lay still.</p>'.repeat(4000)}`)], contents: [], guide: [] };
+  assert.deepEqual(soon(newerKindle({ ...long, again: { pages: 2500 } }), 'pages'), much);
+  assert.deepEqual(soon(newerKindle({ ...long, again: { files: 3000 } }), 'files'), much);
+  const plain = { ...older, packing: 'none', contents: [] };
+  assert.deepEqual(soon(olderKindle({ ...plain, html: `<html><body>${'<p>Still.</p><mbp:pagebreak/>'.repeat(6000)}</body></html>` }), 'page breaks'), much);
+  assert.equal(soon(newerKindle({ ...long, more: Array.from({ length: 30000 }, () => [105, 'Tides']) }), 'words about the book'), null);
+  assert.equal(soon(olderKindle({ ...plain, html: `<html><body>${'<blockquote>'.repeat(40000)}<a {{end}}>link</a>[[end]]</body></html>` }), 'quotations'), null);
+  const places = 20000;
+  assert.equal(soon(olderKindle({ ...plain, html: `<html><body>${' '.repeat(places)}<p>${Array.from({ length: places }, (_, i) => `<a filepos=${12 + i}>x</a>`).join('')}</p></body></html>` }), 'places'), null);
+});
+
+await check('what a Kindle file can say in another way: signs in its contents, empty links, other quotation marks', async () => {
+  const list = older.html.replace('<a {{quay}}>Chapter 1. The Quay</a>', '<a href="" {{quay}}>The Quay &mdash; Caf&eacute; &amp; Pier</a>').replace('<img recindex="00002"', '<img src="" recindex="00002"');
+  const first = await read(olderKindle({ ...older, html: list, contents: [] }), 'harbour.mobi');
+  assert.equal(first.work.toc[0].label, 'The Quay — Café & Pier', JSON.stringify(first.work.toc));
+  assert.ok(first.chapters.some((c) => c.blocks.some((b) => b.type === 'image' || b.src)), 'the picture is there');
+  const pages = newer.pages.map((p) => ({ ...p, pieces: p.pieces.map((s) => s.replace(/href="(\{\{piece[^"]*)"/g, "href='$1'").replace('Except for the cat.</p>', 'Except for the cat.</p >')) }));
+  const second = await read(newerKindle({ ...newer, pages }), 'harbour.azw3');
+  assert.deepEqual(second.chapters[0].footnotes.map((f) => [f.mark, ...f.paragraphs]), [['1', 'Except for the cat.']]);
+  theLight(second.chapters[1]);
+});
+
+await check('a book in the archive\'s own folders is read from there', async () => {
+  const archive = path.join(root, 'inside');
+  await fs.mkdir(path.join(archive, 'inbox'), { recursive: true });
+  await fs.writeFile(path.join(archive, 'inbox', 'harbour.mobi'), olderKindle(older));
+  assert.equal((await importMobiFile(archive, 'inbox/harbour.mobi')).work.title, 'The Harbour Book');
+  await assert.rejects(importMobiFile(archive, '../outside.mobi'), { statusCode: 403 });
+});
+
 await check('a chapter and a picture that are lost come back from the Kindle file kept beside the book', async () => {
   for (const [bytes, name] of [[olderKindle(older), 'harbour.mobi'], [newerKindle(newer), 'harbour.azw3']]) {
     const { archive, dir } = await read(bytes, name);
@@ -223,6 +257,12 @@ await check('a chapter and a picture that are lost come back from the Kindle fil
     assert.deepEqual(items.map((i) => i.fix.kind), ['book'], name + ': ' + JSON.stringify(items));
     await resolveCheck(archive, { id: items[0].id });
     for (const [i, f] of lost.entries()) assert.ok(were[i].equals(await fs.readFile(f)), name + ': ' + path.basename(f));
+    // The Kindle file itself, changed and then gone.
+    const kept = path.join(dir, 'source' + path.extname(name));
+    await fs.writeFile(kept, 'CORRUPTED');
+    assert.deepEqual((await look()).items.map((i) => i.code), ['book'], name + ': a changed file is named');
+    await fs.rm(kept);
+    assert.deepEqual((await look()).items.map((i) => i.code), ['book'], name + ': a file that is gone is named');
     closeNoteIndex(archive);
     await closeArchiveIndex(archive);
   }

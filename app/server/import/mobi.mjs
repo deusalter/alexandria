@@ -5,14 +5,21 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
+import { textContent } from 'domutils';
+import { parseDocument } from 'htmlparser2';
 
-import { httpError } from './common.mjs';
+import { httpError, safeResolve } from './common.mjs';
 import { importEpubBuffer } from './epub.mjs';
-import { IMPORT_LIMITS, resolveSafeImportPath } from '../import-guard.mjs';
+import { IMPORT_LIMITS } from '../import-guard.mjs';
 
 const NONE = 0xffffffff;
 const damaged = () => httpError(400, 'This Kindle file is damaged and cannot be read.');
 const shut = () => httpError(400, 'This Kindle file is protected against copying and cannot be opened here.');
+const tooMuch = () => httpError(413, 'This Kindle file holds more than can be read safely.');
+/** Tables can name one place many times, so that a small file becomes a large one: every sum has an end. */
+const upTo = (most) => { let sum = 0; return (n) => { if ((sum += n) > most) throw tooMuch(); }; };
+/** How many of these, which stand in order, begin at a place or before it. */
+const countTo = (list, place, begins = (x) => x.at) => { let [low, high] = [0, list.length]; while (low < high) { const mid = (low + high) >> 1; if (begins(list[mid]) <= place) low = mid + 1; else high = mid; } return low; };
 const otherKind = () => httpError(400, 'This kind of Kindle file cannot be read here. MOBI and AZW3 can.');
 const xml = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const base32 = (s) => parseInt(s, 32);
@@ -61,7 +68,8 @@ function headerOf(records, at) {
     for (let n = r.readUInt32BE(exthAt + 8); n > 0 && pos + 8 <= r.length; n--) {
       const [type, size] = [r.readUInt32BE(pos), r.readUInt32BE(pos + 4)];
       if (size < 8 || pos + size > r.length) break;
-      head.exth.set(type, [...(head.exth.get(type) || []), r.subarray(pos + 8, pos + size)]);
+      if (!head.exth.has(type)) head.exth.set(type, []);
+      head.exth.get(type).push(r.subarray(pos + 8, pos + size));
       pos += size;
     }
   }
@@ -74,8 +82,9 @@ const numberIn = (head, type) => { const b = head.exth.get(type)?.[0]; return b 
 // ---------- the text ----------
 
 /** PalmDOC: a byte is itself, begins a run of bytes, points back, or is a space and a letter. */
+const room = Buffer.alloc(65536);
 function unpackPalmDoc(src) {
-  const out = Buffer.alloc(65536);
+  const out = room;
   let n = 0;
   for (let i = 0; i < src.length && n < out.length - 10;) {
     const c = src[i++];
@@ -89,7 +98,7 @@ function unpackPalmDoc(src) {
       for (let k = (pair & 7) + 3; k > 0; k--, n++) out[n] = out[n - back];
     }
   }
-  return out.subarray(0, n);
+  return Buffer.from(out.subarray(0, n));
 }
 
 const MOST_IN_RECORD = 1024 * 1024; // a record holds 4096 bytes of text, or a little more
@@ -110,6 +119,7 @@ function huffReader(records, { huff, huffCount }) {
     max.push((book.readUInt32BE(limits + (bits - 1) * 8 + 4) + 1) * 2 ** (32 - bits) - 1);
   }
   const words = [];
+  const unpacked = upTo(IMPORT_LIMITS.maxTotalParsedHtmlBytes);
   for (let r = huff + 1; r < huff + huffCount; r++) {
     const cdic = records[r];
     if (!cdic || cdic.toString('latin1', 0, 4) !== 'CDIC') throw damaged();
@@ -136,8 +146,8 @@ function huffReader(records, { huff, huffCount }) {
       if (bit > end) return Buffer.concat(out);
       const word = words[Math.floor((top - code) / 2 ** (32 - bits))];
       if (!word) throw damaged();
-      if (!word.plain) { word.plain = true; word.bytes = unpack(word.bytes, depth + 1); }
-      if ((size += word.bytes.length) > MOST_IN_RECORD) throw damaged();
+      if (!word.plain) { word.plain = true; word.bytes = unpack(word.bytes, depth + 1); unpacked(word.bytes.length); }
+      if ((size += word.bytes.length) > MOST_IN_RECORD || out.length > MOST_IN_RECORD) throw damaged();
       out.push(word.bytes);
     }
   };
@@ -164,11 +174,11 @@ function textOf(records, head) {
   const unpack = head.compression === 1 ? (b) => b : head.compression === 2 ? unpackPalmDoc : head.compression === 17480 ? huffReader(records, head) : null;
   if (!unpack) throw damaged();
   const parts = [];
-  let size = 0;
+  const more = upTo(IMPORT_LIMITS.maxTotalParsedHtmlBytes);
   for (let i = 1; i <= head.textRecords; i++) {
     if (!records[head.at + i]) throw damaged();
     const part = unpack(withoutTrailing(records[head.at + i], head.trailing || 0));
-    if ((size += part.length) > IMPORT_LIMITS.maxTotalParsedHtmlBytes) throw httpError(413, 'This Kindle file holds more text than can be read safely.');
+    more(part.length);
     parts.push(part);
   }
   return Buffer.concat(parts);
@@ -178,6 +188,8 @@ function textOf(records, head) {
 
 const forward = (b, at) => { let v = 0; let n = 0; for (; n < 5 && at + n < b.length;) { const c = b[at + n++]; v = v * 128 + (c & 0x7f); if (c & 0x80) break; } return [v, n]; };
 
+const MOST_IN_TABLE = 1_000_000; // rows and values
+const MOST_IN_WORDS = 2000; // the bytes of one line of the contents
 /** A table: [{ name, tags: Map(number -> values) }], and the words its entries point to. */
 function tableOf(records, at) {
   const meta = records[at];
@@ -189,6 +201,7 @@ function tableOf(records, at) {
   const kinds = [];
   for (let p = tagx + 12; p < tagx + tagsEnd; p += 4) kinds.push({ tag: meta[p], each: meta[p + 1], mask: meta[p + 2], end: meta[p + 3] === 1 });
   const rows = [];
+  const more = upTo(MOST_IN_TABLE);
   const count = meta.readUInt32BE(24);
   for (let r = at + 1; r <= at + count; r++) {
     const data = records[r];
@@ -211,9 +224,10 @@ function tableOf(records, at) {
       for (const { tag, each, times, bytes } of asked) {
         const values = [];
         const stop = bytes === undefined ? null : p + bytes;
-        while (stop === null ? values.length < times * each : p < stop) { const [v, used] = forward(data, p); if (!used) throw damaged(); p += used; values.push(v); }
+        while (stop === null ? values.length < times * each : p < stop) { const [v, used] = forward(data, p); if (!used) throw damaged(); p += used; values.push(v); more(1); }
         tags.set(tag, values);
       }
+      more(1);
       rows.push({ name: data.subarray(start + 1, control), tags });
     }
   }
@@ -221,7 +235,7 @@ function tableOf(records, at) {
     const b = records[at + count + 1 + Math.floor(offset / 0x10000)];
     if (!b) return null;
     const [length, used] = forward(b, offset % 0x10000);
-    return b.subarray((offset % 0x10000) + used, (offset % 0x10000) + used + length);
+    return b.subarray((offset % 0x10000) + used, (offset % 0x10000) + used + Math.min(length, MOST_IN_WORDS));
   };
   return { rows, words };
 }
@@ -229,6 +243,7 @@ function tableOf(records, at) {
 /** The contents of the book: [{ label, level, pos } or, in the newer kind, { label, level, piece, off }]. */
 function contentsOf(records, head, decode) {
   const { rows, words } = tableOf(records, head.ncx ?? NONE);
+  if (rows.length > IMPORT_LIMITS.maxEntries) throw tooMuch();
   return rows.map(({ tags }) => {
     const label = tags.has(3) ? words(tags.get(3)[0]) : null;
     return { label: label ? decode(label).trim() : '', level: tags.get(4)?.[0] || 0, pos: tags.get(1)?.[0], piece: tags.get(6)?.[0], off: tags.get(6)?.[1] };
@@ -257,12 +272,14 @@ function picturesOf(records, heads) {
 const PAGE_BREAK = /<\s*(?:mbp:)?pagebreak\b[^>]*>(?:\s*<\/\s*(?:mbp:)?pagebreak\s*>)?/gi;
 
 // Margins are quotations in quotations here. A line that is only a link is not a quotation.
-const ONLY_A_LINK = /(?:<blockquote\b[^<>]*>\s*)+(<a\b[^<>]*\bhref=[^<>]*>(?:(?!<\/?(?:blockquote|a)\b)[\s\S]){1,400}?<\/a>)\s*(?:<\/blockquote\s*>\s*)+/gi;
+const ONLY_A_LINK = /(?<!<blockquote\b[^<>]*>\s*)(?:<blockquote\b[^<>]*>\s*)+(<a\b[^<>]*\bhref=[^<>]*>(?:(?!<\/?(?:blockquote|a)\b)[\s\S]){1,400}?<\/a>)\s*(?:<\/blockquote\s*>\s*)+/gi;
+const HREF = /\bhref\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi;
+const SRC = /\bsrc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi;
 const plainly = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&(?:nbsp|#160);/g, ' ').replace(/&amp;/g, '&').replace(/[^\p{L}\p{N}&]+/gu, ' ').trim().toLowerCase();
 
 /** The older kind knows no headings: a line in large letters is one when the contents call the place by its words. */
 function withHeadings(html, names) {
-  return html.replace(/((?:<span id="p\d+"><\/span>\s*)*<span id="p(\d+)"><\/span>\s*)<(p|div|blockquote)\b[^>]*>((?:(?!<\/?(?:p|div|blockquote|table|img)\b)[\s\S]){1,2000}?)<\/\3\s*>/gi, (all, anchor, p, tag, inside) => {
+  return html.replace(/(?<!<span id="p\d+"><\/span>\s*)((?:<span id="p\d+"><\/span>\s*)*<span id="p(\d+)"><\/span>\s*)<(p|div|blockquote)\b[^>]*>((?:(?!<\/?(?:p|div|blockquote|table|img)\b)[\s\S]){1,2000}?)<\/\3\s*>/gi, (all, anchor, p, tag, inside) => {
     const name = names.get(Number(p));
     return name && plainly(inside) === plainly(name.label) ? `${anchor}<h${Math.min(6, name.level + 2)}>${inside}</h${Math.min(6, name.level + 2)}>` : all;
   });
@@ -280,6 +297,7 @@ function oldBook(raw, contents, pictures, decode) {
   });
   const cuts = [0];
   for (const m of text.matchAll(PAGE_BREAK)) cuts.push(m.index);
+  if (cuts.length > IMPORT_LIMITS.maxEntries) throw tooMuch();
   cuts.push(text.length);
   const pages = [];
   const pageOf = new Map();
@@ -306,7 +324,7 @@ function oldBook(raw, contents, pictures, decode) {
   if (!listed.length) {
     // Without a table, the page of contents is one.
     const n = guide.find((g) => g.type === 'toc')?.href.match(/(\d+)\.xhtml/)?.[1];
-    listed = [...(pages[n - 1]?.html || '').matchAll(/<a\b[^>]*\bfilepos\s*=\s*["']?(\d+)[^>]*>([\s\S]*?)<\/a>/gi)].map((m) => ({ label: decode(Buffer.from(m[2].replace(/<[^>]*>/g, ''), 'latin1')).replace(/\s+/g, ' ').trim(), level: 0, href: to(Number(m[1])), coded: true })).filter((e) => e.label);
+    listed = [...(pages[n - 1]?.html || '').matchAll(/<a\b[^>]*\bfilepos\s*=\s*["']?(\d+)[^>]*>([\s\S]*?)<\/a>/gi)].map((m) => ({ label: textContent(parseDocument(decode(Buffer.from(m[2], 'latin1')))).replace(/\s+/g, ' ').trim(), level: 0, href: to(Number(m[1])) })).filter((e) => e.label);
   }
   const names = new Map(listed.filter((c) => c.href).map((c) => [Number(c.href.split('#p')[1]), c]));
   return {
@@ -315,10 +333,10 @@ function oldBook(raw, contents, pictures, decode) {
     pages: pages.map(({ html }, i) => {
       const body = html
         .replace(/<\?xml[^>]*>|<!DOCTYPE[^>]*>|<\/?(?:html|body)\b[^>]*>|<head\b[^>]*>[\s\S]*?<\/head\s*>|<guide\b[^>]*>[\s\S]*?<\/guide\s*>/gi, '')
-        .replace(/<a\b([^>]*?)\bfilepos\s*=\s*["']?(\d+)["']?([^>]*)>/gi, (_, a, p, b) => `<a${a}href="${to(Number(p)) ? '../' + to(Number(p)) : ''}"${b}>`)
+        .replace(/<a\b([^>]*?)\bfilepos\s*=\s*["']?(\d+)["']?([^>]*)>/gi, (_, a, p, b) => `<a${a.replace(HREF, '')}href="${to(Number(p)) ? '../' + to(Number(p)) : ''}"${b.replace(HREF, '')}>`)
         .replace(/<a\s*>\s*<\/a\s*>/gi, '') // where a place was: many of them make a table look like a list of links
         .replace(ONLY_A_LINK, '<p>$1</p>')
-        .replace(/<img\b([^>]*?)\brecindex\s*=\s*["']?(\d+)["']?([^>]*)>/gi, (_, a, n, b) => (pictures[Number(n) - 1] ? `<img${a}src="../${pictures[Number(n) - 1].name}"${b}>` : ''));
+        .replace(/<img\b([^>]*?)\brecindex\s*=\s*["']?(\d+)["']?([^>]*)>/gi, (_, a, n, b) => (pictures[Number(n) - 1] ? `<img${a.replace(SRC, '')}src="../${pictures[Number(n) - 1].name}"${b.replace(SRC, '')}>` : ''));
       return { name: file(i + 1), html: `<html><head><meta charset="utf-8"/></head><body>${withHeadings(decode(Buffer.from(body, 'latin1')), names)}</body></html>` };
     }),
     others: [],
@@ -329,27 +347,38 @@ function oldBook(raw, contents, pictures, decode) {
 
 function newBook(raw, records, head, contents, pictures, decode) {
   let flows = [raw];
+  // Every byte of the text stands in one flow, and in one page.
+  const more = upTo(Math.min(raw.length * 4 + 65536, IMPORT_LIMITS.maxTotalParsedHtmlBytes * 2));
+  const cut = upTo(IMPORT_LIMITS.maxTotalParsedHtmlBytes * 8);
   const fdst = records[head.fdst];
   if (head.fdst !== NONE && fdst?.toString('latin1', 0, 4) === 'FDST') {
     const at = fdst.readUInt32BE(4);
-    flows = Array.from({ length: fdst.readUInt32BE(8) }, (_, i) => raw.subarray(fdst.readUInt32BE(at + i * 8), fdst.readUInt32BE(at + i * 8 + 4)));
+    const count = fdst.readUInt32BE(8);
+    if (count > IMPORT_LIMITS.maxEntries) throw tooMuch();
+    flows = Array.from({ length: count }, (_, i) => raw.subarray(fdst.readUInt32BE(at + i * 8), fdst.readUInt32BE(at + i * 8 + 4)));
+    for (const flow of flows) more(flow.length);
   }
   const text = flows[0].toString('latin1');
   const pieces = tableOf(records, head.fragments).rows.map(({ name, tags }) => ({ at: Number(name.toString('latin1')), length: tags.get(6)?.[1] || 0 }));
   const pages = [];
   let next = 0;
-  for (const { tags } of tableOf(records, head.skeletons).rows) {
+  const skeletons = tableOf(records, head.skeletons).rows;
+  if (skeletons.length > IMPORT_LIMITS.maxEntries) throw tooMuch();
+  for (const { tags } of skeletons) {
     const [start, length] = tags.get(6) || [];
     if (!Number.isFinite(start) || !Number.isFinite(length)) throw damaged();
     let from = start + length;
-    let html = text.slice(start, from);
+    let [before, pieced, behind] = [text.slice(start, from), '', '']; // a piece mostly goes where the last one ended
     for (let n = tags.get(1)?.[0] || 0; n > 0; n--, next++) {
       const piece = pieces[next];
       if (!piece) throw damaged();
       const at = piece.at - start;
-      html = html.slice(0, at) + text.slice(from, from + piece.length) + html.slice(at);
+      if (at !== before.length + pieced.length) { const html = before + pieced + behind; cut(html.length); [before, pieced, behind] = [html.slice(0, at), '', html.slice(at)]; }
+      pieced += text.slice(from, from + piece.length);
       from += piece.length;
     }
+    const html = before + pieced + behind;
+    more(html.length);
     pages.push({ start, html });
   }
   if (!pages.length) pages.push({ start: 0, html: text });
@@ -362,12 +391,10 @@ function newBook(raw, records, head, contents, pictures, decode) {
   const to = (piece, off) => {
     if (!pieces[piece]) return null;
     const pos = pieces[piece].at + off;
-    let n = pages.length - 1;
-    while (n > 0 && pages[n].start > pos) n--;
+    const n = Math.max(0, countTo(pages, pos, (p) => p.start) - 1);
     const { start, ids } = pages[n];
-    let [low, high] = [0, ids.length];
-    while (low < high) { const mid = (low + high) >> 1; if (ids[mid].at <= pos - start) low = mid + 1; else high = mid; }
-    return file(n) + (low ? '#' + ids[low - 1].id : '');
+    const before = countTo(ids, pos - start);
+    return file(n) + (before ? '#' + ids[before - 1].id : '');
   };
   const flowName = (n) => { const css = !/^\s*(?:<\?xml[^>]*>\s*)?(?:<!DOCTYPE[^>]*>\s*)?<svg\b/i.test(flows[n].toString('latin1', 0, 2000)); return `flows/${String(n).padStart(4, '0')}.${css ? 'css' : 'svg'}`; };
   const linked = (html, up) => html
@@ -386,7 +413,7 @@ function newBook(raw, records, head, contents, pictures, decode) {
 // ---------- notes ----------
 
 const A_MARK = /^[\s([]*(\d{1,4}|\*{1,4}|[†‡§])[\s)\].]*$/;
-const A_LINK = /<a\b[^<>]*\bhref="\.\.\/([^"<>#]+)#([^"<>]+)"[^<>]*>([\s\S]{0,200}?)<\/a\s*>/gi;
+const A_LINK = /<a\b[^<>]*\bhref=(["'])\.\.\/([^"'<>#]+)#((?:(?!\1)[^<>])+)\1[^<>]*>([\s\S]{0,200}?)<\/a\s*>/gi;
 const LINE_BEGINS = /((?:<(?:span|a)\b[^<>]*>\s*<\/(?:span|a)>\s*)*)<(p|div|li|blockquote)\b[^<>]*>(?:\s|&nbsp;|[[(]|<\/?(?:span|a|sup|b|i|u|font|small|strong|em)\b(?![^<>]*\bhref=)[^<>]*>)*$/i;
 const WHOLE_LINES = /^\s*(?:<(p|blockquote)\b[^<>]*>(?:(?!<\/?(?:p|blockquote|h[1-6])\b)[\s\S])*<\/\1\s*>\s*)+$/i;
 
@@ -399,13 +426,13 @@ function withNotes(pages) {
   const marks = [];
   const byName = new Map(pages.map((page) => {
     const mine = { page, ids: new Map(), marks: [], edits: [] };
-    for (const m of page.html.matchAll(/\s(?:id|name)="([^"<>]+)"/g)) if (!mine.ids.has(m[1])) mine.ids.set(m[1], m.index);
+    for (const m of page.html.matchAll(/\s(?:id|name)=(["'])((?:(?!\1)[^<>])+)\1/g)) if (!mine.ids.has(m[2])) mine.ids.set(m[2], m.index);
     for (const m of page.html.matchAll(A_LINK)) {
-      const says = A_MARK.exec(m[3].replace(/<[^>]*>/g, ''))?.[1];
+      const says = A_MARK.exec(m[4].replace(/<[^>]*>/g, ''))?.[1];
       if (!says) continue;
       const before = page.html.slice(Math.max(0, m.index - 600), m.index);
       const line = LINE_BEGINS.exec(before);
-      const mark = { mine, says, at: m.index, end: m.index + m[0].length, file: m[1], id: m[2], begins: line ? m.index - before.length + line.index : null, tagAt: line ? m.index - before.length + line.index + line[1].length : null, tag: line?.[2].toLowerCase() };
+      const mark = { mine, says, at: m.index, end: m.index + m[0].length, file: m[2], id: m[3], begins: line ? m.index - before.length + line.index : null, tagAt: line ? m.index - before.length + line.index + line[1].length : null, tag: line?.[2].toLowerCase() };
       mine.marks.push(mark);
       marks.push(mark);
     }
@@ -417,12 +444,12 @@ function withNotes(pages) {
     if (there === undefined) continue;
     const home = byName.get(note.file);
     const { html } = note.mine.page;
-    const close = html.slice(note.end, note.end + 50000).search(new RegExp(`</${note.tag}\\s*>`, 'i'));
-    if (close < 0) continue;
-    const stop = note.end + close + note.tag.length + 3;
+    const close = new RegExp(`</${note.tag}\\s*>`, 'i').exec(html.slice(note.end, note.end + 50000));
+    if (!close) continue;
+    const stop = note.end + close.index + close[0].length;
     // What the other mark leads to is this line, or stands right behind it.
     const isHere = (at) => at >= note.begins && (at < stop || (at < stop + 300 && !html.slice(stop, at).replace(/<[^<>]*>?|\s/g, '')));
-    const ref = home.marks.find((r) => r.begins === null && !r.called && Math.abs(r.at - there) < 600 && byName.get(r.file) === note.mine && isHere(placeOf(r)));
+    const ref = home.marks.slice(countTo(home.marks, there - 600), countTo(home.marks, there + 599)).find((r) => r.begins === null && !r.called && byName.get(r.file) === note.mine && isHere(placeOf(r)));
     if (!ref) continue;
     ref.called = true;
     note.called = ref;
@@ -432,8 +459,8 @@ function withNotes(pages) {
     const notes = here.filter((m) => m.stop);
     notes.forEach((note, i) => {
       const next = notes[i + 1]?.begins;
-      if (next > note.stop && next - note.stop < 20000 && !here.some((m) => m.at > note.stop && m.at < next) && WHOLE_LINES.test(page.html.slice(note.stop, next))) note.stop = next;
-      const kind = ` epub:type="footnote" id="${note.called.id}"`;
+      if (next > note.stop && next - note.stop < 20000 && !(here[countTo(here, note.stop)]?.at < next) && WHOLE_LINES.test(page.html.slice(note.stop, next))) note.stop = next;
+      const kind = ` epub:type="footnote" id="${note.called.id.replace(/"/g, '&quot;')}"`;
       if (note.tag === 'li') edits.push([note.tagAt + 3, kind]);
       else edits.push([note.tagAt, `<aside${kind}>`], [note.stop, '</aside>']);
       // Its mark stands first, as the reader of notes knows it.
@@ -466,6 +493,7 @@ function epubOf({ pages, others, guide, contents }, pictures, head, cover, decod
   put('META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
   const there = pictures.filter(Boolean);
   const files = [...withNotes(pages).map(({ name, html }) => ({ name, bytes: Buffer.from(html), type: 'application/xhtml+xml' })), ...others, ...there];
+  if (files.length > IMPORT_LIMITS.maxEntries) throw tooMuch();
   for (const f of files) put(f.name, f.bytes);
   const say = (tag, values, more = '') => values.map((v) => `<dc:${tag}${more}>${xml(v)}</dc:${tag}>`).join('');
   const title = listOf(head, 503, decode)[0] || head.name || '';
@@ -474,7 +502,7 @@ function epubOf({ pages, others, guide, contents }, pictures, head, cover, decod
   const depth = [];
   contents.forEach((c, i) => {
     while (depth.length && depth.at(-1) >= c.level) { map += '</navPoint>'; depth.pop(); }
-    map += `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${c.coded ? c.label.replace(/<|>/g, '') : xml(c.label)}</text></navLabel><content src="${xml(c.href)}"/>`;
+    map += `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${xml(c.label)}</text></navLabel><content src="${xml(c.href)}"/>`;
     depth.push(c.level);
   });
   map += '</navPoint>'.repeat(depth.length);
@@ -497,6 +525,7 @@ export function epubFromMobi(buf) {
     const behind = first.version === 8 ? null : numberIn(first, 121);
     const heads = [first, ...(behind && records[behind] ? [headerOf(records, behind)] : [])];
     const head = heads.at(-1);
+    if (head.encryption) throw shut();
     const decode = decoderOf(head);
     const pictures = picturesOf(records, heads);
     const contents = contentsOf(records, head, decode);
@@ -522,6 +551,6 @@ export async function importMobiBuffer(archiveDir, buffer, filename = 'book.mobi
 }
 
 export async function importMobiFile(archiveDir, filePath, options = {}) {
-  const resolved = options.allowOutsideArchive ? path.resolve(filePath) : await resolveSafeImportPath(archiveDir, filePath);
+  const resolved = options.allowOutsideArchive ? path.resolve(filePath) : safeResolve(archiveDir, filePath);
   return importMobiBuffer(archiveDir, await fs.readFile(resolved), path.basename(resolved), options);
 }
