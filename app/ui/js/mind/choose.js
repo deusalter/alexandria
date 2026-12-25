@@ -174,7 +174,7 @@ export function chooser(page) {
       behind = head && Math.max(...marks.filter(m => m.from < a.at + head.last && m.to > a.at + head.last).map(m => m.to), a.at + head.last),
       keeps = head ? page.src.slice(Math.max(behind, from), a.at + head.end).replace(/^[^\S\n]+(?=\n)/, '') : '',
       below = z.L?.heads.find(k => to >= z.at + k.from && to < z.at + k.end);
-    return { from, to, words, bare: z.first || z.next ? Math.max(from, page.src.lastIndexOf('\n', to - 1) + 1) : to, a: a.i, z: z.i, all: from === start(a) && to === end(z), skip: head && (from >= behind || page.src.slice(behind, a.at + head.end).includes('>')) ? [Math.max(from, behind), a.at + head.end] : null, keeps, under: below && from <= z.at + below.from ? z.at + below.end : 0, cut, into, next, pair };
+    return { from, to, words, bare: z.first || z.next ? Math.max(from, page.src.lastIndexOf('\n', to - 1) + 1) : to, a: a.i, z: z.i, all: from === start(a) && to === end(z), skip: head && (from >= behind || page.blocks[a.i].kind === 'quote') ? [Math.max(from, behind), a.at + head.end] : null, keeps, under: below && from <= page.src.lastIndexOf('\n', z.at + below.from - 1) ? z.at + below.end : 0, cut, into, next, pair };
   }
   /** What stands around the place where a stretch went: the signs that were cut are closed, or go on on the other side.
       → [the words before it again from `a`, the words after it again up to `b`, a, b] */
@@ -219,12 +219,13 @@ export function chooser(page) {
       };
     const part = x !== y && (x.kind === 'quote') !== (y.kind === 'quote') && line < y.end;
     // The last words of a heading go on in what they are joined to, without the line that stood under them.
-    const before = shut + (words ? '' : src.slice(a, c.from)),
+    const first = c.keeps && words.includes('\n') ? shut : '', // its signs close with the first line, which is the heading
+      before = (first ? '' : shut) + (words ? '' : src.slice(a, c.from)),
       rest = src.slice(c.to, b) + (lost.length ? '' : again) + after;
-    if (x !== y && y.kind === 'head' && line < y.end) return [before, behind(rest + src.slice(end, line)), a, y.end];
+    if (x !== y && y.kind === 'head' && line < y.end) return [before, behind(rest + src.slice(end, line)), a, y.end, first];
     if (c.keeps || c.under) {
       const z = Math.max(line, c.under);
-      return [before, behind(rest + src.slice(end, line)) + (part && z < y.end ? '\n' : ''), a, z];
+      return [before, behind(rest + src.slice(end, line)) + (part && z < y.end ? '\n' : ''), a, z, first];
     }
     return [before, rest + (part ? src.slice(end, line) + '\n' : ''), a, part ? line : end];
   }
@@ -238,8 +239,8 @@ export function chooser(page) {
   }
   function over(c, words) {
     if (c.all) return page.replace(c.from, c.to, words, c.from + words.length);
-    const [before, after, a, b] = mended(c, words);
-    if (c.keeps) words = words.replace('\n', () => c.keeps + '\n');
+    const [before, after, a, b, first] = mended(c, words);
+    if (c.keeps) words = words.replace('\n', () => first + c.keeps + '\n');
     page.replace(a, b, words + before + after, a + words.length);
   }
   function take(c) {
