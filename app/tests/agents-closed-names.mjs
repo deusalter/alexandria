@@ -77,6 +77,108 @@ await check('every way of linking a closed note goes as […], with your own wor
   assert.equal(await hideClosedNames(dir, '[[Marigold ledger|my Marigold Ledger]], [[Marigold ledger|Orchard accounts]] and [Marigold ledger](../quiet/Marigold%20ledger.md)'), '[[…]], [[…]] and […](…)');
 });
 
+await check('a closed picture, sound, film, table, canvas or base is not named by the note that shows it, or by a property', async () => {
+  const files = ['tide song.mp3', 'tide film.mp4', 'tide sums.csv', 'tide board.canvas', 'tide shelf.base', 'tide scan.png', 'tide paper.pdf'];
+  for (const file of files) await note(`vault/quiet/${file}`, file.endsWith('.canvas') ? '{"nodes":[],"edges":[]}' : 'x');
+  await note('vault/open/lamp.png', 'x');
+  closeAllNoteIndexes();
+  for (const file of files) {
+    for (const text of [`![[${file}]]`, `![[${file}#Cards]]`, `![[${file}|300]]`, `![](../quiet/${encodeURIComponent(file)})`, `---\ncover: ${file}\n---\nWords`, `---\nseen:\n  - "vault/quiet/${file}"\n---\nWords`]) {
+      const sent = await hideClosedNames(dir, text);
+      assert.ok(!sent.includes('tide'), `${text} went out as ${sent}`);
+      const json = await hideClosedNames(dir, JSON.stringify({ text }));
+      assert.ok(!json.includes('tide') && JSON.parse(json).text, `${text} went out as ${json}`);
+    }
+  }
+  for (const text of ['![[lamp.png|300]]', '---\ncover: lamp.png\nup: vault/open/Lighthouse log.md\nstate: quiet\nsite: https://example.org/quiet\n---\nWords']) assert.equal(await hideClosedNames(dir, text), text);
+});
+
+/** Blocks that ask for folders and notes by name: [what of it is closed, what of it is open]. */
+const asked = {
+  base: ['filters:\n  and:\n    - file.inFolder("vault/quiet")\n    - file.hasLink("Marigold ledger")\n    - file.path == \'vault/quiet/Marigold ledger.md\'\n    - file.name.contains("Marigold")\nviews:\n  - type: table\n    name: Marigold ledger', 'filters: file.name != "Lighthouse log" && status == "done"\nviews:\n  - type: table\n    name: All of them'],
+  dataview: ['TABLE height FROM "vault/quiet" OR [[Marigold ledger]] WHERE file.name = "Marigold ledger"', 'TABLE height FROM "vault/open" WHERE file.name = "Lighthouse log"'],
+  dataviewjs: ['dv.pages(\'"vault/quiet"\'); dv.page("Marigold ledger")', 'dv.pages(\'"vault/open"\')'],
+  query: ['path:"vault/quiet" file:Marigold\npath:vault/quiet tag:#tide', 'path:"vault/open" file:Lighthouse tag:#tide'],
+  tasks: ['not done\npath includes vault/quiet\nfilename includes Marigold ledger', 'not done\npath includes vault/open\nsort by due'],
+  mermaid: ['graph LR\n  A[Marigold ledger] --> B("vault/quiet/Tallow")\n  C["Marigold ledger"]:::internal-link --> A\n  class A,B internal-link;\n  click A "obsidian://open?file=Marigold%20ledger"', 'graph LR\n  A[Lighthouse log] --> B[My words]\n  class A internal-link;'],
+};
+await check('a base, a query, tasks, dataview and a drawing of links name nothing closed: whole, in JSON, in a canvas or cut short', async () => {
+  const names = await closedNames(dir);
+  for (const [kind, [shut, free]] of Object.entries(asked)) {
+    for (const fence of ['```', '~~~~']) {
+      const block = [fence + kind, shut, fence].join('\n');
+      const text = `Before.\n\n${block}\n\nThe quiet words "after" it.`;
+      const sent = withoutNames(names, text);
+      none(sent);
+      assert.ok(!/vault\/quiet/.test(sent) && sent.endsWith(`${fence}\n\nThe quiet words "after" it.`), sent);
+      for (const it of [{ text }, { nodes: [{ id: 'a', type: 'text', text }] }]) {
+        const json = withoutNames(names, JSON.stringify(it));
+        none(json);
+        assert.ok(!json.includes('vault/quiet') && JSON.parse(json), json);
+      }
+      for (let i = 0; i < block.length; i += 1) assert.ok(!/arigold ledger["'.\n\]]/.test(withoutNames(names, block.slice(0, i))), block.slice(0, i));
+      const open = [fence + kind, free, fence].join('\n');
+      assert.equal(withoutNames(names, open), open, 'what is open keeps its name');
+    }
+  }
+  for (const cut of ['…file.inFolder("vault/quiet") and', '- file.hasLink("Marigold ledger")', 'TABLE height FROM "vault/quiet"', 'It is `= link("Marigold ledger").height` high.']) assert.ok(!/vault|Marigold/.test(withoutNames(names, cut)), withoutNames(names, cut));
+  // Words of yours that happen to be a name are words, in a drawing too.
+  const words = '```mermaid\ngraph LR\n  A[Marigold ledger] --> B\n```\n\nup: Marigold ledger';
+  assert.equal(withoutNames(names, words), words);
+  const since = performance.now();
+  for (const long of ['a: b.c/d '.repeat(20000), '- a/b.c '.repeat(20000), '```base\n' + 'path: "a" b '.repeat(20000), 'link("' .repeat(20000), '```mermaid\ninternal-link ' + 'A[b '.repeat(20000)]) withoutNames(names, long);
+  assert.ok(performance.now() - since < 4000, `long texts take ${Math.round(performance.now() - since)} ms`);
+});
+
+await check('a name of several words, with signs in it, or longer than another goes whole, and an open one stays', async () => {
+  for (const file of ["Dad's ledger (old).md", 'Mom.md', 'Mom medical notes.md', 'Journal 2025.md', 'Done list.md', "Dad's scan.png", "Dad's secret medical ledger (old).md", "Mom's secret financial ledger.md"]) await note(`vault/quiet/${file}`, 'x');
+  await note('vault/open/Journal.md', 'x'); closeAllNoteIndexes();
+  const names = await closedNames(dir), block = (kind, words) => '```' + kind + '\n' + words + '\n```', drawn = (words) => block('mermaid', 'graph LR\n  ' + words), top = (words) => '---\n' + words + '\n---\nBody';
+  for (const [text, want] of [
+    [block('tasks', 'path includes vault/quiet/Marigold ledger'), block('tasks', 'path includes …')],
+    [block('tasks', 'path includes vault/quiet/Sub folder/Secret therapy notes'), block('tasks', 'path includes …')],
+    [block('tasks', 'filename includes Mom medical notes\nnot done'), block('tasks', 'filename includes …\nnot done')],
+    [block('tasks', "filename includes Dad's ledger (old)"), block('tasks', 'filename includes …')],
+    [block('base', 'views:\n  - name: vault/quiet/Marigold ledger'), block('base', 'views:\n  - name: …')],
+    [block('base', "views:\n  - name: Dad's ledger (old)"), block('base', 'views:\n  - name: …')],
+    [block('base', 'views:\n  - name: Été, 50% (C# & co)'), block('base', 'views:\n  - name: …')],
+    [block('base', "file.hasLink('Dad\\'s ledger (old)')"), block('base', "file.hasLink('…')")],
+    [block('dataviewjs', "dv.page('Dad\\'s ledger (old)');"), block('dataviewjs', "dv.page('…');")],
+    [block('base', "file.hasLink('Dad's ledger (old)')"), block('base', "file.hasLink('…')")],
+    [block('query', 'path:(vault/quiet) OR path:vault/quiet/Tallow'), block('query', 'path:(…) OR path:…')],
+    [block('dataviewjs', 'dv.page(`Marigold ledger`)'), block('dataviewjs', 'dv.page(`…`)')],
+    [drawn('A["Dad\'s ledger (old)"] --> B[End]\n  class A internal-link;'), drawn('A["…"] --> B[End]\n  class A internal-link;')],
+    [drawn('A["Été, 50% (C# & co)"]:::internal-link'), drawn('A["…"]:::internal-link')],
+    [drawn('Mom[Lighthouse log] --> B[Moment]\n  class Mom internal-link;'), drawn('…[Lighthouse log] --> B[Moment]\n  class … internal-link;')],
+    [top("cover: Dad's scan.png"), top('cover: …')],
+    [top('cover: "vault/quiet/Dad\'s ledger (old).md"'), top('cover: "…"')],
+    [top('folder: vault/quiet/\nother: "vault/quiet/"'), top('folder: …\nother: "…"')],
+    [top('files: ["vault/quiet/Marigold ledger.md", "vault/open/Lighthouse log.md"]'), top('files: ["…", "vault/open/Lighthouse log.md"]')],
+    [top('files: [vault/quiet/Marigold ledger.md, vault/open/Lighthouse log.md]'), top('files: […, vault/open/Lighthouse log.md]')],
+  ]) {
+    assert.equal(withoutNames(names, text), want);
+    assert.deepEqual(JSON.parse(withoutNames(names, JSON.stringify({ text, next: 'keep' }))), { text: want, next: 'keep' });
+  }
+  for (const text of [block('base', 'filters:\n  - file.hasLink("Journal")\n  - file.inFolder("vault")\n  - status == "done"\nviews:\n  - type: table\n    name: Journal'), drawn('A[Journal] --> B[vault/open/Journal]\n  class A,B internal-link;'), top('up: vault/open/Journal.md\nstate: quiet\nsite: https://example.org/quiet/page'), block('base', '# Author\'s view\nfilters:\n  - file.hasLink("Lighthouse log")')]) {
+    assert.equal(withoutNames(names, text), text);
+    assert.equal(withoutNames(names, JSON.stringify({ text })), JSON.stringify({ text }));
+  }
+  for (const name of ["Dad's secret medical ledger (old)", "Mom's secret financial ledger", "Dad's ledger (old)"]) for (const [kind, ask] of [['base', 'file.hasLink'], ['dataviewjs', 'dv.page']]) for (const fenced of [(x) => block(kind, x), (x) => x.replace('dv.', '')]) for (const slash of ['', '\\']) {
+    const text = fenced(`${ask}('${name.replace("'", slash + "'")}') && more`), want = fenced(`${ask}('…') && more`);
+    assert.equal(withoutNames(names, text), want); assert.equal(JSON.parse(withoutNames(names, JSON.stringify({ text }))).text, want);
+  }
+  for (const link of ['[[vault/quiet/\n  Marigold ledger]]', '[our\n  accounts](../quiet/Marigold%20ledger.md)']) none(withoutNames(names, top(`title: >\n  About ${link} and more`)));
+  const own = 'cover: Dad\'s scan.png\nfolder: vault/quiet/\nfiles: ["vault/quiet/Marigold ledger.md", "vault/open/Lighthouse log.md"]\nmore: [vault/quiet/Marigold ledger.md, vault/open/Lighthouse log.md]', gone = 'cover: …\nfolder: …\nfiles: ["…", "vault/open/Lighthouse log.md"]\nmore: […, vault/open/Lighthouse log.md]';
+  for (const before of ['\uFEFF', 'Open note:\n', '<archive-material>\n', 'Words.\n\n']) assert.equal(withoutNames(names, `${before}---\n${own}\n---\nBody`), `${before}---\n${gone}\n---\nBody`);
+  assert.equal(withoutNames(names, own), gone, 'a part of the properties');
+  for (const [i, line] of own.split('\n').entries()) for (const wrap of [(x) => x, (x) => `Anchored quote: "${x.replaceAll('"', '\\"')}"`, (x) => JSON.stringify({ quote: x, next: 'keep' })]) assert.equal(withoutNames(names, wrap(line)), wrap(gone.split('\n')[i]));
+  for (const text of ['Dad: we read "Dad\'s scan" and went home', '---\n\nAfter a line, words of mine.', '- the ledger lies in the drawer']) assert.equal(withoutNames(names, text), text);
+  for (const text of ['```base\nfilters:\n  - file.inFolder("vault/qui', '```base\nviews:\n  - name: Marigol']) assert.ok(!/qui|Marig/.test(withoutNames(names, JSON.stringify({ text }))));
+  const canvas = { nodes: [{ id: 'c1', type: 'text', text: block('base', '# Author\'s view\nfilters:\n  - file.inFolder("vault/quiet")\n  - file.hasLink("Lighthouse log")') }] };
+  assert.equal(JSON.parse(withoutNames(names, JSON.stringify(canvas))).nodes[0].text, canvas.nodes[0].text.replace('vault/quiet', '…'));
+  for (const text of ["file.inFolder('vault/quiet", "```base\n# Author's note\nfile.inFolder('vault/quiet"]) assert.equal(JSON.parse(withoutNames(names, JSON.stringify({ text, next: 'keep' }))).next, 'keep');
+});
+
 await check('a private book is not named by a link, and the words of an open note are not otherwise touched', async () => {
   const text = 'From [[The Salt Road]] I copied: salt, "the salt road", and [[Lighthouse log]].';
   assert.equal(await hideClosedNames(dir, text), text);
