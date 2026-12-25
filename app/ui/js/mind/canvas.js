@@ -786,9 +786,9 @@ export async function canvasView(P, n, tools, before = null) {
       el.append(head, body);
       if (cleanPath && PICTURE.test(cleanPath)) {
         // Not there yet: its card keeps its name, and shows it when it comes. Just after it was taken away it can still be said to be there: that is believed once.
-        const shown = (path, first) => {
+        const shown = (path, again = false) => {
           const pic = picture(path, { alt: stem(path), class: 'cv-img' });
-          pic.addEventListener('error', () => pic.replaceWith(awaits(h('span'), cleanPath, P.path, x => shown(x.resolvedPath), first)), { once: true });
+          pic.addEventListener('error', () => pic.replaceWith(awaits(h('span'), cleanPath, P.path, x => shown(x.resolvedPath), again)), { once: true });
           return pic;
         };
         body.append(shown(cleanPath, true));
