@@ -41,6 +41,8 @@ export async function comeBack(place, get, here) {
     if (behind.get(place) === page && !page.busy()) return [got, page.give()];
   }
 }
+/** How long a save waits when you write: until you pause, and five seconds at the most. `since`: when you wrote the first of what is not saved. */
+export const patience = since => Math.max(0, Math.min(700, since + 5000 - Date.now()));
 let turn = 0;
 addEventListener('alexandria:keep', async () => {
   const mine = ++turn;

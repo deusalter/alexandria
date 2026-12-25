@@ -7,7 +7,7 @@ import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
 import { iso } from './daybook.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
-import { comeBack, keeps, leaves, renamed } from './keeping.js';
+import { comeBack, keeps, leaves, patience, renamed } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
@@ -63,6 +63,7 @@ export async function note(P, at) {
     back = null,
     busy = null,
     timer = null,
+    since = 0, // when you wrote the first of what is not on its way yet
     given = null, // what a template wrote into a new note: there is no file until you write
     untitled = mine ? mine.untitled : !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
   const web = s => /^(https?|mailto):/i.test(s);
@@ -177,7 +178,7 @@ export async function note(P, at) {
     onChange: () => {
       names.sync();
       clearTimeout(timer);
-      timer = setTimeout(save, 700);
+      timer = setTimeout(save, patience((since ||= Date.now())));
     },
     complete: async q => {
       // Nothing typed yet: the notes you were in last, and if there are none, the first by name.
@@ -278,6 +279,7 @@ export async function note(P, at) {
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept. */
   async function write() {
     if (moves.any()) await shift();
+    since = 0;
     const text = body.text();
     if (!P.path) return make(text);
     if (text === saved) return;

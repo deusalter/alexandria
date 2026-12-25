@@ -6,7 +6,7 @@ import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
-import { comeBack, keeps, leaves, renamed } from './keeping.js';
+import { comeBack, keeps, leaves, patience, renamed } from './keeping.js';
 import { nowOpen } from './folders.js';
 import { sheet } from './sheet.js';
 import { KINDS, TEMPLATES, toTemplate } from './templates.js';
@@ -67,6 +67,7 @@ async function one(P, path, naming) {
   if (mine) t.rev = mine.rev;
   let saved = mine ? mine.saved : t.page,
     timer = null,
+    since = 0,
     left = false, // you went to another page
     back = null,
     sent = null, // the words that are on their way to the file
@@ -78,11 +79,12 @@ async function one(P, path, naming) {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
   };
-  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, 700))) });
+  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, patience((since ||= Date.now()))))) });
   const inTurn = act => (under++, (turn = turn.then(act).catch(failed).finally(() => under--)));
   const save = () => (clearTimeout(timer), inTurn(write));
   const put = more => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }).then(r => (t = r.template));
   async function write() {
+    since = 0;
     const page = body.text();
     if (page === saved) return;
     try {

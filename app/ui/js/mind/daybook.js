@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
-import { keeps } from './keeping.js';
+import { keeps, patience } from './keeping.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
@@ -28,7 +28,7 @@ export const longDate = s => {
 const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 
 // ---------- keeping your words ----------
-/* id → { id, was: what its file has, text: what you have written, timer, busy, late }. Outlives the page. */
+/* id → { id, was: what its file has, text: what you have written, timer, since, busy, late }. Outlives the page. */
 const kept = new Map();
 const place = id => '/api/memory/' + encodeURIComponent(id);
 const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
@@ -52,12 +52,13 @@ function write(id, text) {
   k.text = text;
   grew();
   clearTimeout(k.timer);
-  k.timer = setTimeout(send, 700, k);
+  k.timer = setTimeout(send, patience((k.since ||= Date.now())), k);
 }
 async function send(k) {
   clearTimeout(k.timer);
   if (k.busy || !unsaved(k)) return;
   k.busy = true;
+  k.since = 0;
   let again = 0;
   const text = (k.sent = k.text);
   try {
@@ -106,6 +107,7 @@ async function begin() {
   clearTimeout(f.timer);
   if (f.making || f.id || !f.text.trim()) return;
   f.making = true;
+  f.since = 0;
   const text = (f.sent = f.text);
   try {
     const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
@@ -543,7 +545,7 @@ function writeToday(P, has) {
       return write(f.id, f.text);
     }
     clearTimeout(f.timer);
-    f.timer = setTimeout(begin, 700);
+    f.timer = setTimeout(begin, patience((f.since ||= Date.now())));
   });
   return h('div', { class: 'db-new' }, box, names);
 }
