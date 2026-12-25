@@ -210,7 +210,8 @@ window.addEventListener('message', ev => {
 const firstSight = () => import('../mind/first-sight.js');
 function atFirst(gid) {
   const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
-  firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: `last-${gid}` }, src)), () => waits() && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name));
+  const byName = () => waits() && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
+  firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: `last-${gid}` }, src))).then(there => there || byName(), byName);
 }
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {

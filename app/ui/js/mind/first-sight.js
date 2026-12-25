@@ -8,11 +8,11 @@ const addressOf = graph => `/api/graph/sight?graph=${graph}&light=${light()}`;
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const REST = 60; // seconds a slow computer may take until everything has its place
 
-/** Shows it on the veil while waits(). hang(src) hangs a picture there. */
+/** Shows it on the veil while waits(). hang(src) hangs a picture there. False: there is nothing of it to show yet, and no book. */
 export async function show(veil, graph, waits, hang) {
   const res = await fetch(addressOf(graph), { cache: 'no-store' }).catch(() => null),
     last = res?.status === 200 ? await res.blob() : null;
-  if (!waits()) return;
+  if (!waits()) return true;
   const books = last ? [] : booksOf(A);
   if (last) {
     const src = URL.createObjectURL(last),
@@ -21,7 +21,8 @@ export async function show(veil, graph, waits, hang) {
   } else if (books.length) {
     const { width, height } = veil.getBoundingClientRect();
     if (width && height) veil.append(sketch(graph, books, Math.round(width), Math.round(height), { still: matchMedia('(prefers-reduced-motion: reduce)').matches }));
-  } else throw new Error('There is no book to draw.'); // then it is known by its name
+  }
+  return !!last || books.length > 0;
 }
 
 /** Takes its picture once it rests, if you have touched nothing by then: the next time it opens, it looks like that. */
