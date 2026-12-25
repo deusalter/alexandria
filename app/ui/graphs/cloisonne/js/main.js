@@ -1022,6 +1022,7 @@ function placeNames(occupied, alpha, panels = []) {
       host.appendChild(el); nameEls.push(el); nameA.push(0); nameGoal.push(0); nameBox.push(null); nameWrap.push(false);
     }
   }
+  if (nameDeep.length !== W.C) fireNames(W.col); // until something is refired
   for (let c = 0; c < W.C; c++) if (nameEls[c]._deep !== nameDeep[c]) nameEls[c].style.setProperty('--deep', nameEls[c]._deep = nameDeep[c]);
   const k = reduced ? 1 : 1 - Math.exp(-frameDt / 0.16);
   if (alpha <= 0.01) {
