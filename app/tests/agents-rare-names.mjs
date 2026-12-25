@@ -11,6 +11,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { addMemoryEntry, contestMemoryEntry } from '../server/memory/index.mjs';
 import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
+import * as store from '../server/memory/store.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
 let failed = 0;
@@ -86,10 +87,10 @@ try {
   });
   await check('an address on the last line of your reply to what an agent remembers, and of a canvas that is broken', async () => {
     const reply = 'Kept, see [Periwinkle].\n\n[Periwinkle]: Periwinkle.txt', sent = 'Kept, see […].\n\n[…]: …';
-    const entry = await addMemoryEntry(dir, 'claude', { kind: 'understanding', claim: 'You keep a list.', about: 'person' });
-    await contestMemoryEntry(dir, entry.id, { text: reply });
-    const own = JSON.parse(await call('list_own_memory', {}));
-    assert.ok(!/periwinkle/i.test(JSON.stringify(own)) && JSON.stringify(own).includes(JSON.stringify(sent).slice(1, -1)), JSON.stringify(own));
+    for (const [about, claim] of [['work', 'The list is told twice.'], ['person', 'You keep a list.']]) await contestMemoryEntry(dir, (await addMemoryEntry(dir, 'claude', { kind: 'understanding', claim, about })).id, { text: reply });
+    const own = JSON.parse(await call('list_own_memory', {})), told = JSON.stringify(own);
+    assert.ok(!/periwinkle/i.test(told) && told.includes(JSON.stringify(sent).slice(1, -1)) && told.includes('told twice'), told);
+    if (store.goesToAgents) assert.ok(!told.includes('You keep a list.'), 'what is kept about the person comes along: ' + told);
     // In the app the same reply stands in the prompt, in quotation marks.
     let prompt = '';
     await streamAgentReply({ agent: 'claude', prompt: `- You keep a list. | Reader replied: "${reply}"\n\nWhat now?`, archiveDir: dir, runner: async (asked) => { prompt = asked.prompt; return 'Read.'; } });
