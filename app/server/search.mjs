@@ -1406,7 +1406,8 @@ export async function searchArchive(archiveDir, opts = {}) {
       const found = new Set(ftsRows.map((r) => r.doc_id)), nearFirst = [...near.rows.keys()], of = new Map(nearFirst.map((id, i) => [id, i]));
       for (const id of nearFirst) { onlyNamed.delete(id); if (!found.has(id)) ftsRows.push({ doc_id: id, rank: 0 }); }
       ftsRows = [...ftsRows].sort((a, b) => (of.get(a.doc_id) ?? Infinity) - (of.get(b.doc_id) ?? Infinity) || 0);
-      nearest = { rows: near.rows, more: nearFirst.filter((id) => !found.has(id)).length };
+      const less = new Set(nearFirst.filter((id) => !found.has(id))); // these lack one of the words
+      nearest = { rows: near.rows, more: less.size, less };
     }
     if (asTyped.size || nearest) ftsRows = inParts(ftsRows, (r) => r.doc_id).flat();
     const mixed = (rows) => inParts(rows, (c) => c.docId).flatMap(interleaveByWork);
@@ -1505,7 +1506,7 @@ export async function searchArchive(archiveDir, opts = {}) {
         const inARow = whole.has(row.doc_id) || asTyped.has(row.doc_id), hit = hydrateHit(row, whole.has(row.doc_id) ? parsed : inARow ? growing : scattered, chapterMap, idx);
         return opts.near && inARow ? { ...hit, inARow } : hit;
       }
-      return { ...hydrateHit(row, loose, chapterMap, idx, nearest.rows.get(row.doc_id)), near: true };
+      return { ...hydrateHit(row, loose, chapterMap, idx, nearest.rows.get(row.doc_id)), near: true, ...(nearest.less.has(row.doc_id) ? { less: true } : {}) };
     });
 
     return {
