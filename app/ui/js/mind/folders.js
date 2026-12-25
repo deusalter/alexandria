@@ -73,13 +73,13 @@ async function afresh() {
   }
   drawing = false;
 }
-/** A change of a note, or of another file among them (a canvas). */
+/** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
   const P = openPage;
-  if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
+  if (P?.path && (!notes || notes.some(c => !c.relPath || c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
   if (own) return;
   clearTimeout(heard);
   heard = setTimeout(afresh, 300); // many files may change at once
