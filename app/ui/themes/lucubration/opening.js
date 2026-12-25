@@ -17,6 +17,7 @@ export function opening(el, ctx) {
   // What flies around a lamp.
   for (let i = 0; i < 46; i++) { const a = r() * 6.283, d = near + r() ** .7 * far * .6; g.fillStyle = `rgba(${pale},${(.2 + r() * .55) * (1 - d / far)})`; g.beginPath(); g.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d * .7, (.5 + r() * .9) * u, 0, 6.283); g.fill(); }
   g.globalCompositeOperation = 'destination-out'; const end = g.createLinearGradient(0, H - 70 * u, 0, H); end.addColorStop(0, 'rgba(0,0,0,0)'); end.addColorStop(1, '#000'); g.fillStyle = end; g.fillRect(L, H - 70 * u, R - L, 71 * u); const head = g.createLinearGradient(0, 0, 0, 40 * u); head.addColorStop(0, '#000'); head.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = head; g.fillRect(L, 0, R - L, 40 * u); fade(g, ctx, L, R - L, H, 70 * u);
-  // The first letter has a spark of it.
-  if (!I) return; const w = I.w, k = sheet(el, 'lu-spark', I.x - 34 * u, I.y - 26 * u, w + 60 * u, I.h + 52 * u), x = I.x + w * .42, y = I.y + I.h * .5, q = Math.min(w, I.h) * .86, glow = k.createRadialGradient(x, y, 0, x, y, q); glow.addColorStop(0, `rgba(${ember},${night ? .34 : .2})`); glow.addColorStop(1, `rgba(${ember},0)`); k.fillStyle = glow; k.fillRect(I.x - 34 * u, I.y - 26 * u, w + 60 * u, I.h + 52 * u);
+  // The first letter has a spark of it, which has gone out before it comes to an edge.
+  if (!I) return; const wide = I.w * .46 + (ctx.turned ? 0 : 30 * u), high = I.h * .5 + 20 * u, x = I.x + I.w * .46, y = I.y + I.h * .5, k = sheet(el, 'lu-spark', x - wide, y - high, wide * 2, high * 2); k.translate(x, y); k.scale(wide / high, 1);
+  const glow = k.createRadialGradient(0, 0, 0, 0, 0, high); for (const [at, a] of [[0, 1], [.3, .74], [.6, .3], [.82, .08], [1, 0]]) glow.addColorStop(at, `rgba(${ember},${a * (night ? .36 : .21)})`); k.fillStyle = glow; k.fillRect(-high, -high, high * 2, high * 2);
 }
