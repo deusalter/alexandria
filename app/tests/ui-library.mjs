@@ -74,6 +74,18 @@ try {
     const at = () => page.locator('.shelf [aria-selected=true]').evaluate((e) => e.getBoundingClientRect().top), before = await at();
     await page.keyboard.press('ArrowDown'); await waitForCondition(async () => await at() > before + 60, 'down did not go down a row');
   });
+  await runner.check('at the end of the shelf a larger window keeps the book you chose in sight, and a jump leaves no empty shelf', async () => {
+    const at = await open(500, [1920, 980], { libSort: 'author' }), set = (height, width = 1920) => at.setViewportSize({ width, height });
+    const larger = async (height, width) => { await at.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await set(height, width); await at.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 }); };
+    const end = async () => { await at.locator('.shelf').focus(); await at.keyboard.press('End'); await waitForCondition(async () => !(await wrong(at)).length, 'the end'); return title(at); };
+    let last = await end(); await larger(1080); let bad = await wrong(at); ok(!bad.length && await title(at) === last, 'a hundred higher: ' + bad.join('; '));
+    // By its corner: a step, and the next before you have done anything.
+    await larger(800, 1280); last = await end(); for (const [h, w] of [[856, 1408], [912, 1536], [968, 1664], [1024, 1792], [1080, 1920]]) await larger(h, w);
+    bad = await wrong(at); ok(!bad.length && await title(at) === last, 'larger by its corner: ' + bad.join('; '));
+    await at.keyboard.press('Home'); await waitForCondition(async () => !(await wrong(at)).length, 'the beginning');
+    const seen = await at.evaluate(() => { const shelf = document.querySelector('.shelf'); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })); const S = shelf.getBoundingClientRect(); return [shelf.scrollTop, [...shelf.querySelectorAll('[role=option]')].filter((b) => { const B = b.getBoundingClientRect(); return B.top > S.top - 3 && B.bottom < S.bottom + 3; }).length]; });
+    ok(seen[0] > 1000 && seen[1] > 20, `right after a jump to ${seen[0]} the shelf shows ${seen[1]} books`); await at.close();
+  });
   await runner.check('no notch of the wheel is lost, also one that comes while the shelf still glides, and it rests on whole rows', async () => {
     const moving = await open(500, [1280, 800], { libSort: 'author' }); await moving.emulateMedia({ reducedMotion: 'no-preference' }); await moving.locator('.shelf').focus(); await moving.keyboard.press('Home'); await moving.waitForFunction(() => document.querySelector('.shelf').scrollTop < 1);
     const at = () => moving.locator('.shelf').evaluate((e) => [e.scrollTop, e.querySelector('.m-row').getBoundingClientRect().height]); await moving.mouse.move(640, 420);
@@ -103,6 +115,7 @@ try {
   // The page hears of a notch before the shelf has moved by it, and where it is busy by a good while before.
   for (const theme of ['mordant', 'engine']) await runner.check('a notch that comes just as the shelf goes on to a whole row counts too: ' + theme, async () => {
     const p = await open(500, [1280, 800], { libSort: 'author' }, '', {}, theme); await p.emulateMedia({ reducedMotion: 'no-preference' }); await p.waitForFunction(() => document.querySelector('.shelf')._rows?.());
+    await p.evaluate(async () => { await document.fonts.ready; const laid = () => document.querySelector('.shelf')._rows()?.p; for (let p = laid(), n = 0; n < 30; n++) { await new Promise((r) => requestAnimationFrame(r)); if (laid() !== p) { p = laid(); n = 0; } } }); // a letter that comes late lays the shelf anew, which ends every way it is on
     const least = await p.evaluate(async () => {
       const now = performance.now.bind(performance), start = now(); performance.now = () => start + (now() - start) / 8; // a glide lasts two seconds, so that a slow machine too has more than one step of it
       const el = document.querySelector('.shelf'), { over, rowH } = el._rows(), goesOn = async () => { const from = el.scrollTop, end = now() + 5000; for (let last = from; now() < end; last = el.scrollTop) { await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); if (el.scrollTop > from + 1 && el.scrollTop > last) return; } }; // until a step has moved it, and before the page is told of that
@@ -112,12 +125,43 @@ try {
     let s, row; await waitForCondition(async () => { [s, row] = await at(); return s > least - 2 && Math.abs(row - Math.round(row)) < .02; }, 'the notch', 10000).catch(() => { throw new Error(`it stands at ${s.toFixed()} px, ${row.toFixed(2)} rows, and the notch went to ${least.toFixed()}`); });
     await p.close();
   });
+  await runner.check('a notch right after the shelf has jumped counts from where it jumped to, and a last word of the browser does not leave it between two rows', async () => {
+    const p = await open(500, [1280, 800], { libSort: 'author' }), row = () => p.evaluate(() => { const el = document.querySelector('.shelf'), { over, rowH } = el._rows(); return (el.scrollTop - over) / rowH; }), rests = async (want, why) => { let r; await waitForCondition(async () => Math.abs((r = await row()) - want) < .02, why).catch(() => { throw new Error(`${why}: ${r.toFixed(2)} rows down, not ${want}`); }); };
+    await p.locator('.shelf').focus(); await p.keyboard.press('End'); await p.waitForFunction(() => document.querySelector('.shelf').scrollTop > 1500); await p.waitForTimeout(300);
+    await p.evaluate(() => { const el = document.querySelector('.shelf'); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); el.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 })); }); await rests(1, 'a notch after Home');
+    await p.evaluate(async () => { const el = document.querySelector('.shelf'), { over, rowH } = el._rows(), end = new Promise((r) => el.addEventListener('scrollend', r, { once: true })); el.scrollTop = over + 2.5 * rowH; await end; el.dispatchEvent(new Event('scroll')); }); await rests(3, 'one more scroll after it stood');
+    await p.close();
+  });
   await runner.check('a letter beside the shelf goes to its first author, and Page Down to the next', async () => {
     await page.locator('.lib-index button', { hasText: /^M$/ }).click(); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not Melville');
     await waitForCondition(async () => !(await wrong(page)).length, 'Melville is not in sight'); ok(await page.locator('.lib-index .on').innerText() === 'M', 'M is not marked');
     await page.keyboard.press('PageDown'); ok(/Nabokov/.test(await page.locator('.lib-by').innerText()), 'not the next letter'); await page.keyboard.press('PageUp'); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not back');
   });
+  await runner.check('the shelf stands as you left it when you come back, in another theme too, and not in another order', async () => {
+    const at = () => page.locator('.shelf').evaluate((e) => Math.round(e.scrollTop)), chosen = () => page.locator('.shelf [aria-selected=true]').getAttribute('id');
+    for (const theme of ['mordant', 'another theme']) {
+      if (theme !== 'mordant') { await page.waitForTimeout(800); await page.keyboard.press('t'); await page.waitForFunction(() => document.documentElement.dataset.theme !== 'mordant' && document.querySelector('.shelf')?._rows?.()); }
+      await page.locator('.lib-index button', { hasText: /^M$/ }).click(); await waitForCondition(async () => !(await wrong(page)).length, theme + ': Melville is not in sight'); const stood = await at(), book = await chosen(); ok(stood > 100, 'M is at the top');
+      await page.keyboard.press('Control+,'); await page.waitForSelector('.page.settings'); await page.goBack(); await page.waitForSelector('.shelf [aria-selected=true]'); await page.waitForFunction(() => document.querySelector('.shelf')._rows?.());
+      ok(await chosen() === book, 'another book is chosen'); ok(Math.abs(await at() - stood) < 3, `${theme}: it stood at ${stood} and stands at ${await at()}`);
+    }
+    await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name: 'by title' }).click(); await page.waitForFunction(() => document.querySelector('.shelf')?._rows?.()); await waitForCondition(async () => !(await wrong(page)).length, 'in another order the chosen book is out of sight');
+  });
   await page.close();
+
+  await runner.check('beside the shelf a long name of a group is cut and told whole, and the wheel there moves the shelf', async () => {
+    const p = await open(500, [1280, 800]), names = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'A name that goes on for four lines or more, though it stands over a hundred books and no other', 'Everything that is left'];
+    await p.evaluate(async (names) => { const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id);
+      await window.alexandria.direct([{ agent: 'claude', verb: 'library.group', target: { surface: 'library' }, params: { title: 'By what they look at', groups: names.map((name, i) => ({ name, ids: ids.slice(i * 100, i * 100 + 100) })) }, reason: 'Because.' }]); }, names);
+    await p.waitForFunction(() => /^Voyages/.test(document.querySelector('.lib-index:not([hidden]) button')?.textContent || ''));
+    const list = await p.evaluate(() => { const all = [...document.querySelectorAll('.lib-index button')], nav = document.querySelector('.lib-index'); return { wide: nav.offsetWidth, most: 150 * parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')), said: all.map((b) => b.textContent), titles: all.map((b) => b.title), out: all.filter((b) => b.offsetLeft < 0 || b.offsetLeft + b.offsetWidth > nav.offsetWidth + 1).length }; });
+    ok(list.wide <= list.most + 1 && !list.out, `the names take ${list.wide} of ${list.most} px`); ok(list.said.join('|') === names.join('|'), 'not whole for a screen reader: ' + list.said);
+    ok(list.titles.join('|') === ['', ...names.slice(1)].join('|'), 'the titles are ' + list.titles.join('|'));
+    await p.locator('.shelf').focus(); await p.keyboard.press('Home'); await p.waitForFunction(() => document.querySelector('.shelf').scrollTop < 1);
+    const at = await p.locator('.lib-index button', { hasText: 'Undated' }).boundingBox(); await p.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await p.mouse.wheel(0, 100);
+    let s = 0, h = 1; await waitForCondition(async () => { [s, h] = await p.locator('.shelf').evaluate((e) => [e.scrollTop, e.querySelector('.m-row').getBoundingClientRect().height]); return s > 98 && Math.abs(s / h - Math.round(s / h)) < .02; }, 'the wheel').catch(() => { throw new Error(`one notch over the names went ${s.toFixed(0)} px, ${(s / h).toFixed(2)} rows`); });
+    await p.close();
+  });
 
   await runner.check('which books: all, or one of your collections, and the choice is kept', async () => {
     const p = await open(10, [1280, 800]); await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Sea', exact: true }).click();

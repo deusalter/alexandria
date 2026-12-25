@@ -235,7 +235,7 @@ async function main() {
         firstDeltaIdx < doneIdx,
         `Expected deltas to stream before runner finished, got: ${events.join(', ')}`
       );
-      assert.equal(first.thread.id, 's-01');
+      assert.match(first.thread.id, /^s-\d+$/);
       assert.equal(first.thread.turns.length, 2);
       assert.equal(first.thread.turns[0].by, 'you');
       assert.equal(first.thread.turns[1].by, 'claude');
@@ -261,7 +261,7 @@ async function main() {
       assert.equal(reloaded.turns.length, 4);
       const listed = await listConversations(archiveDir, { anchorRef: 't-sea-log-1' });
       assert.equal(listed.length, 1);
-      assert.equal(listed[0].id, 's-01');
+      assert.equal(listed[0].id, first.thread.id);
     });
 
     await check('Conversations: inviting a second agent produces crux, and blind mode hides first answer', async () => {

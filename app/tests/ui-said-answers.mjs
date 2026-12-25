@@ -42,9 +42,16 @@ try {
     }
   });
 
+  await runner.check('What you have gone to since is not taken from you when your answer to a discovery is kept', async () => {
+    await go('#discovery/d-001', '.thought .th-acts'); await page.route('**/verdict', async (r) => { await new Promise((then) => setTimeout(then, 500)); await r.continue(); });
+    const kept = page.waitForResponse('**/verdict'); await press('.thought', (await page.locator('.thought .th-acts button').first().textContent()).trim()); await page.keyboard.press('Tab'); const next = await on(); ok(next !== '', 'there is something next'); await kept; await page.waitForTimeout(200); equal(await on(), next, 'once it is kept');
+    await page.unroute('**/verdict');
+  });
+
   await runner.check('A discovery that comes in meanwhile leaves the keyboard where it is', async () => {
     await go('#discovery/d-001', '.thought .th-acts'); await page.focus('.thought .th-acts button'); const was = await on();
     await page.evaluate(() => { window.drawnOf = document.querySelector('.thought'); }); await atomicWriteJson(path.join(dir, 'discoveries/d-002.json'), { id: 'd-002', agent: 'codex', status: 'new', date: '2026-12-23', title: 'Nobody was told', thesis: 'It was kept quiet.', explanation: 'One night.', wrongIf: 'Somebody was told.', strength: .5, nodes: [lamp, { ref: t + ':1', quote: 'A quiet evening' }] });
+    await atomicWriteJson(path.join(dir, 'memory/agents/codex/claims.jsonl'), { id: 'am-9', kind: 'understanding', agent: 'codex', claim: 'You read at night.', confidence: .5, status: 'active', updated: '2026-12-23', evidence: [] }); // which the window is told of
     await page.waitForFunction(() => window.drawnOf !== document.querySelector('.thought')); await page.waitForTimeout(100); equal(await on(), was, 'the keyboard');
   });
 
@@ -58,10 +65,17 @@ try {
     ok(asked >= 1 && asked <= 3, `the question ${asked} times: ${JSON.stringify(l)}`); equal(await on(), 'And why?', 'where you are');
   });
 
+  await runner.check('Taking back the move of a note, and a move that cannot be made, leave you at the list', async () => {
+    for (const name of ['Cancel', 'Put it here']) {
+      await go('#human-memory/n/Tides.md', '.ns-title, .nt-leaf h1'); await page.getByRole('button', { name: 'This note' }).focus(); await page.keyboard.press('Enter'); await page.locator('[role=menu] button', { hasText: 'Move' }).first().focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.nc-moving');
+      await press('.nc-top', name); await page.waitForFunction(() => document.activeElement.matches('.nc-find')); ok(!(await page.$('.nc-moving')), name);
+    }
+  });
+
   await runner.check('A note you move says so, and here is the first place you may put it', async () => {
     await go('#human-memory/n/Tides.md', '.ns-title, .nt-leaf h1'); await page.getByRole('button', { name: 'This note' }).focus(); await page.keyboard.press('Enter'); await page.locator('[role=menu] button', { hasText: 'Move' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForSelector('.nc-moving');
     const l = (await heard()).filter((x) => !/This note, button/.test(x)); ok(l.some((x) => /Move Tides, group › Put it here, button$/.test(x)) && !twice(l).length, JSON.stringify(l));
-    await page.locator('.nc-list a, .nc a', { hasText: 'Harbours' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash.endsWith('/Harbours')); const there = await heard(); ok(there.some((x) => /Put it here, button$/.test(x)), JSON.stringify(there));
+    await page.locator('.nc-list a, .nc a', { hasText: 'Harbours' }).first().focus(); await ear.said(); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash.endsWith('/Harbours')); const there = await heard(); ok(there.some((x) => /Move Tides to Harbours, group › Put it here, button$/.test(x)), JSON.stringify(there));
     await page.keyboard.press('Enter'); await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('Harbours/Tides.md')); ok((await fs.readFile(path.join(dir, 'memory/notes/Harbours/Tides.md'), 'utf8')) === 'One hour.\n', 'the note as it was');
   });
 

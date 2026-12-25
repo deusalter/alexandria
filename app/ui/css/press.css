@@ -30,3 +30,4 @@
 .press-sheet th span { display: block; font-weight: 700; font-style: italic; } .press-sheet td p span { display: block; font-size: .9em; color: #3d3732; } .press-sheet small, .press-sheet cite { display: block; font-size: .9em; font-style: normal; color: #5c544d; } .press-sheet cite i { margin-left: .6em; font-style: normal; color: #7a5c3e; } .press-sheet td p { margin: 0 0 var(--s-2); } .press-sheet td p:last-child { margin: 0; }
 .press-sheet.bare { font-family: var(--f-mono); } .press-sheet.bare :is(thead th, th span) { background: none; font-weight: 400; font-style: normal; } .press-sheet.bare table { border-color: #d6cfc4; }
 @media (max-width: 859px) { .press-sheet { padding: var(--s-4); } .press-sheet :is(th, td) { min-width: calc(108 * var(--u)); } }
+@media (forced-colors: active) { .press-track::before { background: CanvasText; forced-color-adjust: none; } }

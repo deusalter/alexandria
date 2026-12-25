@@ -38,9 +38,10 @@ try {
     }
   });
 
-  await runner.check('So does the style of your citations', async () => {
+  await runner.check('So does the style of your citations, also when it takes a second to be kept', async () => {
+    await page.route('**/api/**', async (r) => { if (r.request().method() !== 'GET') await new Promise((then) => setTimeout(then, 1000)); await r.fallback(); });
     await go('#sources', '.src-styled, .sources .menu-word button'); await page.locator('.sources .menu-word button', { hasText: 'Style:' }).focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.menu-list'); await page.keyboard.press('ArrowDown'); const name = await page.evaluate(() => document.activeElement.textContent); await page.keyboard.press('Enter');
-    await focused(new RegExp('^Style: ' + name + '$')); await go('#library', '.lib-go');
+    await focused(new RegExp('^Style: ' + name + '$')); await page.unroute('**/api/**'); await go('#library', '.lib-go');
   });
 
   await runner.check('Closing the details of a book leaves you at the book', async () => {
