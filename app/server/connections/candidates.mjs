@@ -1719,7 +1719,7 @@ async function detectCharacterDrift(ctx, { aboutIndices = null } = {}) {
 }
 
 // ============================================================================
-// Detector 7: Your Memory / Notes / Draft / Correspondent Letter Close to a Passage
+// Detector 7: Your Days / Notes / Draft / Correspondent Letter Close to a Passage
 // ============================================================================
 async function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
   const { units, stemSets, argScores, embData, linkedNotePairs, maybeYield, unitExcluded, localCap } = ctx;
@@ -2017,7 +2017,7 @@ async function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
         ? `Your note "${hUnit.workTitle}" (${hUnit.folder})`
         : `Your note "${hUnit.workTitle}"`;
     } else if (hUnit.type === 'memory') {
-      sourceLabel = 'Your memory';
+      sourceLabel = 'Your days';
     } else if (hUnit.type === 'chapter') {
       sourceLabel = `Your draft (${hUnit.workTitle})`;
     } else {

@@ -1529,12 +1529,12 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 5. Human memories (one cluster "Your memory" when present)
+  // 5. Your days (one cluster when present)
   for (const h of memories) {
     let ci = clusterForMotifs(h.motifs);
     if (ci === null) {
       const memKws = memories.slice(-8).map((m) => m.title).filter(Boolean);
-      ci = ensureCluster('c-memory', 'Your memory', null, memKws);
+      ci = ensureCluster('c-memory', 'Your days', null, memKws);
     }
     addNode(h.id, h.title || h.id, 'memory', ci, yearFrom(h.date, todayYear), 'human');
   }

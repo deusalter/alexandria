@@ -17,7 +17,7 @@ and the interface leaves it out. The code that builds it is `server/archive.mjs`
 | `a-<n>-<tail>` | mark or note; the tail is random, so no id comes twice (older ones are `a-<n>`) |
 | `a-hl-<hash>` | mark or note from an imported highlight; made from the highlight and its place, so it is the same on every computer |
 | `ms-<slug>`, `ms-<slug>/<nn>` | manuscript and its chapters |
-| `h-<yyyy-mm-dd>` (`-<slug>` when a day has several) | entry in Your memory |
+| `h-<yyyy-mm-dd>` (`-<slug>` when a day has several) | entry in Your days |
 | `s-<n>` | an agent asked, and its answer |
 | `claude`, `codex`, `antigravity` | the agents |
 

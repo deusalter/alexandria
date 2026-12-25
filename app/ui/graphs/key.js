@@ -5,7 +5,7 @@ const THINGS = {
   author: 'author',
   passage: 'chapter or passage',
   note: 'note in a margin',
-  memory: 'memory',
+  memory: 'day of yours',
   scene: 'chapter of yours',
   character: 'character',
   motif: 'motif',

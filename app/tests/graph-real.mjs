@@ -196,7 +196,8 @@ async function run() {
       assert.equal(g.stats.byType.note, 1, 'Expected 1 annotation note');
       assert.equal(g.stats.byType.scene, 1, 'Expected 1 manuscript chapter scene');
       assert.equal(g.stats.byType.memory, 1, 'Expected 1 memory node');
-      assert.equal(g.clusters.length, 3, 'Expected 3 clusters: book + Manuscripts + Your memory');
+      assert.equal(g.clusters.length, 3, 'Expected 3 clusters: book + Manuscripts + Your days');
+      assert.equal(g.clusters.find((c) => c.id === 'c-memory')?.name, 'Your days', 'Your days have another name than in Notes');
       assert.ok(g.edges.some((e) => e.kind === 'annotates'), 'Missing annotates edge');
       assert.ok(g.edges.some((e) => e.kind === 'contains'), 'Missing contains edge');
     });

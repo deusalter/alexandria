@@ -1605,13 +1605,14 @@ function realNodeKind(n) {
   if (t === 'text' || t === 'chapter') return 'chapter';
   if (t === 'annotation') return 'note';
   if (t === 'block') return 'passage';
+  if (t === 'memory') return 'day';
   return t || n.type;
 }
 function openActionLabel(n) {
   if (!HOSTED) return 'FALL INTO THE PAGE';
   const t = n.ref && A.typeOf && A.typeOf(n.ref);
   if (t === 'manuscript' || t === 'chapter' || t === 'character') return 'OPEN IN STUDIO';
-  if (t === 'memory') return 'OPEN IN MEMORY';
+  if (t === 'memory') return 'OPEN IN NOTES';
   if (t === 'work' || t === 'text' || t === 'block' || t === 'passage' || t === 'footnote' || t === 'annotation' || t === 'summons') return 'OPEN IN READER';
   return 'OPEN RECORD';
 }

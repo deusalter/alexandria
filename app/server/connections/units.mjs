@@ -308,7 +308,7 @@ function buildMemoryUnits(h, mustInclude) {
       ? `${seg.author} (${h.title || h.id})`
       : isCorr
         ? (h.title ? `${seg.author}: ${h.title}` : `Letter from ${seg.author}`)
-        : (h.title ? `Memory: ${h.title}` : 'Your memory');
+        : (h.title ? `Your days: ${h.title}` : 'Your days');
 
     out.push({
       unitId: `${h.id}#p${pi + 1}`,
@@ -849,7 +849,7 @@ export function resolveArchiveRefText(archive, ref, archiveDir = null) {
           ? `${author} (${h.title || h.id})`
           : provenance === 'correspondent'
             ? (h.title ? `${author}: ${h.title}` : `Letter from ${author}`)
-            : (h.title ? `Memory: ${h.title}` : 'Your memory');
+            : (h.title ? `Your days: ${h.title}` : 'Your days');
 
       return {
         ref,

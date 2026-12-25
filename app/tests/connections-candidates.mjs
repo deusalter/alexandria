@@ -565,13 +565,17 @@ async function run() {
         'Whitespace-prefixed note offsets were wrong'
       );
 
-      // Correspondent letter must NOT be labelled "Your memory", and Claude turn keeps agent attribution
+      // Correspondent letter must NOT be labelled "Your days", and Claude turn keeps agent attribution
       const corrCand = wsRes.candidates.find((c) => c.right.ref === 'h-corr' || c.left.ref === 'h-corr');
       assert.ok(corrCand, 'Expected correspondent letter candidate');
-      assert.ok(!/your memory/i.test(corrCand.whyLocal), `Correspondent letter mislabelled: ${corrCand.whyLocal}`);
+      assert.ok(!/your days/i.test(corrCand.whyLocal), `Correspondent letter mislabelled: ${corrCand.whyLocal}`);
       const talkUnit = extractArchiveUnits(multiParaArchive).find((u) => u.ref === 'h-talk');
       assert.equal(talkUnit.provenance, 'claude', 'Agent turn should keep agent provenance');
       assert.equal(talkUnit.author, 'Claude Code', 'Agent turn should keep agent author');
+
+      // What you wrote on a day goes by the name your days have in Notes
+      const named = (memory) => resolveArchiveRefText({ ...multiParaArchive, memories: [{ id: 'h-day', voice: 'human', text: [echoText], ...memory }] }, 'h-day').workTitle;
+      assert.deepEqual([named({ title: 'Low water' }), named({})], ['Your days: Low water', 'Your days']);
 
       // Rewriting a chapter paragraph invalidates old exclusion key; inserting a paragraph ABOVE keeps it excluded!
       const chapKey = betweenChap.key;

@@ -11,7 +11,7 @@ const THING = {
   author: 'author',
   passage: 'passage',
   note: 'note',
-  memory: 'memory',
+  memory: 'day',
   scene: 'chapter',
   character: 'character',
   motif: 'motif',
