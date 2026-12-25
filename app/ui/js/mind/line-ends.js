@@ -28,8 +28,9 @@ export function carry(ends, was, now) {
   while (z < most - a && was.at(-1 - z) === now.at(-1 - z)) z++;
   const above = count(was, a),
     under = count(was.slice(was.length - z)),
-    more = count(now) - above - under,
-    mid = ends.slice(above, ends.length - under).slice(0, more),
+    more = count(now) - above - under;
+  if (more === ends.length - above - under) return ends; // as many lines as before: the same list, not another
+  const mid = ends.slice(above, ends.length - under).slice(0, more),
     like = mid.at(-1) || ends[above - 1] || ends[0] || '\n';
   return [...ends.slice(0, above), ...mid, ...Array(more - mid.length).fill(like), ...ends.slice(ends.length - under)];
 }
