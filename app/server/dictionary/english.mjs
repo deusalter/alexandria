@@ -171,3 +171,16 @@ export function lookup(spelled) {
   const words = entries.filter((entry) => !name(entry));
   return words.length ? [...words, ...entries.filter((entry) => name(entry) && !entry.form)] : entries;
 }
+
+/**
+ * A word of the language, which is written all the time without meaning the note of that name. A name the dictionary
+ * only knows with a capital (London, Plato), or does not know at all, is nobody else's.
+ */
+export function ordinary(name) {
+  if (/\s/.test(name)) return false;
+  const entries = lookup(name);
+  const today = entries.filter((e) => e.source === sources().wordnet.name);
+  if (today.some((e) => e.word === e.word.toLowerCase())) return true;
+  // "it", "or" and "who" are kept today only as initials; the old book has the words.
+  return today.every((e) => e.word === e.word.toUpperCase()) && entries.length > today.length;
+}

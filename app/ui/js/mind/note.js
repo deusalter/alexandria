@@ -2,7 +2,7 @@
 import { api } from '../archive.js';
 import { afterYou, emit } from '../bus.js';
 import { h } from '../dom.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
 import { dayAt, iso, toDay } from './daybook.js';
@@ -43,15 +43,8 @@ export async function note(P, at) {
     arrived();
     if (!P.page.isConnected) return;
     if (P.beside && e.status === 404) return P.beside.none();
-    const gone = e.status === 404,
-      said = h(
-        'div',
-        { class: 'mind-empty' },
-        h('p', null, gone ? 'This note is not here any more.' : 'This note could not be read.'),
-        gone
-          ? h('a', { class: 'mbt main big', href: toFolder(P.folder) }, 'Back to the folder')
-          : b('Try again', () => (said.remove(), note(P, at)), 'main big'),
-      );
+    if (e.status === 404) return void P.page.append(nothing('This note is not here any more', h('a', { class: 'primary', href: toFolder(P.folder) }, 'Back to the folder')));
+    const said = h('div', { class: 'mind-empty' }, h('p', null, 'This note could not be read.'), b('Try again', () => (said.remove(), note(P, at)), 'main big'));
     P.leaf.append(said);
     return;
   }
@@ -532,6 +525,8 @@ export async function note(P, at) {
           type: 'button',
           class: 'nc-more',
           'aria-label': 'This note',
+          'aria-haspopup': 'menu',
+          'aria-expanded': 'false',
           onclick: e => {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {

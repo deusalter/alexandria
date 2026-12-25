@@ -29,7 +29,7 @@ await post('/api/notes/file', { path: 'Woods/Apart.md', content: 'The path ends.
 await post('/api/notes/file', { path: 'Hills/Near.md', content: 'We came by the tarnet.\n' }); await post('/api/notes/file', { path: 'Hills/Wide.md', content: 'The path ends. ' + 'Nothing stands here. '.repeat(20) + 'A tarn begins.\n' });
 await post('/api/notes/file', { path: 'Coast/Far.md', content: 'The mole is old. A skerry is near.\n\n' + 'Nothing here.\n\n'.repeat(40) + 'We row to the skerry at dusk.\n' });
 await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Wood and Bush', author: 'Ada Wick', chapters: [{ title: 'Shrubs', body: [grown, grown] }, { title: 'Trees', body: bosk.split('\n\n') }] }), 'wood.epub');
-const asked = (id, prompt, anchor, place) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response: ['Because the winter was long.'], anchor, place, surface: place }));
+const asked = (id, prompt, anchor, place, response = ['Because the winter was long.']) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response, anchor, place, surface: place }));
 asked('s-1', 'Which halyard was it?', { ref: 'library', quote: '' }, 'library');
 asked('s-2', 'Who paid the bosun?', { ref: work, quote: '' }, 'library');
 put('memory/agents/claude/understanding.jsonl', JSON.stringify({ id: 'cl-u-01', date: '2026-01-02', title: 'How you read the sea', claim: 'You return to the binnacle in every winter.', text: 'Four books say so.' }) + '\n');
@@ -56,8 +56,29 @@ try {
     await opened('hawser', 'Is the hawser too much'); ok(await at() === '#studio/' + text, 'not at its chapter: ' + await at());
     await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
   });
+  await runner.check('of two questions with the same words the one you moved to stays the one, when the notes come after it', async () => {
+    for (const id of ['s-4', 's-5']) asked(id, 'Where does the grapnel lie?', { ref: 'library', quote: '' }, 'library', Array(8).fill('Under the second thwart, where it was put in the autumn. '.repeat(12).trim()));
+    await page.waitForFunction(() => ALEXANDRIA.summons.length === 5);
+    let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/notes/list?*', async (r) => { await held; await r.continue(); });
+    if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k');
+    await page.locator('#finder input').fill('grapnel'); await page.waitForFunction(() => document.querySelectorAll('.fi-hit').length === 2);
+    await page.keyboard.press('ArrowDown'); const on = () => page.locator('.fi-hit[aria-selected=true]').getAttribute('data-i'); ok(await on() === '1', 'not on the second');
+    go(); await page.waitForSelector('.fi-list[aria-busy=false]'); ok(await on() === '1', 'you are on the first again'); await page.unroute('**/api/notes/list?*');
+    const down = (by) => page.evaluate((by) => { const see = document.querySelector('.fi-see'); if (by) see.scrollTop = by; return see.scrollTop; }, by);
+    ok(await down(200) === 200, 'its answer cannot be scrolled'); await page.keyboard.press('ArrowUp'); ok(await on() === '0' && await down() === 0, 'the other one does not begin at its beginning: ' + await down());
+  });
   await runner.check('what an agent remembers is not found: it is for the agent', async () => {
     const r = await type('binnacle'); ok(!r.some((x) => /You return|How you read the sea/.test(x)), r.join(' / '));
+  });
+  await runner.check('a book that is about what you type says so, once, and opens', async () => {
+    const meta = path.join(srv.archiveDir, 'books', work, 'meta.json');
+    fs.writeFileSync(meta, JSON.stringify({ ...JSON.parse(fs.readFileSync(meta, 'utf8')), subjects: ['Harbours in art', 'Lighthouses -- Fiction', 'Sea stories'] }));
+    let r = []; for (const end = Date.now() + 8000; Date.now() < end && !r.length;) { await type(''); r = (await type('lighthouses')).filter((x) => !/^All /.test(x)); }
+    ok(r.length === 1 && r[0] === 'Lighthouses, Fiction Long Quay, Ada Wick', r.join(' / ') || 'nothing');
+    ok(await page.locator('.fi-hit mark').first().innerText() === 'Lighthouses', 'your word is not marked');
+    ok(/^Ada Wick\s+Long Quay\s+Open\s+Lighthouses, Fiction$/.test((await page.locator('.fi-see').innerText()).trim()), 'beside it: ' + await page.locator('.fi-see').innerText());
+    await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); ok(await at() === '#library/' + work, 'it leads to ' + await at());
+    await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
   });
   await runner.check('a phrase in curly quotes is a phrase in your notes too', async () => {
     ok((await type('“carries the boats”')).some((r) => /Ebb/.test(r)), 'it is not found'); const r = await type('“boats the carries”'); ok(!r.some((x) => /Ebb/.test(x)), 'any words are a phrase: ' + r.join(' / '));
@@ -66,6 +87,9 @@ try {
     await type('lantern'); await page.waitForFunction(() => { const e = document.querySelector('.fi-see'); return e.scrollHeight > e.clientHeight + 40; });
     const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - innerWidth }; });
     ok(far.bar >= 20 && Math.abs(far.end) <= 1 && Math.abs(far.out) <= 1, JSON.stringify(far));
+    // Nor can it be moved sideways. These browsers draw no bar: an edge as wide takes the same room.
+    const aside = await page.evaluate(() => { const see = document.querySelector('.fi-see'); see.style.borderRight = '15px solid transparent'; see.scrollLeft = 50; const by = see.scrollLeft; see.style.borderRight = ''; see.scrollLeft = 0; return by; });
+    ok(aside === 0, 'it goes ' + aside + ' px sideways');
   });
   const found = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => ({ all: r.innerText.replace(/\s+/g, ' '), marks: [...r.querySelectorAll('.fi-line mark')].map((m) => m.textContent).join('|') })));
   await runner.check('the last word may still be growing, but where it stands whole comes first: in your chapters, in notes and in books', async () => {
@@ -170,6 +194,23 @@ try {
     await post('/api/notes/file', { path: 'Coast/Quay.md', content: 'The quay at low tide.\n' }); const note = async () => (await rows()).some((r) => /^Quay Coast/.test(r)), chosen = () => page.locator('.fi-chips [aria-checked=true]').innerText();
     await type('lantern quay'); await type('quay'); await waitForCondition(note, 'the note does not come'); await page.locator('.fi-chips button', { hasText: 'In books' }).click(); ok(!await note(), 'it is not narrowed'); await page.keyboard.press('Escape');
     await page.keyboard.press('Control+k'); await page.waitForSelector('#finder .fi-hit'); ok(/^In books/.test(await chosen()), 'opened again it shows something else: ' + await chosen()); await type('lantern'); await type('quay'); ok(/^Everything/.test(await chosen()) && await note(), 'your note is kept from you: ' + await chosen()); await page.keyboard.press('Escape');
+  });
+  await runner.check('a passage you cut and a note you threw away are found on the last day that had them, also when you looked for the word before', async () => {
+    const chapter = `/api/manuscripts/${manuscript.id}/chapters/1`, today = await page.evaluate(() => new Date().toLocaleDateString('en-GB', { day: 'numeric' })), keep = () => post('/api/history/snapshot', { auto: true }), whole = 'The rope froze.\n\nThe widow counted **ninety** steps in the dark.\n\nNobody asked.', long = (n) => Array.from({ length: 40 }, (_, i) => `Line ${i} of the ${n} tide.`).join('\n\n');
+    await post(chapter, { title: 'First', text: ['Early.', long('spring'), long('neap'), whole].join('\n\n') }, 'PUT'); await post('/api/notes/file', { path: 'Coast/Mongoose.md', content: 'It slept in the sail locker.\n' }); await keep();
+    const groups = () => page.locator('.fi-group').allTextContents();
+    await page.evaluate(() => { location.hash = '#settings'; }); await page.waitForSelector('.page.settings'); // from a page where you are writing nothing
+    await page.waitForFunction(() => /ninety/.test(JSON.stringify(ALEXANDRIA.manuscripts))); await type('ninety steps'); await page.waitForTimeout(400); ok(!(await groups()).includes('Earlier days'), 'it still stands: ' + await groups()); await page.keyboard.press('Escape');
+    await post(chapter, { title: 'First', text: ['Late.', long('spring'), 'The rope froze.\n\nNobody asked.'].join('\n\n') }, 'PUT'); await post('/api/notes/file?path=' + encodeURIComponent('Coast/Mongoose.md'), { path: 'Coast/Mongoose.md' }, 'DELETE'); await page.waitForFunction(() => !/ninety/.test(JSON.stringify(ALEXANDRIA.manuscripts)));
+    await page.waitForTimeout(1600); // what is on the disk is looked at again
+    await page.keyboard.press('Control+k'); await page.waitForFunction(() => /ninety/.test(document.querySelector('.fi-hit .fi-line')?.textContent)).catch(async () => { throw new Error((await rows()).join(' / ') || 'nothing'); });
+    ok((await groups()).join() === 'Earlier days', 'groups: ' + await groups()); const row = (await rows())[0]; ok(/First, Field Notes on Ice, /.test(row) && row.includes(today), row); ok(/^The widow counted/.test(await page.locator('.fi-see .fi-text').first().innerText()), await page.locator('.fi-see').innerText());
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#days\/manuscripts\//.test(location.hash) && /ninety/.test(document.querySelector('.tw-text')?.innerText)).catch(async () => { throw new Error('it leads to ' + await at()); });
+    await page.waitForFunction(() => { // forty passages before it went with it
+      const box = document.querySelector('.tw.scroller').getBoundingClientRect(), walk = document.createTreeWalker(document.querySelector('.tw-text'), NodeFilter.SHOW_TEXT), r = document.createRange();
+      while (walk.nextNode()) { const i = walk.currentNode.data.indexOf('ninety'); if (i < 0) continue; r.setStart(walk.currentNode, i); r.setEnd(walk.currentNode, i + 6); const its = r.getBoundingClientRect(); return its.top >= box.top && its.bottom <= box.bottom; }
+    }).catch(() => { throw new Error('the page does not open at the passage'); });
+    await type('sail locker'); await page.waitForFunction(() => /^Mongoose|sail locker/.test(document.querySelector('.fi-hit')?.innerText)); ok((await groups()).includes('Earlier days'), 'the note: ' + await groups()); await page.keyboard.press('Escape');
   });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
