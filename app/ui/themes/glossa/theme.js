@@ -51,7 +51,6 @@ kit.registerTheme({
     reader: 'Folio',
     studio: 'Draft',
     'human-memory': 'Chronicle',
-    'agent-memory': 'Disputation',
     discovery: 'Conjectures',
     graph: 'Plain',
   },
@@ -61,6 +60,7 @@ kit.registerTheme({
   reading: 'A person is a serif and a machine never is. The book is justified Newsreader; your hand is vermilion Alegreya italic on the right; agents stand unboxed on the left in lapis IBM Plex Sans (÷ Claude Code), malachite IBM Plex Mono (§ Codex), and ochre Bricolage Grotesque (‖ Antigravity). Solid hairlines are records; dotted hairlines are inferences; type weight reflects confidence.',
 
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // The catalogue: a page of titles, set as large as the page allows, ruled as far along as you have read.
     shelf(el, ctx) {

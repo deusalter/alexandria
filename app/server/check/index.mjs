@@ -9,10 +9,12 @@ import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { atomicWriteFile, lastWritten, moveToTrash, renameWithRetry, todayIso, writeOver } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { addLeftOut } from '../import/left-out.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
 import { dayOfBackup, readFromBackup } from './backups.mjs';
 import { partsStand } from './books.mjs';
 import { isFull, statOrNull } from './files.mjs';
+import { readOlderLetters } from './letters.mjs';
 import { mend } from './mend.mjs';
 import { dayName } from './names.mjs';
 import { clearStaging } from './rebuild.mjs';
@@ -31,7 +33,7 @@ const archives = new Map();
 function of(archiveDir) {
   const key = path.resolve(archiveDir);
   let a = archives.get(key);
-  if (!a) archives.set(key, (a = { dir: key, queue: Promise.resolve(), worker: null, running: 0, timers: [], activeAt: 0, undo: new Map(), stopped: false, isBusy: null, unwritten: null }));
+  if (!a) archives.set(key, (a = { dir: key, queue: Promise.resolve(), worker: null, running: 0, timers: [], activeAt: 0, undo: new Map(), asked: new Set(), stopped: false, isBusy: null, unwritten: null }));
   return a;
 }
 
@@ -189,7 +191,7 @@ async function asideName(dir, rel) {
 /** Where what is gone is kept in the list of what is gone. A whole book is known by its details. */
 const goneAt = (item) => (item.whole ? `${item.dir}/meta.json` : item.file);
 
-const DOABLE = new Set(['bring', 'keep', 'restore', 'book']);
+const DOABLE = new Set(['bring', 'keep', 'restore', 'book', 'letters']);
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 // The rest of the app takes turns to write these files, and so does bringing one back: a mark saved in that very
@@ -333,6 +335,14 @@ async function act(a, item, made) {
       return { item, from, kept, put: sha(next), left };
     });
   }
+  if (item.fix.kind === 'letters') {
+    return inItsTurn(a.dir, item.file, async () => {
+      const text = unchanged(await statOrNull(from), item.stamp) && readOlderLetters(await fs.readFile(from))?.text;
+      if (!text) return null;
+      const kept = await writeOver(a.dir, from, () => atomicWriteFile(from, text));
+      return { item, from, kept, put: sha(Buffer.from(text)) };
+    });
+  }
   const to = item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
   try {
     await moveBeside(from, to);
@@ -386,6 +396,7 @@ function said(done, asked) {
     const [{ item, to, dir, left, parts, kept }] = done;
     if (parts) return `${left ? 'Part of it is back; the rest is still listed.' : item.whole || item.parts.length === 1 ? 'It is back.' : 'They are back.'}${kept ? ' What was there is in the trash.' : ''}`;
     if (item.fix.kind === 'keep') return `It is in the ${path.relative(dir, to).split(path.sep)[0]} folder of your archive.`;
+    if (item.fix.kind === 'letters') return 'Its letters can be read again. The old file is in the trash.';
     if (item.fix.mend) return left ? 'Part of it is mended; the rest is still listed. The old file is in the trash.' : 'It is mended. The broken one is in the trash.';
     return item.fix.kind === 'restore' && item.code !== 'gone' ? 'It is back. The broken one is in the trash.' : 'It is back.';
   }
@@ -393,7 +404,7 @@ function said(done, asked) {
   const partly = done.filter((d) => d.left).length;
   const whole = done.length - partly;
   const books = done.every((d) => d.parts);
-  const how = books ? 'mended' : done.every((d) => d.item.fix.mend) ? 'mended' : 'back';
+  const how = books ? 'mended' : done.every((d) => d.item.fix.mend || d.item.fix.kind === 'letters') ? 'mended' : 'back';
   const told = [whole && `${whole.toLocaleString('en')} ${books ? 'book' : 'file'}${whole === 1 ? ' is' : 's are'} ${how}.`, partly && `Part of ${partly.toLocaleString('en')} ${whole ? 'more' : books ? 'books' : 'files'} is ${how}; the rest is still listed.`].filter(Boolean).join(' ');
   return `${told}${left ? ` ${left.toLocaleString('en')} could not be, and ${left === 1 ? 'is' : 'are'} still listed.` : ''}${done.every((d) => d.kept) ? (books ? ' What was there is in the trash.' : ' The broken ones are in the trash.') : ''}`;
 }
@@ -538,6 +549,26 @@ async function changedSince(a, state) {
   return err;
 }
 
+/**
+ * Books that came in with an earlier version get the chapters it left out: a few books now, the next a little later, and
+ * without a word. `dirs`: only these. Resolves to the books that were given something.
+ */
+export async function bringLeftOut(archiveDir, { dirs = null } = {}) {
+  const a = of(archiveDir), given = [];
+  const later = () => { if (!a.stopped) a.timers.push(setTimeout(() => bringLeftOut(a.dir).catch(() => {}), BUSY_MS).unref()); };
+  if (!dirs && a.isBusy?.()) { later(); return given; }
+  const more = await inTurn(a, async () => {
+    if (a.stopped) return false;
+    const looked = await inWorker(a, { leftOut: { dirs, skip: [...a.asked] } });
+    for (const dir of [...looked.unsure, ...looked.found.map((it) => it.dir)]) a.asked.add(dir); // once is enough until the next start
+    for (const it of looked.found) if (await inItsTurn(a.dir, it.dir, () => addLeftOut(a.dir, it)).catch(() => false)) given.push(it.dir);
+    if (given.length) await notifyArchiveChanged(a.dir, given).catch(() => {});
+    return looked.more;
+  });
+  if (more) later();
+  return given;
+}
+
 /** You did something: the full reading waits. */
 export function noteCheckActivity(archiveDir) {
   of(archiveDir).activeAt = Date.now();
@@ -551,7 +582,7 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   clearStaging(a.dir);
   const first = () => {
     if (isBusy()) a.timers[0] = setTimeout(first, BUSY_MS).unref();
-    else runCheck(a.dir).catch(() => {});
+    else runCheck(a.dir).then(() => bringLeftOut(a.dir)).catch(() => {});
   };
   const look = async () => {
     if (a.running || isBusy() || Date.now() - a.activeAt < IDLE_MS) return;

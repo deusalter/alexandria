@@ -19,6 +19,11 @@ export function chosenCitationStyle(store, A) {
   return fromMs ? fromMs.trim() : DEFAULT_STYLE;
 }
 
+// The passage last copied with its citation: put into a page of yours it is a quotation of that book, not only its words.
+let last = null;
+const same = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+export const citedCopy = (text) => (last && same(text) === last.plain ? last.passage : null);
+
 export async function writeCitedClipboard({ markdown, html, text }) {
   const plain = String(markdown || text || '');
   const rich = String(html || '');
@@ -55,6 +60,7 @@ export async function copyPassageWithCitation({
   try {
     const result = await api('POST', '/api/export/citation', payload);
     await writeCitedClipboard(result);
+    last = workId && textId && blockId && payload.quote ? { plain: same(result.markdown || result.text), passage: { workId, textId, block: blockId, start: payload.start, text: payload.quote } } : null;
     say?.('Copied with citation.');
     return result;
   } catch (err) {

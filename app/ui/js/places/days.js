@@ -6,10 +6,11 @@ import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
+import { fold, holds, seek, termsOf } from '../match.js';
 import { marksApart } from '../marks.js';
 import { mount as allDays, named } from './all-days.js';
 import { calledOf, iso, isYours, longDate } from '../mind/daybook.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { changes, forks, together, words } from '../two.js';
 
@@ -36,7 +37,7 @@ export function mount(main, route, ctx) {
   const home = () => (away() ? '#days' : ((all?.currentExists || ofBook()) && all.openRoute) || '#human-memory');
   const there = () => (away() ? '#days' : open.openRoute || home());
   function name() {
-    if (all.domain === 'manuscript' || ofBook()) return named({ domain: all.domain, path: path || all.path })[0];
+    if (all.domain === 'manuscript' || ofBook()) return named({ ...all, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
     const day = /\d{4}-\d\d-\d\d/.exec(path)?.[0], m = A.get(decodeURIComponent((all.openRoute || '').split('/')[1] || ''));
     return calledOf(m) || (day ? longDate(day) : all.title);
@@ -117,15 +118,27 @@ export function mount(main, route, ctx) {
     tops.replaceChildren(...(here ? [h('div', null, h('div', { class: 'tw-who' }, h('b', null, 'Now'), h('span', null, when(open.current.mtime))))] : []), then);
     text.replaceChildren(...ofBook() ? marksOf(!here || !apart) : parts.map((x, i) => ('same' in x ? same(x.same, { title: name(), path, first: i === 0, last: i === parts.length - 1, whole: !here || !apart }) : fork(x, n++))));
     scroll.scrollTop = 0;
-    if (here && apart) toWhatDiffers();
+    if (sought.length && toWhatDiffers([...text.querySelectorAll('.tw-fork'), ...text.querySelectorAll('.tw-mark, p, li, blockquote, h1, h2, h3')].find(x => holds(fold(x.textContent), sought)), whereSought)) sought = []; // what Search found, the first time
+    else if (here && apart) toWhatDiffers();
   }
-  /** The first words that differ are in sight, and where their passage begins too when both fit. */
-  function toWhatDiffers() {
-    const f = text.querySelector('.tw-fork'); if (!f) return;
+  let sought = termsOf(route.query.get('q') || '');
+  /** Where the words that Search found stand in this: many passages can be one that differs. */
+  function whereSought(el) {
+    for (const part of [...el.querySelectorAll('.tw-side'), el]) for (const m of part.textContent.matchAll(/[^\n]+/g)) {
+      if (!holds(fold(m[0]), sought)) continue;
+      let at = m.index + seek(fold(m[0]), sought[0]); const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT), r = document.createRange();
+      while (walk.nextNode()) { if (at < walk.currentNode.length) { r.setStart(walk.currentNode, at); r.setEnd(walk.currentNode, at + 1); return r.getClientRects()[0]; } at -= walk.currentNode.length; }
+    }
+    return null;
+  }
+  /** The first words that differ are in sight, and where their passage begins too when both fit. Or this passage. */
+  function toWhatDiffers(f = text.querySelector('.tw-fork'), where = null) {
+    if (!f) return false;
     const top = scroll.getBoundingClientRect().top, tall = scroll.clientHeight, y = r => r.top - top;
     const its = y(f.getBoundingClientRect()), words = Math.min(...[...f.querySelectorAll('mark')].map(m => y(m.getClientRects()[0] || f.getBoundingClientRect())), Infinity);
-    const at = words === Infinity ? its : words;
+    const spot = f && where?.(f), at = spot ? y(spot) : words === Infinity ? its : words;
     if (at > tall * .7) scroll.scrollTop = Math.max(its - tall * .3, at - tall * .6);
+    return true;
   }
   /** Today's page with the passages you want again, yours to finish by hand before it is kept. */
   function byHand(given) {
@@ -197,10 +210,10 @@ export function mount(main, route, ctx) {
     }, 'dy-forget');
     return ask;
   }
-  const empty = (line, ...more) => { strip?.destroy(); strip = null; page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, line), ...more)); };
+  const empty = (line, ...more) => { strip?.destroy(); strip = null; page.replaceChildren(nothing(line, ...more)); };
   async function read(want = route.query.get('v'), given) {
     try { all = await api('GET', '/api/history/page?' + (path ? 'path=' : 'ref=') + encodeURIComponent(path || asked)); }
-    catch (e) { if (!gone) empty('It could not be read', press('Try again', () => { page.replaceChildren(head, tops, scroll, side); read(); }, 'main big')); return; }
+    catch (e) { if (!gone) empty('It could not be read', h('button', { type: 'button', class: 'primary', onclick: () => { page.replaceChildren(head, tops, scroll, side); read(); } }, 'Try again')); return; }
     if (gone) return;
     path = all.path; yours = writer();
     if (all.domain === 'memory' && yours && asked.includes('/')) { // two files of one day may go by the same id: only the one it leads to is written from here
@@ -211,7 +224,7 @@ export function mount(main, route, ctx) {
     if (ofBook()) chapters = await api('GET', '/api/works/' + encodeURIComponent(path.split('/').pop().replace(/\.jsonl$/, '')) + '/texts').then(r => r.texts || [], () => []); // of a book that is gone only the marks are left
     if (gone) return;
     list = changes(all);
-    if (!list.length) return empty('No earlier days yet', h('a', { class: 'mbt main big', href: home() }, ofBook() ? 'Back to the book' : all.currentExists ? 'Back to the page' : 'Notes'));
+    if (!list.length) return empty('No earlier days yet', h('a', { class: 'primary', href: home() }, ofBook() ? 'Back to the book' : all.currentExists ? 'Back to the page' : 'Notes'));
     // A copy like the one before it has no line of its own: the line it belongs to is the one where those words began.
     const nth = new Map(all.versions.map((v, i) => [v.id, i])), first = (nth.has(want) && list.find(v => nth.get(v.id) >= nth.get(want))) || list[0];
     strip?.destroy();
