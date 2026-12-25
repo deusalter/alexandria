@@ -22,7 +22,7 @@ export function sentenceAt(text, at) {
 }
 /** A passage in which you marked a sentence begins with that one, where only its beginning is shown. */
 export function begun(text, marked = []) {
-  const at = marked.map((q) => (q.length < text.length ? text.indexOf(q) : -1)).filter((i) => i > 0), from = at.length && !marked.some((q) => q.length < text.length && text.startsWith(q)) ? sentenceAt(text, Math.min(...at)).start : 0; return from ? '…\u00a0' + text.slice(from) : text;
+  const at = marked.map((q) => (q.length < text.length ? text.indexOf(q) : -1)).filter((i) => i > 0), from = at.length && !marked.some((q) => q.length < text.length && text.startsWith(q)) ? sentenceAt(text, Math.min(...at)).start : 0; return text.slice(0, from).trim() ? '…\u00a0' + text.slice(from) : text;
 }
 /** Words cut where a word ends, to fit the lines their box has. Everything is measured first, then written. */
 export function cut(els) {
@@ -33,6 +33,8 @@ export function cut(els) {
     const fits = (end) => { r.setEnd(node, end); const last = [...r.getClientRects()].at(-1); return last && last.bottom <= box.bottom + 2 && (last.bottom < box.bottom - em * .6 || last.right + em * 1.4 <= Math.min(box.right, ...by.filter((x) => x.top < last.bottom - 3).map((x) => x.left))); };
     let a = 0, b = ends.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (fits(ends[m])) a = m; else b = m - 1; } return [el, text.slice(0, ends[a]).replace(/[\s,;:.–—-]+$/, '') + '…'];
   }); for (const [el, text] of over) el.textContent = text;
+  // With its three points a last word may no longer have room beside a name: then it goes too.
+  for (let n = 0, long = over.map(([el]) => el); n < 3 && (long = long.filter((el) => boxOf(el).scrollHeight > boxOf(el).clientHeight + 2 && /\s\S+$/.test(el.textContent))).length; n++) for (const el of long) el.textContent = el.textContent.replace(/[\s,;:.–—-]+\S+$/, '') + '…';
 }
 
 // o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, marked(entry) -> what you marked in its chapter, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), gone() when its questions are not there any more, ways: [[word, fn]], hear, store, agents, slot, coming }
