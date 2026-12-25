@@ -22,6 +22,7 @@ const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agent
 const busy = e => e.state === 'running' || e.state === 'waiting';
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
 
+const DONE = { taken: 'Taken.', left: 'Left.', open: 'Undone.' };
 let leave = [];
 export function mount(main, r) {
   const page = h('div', { class: 'page mind errands even' });
@@ -38,7 +39,7 @@ export function mount(main, r) {
   };
 }
 const failed = (page, again) =>
-  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'Your errands could not be read.'), b('Try again', again, 'main big')));
+  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, 'Your errands could not be read.'), b('Try again', again, 'main big')));
 
 /** "Walden, chapters 3 and 7; Emerson, Essays, chapter 2": what a claim rests on, for who cannot see its strokes. */
 function restsOn(evidence) {
@@ -140,7 +141,7 @@ function one(page, id, chosenId, note) {
       r => page.isConnected && take(r),
       err => {
         if (!page.isConnected) return;
-        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, err.message), err.data?.removed ? b('Bring it back', bringBack, 'main big') : h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
+        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, err.message), err.data?.removed ? b('Bring it back', bringBack, 'main big') : h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
         else if (!e) failed(page, fetchIt);
       },
     );
@@ -175,6 +176,7 @@ function one(page, id, chosenId, note) {
       draw();
       if (read) left.querySelector('.ec.on')?.scrollIntoView({ block: 'nearest' });
     }
+    if (read) spoken.textContent = e.state === 'done' ? agentName(e.agent) + ' answered.' : whereItIs(e);
     if (e.isNew) api('POST', `/api/errands/${e.id}/seen`).then(loadErrands, () => {});
   }
 
@@ -201,7 +203,7 @@ function one(page, id, chosenId, note) {
   const whichPassage = () => `Passage ${passage + 1} of ${chosen.evidence.length}, ${chosen.evidence[passage].title}`;
   const decide = state => {
     if (!chosen?.state || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
-    ask('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r), takenAgain()), sorry);
+    ask('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r), (spoken.textContent = DONE[state]), takenAgain()), sorry);
   };
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -228,7 +230,7 @@ function one(page, id, chosenId, note) {
             { class: 'ec-acts' },
             x.state === 'open'
               ? [n ? b('Take', () => decide('taken'), 'main') : null, b('Leave', () => decide('left'))]
-              : [h('span', { class: 'th-verdict', role: 'status' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide('open'))],
+              : [h('span', { class: 'th-verdict' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide('open'))],
           )
         : null,
     );
@@ -430,7 +432,7 @@ function compose(page) {
   const about = h('p', { class: 'en-about' });
   if (carried.anchor) about.append(aboutWords(carried.anchor), b('×', () => ((carried.anchor = null), about.replaceChildren(), line.look(), q.focus(), tie()), '', { 'aria-label': 'Without these words' }));
   drawWho();
-  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
+  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, h('h1', { class: 'sr-only' }, 'New errand'), stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
   page.append(spread);
   function tie() {
     canvas.replaceChildren();

@@ -1,3 +1,4 @@
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -113,6 +114,7 @@ async function moveToTrash(archiveDir, targetPath, category) {
   const dest = safeResolve(trashDir, `${stamp}-${suffix}-${path.basename(targetPath)}`);
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(targetPath);
       await fs.rename(targetPath, dest);
       return path.relative(path.resolve(archiveDir), dest).replaceAll('\\', '/');
     } catch (err) {

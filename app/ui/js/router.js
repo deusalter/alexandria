@@ -34,19 +34,28 @@ export function bookName(id) {
   const w = (t.workId && A.get(t.workId)) || t;
   return w.short || w.title || '';
 }
+const PARTS = { templates: 'Templates', trash: 'Trash', marks: 'Marks', movein: 'Move in', new: 'New note' };
+/** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
+function noteName(arg) {
+  const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
+  let name = rest.at(-1) || ''; try { name = decodeURIComponent(name); } catch (e) {} // a % that stands for itself
+  return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
+}
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
-  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', two: 'Two agents' }[r.surface] || 'Library';
-  let what = '';
+  if (r.surface === 'settings' && r.arg) return 'Settings · ' + r.arg[0].toUpperCase() + r.arg.slice(1);
+  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', proposed: 'Proposed notes', two: 'Two agents' }[r.surface] || 'Library';
+  let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
     const c = A.get(r.arg || lastText('studio'));
     const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);
     what = (m && m.title) || '';
   } else if (r.surface === 'agent-memory' && r.arg) what = agentName(r.arg.split('/')[0]);
-  else if (r.surface === 'graph' && r.arg) what = 'Pictures';
-  else if (r.surface === 'human-memory' && r.arg) { const m = A.get(r.arg); what = m ? date(m.date) : ''; }
+  else if (r.surface === 'graph' && r.arg) what = r.arg === 'days' ? 'Days' : 'Pictures';
+  else if (r.surface === 'human-memory' && r.arg) what = noteName(r.arg);
+  else if (r.surface === 'library' && r.arg?.endsWith('/details')) what = bookName(r.arg.split('/')[0]);
   return p.name + (what ? ' · ' + what : '');
 }
 

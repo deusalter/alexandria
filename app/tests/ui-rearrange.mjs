@@ -438,7 +438,7 @@ try {
     const text = book('The Salt Road').texts[0];
     await at('reader/' + text.id);
     await page.waitForSelector('[data-block]');
-    const words = () => page.evaluate(id => document.querySelector(`.book[data-text="${id}"] .column`).textContent, text.id);
+    const words = () => page.evaluate(id => document.querySelector(`.book[data-text="${id}"] .column`).textContent.replace(/\u00A0/g, ' ').replace(/\u00AD/g, ''), text.id); // where a line may end is not one of them
     const before = await words();
     const [r] = await direct('page.fold', { text: text.id, keep: [road.id] });
     must(r.status === 'applied', r.why);
