@@ -296,12 +296,10 @@ function found(id, shown) {
 /** When no agent has found anything new: a pair found on this computer (server/connections/near.mjs), if there is a good one, or null.
     It may be private. So it is not kept with the page, which lies in the archive, and no agent hears that it stands there (standing). */
 export let nearest = null;
-let owed = null; // the day whose answer came too late: it may stand there when you come back to the page
 async function nearBy(day) {
-  const kept = store.get('morning', null) || {}, fresh = kept.page?.day !== day, pick = fresh || owed === day, before = new Set((fresh && kept.page ? [...(kept.past || []), kept.page] : kept.past || []).flatMap(p => [p.found, p.theirs?.found]));
+  const kept = store.get('morning', null) || {}, pick = kept.page?.day !== day, before = new Set((pick && kept.page ? [...(kept.past || []), kept.page] : kept.past || []).flatMap(p => [p.found, p.theirs?.found]));
   if ((A.discoveries || []).some(d => d.status === 'new' && !before.has(d.id))) return null;
-  const late = new Promise(done => { setTimeout(done, 2500, { pair: null, late: true }); }), { pair, late: slow } = await Promise.race([api('GET', `/api/discoveries/near/morning?day=${day}${pick ? '&pick=1' : ''}`).catch(() => ({ pair: null })), late]);
-  owed = pick && slow ? day : null;
+  const late = new Promise(done => { setTimeout(done, 2500, { pair: null }); }), { pair } = await Promise.race([api('GET', `/api/discoveries/near/morning?day=${day}${pick ? '&pick=1' : ''}`).catch(() => ({ pair: null })), late]);
   const t = pair && foundAs({ id: 'near', nodes: [pair.left, pair.right].map(n => ({ ...n, title: n.workTitle })) });
   return t && { ...t, id: null, near: pair.key, closed: pair.closed };
 }

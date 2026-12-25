@@ -49,7 +49,7 @@ export function stopReading(archiveDir) {
   rooms.delete(key);
 }
 
-const hash = (text) => crypto.createHash('sha1').update(text).digest('base64url').slice(0, 16);
+export const hash = (text) => crypto.createHash('sha1').update(text).digest('base64url').slice(0, 16);
 const pack = (v) => Buffer.from(Int8Array.from(v, (x) => Math.max(-127, Math.min(127, Math.round(x * FINE)))).buffer).toString('base64');
 const unpack = (s) => { const b = Buffer.from(s, 'base64'); return Float32Array.from(new Int8Array(b.buffer, b.byteOffset, b.length), (x) => x / FINE); };
 const file = (room, name) => safeResolve(room.dir, '.alexandria', 'thoughts', name);
@@ -183,7 +183,7 @@ export async function shownOf(archiveDir) {
   const room = roomOf(archiveDir);
   room.shown ??= kept(room, 'shown.json').then((x) => new Map(Object.entries(x?.shown || {})));
   const shown = await room.shown;
-  return (key) => shown.get(hash(key)) || null;
+  return Object.assign((key) => shown.get(hash(key)) || null, { print: (key) => shown.get(key) || null });
 }
 export async function sawPair(archiveDir, key, date) {
   const room = roomOf(archiveDir), before = await shownOf(archiveDir), shown = await room.shown;
@@ -194,13 +194,12 @@ export async function sawPair(archiveDir, key, date) {
   await room.saving;
 }
 
-/** Which pair stood on the morning page, by the day: a print of it. */
-export const isPrintOf = (print, key) => print === hash(key);
-export const morningsOf = (archiveDir) => { const room = roomOf(archiveDir); return (room.mornings ??= kept(room, 'mornings.json').then((x) => new Map(Object.entries(x?.days || {})))); };
-export async function keepMorning(archiveDir, date, key) {
-  const room = roomOf(archiveDir), days = await morningsOf(archiveDir);
-  days.set(date, hash(key));
-  if (!room.stopped) await atomicWriteJson(file(room, 'mornings.json'), { made: MADE, days: Object.fromEntries([...days].slice(-MORNINGS)) }).catch(() => {});
+/** What stood on the morning page, by the day, and what may stand there next: { days, next }. Of a pair only prints and places are kept
+    (near.mjs), so that a start has it at once, before anything was read. */
+export const morningsOf = (archiveDir) => { const room = roomOf(archiveDir); return (room.mornings ??= kept(room, 'mornings.json').then((x) => ({ days: x?.days || {}, next: x?.next || null }))); };
+export async function keepMornings(archiveDir) {
+  const room = roomOf(archiveDir), { days, next } = await morningsOf(archiveDir);
+  if (!room.stopped) await atomicWriteJson(file(room, 'mornings.json'), { made: MADE, days: Object.fromEntries(Object.entries(days).slice(-MORNINGS)), next }).catch(() => {});
 }
 
 /** Weighs and reads what has not been yet: what you wrote, the books that were weighed, then the others, one after the

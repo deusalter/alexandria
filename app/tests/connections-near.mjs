@@ -140,11 +140,13 @@ await check('what lay open on another day comes after what never did', async () 
 });
 
 await check('on some mornings the best that never lay open stands on the page: a good one, for the whole day, and not two days in a row', async () => {
-  const { pairs } = await without(() => nearYours(dir, { patient: false })); assert.ok(pairs.length > 1); const lie = (worth, byThought = true) => { again(); Object.assign(roomOf(dir), { byThought, going: Promise.resolve(), pairs: pairs.slice(0, 2).map((p, i) => ({ ...p, worth: worth - i / 100, of: [{ ref: p.left.ref }, { ref: p.right.ref }] })) }); };
-  fs.rmSync(file('shown.json'), { force: true }); const at = async (day, pick = true) => (await nearOfMorning(dir, day, { pick })).pair?.key ?? null;
+  await without(() => nearYours(dir, { patient: false })); const { pairs } = roomOf(dir); assert.ok(pairs.length > 1); const lie = (worth, byThought = true) => Object.assign(roomOf(dir), { byThought, pairs: pairs.slice(0, 2).map((p, i) => ({ ...p, worth: worth - i / 100 })) });
+  again(); for (const f of ['shown.json', 'mornings.json']) fs.rmSync(file(f), { force: true }); fs.rmSync(file('shown.json'), { force: true }); const at = async (day, pick = true) => (await nearOfMorning(dir, day, { pick }))?.key ?? null;
   lie(0.7, false); assert.equal(await at('2027-03-01'), null, 'found by its words alone'); lie(0.55); assert.equal(await at('2027-03-01'), null, 'a weak one'); lie(0.7); assert.equal(await at('2027-03-01', false), null, 'the page of the day is made already');
-  assert.equal(await at('2027-03-01'), pairs[0].key); await sawPair(dir, pairs[0].key, '2027-03-01'); lie(0.7); assert.equal(await at('2027-03-01', false), pairs[0].key, 'it does not hold for the day');
-  assert.equal(await at('2027-03-02'), null); assert.equal(await at('2027-03-03'), pairs[1].key); assert.ok(!/note:|ms-ferry/.test(fs.readFileSync(file('mornings.json'), 'utf8')));
+  assert.equal(await at('2027-03-01'), pairs[0].key); again(); assert.equal(await at('2027-03-01', false), pairs[0].key, 'it does not hold for the day, over a new start'); lie(0.7);
+  assert.equal(await at('2027-03-02'), null); assert.equal(await at('2027-03-03'), pairs[1].key); assert.ok(!/note:|ms-ferry|gardener|miller|house/.test(fs.readFileSync(file('mornings.json'), 'utf8')));
+  // What was found in the evening is there in the morning at once; a passage that is not there any more is not shown.
+  again(); lie(0.7); roomOf(dir).key = ''; const { left, right } = pairs[1], own = [left.ref, right.ref].find((r) => r.startsWith('note:')); assert.ok(own); fs.renameSync(path.join(dir, 'memory/notes', own.slice(5)), path.join(dir, 'away')); again(); assert.equal(await at('2027-03-03'), null); fs.renameSync(path.join(dir, 'away'), path.join(dir, 'memory/notes', own.slice(5))); again(); assert.equal(await at('2027-03-03'), pairs[1].key);
 });
 
 stopReading(dir); closeAllArchiveIndexes(); (await import('../server/notes/index-db.mjs')).closeAllNoteIndexes();

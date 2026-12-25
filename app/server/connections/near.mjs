@@ -16,9 +16,9 @@ import { findShortlist } from './bearing.mjs';
 import { buildLearningProfile } from './learning.mjs';
 import { areTwoNotesDirectlyLinkedSync } from './linked-notes.mjs';
 import { sameWords, yourDrafts, yourMarks, yourWords } from './look.mjs';
-import { getIndexCache, privacyEntryFor } from './passages.mjs';
+import { getIndexCache, isBookDoc, loadPassages, privacyEntryFor } from './passages.mjs';
 import { canonicalPairKey, createYieldBudget, extractContentTokens, extractRawWords, stemWord } from './text-utils.mjs';
-import { isPrintOf, keepMorning, morningsOf, readOn, roomOf, shownOf, thoughtsOf } from './thoughts-kept.mjs';
+import { hash, keepMornings, morningsOf, readOn, roomOf, sawPair, shownOf, thoughtsOf } from './thoughts-kept.mjs';
 import { isList, nearOf, towards, wordsOf } from './thoughts.mjs';
 
 const NEAREST = 25, NEAREST_OF_YOURS = 15; // looked at closely for each
@@ -162,7 +162,7 @@ async function look(archiveDir, room, patient) {
     patient: read only while you do nothing. wait: so many ms at most, and then what there was the last time. */
 export async function nearYours(archiveDir, { most = 8, wait = Infinity, patient = true, open = '', date = todayIso() } = {}) {
   const room = roomOf(archiveDir);
-  if (!room.going) { room.going = look(archiveDir, room, patient).finally(() => { room.going = null; }); room.going.catch(() => {}); }
+  if (!room.going) { room.going = look(archiveDir, room, patient).then(() => keepNext(archiveDir, room)).finally(() => { room.going = null; }); room.going.catch(() => {}); }
   let late = false;
   await (wait === Infinity ? room.going : Promise.race([room.going, new Promise((r) => { setTimeout(() => { late = true; r(); }, wait).unref(); })]));
   const isClosed = async (of) => !(await checkRefsPrivacy(archiveDir, of)).allowed, shown = await shownOf(archiveDir), old = (p) => { const day = shown(p.key); return Boolean(day) && day !== date; };
@@ -173,21 +173,49 @@ export async function nearYours(archiveDir, { most = 8, wait = Infinity, patient
 }
 
 const GOOD = 0.6, DAYS_BETWEEN = 2;
+/** The best pair that never lay open, if it is good enough for the morning page: as prints and places, no words and no names. */
+async function best(archiveDir, room) {
+  const shown = await shownOf(archiveDir), p = room.byThought ? room.pairs.find((x) => x.worth >= GOOD && !shown(x.key)) : null;
+  return p ? { key: hash(p.key), worth: p.worth, two: [p.left, p.right].map((s, i) => ({ in: hash(/^(?:block|footnote)$/.test(p.of[i].type) ? p.of[i].textId : s.ref), start: s.start, end: s.end, words: hash(s.quote) })) } : null;
+}
+async function keepNext(archiveDir, room) {
+  const kept = await morningsOf(archiveDir), next = await best(archiveDir, room);
+  if (JSON.stringify(next) === JSON.stringify(kept.next)) return;
+  kept.next = next;
+  await keepMornings(archiveDir);
+}
+/** The two passages themselves, as they stand now; null when one is gone or was written differently since. */
+async function again(archiveDir, { two, worth }) {
+  await loadArchive(archiveDir);
+  return withArchiveIndex(archiveDir, async (idx) => {
+    const cache = getIndexCache(idx), rows = new Map([...cache.docs.values(), ...cache.drafts.values()].map((r) => [hash(isBookDoc(r) ? r.text_id : r.entity_id), r])), sides = [];
+    for (const x of two) {
+      const row = rows.get(x.in), all = row ? await loadPassages(archiveDir, idx, cache, [row], createYieldBudget(PAUSE)) : [];
+      const p = all.find((q) => hash(q.text.slice(Math.max(0, x.start - q.charOffset), Math.max(0, x.end - q.charOffset))) === x.words);
+      if (!p) return null;
+      sides.push({ p, text: p.text.slice(x.start - p.charOffset, x.end - p.charOffset), start: x.start, end: x.end, at: `${p.ref}@${x.start}` });
+    }
+    return pairOf({ a: sides[0], b: sides[1], both: [], worth });
+  });
+}
 /** For the morning page: the best pair that never lay open, if it is good enough, and at most every other day; or null.
-    { pair, late }. late: it has not been looked for yet, and may be asked for again. It holds for the day. pick: there is no page for this day yet, so one may be chosen. */
-export async function nearOfMorning(archiveDir, day, { pick = false, wait = 2000, patient = true } = {}) {
-  const { late } = await nearYours(archiveDir, { most: 0, wait, patient });
-  const room = roomOf(archiveDir), days = await morningsOf(archiveDir), all = (room.byThought && room.pairs) || [], had = days.get(day);
-  let pair = had && all.find((p) => isPrintOf(had, p.key));
-  if (!had && pick) {
-    const last = [...days.keys()].filter((d) => d < day).sort().at(-1), shown = await shownOf(archiveDir);
-    if (!last || Date.parse(day) - Date.parse(last) >= DAYS_BETWEEN * 86_400_000) pair = all.find((p) => p.worth >= GOOD && !shown(p.key));
-    if (pair) await keepMorning(archiveDir, day, pair.key);
+    It holds for the day. pick: there is no page for this day yet, so one may be chosen. Nothing is looked for here: it is
+    what was found the last time, so that no start waits for it. */
+export async function nearOfMorning(archiveDir, day, { pick = false } = {}) {
+  const room = roomOf(archiveDir), kept = await morningsOf(archiveDir), shown = await shownOf(archiveDir);
+  if (!kept.days[day] && pick) {
+    const last = Object.keys(kept.days).filter((d) => d < day).sort().at(-1), next = room.pairs ? await best(archiveDir, room) : kept.next;
+    if (!next || shown.print(next.key) || (last && Date.parse(day) - Date.parse(last) < DAYS_BETWEEN * 86_400_000)) return null;
+    for (const d of Object.keys(kept.days)) kept.days[d] = 1; // of the mornings that are over only that there was one
+    kept.days[day] = next;
+    await keepMornings(archiveDir);
   }
-  if (!pair) return { pair: null, late: late && !room.pairs };
+  const pair = kept.days[day]?.two && await again(archiveDir, kept.days[day]);
+  if (!pair) return null;
   const { of, ...p } = pair;
   room.known.set(p.key, of);
-  return { pair: { ...p, closed: !(await checkRefsPrivacy(archiveDir, of)).allowed }, late: false };
+  await sawPair(archiveDir, p.key, day); // it comes once
+  return { ...p, closed: !(await checkRefsPrivacy(archiveDir, of)).allowed };
 }
 
 const NOW_AND_THEN = 5 * 60_000;

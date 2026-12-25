@@ -308,7 +308,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, query, sendJson, httpError }) {
       const day = query.get('day') || '';
       if (!/^\d{4}-\d\d-\d\d$/.test(day)) throw httpError(400, 'Which day?');
-      sendJson(res, 200, await nearOfMorning(archiveDir, day, { pick: query.get('pick') === '1' }));
+      sendJson(res, 200, { pair: await nearOfMorning(archiveDir, day, { pick: query.get('pick') === '1' }) });
     },
   },
   {
