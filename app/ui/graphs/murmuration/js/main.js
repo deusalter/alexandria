@@ -2036,6 +2036,7 @@ canvas.addEventListener('pointermove', (e) => {
   pointer = { x: e.clientX, y: e.clientY, in: true, t: performance.now() };
   if (ui.ambient && performance.now() - ambStartedAt > 800) stopAmbient();
   if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
+  if (!down) point(e.clientX, e.clientY);
   if (!cam.dragging || !down) return;
   if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
   if (!down.moved) return;
@@ -2052,8 +2053,9 @@ canvas.addEventListener('pointerup', (e) => {
   if (e.button) return;
   cam.dragging = false;
   if (down && !down.moved) {
-    const own = mine.pressed(e.clientX, e.clientY), i = own ? -1 : pickNode(e.clientX, e.clientY);
+    const own = mine.pressed(e.clientX, e.clientY), name = own || !app ? -1 : nameMeant(e.clientX, e.clientY), i = own ? -1 : pickNode(e.clientX, e.clientY);
     if (own) { /* a note of yours */ }
+    else if (name >= 0) { pointed = null; takeFlock(name, e.clientX, e.clientY); }
     else if (app) {
       if (i >= 0) app.pressed(i, e.clientX, e.clientY);
       else if (mine.held || ui.sel >= 0 || linkEdge >= 0 || pickLink(e.clientX, e.clientY) >= 0) app.pressed(-1, e.clientX, e.clientY);
@@ -2077,16 +2079,23 @@ let lastClick = 0;
 function nameAt(x, y) {
   return capOrder.find((c) => fst[c].aN > 0.5 && capPrev[c].some((q) => x > q[0] && x < q[2] && y > q[1] && y < q[3])) ?? -1;
 }
+// The name you pointed at last is still meant while the pointer rests, though its flock has flown on with it.
+let pointed = null;
+const point = (x, y) => { const c = relZ() < 3 ? nameAt(x, y) : -1; pointed = c < 0 ? null : { c, x, y }; };
+const nameMeant = (x, y) => (relZ() >= 3 ? -1 : pointed && Math.hypot(pointed.x - x, pointed.y - y) < 4 ? pointed.c : nameAt(x, y));
 function flockAt(x, y) {
   if (relZ() >= 3) return -1;
-  const named = nameAt(x, y), flies = named >= 0 ? named : pickFlock(x, y);
+  const named = nameMeant(x, y), flies = named >= 0 ? named : pickFlock(x, y);
   return flies >= 0 || !staysDown(false) ? flies : ui.hoverC;
 }
-// Pressing a flock goes to it, and chooses its book, where it is the flock of one. Esc goes back to where you were.
+// Pressing a flock goes to it, and chooses its book, or the author it is named after. Esc goes back to where you were.
 let framed = -1, cameFrom = null, freeNow = null;
-const bookOfFlock = (c) => { const books = members[c].filter((i) => TYPES[T.nodeType[i]] === 'work'); return books.length === 1 ? books[0] : books.find((i) => G.nodes[i].label === cl[c].name) ?? -1; };
+const namesake = (c) => {
+  const books = members[c].filter((i) => TYPES[T.nodeType[i]] === 'work');
+  return books.length === 1 ? books[0] : [...books, ...members[c]].find((i) => G.nodes[i].label === cl[c].name) ?? -1;
+};
 function takeFlock(c, x, y) {
-  const book = bookOfFlock(c), from = { x: cam.x, y: cam.y, zoom: cam.zoom };
+  const book = namesake(c), from = { x: cam.x, y: cam.y, zoom: cam.zoom };
   if (book < 0) { flyToFlock(c); return; }
   app.pressed(book, x, y);
   cameFrom ??= from; framed = c; cam.brought = true;
@@ -2124,7 +2133,7 @@ function updateHover(dt) {
     if (ui.hoverN >= 0 && !pointer.in) { ui.hoverN = -1; if (ui.sel < 0) setFocus(-1); }
     return;
   }
-  const n = pickNode(pointer.x, pointer.y);
+  const n = app && nameMeant(pointer.x, pointer.y) >= 0 ? -1 : pickNode(pointer.x, pointer.y);
   if (n !== ui.hoverN) { ui.hoverN = n; if (ui.sel < 0 && !hasAlone()) syncFocus(); }
   canvas.style.cursor = (n >= 0 || (app && (pickLink(pointer.x, pointer.y) >= 0 || flockAt(pointer.x, pointer.y) >= 0))) ? 'pointer' : '';
   const under = n >= 0 ? T.nodeCluster[n] : pickFlock(pointer.x, pointer.y);
