@@ -1,5 +1,5 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
-import { A, agentName, api, chapterOf, date, known as knownOf } from '../archive.js';
+import { A, agentName, api, date, isChapter, known as knownOf } from '../archive.js';
 import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
 import { calledOf } from '../mind/dates.js';
@@ -200,15 +200,17 @@ export function discoveries(host) {
 const clock = at => { const d = new Date(at); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dayOf = r => { const d = new Date(r.at); return isNaN(d) ? r.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SORTS = [[/^[tp]-/, 'A passage'], [/^a-/, 'Your note'], [/^h-/, 'A day'], [/^ms-/, 'A manuscript'], [/^w-/, 'A book'], [/^s-/, 'What was said before']];
+/** The chapter that something sent is, or is in: also for a footnote, and for a chapter sent whole. */
+const within = ref => { const id = String(ref || '').split(/[:#]/)[0]; return isChapter(id) ? id : null; };
 /** What something that was sent is called, and the book it is in. Our own numbers for it say nothing to you. */
 function called(x) {
-  const ref = x.ref || '', it = A.get(ref), text = A.get(ref.split(/[:#]/)[0]) || (x.title && x.title !== ref ? null : knownOf(chapterOf(ref))), book = (A.get(x.workId) || A.get(it?.workId) || A.get(text?.workId) || {}).title || '';
+  const ref = x.ref || '', it = A.get(ref), text = A.get(ref.split(/[:#]/)[0]) || (x.title && x.title !== ref ? null : knownOf(within(ref))), book = (A.get(x.workId) || A.get(it?.workId) || A.get(text?.workId) || {}).title || '';
   const sort = SORTS.find(([is]) => is.test(ref))?.[1] || '', by = x.kind === 'conversation-turn' && /^(\w[\w-]*) \(turn-/.exec(x.title || '')?.[1];
   const title = /^a-/.test(ref) ? sort + (book ? ' in ' + book : '')
     : x.kind === 'archive-context' ? 'From your archive' : /-question$/.test(x.kind || '') ? 'Your question'
     : x.kind === 'anchor' && book ? [book, text?.title].filter(Boolean).join(' · ')
     : by ? (/^(reader|you)$/i.test(by) ? 'You' : agentName(agentOf(by)))
-    : x.title && x.title !== ref ? x.title : it?.title || [book, text?.title, text && /:\d+$/.test(ref) ? '¶' + ref.split(':')[1] : ''].filter(Boolean).join(' · ') || sort || ref;
+    : x.title && x.title !== ref ? x.title : (it !== text && it?.title) || [book, text?.title, text && /:\d+$/.test(ref) ? '¶' + ref.split(':')[1] : ''].filter(Boolean).join(' · ') || sort || ref;
   return { title, book };
 }
 /** What was kept back: the book you closed, or what was in the way of a rule. */
@@ -297,9 +299,9 @@ export function sent(host) {
     return h('div', { class: 'see-entry' }, say, body);
   }
   const passages = items => together(items.flatMap(x => (isIts(x) ? yoursIn(x) : [x])), called).map(({ name, items: its }) => {
-    const href = its[0].ref && hrefFor(its[0].ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, name);
+    const href = its[0].ref && hrefFor(within(its[0].ref) ? its[0].ref.replace('#', ':') : its[0].ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, name);
     // The chapter may still be on its way.
-    const chapter = chapterOf(its[0].ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = together(its, called)[0].name; off(); } });
+    const chapter = within(its[0].ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = together(its, called)[0].name; off(); } });
     return h('div', { class: 'see-passage' }, of, its.map(x => h('p', null, x.text || x.excerpt || '')));
   });
   going = load();
