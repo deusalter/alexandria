@@ -10,6 +10,7 @@ const ONE = `${PROPS}> [!note] Before revising\n> Check [[Flood chronology]] twi
 const DRAFT = { title: 'The Salt Road', chapters: [
   { n: 1, title: 'The wall', text: ONE },
   { n: 2, title: '', text: '---\ntype: chapter\n---\n\nאמר [[Ilse Varnham|אילזה]] לאיש בשער.\n' },
+  { n: 3, title: 'The ferry', text: `${PROPS}# The ferry\n\nNobody rang for it.\n` },
 ] };
 
 async function open(chapter = 1) {
@@ -43,6 +44,8 @@ await check('a chapter reads like prose: one line for its properties, no bracket
   equal(await p.evaluate(() => new Set([...document.querySelectorAll('.writing-page .ed-link')].map((e) => e.dataset.link)).size), 4, 'the links are marked');   // one may stand in two pieces where its line holds together
   equal(await head(p), (await doc(p)).indexOf('[[Ilse Varnham|'), 'the caret begins in the text, below the properties and the remark before it');
   equal(await p.locator('.read-foot .read-n').innerText(), '22 words', 'the words that are read');
+  // A scene in Contents, a picture's name: told in words, without the sign of a callout or brackets.
+  equal(await p.evaluate(async () => (await import('./studio/setting.js')).spoken('> [!note] Before revising\n> Check [[Ilse Varnham|Ilse]] twice.')), 'Before revising Check Ilse twice.');
   equal(a.files()['01'], ONE, 'the file is as it was');
 });
 
@@ -86,7 +89,7 @@ await check('the properties open when you walk or press into them, and are never
   ok((await shown(p)).includes('status: revised'), 'walked into: ' + JSON.stringify(await shown(p)));
   await put(p, 'Broken');
   ok((await shown(p)).includes('revised · Ilse Varnham') && !(await shown(p)).includes('status: revised'), 'folded again');
-  await p.locator('.writing-page .ed-says').click();
+  await p.locator('.writing-page .ed-says').first().click();
   await p.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line:not(.ed-hidden)')].some((l) => l.textContent === 'status: revised'));
   await put(p, 'אמר'); await p.keyboard.press('Backspace'); await p.waitForTimeout(1200);
   equal(a.files()['02'], DRAFT.chapters[1].text, 'Backspace below them changes nothing');
@@ -97,6 +100,14 @@ await check('a chapter without a name is known in Contents by its words, not by 
   await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here');
   const rows = await p.locator('.desk-panel .pp-row').allInnerTexts();
   ok(rows.some((x) => x.includes('אמר אילזה לאיש')) && !rows.some((x) => /\[|\||!note/.test(x)), JSON.stringify(rows));
+});
+
+await check('a chapter whose name stands again under its properties opens in its words, not on the hidden name', async () => {
+  const { a, p } = await open(3);
+  await p.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line')].some((l) => l.textContent === 'Nobody rang for it.'));
+  equal(await head(p), (await doc(p)).indexOf('Nobody rang'), 'the caret is in the words');
+  ok(!(await shown(p)).some((x) => x.startsWith('# The ferry')), 'the name is said once: ' + JSON.stringify(await shown(p)));
+  equal(a.files()['03'], DRAFT.chapters[2].text, 'the file is as it was');
 });
 
 await check('properties that say nothing worth reading leave no line, and right to left reads the same', async () => {

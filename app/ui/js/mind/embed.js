@@ -2,6 +2,7 @@
    Transcluded notes are read-only and never rewrite their source file. */
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { dayAt, longDate, plain as asDay, toDay, wordsOf } from './daybook.js';
 import { ask, called, isNote, ofNotes, stem, toNote } from './folders.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { blocksOf, CALL, draw, fenceIn, headOf, linksByName, shuts } from './markdown.js';
@@ -24,6 +25,37 @@ function again() {
 on('notes:changed', again);
 on('archive:changed', again);
 on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again());
+
+/* A file that a note shows and nobody knows yet: its place is kept, and it is asked for again when files have come. */
+let due = null,
+  asking = false,
+  more = false; // others came while it was being asked
+export function awaits(el, target, from, found) {
+  el.dataset.awaits = target;
+  el.seek = sync =>
+    ask('/api/notes/resolve', { target, from: from || '', ...(sync ? { sync: 1 } : {}) })
+      .then(x => x?.resolvedPath && el.parentNode && el.replaceWith(found(x)))
+      .catch(() => {}); // its name stays
+  queueMicrotask(() => el.parentNode && el.seek()); // what was only drawn to be compared has no place
+  return el;
+}
+async function seek() {
+  more = true;
+  if (asking) return;
+  asking = true;
+  while (more) {
+    more = false;
+    const [first, ...rest] = [...document.querySelectorAll('[data-awaits]')].filter(el => el.seek);
+    await first?.seek(true); // the change is told of before the list of notes has it: this brings the list up to date for all of them
+    await Promise.all(rest.map(el => el.seek()));
+  }
+  asking = false;
+}
+on('elsewhere', ({ changes }) => {
+  if (changes && !changes.some(c => ofNotes(c) && c.action !== 'removed')) return;
+  clearTimeout(due);
+  due = setTimeout(seek, 300); // many files may come at once
+});
 
 function fetchEmbeddedNote(path) {
   if (!noteCache.has(path)) {
@@ -285,6 +317,26 @@ function makePicture(path, { alt = '', width = null, height = null } = {}) {
 
 const pictureOf = (path, size) => h('span', { class: 'md-embed', 'data-kind': 'image' }, makePicture(path, size));
 
+/* A picture in the daybook is asked for when its place comes on the page: years of days are drawn at once. */
+let near = null;
+/** What a day of the daybook shows of another file: a picture itself, anything else as a link. */
+export function inDay(target, alt, link) {
+  const parsed = parseEmbedTarget(target, alt);
+  if (/^[a-z]+:/i.test(parsed.targetPart) || !parsed.filePart) return h('span', null, parsed.alt || parsed.targetPart);
+  if (!PICTURE.test(parsed.filePart)) return link(parsed.targetPart, parsed.alt || parsed.targetPart.split('/').pop().replace(/#\^?/, ' › '));
+  const el = h('span', { class: 'md-embed', 'data-kind': 'image' }, parsed.alt || parsed.filePart);
+  el.come = () =>
+    ask('/api/notes/resolve', { target: plain(parsed.filePart).replace(/^(\.\.?\/)+/, '') }).then(
+      x => PICTURE.test(x?.resolvedPath || '') && el.replaceChildren(makePicture(x.resolvedPath, parsed)),
+      () => {},
+    );
+  near ||= new IntersectionObserver(seen => {
+    for (const x of seen) if (x.isIntersecting) near.unobserve(x.target), x.target.come();
+  });
+  near.observe(el);
+  return el;
+}
+
 /** A box in what is only shown here cannot be ticked, and says so. */
 export function onlyShown(els) {
   for (const el of els) for (const box of el.querySelectorAll('.md-box')) box.disabled = true;
@@ -340,7 +392,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
           shown,
         );
       }
-      return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, null, basePath)) }, shown);
+      return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, basePath)) }, shown);
     },
     address: (href, kids) => // [near](./Near.md) is meant from the note it is written in
       /^(https?|mailto):/i.test(href) ? baseCtx.address(href, kids) : innerCtx.link(plain(href.replace(/\.md(?=#|$)/i, '')), kids.map(k => k.textContent || k).join('')),
@@ -369,6 +421,32 @@ export function writtenBase(text, self, ctx) {
   return wrap;
 }
 
+/** A day of the daybook in a note: ![[2026-12-22]], or a part of it. */
+function ofDay(parsed) {
+  const day = dayAt(parsed.filePart),
+    kind = parsed.blockId ? 'block' : parsed.heading ? 'heading' : 'note',
+    body = h('div', { class: 'md-embed-body' }),
+    wrap = h(
+      'div',
+      { class: 'md-embed', 'data-kind': kind },
+      h('a', { class: 'md-embed-from wl', href: toDay(day) }, parsed.alt || [longDate(day.date), parsed.heading].filter(Boolean).join(' › ')),
+      body,
+    );
+  let shown = null;
+  wrap.again = () => {
+    const now = dayAt(parsed.filePart),
+      all = now ? wordsOf(now) : '',
+      said = (parsed.heading ? extractHeadingSlice(all, parsed.heading) : parsed.blockId ? extractBlockSlice(all, parsed.blockId) : all) || '';
+    if (said === shown) return;
+    shown = said;
+    body.replaceChildren(...onlyShown(blocksOf(said).map(b => draw(b, said, asDay))));
+    if (body.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])'))
+      import('./enhance.js').then(m => m.enhance(body)).catch(() => {});
+  };
+  wrap.again();
+  return wrap;
+}
+
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
 export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set() }) {
   const parsed = parseEmbedTarget(rawTarget, explicitAlt);
@@ -378,7 +456,8 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   }
 
   // Resolve target path (including self-embeds like ![[#Heading]] or ![[#^block]])
-  let resolvedPath = null;
+  let resolvedPath = null,
+    known = false;
   if (!parsed.filePart && parsed.subpath && currentPath) {
     resolvedPath = currentPath;
   } else {
@@ -392,8 +471,10 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       resolveLocal(parsed.filePart || parsed.targetPart) ||
       null;
     resolvedPath = match?.resolvedPath || null;
+    known = !!match;
   }
 
+  if (known && !resolvedPath && dayAt(parsed.filePart)) return ofDay(parsed);
   if (!resolvedPath) {
     const lost = h(
       'span',
@@ -405,13 +486,8 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       },
       parsed.alt || parsed.targetPart,
     );
-    // A picture or another file that the note's own links do not name: it was written a moment ago.
-    if (/\.\w{2,6}$/.test(parsed.filePart))
-      ask('/api/notes/resolve', { target: parsed.filePart, from: currentPath || '' }).then(
-        x => x?.resolvedPath && lost.isConnected && lost.replaceWith(renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })),
-        () => {},
-      );
-    return lost;
+    // It may have been written a moment ago, or come later.
+    return parsed.filePart ? awaits(lost, parsed.filePart, currentPath, x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })) : lost;
   }
 
   // Image embed
