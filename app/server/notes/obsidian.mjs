@@ -16,6 +16,7 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { importEpubBuffer } from '../epub.mjs';
+import { importBuffer } from '../import/index.mjs';
 import { mergePreservedUserMeta } from '../import/common.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
@@ -23,7 +24,6 @@ import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { withTemplateLock } from './templates.mjs';
 import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
-import { importBuffer } from '../import/index.mjs';
 import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
