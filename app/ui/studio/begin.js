@@ -2,7 +2,7 @@
 import { h } from '../reader/set.js';
 import { bodyOf, fitting, laid, nameOf, placeIn, stopIn, TALL } from './laid.js';
 import { sheet } from './held.js';
-import { nn } from './text.js';
+import { nn, UNTITLED } from './text.js';
 
 /** What it is to be. say(id): another one was chosen. */
 export function kinds(say) {
@@ -16,7 +16,7 @@ export function begin(host, { ctx, all }) {
   const field = h('input', { type: 'text', class: 'begin-title', placeholder: 'Title', autocomplete: 'off', maxlength: '300' }), said = h('p', { class: 'begin-said', role: 'status' });
   const pick = kinds((id) => { kind = id; });
   async function make(e) {
-    e.preventDefault(); const title = field.value.trim(); if (!title) { field.focus(); return; } if (busy) return; busy = true; said.textContent = '';
+    e.preventDefault(); const title = field.value.trim() || UNTITLED; if (busy) return; busy = true; said.textContent = '';
     try { const { manuscript } = await ctx.api('POST', '/api/manuscripts', { title, kind }); await ctx.made?.(manuscript); ctx.go('#studio/' + manuscript.id); } catch (x) { said.textContent = 'It could not be begun. ' + x.message; busy = false; }
   }
   const form = h('form', { class: 'begin-new', onsubmit: make }, field, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, h('button', { type: 'submit', class: 'begin-go' }, 'Begin'), said);

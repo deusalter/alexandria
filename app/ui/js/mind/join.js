@@ -2,8 +2,9 @@
    and two agents who disagree are all drawn with it. docs/design/mind.md says why it looks as it does. */
 import { A, agentName } from '../archive.js';
 import { called } from '../byline.js';
-import { h } from '../dom.js';
+import { curly, h } from '../dom.js';
 import { hrefFor } from '../router.js';
+import { apart, placeOfWords } from '../../desk/withheld.js';
 import { isNote, noteAsPage, noteWords, readNotes } from './note-leaf.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -16,6 +17,7 @@ export const svg = (tag, attrs) => {
 export const sureWord = s => (s >= 0.85 ? 'sure' : s >= 0.68 ? 'fairly sure' : 'a guess');
 
 const HEIGHT = 0.42; // where on a leaf the lifted words stand
+const FADE = 28; // how far the edge of a page that scrolls fades
 const textOf = b => b.text || (b.lines || []).map(l => (typeof l === 'string' ? l : l.text)).join('\n');
 const isVerse = s => s.includes('\n');
 const rect = el => el.getBoundingClientRect();
@@ -46,41 +48,70 @@ export function wholeOf(ref) {
   return books.sort((a, b) => b.id.length - a.id.length)[0] || null;
 }
 
+/* What you wrote in a margin or in your days, whole, with its own words lifted out. It never stands under the book's name.
+   A letter somebody wrote to you is theirs. */
+function writtenPage(n, type) {
+  const x = A.get(n.ref),
+    // Of a conversation only what one of you said: the other's words are not yours.
+    all = [type === 'annotation' ? x.note || '' : [].concat(x.text || []).join('\n\n'), ...(x.turns || []).map(t => t.text)].find(t => t.includes(n.quote)) || '',
+    start = all.slice(n.start, n.end) === n.quote ? n.start : all.indexOf(n.quote),
+    work = type === 'annotation' && A.get(x.workId);
+  return {
+    name: n.title || (work ? `Your note on ${called(work)}` : called(x)),
+    chapter: '',
+    cloth: 'var(--p-you)',
+    href: hrefFor(n.ref),
+    text: start < 0 ? n.quote : all,
+    start: Math.max(0, start),
+    end: Math.max(0, start) + n.quote.length,
+    blocks: [],
+    at: -1,
+    yours: type === 'annotation' || !(n.author ? n.author !== 'You' : x.voice === 'correspondent'),
+  };
+}
+
 /* One side of a join: { ref, start, end, quote } from the archive, with the page it stands on.
    When the words are no longer where they were, they are looked for again; if they are gone, they stand alone. */
 function pageOf(n) {
   if (isNote(n.ref)) return { ...noteAsPage(n), href: hrefFor(n.ref) };
+  const type = A.get(n.ref) && A.typeOf(n.ref);
+  if (n.quote && (type === 'annotation' || type === 'memory')) return writtenPage(n, type);
   const [textId] = String(n.ref || '').split(/[:#]/);
   const chapter = A.get(textId);
   // A chapter of your own has its paragraphs as plain text.
   const blocks =
     (chapter && chapter.manuscriptId
-      ? (chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), text }))
+      ? apart(chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), text }))
       : chapter && chapter.blocks) || [];
   const work = wholeOf(n.ref);
   let at = blocks.findIndex(b => b.id === n.ref);
   if (at < 0 && n.quote) at = blocks.findIndex(b => textOf(b).includes(n.quote)); // only the chapter is known, and the words
+  if (at < 0 && n.quote && chapter && chapter.manuscriptId) at = blocks.findIndex(b => placeOfWords(b.text, n.quote));
   const own = at < 0 ? '' : textOf(blocks[at]);
   let start = n.start,
     end = n.end;
-  if (own && own.slice(start, end) !== n.quote) {
+  if (own && (!(end > start) || own.slice(start, end) !== n.quote)) {
     start = own.indexOf(n.quote);
     end = start + n.quote.length;
+    if (start < 0 && chapter.manuscriptId) ({ start, end } = placeOfWords(own, n.quote) || { start, end });
   }
   const found = own && start >= 0 && end > start;
   const name = (work && called(work)) || n.title || '';
+  // A passage, also when only its chapter is named: you come to look at it, and the place where you are reading stays yours.
+  const mine = chapter && chapter.manuscriptId;
+  const to = mine || !blocks.length ? (at < 0 ? textId : n.ref) : blocks[Math.max(at, 0)].id;
   return {
     name,
     chapter: chapter && chapter.title !== name ? chapter.title || '' : '',
     cloth: work && work.spineColor,
-    href: chapter ? hrefFor(at < 0 ? textId : n.ref) || '#reader/' + textId : null,
+    href: chapter ? hrefFor(to) || '#reader/' + textId : null,
     text: found ? own : n.quote,
     start: found ? start : 0,
     end: found ? end : n.quote.length,
     blocks: found ? blocks : [],
     at,
-    yours: !!(n.yours || (chapter && chapter.manuscriptId)),
-    draws: chapter && chapter.manuscriptId ? noteWords : null, // its marks are drawn, not shown
+    yours: !!(n.yours || mine),
+    draws: mine ? noteWords : null, // its marks are drawn, not shown
   };
 }
 
@@ -124,6 +155,7 @@ export function leaf(n, side) {
   while (/[.,;:!?”’)\]]/.test(p.text[end] || '')) end++;
   while (/[“‘(]/.test(p.text[start - 1] || '')) start--;
 
+  const said = b => textOf(b).trim(); // of a draft a paragraph may be a note to yourself and nothing else
   const para = b =>
     h('p', { class: 'lf-p' + (b.kind === 'h' ? ' is-head' : '') + (isVerse(textOf(b)) ? ' is-verse' : '') }, say(textOf(b)));
   const words = h('span', null, say(p.text.slice(start, end)));
@@ -131,7 +163,7 @@ export function leaf(n, side) {
     'div',
     { class: 'lf-text ' + (p.yours ? 'mk-you' : 'mk-book') },
     showChapterTitle ? h('p', { class: 'lf-title' }, p.chapter) : null,
-    before.map(para),
+    before.filter(said).map(para),
     h(
       'p',
       { class: 'lf-p' + (isVerse(p.text) ? ' is-verse' : '') },
@@ -139,7 +171,7 @@ export function leaf(n, side) {
       h('span', { class: 'lf-words' }, words),
       say(p.text.slice(end).trimStart()),
     ),
-    after.map(para),
+    after.filter(said).map(para),
   );
   const view = h('div', { class: 'lf-view' }, text);
   const el = h(
@@ -169,9 +201,10 @@ export function keepSettled(el, settle) {
   room.observe(el);
 }
 
-/** Sets the leaf so its words stand at the given height, and shows whole lines only. On a small leaf many words may be
-    set smaller, lines and all, down to a part of their size, so that every one is there to read. */
-export function settleLeaf(el, height = HEIGHT, least = 1) {
+/** Sets the leaf so its words stand at the given height, or up to half a line from it: a page that goes on from the one
+    before begins with a whole line, at the same height as the page beside it, and shows whole lines only. Many words are set
+    smaller, lines and all, down to a part of their size, so that every one is there to read; a page of them scrolls. */
+export function settleLeaf(el, height = HEIGHT, least = 0.6) {
   const { view, text, words } = el;
   const box = words.parentElement;
   box.style.fontSize = '';
@@ -181,29 +214,58 @@ export function settleLeaf(el, height = HEIGHT, least = 1) {
   }
   text.style.transform = 'none';
   view.style.clipPath = 'none';
+  const was = view.classList.contains('long'),
+    long = least < 1 && words.offsetHeight > view.clientHeight;
+  view.classList.toggle('long', long);
+  view.removeAttribute('tabindex');
+  if (long) {
+    view.tabIndex = 0;
+    if (!was) view.scrollTop = rect(words).top - rect(view).top - FADE;
+    return;
+  }
+  view.scrollTop = 0;
   const v = rect(view),
     w = rect(words);
   // On a small leaf the first of the words comes before their middle: they are never cut at the top.
-  text.style.transform = `translateY(${Math.round(Math.max(0, view.clientHeight * height - w.height / 2) - (w.top - v.top))}px)`;
-  let top = v.top,
-    foot = v.bottom;
+  const y = Math.max(0, view.clientHeight * height - w.height / 2) - (w.top - v.top);
+  text.style.transform = `translateY(${y}px)`;
+  const lines = [],
+    line = parseFloat(getComputedStyle(text).lineHeight) || 0,
+    edge = line * 4;
   for (const p of text.children) {
     const r = rect(p);
-    if (r.bottom < v.top - 2 || r.top > v.bottom + 2 || (r.top > v.top + 60 && r.bottom < v.bottom - 60)) continue;
-    // The lines of its text alone: an element in it would count as one tall line.
+    if (r.bottom < v.top - edge || r.top > v.bottom + edge || (r.top > v.top + edge && r.bottom < v.bottom - edge)) continue;
+    // The lines of its text alone: an element in it would count as one tall line. Each with the air it is set in, as the
+    // letters of some typefaces reach out of what the typeface says is theirs.
     const texts = document.createTreeWalker(p, NodeFilter.SHOW_TEXT),
-      lines = [];
+      high = parseFloat(getComputedStyle(p).lineHeight) || 0;
     while (texts.nextNode()) {
       const range = document.createRange();
       range.selectNodeContents(texts.currentNode);
-      lines.push(...range.getClientRects());
-    }
-    for (const l of lines) {
-      if (l.top < v.top - 1 && l.bottom > v.top) top = Math.max(top, l.bottom + 4);
-      if (l.bottom > v.bottom + 1 && l.top < v.bottom) foot = Math.min(foot, l.top - 3); // its tallest letters stand a little above it
+      const own = words.contains(texts.currentNode); // the words are set close
+      for (const { top, bottom } of range.getClientRects()) {
+        const air = own ? 0 : Math.max(0, (high - bottom + top) / 2);
+        lines.push({ top: top - air - v.top, bottom: bottom + air - v.top, over: own ? 3 : 0 });
+      }
     }
   }
-  view.style.clipPath = `inset(${top - v.top}px -20px ${v.bottom - foot}px -20px)`;
+  let by = 0;
+  if (rect(text).top < v.top - 1) {
+    const cut = lines.filter(l => l.top < -0.5 && l.bottom > 0.5).map(l => -l.top), // the line at the edge, if there is one
+      down = cut.length ? Math.max(...cut) : Infinity,
+      up = Math.min(...lines.filter(l => l.top >= -0.5).map(l => l.top));
+    if (down < up && down <= v.bottom - rect(words).bottom) by = down;
+    else if (up < line * 2 && up <= rect(words).top - v.top + 1) by = -up;
+  }
+  by = Math.round(y + by) - y; // letters stand on whole pixels
+  text.style.transform = `translateY(${y + by}px)`;
+  let top = 0,
+    foot = v.height;
+  for (const l of lines) {
+    if (l.top + by < -1 && l.bottom + by > 1) top = Math.max(top, l.bottom + by);
+    if (l.bottom + by > v.height + 1 && l.top + by < v.height) foot = Math.min(foot, l.top + by - l.over); // its tallest letters stand a little above it
+  }
+  view.style.clipPath = `inset(${top}px -20px ${v.height - foot}px -20px)`;
 }
 
 /** A dotted thread with its knot at x1, y1. Coordinates are the window's. With an edge it does not go straight there: it
@@ -229,15 +291,17 @@ export function thread(canvas, x1, y1, x2, y2, side, edge = null) {
 }
 export const threads = () => svg('svg', { class: 'threads', 'aria-hidden': 'true' });
 
-/* d: { title, agent, thesis, strength, status, nodes: [left, right], wrongIf? }
+/* d: { title, agent, thesis, strength, status, nodes: [left, right], wrongIf? }. Without an agent nobody claims anything: the title stands there alone.
    talk: what you and the agents have said about it since. It scrolls in its place, so that the thought above it and what
    you can do below it stay in sight. below: what stands under that (the buttons).
    arriving: it is being handed over for the first time. Call settle() once it is in the page. */
 export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const left = leaf(d.nodes[0], 'l'),
     right = leaf(d.nodes[1], 'r');
-  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis));
-  const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, d.wrongIf) : null;
+  const set = d.agent ? curly : (x) => x;   // what an agent wrote; your own words stay as they are
+  const title = d.title ? h('h1', { class: 'th-title' }, set(d.title)) : null,
+    say = d.agent ? h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, set(d.thesis))) : title || [below].flat()[0];
+  const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, set(d.wrongIf)) : null;
   const sure =
     d.strength == null
       ? null
@@ -263,9 +327,9 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const middle = h(
     'div',
     { class: 'thought', onscroll: () => settle() },
-    d.title ? h('h1', { class: 'th-title' }, d.title) : null,
-    say,
-    h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': d.agent }, agentName(d.agent)), sure),
+    title,
+    d.agent && say,
+    d.agent && h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': d.agent }, agentName(d.agent)), sure),
     doubt,
     spoken,
     below,
@@ -317,7 +381,9 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
       m = rect(middle);
     const shift = Math.max(all.top - m.top + 10, Math.min(level - (s.top + s.height / 2), all.bottom - m.bottom - 10));
     middle.style.transform = `translateY(${shift}px)`;
-    const b = rect(say),
+    // In a narrow window the leaves lie above and below the thought. A title nobody claims stands over both of them there.
+    const narrow = rect(left).bottom <= rect(right).top,
+      b = rect((narrow && !d.agent && [below].flat()[0]?.firstElementChild) || say),
       within = y => Math.max(b.top + 16, Math.min(y, b.bottom - 16));
     canvas.replaceChildren();
     canvas.setAttribute('width', all.width);
@@ -336,8 +402,8 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
       z = nearest(right, false),
       ya = a.top + a.height / 2,
       yz = z.top + z.height / 2;
-    if (rect(left).bottom <= b.top) {
-      // A narrow window: the leaves lie above and below the thought, and the threads go round by the margins.
+    if (narrow) {
+      // The threads go round by the margins.
       const l = rect(left);
       thread(canvas, a.right + 9, ya, b.right + 4, (b.top + b.bottom) / 2, 'l', (l.right + all.right) / 2 + 2);
       thread(canvas, z.left - 9, yz, b.left - 4, (b.top + b.bottom) / 2, 'r', (l.left + all.left) / 2 - 2);

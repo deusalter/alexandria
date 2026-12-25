@@ -4,6 +4,7 @@ import { A, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
 import { go, hrefFor, openTarget } from '../router.js';
+import { capitals } from '../script.js';
 import { join, readFor } from './join.js';
 
 const THING = {
@@ -80,6 +81,7 @@ export function graphCard(stage, tell, opts = {}) {
         t.dataset.size = size;
         if (t.scrollWidth <= t.clientWidth) break;
       }
+    if (document.fonts.status === 'loading') document.fonts.ready.then(fit);
   };
   new ResizeObserver(fit).observe(card);
   let over = null,
@@ -147,7 +149,7 @@ export function graphCard(stage, tell, opts = {}) {
       'button',
       { type: 'button', class: 'gc-end', 'data-id': n.id, style: { '--cloth': cloth(n.id) || 'transparent' }, onclick: () => visitNode(n.id, { record: false, key: true }) },
       h('span', { class: 'gc-kind' }, above(n)),
-      h('span', { class: 'gc-name' }, split(n)[1]),
+      h('span', { class: 'gc-name', ...capitals(split(n)[1]) }, split(n)[1]),
     );
 
   /* What it is tied to: other books first, then what stands inside it, in its own order. The word for
@@ -288,7 +290,7 @@ export function graphCard(stage, tell, opts = {}) {
     node(n) {
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
-      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', null, split(n)[1]), open(n.id));
+      const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', capitals(split(n)[1]), split(n)[1]), open(n.id));
       card.style.setProperty('--cloth', cloth(n.id) || 'transparent');
       const tied = n.tied || (n.ties || []).length;
       show([head, tiesOf(n)], '.main', [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', '));
