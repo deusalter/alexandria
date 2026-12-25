@@ -1008,5 +1008,11 @@ body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
 html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }
 .page:has(.desk-days:not([hidden])) .sv-shuttle, .page.names .sv-shuttle { visibility: hidden; }
 
+/* Beside the contents hangs the cloth of the book (cloth.js), where the warp is while they are closed. The list begins beside it, its words where they were. */
+.sv-cloth { display: none; } html[data-theme=selvedge] .sv-woven > .sv-cloth { display: block; position: absolute; z-index: 1; inset: 0 auto 0 0; width: var(--sv-cloth); overflow: hidden; pointer-events: none; box-shadow: 1px 0 0 var(--ink); }
+.sv-cloth canvas { position: absolute; top: 0; left: 0; width: 100%; }
+html[data-theme=selvedge] .sv-woven { --sv-from: var(--edge, 52px); } html[data-theme=selvedge] .sv-woven > .pp-list { margin-inline-start: calc(var(--sv-cloth) + 1px); --edge: calc(var(--sv-from) - var(--sv-cloth) - 1px); }
+@media print { .sv-cloth { display: none !important; } }
+
 /* How another place, or another light, comes: four broad wefts, shot in turn from the left and from the right. */
 html[data-theme=selvedge] .comes, html[data-theme=selvedge][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, #000 calc((var(--laid) * 2.2 - 0) * 100%), transparent 0) 0 0 / 100% 25.2% no-repeat, linear-gradient(270deg, #000 calc((var(--laid) * 2.2 - 0.4) * 100%), transparent 0) 0 33.33% / 100% 25.2% no-repeat, linear-gradient(90deg, #000 calc((var(--laid) * 2.2 - 0.8) * 100%), transparent 0) 0 66.67% / 100% 25.2% no-repeat, linear-gradient(270deg, #000 calc((var(--laid) * 2.2 - 1.2) * 100%), transparent 0) 0 100% / 100% 25.2% no-repeat; }
