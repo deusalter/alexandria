@@ -191,6 +191,30 @@ try {
     await restoreTrash(a.dir, trashed.id); assert.equal((await a.words('The lamp.md')).length, 3, 'it has them when it comes back');
   });
 
+  await check('nor does it take the days along of an older one that had this name, when it gets another', async () => {
+    const poem = async (goes) => {
+      const a = await archive(); at(1); await a.write('Untitled.md', 'poem\n'); await a.write('Rope.md', 'Hemp.\n'); await a.morning(); at(1, 20); await goes(a);
+      return a;
+    };
+    // Another program gave it a name, so nobody told the app. The next morning has none that is called so.
+    const a = await poem((x) => fs.rename(path.join(x.dir, N, 'Untitled.md'), path.join(x.dir, N, 'Poem.md')));
+    at(2); await a.morning(); at(4); await a.write('Untitled.md', 'lamp\n'); await a.rename('Untitled.md', 'The lamp.md'); at(5); await a.morning();
+    assert.deepEqual(await a.words('The lamp.md'), ['lamp\n']);
+    await a.write('Poem.md', 'another poem\n'); await forgetHistoryPaths(a.dir, { relPath: `${N}The lamp.md` }); at(6); await a.morning();
+    assert.ok((await a.says('poem\n')).length, 'the first words of the other one'); assert.deepEqual(await a.words('The lamp.md'), ['lamp\n'], 'of today only');
+    // Thrown away, and a new one before the next morning: only the trash knows of it.
+    const b = await poem((x) => trashPath(x.dir, 'Untitled.md'));
+    at(1, 21); await b.write('Untitled.md', 'lamp\n'); at(2); await b.morning(); at(2, 20); await b.rename('Untitled.md', 'The lamp.md'); at(3); await b.morning();
+    assert.deepEqual(await b.words('The lamp.md'), ['lamp\n', 'lamp\n']);
+  });
+
+  await check('one that you threw away and brought back, and then named, has the days from before', async () => {
+    const a = await archive();
+    at(1); await a.write('Untitled.md', 'bell\n'); await a.write('Rope.md', 'Hemp.\n'); await a.morning(); at(1, 20); const { trashed } = await trashPath(a.dir, 'Untitled.md');
+    at(2); await a.morning(); at(2, 12); await restoreTrash(a.dir, trashed.id); await a.rename('Untitled.md', 'Bell.md'); at(3); await a.morning();
+    assert.deepEqual(await a.words('Bell.md'), ['bell\n', 'bell\n']);
+  });
+
   await check('the name it had leads to it also when its old folder was renamed after it was moved out', async () => {
     const a = await archive();
     at(1); await a.write('Things/Bell.md', 'one\n'); await a.write('Things/Rope.md', 'rope\n'); await a.morning();

@@ -160,7 +160,7 @@ async function pageOf(archiveDir, relPath, manifests = null) {
   const [area, msId, name, ...more] = clean.split('/');
   const page = { relPath: clean, chapter: null, others: [] };
   const names = await namesOfNote(archiveDir, clean, async (p, since) => (await safeStat(safeResolve(archiveDir, ...p.split('/')))) || thrownAway(archiveDir, p, since));
-  if (names) page.names = names;
+  if (names) page.names = await sinceItBegan(archiveDir, names, manifests || (await readAllSnapshotManifests(archiveDir)));
   if (area !== 'manuscripts' || !isManuscriptId(msId) || !name?.toLowerCase().endsWith('.md') || more.length) return page;
   const key = pageKey(clean);
   const isIt = (file) => lower(file) === lower(name); // the Studio changes capitals, and says nothing of it
@@ -195,6 +195,39 @@ async function pageOf(archiveDir, relPath, manifests = null) {
     if (m.files.some((x) => pageKey(x.path) === key)) return own;
   }
   return { ...page, chapter: had[0] };
+}
+
+/**
+ * The names of a note without those of an older one that was called as this one was before you named it, "Untitled" say. That
+ * one was thrown away, or has a name that nobody told the app. It ended where the trash says so, or before a day that has no
+ * note of this name; unless it says the same afterwards: then it was brought back.
+ */
+async function sinceItBegan(archiveDir, names, days) {
+  const words = new Set();
+  for (let i = 0; i < names.length; i += 1) {
+    const n = names[i], key = pageKey(n.name), until = i ? names[i - 1].since : null;
+    const within = (at) => String(at) > n.since && (until === null || String(at) <= until);
+    const its = days.filter((m) => within(m.at)).map((m) => ({ m, f: m.files.find((f) => pageKey(f.path) === key) }));
+    let began = '';
+    if (i) {
+      for (const at of await timesThrownAway(archiveDir, n.name)) if (within(at) && at > began) began = at;
+      for (const tag of new Set(its.map(({ m }) => m.machineTag))) {
+        let there = tag === names[i - 1].by, gap = null; // where it was renamed, it was there until then
+        for (const { m, f } of its) {
+          if (m.machineTag !== tag) continue;
+          if (!f) gap ??= there ? m.at : null;
+          else if (gap && !words.has(f.sha256)) { if (gap > began) began = gap; break; }
+          else { there = true; gap = null; words.add(f.sha256); }
+        }
+      }
+    }
+    if (began) {
+      Object.assign(n, { since: began, shared: true, line: null });
+      return names.slice(0, i + 1);
+    }
+    for (const { f } of its) if (f) words.add(f.sha256);
+  }
+  return names;
 }
 
 /** The file a page was on a day. For a page that was not there it is null, or a path that this day does not have. */
@@ -1602,7 +1635,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
       pages: ownKeys.size ? [...ownKeys].map(pagePrint) : [SHARED],
       files: [...trashed.map((name) => `.trash/${name}`), ...[...removedObjRefs].map((obj) => `history/objects/${obj}`)],
       parts,
-      renames: [...new Set(pages.flatMap((page) => page.names?.lines || []))],
+      renames: [...new Set(pages.flatMap((page) => (page.names || []).map((n) => n.line).filter(Boolean)))],
     };
     const ours = (pages) => pages.some((p) => rec.pages.includes(p));
     const earlier = await readForgotten(base);
@@ -1945,11 +1978,12 @@ async function noteNow(archiveDir, relPath) {
   return relPath;
 }
 
-/** Whether a note of this name, or a folder it was in, was thrown away since. */
-async function thrownAway(archiveDir, relPath, since) {
+/** When a note of this name, or a folder it was in, was thrown away: of those that are still in the trash. */
+async function timesThrownAway(archiveDir, relPath) {
   const { listTrash } = await import('../notes/store.mjs');
-  return (await listTrash(archiveDir)).items.some((t) => t.trashedAt > since && `${pageKey(relPath)}/`.startsWith(`${pageKey(`memory/notes/${t.originalPath}`)}/`));
+  return (await listTrash(archiveDir)).items.filter((t) => `${pageKey(relPath)}/`.startsWith(`${pageKey(`memory/notes/${t.originalPath}`)}/`)).map((t) => t.trashedAt);
 }
+const thrownAway = async (archiveDir, relPath, since) => (await timesThrownAway(archiveDir, relPath)).some((at) => at > since);
 
 function parseTrashTimestampIso(tsStr) {
   // Compact format from buildTrashFileName(): YYYYMMDDTHHMMSSmmmZ

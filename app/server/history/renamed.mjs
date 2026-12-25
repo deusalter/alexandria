@@ -53,7 +53,7 @@ async function readRenames(archiveDir) {
   for (const name of await filesIn(dir)) {
     for (const line of (await fs.readFile(path.join(dir, name), 'utf8').catch(() => '')).split('\n')) {
       const r = told(line);
-      if (r) all.set(r.print, r);
+      if (r) all.set(r.print, { ...r, by: name.split('.')[0] });
     }
   }
   return [...all.values()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
@@ -66,22 +66,21 @@ const nameSince = (renames, relPath, n) => renames.slice(n).reduce((name, r) => 
 }, relPath);
 
 /**
- * The names of a note, the newest first: `[{ name, since }]`, or null when it always had this one. A note that got a name
- * which another had before does not have the days of that one. `lines` are the prints of those that name it, and a name is `shared` when it
- * is known that another note had it too. stands(relPath, since): whether that other one still goes by the name it got then,
+ * The names of a note, the newest first: `[{ name, since, by, line }]`, or null when it always had this one. A note that got a
+ * name which another had before does not have the days of that one. `by` is the computer that gave it, `line` the print of the
+ * line that says so, if it names this note, and a name is `shared` when it is known that another note had it too. stands(relPath, since): whether that other one still goes by the name it got then,
  * among the notes or in the trash. One that is nowhere is this one: a day came back on which it had the old name.
  */
 export async function namesOfNote(archiveDir, relPath, stands) {
   if (!isNote(relPath)) return null;
   const renames = await readRenames(archiveDir);
-  const names = [], lines = [], own = new Set();
+  const names = [], own = new Set();
   let name = relPath;
   for (let i = renames.length - 1; i >= 0 && name !== null; i -= 1) {
     const r = renames[i], before = under(name, r.to), went = before === null ? under(name, r.from) : null;
     if (before !== null) {
-      names.push({ name, since: r.at });
+      names.push({ name, since: r.at, by: r.by, line: before ? null : r.print });
       own.add(r);
-      if (!before) lines.push(r.print);
       name = r.from + before;
     } else if (went !== null && (await stands(nameSince(renames, r.to + went, i + 1), r.at))) {
       names.push({ name, since: r.at });
@@ -91,7 +90,7 @@ export async function namesOfNote(archiveDir, relPath, stands) {
   if (!names.length) return null;
   if (name !== null) names.push({ name, since: '' });
   for (const n of names) n.shared = renames.some((r) => !own.has(r) && (under(n.name, r.from) !== null || under(n.name, r.to) !== null));
-  return Object.assign(names, { lines });
+  return names;
 }
 
 /** The name it had at this time, or null when it was another note's. */
