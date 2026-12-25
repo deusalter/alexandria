@@ -410,9 +410,15 @@ function parseOriginalPublicationYear(metaNode) {
 
 // ---------- Cover Extraction ----------
 
+// Project Gutenberg makes a cover of blocks and triangles for a book that has none, and calls it by the book's number.
+// The book has none then here too, and the shelf binds it like any other.
+const MADE_FOR_WANT_OF_ONE = /(?:^|[/_])\d+-cover\.png$/i;
+
 function extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks) {
+  const fromGutenberg = /\bgutenberg\.org\b/i.test(JSON.stringify([metaNode?.['dc:identifier'], metaNode?.['dc:source']]));
+  const made = (href) => fromGutenberg && MADE_FOR_WANT_OF_ONE.test(href);
   const tryManifestItem = (item) => {
-    if (!item) return null;
+    if (!item || made(item.fullPath)) return null;
     const buf = readZipBuffer(zip, item.fullPath);
     if (!buf) return null;
     return inspectAndSanitizeImage(buf, item.mediaType, item.fullPath);
@@ -472,7 +478,7 @@ function extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks) {
       if (rawSrc && !isIgnoredExternalUri(rawSrc)) {
         const baseDir = path.posix.dirname(cp);
         const fullPath = picturePath(baseDir === '.' ? '' : baseDir, rawSrc);
-        const buf = fullPath && readZipBuffer(zip, fullPath);
+        const buf = fullPath && !made(fullPath) && readZipBuffer(zip, fullPath);
         if (buf) {
           const img = inspectAndSanitizeImage(buf, '', fullPath);
           if (img) return img;
