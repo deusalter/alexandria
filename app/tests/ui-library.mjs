@@ -101,6 +101,17 @@ try {
     }
     await moving.close();
   });
+  await runner.check('a notch of the wheel that comes while the shelf glides to the next row goes a row further', async () => {
+    // Rows of this window are more than two notches tall, so a second, small notch does not pass the first row by itself.
+    const moving = await open(500, [1000, 700], { libSort: 'author' }); await moving.emulateMedia({ reducedMotion: 'no-preference' }); await moving.locator('.shelf').focus(); await moving.keyboard.press('Home'); await moving.waitForFunction(() => document.querySelector('.shelf').scrollTop < 1);
+    const at = () => moving.locator('.shelf').evaluate((e) => e.scrollTop / e.querySelector('.m-row').getBoundingClientRect().height); await moving.mouse.move(500, 380);
+    ok(await moving.locator('.shelf').evaluate((e) => e.querySelector('.m-row').getBoundingClientRect().height > 215), 'the rows are not tall enough to tell');
+    await moving.evaluate(() => { const now = performance.now.bind(performance), start = now(); performance.now = () => start + (now() - start) / 8; }); // a glide lasts two seconds, so that the second notch comes early in it
+    await moving.mouse.wheel(0, 100); await moving.waitForFunction(() => document.querySelector('.shelf').scrollTop > 104, null, { polling: 'raf' }); // on its way to the next row
+    await moving.mouse.wheel(0, 60); // a small notch, as some mice send: alone it does not reach past where the glide was going
+    let n = 0; await waitForCondition(async () => { n = await at(); return Math.abs(n - 2) < .05; }, 'two rows', 10000).catch(() => { throw new Error(`two notches went ${n.toFixed(2)} rows`); });
+    await moving.close();
+  });
   // The page hears of a notch before the shelf has moved by it, and where it is busy by a good while before.
   for (const theme of ['mordant', 'engine']) await runner.check('a notch that comes just as the shelf goes on to a whole row counts too: ' + theme, async () => {
     const p = await open(500, [1280, 800], { libSort: 'author' }, '', {}, theme); await p.emulateMedia({ reducedMotion: 'no-preference' }); await p.waitForFunction(() => document.querySelector('.shelf')._rows?.());
