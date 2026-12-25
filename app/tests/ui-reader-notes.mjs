@@ -302,7 +302,13 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     const seen = () => p.evaluate(() => { const P = AX.state.page, m = P.right.getBoundingClientRect(), notes = [...P.right.querySelectorAll('.note')].map((e) => [e, e.getBoundingClientRect()]), ends = [...P.tethers.querySelectorAll('.tether.you')].map((e) => { const q = e.getPointAtLength(e.getTotalLength()), at = e.getScreenCTM(); return [q.x * at.a + at.e, q.y * at.d + at.f]; });
       return { lines: ends.length, astray: ends.filter(([x, y]) => y < m.top - 8 || y > m.bottom + 8 || !notes.some(([, r]) => Math.abs(r.left - x) < 12 && y > r.top - 4 && y < r.bottom + 4)).length, cut: notes.filter(([e, r]) => e.dataset.no && r.left - 6 - parseFloat(getComputedStyle(e, '::before').width) < m.left).length, more: P.right.scrollHeight > P.right.clientHeight, first: ends[0]?.[1] }; });
     await p.waitForFunction(() => AX.state.page.tethers.querySelector('.tether.you')); const a = await seen(); ok(a.more && a.lines, 'more than fits'); equal([a.astray, a.cut], [0, 0], 'as it opens');
-    await p.evaluate(() => { AX.state.page.right.scrollTop = 90; }); await until(async () => (await seen()).first !== a.first, 'drawn again'); const b = await seen(); equal([b.astray, b.cut], [0, 0], 'further down'); await p.close();
+    await p.evaluate(() => { AX.state.page.right.scrollTop = 90; }); await until(async () => (await seen()).first !== a.first, 'drawn again'); const b = await seen(); equal([b.astray, b.cut], [0, 0], 'further down');
+    // Pressing a mark brings its note into sight, wherever the margin stands: the last one, then the first. On a large screen the notes are drawn larger.
+    const brings = async (p, on) => { for (const last of [true, false]) { const is = await p.evaluate((last) => {
+      const P = AX.state.page, m = P.right, notes = P.items.right.filter((i) => i._shown).sort((a, b) => a._top - b._top), it = last ? notes.at(-1) : notes[0], out = () => { const r = it.el.getBoundingClientRect(), b = m.getBoundingClientRect(); return r.top < b.top - 1 || r.bottom > b.bottom + 1; };
+      m.scrollTop = last ? 0 : m.scrollHeight; const before = out(); document.querySelector(`mark.hl[data-a~="${it.id}"]`).click(); return [before, out()]; }, last); equal(is, [true, false], (last ? 'the last, ' : 'the first, ') + on); } };
+    await brings(p, '1600 wide'); await p.close();
+    const large = await open(42, { w: 1920, h: 1080 }); await large.waitForSelector('.margin.right .note', { state: 'attached' }); await large.evaluate(() => AX.state.page.flow.setType({ turned: true })); await large.waitForSelector('.margin.right.brim .note[data-no]', { state: 'attached' }); await brings(large, '1920 wide'); await large.close();
   }),
   () => check('when Remove fails, what you had typed is there again, and goes in once it can, also after a reload', async () => {
     for (const [n, begun] of [[57, false], [58, true]]) {

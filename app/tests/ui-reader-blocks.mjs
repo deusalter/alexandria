@@ -38,6 +38,8 @@ try {
     if (missing.length) throw new Error('Not drawn: ' + missing.join(', '));
     const out = await page.evaluate(() => [...document.querySelectorAll('.column .fnref')].filter(x => ['fnref', 'fnref snug', 'fnref also'].some(c => { const was = x.className; x.className = c; const how = getComputedStyle(x).display; x.className = was; return how !== 'inline'; })).map(x => x.textContent));
     if (out.length) throw new Error('A note’s number does not stand in its line: ' + out.join(', '));
+    const room = await page.evaluate(() => { const v = document.querySelector('.column .stanza'), r = (e) => e.getBoundingClientRect(), last = r(v.lastElementChild).bottom, z = v.currentCSSZoom || 1; return [r(v).top - r(v.previousElementSibling).bottom, parseFloat(getComputedStyle(v).marginBottom) * z, last - r(v).bottom].map(Math.round); });
+    if (room[0] < 20 || Math.abs(room[0] - room[1]) > 1) throw new Error('As much room over verse in prose as under it: ' + room);
   });
 
   await runner.check('a picture of the book is brought', () => page.waitForFunction(() => document.querySelector('.blk.plate img').naturalWidth > 0, null, { timeout: 5000 }));
