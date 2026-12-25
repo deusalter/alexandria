@@ -22,7 +22,7 @@ export function leaves(title, text) {
   for (let i = 0; i < (title ? SUNK : SUNK - 3); i++) pages[0].lines.push(null); if (title) pages[0].lines.push({ title }, null, null);
   let at = 0, open = false, note = false, over = false;   // open: after another paragraph; over: right under a line of the same one
   for (const line of unsaid(text).split('\n')) {
-    const from = at, under = over; at += line.length + 1; over = false; if (!/[^\s\0]/.test(line)) { if (!line.includes('\0')) open = false; continue; }
+    const from = at, under = over; at += line.length + 1; over = false; if (!/[^\s\0]/.test(line)) continue;
     if (DEF.test(line)) { note = true; continue; } if (note && /^(?: {4}|\t)/.test(line)) continue; note = false;   // footnotes stand in the margin, not on the page
     if (line.includes('|') && RULED.test(line)) continue;
     if (BREAK.test(line)) { space(); put({ stars: true }, from); space(); open = false; continue; }
@@ -36,8 +36,8 @@ export function leaves(title, text) {
       if (n) { now.words.push(n); x += n + 1; }
     };
     const words = quiet(line.slice(lead.length)); let n = 0, a = 0, wide = 1;
-    for (let i = 0; i <= words.length; i++) { const c = i < words.length ? words.charCodeAt(i) : 32; if (c === 1) { if (!n) a = i + 1; continue; } if (c <= 32 || c === 124 || c === 160 || c === 0x3000) { if (n) word(n * wide, a, wide); n = 0; a = i + 1; wide = 1; continue; } if (c >= 0x3040 && east(c)) wide = 2; n++; }
-    now.to = from + line.length; if (now.words.length) put(now, start); if (!lead) open = true; else if (head) open = false;
+    for (let i = 0; i <= words.length; i++) { const c = i < words.length ? words.charCodeAt(i) : 32; if (c === 1) continue; if (c <= 32 || c === 124 || c === 160 || c === 0x3000) { if (n) word(n * wide, a, wide); n = 0; a = i + 1; wide = 1; continue; } if (c >= 0x3040 && east(c)) wide = 2; n++; }
+    now.to = from + line.length; if (now.words.length) put(now, start); open = !lead;
   }
   return pages;
 }
@@ -97,7 +97,7 @@ function drawn(g, css, { w, tall }, lines, x, y, from = 0) {
 //      hold(chapter, page, x: the middle of it in the window, now) and hold(null): the page to be read }
 export function laid(o) {
   const paper = h('canvas', { 'aria-hidden': 'true' }), mark = h('canvas', { class: 'laid-on', 'aria-hidden': 'true', hidden: true }), el = h('div', { class: 'laid-out', role: 'listbox', tabindex: '0', 'aria-label': 'Pages of ' + o.name }, paper, mark);
-  let set = null, yours = -1, on = 0, over = null, late = 0;
+  let set = null, broad = 0, yours = -1, on = 0, over = null, late = 0;
   const focused = () => document.activeElement === el, dpr = () => Math.min(2, window.devicePixelRatio || 1), size = (c, wide, high) => { c.width = Math.round(wide * dpr()); c.height = Math.round(high * dpr()); c.style.width = wide + 'px'; c.style.height = high + 'px'; const g = c.getContext('2d'); g.scale(dpr(), dpr()); return g; };
   const inks = () => { const { color, textDecorationColor, outlineColor, caretColor, fontStyle, fontWeight, fontFamily } = getComputedStyle(paper); return { color, textDecorationColor, outlineColor, caretColor, fontStyle, fontWeight, fontFamily }; };
   const optionOf = (i) => el.querySelector(`#${o.id}-${i}`);
@@ -109,12 +109,12 @@ export function laid(o) {
   const lift = (p, now) => (p ? o.hold?.(p.c, p.p, el.getBoundingClientRect().left + p.x + set.w / 2, now) : o.hold?.(null));
   function choose(i) { optionOf(on)?.setAttribute('aria-selected', 'false'); on = Math.max(0, Math.min(set.all.length - 1, i)); optionOf(on)?.setAttribute('aria-selected', 'true'); el.setAttribute('aria-activedescendant', `${o.id}-${on}`); show(); }
   function place(width, how) {
-    const was = set?.all[on]; set = lay(o.chapters, width, how); el.style.height = set.high + 'px'; const c = o.kept?.kind === 'chapter' && o.chapters.find((c) => c.n === o.kept.n), at = c ? o.kept.at - placeIn(c, 0).at : 0; yours = c ? Math.max(set.all.findIndex((x) => x.c === c), set.all.findLastIndex((x) => x.c === c && x.p.from <= at)) : -1;
+    const was = set?.all[on]; broad = width; set = lay(o.chapters, width, how); el.style.height = set.high + 'px'; const c = o.kept?.kind === 'chapter' && o.chapters.find((c) => c.n === o.kept.n), at = c ? o.kept.at - placeIn(c, 0).at : 0; yours = c ? Math.max(set.all.findIndex((x) => x.c === c), set.all.findLastIndex((x) => x.c === c && x.p.from <= at)) : -1;
     const groups = o.chapters.map((c) => h('div', { role: 'group', 'aria-label': nameOf(c) || 'Chapter' })); set.all.forEach((x, i) => groups[x.i].append(h('i', { role: 'option', id: `${o.id}-${i}`, 'aria-selected': 'false', 'aria-label': `${nameOf(x.c) || 'Chapter ' + (x.i + 1)}, page ${x.k + 1} of ${x.of}`, style: `left:${x.x}px;top:${x.y}px;width:${set.w}px;height:${set.tall}px` })));
     el.replaceChildren(paper, mark, ...groups); over = null; choose(was ? set.all.findIndex((x) => x.i === was.i && x.k === was.k) : Math.max(0, yours)); draw();
   }
   function draw() {
-    if (!set || !el.isConnected) return; const up = Math.ceil(Math.min(5, set.w * .14)) + 1, g = size(paper, el.clientWidth + 8, set.high + up + 8), css = inks(), { all, w, tall, step } = set; paper.style.top = -up + 'px'; g.translate(0, up);
+    if (!set || !el.isConnected) return; const up = Math.ceil(Math.min(5, set.w * .14)) + 1, g = size(paper, broad + 8, set.high + up + 8), css = inks(), { all, w, tall, step } = set; paper.style.top = -up + 'px'; g.translate(0, up);
     for (let i = all.length - 1; i >= 0; i--) { const x = all[i]; drawn(g, css, set, x.p.lines, x.x, x.y, set.loose || x.top ? 0 : w - step); }
     const mine = all[yours]; if (mine) { g.fillStyle = css.caretColor; const b = Math.max(2, w * .07); g.fillRect(Math.round(mine.x + w * .94 - b), mine.y - up + 1, b, tall * .3 + up - 1); }   // a ribbon in the margin of the page, never over its words
     if (!mark.hidden) show();

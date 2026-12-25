@@ -15,7 +15,7 @@ function runs(text, seen, a, z) {
 /** c: a chapter, page: one of its leaves(), pictures: the name of a picture -> its address */
 export function sheet(c, page, pictures) {
   const text = bodyOf(c), seen = unsaid(text), out = [], titled = page.lines[SUNK]?.title; let skip = 0;
-  if (titled) out.push(h('p', { class: 'held-name', dir: 'auto' }, nameOf(c)));
+  if (titled) out.push(h('p', { class: 'held-name', dir: 'auto' }, nameOf(c))); else if (nameOf(c)) out.push(h('p', { class: 'held-head', dir: 'auto' }, nameOf(c)));   // over the pages that follow, as in a book
   page.lines.slice(titled ? SUNK + 1 : 0, LONG).forEach((l) => {
     if (skip) { skip--; return; } if (!l) { out.push(h('p')); return; } if (l.stars) { out.push(h('p', { class: 'held-stars' }, '* * *')); return; }
     if (l.picture) { const p = pictureIn(text.slice(l.at).split('\n', 1)[0]), img = p && h('img', { src: pictures(p.name), alt: '' }); img?.addEventListener('error', () => img.remove()); out.push(h('p', { class: 'held-picture' }, img)); skip = l.picture - 1; return; }
