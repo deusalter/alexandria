@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // UI test: a picture of your graph that is kept (ui/js/mind/pictures.js): handed on and taken in again, thrown away and had back,
-// drawn anew with what has come since, and leafed to. The graphs, the server and the files are real.
+// drawn anew with what has come since, leafed to, and changed by an agent. The agent is a stand-in; the graphs, the server and
+// the files are real.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSampleEpub, importEpubApi } from './ui-harness.mjs';
 import { MADE, must, picturesSuite } from './helpers/pictures.mjs';
 
-await picturesSuite(async ({ check, srv, page, open, middle, paintings, kept, painted, leafTo }) => {
+await picturesSuite(async ({ check, srv, page, open, asked, says, middle, paintings, kept, painted, leafTo }) => {
   await painted();
 
   let file = null;
@@ -24,7 +25,8 @@ await picturesSuite(async ({ check, srv, page, open, middle, paintings, kept, pa
     await page.keyboard.press('Delete');
     await paintings(0);
     must(!kept(), `still there: ${kept()}`);
-    await page.click('#toast button');
+    await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
+    await page.evaluate(() => document.querySelector('#toast button').click()); // on a slow machine the word has gone by now
     await middle(MADE.title);
     must(kept() === 'embers-under-glass.jpg,embers-under-glass.json', kept());
   });
@@ -102,4 +104,28 @@ await picturesSuite(async ({ check, srv, page, open, middle, paintings, kept, pa
       'its foot cannot be used',
     );
   });
+
+  await check(
+    'Change lays the sheet over a picture: an agent gets that one and what should be different, and the first stays',
+    async () => {
+      const n = await page.evaluate(() => window.asked.length),
+        before = kept();
+      await page.keyboard.press('Home');
+      await page.keyboard.press('ArrowRight');
+      await page.click('.sh[data-here] >> text=Change');
+      await page.waitForSelector('.sh-blank[data-here][data-over]');
+      await page.waitForFunction(() => document.querySelector('.sh-under').naturalWidth > 0);
+      await page.keyboard.type('colder');
+      await page.click('.sh-who button[data-agent=claude]');
+      await page.click('.sh-blank >> text=Send it');
+      const { from, wish, graph, composition } = await asked(n + 1);
+      must(/^embers-under-glass/.test(from) && wish === 'colder' && graph === 'cloisonne' && !composition, `${from}, ${wish}, ${graph}`);
+      await says('done', { composition: { ...MADE, title: 'Cold Glass', colours: { coal: '#041022', ember: '#2060e0' } } });
+      must((await asked(n + 2)).from === from, 'at its second look it does not know what it was to change');
+      await says('done', { done: true });
+      await middle('Cold Glass');
+      must(kept() === `cold-glass.jpg,cold-glass.json,${before}`, kept());
+      must((await page.locator('.sh-blank[data-over]').count()) === 0, 'the sheet still lies on it');
+    },
+  );
 });

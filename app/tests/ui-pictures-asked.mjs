@@ -76,7 +76,7 @@ try {
   const painter = () => page.locator('.gfoot-which .gn-by').innerText();
   const direct = list => page.evaluate(l => window.alexandria.direct(l), list);
 
-  await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`).then(() => page.reload());
+  await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`);
   await page.click('.gfoot-which');
   await page.click('.mind-menu >> text=Murmuration');
   await shows('Murmuration', 'murmuration');
@@ -213,7 +213,8 @@ try {
   await runner.check('from the Library, an agent knows what is kept, and can put it on', async () => {
     await page.click('.gfoot-which');
     await page.click('.mind-menu >> text=Murmuration');
-    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`).then(() => page.reload());
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`);
     await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
     // The app reads them by itself a moment after it has begun. (waitForFunction does not wait for what is promised.)
     const known = () => page.evaluate(async () => (await import('/ui/js/mind/compositions.js')).known().map(c => c.id));

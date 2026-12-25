@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: the pictures of your graph (ui/js/mind/pictures.js). An agent is asked, sees what it made and mends it; what is left
-// is kept, and worn until you choose something else. The agent is a stand-in; the graphs, the server and the files are real.
+// is kept, and worn until you choose something else. One that is kept: ui-pictures-kept.mjs; what you stop, and what need not
+// wait: -wait. The agent is a stand-in; the graphs, the server and the files are real.
 import { MADE, must, picturesSuite } from './helpers/pictures.mjs';
 
 await picturesSuite(async ({ check, srv, page, open, asked, says, middle, kept, red, byName }) => {
@@ -76,10 +77,7 @@ await picturesSuite(async ({ check, srv, page, open, asked, says, middle, kept, 
     await page.waitForFunction(() => location.hash === '#graph');
     for (const again of [false, true]) {
       if (again)
-        await page
-          .goto(`${srv.baseUrl}/ui/index.html?nohint#library`)
-          .then(() => page.goto(`${srv.baseUrl}/ui/index.html?nohint#graph`))
-          .then(() => page.reload());
+        await page.goto('about:blank').then(() => page.goto(`${srv.baseUrl}/ui/index.html?nohint#graph`));
       await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]');
       must(/Embers Under Glass\s*Claude Code/.test(await page.locator('.gfoot-which').innerText()), 'its title is not at the foot');
       await page.waitForTimeout(700); // the picture that stood there until then has gone
