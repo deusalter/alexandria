@@ -58,12 +58,12 @@ async function added(archiveDir) {
   return out;
 }
 
-/** [{ name, title, short, author, authorSort, translator, year, yearLabel, heightMm, spineMm, spineColor, kind, pages, workId }], oldest first. */
+/** [{ name, title, short, author, authorSort, translator, year, yearLabel, heightMm, spineMm, spineColor, kind, pages, opens: { text, words }, workId }], oldest first. opens: the chapter it begins in, by the end of its id, and its first words as they stand there. */
 export async function listStarters(archiveDir) {
   const have = await added(archiveDir);
   return Object.entries(await catalogue()).map(([file, b]) => ({
     name: file.replace(/\.epub$/, ''), title: b.title, short: b.short, author: b.author, authorSort: b.authorSort, translator: b.translator, year: b.year, yearLabel: b.yearLabel,
-    heightMm: b.heightMm, spineMm: b.spineMm, spineColor: b.spineColor, kind: b.kind, pages: b.pages, workId: have.get(file) || null,
+    heightMm: b.heightMm, spineMm: b.spineMm, spineColor: b.spineColor, kind: b.kind, pages: b.pages, opens: b.opens, workId: have.get(file) || null,
   })).sort((a, b) => a.year - b.year);
 }
 
@@ -81,7 +81,7 @@ async function add(archiveDir, name) {
   if (have) return { work: await readJsonIfExists(path.join(archiveDir, 'books', have, 'meta.json'), null), texts: [] };
   const { work, texts } = await importEpubBuffer(archiveDir, await fs.readFile(path.join(shelfDir(), file)), file);
   const metaPath = path.join(archiveDir, 'books', work.id, 'meta.json');
-  const meta = { ...await readJsonIfExists(metaPath, {}), ...all[file], starter: file };
+  const { opens, ...about } = all[file], meta = { ...await readJsonIfExists(metaPath, {}), ...about, starter: file };
   await atomicWriteJson(metaPath, meta);
   return { work: meta, texts };
 }

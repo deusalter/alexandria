@@ -48,10 +48,13 @@ export async function buildGuide() {
   ].map((e) => ({ ...e, date })));
 }
 
+/** The first two sentences of its first chapter. */
+const firstWords = async () => (await chapters())[0].body.match(/^<p>(.*?)<\/p>/)[1].replace(/<[^>]+>/g, '').match(/^(?:.*?\.(?= |$)){1,2}/)[0];
+
 /** The guide as the first shelf draws it, before it is in the archive and after. newer: there is one, and yours stays as you changed it. */
 export async function guideFor(archiveDir) {
   const have = await there(archiveDir);
-  return { name: 'guide', ...BOOK, workId: have?.id || null, newer: !!have && !have.later && have.edition !== (await edition()).name && await changed(archiveDir, have) };
+  return { name: 'guide', ...BOOK, opens: { words: await firstWords() }, workId: have?.id || null, newer: !!have && !have.later && have.edition !== (await edition()).name && await changed(archiveDir, have) };
 }
 
 const bookDir = (archiveDir, id) => path.join(archiveDir, 'books', id);
