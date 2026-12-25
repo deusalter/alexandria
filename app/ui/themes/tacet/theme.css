@@ -940,6 +940,11 @@ html[data-theme=tacet] #toast {
 /* ---------- Furniture ---------- */
 /* an open list reaches as far as the numbers: they step aside for it */
 html[data-theme=tacet] .reading-host:has(> .page-panel:not([hidden])) .furniture > svg { opacity: 0; }   /* not visibility: each of its thousands of strokes would inherit that, and be styled again */
+
+/* The contents of a book: at the end of each line, how long the chapter is, as a note (values.js). */
+html[data-theme=tacet] .page-panel .pp-row.chapter { padding-right: calc(46 * var(--u)); }
+.t-value { position: absolute; right: calc(14 * var(--u)); top: calc(2 * var(--u)); width: calc(22 * var(--u)); height: calc(34 * var(--u)); pointer-events: none; fill: var(--ink); }
+.t-value .yours { fill: var(--p-you); } .pp-row.here .t-value { fill: var(--accent-ink); }
 html[data-theme=tacet] .t-brace { opacity: .5; }
 html[data-theme=tacet] .book.spread .tethers .no { transform: translateX(calc(-34px * var(--ax-scale, 1))); } html[data-theme=tacet] .book.spread .tethers .no.back { transform: translateX(calc(34px * var(--ax-scale, 1))); }   /* outside the bar's own number */
 html[data-theme=tacet] .book .tethers .no.a-claude { fill: var(--t-claude-t); } html[data-theme=tacet] .book .tethers .no.a-codex { fill: var(--t-codex-t); } html[data-theme=tacet] .book .tethers .no.a-antigravity { fill: var(--t-ag-t); }
