@@ -600,7 +600,7 @@ try {
       assert.deepEqual([plan.books, plan.calls.planned, plan.unread.map((u) => [u.title, u.from, u.why])], [[{ id: 'ms-room', title: 'The Lamp Room', author: '', chapters: 3 }], 3, [['The Lamp Room', 3, 'private']]]);
       const e = await a.until(await a.send({ works, question: 'Who is Mara?' }), 'done');
       assert.deepEqual(e.answer.claims[0].evidence.map((x) => [x.ref, x.workId, x.textId, x.chapter, x.title, x.quote]), [
-        ['ms-room/01:2', 'ms-room', 'ms-room/01', 1, 'The Lamp Room, Dusk', 'Mara had her father’s *hands*'],
+        ['ms-room/01:2', 'ms-room', 'ms-room/01', 1, 'The Lamp Room, Dusk', 'Mara had her father’s *hands*,'],
         ['ms-room/02:2', 'ms-room', 'ms-room/02', 2, 'The Lamp Room, Oil', 'Mara let the lamp go'],
       ], 'One claim, two chapters');
       const all = seen.join('\n');
