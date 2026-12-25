@@ -56,6 +56,14 @@ export async function addPicture(archiveDir, msId, bytes, filename = '') {
   });
 }
 
+/** Writes the pictures a new manuscript comes with, under the names its chapters call them by (name -> bytes). */
+export async function keepPictures(msDir, pictures) {
+  if (!pictures.size) return;
+  const dir = safeResolve(msDir, 'pictures');
+  await ensureDir(dir);
+  for (const [name, bytes] of pictures) await atomicWriteFile(safeResolve(dir, name), withoutCameraNotes(bytes));
+}
+
 /** One picture: { name, data, ext, mime, width, height }, or null when it is not there. */
 export async function getPicture(msDir, name) {
   if (!NAME.test(name)) return null;

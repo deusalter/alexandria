@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { trashWork } from '../server/import/works.mjs';
+import { closeArchiveIndex } from '../server/index-db.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { readPrivacyDoc, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 
@@ -62,6 +65,24 @@ try {
     for (const x of report.staysPrivate) assert.equal(Boolean(x.ref), !/^(Harbour|Tides)/.test(x.path), `${x.path} does not say what became of it`);
   });
 
+  await check('a day, a chapter and a book you have thrown away since are not named', async () => {
+    const all = await move(to(true));
+    const refOf = (rel) => all.staysPrivate.find((x) => x.path === rel)?.ref;
+    const [day, chapter, book] = [refOf('Days/2026-03-01.md'), refOf('Novel/01 The mole.md'), refOf('Papers/Soundings.txt')];
+    assert.ok(day && chapter && book, JSON.stringify(all.staysPrivate));
+    const yours = path.join(archive, 'memory', 'yours');
+    for (const f of await fsp.readdir(yours)) if (f.startsWith('2026-03-01')) await fsp.rename(path.join(yours, f), path.join(root, f));
+    await trashWork(archive, book);
+    const [novel] = await fsp.readdir(path.join(archive, 'manuscripts'));
+    const about = path.join(archive, 'manuscripts', novel, 'manuscript.json');
+    const doc = JSON.parse(await fsp.readFile(about, 'utf8'));
+    const gone = doc.chapters.find((c) => c.id === chapter);
+    await fsp.rename(path.join(archive, 'manuscripts', novel, gone.file), path.join(root, 'gone.md'));
+    await fsp.writeFile(about, JSON.stringify({ ...doc, chapters: doc.chapters.filter((c) => c !== gone) }));
+    const again = await move(to(true));
+    assert.deepEqual(named(again).filter((x) => !/^(Harbour|Tides)/.test(x)), []);
+  });
+
   await check('only what you said agents may read is named, and not what they can read', async () => {
     await put('Letters/To the pilot.md', 'Come at high water.\n');
     const report = await move([{ path: '', action: 'notes' }, { path: 'Tides', action: 'notes', allowAgents: true }, { path: 'Letters', action: 'notes', allowAgents: true }]);
@@ -70,6 +91,8 @@ try {
     assert.deepEqual(named(await move([{ path: '', action: 'notes' }, { path: 'Tides', action: 'notes', allowAgents: true }])), ['Tides/Charts/Neap.md']);
   });
 } finally {
+  closeNoteIndex(archive);
+  closeArchiveIndex(archive);
   await fsp.rm(root, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 }
 console.log(failed ? `failed: ${failed}` : 'all passed');
