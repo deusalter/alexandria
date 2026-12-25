@@ -37,7 +37,7 @@ try {
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/${place}`);
   const forms = page.locator('.nb [role=option][aria-label^="Forms"]');
   const strip = () => page.locator('.nb-hand').innerText();
-  const every = page.locator('.lib-do .nb-may');
+  const every = page.locator('.lib-do [data-key="may|*"]');
 
   await runner.check('before anything is copied, the folder goes to Templates, and what only Obsidian can carry out is said in one line', async () => {
     await at('movein');
@@ -49,7 +49,8 @@ try {
     must((await page.locator('.nb-hand [data-key=may]').count()) === 0, 'it asks whether agents may read templates, which they never are given');
     must(/Week\s+Templater’s commands stay as they are/.test(await strip()), await strip());
     await every.click();
-    must((await every.getAttribute('aria-checked')) === 'true', 'all of it cannot be opened to agents any more');
+    await page.click('.mind-menu >> text="all of it"');
+    must((await every.innerText()) === 'Agents may read all of it', 'all of it cannot be opened to agents any more');
     must((await forms.locator('.nb-dots').count()) === 0, 'it looks as if agents may read them');
   });
 

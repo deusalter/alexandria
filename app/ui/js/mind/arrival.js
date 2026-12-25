@@ -15,10 +15,10 @@ const toNote = p => `${HOME}/n/${enc(p.replace(/^memory\/notes\//, ''))}`;
 const toChapter = p => { const m = /^manuscripts\/([^/]+)\/(\d+)-/.exec(p || ''); return m && `#studio/${enc(m[1])}/${m[2]}`; };
 
 /** How something begins, in so many letters: to the end of a sentence when one ends late enough, or as far as whole words go. */
-export function beginning(s, most) {
+export function beginning(s, most, late = 0.45) {
   if (s.length <= most) return opening(s);
   const some = s.slice(0, most), end = [...some.matchAll(/[.!?…。！？]["'”’»)\]]*(?=\s)/g)].map(m => m.index + m[0].length).at(-1) || 0;
-  return end > most * .45 ? asRead(some.slice(0, end)) : opening(some);
+  return end > most * late ? asRead(some.slice(0, end)) : opening(some);
 }
 
 /** How many letters of the note the others lead to, of a sentence that leads there, and of each day or note below: fewer where the page is lower. */

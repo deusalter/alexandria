@@ -1030,7 +1030,10 @@ html[data-theme=habitus] .gloss > .gx-other.mk-agent[data-agent] { border-inline
 .nb-may .md-box { width: 1.15em; height: 1.15em; border: 1px solid var(--ground-soft); margin: 0; flex: none; }
 .nb-may[aria-checked=true] .md-box { background: var(--ground-ink); border-color: var(--ground-ink); box-shadow: inset 0 0 0 2px var(--ground); }
 .nb-may[aria-checked=mixed] .md-box { background: linear-gradient(var(--ground-ink) 0 0) center / 55% 2px no-repeat; }
-.nb-dots { display: inline-flex; gap: calc(3 * var(--u)); } .nb-dots i { width: calc(6 * var(--u)); height: calc(6 * var(--u)); border-radius: 50%; background: var(--v); }
+.nb-dots { display: inline-flex; gap: calc(3 * var(--u)); } .nb-dots i { width: calc(6 * var(--u)); height: calc(6 * var(--u)); box-sizing: border-box; border-radius: 50%; border: calc(1.5 * var(--u)) solid var(--v); } .nb-dots.all i { background: var(--v); }
+/* The keyboard is on the folder in hand, not on the shelf round it. */
+.page.nb .shelf:focus-visible { outline: none !important; box-shadow: none !important; clip-path: var(--pane, none); } .page.nb .shelf:focus-visible > .st-frame { display: none; }
+.page.nb .shelf:focus-visible [role=option][aria-selected=true] { outline: 2px solid var(--focus, var(--accent)) !important; outline-offset: calc(4 * var(--u)) !important; }
 .nb-slip { position: absolute; bottom: 100%; left: 50%; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: calc(3 * var(--u)); padding-bottom: calc(5 * var(--u)); font: var(--t-1)/1 var(--f-label); font-variant-numeric: tabular-nums; color: var(--ground-soft); pointer-events: none; text-indent: 0; letter-spacing: 0; writing-mode: horizontal-tb; }
 .nb-slip b { font-weight: inherit; white-space: nowrap; overflow-wrap: normal; } .nb-slip .nb-dots { margin-bottom: calc(2 * var(--u)); }
 .shelf[data-mode=case]:not(.cells) .nb-slip b:not(:last-child) { display: none; } /* several rows: there is room for one line */
@@ -1045,7 +1048,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .page.nb[data-shelf=case] .nb-hand { grid-template-columns: minmax(0, 1fr) auto; } .page.nb[data-shelf=case] .nb-last { display: none; }
 .page.nb[data-shelf=case] .nb-does { margin: 0 0 0 auto; }
 .nb-does { display: flex; align-items: center; gap: var(--s-5); margin-top: var(--s-2); }
-.nb-last { align-self: stretch; overflow-y: auto; max-height: 100%; } .nb-last p { margin: 0 0 var(--s-2); font: var(--t-2)/1.45 var(--f-you); color: var(--ground-soft); overflow-wrap: anywhere; } .nb-last b { font-weight: inherit; color: var(--ground-ink); margin-right: var(--s-3); }
+.nb-last { align-self: stretch; overflow: hidden; max-height: 100%; } .nb-last.scroller { overflow-y: auto; } .nb-last p { margin: 0 0 var(--s-2); font: var(--t-2)/1.45 var(--f-you); color: var(--ground-soft); overflow-wrap: anywhere; } .nb-last b { font-weight: inherit; color: var(--ground-ink); margin-right: var(--s-3); }
 
 /* ---------- a vault that has come ---------- */
 .page.ar { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; font-family: var(--f-label); }

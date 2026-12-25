@@ -76,6 +76,22 @@ try {
     await page.click(`.mind-menu >> text="${to}"`);
   };
   const may = () => page.locator('.nb-hand [data-key=may]').getAttribute('aria-checked');
+  const every = page.locator('.lib-do [data-key="may|*"]');
+  const letAll = async word => {
+    await every.click();
+    await page.click(`.mind-menu >> text="${word}"`);
+  };
+  /** The folders that carry the agents' three dots, full or in outline. */
+  const dotted = how => page.locator(`.nb [role=option]:has(.nb-dots.${how})`).evaluateAll(list => list.map(x => x.getAttribute('aria-label').split(',')[0]).join());
+  /** Nothing is open to agents: neither said, nor drawn, nor ticked for any folder. */
+  const closed = async when => {
+    must((await every.innerText()) === 'Agents may read nothing', `${when}: ${await every.innerText()}`);
+    must((await page.locator('.nb .nb-dots').count()) === 0, when + ': a folder looks open to agents');
+    for (const name of (await names()).slice(0, 4)) {
+      await take(name);
+      must((await may()) === 'false', `${when}: ${name} is ticked`);
+    }
+  };
 
   await runner.check('a folder that is not there is said to be missing, and what you typed stays', async () => {
     await at('human-memory');
@@ -98,6 +114,18 @@ try {
     must(/2019\s*2026/.test(await slip.textContent()) || (await page.locator('.nb [role=option][aria-label^="Tides"]').textContent()).includes('2019–2026'), 'it does not say how old it is');
     await take('Days');
     must(/Your days/.test(await strip()), 'dated notes are your days');
+  });
+
+  await runner.check('nothing is open to agents when you come, and nothing is sent as open when you only copy', async () => {
+    await closed('on arriving');
+    let sent = null;
+    await page.route('**/api/notes/import/obsidian/run*', r => ((sent = r.request().postDataJSON()), r.abort()));
+    await page.click('text=Copy them in');
+    await waitForCondition(() => sent, 'nothing was sent');
+    must(sent.folders.length > 1 && sent.folders.every(x => x.allowAgents === false), 'sent as open: ' + JSON.stringify(sent.folders));
+    await page.unroute('**/api/notes/import/obsidian/run*');
+    await page.waitForSelector('.mv-error');
+    await start();
   });
 
   await runner.check('Enter looks inside a folder, and Esc comes back to it', async () => {
@@ -148,25 +176,34 @@ try {
   });
 
   await runner.check('agents may read a folder only when you say so, one by one or all, and it shows on the shelf', async () => {
-    const every = page.locator('.lib-do .nb-may'),
-      whole = () => every.getAttribute('aria-checked'),
-      dotted = () => page.locator('.nb [role=option]:has(.nb-dots)').evaluateAll(list => list.map(x => x.getAttribute('aria-label').split(',')[0]).join());
-    must((await whole()) === 'false' && (await dotted()) === '', 'one is on before you chose');
-    await every.click();
-    must((await whole()) === 'true' && (await dotted()) === 'Loose notes,Tides,Days', 'all of them do not turn on: ' + (await dotted()));
-    await page.keyboard.press('Space');
-    must((await whole()) === 'false' && (await dotted()) === '', 'they do not turn off by keyboard');
+    must((await dotted('all')) + (await dotted('some')) === '', 'one is open before you chose');
+    await letAll('all of it');
+    must((await every.innerText()) === 'Agents may read all of it' && (await dotted('all')) === 'Loose notes,Tides,Days', 'all of them do not open: ' + (await dotted('all')));
+    must(await page.evaluate(() => document.activeElement.dataset.key === 'may|*'), 'the focus is lost');
+    await letAll('nothing');
+    must((await every.innerText()) === 'Agents may read nothing' && (await dotted('all')) === '', 'they do not close again');
     await take('Days');
-    await page.click('.nb-hand [data-key=may]');
-    must((await whole()) === 'mixed' && (await may()) === 'true' && (await dotted()) === 'Days', 'one alone does not turn on');
+    await page.focus('.nb-hand [data-key=may]');
+    await page.keyboard.press('Space');
+    must((await every.innerText()) === 'Agents may read some of it' && (await may()) === 'true' && (await dotted('all')) === 'Days', 'one alone does not open, by keyboard');
     must(await page.evaluate(() => document.activeElement.matches('.nb-hand [data-key=may]')), 'the focus is lost');
+    await page.keyboard.press('Space');
+    must((await may()) === 'false', 'it does not close again');
+    await page.keyboard.press('Space');
+  });
+
+  await runner.check('a folder of which agents may read a part says so', async () => {
     await take('Tides');
-    must((await may()) === 'false', 'another turned on with it');
+    must((await may()) === 'false', 'another opened with it');
     await page.focus('.nb .shelf');
     await page.keyboard.press('Enter');
+    await stands('Loose notes,Charts', 'inside it');
     await take('Charts');
     await page.click('.nb-hand [data-key=may]');
     await page.keyboard.press('Escape');
+    await stands('Loose notes,Tides,Days,Work,The rest', 'it does not come back');
+    await take('Tides');
+    must((await may()) === 'mixed' && /Agents may read some of it/.test(await strip()) && (await dotted('some')) === 'Tides', 'what is open in it is not said: ' + (await strip()));
   });
 
   await runner.check('the copy is made, the notes themselves are on the page, and the vault is as it was', async () => {
@@ -209,7 +246,8 @@ try {
     await page.reload();
     await start();
     must(/3 new or changed/.test(await all()), 'it does not say what is not here yet, the folder you left out with it: ' + (await all()));
-    await page.click('.lib-do .nb-may');
+    await closed('looking again, after a copy that let agents read one folder');
+    await letAll('all of it');
     await send('Work', 'Leave out');
     await page.click('text=Copy them in');
     await page.waitForSelector('.ar-lead');
@@ -227,8 +265,7 @@ try {
       await at('human-memory/movein');
       await page.reload();
       await start();
-      const every = page.locator('.lib-do .nb-may');
-      for (let i = 0; i < 2 && (await every.getAttribute('aria-checked')) !== String(agents); i++) await every.click();
+      if (agents) await letAll('all of it');
       await send('Novel', 'Studio');
       await page.click('text=Copy them in');
       await page.waitForSelector('.ar-lead');

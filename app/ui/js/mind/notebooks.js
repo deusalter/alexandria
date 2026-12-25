@@ -55,6 +55,7 @@ export function shelfOf(S) {
       title = path !== here ? path.slice(here ? here.length + 1 : 0).split('/').join(' / ') : notes ? 'Loose notes' : 'Loose files';
     books.push({
       id: idOf(path), path, title, short: title, author: yearsOf(since, until), kind: 'notes', mine: true, chapters: [], motifs: [], chapterCount: inIt,
+      holds: of.filter(x => own(x, 'notes') || own(x, 'attachments')).map(x => x.path),
       loose: path === here, inside: (kids.get(path) || []).length > 0 && path !== here,
       notes, files, words, since, until, to,
       status: '', progress: 1, annotationCount: notes, acquired: since, lastOpened: until, repo: { lastCommit: until || null },
@@ -91,16 +92,17 @@ function drawnAs(books) {
     b.year = b.since && youngest > oldest ? Math.round(1000 + (1000 * (day(b.since) - oldest)) / (youngest - oldest)) : null;
   }
 }
-/** How thick each stands on its spine: as thick as what is in it, against the others, and together no wider than one shelf where
-    one faces you, while a year has room above each. In millimetres of the book, as every theme counts them: asked whenever a shelf is laid out. */
+/** How thick each stands on its spine: as thick as what is in it, against the others, and together as wide as one shelf, while a
+    year has room above each. Of few, one faces you as well; of many, how thick they are says more.
+    In millimetres of the book, as every theme counts them: asked whenever a shelf is laid out. */
 function asThick(books, page, shelf) {
-  const root = Math.max(1, books.reduce((n, b) => n + Math.sqrt(b.bulk), 0)),
+  const all = Math.max(1, books.reduce((n, b) => n + b.bulk, 0)),
     groups = new Set(books.map(b => b.to)).size;
   const mm = b => {
     const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1,
       high = Math.max(150, Math.min(560, (page.clientHeight - shelf.offsetTop) / u - 264)),
-      free = shelf.clientWidth / u - 112 - groups * 34 - high * 0.7 - books.length * (THIN + 3);
-    return (THIN + Math.min(84, Math.sqrt(b.bulk) * 0.7, (Math.max(0, free) * Math.sqrt(b.bulk)) / root)) / ((1.02 * high) / 250);
+      free = shelf.clientWidth / u - 112 - groups * 34 - (books.length > 10 ? 0 : high * 0.7) - books.length * (THIN + 3);
+    return (THIN + Math.min(120, Math.sqrt(b.bulk) * 0.7, (Math.max(0, free) * b.bulk) / all)) / ((1.02 * high) / 250);
   };
   for (const b of books) Object.defineProperty(b, 'spineMm', { get: () => mm(b), enumerable: true });
 }
@@ -129,7 +131,11 @@ export const yearsOf = (a, b) => (!a && !b ? '' : (a || b).slice(0, 4) === (b ||
 export function notebooks(page, app, S, { redraw, copy, close, open }) {
   page.className = 'page library even nb';
   const { books, groups } = shelfOf(S),
-    mayRead = p => chosen(S.may, p, false),
+    /** Of so many folders, how many agents may read: 'none' until you say so, 'some', 'all'. */
+    read = paths => {
+      const yes = paths.filter(p => chosen(S.may, p, false)).length;
+      return !yes ? 'none' : yes < paths.length ? 'some' : 'all';
+    },
     asks = b => !b.never && !['exclude', 'templates'].includes(b.to); // agents are never given templates
   const inHand = () => books.find(b => b.id === ctx.selected);
   // All that comes, wherever you look, and whether any of it is not here yet.
@@ -172,7 +178,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
 
   // ----- the line above -----
   const path = S.in ? S.in.split('/') : [];
-  const every = h('button', { type: 'button', class: 'nb-may', role: 'checkbox', 'data-key': 'may|*', 'aria-label': 'Agents may read all of it', onclick: () => letAll(every.getAttribute('aria-checked') !== 'true') }, dots(), 'Agents may read', h('i', { class: 'md-box', 'aria-hidden': 'true' }));
+  const every = h('button', { type: 'button', class: 'nb-to', 'data-key': 'may|*', onclick: () => openMenu(every, ['none', 'all'].map(k => ({ label: READS[k], on: every.dataset.read === k, act: () => letAll(k === 'all') })), { label: 'Agents may read' }) });
   const lead = h(
     'div',
     { class: 'lib-lead' },
@@ -205,7 +211,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
     for (const el of shelf.querySelectorAll('[role=option]')) {
       const b = books.find(x => 'book-' + x.id === el.id);
       if (!b) continue;
-      const may = asks(b) && mayRead(b.path),
+      const may = asks(b) && MARKS[read(b.holds)],
         key = [b.author, may].join();
       if (el.dataset.nb === key) continue;
       el.dataset.nb = key;
@@ -213,7 +219,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
       if (!b.author && !may) continue;
       const cells = shelf.classList.contains('cells'),
         years = !cells ? b.author.split('–') : el.textContent.includes(b.author) ? [] : [b.author], // some themes say them themselves
-        slip = h('span', { class: 'nb-slip', 'aria-hidden': 'true' }, may ? dots() : null, years.map(y => h('b', null, y)));
+        slip = h('span', { class: 'nb-slip', 'aria-hidden': 'true' }, may ? dots(may) : null, years.map(y => h('b', null, y)));
       if (cells) underName(el, slip);
       el.append(slip);
       if (!cells) el.append(h('i', { class: 'nb-edge', 'aria-hidden': 'true', style: { '--sheets': Math.round(2 + Math.min(18, Math.sqrt(b.bulk) / 12)) } }));
@@ -221,12 +227,15 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
   }
   function held() {
     const b = inHand(),
-      come = books.filter(asks),
-      read = come.filter(x => mayRead(x.path)).length,
+      reads = asks(b) && read(b.holds),
+      whole = read(all.filter(asks).flatMap(x => x.holds)),
       going = S.folders.filter(f => chosen(S.to, f.path, 'notes') !== 'exclude'),
       key = document.activeElement?.dataset?.key;
-    every.setAttribute('aria-checked', String(read === 0 ? false : read === come.length ? true : 'mixed'));
-    const may = asks(b) && h('button', { type: 'button', class: 'nb-may', role: 'checkbox', 'data-key': 'may', 'aria-checked': String(mayRead(b.path)), 'aria-label': `Agents may read ${b.title}`, onclick: () => let_(b, !mayRead(b.path)) }, 'Agents may read', h('i', { class: 'md-box', 'aria-hidden': 'true' }));
+    if (every.dataset.read !== whole) {
+      every.dataset.read = whole;
+      every.replaceChildren(...[MARKS[whole] && dots(MARKS[whole]), `Agents may read ${READS[whole]}`, arrow()].filter(Boolean));
+    }
+    const may = asks(b) && h('button', { type: 'button', class: 'nb-may', role: 'checkbox', 'data-key': 'may', 'aria-checked': { none: 'false', some: 'mixed', all: 'true' }[reads], 'aria-label': `Agents may read ${b.title}`, onclick: () => let_(b, reads !== 'all') }, reads === 'some' ? 'Agents may read some of it' : 'Agents may read', h('i', { class: 'md-box', 'aria-hidden': 'true' }));
     const to = !b.never && h('button', { type: 'button', class: 'nb-to', 'data-key': 'to', 'aria-label': `${b.title} goes to ${TO[b.to]}`, onclick: e => openMenu(e.currentTarget, Object.entries(TO).map(([k, label]) => ({ label, on: k === b.to, act: () => send(b, k, 'to') }))) }, TO[b.to], arrow());
     strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, saidOf(b)), b.never ? null : h('div', { class: 'nb-does' }, to, may, b.inside ? h('button', { type: 'button', class: 'word', 'data-key': 'in', onclick: () => ctx.open(b.id) }, 'Look inside') : null)),
@@ -234,9 +243,16 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
       h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'data-key': 'copy', disabled: !going.length, onclick: done && !S.touched ? open : copy }, done && !S.touched ? 'Open them' : 'Copy them in')),
     );
     fitTitle(strip);
+    if (!b.never) wholeNotes(strip.querySelector('.nb-last'));
     if (key) strip.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
   }
-  const shelved = shelve(page, shelf, app, ctx, held, 'What is in it', b => [TO[b.to], saidOf(b), asks(b) && mayRead(b.path) ? 'agents may read it' : ''].filter(Boolean).join(', '));
+  let wide = 0;
+  new ResizeObserver(([x], me) => {
+    if (!page.isConnected) return me.disconnect();
+    if (wide && wide !== x.contentRect.width) held();
+    wide = x.contentRect.width;
+  }).observe(strip);
+  const shelved = shelve(page, shelf, app, ctx, held, 'What is in it', b => [TO[b.to], saidOf(b), asks(b) && read(b.holds) !== 'none' ? `agents may read ${READS[read(b.holds)]}` : ''].filter(Boolean).join(', '));
   const watch = new MutationObserver(marks);
   watch.observe(shelf, { childList: true, subtree: true });
   // The shelf as it stood lies over the new one until that is drawn, so that nothing goes dark in between.
@@ -276,13 +292,19 @@ function underName(el, slip) {
   slip.classList.toggle('left', left);
   Object.assign(slip.style, { top: at.bottom - box.top + 'px', left: (left ? at.left : at.left + at.width / 2) - box.left + 'px' });
 }
-const dots = () => h('i', { class: 'nb-dots', 'aria-hidden': 'true' }, ['claude', 'codex', 'antigravity'].map(a => h('i', { style: { '--v': `var(--v-${a}, var(--p-${a}))` } })));
+const READS = { none: 'nothing', some: 'some of it', all: 'all of it' },
+  MARKS = { some: 'some', all: 'all' }; // three dots, in outline while it is not all
+const dots = how => h('i', { class: 'nb-dots ' + how, 'aria-hidden': 'true' }, ['claude', 'codex', 'antigravity'].map(a => h('i', { style: { '--v': `var(--v-${a}, var(--p-${a}))` } })));
 const saidOf = b =>
   b.never
     ? [...b.names.slice(0, 5).map(x => last(x.path)), b.names.length > 5 ? `and ${num(b.names.length - 5)} more` : null].filter(Boolean).join(', ')
     : [count(b.notes, 'note'), count(b.files, 'other file'), b.author, b.state.conflict ? count(b.state.conflict, 'kept twice', 'kept twice') : b.state.same && b.state.new ? count(b.state.new, 'new', 'new') : b.state.changed ? count(b.state.changed, 'changed', 'changed') : b.state.same && !b.state.new ? 'here already' : null].filter(Boolean).join(' · ');
+/** As many as there is room for, and none of them in part. */
+function wholeNotes(list) {
+  while (list.children.length > 1 && list.scrollHeight > list.clientHeight + 1) list.lastElementChild.remove();
+}
 /** What lies open: the notes written last, as they begin. Of what stays behind, what it is. */
 function inside(b) {
   const list = b.never ? [...b.names.slice(0, MOST).map(x => ({ title: x.path, begins: x.why, said: true })), ...(b.names.length > MOST ? [{ begins: `and ${num(b.names.length - MOST)} more`, said: true }] : [])] : [...b.odd.map(x => ({ title: x.name, begins: x.kind === 'non-utf8' ? 'Its letters cannot be read' : x.kind === 'templater' ? 'Templater’s commands stay as they are' : 'Only Obsidian can show it', said: true })), ...b.latest];
-  return h('div', { class: 'nb-last scroller', tabindex: list.length > 3 ? '0' : null, role: 'group', 'aria-label': `In ${b.title}` }, list.map(x => h('p', null, x.title ? [h('b', { class: 'mk-you' }, x.title), ' '] : null, x.begins ? h('span', { class: x.said ? null : 'mk-you' }, x.said ? x.begins : beginning(x.begins, Math.max(24, 62 - x.title.length))) : null)));
+  return h('div', { class: 'nb-last' + (b.never ? ' scroller' : ''), tabindex: b.never && list.length > 3 ? '0' : null, role: 'group', 'aria-label': `In ${b.title}` }, list.map(x => h('p', null, x.title ? [h('b', { class: 'mk-you' }, x.title), ' '] : null, x.begins ? h('span', { class: x.said ? null : 'mk-you' }, x.said ? x.begins : beginning(x.begins, 110, 0.1)) : null)));
 }

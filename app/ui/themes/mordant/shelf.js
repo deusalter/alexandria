@@ -101,11 +101,12 @@ function highest({ strokes, blobs }) {
   for (const b of blobs) y = Math.min(y, b[1] - b[3] - b[4]); return -y;
 }
 
-/** A manuscript is not bound yet: loose leaves, tied with a red cord. */
+/** A manuscript is not bound yet: loose leaves, tied with a red cord above the foot and once more below its name. A name that takes up the spine leaves it the foot alone. */
 function bundle(w, b, u) {
   const r = G.rng(w.id), out = [];
   for (let x = 3 * u; x < b.w - 2 * u; x += (2.6 + r() * 1.6) * u) out.push({ ...G.line(x, -2 * u, x + (r() - .5) * u, 2 * u - b.h, .7 * u, .5 * u, 'type'), a: .28 + r() * .2 });
-  for (const at of [.16, .84]) out.push(G.line(-1.5 * u, -b.h * at, b.w + 1.5 * u, -b.h * at + (r() - .5) * 3 * u, 2.4 * u, 2.2 * u, '#A3262F'));
+  const name = Math.min(1, (widthOf(spineTitle(titleOf(w)), b.px) / Math.max(1, b.lines || 1) + 32 * u) / b.h), high = 1 - Math.max(.16, name);
+  for (const at of high > .28 ? [.16, high] : [.05, .08]) out.push(G.line(-1.5 * u, -b.h * at, b.w + 1.5 * u, -b.h * at + (r() - .5) * 3 * u, 2.4 * u, 2.2 * u, '#A3262F'));
   return out;
 }
 
