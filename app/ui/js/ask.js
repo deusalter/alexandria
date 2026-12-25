@@ -467,6 +467,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   let turn = retry, question = (retry ? o.turns.slice(0, o.turns.indexOf(retry)) : o.turns).findLast(t => t.by === 'you');
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
+  const before = retry?.text || ''; // what it had said before it broke off
   if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, shut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
@@ -483,7 +484,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     if (o.run !== run) return;
     o.run = null;
     coming.delete(o);
-    Object.assign(turn, { status, error });
+    Object.assign(turn, { status, error, text: turn.text || (status === 'done' ? '' : before) }); // as the archive keeps it
     const attended = open === o && o.view.attended;
     draw(o);
     if (attended) o.view.focus();
@@ -496,7 +497,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     if (status === 'done') toast(agentName(agent) + ' answered.');
   };
   const heard = () => { const words = o.view.aloud(turn); return words ? `${agentName(agent)}: ${words}` : `${agentName(agent)} has answered.`; };
-  run.stop = () => { ctrl.abort(); letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text, by: letGoBy }); ended('stopped'); };
+  run.stop = () => { ctrl.abort(); letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text || before, by: letGoBy }); ended('stopped'); };
   const anchor = anchorOf(about);
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   askServer('/api/summon', { agent, prompt: question && question.unsent ? question.text : '', anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) }, {

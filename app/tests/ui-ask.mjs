@@ -307,6 +307,7 @@ try {
     await page.waitForSelector('.dl-failed');
     must(asked.at(-1).retry === true && asked.at(-1).retryTurnId, `retry: ${JSON.stringify(asked.at(-1))}`);
     must((await page.textContent('.dl-failed')) === 'Codex is signed out.', 'the reason is not said');
+    must(/It goes out/.test(await page.innerText('.dl-said')), 'what it had said before is gone');
     // The archive is slow to be read again: that must not matter when you open it again at once.
     const slowly = new Promise(done => (letCome = done)), wait = async r => { await slowly; await r.continue().catch(() => {}); };
     for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.route(url, wait);
