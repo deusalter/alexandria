@@ -253,9 +253,9 @@ html[data-theme=engine] .st-book img { filter: grayscale(1) sepia(.35) contrast(
 .pe-rule { position: absolute; left: 0; top: 0; overflow: visible; fill: none; stroke: var(--ink); }
 html[data-theme=engine] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; }
 html[data-theme=engine] .st-book:hover { translate: 0 calc(-5 * var(--u)); }
-html[data-theme=engine] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
+html[data-theme=engine] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
 html[data-theme=engine] .st-book.yours { border-color: var(--p-you); } html[data-theme=engine] .st-book.yours .st-spine { font-style: italic; color: var(--p-you); }
-html[data-theme=engine] .st-book.offered { --wash: transparent; border-style: dashed; background: none; }
+html[data-theme=engine] .st-book.offered:not([aria-selected=true], :hover) { --wash: color-mix(in oklab, var(--cloth, var(--leaf)) 9%, var(--leaf)); border-color: color-mix(in srgb, var(--ink) 45%, transparent); } html[data-theme=engine] .st-book.unknown { --wash: transparent !important; border-style: dashed; background: none; }
 
 /* ---------- Reading Page: The Leaf (Reader) & Fair Sheet (Studio) ---------- */
 html[data-theme=engine] .page.reading {
@@ -830,136 +830,6 @@ html[data-theme=engine] .hn .go {
   font-size: calc(13px * var(--ax-scale, 1));
 }
 
-/* ---------- Agents' Memory — The Intelligences (engraved Prussian-slate drafting room, unmistakably distinct from Your memory in both day and night) ---------- */
-html[data-theme=engine] .page.agents {
-  --am-head-bg: #1B2634;
-  --am-head-ink: #EEF2F7;
-  --am-head-border: #0E151F;
-  --am-head-tick: rgba(238, 242, 247, .28);
-  --am-head-claude: #8ABAF2;
-  --am-head-codex: #E6C66C;
-  --am-head-antigravity: #7ED1A7;
-
-  --am-idx-bg: #C8D3DF;
-  --am-idx-hover: #DAE3EC;
-  --am-idx-on: #F5F8FB;
-  --am-idx-ink: #131B26;
-  --am-idx-soft: #334354;
-  --am-idx-rule: #91A3B7;
-  --am-idx-border: #4A5D73;
-  --am-idx-claude: #1A4580;
-  --am-idx-codex: #5E4204;
-  --am-idx-antigravity: #144D34;
-
-  --am-bench-bg: #D5DEE8;
-  --am-bench-grid: rgba(35, 58, 84, .09);
-  --am-bench-grid-maj: rgba(35, 58, 84, .17);
-  --am-plate-bg: #F5F8FB;
-  --am-plate-border: #3A4D63;
-  --am-plate-outline: #7D91A6;
-  --am-plate-ink: #131B26;
-  --am-plate-soft: #3B4B5C;
-  --am-plate-rule: #9AAABB;
-
-  --am-you-bg: #F6F4EC;
-  --am-you-border: #C5BBAA;
-  --am-you-ink: #861D12;
-  --am-you-rule: #B32A1C;
-
-  background: var(--am-bench-bg);
-}
-html[data-theme=engine][data-light=night] .page.agents {
-  --am-head-bg: #142336;
-  --am-head-ink: #E8F0F8;
-  --am-head-border: #3A5A7C;
-  --am-head-tick: rgba(154, 194, 236, .32);
-  --am-head-claude: #8FBDF5;
-  --am-head-codex: #E8C970;
-  --am-head-antigravity: #84D6AC;
-
-  --am-idx-bg: #0D1928;
-  --am-idx-hover: #14253B;
-  --am-idx-on: #162B44;
-  --am-idx-ink: #DEE8F3;
-  --am-idx-soft: #94AEC8;
-  --am-idx-rule: #233B55;
-  --am-idx-border: #314E6E;
-  --am-idx-claude: #8FBDF5;
-  --am-idx-codex: #E8C970;
-  --am-idx-antigravity: #84D6AC;
-
-  --am-bench-bg: #091320;
-  --am-bench-grid: rgba(138, 186, 242, .08);
-  --am-bench-grid-maj: rgba(138, 186, 242, .16);
-  --am-plate-bg: #102033;
-  --am-plate-border: #3F6185;
-  --am-plate-outline: #26415E;
-  --am-plate-ink: #E5EDF6;
-  --am-plate-soft: #9BB2CA;
-  --am-plate-rule: #2E4A68;
-
-  --am-you-bg: #1C1815;
-  --am-you-border: #4D443B;
-  --am-you-ink: #F08A74;
-  --am-you-rule: #E36A52;
-}
-html[data-theme=engine] .page.agents[data-agent=claude] {
-  --a: var(--p-claude);
-  --am-idx-a: var(--am-idx-claude);
-  --am-head-a: var(--am-head-claude);
-  --am-face: var(--f-claude);
-}
-html[data-theme=engine] .page.agents[data-agent=codex] {
-  --a: var(--p-codex);
-  --am-idx-a: var(--am-idx-codex);
-  --am-head-a: var(--am-head-codex);
-  --am-face: var(--f-codex);
-}
-html[data-theme=engine] .page.agents[data-agent=antigravity] {
-  --a: var(--p-antigravity);
-  --am-idx-a: var(--am-idx-antigravity);
-  --am-head-a: var(--am-head-antigravity);
-  --am-face: var(--f-antigravity);
-}
-
-/* Inverted Prussian-iron instrument header band */
-html[data-theme=engine] .page.agents .where {
-  position: relative;
-  background: var(--am-head-bg);
-  color: var(--am-head-ink);
-  padding: calc(18px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1)) calc(18px * var(--ax-scale, 1));
-  border-bottom: 1.5px solid var(--am-head-border);
-  box-shadow: inset 0 -4px 0 0 transparent;
-}
-html[data-theme=engine] .page.agents .where::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 5px;
-  background-image:
-    repeating-linear-gradient(90deg, var(--am-head-tick) 0 1px, transparent 1px 40px),
-    repeating-linear-gradient(90deg, var(--am-head-tick) 0 0.7px, transparent 0.7px 10px);
-  background-size: 100% 5px, 100% 2.5px;
-  background-position: 0 100%, 0 100%;
-  background-repeat: no-repeat;
-  pointer-events: none;
-}
-html[data-theme=engine] .page.agents .place-title {
-  color: var(--am-head-ink);
-  font-style: normal;
-  font-variant-caps: all-small-caps;
-  letter-spacing: .08em;
-  font-size: calc(40px * var(--ax-scale, 1));
-}
-html[data-theme=engine] .page.agents .where .list-arranged {
-  color: var(--am-head-ink);
-  border-color: var(--am-head-a);
-}
-/* Petra Sancta miniature heraldic swatch in the agent switcher: distinguishes the three agents without colour */
-
-
 /* Engraved cyanotype/slate drafting workbench */
 /* Full-width Petra Sancta hatch header band atop the agent dossier */
 /* Each agent's dossier title is set in that agent's own typographic voice, never Junicode italic */
@@ -1071,7 +941,6 @@ html[data-theme=engine] .your-verdict .label {
   html[data-theme=engine] .disc-pane { padding: 24px 30px 70px; }
   html[data-theme=engine] .page.memory .where,
   html[data-theme=engine] .page.discovery .where { padding: 14px 24px 0; }
-  html[data-theme=engine] .page.agents .where { padding: 14px 24px 14px; }
 }
 
 /* ---------- Graph — The Planisphere ---------- */
