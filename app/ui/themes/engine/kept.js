@@ -1,6 +1,5 @@
 // The index of your discoveries: at either end of a row its book is a wheel, cut into its chapters, each as wide as it is long and
 // ruled as far as you have read. The chapter the passage stands in is filled in the colour of who found it, and an arrow stands at it.
-import { on } from '../../js/bus.js';
 import * as kit from '../../js/theme-kit.js';
 import { wholeOf } from '../../js/mind/join.js';
 
@@ -64,11 +63,12 @@ export function kept(main) {
   };
   /** While you scroll the wheels are drawn between two pictures: a row comes long before it is in sight. */
   let idle = 0; const soon = () => { if (!here()) return list?.isConnected ? undefined : stop(); if (!ix?.isConnected || !beside.firstChild) return look(); idle ||= window.requestIdleCallback(() => { idle = 0; look(); }, { timeout: 120 }); };
+  const clear = () => { placed.clear(); tops.clear(); beside.replaceChildren(); };
   function look() {
     if (!here()) return stop();
-    const is = main.querySelector('.ix'), rows = is ? [...is.querySelectorAll('.ix-body > .ix-row')] : []; if (!rows.length) { beside.replaceChildren(); return; }
+    const is = main.querySelector('.ix'), rows = is ? [...is.querySelectorAll('.ix-body > .ix-row')] : []; if (!rows.length) return clear();
     const k = kit.scale * root, high = parseFloat(rows[0].style.height), size = large(is, high, k), key = [high, k, is.className, innerWidth, window.devicePixelRatio, kit.state.light, rows[0].parentElement.style.height].join(), other = is !== ix || key !== now;
-    if (other) { drawn.clear(); prints = new Map(); const css = getComputedStyle(document.documentElement); ink = Object.fromEntries(['leaf', 'ink', 'accent', 'p-claude', 'p-codex', 'p-antigravity'].map((x) => [x.replace('p-', ''), css.getPropertyValue('--' + x).trim()])); placed.clear(); tops.clear(); beside.replaceChildren(); ix = list = is; now = key; is.querySelector('.ix-view').append(beside); }
+    if (other) { drawn.clear(); prints = new Map(); const css = getComputedStyle(document.documentElement); ink = Object.fromEntries(['leaf', 'ink', 'accent', 'p-claude', 'p-codex', 'p-antigravity'].map((x) => [x.replace('p-', ''), css.getPropertyValue('--' + x).trim()])); clear(); ix = list = is; now = key; is.querySelector('.ix-view').append(beside); }
     // Large ones hold the names of their books, where all of them have room in one.
     const bare = size ? rows.filter((r) => !r.querySelector('.pe-book')) : [], names = bare.flatMap((r) => [...r.querySelectorAll('.ix-book')]);
     if (!size) big = false; else if (other) { for (const n of names) n.classList.add('in-wheel'); big = names.every((n) => { const t = document.createRange(); t.selectNodeContents(n); const b = t.getBoundingClientRect(); return Math.hypot(b.width, b.height) <= 2 * inner(size, k) - 14 * k; }); }
@@ -77,15 +77,17 @@ export function kept(main) {
     // Else a small one stands at the edge, beside each name. It lies in the page that scrolls, so it goes along by itself: only a row that
     // was never in sight has something done for it. When what you look for puts another row in its place, all are laid anew.
     let fresh = rows.filter((r) => placed.get(r.dataset.id) !== r.style.top); if (!fresh.length) return;
-    if (fresh.some((r) => placed.has(r.dataset.id) || tops.has(r.style.top))) { placed.clear(); tops.clear(); beside.replaceChildren(); fresh = rows; }
+    if (fresh.some((r) => placed.has(r.dataset.id) || tops.has(r.style.top))) { clear(); fresh = rows; }
     const some = []; for (const row of fresh) { placed.set(row.dataset.id, row.style.top); tops.add(row.style.top); for (const side of [0, 1]) { const it = of(row.dataset.id, side, 26 * k, k); if (it) { it.style.top = parseFloat(row.style.top) + high / 2 - 13 * k + 'px'; it.dataset.id = row.dataset.id; it.classList.toggle('far', !!side); some.push(it); } } }
     beside.append(...some);
     // Those that are far away go: hundreds of them would be asked at every step of a scroll whether they are in sight.
     if (beside.childElementCount > 160) { const mid = parseFloat(rows[rows.length >> 1].style.top); for (const it of [...beside.children]) if (Math.abs(parseFloat(it.style.top) - mid) > 30 * high) { const top = placed.get(it.dataset.id); placed.delete(it.dataset.id); tops.delete(top); it.remove(); } }
   }
-  const watch = new MutationObserver(soon), stop = () => { watch.disconnect(); unthemed(); window.cancelIdleCallback(idle); beside.remove(); if (going === stop) going = null; };
-  // While you type in Find the page itself waits with another theme: the wheels go at once, and come back with this one.
-  const unthemed = on('theme', () => setTimeout(() => { if (here()) return look(); if (going !== stop) return; beside.remove(); for (const x of main.querySelectorAll('.pe-book')) { x.parentElement.classList.remove('in-wheel'); x.remove(); } ix = null; }));
+  const watch = new MutationObserver(soon), stop = () => { watch.disconnect(); worn.disconnect(); window.cancelIdleCallback(idle); beside.remove(); if (going === stop) going = null; };
+  // While you type in Find the page itself waits with another theme: the wheels go at once, and come back with this one. It is asked of
+  // the document, for the theme is told before its sheet is there.
+  const worn = new MutationObserver(() => { if (here()) return look(); beside.remove(); for (const x of main.querySelectorAll('.pe-book')) { x.parentElement.classList.remove('in-wheel'); x.remove(); } ix = null; });
+  worn.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-light'] });
   going?.(); going = stop; watch.observe(main, { childList: true, subtree: true }); look();
 }
 let going = null; // the one that looks after the page
