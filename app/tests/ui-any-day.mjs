@@ -16,12 +16,16 @@ try {
   fs.mkdirSync(path.dirname(yours), { recursive: true });
   const day = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
   const text = (post, more = '') => `The bar has moved.\n\n${post} feet at the post.\n\nThe pilot laughed.\n${more}`;
+  const draft = path.join(srv.archiveDir, 'manuscripts', 'ms-bar'), flood = path.join(draft, '01-flood.md'), chapter = words => fs.writeFileSync(flood, words + '\n');
+  fs.mkdirSync(draft, { recursive: true }); fs.writeFileSync(path.join(draft, 'manuscript.json'), JSON.stringify({ id: 'ms-bar', title: 'The Bar', kind: 'novel', chapters: [{ id: 'ms-bar/01', n: 1, title: 'Flood', file: '01-flood.md' }] }));
   const NAMES = ['Back', 'Beside', 'Hand', 'Late', 'Forget', 'Gone'];
   for (const [n, post] of [[40, 'Five'], [9, 'Six'], [8, 'Six'], [2, 'Seven']]) {
     for (const x of NAMES) fs.writeFileSync(file(x), text(post));
     fs.writeFileSync(yours, fog(post + ' boats went out.'));
+    chapter(n === 40 ? 'It came at noon.' : `It came at ${n === 9 ? 'dusk' : 'dawn'}.\n\nThe widow counted ninety steps.\n\nNobody asked.`);
     await captureArchiveSnapshot(srv.archiveDir, { auto: true, day: day(n) });
   }
+  chapter('It came at midnight.\n\nNobody asked.\n\nThe lamp was out.');
   for (const x of NAMES) fs.writeFileSync(file(x), text('Nine', '\nBox 14.\n'));
   fs.writeFileSync(yours, fog('Nine boats went out.'));
   fs.unlinkSync(file('Gone')); fs.writeFileSync(file('New'), 'Written today.\n');
@@ -88,6 +92,15 @@ try {
     must((await page.inputValue('.tw-hand')).endsWith('Ask the clerk.'), 'what you wrote is gone');
     await button('Keep this').press('Enter'); await at('Hand');
     must(read('Hand') === text('Seven', '\nBox 14.\n') + 'Ask the clerk.', read('Hand'));
+  });
+  await runner.check('one passage you cut goes back into its chapter, and what you wrote since stays; not when the chapter has just changed', async () => {
+    const taken = async () => { await goTo('#library'); await goTo('#days/manuscripts/ms-bar/01-flood.md'); await shows('ninety'); const fork = page.locator('.tw-fork', { hasText: 'ninety' }); await fork.locator('.tw-side').last().press('Enter'); await button('Put together').press('Enter'); };
+    const made = 'It came at midnight.\n\nThe widow counted ninety steps.\n\nNobody asked.\n\nThe lamp was out.\n', now = fs.readFileSync(flood, 'utf8');
+    await taken(); must((await page.inputValue('.tw-hand')) === made, 'made: ' + JSON.stringify(await page.inputValue('.tw-hand')));
+    chapter('Written meanwhile.'); await button('Keep this').press('Enter'); await page.waitForFunction(() => /just changed/.test(document.body.textContent));
+    must(fs.readFileSync(flood, 'utf8') === 'Written meanwhile.\n', 'it was written over'); must((await page.inputValue('.tw-hand')) === made, 'what you put together is gone');
+    fs.writeFileSync(flood, now); await taken(); await button('Keep this').press('Enter'); await page.waitForFunction(() => location.hash === '#studio/ms-bar/01' && document.querySelector('#main')?.textContent.includes('ninety steps'));
+    must(fs.readFileSync(flood, 'utf8') === made, 'the file: ' + fs.readFileSync(flood, 'utf8')); must(JSON.parse(fs.readFileSync(path.join(draft, 'manuscript.json'), 'utf8')).chapters[0].title === 'Flood', 'its title');
   });
   await runner.check('when the page changed meanwhile nothing is brought back, and what you wrote stays', async () => {
     await open('Late'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Mine by hand.');

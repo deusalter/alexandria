@@ -166,11 +166,14 @@ export function mount(main, route, ctx) {
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0); scroll.scrollTop = 0;
   }
 
-  /** How a page of yours is written: a note, or a day of the daybook. Before anything else, that it is still the one you see. */
+  /** How a page of yours is written: a note, a chapter, or a day of the daybook. Before anything else, that it is still the one you see. */
   const unchanged = async () => { if ((await api('GET', '/api/history/page?path=' + encodeURIComponent(path))).currentRev !== open.currentRev) throw Object.assign(new Error('changed'), { status: 409 }); };
   function writer() {
     if (/^memory\/notes\/.+\.(md|markdown|txt)$/i.test(path))
       return { was: unchanged, put: content => api('PUT', '/api/notes/file', { path: path.slice('memory/notes/'.length), content, expectedRev: open.currentRev }) };
+    const [, draft, n] = (all.domain === 'manuscript' && /^#studio\/([^/]+)\/(\d+)$/.exec(all.openRoute || '')) || [];
+    if (draft && A.manuscripts.find(m => m.id === draft)?.chapters.some(c => c.n === +n)) // of two files with one number, only the one in the list has the words that are here
+      return { was: unchanged, put: text => api('PUT', `/api/manuscripts/${draft}/chapters/${+n}`, { text, expectedRevision: open.currentRev }) };
     const id = all.domain === 'memory' && decodeURIComponent((all.openRoute || '').split('/')[1] || ''), m = id && A.get(id);
     if (!m || !isYours(m)) return null;
     const at = '/api/memory/' + encodeURIComponent(id);
