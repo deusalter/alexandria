@@ -151,12 +151,12 @@ function brief({ items, kinds, before, lastLed = null, now = '' }) {
   const can = kinds.filter((k) => k !== 'found' || items.some((i) => i.kind === 'found')), passages = items.some((i) => i.kind === 'passage');
   return [
     '--- What can stand on it ---',
-    `${[...can, passages ? 'passage' : null, 'question'].filter(Boolean).join(', ')}. One of them leads and gives the page its form, at most three stand under it. What you do not name is left off.`,
+    `${[...can, passages ? 'passage' : null, 'question'].filter(Boolean).join(', ')}. One of them leads and gives the page its form, at most two stand under it. What you do not name is left off.`,
     [...can, passages ? 'passage' : null, 'question'].filter(Boolean).map((k) => SAYS[k]).join(' '),
     now ? `\n--- What stands on it now ---\n${now}` : null,
     '',
     '--- How to choose ---',
-    '- Lead with what is most alive in what follows, and let the rest answer it. Three things that belong together are better than four that do not.',
+    '- Lead with what is most alive in what follows, and let the rest answer it. Two things that belong together are better than three that do not.',
     lastLed && can.length ? `- Not ${lastLed}: it led the last page.` : null,
     passages ? '- A passage only when it speaks to something else on the page. Copy it exactly, whole sentences, from what they marked.' : null,
     '- They have not read on from where they stopped: ask nothing that gives away what comes after it, also when you know the book, and set no passage from there.',
