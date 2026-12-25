@@ -1958,11 +1958,14 @@ function nearlyRows(db, q, scopeSql, scopeParams, seen) {
   sets.forEach((s, i) => { for (const id of s) held.set(id, (held.get(id) || 0) + tale.weight[i]); });
   const file = db.prepare(`SELECT n.rowid AS id, f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words, f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json
     FROM notes_fts n JOIN files f ON f.path = n.path WHERE n.rowid = ? ${scopeSql}`), text = db.prepare('SELECT coalesce(said, body) AS body FROM notes_fts WHERE rowid = ?'), found = [];
+  // The index has Wi-Fi as two words: who typed wifi means them too.
+  const inTwo = words.map((w) => new Set(w.s.length > 3 && w.s.length < 9 && /^\p{L}+$/u.test(w.s) ? having.all(Array.from({ length: w.s.length - 1 }, (_, i) => forIndex(`${w.s.slice(0, i + 1)} ${w.s.slice(i + 1)}`, true)).join(' OR ')).map((r) => r.id) : []));
+  inTwo.forEach((s, i) => { for (const id of s) if (!sets[i].has(id)) held.set(id, (held.get(id) || 0) + tale.weight[i]); });
   // A long note takes time to read: only those are that can be an answer, by the words they have and by their name and folder.
   const may = [...held].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 80).map(([id]) => file.get(id, ...scopeParams)).filter((r) => r && !seen.has(r.path)).filter((r) => {
     const name = fold(`${r.title} ${r.folder} ${r.tags_json}`);
-    return nearly(tale, name, [], fold(r.title)) || enough(tale, words.map((w, i) => { w.rx.lastIndex = 0; return sets[i].has(r.id) || w.rx.test(name); }));
-  });
+    return nearly(tale, name, [], fold(r.title)) || enough(tale, words.map((w, i) => { w.rx.lastIndex = 0; return sets[i].has(r.id) || inTwo[i].has(r.id) || w.rx.test(name); }));
+  }).sort((a, b) => a.size - b.size); // the short ones first: a few long ones do not keep them from being read
   let letters = 0;
   for (const r of may) {
     if (letters > 600_000) break;
