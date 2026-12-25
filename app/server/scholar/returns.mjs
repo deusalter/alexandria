@@ -6,6 +6,7 @@ import {
   ensureDir,
   readJsonIfExists,
   safeResolve,
+  todayIso,
 } from '../fs-atomic.mjs';
 import { extractContentTokens } from '../connections/text-utils.mjs';
 import { answersIn } from './answers.mjs';
@@ -1455,7 +1456,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       // Save verbatim answer as a plain-Markdown entry in Your memory (memory/yours/*.md).
       const { entry } = await createMemoryEntry(archiveDir, {
         title,
-        date: at.slice(0, 10),
+        date: todayIso(new Date(nowMs)),
         body: rawText,
         kind: 'reflection',
         links: [mark.blockId || mark.textId || mark.workId],

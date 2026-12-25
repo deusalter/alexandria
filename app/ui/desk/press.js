@@ -30,12 +30,12 @@ const left = new Map();
 // table: the reading table, or null, as a promise of { url, data }; first: the format to open with, when it is not the last one
 // o: { host, ms: { id, title, kind, byline }, store, light(), still(), sign(name) }
 export function makePress(o) {
-  const { ms, store } = o, kept = { format: 'pdf', ...store.get('press', {}) }; let forms = FORMATS, sheet = null, frame = null, stage = null, info = null, at = 1, close = false, coming = 0, making = null, dead = false;
+  const { ms, store } = o, kept = { format: 'pdf', ...store.get('press', {}) }; let forms = FORMATS, sheet = null, frame = null, stage = null, info = null, at = 1, close = false, coming = 0, making = null, dead = false, drawn = null;   // drawn: the format whose pages are seen, while others are on their way
   const form = () => forms.find((f) => f.id === kept.format) || forms[0], chosen = () => kept[form().id] || {};
   const say = h('p', { class: 'press-say', role: 'status' });
   const hold = h('div', { class: 'press-hold', tabindex: '0', role: 'group', 'aria-label': 'Pages' }), wait = h('div', { class: 'press-wait', hidden: true });
   const track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
-  const nearer = h('button', { type: 'button', class: 'press-near', 'aria-pressed': 'false', onclick: () => look(!close) }, 'Enlarge');
+  const nearer = h('button', { type: 'button', class: 'press-near', 'aria-pressed': 'false', onclick: () => close ? whole() : look(true) }, 'Enlarge');
   const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, where, nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
   const kindOf = (f) => h('button', { type: 'button', role: 'radio', 'data-id': f.id, onclick: () => become(f.id) }, f.name), kinds = h('div', { class: 'press-kinds', role: 'radiogroup', 'aria-label': 'Save as' }, FORMATS.map(kindOf));
@@ -56,21 +56,21 @@ export function makePress(o) {
 
   // ---- the pages ----
   // Where you are, as a chapter and how far into it, so that another size or face opens at the same words.
-  const place = () => { if (!info?.starts.length) return { part: at / (info?.count || 1) }; let i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, title: info.starts[i].title, part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
-  const back = (p) => { if (p.page) return p.page; const same = info.starts[p.i]?.title === p.title ? p.i : info.starts.findIndex((s) => s.title === p.title), i = same < 0 ? p.i : same;   // a chapter may have come before it since
+  const place = () => { if (!info?.starts.length) return { part: at / (info?.count || 1) }; let i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, title: info.starts[i].title, file: info.starts[i].files?.at(-1), part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
+  const back = (p) => { if (p.page) return p.page; const known = p.file ? info.starts.findIndex((s) => s.files?.includes(p.file)) : -1, called = info.starts.flatMap((s, k) => s.title === p.title ? [k] : []), i = known >= 0 ? known : called.length ? called.reduce((a, b) => Math.abs(b - p.i) <= Math.abs(a - p.i) ? b : a) : p.i;   // a chapter may have come before it since
     if (i != null && info.starts[i]) { const from = info.starts[i].page, to = info.starts[i + 1]?.page ?? info.count + 1; return Math.min(to - 1, from + Math.floor(p.part * (to - from) + 1e-6)); } return Math.max(1, Math.round((p.part || 0) * info.count)); };
   const leave = () => { if (info) left.set(ms.id + ' ' + form().id, { place: place(), close, side, spot: stage?.spot }); };
   async function load() {
-    sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting); hold.after(sheet); return; }
-    const mine = ++coming, here = info ? null : left.get(ms.id + ' ' + form().id), was = info ? place() : here?.place, spot = info ? stage?.spot : here?.spot, next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
+    sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting, chosen().file === 'csv'); hold.after(sheet); return; }
+    const mine = ++coming, next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
     const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(o.light() === 'night' ? { night: 1 } : {}) });
     hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
     try {
       const lost = 'Alexandria did not answer.', let_in = await fetch('/api/session/ticket?target=preview', { method: 'POST' }).then((r) => r.json(), () => { throw new Error(lost); }); if (dead || mine !== coming) return; q.set('ticket', let_in.ticket);
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
-      const got = await s.ready; if (dead || mine !== coming) return; frame?.remove(); frame = next; stage = s; info = got; next.classList.remove('coming'); root.classList.remove('failed');
-      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && spot) s.near(true, spot.x, spot.y); ruler(); tell(); under.hidden = false;
+      const got = await s.ready; if (dead || mine !== coming) return; const here = info ? null : left.get(ms.id + ' ' + form().id), was = info ? place() : here?.place, spot = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; info = got; drawn = form().id; next.classList.remove('coming'); root.classList.remove('failed');
+      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && spot) { const same = spot.side == null || (spot.side === side && Math.abs(spot.seen - s.spot.seen) < .01); s.near(true, { side: spot.side == null ? null : side, x: same ? spot.x : undefined, y: spot.y }); } ruler(); tell(); under.hidden = false;
       if (/^The pages/.test(say.textContent)) say.textContent = '';
     } catch (e) { if (dead || mine !== coming) return; leave(); next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
@@ -80,7 +80,11 @@ export function makePress(o) {
   // Close up, one page is read at a time: the arrows go from the left page to the right one, then turn.
   let side = 1; const lies = (k) => { const n = stage.pair(at)[k]; return n >= 1 && n <= info.count; };
   const across = (d) => { if (!stage) return; const to = d > 0 ? 1 : 0; if (!close || info.single) return step(d); if (side !== to && lies(to)) { side = to; return look(true, side); } const was = at; step(d); if (at !== was) look(true, 1 - to); };
-  function look(yes, k = 1) { if (!stage) return; close = yes; side = lies(k) ? k : 1 - k; const x = info.single ? .5 : side ? .75 : .25, y = .2; stage.near(yes, x, y); nearer.setAttribute('aria-pressed', String(yes)); nearer.textContent = yes ? 'Whole' : 'Enlarge'; hold.classList.toggle('near', yes); }
+  function look(yes, k = 1) { if (!stage) return; close = yes; side = lies(k) ? k : 1 - k; stage.near(yes, { side }); mark(); }
+  const mark = () => { nearer.setAttribute('aria-pressed', String(close)); nearer.textContent = close ? 'Whole' : 'Enlarge'; hold.classList.toggle('near', close); };
+  // Back from the page. While others are on their way, those open whole too, and so do these when you go back to them.
+  function whole() { if (stage) return look(false); close = false; for (const id of [drawn, form().id]) { const l = left.get(ms.id + ' ' + id); if (l) l.close = false; } frame?.contentWindow.stage?.near(false); mark(); }
+  const pan = (dx, dy) => { stage.pan(dx, dy); side = stage.spot?.side ?? side; };   // the arrows go on from the page you moved to
   function ruler() {
     track.replaceChildren(...info.starts.map((s) => h('i', { class: 'press-tick', style: { left: (s.page - 1) / Math.max(1, info.count - 1) * 100 + '%' }, title: s.title })), h('b', { class: 'press-at' })); track.setAttribute('aria-valuemax', String(info.count));
   }
@@ -91,13 +95,15 @@ export function makePress(o) {
   track.addEventListener('pointerdown', (e) => { if (!info) return; const r = track.getBoundingClientRect(), to = (x) => { let n = Math.round((x - r.left) / r.width * (info.count - 1)) + 1; const near = info.starts.find((s) => Math.abs((s.page - 1) / Math.max(1, info.count - 1) * r.width + r.left - x) < 5); if (near) n = near.page; if (n !== at) turn(n, 0); }; to(e.clientX); track.setPointerCapture(e.pointerId); const move = (x) => to(x.clientX); track.addEventListener('pointermove', move); track.addEventListener('pointerup', () => track.removeEventListener('pointermove', move), { once: true }); });
   // Pressing a page turns it; close up, the page is dragged about.
   let from = null; hold.addEventListener('pointerdown', (e) => { if (!stage || e.button) return; from = { x: e.clientX, y: e.clientY, far: 0 }; hold.setPointerCapture(e.pointerId); });
-  hold.addEventListener('pointermove', (e) => { if (!from) { const r = hold.getBoundingClientRect(); hold.dataset.side = e.clientX < r.left + r.width / 2 ? 'back' : 'on'; return; } if (close) stage.pan(from.x - e.clientX, from.y - e.clientY); from.far += Math.abs(e.clientX - from.x) + Math.abs(e.clientY - from.y); from.x = e.clientX; from.y = e.clientY; });
+  hold.addEventListener('pointermove', (e) => { if (!from) { const r = hold.getBoundingClientRect(); hold.dataset.side = e.clientX < r.left + r.width / 2 ? 'back' : 'on'; return; } if (close) pan(from.x - e.clientX, from.y - e.clientY); from.far += Math.abs(e.clientX - from.x) + Math.abs(e.clientY - from.y); from.x = e.clientX; from.y = e.clientY; });
   hold.addEventListener('pointerup', (e) => { if (!from) return; const far = from.far; from = null; if (far > 6 || close) return; const r = hold.getBoundingClientRect(); step(e.clientX < r.left + r.width / 2 ? -1 : 1); }); hold.addEventListener('pointercancel', () => { from = null; });
-  let wheeled = 0; hold.addEventListener('wheel', (e) => { if (!stage) return; e.preventDefault(); if (close) return stage.pan(e.deltaX, e.deltaY); const now = performance.now(); if (now - wheeled < 260 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 8) return; wheeled = now; step((e.deltaY || e.deltaX) > 0 ? 1 : -1); }, { passive: false });
+  let wheeled = 0; hold.addEventListener('wheel', (e) => { if (!stage) return; e.preventDefault(); if (close) return pan(e.deltaX, e.deltaY); const now = performance.now(); if (now - wheeled < 260 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 8) return; wheeled = now; step((e.deltaY || e.deltaX) > 0 ? 1 : -1); }, { passive: false });
   const KEYS = { ArrowRight: () => across(1), ArrowLeft: () => across(-1), PageDown: () => step(1), PageUp: () => step(-1), Home: () => turn(1, 0), End: () => turn(info?.count, 0) };
   function key(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, [role=radiogroup], .menu-word')) return false; if (!stage) return false;
-    if (close && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { stage.pan(0, e.key === 'ArrowDown' ? 90 : -90); return true; } if (e.key === 'Escape' && close) { look(false); return true; } if (/^z$/i.test(e.key)) { look(!close); return true; }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input')) return false;
+    if (e.key === 'Escape') { if (!close || !(stage || hold.querySelector('.coming')) || !(root.contains(e.target) || e.target === document.body)) return false; whole(); return true; }   // also from the choices beside the pages
+    if (!stage || e.target.closest('[role=radiogroup], .menu-word')) return false;
+    if (close && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { pan(0, e.key === 'ArrowDown' ? 90 : -90); return true; } if (/^z$/i.test(e.key)) { if (close) whole(); else look(true); return true; }
     if (!KEYS[e.key]) return false; KEYS[e.key](); return true;
   }
 
@@ -106,13 +112,15 @@ export function makePress(o) {
     if (making || !await signed() || making) return; const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
     try {
       const r = id === 'table' ? await fetch(`${o.table.url}/table/export?format=${chosen().file || 'docx'}&includeProposed=${chosen().waiting ? 1 : 0}`, { signal: ctl.signal }) : await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: id, ...wanted(id, chosen(), ms.kind) }), signal: ctl.signal });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(), name = nameIn(r), url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); say.textContent = name;
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(), name = nameIn(r), url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); say.replaceChildren(h('span', { class: 'sr-only' }, 'Saved '), name);
     } catch (e) { say.textContent = ctl.signal.aborted ? 'Stopped.' : 'It could not be saved. ' + e.message; } finally { clearTimeout(long); making = null; if (!dead) { save.disabled = false; stop.hidden = true; root.classList.remove('making'); if (document.activeElement === document.body) save.focus(); } }
   }
-  // What the table says, plainly, as it will be in the file.
-  function laid(data, waiting) {
-    const said = (r, q) => (data.cells[`${r.rowKey}::${q.questionId}`]?.entries || []).filter((e) => waiting || e.status !== 'proposed').map((e) => h('p', null, e.quote ? `“${e.quote}” ` : e.title + ' ', h('cite', null, e.shortCitation)));
-    return h('div', { class: 'press-sheet', tabindex: '0', role: 'group', 'aria-label': 'Reading table' }, h('table', null, h('thead', null, h('tr', null, h('td'), data.columns.map((q) => h('th', { scope: 'col' }, q.title)))), h('tbody', null, data.rows.map((r) => h('tr', null, h('th', { scope: 'row' }, r.title.split(/[:;]/)[0], h('small', null, r.author)), data.columns.map((q) => h('td', null, said(r, q))))))));
+  // What the table says, as it will be in the file: Word sets it as scholar/table.mjs does, a CSV has only its words.
+  function laid(data, waiting, bare) {
+    const set = (runs) => runs.map((r) => (r.italic ? h('em', null, r.text) : r.text)), works = data.bibliography || [];
+    const said = (r, q) => (data.cells[`${r.rowKey}::${q.questionId}`]?.entries || []).filter((e) => waiting || e.status !== 'proposed').map((e) => h('p', null, e.quote ? `“${e.quote}” ` : null, e.label ? h('span', null, e.label + ' ') : null,
+      h('cite', null, e.shortCitationRuns?.length ? set(e.shortCitationRuns) : e.shortCitation || r.shortCitation, e.tags?.length ? h('i', null, `[${e.tags.join(' · ')}]`) : null)));
+    return h('div', { class: 'press-sheet' + (bare ? ' bare' : ''), tabindex: '0', role: 'group', 'aria-label': 'Reading table' }, bare ? null : h('h2', null, data.project?.title || ms.title), h('table', null, h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Source'), data.columns.map((q) => h('th', { scope: 'col' }, q.title)))), h('tbody', null, data.rows.map((r) => h('tr', null, h('th', { scope: 'row' }, h('span', null, r.title), h('small', null, [r.author, r.year].filter(Boolean).join(', '))), data.columns.map((q) => h('td', null, said(r, q))))))), bare || !works.length ? null : [h('h3', null, 'Bibliography'), works.map((w) => h('p', { class: 'press-work' }, w.runs?.length ? set(w.runs) : w.text))]);
   }
   const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
   if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
+import { brokenWords } from './narrow.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-src-')), browser = await launchBrowser(), { check, finish } = createRunner(), errors = [], servers = [];
 const y = (n) => ({ 'date-parts': [[n]] }), PLATO = { id: 'plato-phaedrus', type: 'book', title: 'Phaedrus', author: [{ literal: 'Plato' }], publisher: 'Clarendon Press', 'publisher-place': 'Oxford', issued: y(1892) }, YATES = { id: 'yates-1966', type: 'book', title: 'The Art of Memory', author: [{ family: 'Yates', given: 'Frances A.' }], issued: y(1966) };
@@ -24,8 +25,15 @@ const checks = [
     await p.waitForFunction(() => document.activeElement.dataset.field === 'publisher'); await p.route('**/api/scholar/sources/*', async (r) => { const x = await r.fetch(); await new Promise((y) => setTimeout(y, 400)); await r.fulfill({ response: x }); }); await p.keyboard.type('Routledge'); await p.keyboard.press('Enter'); await until(() => kept('yates-1966')?.publisher === 'Routledge', 'the publisher kept'); equal(await p.locator('.src-open .gap').count(), 0, 'no gap left'); // and you go on before the answer is here
     await p.keyboard.press('Escape'); await p.fill('.pp-find', 'yat'); await p.waitForFunction(() => document.querySelector('.src-lacking').hidden && !document.querySelector('.src-gaps')); await p.fill('.pp-find', ''); equal(await p.locator('.src.one').count(), 2, 'all of them again');
   }),
+  () => check('what a source lacks stands right under its title, however long the names beside it are', async () => {
+    const { p } = await open([{ ...YATES, author: ['Montgomery-Featherstone', 'Wolstenholme-Elmy', 'Third'].map((family) => ({ family })) }]); ok((await p.textContent('.src-who')).includes('et\u00a0al.'), 'et al. in one piece');
+    const [title, gaps, who] = await p.evaluate(() => ['.src-what', '.src-gaps', '.src-who'].map((s) => { const b = document.querySelector('.src.one ' + s).getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; })); ok(gaps.top - title.bottom < 8, `${gaps.top - title.bottom} px apart, names ${who.bottom - who.top}`);
+  }),
   () => check('the name, the field and the words under it start on one line', async () => {
-    const { p } = await open([YATES]); await p.waitForSelector('.src-lacking:not([hidden])'); const at = await p.evaluate(() => ['h1', '.pp-find', '.src-lacking', '.pp-foot button'].map((s) => { const e = document.querySelector('.src-side ' + s); return Math.round(e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft)); })); equal(at, at.map(() => at[0]), 'from the left');
+    const { p } = await open([YATES]); await p.waitForSelector('.src-lacking:not([hidden])'); const at = await p.evaluate(() => ['h1', '.pp-find', '.src-lacking', '.pp-foot button'].map((s) => { const e = document.querySelector('.src-side ' + s); return Math.round(e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft)); })); equal(at, at.map(() => at[0]), 'from the left'); await p.waitForSelector('.src-style button'); equal(await p.evaluate(() => Math.round(document.querySelector('.src-style button').getBoundingClientRect().left)), at[0], 'and so does the rule under the style');
+  }),
+  () => check('in the smallest window a source can be read, open and closed', async () => {
+    const { p } = await open(); await p.setViewportSize({ width: 600, height: 800 }); equal(await brokenWords(p, '.page.sources'), [], 'closed'); await p.click('.src.one'); await p.waitForSelector('.src.open'); equal(await brokenWords(p, '.page.sources'), [], 'open');
   }),
   () => check('what cannot be kept stays written, and can be kept again', async () => {
     const { p, kept, until } = await open([YATES], '#sources/yates-1966'); await p.waitForFunction(() => document.activeElement.dataset.field === 'publisher-place'); await p.route('**/api/scholar/sources/*', (r) => r.request().method() === 'PATCH' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }) : r.continue());
@@ -37,6 +45,16 @@ const checks = [
     await p.setInputFiles('.src-side input[type=file]', { name: 'ong.bib', mimeType: 'text/plain', buffer: Buffer.from('@book{ong1982, author={Ong, Walter J.}, title={Orality and Literacy}, year={1982}, publisher={Methuen}, address={London}}') }); await p.waitForSelector('.src.open:has-text("Orality and Literacy")'); equal(await p.textContent('.src-said'), '1 source added.', 'said');
     const [file] = await Promise.all([p.waitForEvent('download'), p.click('.src-side button:has-text("Export")')]); equal(file.suggestedFilename(), 'sources.bib', 'name'); const text = fs.readFileSync(await file.path(), 'utf8'); ok(text.includes('Phaedrus') && text.includes('Orality and Literacy'), 'both in it');
     await p.fill('.pp-find', '10.1126/science.1207745'); await p.waitForSelector('.src.ask'); equal(asked, [], 'nothing is asked until you press it');
+  }),
+  () => check('a list that answers late does not bring back what you have taken away meanwhile', async () => {
+    const { p, kept, until } = await open([PLATO, YATES]), remove = async (title) => { await p.click(`.src.one:has-text("${title}")`); await p.click('.src-acts button:has-text("Remove")'); };
+    await remove('Phaedrus'); await until(() => !kept('plato-phaedrus'), 'removed');
+    // The archive answers with both; the answer is on its way while the second is taken away.
+    let release, asked = 0; const held = new Promise((x) => { release = x; });
+    await p.route('**/api/scholar/sources', async (r) => { if (r.request().method() !== 'GET') return r.continue(); const answer = await r.fetch(); asked++; await held; await r.fulfill({ response: answer }); });
+    await p.click('.src-said button'); await until(() => asked === 1, 'asked for the list'); await remove('Art of Memory'); await p.waitForTimeout(500); release();
+    await until(() => !kept('yates-1966'), 'the second is taken away'); await p.waitForSelector('.src.one:has-text("Phaedrus")'); await p.waitForTimeout(500);
+    equal(await p.locator('.src.one:has-text("Art of Memory")').count(), 0, 'and stays away'); ok(kept('plato-phaedrus'), 'the first is back');
   }),
   () => check('an empty page takes a first one, Search finds the way, and Esc goes back', async () => {
     const { p, until, dir } = await open([], '#sources'); equal(await p.textContent('.pp-none'), 'No sources yet', 'empty'); await p.fill('.pp-find', 'Orality'); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.activeElement.dataset.field === 'author'); await p.keyboard.type('Ong, Walter J.'); await p.keyboard.press('Enter');
@@ -66,6 +84,10 @@ const checks = [
     const { p, kept } = await open([{ ...PLATO, issued: y(-370) }, YATES]); equal(await p.textContent('.src.one:has-text("Phaedrus") .src-when'), '370 BC', 'a year as it is said'); await p.route('**/api/scholar/sources/*', (r) => r.request().method() === 'PATCH' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }) : r.continue()); const london = () => p.waitForFunction(() => document.querySelector('[data-field=publisher-place]')?.textContent === 'London');
     await p.click('.src.one:has-text("Art of Memory")'); await p.keyboard.type('London'); await p.keyboard.press('Enter'); await p.waitForFunction(() => /disk is full/.test(document.querySelector('.src-said').textContent)); await p.click('.src.one:has-text("Phaedrus")'); await p.click('.src.one:has-text("Art of Memory")'); await london(); await p.click('.src-more button:has-text("editor")'); await london(); await p.fill('.pp-find', 'plato'); await p.fill('.pp-find', 'yates'); await p.click('.src.one'); await london(); await p.focus('.pp-find'); await p.keyboard.press('Alt+d'); await p.waitForTimeout(600); await london(); equal(await p.inputValue('.pp-find'), 'yates', 'what you look for');
     await p.fill('.pp-find', ''); await p.click('.src.one:has-text("Phaedrus")'); await p.fill('[data-field=title]', ''); await p.keyboard.press('Enter'); await p.waitForTimeout(150); await p.focus('[data-field=title]'); await p.keyboard.press('Escape'); equal([await p.textContent('[data-field=title]'), kept('plato-phaedrus').title], ['Phaedrus', 'Phaedrus'], 'the title');
+  }),
+  () => check('words that fail to be kept while you are away are there when you are back in their field', async () => {
+    const { p } = await open([PLATO, YATES]); let fail; const held = new Promise((d) => { fail = d; }); await p.route('**/api/scholar/sources/*', async (r) => { if (r.request().method() !== 'PATCH') return r.continue(); await held; await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' }); });
+    await p.click('.src.one:has-text("Art of Memory")'); await p.keyboard.type('London'); await p.click('.src.one:has-text("Phaedrus")'); await p.click('.src.one:has-text("Art of Memory")'); await p.focus('[data-field=publisher-place]'); equal(await p.textContent('[data-field=publisher-place]'), '', 'not kept yet'); fail(); await p.waitForFunction(() => document.querySelector('[data-field=publisher-place]')?.textContent === 'London'); await p.keyboard.type(', 1966'); equal(await p.textContent('[data-field=publisher-place]'), 'London, 1966', 'and you go on after them');
   }),
   () => check('while a word is being kept, everything you press next still works', async () => {
     const { p, kept, until } = await open([PLATO, YATES]); await p.route('**/api/scholar/sources/*', async (r) => { if (r.request().method() === 'PATCH') await new Promise((x) => setTimeout(x, 300)); await r.continue(); }); const press = async (sel) => { const b = await p.locator(sel).boundingBox(); await p.mouse.move(b.x + Math.min(30, b.width / 2), b.y + b.height / 2); await p.mouse.down(); await p.waitForTimeout(350); await p.mouse.up(); };
