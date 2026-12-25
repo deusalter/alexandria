@@ -433,6 +433,13 @@ async function run() {
       assert.deepEqual(steps(`<p>${n(4)}Glory be to God for dappled things,<br/>${n(4)}For skies of couple-colour<br/>${n(8)}<i>as</i> a brinded cow;<br/>${n(4)}For rose-moles all in stipple</p>`), [[0, 'Glory be to God for dappled things,'], [0, 'For skies of couple-colour'], [1, 'as a brinded cow;'], [0, 'For rose-moles all in stipple']]);
       assert.deepEqual(steps('<div class="poem"><p>Tyger Tyger, burning bright,<br/>&#8195;In the forests of the night;</p></div>'), [[0, 'Tyger Tyger, burning bright,'], [1, 'In the forests of the night;']]);
       assert.deepEqual(steps('<pre>  A line that is set\n      as it was typed\n  and one more</pre>'), [[0, 'A line that is set'], [1, 'as it was typed'], [0, 'and one more']]);
+      // How the file itself is laid out is no step: after a break, in a line of its own, before spaces that hold and between them.
+      const poem = ['Tyger Tyger, burning bright,', 'In the forests of the night;', 'What immortal hand or eye,', 'Could frame thy fearful symmetry?'], flat = poem.map((l) => [0, l]);
+      for (const gap of ['\n', '\n      ', '\r\n\t\t', '      ']) {
+        assert.deepEqual(steps(`<p>${poem.join(`<br/>${gap}`)}</p>`), flat);
+        assert.deepEqual(steps(`<div class="poem"><p>${gap}${poem.map((l) => `<span class="line">${gap}<i>${gap}${l}</i></span>`).join(gap)}</p></div>`), flat);
+        assert.deepEqual(steps(`<p>${poem[0]}<br/>${gap}${n(3)}${gap}${poem[1]}<br/>${gap}${poem[2]}<br/>${gap}${n(6)}${poem[3]}</p>`).map(([k]) => k), [0, 1, 0, 2]);
+      }
     });
 
     await check('a table that was typed with its parts side by side comes in part after part', async () => {
