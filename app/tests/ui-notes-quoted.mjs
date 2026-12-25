@@ -37,14 +37,12 @@ try {
     const box = page.locator('textarea.md-edit');
     await box.waitFor();
     must(Math.abs(await level()) < 30, 'gone from its line: ' + (await level()));
-    await box.press('Control+a');
-    await page.keyboard.insertText('> What is mended twice is loved');
+    await box.fill('> What is mended twice is loved');
     await waitForCondition(async () => (await slip.innerText()).includes('and what is painted every spring is only owned.'), 'the other passage');
     await page.keyboard.press('Escape');
     must(Math.abs(await level()) < 24, 'not beside the other one: ' + (await level()));
     await page.locator('.sheet blockquote').click();
-    await box.press('Control+a');
-    await page.keyboard.insertText('> What nobody has written in any book here');
+    await box.fill('> What nobody has written in any book here');
     await page.keyboard.press('Escape');
     await waitForCondition(async () => !(await slip.count()), 'none for what is in no book');
     must(fs.readFileSync(file, 'utf8') === NOTE.replace(/^> .*$/m, '> What nobody has written in any book here'), 'the note has other words');
@@ -59,6 +57,15 @@ try {
     await page.getByText('Then the bell rang, twice.').first().waitFor();
     await page.goBack();
     await slip.waitFor();
+  });
+  await runner.check('two of one book after each other name it once, and it is said to a screen reader both times', async () => {
+    fs.writeFileSync(file, NOTE + '\n> What is mended twice is loved\n');
+    await page.reload();
+    await slip.nth(1).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.mg-page')[1].classList.contains('on-it-goes'));
+    must(await page.locator('.mg-page .mg-title:visible').count() === 1, 'named twice');
+    const said = await slip.nth(1).getAttribute('aria-label');
+    must(said === 'The Harbour. Morning. and what is painted every spring is only owned.' || said.startsWith('The Harbour. Morning. … and what'), said);
   });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
