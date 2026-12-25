@@ -192,7 +192,7 @@ function one(page, id, chosenId, note) {
   const word = (p, by, text, bare) =>
     h('button', { type: 'button', class: 'du-say ' + (p === chosen ? 'mk-agent' + (bare ? ' mk-inferred' : '') : 'voice'), 'data-agent': by, 'aria-pressed': String(p === chosen), 'aria-description': agentName(by) + (by !== p.by && p.said ? ', ' + STANCE[p.said.stance] : ''), onclick: () => choose(p, { scroll: false }) }, h('span', null, text));
   /** For the ear: the words it rests on. The eye has the book for that. */
-  const heard = x => (x.evidence.length ? x.evidence.map(e => h('p', { class: 'sr-only' }, `“${e.quote}” ${e.title}`)) : h('p', { class: 'ec-none' }, 'No passage'));
+  const heard = x => x.evidence.map(e => h('p', { class: 'sr-only' }, `“${e.quote}” ${e.title}`));
   const point = p => {
     const isOn = p === chosen,
       other = c.two.find(x => x !== p.by),
@@ -248,6 +248,7 @@ function one(page, id, chosenId, note) {
       read = head.querySelector('.du-q')?.scrollTop || 0,
       held = spread.contains(document.activeElement) && { of: document.activeElement.closest('[data-of]')?.dataset.of, id: document.activeElement.closest('.du-point')?.dataset.id, text: document.activeElement.textContent, say: document.activeElement.classList.contains('du-say') };
     const a = c.anchor || {},
+      agreed = round.points.length > 1 && round.points.every(p => p.said?.stance === 'agree'), // then it is said once, not beside every point
       earlier = t => t && h('button', { type: 'button', class: 'du-earlier mk-you', onclick: () => show(t.id) }, t.text);
     const asks = [
       h('div', { class: 'du-ask' }, earlier(round.before),
@@ -256,6 +257,7 @@ function one(page, id, chosenId, note) {
         a.quote ? h('a', { class: 'du-about ' + (/^(?:ms-|note:)/.test(a.ref || '') ? 'mk-you' : 'mk-book'), href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
         earlier(round.after)),
       ...c.two.map((x, i) => h('div', { class: 'du-who ' + 'lr'[i] }, name(x), standing(x, i))),
+      h('p', { class: 'du-all', hidden: !agreed }, 'Both agree'),
     ];
     // While they answer this is drawn many times. The question is not put there anew, or it would be read out each time.
     asks.forEach((part, i) => {
@@ -268,6 +270,7 @@ function one(page, id, chosenId, note) {
     if (wholeQuestion) head.querySelector('.du-q').scrollTop = read;
     fold();
     spread.classList.toggle('whole', whole);
+    spread.classList.toggle('agreed', agreed);
     middle.hidden = whole;
     rows.replaceChildren(
       ...(whole
@@ -314,7 +317,14 @@ function one(page, id, chosenId, note) {
         next.classList.add('mid');
         return next;
       }
-      // Neither rests on a passage here: the books both had before them lie closed, and your draft as sheets.
+      // Neither rests on a passage here. Your draft stays open at the words you asked about, and nothing is lifted out of it.
+      const { ref = '', quote = '' } = c.anchor || {};
+      if (ref.startsWith('ms-') && quote) {
+        const yours = leaf({ ref, quote: quote.split('\n')[0] }, 'l');
+        yours.classList.add('mid', 'rest');
+        return yours;
+      }
+      // The books both had before them lie closed.
       const its = [...new Set((round.asked.passages || []).map(p => wholeOf(p.ref)).filter(Boolean))], isDraft = x => x.startsWith('ms-');
       return closed({ side: 'l', label: 'What both had before them', things: its.map(w => (isDraft(w.id) ? { id: w.id, name: w.title } : spine(w))), href: x => (isDraft(x) ? hrefFor(x) : '#reader/' + x) });
     };

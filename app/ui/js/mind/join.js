@@ -63,7 +63,7 @@ function pageOf(n) {
   const own = at < 0 ? '' : textOf(blocks[at]);
   let start = n.start,
     end = n.end;
-  if (own && own.slice(start, end) !== n.quote) {
+  if (own && (!(end > start) || own.slice(start, end) !== n.quote)) {
     start = own.indexOf(n.quote);
     end = start + n.quote.length;
   }

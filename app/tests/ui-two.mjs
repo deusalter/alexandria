@@ -41,7 +41,7 @@ setConversationRunner(async ({ agent, prompt, signal }) => {
   const lamp = { ref: 't-harbour-1:2', quote: 'put out by the keeper’s own hand' };
   if (prompt.includes('== Their draft: ')) {
     const own = { ref: 'ms-room/01:3', quote: 'She turned the lamp down before the boat came in' };
-    return JSON.stringify({ claims: read ? [{ id: 'c1', say: 'disagree', why: `${agent} finds it in time.`, evidence: [own] }] : [{ text: `${agent}: it goes down too soon.`, evidence: [own] }, { text: `${agent}: the book has a keeper for it.`, evidence: [lamp] }, { text: `${agent} finds no reason given.`, evidence: [] }] });
+    return JSON.stringify({ claims: read ? (mood.agree ? ['c1', 'c2', 'c3'].map(id => ({ id, say: 'agree', why: `${agent} finds so too.`, evidence: [] })) : [{ id: 'c1', say: 'disagree', why: `${agent} finds it in time.`, evidence: [own] }]) : [{ text: `${agent}: it goes down too soon.`, evidence: [own] }, { text: `${agent}: the book has a keeper for it.`, evidence: [lamp] }, { text: `${agent} finds no reason given.`, evidence: [] }] });
   }
   if (read) return JSON.stringify({ claims: [{ id: 'c1', say: 'agree', why: 'So it stands there.', evidence: [lamp] }, { id: 'c2', say: 'disagree', why: `${agent} reads it the other way.`, evidence: [lamp] }, { id: 'c3', say: 'cannot say', why: 'No word of it.' }] });
   return JSON.stringify({ claims: [{ text: `${agent}: nobody was told.`, evidence: [{ ref: 't-harbour-1:2', quote: 'and nobody was told' }] },
@@ -135,9 +135,9 @@ try {
     equal(await page.locator('.duo .threads g').evaluateAll(all => all.map(x => x.dataset.agent)), ['claude'], 'Whose thread');
   });
 
-  await check('what rests on nothing says so and cannot be taken; the books they had lie closed, without a name twice', async () => {
+  await check('what rests on nothing cannot be taken; the books they had lie closed, without a name twice', async () => {
     await page.locator('.du-say', { hasText: 'claude finds no reason given.' }).click();
-    equal(await page.locator('.du-point.on .ec-none').allInnerTexts(), ['No passage', 'No passage'], 'No passage');
+    equal(await page.locator('.du-point.on .sr-only').count(), 0, 'Nothing is said of a passage that is not there');
     equal(await page.locator('.du-point.on .ec-acts').count(), 0, 'Buttons');
     equal(await page.locator('.du-book .pick a').evaluateAll(all => all.map(x => [x.textContent, x.dataset.by || null]).sort()), [['A. Keeper: Letters', null], ['The Harbour', 'A. Keeper']], 'The books');
     equal([byline({ title: 'Emerson, Essays', author: 'Ralph Waldo Emerson' }), byline({ title: 'Ralph Waldo Émerson: Essays', author: 'Ralph Waldo Emerson' }), byline({ title: 'Janet', author: 'Jane' })], ['', '', 'Jane'], 'Whose name is said');
@@ -439,7 +439,9 @@ try {
     await page.locator('.du-say', { hasText: 'claude: the book has a keeper for it.' }).click();
     equal(await page.locator('.du-point.on .ec-acts button').allInnerTexts(), ['Take', 'Leave'], 'What rests on a book can be kept');
     await page.locator('.du-say', { hasText: 'claude finds no reason given.' }).click();
-    equal((await page.locator('.du-book .pick a').evaluateAll(all => all.map(a => [a.querySelector('span').textContent, a.getAttribute('href'), a.classList.contains('mk-you')]))).filter(([, , yours]) => yours), [['The Lamp Room', '#studio/ms-room/01', true]], 'What both had before them');
+    await page.locator('.du-book .leaf.own.rest').waitFor();
+    const size = sel => page.locator(sel).first().evaluate(x => getComputedStyle(x).fontSize);
+    equal([await text('.du-book .lf-words'), await page.locator('.du-book .lf-p').count(), await size('.du-book .lf-words') === await size('.du-book .lf-p'), await page.locator('.duo .threads g').count()], [words, 5, true, 0], 'Where neither points at anything the draft stays open at your words, nothing is lifted out and no thread runs');
     equal(await page.locator('.toast').count(), 0, 'Something was refused');
     const here = await page.evaluate(() => location.hash);
     await page.setViewportSize({ width: 1920, height: 1080 });
@@ -450,6 +452,26 @@ try {
     equal([await text('.du-q'), await page.locator('.du-more').isVisible()], ['Does it go out too soon?', false], 'A question of one line is there whole');
     await page.setViewportSize({ width: 1280, height: 800 });
     equal(await fs.readFile(path.join(at, '01-dusk.md'), 'utf8').then(x => x.includes(words)), true, 'Your words stay as they are');
+  });
+
+  await check('two who agree in everything: it stands once between their names, and is still heard at every point', async () => {
+    const seen = () => page.locator('.du-all, .du-stance').evaluateAll(all => all.filter(x => x.getBoundingClientRect().width > 1).map(x => x.innerText.trim().split(/\s+/).slice(-2).join(' ')));
+    ok(!(await seen()).includes('Both agree'), 'Said of two who do not');
+    mood = { agree: true };
+    await page.getByRole('button', { name: 'Reply to both' }).click();
+    await page.keyboard.type('And now?');
+    await page.keyboard.press('Enter');
+    await page.locator('.du-q', { hasText: 'And now?' }).waitFor();
+    await settled();
+    equal([await page.locator('.du-point').count(), await seen()], [6, ['Both agree']], 'What is seen');
+    equal((await page.locator('.du-stance').allTextContents()).map(x => x.trim()), ['Codex Agrees', 'Codex Agrees', 'Codex Agrees', 'Claude Code Agrees', 'Claude Code Agrees', 'Claude Code Agrees'], 'What is heard');
+    const [one, other] = await page.locator('.du-point').first().locator('.du-say').evaluateAll(all => all.map(x => Math.round(x.getBoundingClientRect().top)));
+    equal(one, other, 'The two stand level');
+    await page.setViewportSize({ width: 800, height: 700 });
+    equal((await seen()).includes('Both agree'), false, 'In a narrow window it stands at the points');
+    ok((await seen()).length >= 3, 'In a narrow window it stands at the points');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    mood = {};
   });
 
   await check('nothing broke on the way', async () => equal(errors, [], 'Errors'));

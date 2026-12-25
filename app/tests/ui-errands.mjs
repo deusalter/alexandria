@@ -183,7 +183,7 @@ try {
     equal((await errandsNow())[0].calls.made, 6, 'Calls: three, and three more');
   });
 
-  await check('each claim opens its passage; one without a passage says so and cannot be taken', async () => {
+  await check('each claim opens its passage; one without a passage cannot be taken', async () => {
     await page.locator('.leaf .lf-words', { hasText: 'On night 1 the lamp was put out by the keeper’s own hand' }).waitFor();
     ok(await page.locator('.eo .threads path').count() === 1, 'No thread runs from the claim to its words');
     equal(await page.evaluate(() => { const c = document.querySelector('.ec.on .ec-say'); return document.getElementById(c.getAttribute('aria-describedby')).textContent; }), 'Rests on The Harbour, chapters 1 and 2. Passage 1 of 2, The Harbour, Night 1.', 'What the claim says of its passages');
@@ -198,7 +198,7 @@ try {
     await page.locator('.leaf .lf-words', { hasText: 'On night 2' }).waitFor();
     equal(await page.evaluate(() => location.hash), `#errands/${id}?claim=c2`, 'Its address');
     await page.locator('.ec-say', { hasText: 'smugglers' }).click();
-    equal(await page.locator('.ec.on .ec-none').innerText(), 'No passage', 'What stands under it');
+    ok(!(await page.locator('.ec.on').innerText()).includes('passage'), 'Nothing is said of a passage that is not there');
     equal(await page.locator('.ec.on .ec-acts .mbt').allInnerTexts(), ['Leave'], 'What can be done');
     await key('k');
     await key('x'); // the next key was heard, so the one before it was too
