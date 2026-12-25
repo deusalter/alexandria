@@ -34,8 +34,10 @@ function fitHead() {
   html.style.removeProperty('--bar-h');
   const ends = el => !el || el.getBoundingClientRect().right - room(el) <= head.clientWidth - room(head) + 1;
   const fits = () => ends(last) && ends(document.getElementById('places').lastElementChild);
+  // Where you can go and what you can do stand further from each other than any two words of either.
+  const near = () => document.getElementById('stamp').hidden && !html.dataset.lines && document.getElementById('tools').getBoundingClientRect().left - document.getElementById('places').getBoundingClientRect().right < 2 * parseFloat(getComputedStyle(document.querySelector('.place.apart')).marginLeft);
   const some = () => {
-    for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return true; }
+    for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits() && (step || !near())) return true; }
     if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; return fits(); }
   };
   if (innerWidth < 800 * textZoom()) html.dataset.lines = 2;
