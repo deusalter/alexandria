@@ -74,15 +74,23 @@ const notations = [
   (at) => `cover: ${at}`, (at) => `cover: "${at}"`, (at) => `- cover: '${at.replaceAll("'", "''")}'`, (at) => `cover:: ${at}`, (at) => `cover:: "${at}", "Open/Harbour.md"`, (at) => `all:: Open/Harbour.md, ${at}, Harbour.md`, (at) => `**cover**:: ${at}`, (at) => `Kept [cover:: ${at}] and (cover:: ${at}) so.`, (at) => `up: \`${at}\`, \`${at}\``,
   (at) => `- ${at}`, (at) => `* ${at}\n* more`, (at) => `1. ${at}`, (at) => `- [ ] ${at}`, (at) => `- more\n  - ${at}`, (at) => `[!note] ${at}`, (at) => `| ${at} | more |\n|---|---|\n| more | ${at} |`, (at) => `# ${at}`, (at) => `#### About ${at}?`,
   (at) => `\`\`\`dataview\nLIST FROM "${at}"\n\`\`\``, (at) => `\`\`\`base\nfilters: file.path == "${at}"\n\`\`\``, (at) => `\`\`\`query\npath:"${at}"\n\`\`\``, (at) => `\`\`\`mermaid\ngraph LR\n  A["${at}"]:::internal-link --> B[End]\n  click A "${at}"\n\`\`\``, (at) => `\`\`\`js\nopen("${at}")\n\`\`\``,
-  (at) => `I keep it in ${at}, mostly.`, (at) => `It is in ${at}. Then more.`, (at) => `See ${at}; or (${at})!`, (at) => `See “${at}” and ‘${at}’ and *${at}* and _${at}_ and ==${at}==`, (at) => `files=${at}|${at}`, (at) => `C:\\Mine\\${at.replaceAll('/', '\\')}`, (at) => JSON.stringify({ file: `x\n${at}` }),
+  (at) => `I keep it in ${at}, mostly.`, (at) => `It is in ${at}. Then more.`, (at) => `See ${at}; or (${at})!`, (at) => `See “${at}” and ‘${at}’ and *${at}* and _${at}_ and ==${at}==`,   (at) => `url,file,more\nhttps://example.org/a,${at},x`, (at) => `open('https://example.org','${at}')`, (at) => `(https://example.org)(${at}) and https://example.org/a;${at}`, (at) => JSON.stringify({ file: `https://example.org\n${at}` }),
+  (at) => `files=${at}|${at}`, (at) => `C:\\Mine\\${at.replaceAll('/', '\\')}`, (at) => JSON.stringify({ file: `x\n${at}` }),
 ];
 const heads = [(at) => `cover: "${at.replaceAll('"', '\\"')}"`, (at) => `cover: ${at}\nup: Open/Harbour.md`, (at) => `all:\n  - ${at}\n  - Open/Harbour.md`, (at) => `all: ["Open/Harbour.md", "${at}"]`, (at) => `says: |\n  It is in ${at}.`].map((way) => (at) => `---\n${way(at)}\n---\nKept.`);
 const around = [(text) => `${text}\nMore.`, (text) => `Files to check:\n${text}`, (text) => `${begun.repeat(9)}\n\n${text}\n\nMore.`, (text) => `> ${text.replaceAll('\n', '\n> ')}`, (text) => `- ${text.replaceAll('\n', '\n  ')}\n- more`];
 /** The private files, by all of their path or by the end of it, and the same as others write them. */
 const written = ['Shut/Quillwort [old].xlsx', "Shut/Deep/Quillwort's list, (new) & co.7z", "Quillwort's list, (new) & co.7z", 'Shut/Deep/Quillwort Ébène.md', 'Shut/Deep/Quillwort Ébène', 'Quillwort 2025.rc1', 'Open/Quillwort 2025.rc1'];
 const private_ = [...written, ...written.slice(0, 5).map((at) => at.toUpperCase()), 'Deep/Quillwort Ébène.md'.normalize('NFD'), 'Shut/Deep/Quillwort Ebene.md', 'Quillwort’s list, (new) &amp; co.7z', 'Shut//Deep/./Quillwort%20%C3%89b%C3%A8ne.md', '../Shut/Quillwort [old].xlsx', './Quillwort 2025.rc1'];
-const labels = [['My thoughts on [[../Shut/Bramble.sql.gz|the old backup]]', 'My thoughts on [[…|the old backup]]'], ['Notes on [Harbour](../../Open/Harbour.md) and [Bramble](../../Shut/Bramble.sql.gz)', 'Notes on [Harbour](../../Open/Harbour.md) and […](…)'], ['Home/Shut/Play', 'Home/Shut/Play'], ['Shut/Zinnia sums (old)', '…'], ['../Foxglove.xlsx', '…'], ['v1.25', 'v1.25']];
-await page('Shut/Seen/labels.canvas', JSON.stringify({ nodes: labels.map(([label], i) => ({ id: `g${i}`, type: 'group', label, ...(i ? {} : { background: '../Foxglove.png' }) })), edges: [] }));
+/** Words that begin like a path in a private folder, and files called almost like a private one. */
+const words = ['Shut/life balance in Open/Harbour.md', '- Shut/Open notes in Harbour.md', 'We talked about Shut/open doors and read README.md today.', 'Check "Shut/open doors, see Open/Harbour.md" later.', 'See Shut/Seen/New page.md for it.', 'cover:: Shut/Seen/NewPage.md', '- Shut/Seen/NewPage.md',
+  'Marigold: see "list.xls" and "zinnia.tx" for it.', 'He said "Home/Shut/Te" and left.', 'Look at list.xls... and Home/Shut/Te... now.'];
+/** Two lines, and what stands before a tab. */
+const lines = ['The door was Shut\nHarbour.md', 'It is Shut\tHarbour.md', 'He said "Shut\nHarbour.md" so', 'Now Shut\nnewpage.md'];
+await page('Open/lines.canvas', JSON.stringify({ nodes: lines.map((text, i) => ({ id: `l${i}`, type: 'text', text })), edges: [] }));
+await page('Aside/words.md', words.join('\n')); await page('Aside/Home-Shut-Te.md', '# Home/Shut/Te\n\nWords.');
+const labels = [['Shut/Open and Harbour.md', 'Shut/Open and Harbour.md'],['My thoughts on [[../Shut/Bramble.sql.gz|the old backup]]', 'My thoughts on [[…|the old backup]]'], ['Notes on [Harbour](../../Open/Harbour.md) and [Bramble](../../Shut/Bramble.sql.gz)', 'Notes on [Harbour](../../Open/Harbour.md) and […](…)'], ['Home/Shut/Play', 'Home/Shut/Play'], ['Shut/Zinnia sums (old)', '…'], ['../Foxglove.xlsx', '…'], ['v1.25', 'v1.25']];
+await page('Shut/Seen/labels.canvas', JSON.stringify({ nodes: labels.map(([label], i) => ({ id: `g${i}`, type: 'group', label, ...(i === 1 ? { background: '../Foxglove.png' } : {}) })), edges: [] }));
 await page('Shut/Seen/board.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Kept [about Foxglove](../Foxglove.xlsx)' }, { id: 'b', type: 'link', url: '../Foxglove.xlsx' }, { id: 'c', type: 'group', label: 'Shut/Zinnia sums (old).xlsx' }, { id: 'd', type: 'group', label: 'Sorrel and Zinnia' }], edges: [] }));
 await page('Open/broken.canvas', `{"nodes":[{"id":"a","type":"text","text":${JSON.stringify('Kept, see [Periwinkle].\n\n[Periwinkle]: Periwinkle.txt')}}],"edges":[`);
 
@@ -131,7 +139,7 @@ try {
     assert.deepEqual(await wrongIn(pages.fields), []);
     assert.deepEqual(JSON.parse(await read('Shut/Seen/board.canvas')).nodes.slice(2).map((node) => node.label), ['…', 'Sorrel and Zinnia']);
     const { nodes } = JSON.parse(await read('Shut/Seen/labels.canvas'));
-    assert.deepEqual([nodes.map((node) => node.label), nodes[0].background], [labels.map(([, sent]) => sent), undefined]);
+    assert.deepEqual([nodes.map((node) => node.label), nodes[1].background], [labels.map(([, sent]) => sent), undefined]);
     for (const word of ['teasel', 'alice', '2025']) await sameAsNowhere(word);
   });
   await check('how a page begins, in a list of them, where that breaks off within the name', async () => {
@@ -183,14 +191,28 @@ try {
   });
   await check('an answer does not repeat what was asked for: … in it would tell that a private file is called so', async () => {
     for (const at of ['Nowhere/Quillwort 2025.rc1', 'Nowhere/Teasel, Alice.xlsx']) {
-      for (const [tool, args] of [['read_passage', (ref) => ({ ref })], ['propose_note', (target) => ({ target, text: 'x' })], ['list_notes', (ref) => ({ folder: ref.slice(5) })]]) assert.equal(await call(tool, args(`note:${at}`)), await call(tool, args('note:Nowhere/Zqnowhere.rc1')), tool);
+      for (const [tool, args] of [['read_passage', (ref) => ({ ref })], ['propose_note', (target) => ({ target, text: 'x' })], ['list_notes', (ref) => ({ folder: ref.slice(5) })], ['revise_own_memory', (id) => ({ id: id.slice(5), claim: 'x' })]]) assert.equal(await call(tool, args(`note:${at}`)), await call(tool, args('note:Nowhere/Zqnowhere.rc1')), tool);
       assert.equal(await call(at, {}), await call('Zqnowhere.rc1', {}));
     }
   });
   await check('what a cut leaves of the name of a private file', async () => {
-    for (const [text, sent] of [['It is in Shut/Deep/Quillw…', 'It is in ……'], ['It is in Open/Teasel, Ali', 'It is in …'], ['He wrote: Quillwort 2025.r...', 'He wrote: ……'], ['It is in Open/Harb…', 'It is in Open/Harb…'], ['Now and/or lat…', 'Now and/or lat…']]) {
+    for (const [text, sent] of [['It is in Shut/Deep/Quillw…', 'It is in ……'], [`${begun}${begun}It is in Open/Teasel, Ali`, `${begun}${begun}It is in …`], ['It is in Open/Teasel, Ali', 'It is in Open/Teasel, Ali'], ['He wrote: Quillwort 2025.r...', 'He wrote: ……'], ['It is in Open/Harb…', 'It is in Open/Harb…'], ['Now and/or lat…', 'Now and/or lat…']]) {
       assert.equal((await hideClosedNames(dir, text)).replace(/\.{3}$/, '…'), sent);
     }
+  });
+  await check('words that only look like a path or a file of yours, and two lines of a card, by every door', async () => {
+    assert.equal(await read('Aside/words.md'), words.join('\n'));
+    assert.deepEqual(JSON.parse(await read('Open/lines.canvas')).nodes.map((node) => node.text), lines);
+    const list = await call('list_notes', { folder: 'Aside' }), found = await call('search_archive', { query: 'marigold' });
+    assert.ok(list.includes('title="Aside · Home/Shut/Te"'), list.split('\n').find((line) => line.includes('Home-Shut-Te')));
+    assert.ok(list.includes(words.join(' ').slice(0, 130)), list.split('<archive-material ').find((one) => one.includes('Aside/words')));
+    assert.ok(found.includes('Marigold: see "list.xls" and "zinnia.tx" for it. He said "Home/Shut/Te" and left. Look at list.xls... and Home/Shut/Te... now.'), found);
+    for (const claim of [...lines, 'Edit list.xls', ...words]) await addMemoryEntry(dir, 'codex', { kind: 'understanding', claim, about: 'work' });
+    const own = JSON.stringify(JSON.parse((await createMcpDispatcher({ archiveDir: dir, agent: 'codex' }).handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_own_memory', arguments: { limit: 100 } } })).result.content[0].text));
+    for (const claim of [...lines, 'Edit list.xls', ...words]) assert.ok(own.includes(JSON.stringify(claim)), claim);
+    let prompt = ''; const asked = `Context: ${words.join('\n')}\n{"claim":${JSON.stringify(lines[0])}}`;
+    await streamAgentReply({ agent: 'claude', prompt: asked, archiveDir: dir, runner: async (one) => { prompt = one.prompt; return 'Read.'; } });
+    assert.ok(prompt.includes(asked), prompt);
   });
   await check('all else stays as you wrote it', async () => {
     assert.deepEqual(await wrongIn(stays), []);

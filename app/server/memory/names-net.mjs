@@ -105,8 +105,10 @@ const tailsOf = (path) => { const steps = path.split('/'); return steps.map((_, 
  * how long the names are and where it stands in them, the longest first.
  */
 function indexOf(paths, folders, within) {
-  const names = new Map(), inFolders = new Map(), whole = new Map(), onlyFolders = new Set(), known = new RegExp(KNOWN + '$', 'u');
+  const names = new Map(), inFolders = new Map(), whole = new Map(), onlyFolders = new Set(), fulls = new Map(), known = new RegExp(KNOWN + '$', 'u');
   let longest = 60;
+  /** Where a folder lies that is called so. */
+  const lies = (name, rel) => { if (!fulls.has(name)) fulls.set(name, new Set()); fulls.get(name).add(rel); };
   const put = (name, full, folder = false) => {
     if (whole.has(name)) { if (full) whole.set(name, true); return; }
     whole.set(name, full);
@@ -120,6 +122,8 @@ function indexOf(paths, folders, within) {
     for (const [i, tail] of tailsOf(read(rel).text.trim()).entries()) {
       const full = i === 0 && tail.includes('/');
       if (tail.includes('/') || ENDING.test(tail)) put(tail, full);
+      // Shut\_draft.md: before a sign a \ is taken for one that belongs to it.
+      if (/\/[^\p{L}\p{N}/]/u.test(tail) && ENDING.test(tail)) put(tail.replace(/\/(?=[^\p{L}\p{N}/])/gu, ''), full);
       // Without its ending it is still a path. And what is packed still has one: sums.sql
       for (let one = tail; ENDING.test(one);) {
         one = one.replace(ENDING, '');
@@ -131,16 +135,17 @@ function indexOf(paths, folders, within) {
   for (const rel of folders) {
     for (const [i, name] of tailsOf(read(rel).text.trim()).entries()) {
       if (name.includes('/') && !NUMBER.test(name)) put(name, i === 0, true);
+      lies(name, rel);
       const key = before(name, name.length);
       if (!inFolders.has(key)) inFolders.set(key, new Set());
       inFolders.get(key).add(name);
     }
   }
   // "images/new.png" may lie anywhere: a folder in a private one counts only with what it lies in.
-  for (const rel of within) for (const [i, name] of tailsOf(read(rel).text.trim()).entries()) if (name.includes('/') && !NUMBER.test(name)) put(name, i === 0, true);
+  for (const rel of within) for (const [i, name] of tailsOf(read(rel).text.trim()).entries()) if (name.includes('/') && !NUMBER.test(name)) { put(name, i === 0, true); lies(name, rel); }
   for (const [key, some] of names) names.set(key, [...some.values()].sort((a, b) => b[0] - a[0]));
   for (const [key, some] of inFolders) inFolders.set(key, [...some].sort((a, b) => b.length - a.length));
-  return { names, whole, onlyFolders, inFolders, longest: Math.min(longest + 2, 400), sorted: [...whole.keys()].sort() };
+  return { names, whole, onlyFolders, inFolders, fulls, longest: Math.min(longest + 2, 400), sorted: [...whole.keys()].sort() };
 }
 /** The same for as long as the private files are the same. */
 let last = { key: null, index: null };
@@ -156,42 +161,58 @@ function anyBegins(sorted, start) {
   return Boolean(sorted[a]?.startsWith(start));
 }
 
-/** Addresses in the web, and what our own numbers for a chapter look like. */
-const NOT_YOURS = /\b(?!obsidian:|file:)[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"<>|[\]{}`]*|\bms-[\w-]{1,80}\/\d+/gi;
-const TO_ENDING = new RegExp(String.raw`^[^"\x60<>|()[\]…]{0,160}?${KNOWN}`, 'iu');
+/**
+ * Addresses in the web, and what our own numbers for a chapter look like. An address ends where something else may begin: in a
+ * table with commas, in a line of code, at a \n. What stands behind such a sign in one is hidden only if a private file is called so.
+ */
+const NOT_YOURS = /\b(?!obsidian:|file:)[a-z][a-z0-9+.-]{0,30}:\/\/(?:[!#$%&*+./:=?@~\w-]|(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\p{N}])*|\bms-[\w-]{1,80}\/\d+/giu;
+const TO_ENDING = new RegExp(String.raw`^(?:[^"\x60<>|()[\]…:;?!]|[:;?!](?! )){0,160}?${KNOWN}`, 'iu');
 const TOKEN = /^[^\s"'`()[\]<>|,;…]+/, IS_KNOWN = new RegExp(KNOWN + '$', 'iu');
 const SPACED = new RegExp(String.raw`^[^\s"\x60()[\]<>|,;:…]+(?: [^\s"\x60()[\]<>|,;:…]+){1,5}?(?<=${KNOWN})`, 'iu');
 /** What stands before a path that is all there is: nothing, a mark of a list, a colon, a quotation mark. */
 const ALONE = /(?:^|[:,[({"'`>=]|(?:^|\s)[-*+]|(?:^|\s)\d{1,9}[.)]|\])\s*$/;
 
+/** Whether words end with the name of an open page that they only lead up to: "life balance in Open/Harbour.md". "My harbour.md" may be a page of its own. */
+export function leadToOpen(words, open) {
+  for (let i = words.length - 1, n = 0; i > 0 && n < 8; i -= 1) {
+    if (!/[\s,(]/.test(words[i - 1]) || /\s/.test(words[i])) continue;
+    n += 1;
+    const name = words.slice(i).trim();
+    if (open(name) && (name.includes('/') || !/\s/.test(words[i - 1]) || /(?:^|[^\p{L}\p{N}])\p{Ll}+[\s,]+$|[,:;]\s*$/u.test(words.slice(0, i)))) return true;
+  }
+  return false;
+}
+
 /**
  * paths: every private file. folders: the private folders, within: those in them. open(name): whether an open page goes by it, opens: all such names.
- * page(rel): 'open', 'closed' or null for a whole path. shut(rel): whether a page there is private, or would be.
- * → hide(text, { folder, whole, sure, said, put }): the text with … for every one of them, or with what put(as it stands there,
- * where, as it is read) says. folder: where the page lies whose text it is. sure: only the files that are there, none that a
- * private folder may have.
+ * page(rel): 'open', 'closed' or null for a whole path. shut(rel): whether a page there is private, or would be. letIn(rel): whether
+ * it lies in a folder that you let be read, within a private one.
+ * → hide(text, { folder, whole, sure, said, json, put }): the text with … for every one of them, or with what put(as it stands
+ * there, where, as it is read) says. folder: where the page lies whose text it is. sure: only the files that are there, none that
+ * a private folder may have. json: \n is a new line in it, and nothing else.
  */
-export function netOf({ paths, folders, within: foldersIn, open, opens, page, shut }) {
+export function netOf({ paths, folders, within: foldersIn, open, opens, page, shut, letIn }) {
   let index = null, openSorted = null;
   const openOnes = () => (openSorted ||= [...opens()].map((name) => read(name).text).sort());
-  return function hide(text, { folder = null, whole = false, sure = false, said = null, put = () => '…' } = {}) {
+  return function hide(text, { folder = null, whole = false, sure = false, said = null, json = false, put = () => '…' } = {}) {
     if (!/[./\\]|%(?:25)*(?:2[ef]|5c)|&(?:#|sol|period|amp)/i.test(text)) return text;
     index ||= indexFor(paths(), folders(), foldersIn());
     if (!index.names.size && !index.inFolders.size) return text;
     // In JSON \n is a new line; elsewhere it may be the beginning of a folder: Shut\new
     const lines = /\\[nrt]/.test(text);
-    return lines ? pass(pass(text, true), false, /\\[nrt]/) : pass(text, false);
+    return !lines ? pass(text, false) : json ? pass(text, true) : pass(pass(text, true), false, /\\[nrt]/);
 
     function pass(raw, asLines, only = null) {
       const all = read(raw, asLines), t = all.text, found = [], web = [...raw.matchAll(NOT_YOURS)].map((m) => [m.index, m.index + m[0].length]);
       const anchor = /(?<![\p{L}\p{N}./…])(?:\.\/)*(?:\.\.\/)+|[./]/gu;
-      let done = 0, w = 0, stops = -1, dots = -1;
+      let done = 0, w = 0, stops = -1;
       for (let m; (m = anchor.exec(t));) {
         const at = all.start(m.index);
         while (w < web.length && web[w][1] <= at) w += 1;
         if (web[w] && web[w][0] <= at) continue;
-        const settled = (one) => (one && !(sure && one.guess) ? one : null);
-        const hit = settled(m[0].length > 1 ? folder !== null && stepsUp(m.index, m.index + m[0].length) : known(m.index) || (m[0] === '/' && within(m.index))) || (m[0].length < 2 && !whole && cutShort(m.index));
+        // "work\nindex.html" is two lines more often than a page nindex.html that you will write in Work.
+        const settled = (one) => (one && !((sure || only) && one.guess) ? one : null);
+        const hit = settled(m[0].length > 1 ? folder !== null && stepsUp(m.index, m.index + m[0].length) : known(m.index) || (m[0] === '/' && within(m.index))) || (m[0].length < 2 && !whole && !only && cutShort(m.index));
         if (!hit) { if (m[0].length > 1) anchor.lastIndex = m.index + m[0].length - (folder === null ? 1 : 0); continue; }
         const span = [all.start(hit.from), all.end(hit.to)];
         // The steps before it belong to it, wherever they lead from.
@@ -212,21 +233,31 @@ export function netOf({ paths, folders, within: foldersIn, open, opens, page, sh
           const goesOn = t[to] === '/' && isLetter(t[to + 1]), isFolder = index.onlyFolders.has(name);
           if (goesOn && !isFolder && !ENDING.test(name)) continue;
           if (isFolder && !goesOn && t[to] === '/') return { from, to: to + 1, shut: true };
-          return openAround(from, to, index.whole.get(name)) || (goesOn && isFolder && (within(to) || unwritten(from, to + 1, Math.min(all.line(to), to + 300)))) || { from, to: goesOn ? to + TOKEN.exec(t.slice(to, to + 300))[0].replace(/[^\p{L}\p{N}]+$/u, '').length : to, shut: true, guess: goesOn };
+          const openOne = openAround(from, to, index.whole.get(name));
+          if (openOne || !goesOn) return openOne || { from, to, shut: true };
+          const more = isFolder && (within(to) || unwritten(from, to + 1, Math.min(all.line(to), to + 300), { folders: index.fulls.get(name), sure: true }));
+          if (more) return more;
+          const end = to + TOKEN.exec(t.slice(to, to + 300))[0].replace(/[^\p{L}\p{N}]+$/u, '').length;
+          if (!isFolder || wouldBeShut(index.fulls.get(name), to + 1, end)) return { from, to: end, shut: true, guess: true };
         }
         return null;
       }
-      /** What a cut left of a private path or a file's name, unless an open one begins so too. */
+      /**
+       * What a cut left of a private path or a file's name, unless an open one begins so too. Where a text was cut … stands at the
+       * end of it; without that mark only what is long can have been cut. All else is a word like another: "config.js"
+       */
       function cutShort(k) {
-        if (stops <= k) { const stop = /["<>|…]|$/g; stop.lastIndex = k + 1; stops = stop.exec(t).index; }
-        if (dots <= k) { dots = t.indexOf('...', k + 1); if (dots < 0) dots = t.length; }
-        const end = Math.min(stops, dots);
+        if (stops <= k) { const stop = /["<>|…]|\.\.\.|$/g; stop.lastIndex = k + 1; stops = stop.exec(t).index; }
+        const end = stops, marked = t[end] === '…' ? 1 : t.startsWith('...', end) ? 3 : 0;
         if (end - k > 300 || end === k + 1 || end > all.line(k) || '<>|'.includes(t[end] || '…') || !isLetter(t[end - 1]) || (t[k] === '.' && t.slice(k, end).includes(' '))) return null;
+        if (marked && !(all.line(end + marked) <= end + marked + 1 || /^ ?(?:["<>|\]]|$)/.test(t.slice(end + marked, end + marked + 2)))) return null;
         for (let from = k, n = 0; from >= Math.max(done, k - 160) && n < 24; from -= 1) {
           if (!isLetter(t[from]) || !edge(t, from)) continue;
           n += 1;
           const start = t.slice(from, end);
-          if (anyBegins(index.sorted, start)) return anyBegins(openOnes(), start) ? null : { from, to: end, shut: true };
+          if (!anyBegins(index.sorted, start)) continue;
+          if (anyBegins(openOnes(), start) || (!marked && (ENDING.test(start) || end < 200 || /["<>|]/.test(t.slice(end - 200, end))))) return null;
+          return { from, to: end, shut: true };
         }
         return null;
       }
@@ -252,34 +283,45 @@ export function netOf({ paths, folders, within: foldersIn, open, opens, page, sh
           const rel = base + nameAt(k, i), is = page(rel) || page(rel + '.md');
           if (is) return { from, to: i, shut: is === 'closed' };
         }
-        return unwritten(from, k, stop, (end) => base + nameAt(k, end));
+        return unwritten(from, k, stop, { relOf: (end) => base + nameAt(k, end), sure: true });
       }
+      /** Whether a page would be private at this path in one of these folders: not in one that you let be read. */
+      function wouldBeShut(some, from, to) { const rest = nameAt(from, to); return [...some || []].some((rel) => !letIn(`${rel}/${rest}`) && page(`${rel}/${rest}`) !== 'open'); }
       /** A path in a private folder that no file has yet. */
       function within(k) {
         for (const name of index.inFolders.get(before(t, k)) || []) {
           const from = k - name.length;
           if (from < done || !t.startsWith(name, from) || !edge(t, from) || t[from - 1] === '/') continue;
-          const hit = unwritten(from, k + 1, Math.min(all.line(k), k + 300));
+          const hit = unwritten(from, k + 1, Math.min(all.line(k), k + 300), { folders: index.fulls.get(name), sure: name.includes('/') });
           if (hit && !open(nameAt(from, hit.to))) return hit;
         }
         return null;
       }
-      /** How far the path of a page goes that is not there. relOf: its whole path, or none where the folder it names is private. */
-      function unwritten(from, k, stop, relOf = null) {
+      /**
+       * How far the path of a page goes that is not there. relOf: its whole path; or folders: where the private folder lies that it
+       * names. sure: no words, as "Work/life" may be where Work is private.
+       */
+      function unwritten(from, k, stop, { relOf = null, folders: some = null, sure: isPath = false }) {
         const mark = /["'`]/.exec(t[from - 1] || '')?.[0], rest = t.slice(k, stop), close = mark ? rest.indexOf(mark) : -1;
+        /** Whether a name with spaces may go so far. "Work/life balance and README.md" are words. */
+        const goesTo = (end) => {
+          const words = all.cased.slice(k, end), spaces = words.split(' ').length - 1;
+          return end > k && (!spaces || ((isPath || spaces <= (/^\p{Ll}/u.test(words) ? 2 : 5)) && !leadToOpen(words, open)));
+        };
         let to = 0;
         if (close > 0) to = k + close;
         else if (all.begins(from) || ALONE.test(t.slice(Math.max(0, from - 24), from))) to = k + (TO_ENDING.exec(rest)?.[0].length || 0);
-        if (!(to > k)) to = k + (TOKEN.exec(rest)?.[0].replace(/[^\p{L}\p{N}]+$/u, '').length || 0);
         // In a list an open page may come after it.
-        for (let comma; (comma = t.lastIndexOf(',', to - 1)) > k && open(nameAt(comma + 1, to));) to = comma;
+        const listed = () => { for (let comma; (comma = t.lastIndexOf(',', to - 1)) > k && open(nameAt(comma + 1, to));) to = comma; };
+        listed();
+        if (!goesTo(to)) { to = k + (TOKEN.exec(rest)?.[0].replace(/[^\p{L}\p{N}]+$/u, '').length || 0); listed(); }
         if (!(to > k)) return null;
         // A name with a space in it goes on to its ending, unless what stands there is an open page.
         if (!IS_KNOWN.test(t.slice(k, to))) {
-          const more = SPACED.exec(rest)?.[0].length || 0, last = k + rest.lastIndexOf(' ', more - 1) + 1;
-          if (k + more > to && !open(nameAt(last, k + more))) to = k + more;
+          const more = k + (SPACED.exec(rest)?.[0].length || 0);
+          if (more > to && goesTo(more)) to = more;
         }
-        if (!(relOf ? shut(relOf(to)) : IS_KNOWN.test(t.slice(k, to)))) return null;
+        if (!(relOf ? shut(relOf(to)) : IS_KNOWN.test(t.slice(k, to)) && wouldBeShut(some, k, to))) return null;
         // What follows may be the path of a file that is there, only not from here.
         for (let i = k; i < stop; i += 1) if (t[i] === '/' || t[i] === '.') { const more = known(i); if (more?.shut && more.from < to && more.to > to) to = more.to; }
         return { from, to, shut: true, guess: true };
