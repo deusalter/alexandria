@@ -31,7 +31,7 @@ const FIELDS = [
   ['note', 'Your note', w => w.note, v => ({ note: v })],
 ];
 const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'binding'];
-const reading = w => (/reading/i.test(w.status || '') ? 'reading' : w.status === 'read' ? 'read' : 'unread');
+const reading = w => (/reading/i.test(w.status || '') ? 'reading' : /^read$/i.test(w.status || '') ? 'read' : 'unread');
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
 function ocrLanguageLabel(raw) {
@@ -81,11 +81,11 @@ export function mountDetails(page, app, w) {
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
+    const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      if (patch.status) youSay(w, patch.status);
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
-    }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
+    }, e => { if (unsay) unsay(); for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); } throw e; });
     writing = done.catch(() => {}); return done;
   };
   const rows = [];
