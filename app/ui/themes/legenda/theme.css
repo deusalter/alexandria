@@ -964,6 +964,7 @@ html[data-theme=legenda] .even, html[data-theme=legenda] body :not(.look, .look 
 @media (min-width: 860px) {
   html[data-theme=legenda] .nts .nt-leaf:has(> .fp:not(.cs, .tr)) { overflow: visible; --lg-side: calc(296 * var(--u)); }
   html[data-theme=legenda] .nts .nt-leaf > .fp:not(.cs, .tr) { width: calc(100% + var(--lg-side)); padding-right: calc(var(--s-6) + var(--lg-side)); }
+  html[data-theme=legenda] .nts .nt-leaf:has(> .fp:not(.cs, .tr)) + .nt-side { pointer-events: none; }
   html[data-theme=legenda] .nts .nt-leaf > .fp:not(.cs, .tr) .fp-row { position: relative; overflow-clip-margin: 600px; }
   html[data-theme=legenda] .nts .nt-leaf > .fp:not(.cs, .tr) > .ns-title { width: auto; }
 }
