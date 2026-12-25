@@ -152,7 +152,7 @@ kit.registerTheme({
       el.addEventListener('pointerleave', () => { lamp = null; relight(); });
       kit.stand(el, ctx, {
         spine: { font: '420 "Literata"', track: .02 }, cover: { font: '400 "Cormorant Garamond"' }, air: 60,
-        dress: (book, w) => { if (w.lastOpened && !ctx.plate) book.append(kit.h('i', { class: 'luc-ember', style: { background: afterglow(w.lastOpened, day) } })); },
+        dress: (book, w) => { if (w.lastOpened && !ctx.plate && !w.id.startsWith('ms-')) book.append(kit.h('i', { class: 'luc-ember', style: { background: afterglow(w.lastOpened, day) } })); },
         row: (at, { floor }) => ctx.plate || at.append(kit.h('i', { class: 'luc-rule', style: { top: floor + 'px' } })),
         lit: (list, look, id) => { books = list; chosen = id; light(); },
       });
