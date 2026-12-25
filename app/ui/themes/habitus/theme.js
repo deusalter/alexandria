@@ -446,6 +446,7 @@ function cutOf(agent, key) {
 /* ==========================================================================
    THEME MANIFEST & SLOTS
    ========================================================================== */
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('700 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'habitus',
   name: 'Habitus',
@@ -459,7 +460,6 @@ kit.registerTheme({
     reader: 'Leaf',
     studio: 'Bench',
     'human-memory': 'Core',
-    'agent-memory': 'Dark field',
     discovery: 'Lieferung',
     graph: 'Haul',
   },
@@ -469,6 +469,8 @@ kit.registerTheme({
   reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Your notes sit on the right in Special Elite with carmine marks, and your Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, each book and manuscript is grown as a deterministic specimen silhouette from its structure.',
 
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
     // Every book is an organism grown from what it is: inked as far as you have read, more spines for more notes.
