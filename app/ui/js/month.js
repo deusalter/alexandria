@@ -40,7 +40,7 @@ export function month(page, sheet, now, side) {
     const left = side === 'l', free = left ? { x: head.x + head.w, y: 0, w: w - head.x - head.w, h: height } : { x: 0, y: 0, w: head.x, h: height };
     const ctx = { w, h: height, u: scale, night: state.light === 'night', seed: now.getFullYear() * 12 + now.getMonth(), day, days, month: now.getMonth(), year: now.getFullYear(), left, free, head, lead: letters([sheet.querySelector('.mn-lead')]) || lead, rule: rest ? rest.y : null, wrote: written };
     const worn = getComputedStyle(el), key = state.theme + ['--ground', '--ink', '--accent'].map(c => worn.getPropertyValue(c)) + JSON.stringify(ctx); if (key === drawn) return;
-    drawn = key; if (kept?.key === key) el.replaceChildren(...kept.parts); else { const start = performance.now(); el.replaceChildren(); slot('month', el, ctx); kept = { key, parts: [...el.childNodes] }; performance.measure('month', { start }); } el.classList.add('is-drawn');
+    drawn = key; if (kept?.key === key) el.replaceChildren(...kept.parts); else { el.replaceChildren(); slot('month', el, ctx); kept = { key, parts: [...el.childNodes] }; } el.classList.add('is-drawn');
     if (store.get('month.seen', '') !== now.toDateString()) { store.set('month.seen', now.toDateString()); el.classList.add('is-new'); } // today's piece comes to it before your eyes, once
   };
   const again = () => requestAnimationFrame(() => document.fonts.ready.then(draw)), stop = on('theme', () => { if (el.isConnected) again(); else stop(); });

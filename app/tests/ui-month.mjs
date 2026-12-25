@@ -47,9 +47,8 @@ try {
   { const p = await open('2027-03-01', { hash: '#library' }); await p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'); store.set('last.reader', id); }, text); await p.waitForTimeout(600); await p.context().close(); }
 
   const days = [['2027-03-01', 'l', 'day', 'reading', [1280, 800]], ['2027-03-14', 'r', 'night', 'found', [1280, 800]], ['2027-03-31', 'l', 'day', 'found', [1920, 1080]], ['2027-02-28', 'r', 'day', 'reading', [900, 700]]].map(([day, side, light, lead, size]) => () => runner.check(`${day} at ${size.join(' by ')}, by ${light}: every theme draws its month, large, and no word stands on it`, async () => {
-      const p = await open(day, { size }), wrong = [], took = [];
-      for (const theme of ALL_THEMES) { await wear(p, theme, light, side, lead, true); const s = await look(p); if (s.wide < .3 || s.high < .4 || s.ink < 400 || s.on.length || s.scrolls > 0 || s.over > 0) wrong.push(`${theme}: ${JSON.stringify(s)}`); took.push(`${theme} ${await p.evaluate(() => Math.round(performance.getEntriesByName('month').at(-1).duration))}`); }
-      console.log(`       ms to draw it on ${day} at ${size.join(' × ')}: ${took.join(', ')}`);
+      const p = await open(day, { size }), wrong = [];
+      for (const theme of ALL_THEMES) { await wear(p, theme, light, side, lead, true); const s = await look(p); if (s.wide < .3 || s.high < .4 || s.ink < 400 || s.on.length || s.scrolls > 0 || s.over > 0) wrong.push(`${theme}: ${JSON.stringify(s)}`); }
       assert.deepEqual(wrong, []); assert.equal(await p.getAttribute('.mn-month', 'aria-hidden'), 'true'); assert.equal(await p.textContent('.mn-month'), ''); assert.ok(await p.isVisible('h1.mn-day')); await p.context().close();
     })), others = [
     () => runner.check('every day it is another drawing, and all day the same one; the date is larger at the end of the month', async () => {
@@ -60,6 +59,12 @@ try {
       const p = await open('2027-03-09', { hash: '#settings/look' }); await p.evaluate(() => window.AX.go('#library')); await p.waitForTimeout(150); assert.deepEqual(p.drawings, []); await p.evaluate(() => window.AX.go('#morning')); await drawn(p); assert.deepEqual(p.drawings, ['mordant']); const was = await print(p);
       await p.evaluate(async () => (await import('/ui/js/themes.js')).setLight('night')); await p.waitForFunction(() => document.documentElement.dataset.light === 'night'); await p.waitForTimeout(200); await drawn(p); const dark = await print(p); assert.notEqual(dark, was);
       await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('tacet')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'tacet' && !document.querySelector('.mn-month .no-colour')); await drawn(p); assert.deepEqual(p.drawings, ['mordant', 'tacet']); assert.notEqual(await print(p), dark); await p.context().close();
+    }),
+    () => runner.check('it holds nothing up: how long a day in the middle and the last day take, in ms', async () => {
+      const c = await browser.newContext({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv); const p = await c.newPage(); await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#settings`); await p.waitForSelector('.page');
+      const got = await p.evaluate(async (themes) => { const t = await import('/ui/js/themes.js'), all = []; for (const id of themes) { t.setTheme(id, { quiet: true }); await t.coming('month'); await document.fonts.ready; const took = []; for (const day of [15, 31]) { const el = document.createElement('div'); el.className = 'mn-month'; el.style.cssText = 'position:fixed;inset:0;visibility:hidden'; document.body.append(el); const from = performance.now();
+        t.slot('month', el, { w: 1920, h: 1000, u: 1, night: false, seed: 24326, day, days: 31, month: 2, year: 2027, left: true, free: { x: 1120, y: 0, w: 800, h: 1000 }, head: { x: 60, y: 60, w: 1000, h: 60 }, lead: { x: 60, y: 260, w: 1000, h: 260 }, rule: 640, wrote: [3, 9] }); for (const x of el.querySelectorAll('canvas:not(.no-colour)')) x.getContext('2d').getImageData(0, 0, 1, 1); took.push(Math.round(performance.now() - from)); el.remove(); await new Promise((r) => setTimeout(r, 50)); } all.push([id, ...took]); } return all; }, ALL_THEMES);
+      console.log('       ' + got.map(([id, mid, last]) => `${id} ${mid} and ${last}`).join(', ')); assert.deepEqual(got.filter(([, mid, last]) => mid > patient(1500) || last > patient(2500)), []); await c.close();
     }),
     () => runner.check('where nothing stands under the line, no line runs through your words', async () => {
       const p = await open('2027-03-02'), wrong = []; await p.addStyleTag({ content: '.mn-rest { display: none !important }' });
