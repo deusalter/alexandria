@@ -174,7 +174,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     stage.style.height = ''; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'st-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map(r => r.el), h('div', { style: { height: look.sag + 'px' } }));
-    holdStill(); el.scrollTop = standAgain(p, was, s);
+    el.scrollTop = standAgain(p, was, s); holdStill();
     watch = new IntersectionObserver(seen => { let some = false; for (const s of seen) { const r = rows.find(x => x.el === s.target); if (s.isIntersecting && r && !r.done) { fill(r); some = true; } } if (some) mark(); }, { root: el, rootMargin: '600px 0px' });
     rows.forEach(r => watch.observe(r.el));
     rows.filter(r => r.i * p.rowH < el.scrollTop + el.clientHeight + 100 && (r.i + 1) * p.rowH > el.scrollTop - 100).forEach(fill); mark();
@@ -184,7 +184,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (!p.scrolls) return;
     const r = rows.find(x => x.plan.books.some(b => b.id === id)); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
-    if (to != null && Math.abs(to - s) > 1) holdStill(), el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
+    if (to != null && Math.abs(to - s) > 1) el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' }), holdStill();
   }
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
     const was = p, mode = p && p.mode, s = el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
@@ -201,7 +201,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el._update = c => {
     const same = c.all === now.all && c.groups === now.groups; now = c;
     if (!p) return;
-    if (p.mode === 'case' && same && !c.alone) { mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
+    if (p.mode === 'case' && same && !c.alone) { const r = rows.find(x => x.plan.books.some(b => b.id === c.selected)); if (r && !r.done) fill(r); /* the chosen book is there at once, to be said */ mark(); bringIn(c.selected, true, c.first); } else draw(); // alone: the book beside its details, which change
   };
   el._beside = (id, by) => (p ? beside(p, id, by) : null);
   el._rows = () => (p && p.mode === 'case' ? { p, rowH: p.rowH, over: p.over || 0 } : null);
