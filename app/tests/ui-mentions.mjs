@@ -41,6 +41,8 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => !document.querySelector('.mg-named') && document.querySelectorAll('.mg-from').length === 2);
     must(read('Diary.md') === diary.replace('Moby Dick', '[[Moby Dick]]'), read('Diary.md'));
+    // The button you pressed is gone with the mention: the keyboard stays beside the note.
+    await page.waitForFunction(() => document.activeElement.closest('.mg'));
   });
 
   await runner.check('Undo takes the brackets away again, and leaves the words', async () => {
@@ -64,6 +66,23 @@ try {
     await page.fill('.ns-title', 'Cetacean');
     await page.press('.ns-title', 'Enter');
     await page.waitForFunction(() => [...document.querySelectorAll('.mg-named u')].some(x => x.textContent === 'Cetacean'));
+  });
+
+  await runner.check('what a press on more brings is in sight, with the keyboard on the first of it', async () => {
+    put('Harbour.md', 'Boats.\n');
+    for (let i = 1; i <= 8; i++) put(`Tide ${i}.md`, `On day ${i} ${'the water stood high against the old wall and '.repeat(3)}we left [[Harbour]].\n`);
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Harbour.md`);
+    await page.reload();
+    await page.focus('.mg-more');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.mg-from').length === 8);
+    await page.waitForFunction(() => {
+      const at = document.activeElement, box = at.getBoundingClientRect(), side = at.closest('.nt-side').getBoundingClientRect();
+      return at === document.querySelectorAll('.mg-from')[4] && box.top >= side.top && box.bottom <= side.bottom + 1;
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
