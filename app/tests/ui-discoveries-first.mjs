@@ -107,6 +107,16 @@ try {
     fs.rmSync(path.join(dir, 'memory/notes/To do.md')); for (const f of ['manuscripts', 'books']) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
   });
 
+  await runner.check('a note you changed or made private elsewhere is so when you come back, however late the answer comes', async () => {
+    const folder = path.join(dir, 'memory/notes/Lake'), old = 'The loon laughs so loud over the pond that nobody lonely could stay so for long.', now = 'The loon laughs so loud over the pond that nobody lonely sleeps before the morning.';
+    put('books/w-pond/meta.json', { id: 'w-pond', title: 'The Pond', author: 'A. Writer', year: 1854, textIds: ['t-pond-1'] }); put('books/w-pond/text/001.json', { id: 't-pond-1', workId: 'w-pond', n: 1, title: 'Alone', blocks: [LOON].map(block) });
+    put('memory/notes/Lake/Loon.md', `I wrote this by the window.\n\n${old}\n\nThen it was dark.\n`); await call('GET', '/api/notes/tree?sync=1'); await open(); for (let i = 0; i < 6 && !(await lifted()).includes(old); i += 1) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(150); } assert.ok((await lifted()).includes(old));
+    await page.route('**/api/discoveries/near', async (r) => { await new Promise((f) => { setTimeout(f, 900); }); await r.continue(); });
+    const away = () => page.evaluate(() => { location.hash = '#library'; }).then(() => page.waitForFunction(() => document.documentElement.dataset.surface === 'library')), back = () => page.evaluate(() => { location.hash = '#discovery'; });
+    await away(); fs.writeFileSync(path.join(folder, 'Loon.md'), `I wrote this by the window.\n\n${now}\n\nThen it was dark.\n`); await call('GET', '/api/notes/tree?sync=1'); await back(); await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].some((w) => w.innerText === x), now); assert.ok((await page.innerText('.join')).includes('Then it was dark'));
+    await away(); await call('PUT', '/api/notes/privacy', { folder: 'Lake', allowAgents: false }); await back(); await page.waitForSelector('.th-verdict'); assert.equal(await page.innerText('.th-verdict'), 'Private'); await page.unroute('**/api/discoveries/near'); fs.rmSync(folder, { recursive: true });
+  });
+
   await runner.check('in the second week, with two books, a novel, notes, days and connections, your own things lie in both piles, and first', async () => {
     const book = (id, title, text) => { put(`books/w-${id}/meta.json`, { id: `w-${id}`, title, author: 'A. Writer', year: 1854, textIds: [`t-${id}-1`] }); put(`books/w-${id}/text/001.json`, { id: `t-${id}-1`, workId: `w-${id}`, n: 1, title: 'One', blocks: [{ id: `t-${id}-1:1`, n: 1, kind: 'p', text }] }); };
     book('pond', 'The Pond', LOON); book('sea', 'The Sea', TOLL); draft(); for (let i = 0; i < 43; i += 1) put(`memory/notes/${['', 'Craft/', 'People/'][i % 3]}Note ${i}.md`, `Thought ${i}: whoever waits at the ferry long enough begins to count the days by the ropes.\n`);

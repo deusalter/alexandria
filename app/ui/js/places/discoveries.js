@@ -77,8 +77,7 @@ function freshFirst(pairs) {
 /** As long as the server has more to read there may be better ones: asked for now and then while you are here. */
 function keepNear(page) {
   readNear().then(other => {
-    if (!page.isConnected) return;
-    if (other && !asking) redraw({ waits: true });
+    if (other && here() && !asking) redraw({ waits: true }); // this page may have been drawn again meanwhile
     else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
   });
 }
