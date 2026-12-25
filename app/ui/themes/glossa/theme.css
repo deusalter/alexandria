@@ -509,6 +509,7 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
     & > .nt-leaf::after { content: ""; position: absolute; left: var(--text); inset-block: 0; width: 1px; background: var(--rule); box-shadow: 2px 0 0 var(--ground), 3px 0 0 var(--gl-faint); pointer-events: none; }
     & .fp { display: grid; grid-template-columns: var(--text) minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; padding-right: 0; }
     & .fp > * { grid-column: 1; margin-right: var(--s-6); }
+    & .fp > .fp-row:has(+ .gl-from) { align-self: center; } /* a short note stands at the middle of its many names, at the point of the brace */
     & .fp > .gl-from { grid-column: 2; margin: calc(6 * var(--u)) 0 calc(6 * var(--u)) calc(14 * var(--u)); }
     @media (max-width: 1199px) { --text: calc(100% - 192 * var(--u) - var(--s-5)); }
   }
