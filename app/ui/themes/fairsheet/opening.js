@@ -1,7 +1,7 @@
 // Where a chapter begins, Fair Sheet surveys the title: its letters are the land, with a coast around them, and the lines of equal depth
 // run out from there into open water.
 import { scale } from '../../js/theme-kit.js';
-import { lay, rng, sheet, spare, write } from '../../js/opening.js';
+import { fade, lay, rng, sheet, spare, write } from '../../js/opening.js';
 
 /** How far every cell is from the nearest one that is on (Felzenszwalb and Huttenlocher), as a distance in cells. */
 function distances(on, w, h) {
@@ -37,7 +37,5 @@ export function opening(el, ctx) {
   for (const name of [ctx.label, ctx.rest]) if (name) { const { x, y, w: wide, h: high } = name; p.save(); p.globalCompositeOperation = 'destination-out'; p.fillStyle = '#000'; p.shadowColor = '#000'; p.shadowBlur = 8 * u; p.fillRect(x - 5 * u, y + 1 * u, wide + 10 * u, high - 2 * u); p.restore(); }
   lay(g, p);
   // Towards the text and the edges the survey ends.
-  g.globalCompositeOperation = 'destination-out'; const end = g.createLinearGradient(0, H - 46 * u, 0, H); end.addColorStop(0, 'rgba(0,0,0,0)'); end.addColorStop(1, '#000'); g.fillStyle = end; g.fillRect(L, H - 46 * u, R - L, 47 * u); const head = g.createLinearGradient(0, 0, 0, 34 * u); head.addColorStop(0, '#000'); head.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = head; g.fillRect(L, 0, R - L, 34 * u);
-  // On a turned page the edges are those of the words.
-  if (ctx.turned) for (const [x, to] of [[L, L + 30 * u], [R, R - 30 * u]]) { const side = g.createLinearGradient(x, 0, to, 0); side.addColorStop(0, '#000'); side.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = side; g.fillRect(Math.min(x, to), 0, 30 * u, H); }
+  g.globalCompositeOperation = 'destination-out'; const end = g.createLinearGradient(0, H - 46 * u, 0, H); end.addColorStop(0, 'rgba(0,0,0,0)'); end.addColorStop(1, '#000'); g.fillStyle = end; g.fillRect(L, H - 46 * u, R - L, 47 * u); const head = g.createLinearGradient(0, 0, 0, 34 * u); head.addColorStop(0, '#000'); head.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = head; g.fillRect(L, 0, R - L, 34 * u); fade(g, ctx, L, R - L, H, 30 * u);
 }

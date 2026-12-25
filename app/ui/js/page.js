@@ -36,8 +36,8 @@ export function drawOpening(P, work = null, part = null) {
 export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words }) => open(P, el, title, at, { seed, part, initial: null, text, label, words }, null);
 
 /** Takes away what is drawn, and calls off what a theme still had coming for it (el._off). The first letter is the page's again:
-    a theme that draws it itself says so on the head (.own-letter), and only for as long as its drawing stands there. */
-export function clearOpening(el) { el._off?.(); el._off = null; el.replaceChildren(); el.closest('.text-head')?.classList.remove('own-letter'); }
+    a theme that draws it itself, or lays colour under it, says so on the head (.own-letter, .on-colour), and only for as long as that stands there. */
+export function clearOpening(el) { el._off?.(); el._off = null; el.replaceChildren(); el.closest('.text-head')?.classList.remove('own-letter', 'on-colour'); }
 /** When an opening is, or comes, within half a window of being seen. Of a long book only the openings you come to are drawn. */
 const NEAR = .5, close = (r) => r.bottom > -NEAR * innerHeight && r.top < (1 + NEAR) * innerHeight && r.right > -NEAR * innerWidth && r.left < (1 + NEAR) * innerWidth;
 const near = (el) => new Promise((ok) => { (el._near = new IntersectionObserver((all, o) => { if (!all.at(-1).isIntersecting) return; o.disconnect(); el._near = null; ok(); }, { rootMargin: NEAR * 100 + '%', scrollMargin: NEAR * 100 + '%' })).observe(el); });

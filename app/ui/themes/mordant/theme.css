@@ -194,4 +194,5 @@ html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
 html[data-theme=mordant] { --title-face: .46; --title-air: 4; --title-most: calc(148 * var(--u, 1px)); }
 html[data-theme=mordant] .book p.drop { --initial: 5; }
 html[data-theme=mordant] .book p.drop::first-letter { color: #8E2F12; margin-inline-end: .1em; }
+html[data-theme=mordant][data-light=night] .book p.drop::first-letter { color: var(--accent); } html[data-theme=mordant][data-light=night] .book .on-colour ~ p.drop::first-letter { color: #8E2F12; }
 .m-colour { opacity: 0; transition: opacity .5s ease-out; } .m-colour.is-wet { opacity: 1; }
