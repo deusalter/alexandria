@@ -94,4 +94,5 @@ for (const [what, [most, change]] of Object.entries(steps)) {
 
 closeArchiveIndex(archive);
 await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
