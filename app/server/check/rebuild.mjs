@@ -12,7 +12,7 @@ import { isFull, isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 const MOST_BYTES = 1024 * 1024 * 1024;
 const SAMPLE = 8;
 // A saved web page is not among them: its pictures would have to be fetched again.
-const FORMATS = new Set(['epub', 'pdf', 'docx', 'md', 'html', 'txt']);
+const FORMATS = new Set(['epub', 'mobi', 'azw3', 'pdf', 'docx', 'md', 'html', 'txt']);
 
 const words = (data) => JSON.stringify(data.blocks.map((b) => [b.id, b.text]));
 
