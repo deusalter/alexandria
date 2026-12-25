@@ -949,16 +949,18 @@ function textW(s, font) {
 // A title inside the glass is measured in the letters it is set in (.ins .tt in index.html), or its last letter falls to a line of its own.
 function titleW(i, s, px) {
   const weight = W.real[i] ? 500 : 400;
-  if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond"`) + s.length * px * 0.92 * 0.03;
-  return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond"`);
+  if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond", serif`) + s.length * px * 0.92 * 0.03;
+  return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond", serif`);
 }
+// A line ends after a space, though not after one that holds two words together, and between two signs of Chinese or Japanese.
+const HAN = '[\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff]', PARTS = new RegExp(`(?<=[ \\t\\n\\r\\f])|(?<=${HAN})(?=${HAN})`, 'u');
 /** The lines a title takes with every word whole; Infinity when one of them is wider than the room. */
 function titleLines(i, title, px, room) {
   let lines = 1, line = '';
-  for (const word of title.split(/\s+/)) {
-    if (titleW(i, word, px) > room) return Infinity;
-    const longer = line ? line + ' ' + word : word;
-    if (titleW(i, longer, px) <= room) line = longer; else { lines++; line = word; }
+  for (const part of title.trim().replace(/[ \t\n\r\f]+/g, ' ').split(PARTS)) {
+    const fits = s => titleW(i, s.replace(/ $/, ''), px) <= room;
+    if (!fits(part)) return Infinity;
+    if (fits(line + part)) line += part; else { lines++; line = part; }
   }
   return lines;
 }

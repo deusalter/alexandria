@@ -39,7 +39,7 @@ export function canvasStill(P, path, text, picture) {
     if (group) return raw.label && box.append(h('div', { class: 'cv-group-label' }, String(raw.label))), box;
     if (raw.type === 'text') renderMarkdownInto(body, String(raw.text || ''), ctx);
     else if (raw.type === 'link') body.append(String(raw.url || '').replace(/^https?:\/\/(www\.)?/, ''));
-    else if (PICTURE.test(file)) body.append(picture(file));
+    else if (PICTURE.test(file)) body.append(picture(file)), box.classList.add('is-picture');
     else if (file) {
       box.append(h('div', { class: 'cv-node-head' }, stem(file) + (at ? ' › ' + at.replace(/^#\^?/, '') : '')));
       if (isNote(file))
@@ -61,16 +61,24 @@ export function canvasStill(P, path, text, picture) {
     const [a, z] = [byId.get(e?.fromNode), byId.get(e?.toNode)];
     if (!a || !z) continue;
     const at = c => ({ ...c, x: c.x - left, y: c.y - top }),
-      line = edgeGeometry(at(a), at(z), e),
+      way = (w, t) => edgeGeometry(at(a), at(z), e, cards.filter(c => c.raw.type !== 'group').map(at), w, t),
+      line = way(),
       g = tone(svgEl('g', { class: 'cv-edge' }), e.color);
     g.append(svgEl('path', { d: line.d, fill: 'none', 'marker-end': e.toEnd === 'none' ? null : `url(#${mark})`, 'marker-start': e.fromEnd === 'arrow' ? `url(#${mark})` : null }));
     lines.append(g);
-    if (e.label) names.push(h('span', { class: 'cv-said', style: { left: line.midX + 'px', top: line.midY + 'px' } }, String(e.label)));
+    if (e.label) names.push({ el: h('span', { class: 'cv-said', style: { left: line.midX + 'px', top: line.midY + 'px' } }, String(e.label)), way });
   }
   // Groups lie under everything, the names of the lines above it.
-  stage.append(...cards.filter(c => c.raw.type === 'group').map(card), lines, ...cards.filter(c => c.raw.type !== 'group').map(card), ...names);
-  const fit = new ResizeObserver(() => (stage.style.transform = `scale(${el.clientWidth / wide})`));
-  fit.observe(el);
+  stage.append(...cards.filter(c => c.raw.type === 'group').map(card), lines, ...cards.filter(c => c.raw.type !== 'group').map(card), ...names.map(n => n.el));
+  const fit = new ResizeObserver(() => {
+    stage.style.transform = `scale(${el.clientWidth / wide})`;
+    // Only now is it known how much room the words take, so only now can they stand clear of the cards.
+    for (const n of names) {
+      const line = n.way(n.el.offsetWidth, n.el.offsetHeight);
+      Object.assign(n.el.style, { left: line.midX + 'px', top: line.midY + 'px' });
+    }
+  });
+  for (const x of [el, ...names.map(n => n.el)]) fit.observe(x); // the words are as wide as their typeface makes them, once it has come
   P.stop?.push(() => fit.disconnect());
   return el;
 }

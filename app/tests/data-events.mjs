@@ -487,6 +487,37 @@ async function run() {
       await sse1.waitFor((e) => e.event === 'change' && !e.data.clientId && e.data.changes.some((c) => c.id === 'w-sea'), 5_000, start);
     });
 
+    await check('what no table holds is told of also when it comes while something else is being read, or was missed', async () => {
+      const index = getActiveArchiveIndex(tmpArchive), rels = ['scholar/sources/s-702.json', 'templates/Meanwhile.md', 'memory/notes/Meanwhile.canvas', 'memory/notes/Meanwhile.png'];
+      const file = (rel) => path.join(tmpArchive, ...rel.split('/')), its = (rel, action) => (e) => e.event === 'change' && e.data.changes.some((c) => c.action === action && (c.kind === 'note-file' ? `memory/notes/${c.relPath}` : c.relPath) === rel);
+      const meanwhile = {
+        'a window saves while a program that gives no name is writing': async () => { index.beginMutation(null); await flushArchiveWatchChanges(tmpArchive); await index.finishMutation(null); }, // every request that writes flushes first
+        'a request that says no files': async () => { index.beginMutation(null); await index.finishMutation(null, { clientId: 'win-one' }); },
+        'a request in the same folders': async () => { const where = ['scholar', 'templates', 'memory/notes']; index.beginMutation(where); await index.finishMutation(where, { clientId: 'win-one' }); },
+        'the whole archive is read': () => notifyArchiveChanged(tmpArchive, null, { clientId: 'win-one' }),
+        'the folder of the books is read': () => { index._watchDirtyPaths.add('books'); return index.sync(); },
+      };
+      for (const [name, doing] of Object.entries(meanwhile)) for (const action of ['updated', 'removed']) {
+        const start = sse1.events.length, own = index._scheduleWatchSync;
+        index._scheduleWatchSync = () => {}; // the watcher has heard of it, and has not looked yet
+        try {
+          for (const rel of rels) if (action === 'removed') await fs.rm(file(rel)); else { await fs.mkdir(path.dirname(file(rel)), { recursive: true }); await fs.writeFile(file(rel), JSON.stringify({ name })); }
+          const until = Date.now() + 5_000;
+          while (!rels.every((rel) => index._watchDirtyPaths.has(rel)) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 5));
+          await doing();
+        } finally { index._scheduleWatchSync = own; }
+        for (const rel of rels) {
+          const { data } = await sse1.waitFor(its(rel, action), 3_000, start).catch(() => assert.fail(`not told of: ${rel} ${action}, ${name}`));
+          assert.equal(data.clientId, undefined, `${rel}: ${name}`);
+          assert.equal(sse1.events.slice(start).filter(its(rel, action)).length, 1, `${rel} ${action} once: ${name}`);
+        }
+      }
+      const start = sse1.events.length;
+      index._watchNeedsFullScan = true;
+      await index.sync();
+      await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'note-file' && !c.relPath), 5_000, start).catch(() => assert.fail('when some were missed, an open canvas is not told'));
+    });
+
     await check('a second version is told of also when it comes while something else is being read, or was missed', async () => {
       const index = getActiveArchiveIndex(tmpArchive), folder = path.join(tmpArchive, 'memory', 'notes', 'Second');
       await fs.mkdir(folder, { recursive: true });

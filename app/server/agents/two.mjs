@@ -28,7 +28,6 @@ import {
 const CALLS = 4;
 const MAX_QUESTION_CHARS = 2_000;
 const MAX_CLAIMS = 8;
-const CALL_TIMEOUT_MS = 240_000;
 // Antigravity takes its prompt on the command line, which Windows ends at 32,767 characters: all of these
 // together with the rules stay below it, and both agents are given the same.
 const PASSAGE_ROOM = 13_000;
@@ -286,7 +285,7 @@ async function call(archiveDir, { agent, prompt, question, items, excluded, thre
   const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
   if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
+  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false });
   unlessStopped(signal);
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
   if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
@@ -545,9 +544,9 @@ export async function decideTwo(archiveDir, rawId, turnId, claimId, { state, sai
     if (state === 'taken') {
       const evidence = it.evidence.filter((e) => e.textId);
       if (!evidence.length) throw httpError(409, 'No passage stands behind this claim.');
-      // What the other holds against a claim goes with it; against an objection stands the claim.
-      const disputed = claim.said?.stance === 'disagree' ? (said ? { agent: turn.by, note: claim.text } : { agent: claim.said.by, note: claim.said.why }) : null;
-      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, disputed);
+      // What the other holds against a claim goes with it, and an objection says what it is against.
+      const with_ = claim.said?.stance !== 'disagree' ? {} : said ? { against: { agent: turn.by, note: claim.text } } : { disputed: { agent: claim.said.by, note: claim.said.why } };
+      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, with_);
     } else await letGoOfClaim(archiveDir, it);
     it.state = state;
     await saveThreadRecord(archiveDir, thread);
