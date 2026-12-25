@@ -614,7 +614,7 @@ function setFocusNode(i) { if (hasAlone() || i !== focusNode) syncFocus(); }
 
 // ------------------------------------------------------------------ dust (decoration)
 const noise = createNoise3D(mulberry(SEED * 7919));
-const DUSTN = Math.round(clamp(Wc * Hc / 2200, 500, 1600));
+const DUSTN = Math.round(clamp(Wc * Hc / 2200, 500, 1600)) * (N ? 1 : 6);   // with no book yet it is all there is, and lies in clouds
 const dust = new Float32Array(DUSTN * 3), drand = mulberry(4242);
 // dust gathers in slow clouds (a low-frequency noise mask) so the sea has weather, not dirt
 function respawn(k, t = 0) {
@@ -623,7 +623,7 @@ function respawn(k, t = 0) {
   for (let tries = 0; tries < 12; tries++) {
     x = cam.x + (drand() * 2 - 1) * hw; y = cam.y + (drand() * 2 - 1) * hh;
     const m = noise(x / 520, y / 520, 50 + t * 0.006) * 0.75 + noise(x / 170, y / 170, 90) * 0.25;
-    if (m > 0.18 + drand() * 0.35) break;
+    if (m > (N ? 0.18 : 0.44) + drand() * (N ? 0.35 : 0.16)) break;
   }
   dust[3 * k] = x; dust[3 * k + 1] = y; dust[3 * k + 2] = drand();
 }
@@ -916,7 +916,16 @@ function drawOverlay(v, sem, now) {
       const b = makeBitmap(c.name.toUpperCase(), LABEL_FONT, labelPx, 'tab');
       return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K) };
     };
-    const laid = [];
+    const laid = [], land = ARR.anim ? null : landAt(sem);
+    // Names that stood somewhere in the picture before are there again while the sheet is moved. All of them come first, so that
+    // none takes the place of another.
+    const stays = new Map();
+    for (const c of order) {
+      const h = land && c.lastPlace && held(c, v, land); if (!h) continue;
+      const [bx, by] = toBuf(v, c.x, c.y), x = Math.round(bx + h.at[0] * h.by - h.w / 2), y = Math.round(by + h.at[1] * h.by - h.h / 2), q = [x, y, x + h.w, y + h.h];
+      if (x < 2 || y < 2 || q[2] > v.w - 2 || q[3] > v.h - 2 || hit(q)) continue;
+      stays.set(c, q); occ.push(q);
+    }
     order.forEach((c) => {
       const [bx, by] = toBuf(v, c.x, c.y), rr = Math.max(v.P >= 4 ? 5.5 : 8, c.core * v.scale * coreK);
       if (bx < -v.w * 0.3 || by < -v.h * 0.3 || bx > v.w * 1.3 || by > v.h * 1.3) return;
@@ -949,10 +958,12 @@ function drawOverlay(v, sem, now) {
         if (hit(qm) || hitCore(q)) return null;
         return q;
       };
-      const maxCi = 30;
+      const maxCi = 30, stay = stays.get(c);
+      if (stay) occ.splice(occ.indexOf(stay), 1);
       if (c.lastPlace) {
         const o = options.find((f) => f().tag === c.lastPlace.tag);
-        if (o) {
+        if (o && stay && o().w === stay[2] - stay[0] && o().h === stay[3] - stay[1]) placed = { b: o(), q: stay, ci: c.lastPlace.ci };
+        else if (o) {
           const b = o(), q = tryOne(b, c.lastPlace.ci, false);
           if (q && (!isMajor || traceOverlap(q, v, sem) === 0)) placed = { b, q, ci: c.lastPlace.ci };
         }
@@ -998,7 +1009,7 @@ function drawOverlay(v, sem, now) {
     // Once all have their place, a title that lies on land or across a road steps straight off it to free paper, or else to the nearest there is around
     // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own. Land that stands up
     // is seen from its middle on the map to as much further up as it stands (rise).
-    const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, land.up, land.strong, land.gain, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
+    const settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, land.up, land.strong, land.gain, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
     const cell = (mid, half, from) => (n) => clamp(Math.round((mid + (n - half) / v.scale - from) / land.cell), 0, land.side);
     if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : stepAside(laid.map(({ c, placed: { q }, bx, by }) => ({ of: c.k, q, x: bx, y: by, held: held(c, v, land) })), {
       sheet: { wide: v.w, high: v.h, atX: cell(v.cx, v.hx, bounds[0]), atY: cell(v.cy, v.hy, bounds[1]) }, land, taken: occ, cores, centers,
@@ -1007,8 +1018,8 @@ function drawOverlay(v, sem, now) {
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
     if (land) laid.forEach(({ c, placed: { q }, bx, by }, i) => {
-      const h = held(c, v, land), at = stepped.to[i] ? [(q[0] + q[2]) / 2 - bx, (q[1] + q[3]) / 2 - by] : null;
-      if (h && !h.at === !at && (!at || Math.hypot(at[0] - h.at[0] * h.by, at[1] - h.at[1] * h.by) < 2)) return;   // it was held
+      const h = held(c, v, land), at = [(q[0] + q[2]) / 2 - bx, (q[1] + q[3]) / 2 - by];
+      if (h && h.w === q[2] - q[0] && Math.hypot(at[0] - h.at[0] * h.by, at[1] - h.at[1] * h.by) < 2) return;   // it was held
       c.lastStep = { at, w: q[2] - q[0], h: q[3] - q[1], scale: v.scale, of: `${v.P} ${land.up} ${R.fields}` };
     });
     for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
@@ -2129,7 +2140,7 @@ function frame(now, dt, wind) {
     for (const ni of mNodes) { const s = sizeOf(ni, gs, focusOn) || 1; const [bx, by] = seenAt(gv, ni); const sz = s + (fine >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
   const flowGF = flowGain();
-  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
+  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     night: !!pal().dark, swell: -Math.floor(decoTime * 12) / 260, far: shownP >= 4, fine: fine < shownP ? 2 : shownP < 4 ? 1 : 0,
     maxLen: sem.maxLen * dpr / gv.pd, edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: gs.sizeMin, sizeK: gs.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: gs.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
@@ -3343,7 +3354,7 @@ function isBusy() {
 
 const sched = createRest({
   busy: isBusy,
-  hasDecor: () => state.deco && !REDUCED && N > 0,
+  hasDecor: () => state.deco && !REDUCED,
   keepWind: () => state.ambient,
   onResize: handleResize,
   onShow: () => { labelPlan = []; lastDeclutter = 0; },

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 import { memoryEntries, parseFrontMatter, withArchiveIndex } from '../index-db.mjs';
 import { archiveQueueKey, createMemoryEntry, enqueueWrite } from '../writes.mjs';
+import { keepWhatGoes } from '../written-over.mjs';
 
 const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)?/;
 
@@ -68,7 +69,7 @@ export const routes = [
             date = (day.exec(String(now.date)) || day.exec(String(beside)))?.[0];
           return { date, title: String(now.title || date || 'Entry'), body };
         }
-        await atomicWriteFile(file, now.head + body, 'utf8');
+        await keepWhatGoes(archiveDir, file, now.head + now.body, now.head + body, () => atomicWriteFile(file, now.head + body, 'utf8'));
         return null;
       };
       // In turn with whatever else writes your days, as an earlier one that is brought back.

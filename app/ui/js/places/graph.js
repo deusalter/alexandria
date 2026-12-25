@@ -7,7 +7,7 @@
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
 import { A, agentName, api } from '../archive.js';
-import { on as heed } from '../bus.js';
+import { emit, on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
@@ -115,6 +115,7 @@ function load(gid) {
 }
 function wire(f) {
   forwardKeys(f.contentWindow);
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) f.contentWindow.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
   const cannot = () => [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length);
   const look = () => {
@@ -412,28 +413,21 @@ heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mend
 
 const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
 export function mount(main, route, app) {
-  if (onlyNotes() && !written) {
+  const bare = onlyNotes() && !written; // the sky without a bird, the globe without land: it waits for a book
+  if (bare) {
     if (written === null) {
       let left = false;
       api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => false).then(yes => { if (left) return; written = yes; app.again(); }); // what comes after you left is not true of your next visit
       return { late: true, destroy() { left = true; } };
     }
     written = null; // asked again when you come back
-    main.append(
-      h(
-        'div',
-        { class: 'page mind' },
-        h('div', { class: 'mind-empty' }, h('h1', null, 'Graph'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')),
-      ),
-    );
-    return {};
   }
-  if (state.route.arg === 'pictures') {
+  if (state.route.arg === 'pictures' && !bare) {
     G.hide();
     if (pictures) return pictures.picturesPlace(main, { dressed, shown: shownNow, puts, takesOff, fly });
     return late(main, app, picturesHere());
   }
-  const past = state.route.arg === 'days';
+  const past = state.route.arg === 'days' && !bare;
   if (past && !dayByDay) return late(main, app, daysHere());
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
   if (!dayByDay) daysHere().catch(() => {});
@@ -445,7 +439,10 @@ export function mount(main, route, app) {
     made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
     arrow(),
   );
-  const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')),
+  const more = bare
+      ? [h('a', { class: 'mbt main', href: '#library' }, 'Add a book')]
+      : [h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')],
+    foot = h('div', { class: 'gfoot even' }, which, more),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over
   const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
   main.append(page);
@@ -454,14 +451,16 @@ export function mount(main, route, app) {
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),
   });
-  find = graphFind(foot, tell);
+  find = bare ? null : graphFind(foot, tell);
   let tall = 0; // the line is higher in a large window, and in some themes
   const grown = new ResizeObserver(() => foot.offsetHeight !== tall && ((tall = foot.offsetHeight), room()));
   grown.observe(foot);
   onKey(['f', 'F'], () => wide());
   onKey(['l', 'L'], () => readLegend());
-  onKey(['p', 'P'], () => go(PICTURES));
-  onKey(['y', 'Y'], () => go(past ? '#graph' : DAYS));
+  if (!bare) {
+    onKey(['p', 'P'], () => go(PICTURES));
+    onKey(['y', 'Y'], () => go(past ? '#graph' : DAYS));
+  }
   if (past) {
     days = dayByDay.graphDays({ graph: speaks, show: id => tell({ op: 'go', id }), letGo: closeGraphSelection, from: state.route.query.get('d') });
     page.append(days.el);

@@ -17,6 +17,8 @@ try {
   await importEpubApi(srv.baseUrl, createSampleEpub());
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
   await authenticateContext(ctx, srv);
+  // A theme with its own faces: only its name in the page would be measured in the letters of the one before.
+  await ctx.addInitScript(() => { window.putOn = async (t) => { const { wear } = await import('/ui/js/themes.js'); wear(t, document.documentElement.dataset.light); document.body.getBoundingClientRect(); await document.fonts.ready; }; });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => pageErrors.push(e.message));
   await open(page, '#library', '&theme=mordant&light=day');
@@ -27,13 +29,17 @@ try {
       const wrong = await page.evaluate(async (list) => {
         const out = [], head = document.getElementById('head'), html = document.documentElement;
         for (const t of list) {
-          html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+          await putOn(t); dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
           const words = [...head.querySelectorAll('.place, .tool:not([hidden])')], said = words.map((w) => w.textContent.trim()).join(' | ');
           if (said !== 'Library | Reader | Studio | Notes | Discoveries | Graph | Search | Ask | Settings') out.push(`${t}: ${said}`);
+          const wide = [...head.querySelectorAll('.place')].filter((w, i, all) => i && w.getBoundingClientRect().left > all[i - 1].getBoundingClientRect().right + 2).map((w) => w.textContent);
+          if (wide.join() !== 'Discoveries') out.push(`${t}: a wider space before ${wide.join(' and ') || 'nothing'}`);
+          const between = (a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().right;
+          if (between(words[5], words[6]) < 1.3 * between(words[3], words[4])) out.push(`${t}: Search is ${Math.round(between(words[5], words[6]))} from Graph`);
           if (head.scrollWidth > head.clientWidth) out.push(`${t} is ${head.scrollWidth} wide`);
           words.forEach((w, i) => { const r = w.getBoundingClientRect(), n = words[i + 1] && words[i + 1].getBoundingClientRect(); if (r.height < 28 || w.scrollWidth > w.clientWidth + 1 || r.right > innerWidth || (n && n.left < r.right - 1)) out.push(`${t}: ${w.textContent}`); });
         }
-        html.dataset.theme = 'mordant'; return out;
+        await putOn('mordant'); return out;
       }, themes);
       ok(!wrong.length, `at ${width}: ${wrong.join(', ')}`);
     }
@@ -46,7 +52,7 @@ try {
       const wrong = await page.evaluate(async (list) => {
         const out = [], head = document.getElementById('head'), html = document.documentElement, was = html.dataset.theme, box = (e) => e.getBoundingClientRect();
         for (const t of list) {
-          html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+          await putOn(t); dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
           const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), pad = (e) => parseFloat(getComputedStyle(e).paddingRight);
           const places = [...head.querySelectorAll('.place')], tools = [...head.querySelectorAll('.tool:not([hidden])')], mark = head.querySelector('.wordmark');
           if (places.length !== 6 || tools.length !== 3) out.push(`${t}: ${places.length} places, ${tools.length} tools`);
@@ -58,7 +64,7 @@ try {
           if (box(places[0]).top < box(tools[0]).bottom - 1) out.push(t + ': the lines lie over one another');
           if (box(head).height > 65 || parseFloat(getComputedStyle(places[0]).fontSize) < 15) out.push(`${t}: ${box(head).height} high, in ${getComputedStyle(places[0]).fontSize}`);
         }
-        html.dataset.theme = was; return out;
+        await putOn(was); return out;
       }, themes);
       ok(!wrong.length, `at ${width}: ${wrong.slice(0, 8).join('; ')}`);
     }
@@ -71,13 +77,13 @@ try {
       const out = [], html = document.documentElement, was = html.dataset.theme, id = (x) => document.getElementById(x), head = id('head'), heard = id('heard'), unsent = id('unsent'), box = (e) => e.getBoundingClientRect(), kept = [heard, unsent].map((e) => [e, e.hidden, [...e.childNodes]]);
       const tool = (words, name = '') => Object.assign(document.createElement('button'), { className: 'tool ' + name, textContent: words });
       for (const both of [false, true]) for (const t of list) {
-        html.dataset.theme = t; await document.fonts.ready; heard.replaceChildren(tool('A Voyage to the Northern Ice, in Two Parts', 'heard-name'), ...(innerWidth < 800 ? ['Pause'] : ['Go on', 'Stop']).map((w) => tool(w))); heard.hidden = false; unsent.textContent = 'Not saved'; unsent.hidden = !both;
+        await putOn(t); heard.replaceChildren(tool('A Voyage to the Northern Ice, in Two Parts', 'heard-name'), ...(innerWidth < 800 ? ['Pause'] : ['Go on', 'Stop']).map((w) => tool(w))); heard.hidden = false; unsent.textContent = 'Not saved'; unsent.hidden = !both;
         dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), mark = head.querySelector('.wordmark'), line = [mark, ...head.querySelectorAll('#tools .tool')].filter((e) => e.checkVisibility()), last = line.at(-1);
         line.forEach((e, i) => { const r = box(e), n = line[i + 1] && box(line[i + 1]); if (n && n.left < r.right - 1) out.push(`${t}: ${e.textContent.trim()} runs into ${line[i + 1].textContent.trim()}`); });
         if (box(last).right - parseFloat(getComputedStyle(last).paddingRight) > right + 1 || box(line[0]).left < left - parseFloat(getComputedStyle(line[0]).paddingLeft) - 1) out.push(`${t}: from ${Math.round(box(line[0]).left)} to ${Math.round(box(last).right)} of ${Math.round(right)}`);
       }
-      for (const [e, hidden, nodes] of kept) { e.replaceChildren(...nodes); e.hidden = hidden; } html.dataset.theme = was; dispatchEvent(new Event('resize')); return out;
+      for (const [e, hidden, nodes] of kept) { e.replaceChildren(...nodes); e.hidden = hidden; } await putOn(was); dispatchEvent(new Event('resize')); return out;
     }, themes)).map((w) => `${width}: ${w}`)); }
     await page.setViewportSize({ width: 1280, height: 800 }); ok(!wrong.length, wrong.slice(0, 8).join('; '));
   });
@@ -122,13 +128,13 @@ try {
         const wrong = await page.evaluate(async (list) => {
           const out = [], head = document.getElementById('head'), html = document.documentElement, was = html.dataset.theme;
           for (const t of list) {
-            html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+            await putOn(t); dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
             const all = [...head.querySelectorAll('.place, #stamp > *, .tool')].filter((e) => e.offsetWidth), box = (e) => e.getBoundingClientRect();
             all.forEach((e, i) => { if (i && box(e).left < box(all[i - 1]).right - 1 && box(e).top < box(all[i - 1]).bottom && box(all[i - 1]).top < box(e).bottom) out.push(`${t}: ${all[i - 1].textContent} lies over ${e.textContent}`); });
             const back = document.querySelector('.st-back'), r = back && box(back); if (!r || !back.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) out.push(t + ': Step back is covered');
             if (head.scrollWidth > head.clientWidth || box(all.at(-1)).right > innerWidth) out.push(`${t} is ${head.scrollWidth} wide`);
           }
-          html.dataset.theme = was; return out;
+          await putOn(was); return out;
         }, themes);
         ok(!wrong.length, `${some[0].agent} at ${width}: ${wrong.slice(0, 6).join('; ')}`);
       }
@@ -170,6 +176,16 @@ try {
     await page.keyboard.press('1');
     await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), 'the keyboard is still in the bar');
     await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant'));
+  });
+
+  await runner.check('the key of a place leads into its page from everything in the bar', async () => {
+    for (const from of ['#to-search', '#ask', '#to-settings', '.wordmark']) for (const [key, place] of [['1', 'library'], ['Alt+5', null]]) {
+      if (!place && from !== '#ask') continue; // held with Alt it is the same key
+      await open(page, '#settings'); await page.keyboard.press('Tab'); // two figures in a row would be typing
+      await page.locator(from).focus(); await page.keyboard.press(key);
+      await page.waitForFunction((was) => document.documentElement.dataset.surface !== 'settings' && (!was || document.documentElement.dataset.surface === was), place);
+      await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), `from ${from} with ${key} the keyboard is still in the bar`);
+    }
   });
   await runner.check('every command has a name and a key of its own, and Settings lists it', async () => {
     await open(page, '#settings/keys');
