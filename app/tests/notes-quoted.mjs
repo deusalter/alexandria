@@ -89,7 +89,7 @@ try {
   await check('the other way round: which notes quote a chapter, and where; a note written since is known at once', async () => {
     const quoting = async (textId) => { const res = await fetch(`http://127.0.0.1:${srv.port}/api/notes/quoting?textId=${encodeURIComponent(textId)}`, { headers: { 'X-Alexandria-Token': srv.token || '' } }); assert.equal(res.status, 200); return (await res.json()).quotations; };
     const morning = await quoting('t-harbour-1');
-    assert.deepEqual(morning.map((q) => [q.block, q.notes.map((n) => n.path)]), [['t-harbour-1:1', ['gap.md', 'marks.md', 'plain.md']], ['t-harbour-1:2', ['marks.md', 'sayings.md']], ['t-harbour-1:3', ['line.md']]]);
+    assert.deepEqual(morning.map((q) => [q.block, q.notes.map((n) => n.path)]), [['t-harbour-1:1', ['after.md', 'gap-said.md', 'gap.md', 'marks.md', 'plain.md']], ['t-harbour-1:2', ['marks.md', 'sayings.md']], ['t-harbour-1:3', ['line.md']]]);
     const [{ start, stop }] = morning;
     assert.equal('Nobody saw it. “The tide does not wait,” he said; it goes out over the bar while the clerks are still asleep. Then the bell rang.'.slice(start, stop), 'it goes out over the bar while the clerks are still asleep');
     assert.deepEqual((await quoting('t-harbour-2')).map((q) => [q.block, q.to, q.notes.map((n) => n.title)]), [['t-harbour-2:1', 't-harbour-2:2', ['over']]]);
