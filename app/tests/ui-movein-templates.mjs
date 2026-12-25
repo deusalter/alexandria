@@ -73,7 +73,7 @@ try {
     await page.click('text=Copy them in');
     await page.waitForSelector('.ar-lead');
     const said = await page.innerText('.ar-foot');
-    must(/1 note/.test(said) && /3 templates/.test(said) && !/only Obsidian/.test(said), said);
+    must(/1 note/.test(said) && /3 templates/.test(said) && /1 file has parts only Obsidian can show/.test(said), said); // the week’s, and not the beans’
     must(/Beans\s+Sow in May\./.test(await page.innerText('.ar-lead')), 'the only note there is does not stand on the page');
     await at('templates');
     await page.waitForSelector('text=Every day');
