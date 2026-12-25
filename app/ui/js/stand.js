@@ -41,6 +41,8 @@ export function ruler({ font, caps = false, track = 0 }, el) {
   };
 }
 const titleOf = w => w.short || w.title || 'Untitled';
+/** A book you do not have, of which nothing is known but what it is called. The theme draws its place, and not the book. */
+export const unknown = w => !!w.offered && !w.pages;
 export const hasPicture = w => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered;
 
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */
@@ -133,7 +135,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   const workOf = id => now.all.find(w => w.id === id);
   const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
   function book(w, b) {
-    const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
+    const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (unknown(w) ? ' unknown' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
     if (inside) it.append(...[inside(w, b, look)].flat());
     else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false', onerror: () => lost(w) }));
@@ -190,7 +192,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
     if (to == null || Math.abs(to - s) <= 1) return;
     const glide = smooth && !calm && Math.abs(to - s) < H * 1.5;
-    stood = to; el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) fillNear(); // no empty shelf for a moment after a jump
+    stood = Math.min(to, el.scrollHeight - el.clientHeight); el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) fillNear(); // no empty shelf for a moment after a jump
   }
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
     const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
@@ -217,9 +219,10 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el.append(name); { const css = getComputedStyle(name); faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();
   Promise.all(faces.map(f => document.fonts.load(f))).catch(() => {}).then(() => {
     if (!el.isConnected) return;
-    draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
+    if (width() > 0) draw(true); // not shown by now: it is drawn when there is room for it again
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
     let wait = 0;
-    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(false, true); }, 90); });
+    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); }, 90); });
     measure.observe(el);
   });
 }

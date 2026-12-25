@@ -403,7 +403,7 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
   /* And what is nothing but its colour: a box that is ticked, the cloth of a book, the chapters that are read, the days you wrote. */
   .md-box { forced-color-adjust: none; --ink: CanvasText; --ink-soft: CanvasText; --leaf: Canvas; --ground-ink: CanvasText; --ground-soft: CanvasText; --ground: Canvas; }
   .det-cloth button, .fi-cloth { forced-color-adjust: none; border: 1px solid CanvasText; }
-  :is(.eg, .lvs, .fe, .eg-line) :is(i, u) { forced-color-adjust: none; --thread: CanvasText; --ground-ink: CanvasText; --ground-soft: CanvasText; --accent: Highlight; --eg-tone: CanvasText; }
+  :is(.eg, .lvs, .wh, .fe, .eg-line) :is(i, u) { forced-color-adjust: none; --thread: CanvasText; --ground-ink: CanvasText; --ground-soft: CanvasText; --accent: Highlight; --eg-tone: CanvasText; }
   .press-tick { background: CanvasText !important; forced-color-adjust: none; }
   .pa-bead::before { forced-color-adjust: none; --bead: CanvasText; --ground: Canvas; }
 }
