@@ -66,6 +66,27 @@ const checks = [
     await p.evaluate(() => AX.state.page.view.focus()); await p.keyboard.press('Shift+F3'); await there(1); await p.keyboard.press('F3'); await there(2); await p.keyboard.press('Control+Shift+g'); await there(1);
     await p.keyboard.press('Control+f'); await p.waitForSelector(ROW); await p.dblclick(ROW + ' >> nth=2'); await p.waitForFunction((s) => !document.querySelector(s), PANEL); await there(3); equal(await p.evaluate(() => AX.state.page.view.hasFocus), true, 'pressed twice, it goes there');
   }),
+  () => check('what is not in the manuscript is looked for everywhere from there, with the same words, and Escape brings you back', async () => {
+    const { p } = await open([['One', 'A gull.']]), far = p.locator(PANEL + ' .pp-far'); await put(p, 'A gull'); await p.keyboard.press('Control+f'); equal(await far.isVisible(), false, 'nothing asked yet'); await p.keyboard.type('gull'); await p.waitForSelector(ROW); equal(await far.isVisible(), false, 'it is in it');
+    await p.keyboard.type(' lantern '); await far.waitFor(); equal(await p.textContent(PANEL + ' .pp-count [role=status]'), 'Not in it');
+    for (let i = 0; i < 9 && !(await far.evaluate((e) => e === document.activeElement)); i++) await p.keyboard.press('Tab'); await p.keyboard.press('Enter'); await until(() => p.evaluate(() => [document.activeElement.getAttribute('aria-label') || document.activeElement.placeholder, document.activeElement.value]), ([a, b]) => a === 'Search' && b === 'gull lantern', 'Search, with the words');
+    await p.keyboard.press('Escape'); await closed(p); equal(await before(p), 'A gull', 'where you were');
+  }),
+  () => check('the line under the longest chapter ends where its number ends, and no line leaves the names', async () => {
+    const { p } = await open([['The Weighbridge at the End of the Road', 'word '.repeat(1200)], ['Two', 'word '.repeat(90)], ['Three', '']]); await contents(p);
+    for (const [width, theme] of [[1280, 'mordant'], [1920, 'glossa'], [1000, 'selvedge']]) {
+      await p.setViewportSize({ width, height: 800 }); await p.evaluate((x) => AX.userSetTheme(x), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
+      await until(() => p.$$eval(ROW + '.chapter', (l) => l.map((e) => { const r = (s) => e.querySelector(s).getBoundingClientRect(), a = r('.pp-rule'), b = r('.pp-t'), c = r('.pp-w'); return [a.left - b.left, a.right - c.right, a.top - b.bottom].map(Math.round); })), (x) => x.length === 3 && x.every(([a, b, c]) => Math.abs(a) <= 1 && Math.abs(b) <= 1 && c >= 0 && c < 10), theme + ' at ' + width);
+    }
+  }),
+  () => check('among many chapters you go to one by its number or by letters of its name, in Contents and in Search', async () => {
+    const names = ['Low Water', 'Rope', 'The Auction', 'Émigrés', 'Rain', '', 'The Letter', 'Fog', 'Slack', 'The Left Hand', 'Flood', 'Rain Again'], { p } = await open(names.map((n, i) => [n, 'Words of ' + (i + 1) + '.'])), on = (want) => until(() => p.evaluate((s) => document.querySelector(s)?.innerText.replace(/\s+/g, ' ').trim(), ROW + '[aria-selected=true]'), (x) => x?.startsWith(want), want), pause = () => p.waitForTimeout(1100);
+    await contents(p); await p.keyboard.type('12'); await on('12 Rain Again'); await pause(); await p.keyboard.type('auc'); await on('3 The Auction'); await pause(); await p.keyboard.type('emi'); await on('4 Émigrés'); await pause(); await p.keyboard.type('the l'); await on('7 The Letter'); await p.keyboard.type('ef'); await on('10 The Left Hand'); await pause();
+    await p.keyboard.type('r'); await on('12 Rain Again'); await p.keyboard.type('r'); await on('2 Rope'); await p.keyboard.type('r'); await on('5 Rain'); await pause(); await p.keyboard.type('99'); await on('9 Slack'); await pause(); await p.keyboard.type('zz'); await on('9 Slack');
+    equal((await doc(p)).includes('auc'), false, 'nothing of it is written'); await p.keyboard.press('Escape'); await closed(p); equal(await p.evaluate(() => AX.state.page.view.state.selection.main.head < 40), true, 'Escape brings you back');
+    const first = async (q) => { await p.keyboard.press('Control+k'); await p.keyboard.type(q); await p.waitForSelector('.fi-list[aria-busy=false]'); const x = await p.$$eval('#finder .fi-hit', (l) => l.map((r) => r.innerText.replace(/\s+/g, ' ').trim())); return x; };
+    ok((await first('chapter 3')).some((x) => x === 'The Auction Chapter 3, Harbours'), 'in Search'); await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.endsWith('/03'));
+  }),
   () => check('the numbers at the foot are whole in every window, and those of today stay longest', async () => {
     const { p } = await open([['The Weighbridge at the End of the Road', Array.from({ length: 1200 }, (_, i) => 'word' + i).join(' ')]]); await contents(p); const field = '.pp-goal[aria-label="Words you want in a day"]'; await p.fill(field, '1500'); await p.locator(field).blur(); await p.keyboard.press('Escape'); await p.waitForFunction(() => /today$/.test(document.querySelector('.read-n').textContent));
     let less = 0; for (const width of [1600, 1360, 1280, 1200, 1140, 1080, 1020, 960, 900]) {

@@ -3,7 +3,7 @@
 // every command has one key and is listed, and what you choose in Settings is still chosen when you come back.
 import fs from 'node:fs';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT, dressAll } from './ui-harness.mjs';
 import { brokenWords } from './narrow.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -24,6 +24,7 @@ try {
   await open(page, '#library', '&theme=mordant&light=day');
 
   await runner.check('the bar says the same nine words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
+    await dressAll(page);
     for (const width of [900, 1024, 1280, 1920, 2560]) {
       await page.setViewportSize({ width, height: 800 });
       const wrong = await page.evaluate(async (list) => {
@@ -123,6 +124,7 @@ try {
       await page.setViewportSize({ width: 620, height: 800 });
       const cut = await page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r)); return [...document.querySelectorAll('.tool, #stamp > *')].filter((e) => e.offsetWidth).filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map((e) => e.textContent); }); // the bar fits itself with the frame after the window's new size
       ok(!cut.length, `in a narrow window these are out of reach: ${cut.join(', ')}`);
+      await dressAll(page);
       for (const width of [900, 1024, 1280, 1920]) {
         await page.setViewportSize({ width, height: 800 });
         const wrong = await page.evaluate(async (list) => {
@@ -234,6 +236,9 @@ try {
     await open(page, '#settings/look'); await page.locator('.set-nav .on').focus();
     for (const part of ['agents', 'archive', 'backup', 'keys']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
     ok(/Back/.test(await page.locator('.set-sheet').innerText()), 'Back is missing from the keys');
+    const close = await page.evaluate(async () => { const { themeOrder, wear } = await import('./js/themes.js'), { theme, light } = document.documentElement.dataset, out = [];
+      for (const id of themeOrder) { await wear(id, light); await document.fonts.ready; for (const dd of document.querySelectorAll('.set-sheet dd')) { const at = [...dd.querySelectorAll('i')].map((i) => i.getBoundingClientRect()), size = parseFloat(getComputedStyle(dd).fontSize); if (at.some((r, i) => i && r.left - at[i - 1].right < size * .5)) out.push(`${id}: ${dd.textContent} runs together`); if (at[0].left < dd.closest('section').getBoundingClientRect().left - 1) out.push(`${id}: ${dd.textContent} reaches out of its column`); } }
+      await wear(theme, light); return out; }); ok(!close.length, close.join('; '));
     await open(page, '#settings/look'); await page.locator('.look[data-id="mordant"]').click(); const before = await page.locator('#ornament').innerHTML();
     await page.locator('.look[data-id="tacet"]').click(); ok(before !== await page.locator('#ornament').innerHTML(), 'the ornament of the old theme is still there');
     await page.locator('.look[data-id="mordant"]').click();
