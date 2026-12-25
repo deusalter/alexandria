@@ -27,32 +27,34 @@ export function leaves(title, text) {
   return pages;
 }
 
-const known = new WeakMap(), bodyOf = (c) => String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
+const known = new WeakMap();
+export const bodyOf = (c) => String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
 const pagesOf = (c) => { const text = bodyOf(c), k = known.get(c); if (k?.text === text && k.title === c.title) return k.pages; const pages = leaves(c.title || '', text); known.set(c, { text, title: c.title, pages }); return pages; };
 export const nameOf = (c) => plain(c.title || '').trim();
 /** Where a place in a chapter's words is counted from the line of its name, as the Studio keeps it. */
 export const placeIn = (c, from) => ({ n: c.n, kind: 'chapter', at: markOf('chapter', c.n).length + String(c.title || '').length + 1 + from });
 
-// width, the size of a page -> every page with its place, and how high it all is.
+// width, the size of a page -> every page with its place, and how high it all is. A chapter that is not long stays together in one row.
 function lay(chapters, width, w) {
   const tall = w * TALL, gap = Math.max(2, w * .16), apart = Math.max(4, w * .62), down = Math.max(5, w * .34), out = []; let x = 0, y = 0;
-  chapters.forEach((c, i) => { if (x) x += apart - gap; pagesOf(c).forEach((p, k) => { if (x + w > width + .5) { x = 0; y += tall + down; } out.push({ c, i, k, p, x, y }); x += w + gap; }); });
+  chapters.forEach((c, i) => { const pages = pagesOf(c), long = pages.length * (w + gap) - gap; if (x) { x += apart - gap; if (long < width * .4 && x + long > width + .5) { x = 0; y += tall + down; } } pages.forEach((p, k) => { if (x + w > width + .5) { x = 0; y += tall + down; } out.push({ c, i, k, p, x, y }); x += w + gap; }); });
   return { all: out, w, tall, high: y + tall };
 }
-/** The largest pages with which all of them fit: works: [chapters], room: what their pages may take up in height. */
-export function fitting(works, width, room, u = 1) { for (const s of SIZES) { const w = s * u; if (w < width && works.reduce((n, c) => n + lay(c, width, w).high, 0) <= room) return w; } return SIZES.at(-1) * u; }
+/** One size for all of them, so that long looks long: the largest with which the first fits the window whole, and the others do not go on for ever. */
+export function fitting(works, width, room, u = 1) { for (const s of SIZES) { const w = s * u; if (w < width && lay(works[0], width, w).high <= room && works.reduce((n, c) => n + lay(c, width, w).high, 0) <= room * 2.6) return w; } return SIZES.at(-1) * u; }
 
-// o: { chapters, name, kept: your place { n, at }, open(chapter, from), said(chapter): which one it is about }
+// o: { chapters, name, kept: your place { n, at }, open(chapter, from), said(chapter or null): which one it is about }
 export function laid(o) {
-  const paper = h('canvas', { 'aria-hidden': 'true' }), el = h('div', { class: 'laid-out', role: 'listbox', tabindex: '0', 'aria-label': 'Chapters of ' + o.name }, paper);
+  const paper = h('canvas', { 'aria-hidden': 'true' }), mark = h('b', { hidden: true }), el = h('div', { class: 'laid-out', role: 'listbox', tabindex: '0', 'aria-label': 'Chapters of ' + o.name }, paper, mark);
   let set = null, on = 0, over = null, late = 0; const yours = Math.max(0, o.chapters.findIndex((c) => c.n === o.kept?.n)); on = yours;
   const here = () => { const c = o.chapters[yours], at = c && o.kept ? o.kept.at - placeIn(c, 0).at : -1; return at < 0 ? null : set.all.filter((x) => x.i === yours && x.p.from <= at).at(-1); };
-  function choose(i) { on = Math.max(0, Math.min(o.chapters.length - 1, i)); for (const x of el.querySelectorAll('[role=option]')) x.setAttribute('aria-selected', String(+x.dataset.i === on)); el.setAttribute('aria-activedescendant', `${o.id}-${on}`); o.said(o.chapters[on]); }
+  function choose(i) { on = Math.max(0, Math.min(o.chapters.length - 1, i)); for (const x of el.querySelectorAll('[role=option]')) x.setAttribute('aria-selected', String(+x.dataset.i === on)); el.setAttribute('aria-activedescendant', `${o.id}-${on}`); tell(); }
+  const tell = () => o.said(over || o.kept || document.activeElement === el ? o.chapters[on] : null);
   function place(width, w) {
     set = lay(o.chapters, width, w); el.style.height = set.high + 'px'; const runs = [];
     for (const x of set.all) { const r = runs.at(-1); if (r && r.i === x.i && r.y === x.y) r.to = x.x + w; else runs.push({ i: x.i, y: x.y, x: x.x, to: x.x + w }); }
     const boxes = o.chapters.map((c, i) => h('div', { role: 'option', id: `${o.id}-${i}`, 'data-i': i, 'aria-label': [nameOf(c) || 'Chapter ' + (i + 1), `${set.all.filter((x) => x.i === i).length} pages`].join(', ').replace(/\b1 pages$/, '1 page'), 'aria-selected': 'false' }, runs.filter((r) => r.i === i).map((r) => h('i', { style: `left:${r.x}px;top:${r.y}px;width:${r.to - r.x}px;height:${set.tall}px` }))));
-    el.replaceChildren(paper, ...boxes); choose(on); draw();
+    el.replaceChildren(paper, ...boxes, mark); point(null); choose(on); draw();
   }
   function draw() {
     if (!set || !el.isConnected) return; const width = el.clientWidth, dpr = Math.min(2, window.devicePixelRatio || 1), up = Math.ceil(set.w * .16) + 2; paper.width = Math.round((width + 8) * dpr); paper.height = Math.round((set.high + up + 8) * dpr); paper.style.cssText = `width:${width + 8}px;height:${set.high + up + 8}px;top:${-up}px`;
@@ -70,13 +72,13 @@ export function laid(o) {
       });
     }
     g.globalAlpha = 1; if (mine) { g.fillStyle = red; const b = Math.max(2, w * .1); g.fillRect(mine.x + w * .74, mine.y - w * .14, b, tall * .34); }
-    if (over) { g.strokeStyle = red; g.lineWidth = 2; g.strokeRect(over.x, over.y, w, tall); }
   }
   const later = () => { cancelAnimationFrame(late); late = requestAnimationFrame(draw); };
   const under = (e) => { const b = el.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, g = set.w * .08; return set?.all.find((p) => x >= p.x - g && x <= p.x + set.w + g && y >= p.y && y <= p.y + set.tall) || null; };
-  el.addEventListener('pointermove', (e) => { const p = under(e); el.classList.toggle('on', !!p); if (p === over) return; over = p; if (p && p.i !== on) choose(p.i); later(); });
-  el.addEventListener('pointerleave', () => { over = null; choose(yours); later(); });
+  function point(p) { over = p; mark.hidden = !p; el.classList.toggle('on', !!p); if (p) mark.style.cssText = `left:${p.x}px;top:${p.y}px;width:${set.w}px;height:${set.tall}px`; }
+  el.addEventListener('pointermove', (e) => { const p = under(e); if (p === over) return; point(p); if (p) choose(p.i); else tell(); });
+  el.addEventListener('pointerleave', () => { point(null); choose(yours); }); el.addEventListener('focus', tell); el.addEventListener('blur', () => { choose(yours); });
   el.addEventListener('click', (e) => { const p = under(e); if (p) o.open(p.c, p.p.from); });
-  el.addEventListener('keydown', (e) => { const to = { ArrowRight: on + 1, ArrowDown: on + 1, ArrowLeft: on - 1, ArrowUp: on - 1, Home: 0, End: Infinity }[e.key]; if (e.ctrlKey || e.metaKey || e.altKey) return; if (to !== undefined) { e.preventDefault(); e.stopPropagation(); choose(to); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const c = o.chapters[on]; if (on === yours && o.kept) o.open(c, null); else o.open(c, 0); } });
+  el.addEventListener('keydown', (e) => { const to = { ArrowRight: on + 1, ArrowDown: on + 1, ArrowLeft: on - 1, ArrowUp: on - 1, Home: 0, End: Infinity }[e.key]; if (e.ctrlKey || e.metaKey || e.altKey) return; if (to !== undefined) { e.preventDefault(); e.stopPropagation(); choose(to); el.querySelector('[aria-selected=true] i')?.scrollIntoView({ block: 'nearest' }); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const c = o.chapters[on]; if (on === yours && o.kept) o.open(c, null); else o.open(c, 0); } });
   return { el, place, draw: later };
 }
