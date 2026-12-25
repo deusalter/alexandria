@@ -2,8 +2,8 @@
    Every sitting in a manuscript begins with a version, and the history has a copy of your pages from each day: what was not in the text
    the day began with was written today. When that cannot be told, the page stands as it did in the morning. */
 import { api } from './archive.js';
-import { sentences } from '../desk/sentences.js';
 import { dayOf, finished, lengthOf, near, starred, yoursAt } from './morning.js';
+import { key, keysOf, print, said } from './said.js';
 import { store } from './store.js';
 
 const FEW = 40; // words: with fewer it is a correction, not something to read again
@@ -16,8 +16,8 @@ function usualEnd(days) {
 }
 const begins = now => { const d = new Date(now); d.setHours(d.getHours() - 4); d.setHours(4, 0, 0, 0); return +d; };
 
-const NONE = { here: '', all: '' };
-/** The text as it stood when the day began: { here, all }, the chapter, note or day itself, and with it all the rest of its manuscript. Null when it cannot be told, or when it is not evening yet. */
+const NONE = { here: [], all: [] };
+/** The sentences of the text as it stood when the day began: { here, all }, those of the chapter, note or day itself, and with them all the rest of its manuscript. Null when it cannot be told, or when it is not evening yet. */
 async function stood(from, now) {
   const day = dayOf(now), since = begins(now), later = v => Date.parse(v.at) >= since;
   if (from.ms) {
@@ -27,25 +27,26 @@ async function stood(from, now) {
     if (told.before === 0 && told.days.length && told.days.every(d => d.day >= day)) return NONE; // begun today
     const first = versions.filter(later).at(-1); // the newest comes first
     const texts = first && (await api('GET', `${at}/versions/${encodeURIComponent(first.id)}`)).texts;
-    return texts ? { here: texts[String(from.n).padStart(2, '0')]?.text || '', all: Object.values(texts).map(t => t.text).join('\n\n') } : null;
+    const keys = text => said(yoursAt(text)[0]).map(s => key(s.words));
+    return texts ? { here: keys(texts[String(from.n).padStart(2, '0')]?.text || ''), all: keys(Object.values(texts).map(t => t.text).join('\n\n')) } : null;
   }
   if (hour(now) < EIGHT) return null;
-  const did = how => (store.get('notes.today', null) || []).some(x => x.how === how && x.at >= since && x.id === (from.path || from.day)); // mind/folders.js
-  if (did('came')) return null;
-  if (from.date === day || did('begun')) return NONE; // the page of today in your Daybook, or a note begun today
+  const today = (store.get('notes.today', null) || []).filter(x => x.at >= since && x.id === (from.path || from.day)); // mind/folders.js
+  if (today.some(x => x.how === 'came')) return null;
+  if (from.date === day || today.some(x => x.how === 'begun')) return NONE; // the page of today in your Daybook, or a note begun today
   const page = from.path ? 'path=' + encodeURIComponent('memory/notes/' + from.path) : 'ref=' + encodeURIComponent(from.day);
-  const copies = (await api('GET', '/api/history/page?' + page)).versions.filter(v => v.source === 'snapshot');
-  const was = copies.find(v => !later(v)) || copies.at(-1); // the last from before today: the copy of today may be made when you have begun to write
-  const text = was && (await api('GET', `/api/history/page/version?${page}&versionId=${encodeURIComponent(was.id)}`)).text;
-  return text == null ? null : { here: text, all: text };
+  const copies = (await api('GET', '/api/history/page?' + page)).versions.filter(v => v.source === 'snapshot'); // the newest comes first
+  const first = copies.filter(later).at(-1), before = copies.find(v => !later(v));
+  const read = async v => keysOf((await api('GET', `/api/history/page/version?${page}&versionId=${encodeURIComponent(v.id)}`)).text || '');
+  // Neither copy need be what the day began with: that of today may be made when you have begun to write, and the one before lacks what you
+  // wrote after it. So the prints of the sentences are kept when you first write in a note that day, and the copies only say what they were.
+  const kept = today.find(x => x.how === 'stood')?.prints;
+  if (!kept) { const all = first || before ? await read(first || before) : null; return all && { here: all, all }; }
+  const known = new Map((await Promise.all([first, before].filter(Boolean).map(read))).concat([keysOf(from.body)]).flat().map(k => [print(k), k]));
+  const all = kept.split(' ').filter(Boolean).map(p => known.get(p) ?? '\n' + p); // no sentence has a line break in it
+  return !copies.length && all.some(k => k[0] === '\n') ? null : { here: all, all }; // put right, perhaps, and nothing tells
 }
 
-/** The sentences of a text with their places in it, each with the number of its paragraph. */
-const said = text => [...text.matchAll(/[^\n]+/g)].flatMap((line, par) => {
-  const mark = /^\s*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?/.exec(line[0])[0].length, start = line.index + mark;
-  return sentences(line[0].slice(mark)).map(([a, b]) => ({ par, start, from: start + a, to: start + b, words: line[0].slice(mark + a, mark + b) }));
-}).filter(s => /[\p{L}\p{N}]/u.test(s.words));
-const key = words => words.replace(/\[[\^@][^\]\n]*\]/g, '').replace(/[\s*_]+/g, ' ').trim().toLowerCase();
 /** Whether one sentence is another one put right: most of its words are the same. */
 function putRight(a, b) {
   const [x, y] = [a, b].map(s => s.match(/[\p{L}\p{N}]+/gu) || []), left = [...y];
@@ -76,8 +77,8 @@ function stayed(now, was, all) {
     { apart, runs: [{ words, old, at }] }. old: it was there before, and you went on from it. at: the caret. apart: between it and the one above stands something older. */
 export async function writtenToday(from, now = new Date()) {
   const was = await stood(from, now); if (was == null) return null;
-  const yours = (text, at) => { const [words, to] = yoursAt(text, at); return [from.ms ? words : starred(words), to]; }, keys = text => said(yours(text)[0]).map(s => key(s.words));
-  const [text, at] = yours(from.body, from.at ?? from.body.length), all = said(text), old = stayed(all.map(s => key(s.words)), keys(was.here), keys(was.all)), rows = all.map((s, i) => ({ ...s, i, old: old[i], n: lengthOf(s.words) }));
+  const yours = (text, at) => { const [words, to] = yoursAt(text, at); return [from.ms ? words : starred(words), to]; };
+  const [text, at] = yours(from.body, from.at ?? from.body.length), all = said(text), old = stayed(all.map(s => key(s.words)), was.here, was.all), rows = all.map((s, i) => ({ ...s, i, old: old[i], n: lengthOf(s.words) }));
   if (rows.reduce((n, s) => n + (s.old ? 0 : s.n), 0) < FEW) return null;
   const stand = rows.filter((s, i) => !s.old || (rows[i + 1]?.par === s.par && !rows[i + 1].old)), here = stand.findIndex(s => at >= s.from && at <= s.to), last = here < 0 ? stand.length - 1 : here;
   return most => {
