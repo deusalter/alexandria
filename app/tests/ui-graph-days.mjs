@@ -86,6 +86,23 @@ try {
     await page.context().close();
   });
 
+  await runner.check('another theme goes on from where it was, and a day that is not there is none', async () => {
+    const page = await open('graph/days?d=1999-01-01', 'no-preference');
+    const now = () => page.evaluate(() => document.querySelector('#graph-host iframe:not([hidden])')?.contentWindow.moments?.filter(at => at !== null) || []);
+    await page.waitForFunction(() => document.querySelector('.gd-play')?.textContent === 'Stop');
+    must((await page.evaluate(() => location.hash)) === '#graph/days', 'the address keeps a day that is not there');
+    let was = 0;
+    for (const end = Date.now() + PATIENCE; was < 1 && Date.now() < end; await page.waitForTimeout(50)) was = (await now()).at(-1) || 0;
+    must(was >= 1 && was < 3, `it does not play: ${was}`);
+    await page.evaluate(() => (window.first = document.querySelector('.gdays')));
+    await key(page, 't');
+    await page.waitForFunction(() => document.querySelector('.gdays') && document.querySelector('.gdays') !== window.first && document.querySelector('.gd-date').textContent);
+    let next = null;
+    for (const end = Date.now() + PATIENCE; next === null && Date.now() < end; await page.waitForTimeout(50)) next = (await now()).find(at => at !== 0) ?? null;
+    must(next >= was, `it was at ${was} and began again at ${next}`);
+    await page.context().close();
+  });
+
   const page = await open('graph/days');
   await runner.check('where nothing is to move it stands on the last day, and plays only when asked', async () => {
     await stands(page, DAYS[2]);
@@ -116,6 +133,29 @@ try {
     await key(page, 'Escape');
     await page.waitForFunction(() => !document.querySelector('.gc')?.getClientRects().length);
     must((await date(page)) === '2 April 2025', 'another day');
+  });
+
+  await runner.check('Home is the last day and End the first, and Space presses what the keyboard is on', async () => {
+    await key(page, 'End');
+    await stands(page, DAYS[0]);
+    await key(page, 'Home');
+    await stands(page, DAYS[2]);
+    await page.focus('.gd-names button');
+    await key(page, ' ');
+    await page.waitForFunction(() => /Datums/.test(document.querySelector('.gc h2')?.textContent || ''));
+  });
+
+  await runner.check('what is chosen is there on the day: its card goes with it, and what came later shows its own day', async () => {
+    await page.locator('.gd-edge [role=option]').last().click();
+    await stands(page, DAYS[0]);
+    await page.waitForFunction(() => !document.querySelector('.gc')?.getClientRects().length);
+    await page.evaluate(() => document.querySelector('#graph-host iframe').contentWindow.postMessage({ type: 'graph.control', op: 'go', id: 'w-datums' }, location.origin));
+    await stands(page, DAYS[2]);
+    await page.waitForFunction(() => /Datums/.test(document.querySelector('.gc h2')?.textContent || ''));
+    await key(page, 'Escape');
+    await page.waitForFunction(() => !document.querySelector('.gc')?.getClientRects().length);
+    await page.locator('.gd-edge [role=option]').nth(1).click();
+    await stands(page, DAYS[1]);
   });
 
   await runner.check('its address finds the day again', async () => {
@@ -150,12 +190,12 @@ try {
       return [
         pace([1, 40, 1]),
         sum(pace(Array(2000).fill(3))),
-        cameOn([thing('c', 'chapter', 0, 9), thing('n', 'note', 1, 1), thing('w', 'work', 0, 1), thing('m', 'note', 1, 5)]).map(n => n.id),
+        cameOn([thing('c', 'chapter', 0, 9), thing('n', 'note', 1, 1), thing('w', 'work', 0, 1), thing('m', 'note', 1, 5), thing('h', 'hypothesis', 1, 9)]).map(n => n.id),
       ];
     });
     must(few[1] > few[0] * 2, `a full day: ${few}`);
     must(few[0] + few[1] + few[2] >= 7 && many <= 45.001, `all of them: ${few}, ${many}`);
-    must(order.join() === 'w,m,n', `the order: ${order}`);
+    must(order.join() === 'w,m,n,h', `the order: ${order}`);
   });
 
   await runner.check('with no known day it says so, and there is nothing to play', async () => {

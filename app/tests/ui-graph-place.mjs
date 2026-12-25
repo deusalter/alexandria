@@ -366,6 +366,21 @@ try {
     await key('Escape');
     await opens(false);
     await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
+    // Asked for in Search, it gives the keyboard to the Graph; and what agents changed lies before it, and closes first.
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => document.activeElement?.closest('#finder'));
+    await page.keyboard.type('graph’s legend');
+    await page.waitForFunction(() => /legend/.test(document.querySelector('#finder [role=option][aria-selected=true]')?.textContent || ''));
+    await page.keyboard.press('Enter');
+    await opens(true);
+    await key('h');
+    await page.waitForFunction(() => !document.getElementById('hand').hidden);
+    await key('Escape');
+    await page.waitForFunction(() => document.getElementById('hand').hidden);
+    await opens(true);
+    await key('Escape');
+    await opens(false);
+    await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
     // Left open, it is closed when you come back.
     await key('l');
     await opens(true);
