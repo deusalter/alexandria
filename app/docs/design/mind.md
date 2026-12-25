@@ -84,6 +84,19 @@ A question is asked beside the thing it is about, and the answer comes back ther
 - *Open out* sets the dialogue beside the page it is about. The last answer begins level with the words, tied to them by a thread, and grows downwards, so nothing you are reading moves.
 - An answer appears as it is written. It can always be stopped, and what had arrived is kept.
 
+## Errands
+
+A question that needs whole books read goes off with an agent, and you go on.
+
+- **Sending.** *Errand* stands under the line you write on, for a first question. The slip says what is read (this book, one of your shelves, or *Some books…*, chosen from the pile), then in one line how many calls, whose, and how many at most. Nothing goes before *Send off*. You stay where you are.
+- **While it reads**, its page has a stroke for every chapter of every book: faint, then in the agent's colour once read, and the one it is at is tall. Beside it where it is, in words you can check: *Walden, 7 of 20 chapters*. Never a share of a hundred. What it finds comes in at the top, with its passage open. *Stop* is one press.
+- **When it is back**, the claims stand under your question, one after the other, in the agent's hand. The chosen one is set as a thought is in a discovery, and a thread runs from it to its words, lifted out of the page of the book. The strokes of the chapters it rests on stand up. `[` and `]` go from claim to claim, the arrows from passage to passage.
+- *Take* (`K`) puts the claim into the margin of the book, signed, with the way back to the errand. *Leave* (`X`) strikes it through. *Undo* takes back either.
+- **A claim without a passage** has a dotted line under it and the words *No passage*. It is not hidden, and it cannot be taken.
+- Below the claims: what else it noted, which chapters it did not read, and what reading them would cost.
+- **All of them** are on one page: running, waiting, back. One you have not looked at yet has a mark, and Discoveries says how many there are. No window opens and nothing sounds.
+- **None:** the name of the page, and *Send an agent off*.
+
 ## The hand
 
 An agent may rearrange what you see. It may not change your words or a book's, and it cannot hide that it was there.
@@ -103,6 +116,8 @@ Five things people will ask for more than once:
 | "Just show me the argument" | `page.fold` | The chapter with all but the paragraphs that carry it folded to thin lines. Pressing a line opens it |
 | "Shelve these by what they are about" | `library.group` | The Library in named groups |
 | "Lay out what I need for chapter three" | `desk.set` | The draft, and beside it a pile of leaves: the notes and passages it needs. One is open; of the others you see the book and the first line. A leaf's head opens its book beside the draft, at the words, in place of the pile; *Quote* sets the words into the draft with their source |
+| "Lead this morning with the lake" | `morning.compose` | Today's morning page, led by what was asked for |
+| "I want ninety thousand words by March" | `draft.aim` | The target beside your manuscript, as if you had set it. Step back gives you your own again; changing any of it makes it yours |
 
 An agent that cannot do what was asked says so in one sentence and changes nothing.
 

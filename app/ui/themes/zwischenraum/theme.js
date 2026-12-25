@@ -22,6 +22,7 @@ kit.registerTheme({
   graph: 'murmuration',
   reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose.',
   slots: {
+    strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Tafel B: every run of books is a photograph pinned to the cloth, with a typed caption.
     shelf(el, ctx) {
       kit.stand(el, ctx, {

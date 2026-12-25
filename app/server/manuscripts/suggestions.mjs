@@ -38,10 +38,12 @@ export async function settleSuggestions(archiveDir, id, states) {
 // ---- what is sent ----
 const plain = (t) => t.replace(/\r\n?/g, '\n');
 // Whose words are not the writer's own, or are signs with a meaning: no change may touch these.
+// Words in quotation marks, whichever, right before their source; a stop may stand between the two.
+const QUOTED = /(?:“[^”\n]*”|„[^“”\n]*[“”]|«[^»\n]*»|»[^«\n]*«|"[^"\n]*")[*_]{0,3}[.,;:!?…]{0,3}(?=\s*(?:\[[^[\]\n]*@|<!--\s*ax-quote))/g;
 function guarded(text) {
   const out = []; const add = (re, from = () => 0) => { for (const m of text.matchAll(re)) out.push([m.index + from(m), m.index + m[0].length]); };
   out.push(...hiddenIn(text));   // a picture stays; its caption is words
-  add(HELD); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(/“[^”\n]*”(?=\s*(?:\[[^[\]\n]*@|<!--\s*ax-quote))/g); add(/[\uE000-\uE0FF]/g); return out;
+  add(HELD); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(QUOTED); add(/[\uE000-\uE0FF]/g); return out;
 }
 // Pieces of whole paragraphs, each short enough to be answered soon: [[from, to]].
 export function piecesOf(text, from = 0, to = text.length) {
@@ -85,7 +87,9 @@ export function proposal(raw, text, from, to) {
   if (list.some((r) => /\[\^|\[[^\]]*@/.test(r.insert))) return null;                 // no source and no footnote is made up
   // Only as much as changes is kept, so that two changes in a sentence do not stand in each other's way.
   let x = list[0].from, y = list.at(-1).to; const wide = (n) => /[\p{L}\p{N}]/u.test(mine[n] || '');
-  if (x === y) { while (x > 0 && !wide(x - 1)) x--; while (x > 0 && wide(x - 1)) x--; if (x === y) { while (y < mine.length && !wide(y)) y++; while (y < mine.length && wide(y)) y++; } }
+  // Something new holds on to the word before it, or to the whole of a footnote's number or a source, never to a part of one.
+  const whole = () => held.find(([p, q]) => p < a + x && a + x <= q);
+  if (x === y) { while (x > 0 && !wide(x - 1) && !whole()) x--; if (whole()) x = Math.max(0, whole()[0] - a); else while (x > 0 && wide(x - 1)) x--; if (x === y) { while (y < mine.length && !wide(y)) y++; while (y < mine.length && wide(y)) y++; } }
   const cut = list.map((r) => ({ ...r, from: r.from - x, to: r.to - x })), kept = anchor(text, a + x, a + y); if (!kept.words) return null;
   return { kind: tidy(raw.kind, 24).toLowerCase(), why: tidy(raw.why, 140), ...kept, instead: reworded(kept.words, cut) };
 }
@@ -119,9 +123,9 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     };
     const one = async (j) => {
       const prompt = promptFor({ agent, ask, title: manuscript.title, chapter: j.c.title, text: j.item.text, before: j.before, after: j.after }); let last = Promise.resolve(), wrong = null;
-      await recordOutbound(archiveDir, { agent, purpose: 'suggestions', place: 'studio', items: [{ ...j.item, text: [j.before, j.item.text, j.after].filter(Boolean).join('\n\n') }], promptChars: ask.length });
+      const sent = await recordOutbound(archiveDir, { agent, purpose: 'suggestions', place: 'studio', items: [{ ...j.item, text: [j.before, j.item.text, j.after].filter(Boolean).join('\n\n') }], promptChars: ask.length });
       const take = objectsIn((o) => { for (const x of Array.isArray(o.suggestions) ? o.suggestions : [o]) { if (x.none) continue; const p = proposal(x, j.text, j.from, j.to); if (!p) { dropped++; continue; } last = last.then(() => keep(j, p)).catch((e) => { wrong ||= e; }); } });
-      try { await streamAgentReply({ agent, prompt, typed: ask, archiveDir, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong;
+      try { await streamAgentReply({ agent, prompt, typed: ask, archiveDir, outboundId: sent.id, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong;
     };
     try {
       await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (todo.length && !stop.signal.aborted) { const j = todo.shift(); try { await one(j); done++; tell('read', { n: j.c.n, done }); } catch (e) { if (stop.signal.aborted && !signal?.aborted) return; failed ||= e; stop.abort(); } } }));

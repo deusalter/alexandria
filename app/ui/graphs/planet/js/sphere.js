@@ -3,8 +3,9 @@
 // that keep to high ground between massifs and cross at a real pass. Everything is in directions (unit vectors): no
 // latitude/longitude grid anywhere, so there is no seam and no pole.
 import { SCALES, MinHeap } from './layout.js';
+import { FIRST_YEAR } from '../../years.js';
 
-export const Y0 = 2011, NY = 16;
+export const Y0 = FIRST_YEAR, NY = 16;
 export const MARGIN = 0.06;   // each cube face is drawn a little past its edge, so filtering never runs off it
 
 // the six faces of the cube: normal n and two axes s, t (the face's uv)

@@ -28,6 +28,8 @@ const KNOWN_BROWSER_SUITES = new Set([
   'studio-draft.mjs',
   'studio-editor.mjs',
   'studio-footnotes.mjs',
+  'studio-copy.mjs',
+  'studio-paste.mjs',
 ]);
 
 const BROWSER_SOURCE_RE =

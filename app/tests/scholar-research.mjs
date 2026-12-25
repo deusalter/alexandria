@@ -102,7 +102,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
       page: '275a',
     });
 
-    assert.equal(copied.quotation.id, 'q-001');
+    assert.match(copied.quotation.id, /^q-\d{16}$/); const firstId = copied.quotation.id;
     assert.equal(copied.quotation.workId, 'w-phaedrus');
     assert.equal(copied.quotation.blockId, 't-phaedrus-1:1');
     assert.equal(copied.quotation.page, '275a');
@@ -126,7 +126,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
     assert.equal(prePrefixed.citation, '[@plato-phaedrus, p. 12]');
 
     // Clicking the quotation resolves directly to #reader/<textId>?at=<blockId>
-    const resolvedById = await resolveQuotationTarget(archiveDir, 'q-001');
+    const resolvedById = await resolveQuotationTarget(archiveDir, firstId);
     assert.equal(resolvedById.exists, true);
     assert.equal(resolvedById.route, '#reader/t-phaedrus-1?at=t-phaedrus-1:1');
     assert.equal(resolvedById.page, '275a');
@@ -139,7 +139,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
     const mdExact = `<!-- note to self: expand intro -->\nPlato warns ${copied.markdown}\n`;
     const markers = parseQuotationMarkers(mdExact);
     assert.equal(markers.length, 1);
-    assert.equal(markers[0].id, 'q-001');
+    assert.equal(markers[0].id, firstId);
 
     const checkExact = await verifyQuotations(archiveDir, { markdown: mdExact });
     assert.equal(checkExact.ok, true);
@@ -174,7 +174,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
 
     // Delete moves quotation to trash AND never reuses the deleted ID
     assert.equal((await listQuotations(archiveDir)).length, 2);
-    const del = await deleteQuotation(archiveDir, 'q-002');
+    const del = await deleteQuotation(archiveDir, blockCopy.quotation.id);
     assert.equal(del.ok, true);
     assert.ok(del.trashedTo.startsWith('trash/scholar/quotations/'));
 
@@ -184,7 +184,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
       blockId: 't-phaedrus-1:2',
       page: '275b',
     });
-    assert.equal(afterDelete.quotation.id, 'q-003', 'Deleted quotation ID must never be reused');
+    assert.ok(![firstId, blockCopy.quotation.id].includes(afterDelete.quotation.id), 'Deleted quotation ID must never be reused');
   });
 });
 
@@ -267,6 +267,27 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
     });
     const okVerse = await verifyQuotations(archiveDir, { markdown: verseCopy.markdown });
     assert.equal(okVerse.ok, true);
+
+    // Where it is from, in your own words below it or after it, changes nothing in the quotation
+    const verse = verseCopy.markdown.replace(verseCopy.marker, '').trimEnd(), m = verseCopy.marker, plain = verse.replace(/\s*\[@[^\]]*\]$/, '');
+    for (const md of [
+      `${verse}\n> — Plato, Phaedrus\n${m}`,
+      `${verse}\n>\n> -- Plato [@k, 3]\n${m}`,
+      `${plain}\n> – Plato ${m}`,
+      `${plain} (Phaedrus, 3)\n${m}`,
+      `${plain} (Phaedrus, 3). ${m}`,
+      `${plain}\n> (Phaedrus, 3)\n> — Plato\n${m}`,
+      `${plain}\n> — Plato\n>\n> (Phaedrus, 3)\n${m}`,
+    ]) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.deepEqual([res.ok, res.changed], [true, 0], `With its source: ${md}`);
+      const other = md.replace(/^> (\S+)/, '> Never');
+      assert.equal((await verifyQuotations(archiveDir, { markdown: other })).changed, 1, `Changed, with its source: ${other}`);
+    }
+    // Words of yours that are no such line are told
+    for (const md of [`${plain}\n> and so it was\n${m}`, `${plain}\n> — Plato\n> and so it was\n${m}`]) {
+      assert.equal((await verifyQuotations(archiveDir, { markdown: md })).changed, 1, `Words added: ${md}`);
+    }
 
     // Blank line between blockquote and marker must fail
     const withGap = `> FAKE line of verse\n> second line of verse\n\n${verseCopy.marker}`;
@@ -553,7 +574,7 @@ await check('Research projects and notes persist in plain files, preserve hand-w
       kind: 'question',
       title: 'Fresh note after deletion',
     });
-    assert.equal(nextNote.id, 'rn-052', 'Deleted research note ID must never be reused');
+    assert.match(nextNote.id, /^rn-\d{16}$/, 'Deleted research note ID must never be reused');
 
     // Update project & trash project (never permanent delete)
     const pUpd = await updateProject(archiveDir, proj.id, { title: 'Memory & Writing' });

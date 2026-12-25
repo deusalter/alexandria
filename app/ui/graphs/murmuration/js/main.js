@@ -9,7 +9,10 @@ import { gl, programs } from './early.js';
 import { texture, target, bindTex } from './gl.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest, FAST } from '../../rest.js';
+import { LAST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { thread, writeKey } from '../../key.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
 import { createCame, EVER, ALWAYS } from '../../came.js';
@@ -74,14 +77,14 @@ const nodeYearOf = (i) => (Number.isFinite(G.nodes[i].year) ? G.nodes[i].year : 
 //   agents      the agents' share of the made records                                       -> altitude
 //   tightness   relations inside the flock per bird                                         -> how close it flies
 //   outward     the share of its relations that leave it                                    -> stretch toward its partner
-//   new         the share of its made records from 2025–26                                  -> how often it turns
+//   new         the share made this year and the last                                       -> how often it turns
 const tLay0 = performance.now();
 const cst = Array.from({ length: C }, () => ({ size: 0, real: 0, ysum: 0, yn: 0, allYsum: 0, allYn: 0, agent: 0, human: 0, recent: 0, intra: 0, inter: 0 }));
 for (let i = 0; i < N; i++) {
   const s = cst[T.nodeCluster[i]], p = provOf(i), yr = nodeYearOf(i);
   s.size++; if (isReal(i)) s.real++;
   s.allYsum += yr; s.allYn++;
-  if (p !== 'book') { s.ysum += yr; s.yn++; if (yr >= 2025) s.recent++; if (p === 'human') s.human++; else s.agent++; }
+  if (p !== 'book') { s.ysum += yr; s.yn++; if (yr >= LAST_YEAR - 1) s.recent++; if (p === 'human') s.human++; else s.agent++; }
 }
 const W2 = new Float32Array(C * C);
 for (let e = 0; e < E; e++) {
@@ -475,9 +478,11 @@ gl.bindVertexArray(birdVAO);
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, F, false, 0, 0);
-const SEG = 48;
-const ts = new Float32Array((SEG + 1) * 4);
-for (let s = 0; s <= SEG; s++) ts.set([s / SEG, -1, s / SEG, 1], s * 4);
+// Every tie is a curve of so many pieces. A slow computer takes fewer while the camera travels, as it takes fewer pixels.
+// All of them lie in one buffer, one after the other.
+const strips = [48, 16, 8].map((pieces, i, all) => ({ pieces, first: all.slice(0, i).reduce((sum, n) => sum + (n + 1) * 2, 0), points: (pieces + 1) * 2 }));
+const strip = () => strips[grain === 1 ? 0 : grain > 0.6 ? 1 : 2];
+const ts = new Float32Array(strips.flatMap(({ pieces }) => Array.from({ length: pieces + 1 }, (_, s) => [s / pieces, -1, s / pieces, 1]).flat()));
 const tsBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tsBuf); gl.bufferData(gl.ARRAY_BUFFER, ts, gl.STATIC_DRAW);
 const edgeVAO = gl.createVertexArray();
 gl.bindVertexArray(edgeVAO);
@@ -514,7 +519,7 @@ gl.bindVertexArray(null);
 
 let W = 0, H = 0, DPR = 1, uiScale = 1, vpScale = 1, absT = null, skyT = null, initDone = false;
 const finest = () => Math.min(window.devicePixelRatio || 1, 2);
-let grain = 1;   // fewer pixels while it moves, where a computer needs that (../../pace.js)
+let grain = 1;   // fewer pixels, and ties of fewer pieces, while it moves, where a computer needs that (../../pace.js)
 function pixels() {
   DPR = finest() * grain; canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
   for (const t of [absT, skyT]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); }
@@ -573,8 +578,17 @@ let sunBase = qn('sun', -2.2);
 const SUN0 = qn('sun', -2.2), sunAz = qn('az', 16), EXPQ = qn('exp', 1);
 // the weather: an agent may change it; the untouched sky is a layered twilight stratus over calm water
 const WX0 = { cloud: qn('cloud', 0.54), haze: 0.30, wind: 0.24 };
-const WX = { ...WX0, sunAdj: 0, top: MOODS.dusk.top.slice(), low: MOODS.dusk.low.slice(), warm: MOODS.dusk.warm.slice(), deep: MOODS.dusk.deep.slice(), glintCol: MOODS.dusk.glintCol.slice(), glint: MOODS.dusk.glint, lights: MOODS.dusk.lights, mist: MOODS.dusk.mist, aurora: MOODS.dusk.aurora };
-let sunEl = SUN0, night = 0;
+// In a room at night it is the same evening, an hour later: the sun is gone, and what is left of its light lies low over the water.
+// late: whether the room is dark; hour: how far the evening has come. A composition keeps the dusk it was painted in.
+const LATE = -6.8;
+let late = Q.get('theme') === 'night' && !Q.has('sun');
+const hourNow = () => (late && !made ? 1 : 0), moodNow = () => (hourNow() ? 'gloaming' : 'dusk');
+let hour = hourNow();
+const FIRST = MOODS[moodNow()];
+const WX = { ...WX0, sunAdj: 0, ember: 0, ...FIRST, top: FIRST.top.slice(), low: FIRST.low.slice(), warm: FIRST.warm.slice(), deep: FIRST.deep.slice(), glintCol: FIRST.glintCol.slice() };
+let sunEl = mix(SUN0, LATE, hour), night = 0;
+const dark = () => Math.min(1, night / smooth(-5.0, -9.0, LATE));   // how much of that evening is in the sky, whoever set the sun
+const glow = () => (ui.deco ? dark() : 0);   // how far the lights on the water carry: there is no evening on plain paper
 
 const relZ = () => cam.zoom / fitZoom;
 const toWorld = (px, py) => [cam.x + (px - W / 2) / cam.zoom, cam.y - (py - H / 2) / cam.zoom];
@@ -632,17 +646,19 @@ function syncFocus() {
   focusDirty = true; labelClock = 1;
 }
 function setFocus(i) { if (hasAlone() || i !== focusNode) syncFocus(); }
+let called = false; // some birds have come down for what you chose, though their flock flies
 function updateFocus(dt) {
   if (!focusDirty) return;
   if (!N) { focusDirty = false; return; }
   const kr = REDUCED ? 1 : 1 - Math.exp(-dt / 0.15), kg = REDUCED ? 1 : dt / (HOSTED ? 0.32 : 0.9);    // pins ramp linearly so they reach exactly 1
   let moving = false;
+  called = false;
   for (let i = 0; i < N; i++) {
     const dr = fTargetR[i] - fShownR[i];
     if (Math.abs(dr) > 0.5) { fShownR[i] += dr * kr; moving = true; } else fShownR[i] = fTargetR[i];
     const dg = fTargetG[i] - fShownG[i];
     if (dg !== 0) { fShownG[i] = dg > 0 ? Math.min(fTargetG[i], fShownG[i] + 255 * kg) : Math.max(fTargetG[i], fShownG[i] - 255 * kg * 1.5); moving = true; }
-    focusD[i * 4] = fShownR[i]; focusD[i * 4 + 1] = fShownG[i];
+    focusD[i * 4] = fShownR[i]; focusD[i * 4 + 1] = fShownG[i]; called ||= fShownG[i] > 0;
   }
   gl.bindTexture(gl.TEXTURE_2D, tFocus);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -834,6 +850,9 @@ function render() {
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, made ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
   const rz = relZ();
+  // A tie stands between birds that have landed (settleOf in shaders.js). While all of them fly there is none to draw, and
+  // to find that out for each of many thousand ties takes a small graphics card longer than all the rest.
+  const standing = called || cl.some((k) => k.Se > 0.5);
   // bundles: between landed roosts (mid) and landed flocks (far to mid); thinning as single relations take over
   gl.useProgram(pBun.p);
   bindTex(gl, 4, tClu, pBun.u.uClu);
@@ -845,7 +864,8 @@ function render() {
   if (pBun.u.uBack) gl.uniform1f(pBun.u.uBack, came.at);
   gl.uniform1f(pBun.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pBun.u.uTies, made.ties);
   gl.bindVertexArray(bunVAO);
-  if (NBUN) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, NBUN);
+  const tie = strip();
+  if (NBUN && standing) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, tie.first, tie.points, NBUN);
   // single relations
   gl.useProgram(pEdge.p);
   bindCommon(pEdge, st[0].tex);
@@ -856,7 +876,7 @@ function render() {
   gl.uniform1f(pEdge.u.uBridgeG, 0.9 * mix(0.3, 1, smooth(2, 5, rz)));
   gl.uniform1f(pEdge.u.uFocusOn, focusOn); if (made) gl.uniform4fv(pEdge.u.uTies, made.ties);
   gl.bindVertexArray(edgeVAO);
-  if (E > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, E);
+  if (E > 0 && standing) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, tie.first, tie.points, E);
   // birds
   gl.useProgram(pBird.p);
   bindCommon(pBird, st[0].tex);
@@ -870,8 +890,12 @@ function render() {
   gl.uniform1i(pBird.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
   gl.uniform1i(pBird.u.uHov, hasAlone() ? -1 : ui.hoverN);
   if (made) dress(gl, worn, pBird, decoTime, REDUCED, 9);
+  // The birds that only give a flock its body are nine in ten. A slow computer draws every second of them while the camera
+  // travels, and each weighs twice as much: the body stays as dark as it is. Not from near, where you see each of them.
+  const each = grain < 0.7 && rz < 3 ? 2 : 1, body = Math.ceil(totalFollowers / each);
+  gl.uniform4i(pBird.u.uBody, N, body, each, totalFollowers - body);
   gl.bindVertexArray(birdVAO);
-  if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P);
+  if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N + body + SB);
   gl.disable(gl.BLEND);
   // composite
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -883,7 +907,7 @@ function render() {
   gl.uniform1f(pComp.u.uCloud, ui.deco ? WX.cloud : 0); gl.uniform1f(pComp.u.uHaze, WX.haze); gl.uniform1f(pComp.u.uWind, WX.wind);
   gl.uniform1f(pComp.u.uWater, 1);
   gl.uniform1f(pComp.u.uGlint, ui.deco ? WX.glint : 0); gl.uniform1f(pComp.u.uLights, ui.deco ? WX.lights : 0);
-  gl.uniform1f(pComp.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pComp.u.uAurora, ui.deco ? WX.aurora : 0);
+  gl.uniform1f(pComp.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pComp.u.uAurora, ui.deco ? WX.aurora : 0); gl.uniform1f(pComp.u.uEmber, WX.ember * dark());
   gl.uniform3fv(pComp.u.uSun, skySun);
   gl.uniform3fv(pComp.u.uSkyTop, WX.top); gl.uniform3fv(pComp.u.uSkyLow, WX.low); gl.uniform3fv(pComp.u.uCloudWarm, WX.warm);
   gl.uniform3fv(pComp.u.uWaterDeep, WX.deep); gl.uniform3fv(pComp.u.uGlintCol, WX.glintCol);
@@ -1229,7 +1253,9 @@ const byWeight = Array.from({ length: N }, (_, i) => i).sort((a, b) => (roostHub
 const shown = new Map(), pool = [];
 const meas = document.createElement('canvas').getContext('2d');
 const lw = new Float32Array(N);
-const labelText = (i) => { const l = G.nodes[i].label; return l.length > 46 ? l.slice(0, 44).replace(/\s+\S*$/, '') + '…' : l; };
+const labelText = (i) => fitName(G.nodes[i].label, 60);
+let inFull = false;   // while only some things are lit, nothing names the flocks: each has the name of its book with it
+const besideIt = (i) => (inFull ? fitName(G.nodes[i].label, linkEdge >= 0 ? 60 : 48) : fitName(ownName(G.nodes[i].label, cl[T.nodeCluster[i]].name), 46));
 function labelClass(i) {
   const t = TYPES[T.nodeType[i]], p = provOf(i);
   return 'lab t-' + t + ' p-' + p + (isReal(i) ? '' : ' gen') + (roostHubs.has(i) ? ' hub' : '');
@@ -1248,7 +1274,7 @@ function labelWidth(i) {
   if (!lw[i]) {
     meas.font = labelFont(i);
     const motifExtra = TYPES[T.nodeType[i]] === 'motif' && provOf(i) !== 'human' ? 1.24 : 1.04;
-    lw[i] = Math.ceil(meas.measureText(labelText(i)).width * motifExtra) + 6;
+    lw[i] = Math.ceil(meas.measureText(besideIt(i)).width * motifExtra) + 6;
   }
   return lw[i];
 }
@@ -1337,6 +1363,11 @@ function labelPass() {
       if (reserve(x - tw / 2, y - 10, x + tw / 2, y + 10, -1)) bl.push([b, x, y]);
     }
   }
+  const full = hasAlone() ? (linkEdge >= 0 ? 2 : 1) : 0;
+  if (full !== +inFull) {
+    inFull = full; lw.fill(0); lwDom.fill(0);
+    for (const [i, el] of shown) el.textContent = besideIt(i);
+  }
   if (linkEdge >= 0) {
     tryPlace(T.edges[linkEdge * 2], true); tryPlace(T.edges[linkEdge * 2 + 1], true);
   } else if (focusNode >= 0 && focusInfo) {
@@ -1365,7 +1396,7 @@ function labelPass() {
     if (!el) {
       el = pool.pop() || labelHost.appendChild(document.createElement('span'));
       el.style.display = '';
-      el.textContent = labelText(i);
+      el.textContent = besideIt(i);
       el.className = labelClass(i);
       const [x, y] = toScreen(homeX[i], homeY[i]);
       const gap = ringPad(i), r = Math.max(nodeR(i, rz) * Math.pow(vpScale, 0.55), gap > 5 ? 4.2 : 0), side = labelFlip.get(i) || 0, w = labelWidth(i), h = labelHeight(i);
@@ -1505,6 +1536,12 @@ function placeCaptions(dt) {
       f.cw = 1;
     }
     if (f.aN === undefined || k.gathered < 0.9) { f.aN = 0; f.aL = 0; f.cand = -1; f.pend = -1; f.hold = 0; f.sc = f.so = null; }   // a flock is named once it has gathered
+    if (came.on && (k.shown < 0.5 || k.gathered < 0.9)) {   // until then it has no name, and keeps no place for one
+      for (const [e, key] of [[el.firstChild, '_op1'], [el.lastChild, '_op2']]) if (el[key] !== '0') { e.style.opacity = '0'; el[key] = '0'; }
+      if (leads[c]._op !== '0') { leads[c].style.opacity = '0'; leads[c]._op = '0'; }
+      if (k.shown >= 0.5) captionsFading = true;
+      return;
+    }
     const wf = hasLine ? Math.max(f.wi, f.wb) : f.wi;
     const hf = hasLine ? f.hf : f.hn;
     // obstacles: chrome, captions placed this frame (bigger flocks), and smaller flocks' captions still visible
@@ -1611,6 +1648,7 @@ function placeCaptions(dt) {
       let bd = Infinity, bx = 0, by = 0;
       const nr = R.name;
       for (const i of ownOf[c]) {
+        if (!isThere(i)) continue;
         const px = W / 2 + (rbData[i * 4] - cam.x) * cam.zoom, py = H / 2 - (rbData[i * 4 + 1] - cam.y) * cam.zoom;
         const qx = clamp(px, nr[0], nr[2]), qy = clamp(py, nr[1] + 4, nr[3] - 2), d = Math.hypot(px - qx, py - qy);
         if (d < bd) { bd = d; bx = px - R.x; by = py - R.y; }
@@ -1914,6 +1952,7 @@ function select(i, fly = false) {
 }
 let down = null;
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   if (ui.ambient) { stopAmbient(); }
   if (ui.page >= 0) return;
   down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
@@ -1926,6 +1965,7 @@ let lastDt = 1 / 60, pointer = { x: -1, y: -1, in: false, t: 0 };
 canvas.addEventListener('pointermove', (e) => {
   pointer = { x: e.clientX, y: e.clientY, in: true, t: performance.now() };
   if (ui.ambient && performance.now() - ambStartedAt > 800) stopAmbient();
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!cam.dragging || !down) return;
   if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down.moved = true; cam.brought = false; }
   if (!down.moved) return;
@@ -1939,6 +1979,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerleave', () => { pointer.in = false; });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.dragging = false;
   if (down && !down.moved) {
     const own = mine.pressed(e.clientX, e.clientY), i = own ? -1 : pickNode(e.clientX, e.clientY);
@@ -2080,7 +2121,7 @@ window.addEventListener('keyup', (e) => {
   if (k === 'u') uPress = 0;
 });
 detail.addEventListener('click', (e) => { if (e.target.closest('.open') && ui.sel >= 0) openPage(ui.sel); });
-$('#helpbtn')?.addEventListener('click', () => { ui.legend = !ui.legend; $('#legend').classList.toggle('on', ui.legend); chromeDirty = true; });
+for (const [b, does] of [['#helpbtn', () => !ui.legend], ['#legend', () => false]]) $(b)?.addEventListener('click', (e) => { if (b === '#legend' && !e.target.closest('.shut')) return; ui.legend = does(); $('#legend').classList.toggle('on', ui.legend); chromeDirty = true; });
 $('#arr-mark')?.addEventListener('click', (e) => { if (e.target.closest('.u-btn')) toast(choreo.toggleUntouched() ? 'untouched — the sky as it stood before any agent' : 'the arrangement again'); });
 
 let toastT = 0;
@@ -2243,14 +2284,17 @@ function updateAmbient(dt) {
 
 // ------------------------------------------------------------------------------------------------
 // Legend
+// The colours of its signs under a dark sky.
+const LIT = { '#2e2c2a': '#efe6d6', '#45423e': '#d3c9b9', '#8a3b1e': '#f0a37e', '#3b3a38': '#b9b2aa', '#241a14': '#fff3dc', '#9c4a22': '#f0b48e', '#17565b': '#9fd6d6', '#6a3570': '#dcb2e6', '#c2421d': '#f2855a', 'rgba(60,58,54,0.55)': 'rgba(211,201,185,0.5)' };
 function drawLegend() {
+  const dark = document.body.classList.contains('night');
   const marks = document.querySelectorAll('#legend canvas');
   for (const cv of marks) {
     if (!cv.clientWidth) continue;   // the window has no size yet; resize() draws them when it has
     const g = cv.getContext('2d'), w = cv.width = cv.clientWidth * 2, h = cv.height = cv.clientHeight * 2;
     g.scale(2, 2); const W2c = w / 2, H2 = h / 2;
     const m = cv.dataset.m; g.lineCap = 'round';
-    const ink = (s) => (g.fillStyle = g.strokeStyle = s);
+    const ink = (s) => (g.fillStyle = g.strokeStyle = dark ? LIT[s] || s : s);
     const birdAt = (x, y, s, col, rot = 0) => { g.save(); ink(col); g.translate(x, y); g.rotate(rot); g.scale(s, s); g.beginPath(); g.moveTo(6, 0); g.lineTo(-4, -9); g.lineTo(-1, 0); g.lineTo(-4, 9); g.closePath(); g.fill(); g.beginPath(); g.ellipse(0, 0, 6, 1.6, 0, 0, 6.283); g.fill(); g.restore(); };
     const hline = (y, dash) => { g.setLineDash(dash || []); g.beginPath(); g.moveTo(4, y); g.lineTo(W2c - 4, y); g.stroke(); g.setLineDash([]); };
     if (m === 'flock') {
@@ -2260,9 +2304,16 @@ function drawLegend() {
         const spread = (1 - 0.68 * Math.abs(u)) * 5.2;
         const x = W2c / 2 + u * (W2c * 0.39) + Math.sin(k * 9.3) * 2.2;
         const y = H2 / 2 - Math.cos(u * 1.45) * 3.8 + 2.0 + Math.sin(k * 5.7) * spread;
-        const dark = Math.exp(-Math.pow((u - 0.08) * 3.2, 2));
-        ink(`rgba(26,24,26,${(0.32 + 0.58 * dark).toFixed(2)})`);
-        g.beginPath(); g.arc(x, y, 0.85 + 0.45 * dark, 0, 6.283); g.fill();
+        const fold = Math.exp(-Math.pow((u - 0.08) * 3.2, 2));
+        ink(`rgba(${dark ? '239,230,214' : '26,24,26'},${(0.32 + 0.58 * fold).toFixed(2)})`);
+        g.beginPath(); g.arc(x, y, 0.85 + 0.45 * fold, 0, 6.283); g.fill();
+      }
+    } else if (m === 'lantern') {   // afloat on the water at dusk
+      const deep = g.createLinearGradient(0, 0, 0, H2); deep.addColorStop(0, 'rgb(74, 54, 92)'); deep.addColorStop(1, 'rgb(26, 19, 48)'); g.fillStyle = deep; g.fillRect(3, 0, W2c - 6, H2);
+      for (const [x, y, s] of [[13, 7, 0.8], [33, 11, 1.1], [52, 8, 0.9]]) {
+        const lit = g.createRadialGradient(x, y, 0, x, y, 8 * s); lit.addColorStop(0, 'rgba(255, 196, 110, .75)'); lit.addColorStop(1, 'rgba(255, 118, 60, 0)'); g.fillStyle = lit; g.fillRect(x - 8 * s, y - 8 * s, 16 * s, 16 * s);
+        g.fillStyle = '#ffe9b4'; g.beginPath(); g.roundRect(x - 2 * s, y - 2.6 * s, 4 * s, 5 * s, [1.6 * s, 1.6 * s, 0.7 * s, 0.7 * s]); g.fill();
+        g.fillStyle = 'rgba(255, 186, 104, .45)'; g.fillRect(x - 2.2 * s, y + 4 * s, 4.4 * s, 0.8);
       }
     } else if (m === 'bird') birdAt(W2c / 2, H2 / 2, 1, '#1c1b1d');
     else if (m === 'gbird') birdAt(W2c / 2, H2 / 2, 0.9, 'rgba(28,27,29,0.72)');
@@ -2277,11 +2328,7 @@ function drawLegend() {
     } else if (m === 'roost') {
       ink('#2e2c2a'); for (let k = 0; k < 34; k++) { const r = 1.55 * Math.sqrt(k + 1.1), th = k * 2.39996; g.beginPath(); g.arc(W2c / 2 + (k ? r * Math.cos(th) : 0), H2 / 2 + (k ? r * Math.sin(th) : 0), k ? 0.8 : 1.8, 0, 6.283); g.fill(); }
     } else if (m === 'hyp') { ink('#8a3b1e'); g.lineWidth = 1.6; g.beginPath(); g.arc(W2c / 2, H2 / 2, 4.5, 0, 6.283); g.stroke(); }
-    else if (m === 'prov') { ['#3b3a38', '#241a14', '#9c4a22', '#17565b', '#6a3570'].forEach((c, k) => { ink(c); g.beginPath(); g.arc(8 + k * 13, H2 / 2, 4, 0, 6.283); g.fill(); }); }
-    else if (m === 'track') { ink('#8b3a17'); g.lineWidth = 1; g.beginPath(); g.ellipse(W2c / 2, H2 / 2, W2c / 2 - 3, H2 / 2 - 2, 0, 0, 6.283); g.stroke(); for (let a = 0; a < 6.283; a += 0.7) { const x = W2c / 2 + (W2c / 2 - 3) * Math.cos(a), y = H2 / 2 + (H2 / 2 - 2) * Math.sin(a); g.beginPath(); g.moveTo(x, y); g.lineTo(x - 3 * Math.cos(a), y - 3 * Math.sin(a)); g.stroke(); } }
-    else if (m === 'placed') { ink('#8b3a17'); g.font = 'italic 12px Spectral'; g.fillText('placed by', 4, H2 / 2 + 4); }
-    else if (m === 'shore') { ink('#2a1f1c'); g.lineWidth = 1; g.globalAlpha = 0.3; for (let x = 8; x < W2c; x += 16) { g.beginPath(); g.moveTo(x, 3); g.lineTo(x, 9); g.stroke(); } g.globalAlpha = 1; g.font = 'italic 11px Spectral'; g.fillText('off the axes', 2, H2 - 2); }
-    else if (m === 'lead') { ink('rgba(30,27,26,0.6)'); g.lineWidth = 0.8; g.beginPath(); g.moveTo(6, H2 - 4); g.lineTo(W2c - 14, 5); g.stroke(); g.font = 'italic 11px Instrument Serif'; }
+    else if (m.startsWith('prov-')) { ink(['#3b3a38', '#241a14', '#9c4a22', '#17565b', '#6a3570'][+m.slice(5)]); g.beginPath(); g.arc(W2c / 2, H2 / 2, 4, 0, 6.283); g.fill(); }
     else if (m === 'bundle') { ink('rgba(60,58,54,0.55)'); g.beginPath(); g.moveTo(4, H2 / 2); g.quadraticCurveTo(W2c / 2, H2 / 2 - 7, W2c - 4, H2 / 2); g.quadraticCurveTo(W2c / 2, H2 / 2 + 3, 4, H2 / 2); g.fill(); }
     else if (m === 'k-contains') { ink('#45423e'); g.lineWidth = 0.7; hline(H2 / 2 - 1.1); hline(H2 / 2 + 1.1); }
     else if (m === 'k-wrote') { ink('#45423e'); g.lineWidth = 1.3; hline(H2 / 2); }
@@ -2383,7 +2430,7 @@ const choreo = makeChoreo({
   fit: () => [FIT_X, FIT_Y], fitZoom: () => fitZoom, W: () => W, H: () => H, embed: () => EMBEDQ || HOSTEDQ, uiScale: () => uiScale,
   inkIn, horizonY: () => HORIZON_Y, isHot: (c) => isFlockHot(c),
   rightClear: (y) => { const s = $('#score'); if (!HOSTEDQ && s && s.classList.contains('on')) { const r = s.getBoundingClientRect(); if (y >= r.top - 16 && y <= r.bottom + 16) return r.left - 12; } return W - 18; },
-  flyTo, sunBase: () => sunBase,
+  flyTo, sunBase: () => sunBase, mood: moodNow,
   snapshot: snapshotView,
   restore: (snap, instant, cameraOnly) => {
     if (!snap) return;
@@ -2587,20 +2634,20 @@ if (!HUDQ) document.body.classList.add('nohud');
 if (EMBEDQ) document.body.classList.add('embed');
 if (HOSTEDQ) document.body.classList.add('hosted');
 {
-  const legFlock = $('#legend canvas[data-m="flock"]')?.nextElementSibling;
-  if (legFlock && cl.length) {
-    legFlock.innerHTML = `<b>a dark flock is one work or theme in the archive</b> (e.g. <i>${esc(cl[0].name)}</i>): its records flying together with faint followers; dark folds are where the flock banks edge-on`;
-  }
+  const sign = (m) => `<canvas data-m="${m}"></canvas>`;
+  writeKey(mine.whole || G, {
+    name: 'Murmuration', notes: sign('lantern'), strand: thread('#ffd79a', 'rgb(34, 20, 44)'),
+    things: [[sign('flock'), 'a book, in flight'], [sign('roost'), 'a book, landed'], [sign('hub'), 'book or author'], [sign('node'), 'what is in them']],
+    thing: (t) => t === 'hypothesis' || t === 'discovery' ? sign('hyp') : '',
+    hand: (p) => sign('prov-' + PROVS.indexOf(p)),
+    ties: [[sign('bundle'), 'many ties together']],
+    tie: (k) => sign(k === 'bridges' ? 'bridge' : k === 'inferred' ? 'inf' : k === 'links' ? 'k-echoes' : 'k-' + k),
+  });
 }
-$('#count').textContent = N === 0 ? 'empty archive' : `${plural(N, 'bird')} in ${plural(C, 'flock')}, ${plural(R_N, 'roost')} · ${plural(E, 'relation')}`;
 drawLegend();
 // Until its face has come a name is as wide as another one: it is measured again, and put in its place again.
 const faceCame = () => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) { f.cw = 0; f.gen = -1; f.so = null; } drawLegend(); chromeDirty = true; if (sched) sched.nudge(); };
 document.fonts.ready.then(faceCame); document.fonts.addEventListener('loadingdone', faceCame);
-{
-  const sr = streamRate < 1 ? `one bird for about every ${Math.round(1 / streamRate)} relations` : SKEIN > 1 ? `${SKEIN} birds for each relation` : 'one bird for each relation';
-  const el = $('#streamrate'); if (el) el.textContent = sr;
-}
 
 // ------------------------------------------------------------------------------------------------
 let last = performance.now(), rmSig = NaN, grabReq = null, sched = null;
@@ -2626,9 +2673,10 @@ function frame(now, dt, wind) {
   updateSettle(dt);
   const flatGoal = ui.deco ? 0 : 1;
   ui.flat = REDUCED || Math.abs(flatGoal - ui.flat) < 0.005 ? flatGoal : ui.flat + (flatGoal - ui.flat) * (1 - Math.exp(-dt / 0.45));
-  // the light: fixed dusk, or the ambient hour
+  // the light: dusk, or an hour later, or the ambient hour
+  hour = REDUCED || made || Math.abs(hourNow() - hour) < 0.002 ? hourNow() : hour + (hourNow() - hour) * (1 - Math.exp(-dt / 0.9));
   if (ui.ambient && !REDUCED) ambClock += dt;
-  sunBase = ui.ambient || HOURQ ? sunForHour(ambClock) : SUN0;
+  sunBase = ui.ambient || HOURQ ? sunForHour(ambClock) : mix(SUN0, LATE, hour);
   choreo.update(dt);
   sunEl = WX.sunSet ? WX.sun : sunBase;
   night = smooth(-5.0, -9.0, sunEl);
@@ -2647,7 +2695,13 @@ function frame(now, dt, wind) {
     }
   } else {
     const simScale = (settleBusy || past.stir > 0 || focusDirty || pinSettleT > 0 || choreo.busy() || ui.ambient) ? 1 : wind;
-    if (simScale >= 0.999) {
+    if (grain < 1 && simScale > 0) {
+      // Where the computer is too slow for all of it while the camera travels, the birds take one long step for a picture (two
+      // below 28 pictures a second) and not several short ones: every step costs nearly as much as drawing them.
+      const t = dt * simScale, n = t * 28 > 1 ? 2 : 1;
+      for (let s = 0; s < n; s++) simStep(s === 0 ? 1 : 0, t / n);
+      simAcc = 0;
+    } else if (simScale >= 0.999) {
       simAcc += dt;
       let steps = 0;
       while (simAcc >= SIM_DT && steps < 8) { simStep(steps === 0 ? 1 : 0, SIM_DT); simAcc -= SIM_DT; steps++; }
@@ -2688,7 +2742,7 @@ function frame(now, dt, wind) {
   const nightCls = sunEl < -5.5 && ui.deco;
   const darkTopCls = sunEl < -4.0 && ui.deco;
   const closeCls = relZ() > 2.2;
-  if (nightCls !== lastNightCls) { lastNightCls = nightCls; document.body.classList.toggle('night', nightCls); }
+  if (nightCls !== lastNightCls) { lastNightCls = nightCls; document.body.classList.toggle('night', nightCls); drawLegend(); }
   if (darkTopCls !== lastDarkTopCls) { lastDarkTopCls = darkTopCls; document.body.classList.toggle('dark-top', darkTopCls); }
   if (closeCls !== lastCloseCls) { lastCloseCls = closeCls; document.body.classList.toggle('close', closeCls); }
   cpuMs = cpuMs * 0.9 + (performance.now() - c0) * 0.1;
@@ -2697,7 +2751,7 @@ function frame(now, dt, wind) {
 }
 
 function isBusy() {
-  if (mine.busy()) return true;
+  if (mine.busy() || hour !== hourNow()) return true;
   if (ui.ambient || cam.fly || cam.dragging || cam.keys.size > 0 || cam.anchor) return true;
   if (Math.abs(cam.targetLogZ - cam.logZ) > 1e-4) return true;
   if (Math.abs(cam.vx) + Math.abs(cam.vy) > 0.8 / cam.zoom) return true;
@@ -2720,7 +2774,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour
@@ -2751,7 +2805,7 @@ function pickLink(x, y) {
   const rz = relZ(), nearG = 0.5 * smooth(5.5, 9, rz), diag = Math.hypot(W, H), foc = focusOn > 0.5;
   for (let e = 0; e < E; e++) {
     const ia = T.edges[e * 2], ib = T.edges[e * 2 + 1];
-    if (!nodeLanded(ia) || !nodeLanded(ib) || (foc && eselD[e] < 0.5)) continue;
+    if (!nodeLanded(ia) || !nodeLanded(ib) || (foc && eselD[e] < 0.5) || (came.on && came.tieThere(e) < 0.5)) continue;
     const kind = T.edgeKind[e], lv = eLevel[e], [ax, ay] = toScreen(homeX[ia], homeY[ia]), [bx, by] = toScreen(homeX[ib], homeY[ib]);
     if (!foc && ((lv >= 1 && kind !== 8 && nearG < 0.02) || ((lv >= 1 || kind === 8) && (ax < 0 || ax > W || ay < 0 || ay > H || bx < 0 || bx > W || by < 0 || by > H)) || (lv >= 1 && Math.hypot(bx - ax, by - ay) > 0.3 * diag))) continue;
     const bend = kind === 8 ? 0.2 : lv === 2 ? 0.08 : 0, cx = 0.5 * (ax + bx) + (by - ay) * bend, cy = 0.5 * (ay + by) - (bx - ax) * bend, pad = Math.abs(bend) * Math.hypot(bx - ax, by - ay) + 8;
@@ -2786,7 +2840,7 @@ if (HOSTED) app = mine.join({
     farX = FIT_X + over(xs, free.x, free.w) / fitZoom; farY = FIT_Y - over(ys, free.y, free.h) / fitZoom;
     flyTo(farX, farY, fitZoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7);
   },
-  at(i) { if (i < 0 || i >= N) return null; syncFly(); const L = nodeLanded(i) || fTargetG[i] > 0 || !rbReady, [sx, sy] = toScreen(L ? homeX[i] : rbData[i * 4], L ? homeY[i] : rbData[i * 4 + 1]); return sx >= 0 && sx <= W && sy >= 0 && sy <= H ? [sx, sy] : null; },
+  at(i) { if (i < 0 || i >= N || !isThere(i)) return null; syncFly(); const L = nodeLanded(i) || fTargetG[i] > 0 || !rbReady, [sx, sy] = toScreen(L ? homeX[i] : rbData[i * 4], L ? homeY[i] : rbData[i * 4 + 1]); return sx >= 0 && sx <= W && sy >= 0 && sy <= H ? [sx, sy] : null; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, zoom: cam.zoom }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; chromeDirty = true; flyTo(v.x, v.y, v.zoom, REDUCED ? 0 : 1, null, REDUCED ? 0 : 0.7); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * W / cam.zoom; cam.y -= dy * H / cam.zoom; },
@@ -2812,11 +2866,11 @@ window.addEventListener('message', (ev) => {
     try { ev.source.postMessage({ type: 'graph.directed', ok, applied, refused }, origin); } catch (_) {}
   });
 });
-window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, light: (id) => fTargetR[G.nodes.findIndex((n) => (n.ref || n.id) === id)], N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
+window.MURM = { glow, ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, light: (id) => fTargetR[G.nodes.findIndex((n) => (n.ref || n.id) === id)], N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
   find: (ref) => G.nodes.findIndex((n) => n.ref === ref), findNode, screenOf: (i) => toScreen(homeX[i], homeY[i]), relZ, simTime: () => simTime,
   focusInfo: () => focusInfo && { drawn: focusInfo.drawn.size, total: focusInfo.total }, sun: () => sunEl, isReal, capAudit, capFading: () => caps.filter((el) => { const o = parseFloat(el.firstChild.style.opacity || 0); return o > 0.06 && o < 0.8; }).length, fit: () => [FIT_X, FIT_Y, fitZoom], label: (i) => (G.nodes[i] ? G.nodes[i].label : '') };
 
-// shell control bridge: { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
+// shell control bridge: { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep' | 'late', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }.
 window.addEventListener('message', (e) => {
   const m = e.data;
@@ -2834,6 +2888,7 @@ window.addEventListener('message', (e) => {
       ok = true;
     }
     else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
+    else if (m.op === 'late') { late = !!m.on; sched.wake(); ok = true; }
   } catch (_) { ok = false; }
   const origin = e.origin && e.origin !== 'null' ? e.origin : '*';
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, origin); } catch (_) {}

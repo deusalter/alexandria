@@ -3,12 +3,12 @@ import { api, refresh } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
-import { go, redraw } from '../router.js';
+import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 import { enc, forget, HOME } from './folders.js';
-import { openMenu } from '../menu.js';
+import { arrow, openMenu } from '../menu.js';
 
 const MANY = 6; // names given for one reason
 const TO = { notes: 'Notes', daybook: 'Your days', manuscript: 'Studio', sources: 'Library', exclude: 'Leave out' };
@@ -186,7 +186,7 @@ function table(page) {
       open = S.open.has(f.path),
       name = f.path ? last(f.path) : last(S.path);
     const where = b(
-      [TO[to], h('i', { 'aria-hidden': 'true' }, '▾')],
+      [TO[to], arrow()],
       e =>
         openMenu(
           e.currentTarget,
@@ -391,6 +391,11 @@ function report(page) {
         )
       : null;
   const from = (x, why) => [h('span', null, x.path), why ? h('i', null, why) : null];
+  /** You said agents may read it, and it was closed before: it opens where it is, for you to say so there. */
+  const closed = x => {
+    const href = x.ref ? hrefFor(x.ref) : toNote(x.path);
+    return href ? h('a', { href }, x.path) : from(x);
+  };
   page.append(
     h(
       'div',
@@ -430,6 +435,9 @@ function report(page) {
       some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
         isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : toChapter(x.kept) ? h('a', { href: toChapter(x.kept) }, x.path) : from(x),
       ),
+      R.staysPrivate?.every(x => isNote('memory/notes/' + x.path))
+        ? some('note stays private', 'notes stay private', R.staysPrivate, closed)
+        : some('file stays private', 'files stay private', R.staysPrivate, closed),
       some('file is a sync program’s copy of another one', 'files are sync programs’ copies of other ones', R.syncCopies, x => from(x, last(x.of))),
       // Of a copy that was stopped nobody knows yet: what a link leads to may still come.
       some('link leads nowhere', 'links lead nowhere', R.stopped ? null : R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),

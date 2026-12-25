@@ -1,8 +1,9 @@
 /* What an agent may lay out for you beyond type and order, each a verb of the hand (hand.js): passages side by side,
-   a path through your books, a chapter folded to its argument, your desk with what you need for a chapter, and books
-   shelved by an idea. The server has checked every reference; they are looked at once more here, because
+   a path through your books, a chapter folded to its argument, your desk with what you need for a chapter, books
+   shelved by an idea, and the page the day begins with. The server has checked every reference; they are looked at once more here, because
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
 import { A, chapterOf, isChapter } from '../archive.js';
+import { KINDS, dayOf } from '../morning.js';
 import { bookName, workOf } from './things.js';
 import { known } from './compositions.js';
 import { hrefFor } from '../router.js';
@@ -25,11 +26,14 @@ const oneOf = (list, least, most, what) => {
 };
 const titled = p => (typeof p.title === 'string' && p.title.trim() ? null : 'It needs a title.');
 const here = text => state.route.surface === 'reader' && state.route.arg === text;
+const isDay = s => /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
+const aimed = p => [p.words && `${p.words.toLocaleString('en')} words${p.until ? ' by ' + new Date(p.until + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(p.until.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) }) : ''}`, p.day && `${p.day.toLocaleString('en')} a day`].filter(Boolean);
 const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /* as: its name in hand.layout.laid. check: why it cannot be done, or null. said: in the list of what was done.
    short: beside the signature, in at most six words. goes: where it is seen. in: whether you are there.
-   way: what gives way to it (false), and comes back when it is stepped back (true); says whether anything did. */
+   way: what gives way to it (false), and comes back when it is stepped back (true); says whether anything did.
+   over: for something that stands for one day, whether that day is gone. It is signed on its own page only, and is not kept. */
 export const LAID = {
   'passages.gather': {
     as: 'gathered',
@@ -71,6 +75,19 @@ export const LAID = {
     in: atDesk,
     way: book,
   },
+  'draft.aim': {
+    as: 'aim',
+    check: p => {
+      const count = x => x === undefined || (Number.isInteger(x) && x > 0);
+      if (A.typeOf(p.manuscript) !== 'manuscript') return `“${p.manuscript}” is not a manuscript in your archive.`;
+      if (!count(p.words) || !count(p.day) || !(p.words || p.day)) return 'It needs a number of words.';
+      return p.until === undefined || (p.words && isDay(p.until)) ? null : 'It needs a length and a day.';
+    },
+    said: p => `set a target for “${A.get(p.manuscript)?.title || 'your manuscript'}”: ${aimed(p).join(', ')}`,
+    short: p => aimed(p)[0],
+    goes: p => (LAID['draft.aim'].in(p) ? null : '#studio/' + p.manuscript),
+    in: p => state.route.surface === 'studio' && (state.route.arg || '').split('/')[0] === p.manuscript,
+  },
   'library.group': {
     as: 'shelves',
     check: p => {
@@ -102,6 +119,22 @@ export const LAID = {
     short: (p, by) => (p.id ? `${p.maker && by && p.maker !== by ? 'put on ' : ''}“${p.title}”` : 'your graph as it is'),
     goes: () => '#graph',
     in: () => state.route.surface === 'graph' && !state.route.arg,
+  },
+  'morning.compose': {
+    as: 'morning',
+    check: p => {
+      p.day ||= dayOf(); // asked for here, it is for today
+      const kinds = [...KINDS, 'passage'], { lead, order = [], found, passage: s, question: q } = p;
+      if (!kinds.includes(lead) || !Array.isArray(order) || order.length > 3 || order.some(k => !kinds.includes(k))) return `The page holds up to four of these: ${kinds.join(', ')}.`;
+      if (found && A.typeOf(found) !== 'discovery') return `“${found}” is not a discovery of yours.`;
+      if (s ? !real(s.ref) || !String(s.quote || '').trim() : lead === 'passage') return 'That passage is not in your archive.';
+      return q && !(String(q.text || '').trim() && String(q.words || '').trim() && hrefFor(q.about)) ? 'That question is about nothing in your archive.' : null;
+    },
+    said: () => 'composed the morning page',
+    short: () => 'the morning page',
+    goes: () => (state.route?.surface === 'morning' ? null : '#morning'),
+    in: () => state.route?.surface === 'morning',
+    over: p => p.day !== dayOf(),
   },
 };
 /** The verbs this interface can carry out that name things in the archive: told to the server with every question. */

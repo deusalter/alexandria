@@ -1,28 +1,16 @@
-/* Settings, Agents: what one may be asked while you write, what they may read, what was sent to them, and the command that lets each read the archive. */
+/* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
 import { A, agentName, api, date } from '../archive.js';
+import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
-import { choice, markChoice, pick, roam, toast } from '../pieces.js';
+import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
-import { keyLabel } from '../commands.js';
+import * as looks from '../discoveries-yes.js';
 import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
+import { about, steps, visits } from './agents-visits.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
-
-// ---------- the command ----------
-/** The command an agent is given once, to read the archive from its own window. */
-export function command(text) {
-  const code = h('code', { class: 'see-command', title: text }, text);
-  const copy = word('Copy', () => {
-    // The desktop window grants no page the clipboard, but lets what is selected be copied.
-    getSelection().selectAllChildren(code);
-    const done = document.execCommand('copy');
-    if (!done) { toast(`It is selected. Press ${keyLabel('Ctrl C')}.`); return; }
-    getSelection().removeAllRanges(); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1600);
-  });
-  return h('div', { class: 'see-connect' }, code, copy);
-}
 
 // ---------- what they may read ----------
 const FOLDER = 'note-folder:', NOTE = 'note:';
@@ -69,9 +57,10 @@ function named(ref, label, vaults) {
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
-export function mayRead(host) {
+/** changed: called when something was made private, or opened. */
+export function mayRead(host, changed = () => {}) {
   const list = h('div', { class: 'see-list' });
-  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
+  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
   let rules = null, vaults = new Set(), files = null;
   const upTo = { all: LIMIT, found: LIMIT };
@@ -86,7 +75,7 @@ export function mayRead(host) {
   }).catch(e => { files = null; toast(e.message); return []; }));
 
   let line = Promise.resolve(); // one after the other, in the order you chose them
-  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw)); };
+  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw).then(changed)); };
   async function put({ ref, name }, may) {
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
@@ -143,6 +132,10 @@ export function mayRead(host) {
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
     for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(f.toLowerCase());
   }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+  // Closed or opened in another window, by the other computer or in Notes: it says so here, after what you chose here meanwhile.
+  return on('elsewhere', ({ changes, own }) => {
+    if (!own && (!changes || changes.some(c => c.kind === 'rules'))) line = line.then(take).then(draw).catch(e => console.error(e));
+  });
 }
 
 // ---------- while you write ----------
@@ -167,9 +160,29 @@ export function writing(host) {
     if (wanted === false) draw({ ...last, allowed: false }, held);   // a no is so at once; it goes back only when it could not be kept
     if (change.allowed === false && waiting) send().catch(() => {});   // nor does it wait for what is slow; it is sent again after that
     waiting++;
-    return going = going.then(send).then(settle).catch(e => { toast(e.message, 6000); return whileWriting().catch(() => last).then(settle); }).finally(() => { waiting--; });   // another agent may have been chosen since
+    return going = going.then(send).then(settle).catch(e => { toast(e.message, 6000); return whileWriting().catch(() => last).then(settle).then(() => unread(host.querySelector('[data-id=yes]'))); }).finally(() => { waiting--; });   // another agent may have been chosen since
   };
   whileWriting().then(now => { last = now; wanted = now.allowed; draw(now); }).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+}
+
+// ---------- discoveries ----------
+const MODES = [['off', 'Off'], ['ask', 'When you ask'], ['daily', 'A few a day']];
+export function discoveries(host) {
+  let s = null;
+  const draw = held => {
+    const mode = looks.modeNow(s);
+    const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
+      h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
+    roam(answer, () => {});
+    host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, s.asks ? looks.question(s) : looks.statement(s)), answer));
+    if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
+  };
+  const read = () => api('GET', '/api/discoveries/settings').then(now => { s = now; });
+  const set = id => api('PUT', '/api/discoveries/settings', { mode: id, ...(id === 'off' ? {} : { yes: looks.yes(s) }) }).then(now => { s = now; draw(id); }, async e => {
+    toast(e.message, 6000); await read(); draw(id);
+    if (s.asks) host.querySelectorAll('[role=radio]:not([data-id=off])').forEach(unread);   // it may ask something else now
+  });
+  read().then(() => draw()).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
 // ---------- what was sent ----------
@@ -183,23 +196,40 @@ export function sent(host) {
   let ask = 50;
   const load = (from = -1) => api('GET', '/api/privacy/outbound?limit=' + ask).then(({ records }) => {
     if (!records.length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
-    list.replaceChildren(...records.map(entry), ...(records.length === ask && ask < 1000 ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(1000, ask * 5); load(records.length); })] : []));
+    const rows = visits(records);
+    if (rows.length < 10 && records.length === ask && ask < 1000) { ask = Math.min(1000, ask * 5); return load(from); } // one long visit fills no page
+    list.replaceChildren(...rows.map(x => (x.calls ? visit(x.calls) : entry(x))), ...(records.length === ask && ask < 1000 ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(1000, ask * 5); load(rows.length); })] : []));
     if (from >= 0) (list.querySelectorAll('.see-open')[from] || [...list.querySelectorAll('.see-open')].at(-1)).focus(); // the first of those that came
   }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', () => load())); });
 
   function entry(r) {
-    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.map(titled).filter(Boolean))];
-    const body = h('div', { class: 'see-sent', hidden: true });
+    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '')).map(titled).filter(Boolean))];
+    const no = (r.excluded || []).filter(x => r.tool && x.ref === r.tool), kept = (r.excluded || []).filter(x => !no.includes(x)); // a call that was refused holds nothing back: it was never let in
+    const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...names].filter(Boolean);
+    return row(id, [r], what.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages'), '', () =>
+      [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...items.map(passage), ...held(kept)]);
+  }
+  const under = text => h('p', { class: 'see-under' }, text);
+  const held = kept => (kept.length ? [under('Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []);
+
+  /** An agent in its own window: what it asked for, one thing after another. */
+  function visit(calls) {
+    return row(agentOf(calls[0].agent), calls, about(calls, titled), calls[0].project || '', () => steps(calls).flatMap(s => [
+      h('p', { class: 'see-did' }, s.did), ...s.why.map(under), ...s.items.map(x => (s.own ? h('div', { class: 'see-passage' }, h('p', null, x.text || '')) : passage(x))),
+      ...held(s.kept), ...(s.why.length || s.items.length || s.kept.length ? [] : [under('Nothing found')])]));
+  }
+
+  function row(id, records, what, place, fill) {
+    const r = records.at(-1), body = h('div', { class: 'see-sent', hidden: true });
     const say = h('button', { type: 'button', class: 'see-row see-open', 'aria-expanded': 'false', onclick: () => show(body.hidden) },
-      h('span', { class: 'see-agent voice', 'data-agent': id }, agentName(id)),
-      h('span', { class: 'see-name' }, names.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages')),
+      h('span', { class: 'see-agent voice', 'data-agent': id }, agentName(id)), h('span', { class: 'see-name' }, what), place ? h('span', { class: 'see-under see-place' }, place) : null,
       h('span', { class: 'see-when' }, date(dayOf(r)) + '  ' + clock(r.at)));
     const show = on => {
-      body.hidden = !on; say.setAttribute('aria-expanded', String(on)); if (on) open.add(r.id); else open.delete(r.id);
-      if (on && !body.firstChild) body.append(...items.map(passage), ...((r.excluded || []).length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(r.excluded.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []));
-      if (on && !body.firstChild) body.append(h('p', { class: 'see-under' }, 'No passages'));
+      body.hidden = !on; say.setAttribute('aria-expanded', String(on)); for (const x of records) if (on) open.add(x.id); else open.delete(x.id);
+      if (on && !body.firstChild) body.append(...fill());
+      if (on && !body.firstChild) body.append(under('No passages'));
     };
-    if (open.has(r.id)) show(true);
+    if (records.some(x => open.has(x.id))) show(true);
     return h('div', { class: 'see-entry' }, say, body);
   }
   function passage(x) {

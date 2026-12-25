@@ -16,7 +16,7 @@ try {
   const order = page.getByRole('button', { name: /^Order/ }), menus = page.locator('[role=menu]');
   const focused = () => page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent.trim());
   const rows = () => menus.locator('button').allTextContents();
-  const own = await order.getAttribute('aria-label');
+  const own = (await order.textContent()).trim();
 
   await runner.check('arrows go round, Home and End go to the ends, and Esc gives the focus back', async () => {
     await order.focus(); await page.keyboard.press('ArrowDown');
@@ -45,7 +45,7 @@ try {
     await order.click();
     await page.keyboard.press('ArrowDown'); const name = await focused();
     await page.keyboard.press('Enter');
-    await page.waitForFunction(want => document.querySelector('.lib-lead [aria-label^="Order"]')?.getAttribute('aria-label') === want, 'Order: ' + name);
+    await page.waitForFunction(want => [...document.querySelectorAll('.lib-lead .menu-word button')].at(-1)?.textContent === want, 'Order: ' + name);
     is(await menus.count(), 0, 'menus open');
     await order.click(); is(await page.locator('[role=menuitemradio][aria-checked=true]').textContent(), name, 'the marked one');
     await page.keyboard.press('Escape');

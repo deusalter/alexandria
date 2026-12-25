@@ -76,7 +76,8 @@ export function makeNear(room) {
   const not = (text) => [...new Set([...kept(), ...away].filter((x) => samePlace(x.beside, text)).map((x) => x.ref))];
 
   function under(on) { for (const x of room.sides()?.P?.items.right || []) x.el.classList.toggle('under-near', !!on?.(x.el.getBoundingClientRect())); }   // a footnote the open slip would cut in two steps aside
-  function take() { under(); if (el) line(null); el?.remove(); thread?.remove(); el = thread = it = null; whole = false; }
+  let shut = []; const closed = () => { whole = false; for (const go of shut.splice(0)) go(); };   // shut: what waits until the slip you have opened is closed
+  function take() { under(); if (el) line(null); el?.remove(); thread?.remove(); el = thread = it = null; closed(); }
   function drop() { stand = null; take(); }
   function halt() { flight?.ac.abort(); flight = null; }
   function leave() { clearTimeout(timer); here = null; quiet = false; halt(); drop(); }
@@ -104,7 +105,9 @@ export function makeNear(room) {
   function asksOn(state) { const s = section(state, indexAt(state, state.selection.main.head)); return s?.kind === 'chapter' && s.n === stand.p.n && samePlace(stand.p.text, state.sliceDoc(stand.p.from, stand.p.to)); }
   const seen = () => { const r = el?.getBoundingClientRect(), s = room.view().scrollDOM.getBoundingClientRect(); return !!r && r.bottom > s.top && r.top < s.bottom; };
   function counts(whom) { if (sitting.has(whom)) return; sitting.add(whom); room.store.set('near.asked', { ...times(), [whom]: (times()[whom] || 0) + 1 }); }
-  function stood(mine, ms = 0) { setTimeout(() => { if (dead || it !== mine || sitting.has(mine.whom)) return; if (document.hasFocus() && document.visibilityState === 'visible' && seen()) ms += 250; if (ms >= STOOD) counts(mine.whom); else stood(mine, ms); }, 250); }
+  function stood(mine, ms = 0) { setTimeout(() => { if (dead || it !== mine || sitting.has(mine.whom)) return; if (!(document.hasFocus() && document.visibilityState === 'visible' && seen())) return until(() => stood(mine, ms)); ms += 250; if (ms >= STOOD) counts(mine.whom); else stood(mine, ms); }, 250); }
+  // You are elsewhere, or have moved the page away from it: nothing looks again until you come back or move the page.
+  function until(fn) { const once = new AbortController(); for (const what of ['focus', 'visibilitychange', 'scroll', 'resize']) addEventListener(what, () => { once.abort(); fn(); }, { capture: true, passive: true, signal: once.signal }); }
   // A rest at the end of the paragraph you are writing, not in the middle of a thought.
   function wait(state) { clearTimeout(timer); if (here?.mine && !quiet && !/[\p{L}\p{N}]/u.test(state.sliceDoc(state.selection.main.head, here.to))) timer = setTimeout(() => ask(here), REST); }
   function update(u) {
@@ -133,7 +136,7 @@ export function makeNear(room) {
     const found = answer.items?.[0], question = !found && answer.asks; if (!found && !question) return over();
     let rest = ['', '']; if (found?.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
     let whom; const must = other; other = false; if (question) { try { whom = (await room.yes.whileWriting()).agent; } catch { return over(); } if (!must && (sitting.has(whom) || (times()[whom] || 0) >= SITTINGS)) return over(); }
-    while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => setTimeout(d, 60));   // never while you type, nor over one you have opened
+    while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => (whole ? shut.push(d) : setTimeout(d, 60)));   // never while you type, nor over one you have opened
     if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (room.busy() || quiet || !samePlace(now, p.text)) return;
     drop(); stand = { p: q, went: mine.went };
     it = question ? { asks: room.yes.asks(whom), whom, must } : { ...found, rest, read: { s: found.sentence, was: sent } }; if (found) it.signs = reads(it, room.view().state); room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
@@ -141,8 +144,8 @@ export function makeNear(room) {
   }
 
   // ---- how it stands ----
-  const from = () => (it.provenance === 'human' && it.relation === 'earlier' ? ['You have written this already', it.title] : [it.author, it.title]).filter(Boolean).join(', '), word = (name, fn) => h('button', { type: 'button', class: 'word', onclick: (e) => { e.stopPropagation(); fn(); } }, name);
-  const mine = () => it.provenance === 'human' || !it.title, named = () => (mine() ? [from(), ...(it.relation === 'earlier' ? ['You have written this already'] : [])] : names(it.author, it.title));
+  const from = () => [it.author, it.title].filter(Boolean).join(', '), word = (name, fn) => h('button', { type: 'button', class: 'word', onclick: (e) => { e.stopPropagation(); fn(); } }, name);
+  const mine = () => it.provenance === 'human' || !it.title, named = () => (mine() ? [from()] : names(it.author, it.title));
   // After the update that is going on, never inside it.
 
   function line(yes) { const x = yes && it?.said; queueMicrotask(() => { const view = room.view(); if (dead || !view || (x && (!whole || it?.said !== x)) || (!x && !view.state.field(said, false)?.size)) return; view.dispatch({ effects: setSaid.of(x && x.to <= view.state.doc.length ? x : null) }); }); }
@@ -183,7 +186,7 @@ export function makeNear(room) {
 
   // ---- what you do with it ----
   function open() { if (!it || !el) return false; if (it.asks) { el.querySelector('button').focus({ preventScroll: seen() }); return true; } whole = true; draw(); settle(); line(true); el.querySelector('button').focus({ preventScroll: true }); return true; }
-  function fold() { if (!whole || !it) return; line(null); whole = false; draw(); settle(); }
+  function fold() { if (!whole || !it) return; line(null); closed(); draw(); settle(); }
   function keys(e) {
     const all = [...el.querySelectorAll('button')], i = all.indexOf(document.activeElement), d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); if (it.asks) later(); else fold(); } else if (d) { e.preventDefault(); e.stopPropagation(); all[(i + d + all.length) % all.length]?.focus(); }

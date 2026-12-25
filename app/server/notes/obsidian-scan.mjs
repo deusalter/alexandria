@@ -577,6 +577,7 @@ export async function readManifest(archiveDir) {
       } else if (rec.type === 'vaultMeta') {
         if (typeof rec.vaultPath === 'string') ve.vaultPath = rec.vaultPath;
         if (Array.isArray(rec.folderConfigs)) ve.folderConfigs = rec.folderConfigs;
+        if (rec.closedToCome === true) ve.closedToCome = true;
       }
     }
   }

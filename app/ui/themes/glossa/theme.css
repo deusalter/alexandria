@@ -110,9 +110,6 @@ html[data-theme=glossa][data-light=night] {
 @media (max-width: 1320px) {
   html[data-theme=glossa] { --margin-w: 230px; --gutter: 28px; --text-size: 18.5px; --measure: 60ch; }
 }
-@media (min-width: 1500px) {
-  html[data-theme=glossa] body.hand-open.hand-slim { --margin-w: 244px; --gutter: 34px; }
-}
 
 /* Flat ungrained sheet: zero paper grain, zero shadows */
 html[data-theme=glossa] body {
@@ -186,6 +183,7 @@ html[data-theme=glossa] .selbar .k {
 /* ---------- SLOT: shelf — the catalogue ---------- */
 html[data-theme=glossa] .st-book { border-top: 1px solid var(--rule); padding-top: calc(8 * var(--u)); transition: color var(--m-1); }
 .gl-ti { display: block; font-family: "Newsreader", Georgia, serif; font-style: italic; line-height: 1.08; }
+.gl-alone { width: max-content; min-width: min-content; max-width: 6em; font-size: calc(110 * var(--u)); text-wrap: balance; border-top: 1px solid var(--rule); padding-top: calc(8 * var(--u)); }
 .gl-au { display: flex; justify-content: space-between; gap: 1em; margin-top: calc(2 * var(--u)); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); } .gl-au i { font-style: normal; }
 .gl-far { position: absolute; left: 0; top: -1px; height: calc(2 * var(--u)); background: var(--ink); }
 html[data-theme=glossa] .st-book:hover { color: var(--accent); }
@@ -262,6 +260,7 @@ html[data-theme=glossa] .text-head {
   padding-bottom: 18px;
   border-bottom: 1px solid var(--gl-faint);
 }
+html[data-theme=glossa] .book.verse .text-head { padding-inline-start: 0; }
 html[data-theme=glossa] .running {
   margin-bottom: 14px;
   color: var(--gl-pale);
@@ -295,7 +294,7 @@ html[data-theme=glossa] .desk a.on {
   border-bottom-color: var(--ink);
   color: var(--ink);
 }
-html[data-theme=glossa] .blk { text-indent: 1.5em; }
+html[data-theme=glossa] .book { --indent: 1.5em; }
 html[data-theme=glossa] .pn {
   font-family: var(--f-text);
   font-variant-numeric: oldstyle-nums tabular-nums;
@@ -379,10 +378,9 @@ html[data-theme=glossa] mark.hl.k-question {
   text-decoration-style: dashed;
   text-decoration-thickness: 1.3px;
 }
-html[data-theme=glossa] mark.hl.lit,
-html[data-theme=glossa] .flash {
-  outline: 1px solid var(--p-you);
-  outline-offset: 2px;
+html[data-theme=glossa] mark.hl.lit {
+  text-decoration-color: var(--p-you);
+  text-decoration-thickness: 2.4px;
 }
 
 /* Tethers: solid vermilion for you, dotted Wuxing ink for agents */
@@ -456,6 +454,7 @@ html[data-theme=glossa] .mk-agent[data-agent=claude] {
   hyphens: auto;
   -webkit-hyphens: auto;
 }
+html[data-theme=glossa] :is(.ec-say, .du-say).mk-agent { text-align: start; } /* a claim is a line or two */
 html[data-theme=glossa] .mk-agent[data-agent=codex] {
   font-family: var(--f-codex);
   font-size: 12.5px;
@@ -517,6 +516,7 @@ html[data-theme=glossa] .mk-agent[data-agent=antigravity].mk-inferred {
   padding-left: 12px;
 }
 /* What an agent says is read, so it is in ink; its sign, its name and its links keep its colour */
+html[data-theme=glossa] .gloss .gf { text-align: start; } /* a question of a line and a half is not stretched to the edge */
 html[data-theme=glossa] .gloss :is(.gt, .gx) { color: color-mix(in srgb, var(--ink) 90%, var(--a)); }
 html[data-theme=glossa] .gloss .gt {
   font-weight: 600;
@@ -730,7 +730,7 @@ html[data-theme=glossa] .page.you .entry {
     border-right: 0;
     padding-right: 8px;
   }
-  html[data-theme=glossa] .page.you .entry:has(.appears) > :not(.appears) {
+  html[data-theme=glossa] .page.you .entry > :not(.appears) {
     grid-column: 1;
   }
   html[data-theme=glossa] .page.you .entry:has(.appears) > .appears {
@@ -1161,16 +1161,6 @@ html[data-theme=glossa] .hand-head h2 {
   font-style: italic;
   font-weight: 300;
 }
-html[data-theme=glossa] .hand-ctl button,
-html[data-theme=glossa] .view {
-  border: 1px solid var(--rule);
-  font-variant-caps: all-small-caps;
-  letter-spacing: .08em;
-}
-html[data-theme=glossa] .hand-ctl button:hover,
-html[data-theme=glossa] .view:hover {
-  border-color: var(--ink);
-}
 html[data-theme=glossa] .he.st-stepped-back,
 html[data-theme=glossa] .he.st-superseded,
 html[data-theme=glossa] .he.st-silent,
@@ -1207,3 +1197,6 @@ html[data-theme=glossa] #toast {
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=glossa] { --f-sc: "Source Serif 4", serif; }
+
+/* People: no columns, so no rules between them */
+html[data-theme=glossa] .writing-page.names .gl-furn-svg { display: none; }

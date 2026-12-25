@@ -213,11 +213,12 @@ html[data-theme=habitus] .column {
   letter-spacing: 0.004em;
 }
 /* First paragraph flush with small-caps lead line, true to 02-tafel */
-html[data-theme=habitus] .reader .text-head + p.first::first-line {
+html[data-theme=habitus] .reader .text-head ~ p.first::first-line {
   text-transform: uppercase;
   font-size: 0.84em;
   letter-spacing: calc(.07em + var(--open-by, 0em));
 }
+html[data-theme=habitus] .reader .text-head + p.first :is(.led, .says) { font-variant-caps: inherit; }   /* its first line is in capitals already, small ones */
 html[data-theme=habitus] .text-head {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--ink);
@@ -419,10 +420,6 @@ html[data-theme=habitus] mark.hl.lit {
   text-decoration-thickness: 2.2px;
   background: var(--hb-carmine-wash);
 }
-html[data-theme=habitus] .flash {
-  outline: 0;
-  box-shadow: -12px 0 0 -10px var(--p-you);
-}
 
 /* Your notes (RIGHT margin — never swapped!): Special Elite directly on the leaf */
 html[data-theme=habitus] .note {
@@ -517,21 +514,24 @@ html[data-theme=habitus] .conf .cn {
    Distinct shape, face, edge band & ground that survive greyscale.
    ========================================================================== */
 html[data-theme=habitus] .margin.left > .gloss,
-html[data-theme=habitus] .margin.left > .summon {
+html[data-theme=habitus] .margin.left > .summon,
+html[data-theme=habitus] .margin.left > .dlg {
   /* A slip is pinned to the board beside the leaf: the leaf begins 12px inside the margin (.hb-leaf), the slip ends before it. */
   left: 8px;
   right: 20px;
 }
 @media (max-width: 1500px) {
   html[data-theme=habitus] .margin.left > .gloss,
-  html[data-theme=habitus] .margin.left > .summon {
+  html[data-theme=habitus] .margin.left > .summon,
+  html[data-theme=habitus] .margin.left > .dlg {
     left: 0;
     right: 18px;
   }
 }
 @media (max-width: 1120px) {
   html[data-theme=habitus] .margin.left > .gloss,
-  html[data-theme=habitus] .margin.left > .summon { right: 12px; }
+  html[data-theme=habitus] .margin.left > .summon,
+  html[data-theme=habitus] .margin.left > .dlg { right: 12px; }
   html[data-theme=habitus] .summon.composer {
     padding: 10px 11px;
   }
@@ -591,8 +591,8 @@ html[data-theme=habitus] .turn.mk-agent::before,
 html[data-theme=habitus] .turn.mk-agent::after,
 html[data-theme=habitus] .node blockquote.mk-agent::before,
 html[data-theme=habitus] .node blockquote.mk-agent::after,
-html[data-theme=habitus] :is(.dk, .pa-why, .sh-say).mk-agent::before,
-html[data-theme=habitus] :is(.dk, .pa-why, .sh-say).mk-agent::after {
+html[data-theme=habitus] :is(.dk, .pa-why, .ec-say, .sh-say).mk-agent::before,
+html[data-theme=habitus] :is(.dk, .pa-why, .ec-say, .sh-say).mk-agent::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -1188,5 +1188,7 @@ html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
 /* The leaf runs on under your margin: what stands there keeps off its edge. */
 html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16px; }
 
+/* People: the leaf is as wide as the lines on it */
+html[data-theme=habitus] .writing-page.names .hb-leaf { top: calc(10 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(12 * var(--u)) !important; right: calc(12 * var(--u)); width: auto !important; }
 /* the slip is narrow: its three words keep to one line */
 html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }

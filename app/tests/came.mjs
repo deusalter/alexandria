@@ -87,6 +87,18 @@ check('a tie comes after both of its ends, on its own day', () => {
   assert.deepEqual(tied(came), [true, false, true, true]);
   came.door.came({ ...DAYS, edges: [0] });
   assert.equal(came.ties[1], came.things[3], 'days of another list of ties are not used');
+  came.door.came({ days: 3, nodes: DAYS.nodes });
+  assert.equal(came.ties[1], came.things[3], 'without the days of ties they come with their ends');
+});
+check('a tie without a day between things without one was always there', () => {
+  const { came } = make();
+  came.door.came({ days: 3, nodes: [], edges: [-1, -1, -1, -1] });
+  assert.ok(
+    came.ties.every(t => t === ALWAYS),
+    `${came.ties}`,
+  );
+  came.door.moment(-1);
+  assert.deepEqual(tied(came), [true, true, true, true]);
 });
 check('what came on a day is new at its end, and no longer at the end of the next', () => {
   const { came } = make();

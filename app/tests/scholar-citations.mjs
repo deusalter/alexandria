@@ -7,6 +7,7 @@ import {
   parseCitations,
   renderManuscriptCitations,
   renderManuscriptCitationsForArchive,
+  renderManuscriptCitationsSync,
 } from '../server/scholar/citations.mjs';
 import { prepareManuscriptCitations } from '../server/export/scholar-citations.mjs';
 import { createCslProcessor } from '../server/scholar/csl-engine.mjs';
@@ -16,6 +17,8 @@ import {
   listStyles,
   saveCustomStyle,
 } from '../server/scholar/styles.mjs';
+
+const AUTHOR_DATE = await fs.readFile(new URL('../server/scholar/styles/chicago-author-date.csl', import.meta.url), 'utf8');
 
 let failed = 0;
 
@@ -719,6 +722,9 @@ await check('Regression pass 4: footnote block interrupters, code blocks after l
   assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Again.[^b] Three [@m, 7].\n\n[^a]: Mine.\n[^b]: Mine too.\n'), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
   assert.deepEqual((await own('Zero [@w]. One.[^a] Two [@m, 7].\n\n[^a]: See [@m, 5].\n')).slice(1, 2), ['Melville (n 2) 7.']);
   assert.deepEqual(await own('A[^none] [@m, 5]. B [@m, 7].'), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.'], 'a footnote without its words has a number too');
+  // A footnote inside a footnote is printed in it: it is read there, and what it cites is found under that number
+  const nested = await own('One.[^a] Two [@m, 7].\n\n[^b]: See [@m, 5].\n\n[^a]: Mine.[^b]\n');
+  assert.deepEqual(nested, ['Melville (n 1) 7.', 'Herman Melville Moby-Dick 5.']);
   // Numbers begin again in each chapter: there it is cited in full, and then by the number it has in that chapter
   assert.deepEqual(await own('Zero.[^a] One [@m, 5]. Two [@w]. Three [@m, 7].\n\n[^a]: Mine.\n', { priorClusters: [{ items: [{ key: 'w' }] }, { items: [{ key: 'm', locator: '1' }] }] }).then((t) => [t[0], t[2]]), ['Herman Melville Moby-Dick 5.', 'Melville (n 2) 7.']);
 
@@ -878,6 +884,22 @@ await check('CSL 1.0.2 ordinary-use rules: non-English title case, nocase spans,
   assert.equal(nProc.formatCitationCluster([{ key: 'fr1' }, { key: 'en1' }, { key: 'nd1' }]).text, '[1–3]');
   const nBib = nProc.formatBibliography(['fr1']);
   assert.equal(nBib[0].text, '1. L’ordre des livres : lecteurs en Europe');
+});
+
+await check('behind a name in the text, a footnote and another citation stand for themselves', () => {
+  const known = new Map(['plato', 'yates'].map((id) => [id, { id, type: 'book', title: id, author: [{ family: id === 'plato' ? 'Plato' : 'Yates' }], issued: { 'date-parts': [[1966]] } }]));
+  const read = (md) => parseCitations(md, { knownKeys: known }).map((c) => [c.raw, c.items.map((x) => x.key + (x.locator ? ' ' + x.locator : '')).join('; ')]);
+  assert.deepEqual(read('As @plato[^4] said.'), [['@plato', 'plato']]);
+  assert.deepEqual(read('As @plato [^4] said.'), [['@plato', 'plato']]);
+  assert.deepEqual(read('As @yates [@plato] says.'), [['@yates', 'yates'], ['[@plato]', 'plato']]);
+  assert.deepEqual(read('As @yates [see @plato, 5; -@yates] says.'), [['@yates', 'yates'], ['[see @plato, 5; -@yates]', 'plato 5; yates']]);
+  assert.deepEqual(read('As @plato [274b][^4] said.'), [['@plato [274b]', 'plato 274b']]);
+  assert.deepEqual(read('As @plato\n[274b] said.'), [['@plato\n[274b]', 'plato 274b']]);
+  assert.deepEqual(read('So says @plato\n\n[274b] begins another paragraph.'), [['@plato', 'plato']]);
+
+  const r = renderManuscriptCitationsSync('As @yates [@plato] says, and @plato[^4] too.\n\n[^4]: Mine.', { sources: known, styleId: 'chicago-author-date', styleXml: AUTHOR_DATE });
+  assert.equal(r.renderedMarkdown.split('\n')[0], 'As Yates (1966) (Plato 1966) says, and Plato (1966)[^4] too.');
+  assert.deepEqual(r.bibliography.map((b) => b.id), ['plato', 'yates']);
 });
 
 await check('CSL disambiguate-add-names rollback, English language variants, Unicode/quoted title case, second-field-align, sorted numeric collapse', async () => {
@@ -1187,6 +1209,93 @@ await check('two works of one author never shorten to the same title', async () 
   assert.deepEqual(notes([LONG]), ['The Collected Letters'], 'alone it stays short');
   assert.deepEqual(notes(['Tides: The Early Years', 'Tides: The Later Years']), ['Tides: The Early Years', 'Tides: The Later Years']);
   assert.deepEqual(notes([LONG, OTHER], { 0: { 'title-short': 'The Collected Letters' } }), ['The Collected Letters', 'The Collected Letters and Diaries'], 'a short title of yours stays');
+});
+
+// What each built-in style prints of a source, in the text and in the list at the end.
+async function printed(styleId, item, locator = '') {
+  const styleXml = await fs.readFile(new URL(`../server/scholar/styles/${styleId}.csl`, import.meta.url), 'utf8');
+  const r = renderManuscriptCitationsSync(`So it is said [@${item.id}${locator}].`, { sources: new Map([[item.id, item]]), styleId, styleXml });
+  return [r.citations[0].html, r.bibliography[0]?.html ?? null];
+}
+
+await check('a newspaper is cited with its day, a web page with its address, and an unsigned piece as a piece', async () => {
+  const storm = { id: 'storm', type: 'article-newspaper', title: 'The Storm at Dover', 'container-title': 'The Times', issued: { 'date-parts': [[1901, 3, 4]] } };
+  assert.deepEqual(await printed('chicago-note-bibliography', storm, ', 5'), ['“The Storm at Dover,” <i>The Times</i>, March 4, 1901, 5.', '“The Storm at Dover.” <i>The Times</i>, March 4, 1901.']);
+  assert.deepEqual(await printed('chicago-author-date', storm, ', 5'), ['(<i>The Times</i> 1901, 5)', '<i>The Times</i>. 1901. “The Storm at Dover.” March 4.']);
+  assert.deepEqual(await printed('apa', storm, ', 5'), ['(“The Storm at Dover,” 1901, p. 5)', 'The Storm at Dover. (1901, March 4). <i>The Times</i>.']);
+  assert.deepEqual(await printed('mla', storm, ', 5'), ['(“The Storm at Dover” 5)', '“The Storm at Dover.” <i>The Times</i>, 4 Mar. 1901.']);
+
+  const page = { id: 'page', type: 'webpage', title: 'How whales sleep', 'container-title': 'Sea Museum', issued: { 'date-parts': [[2019, 5, 2]] }, URL: 'https://example.org/sleep' };
+  assert.deepEqual(await printed('chicago-note-bibliography', page), ['“How whales sleep,” Sea Museum, May 2, 2019, https://example.org/sleep.', '“How whales sleep.” Sea Museum, May 2, 2019. https://example.org/sleep.']);
+  assert.deepEqual(await printed('chicago-author-date', page), ['(“How whales sleep” 2019)', '“How whales sleep.” 2019. Sea Museum. May 2. https://example.org/sleep.']);
+  assert.deepEqual(await printed('apa', page), ['(<i>How whales sleep</i>, 2019)', '<i>How whales sleep</i>. (2019, May 2). Sea Museum. https://example.org/sleep']);
+  assert.deepEqual(await printed('mla', page), ['(“How whales sleep”)', '“How whales sleep.” <i>Sea Museum</i>, 2 May 2019, https://example.org/sleep.']);
+
+  const undated = { id: 'about', type: 'webpage', title: 'About the Archive', author: [{ literal: 'Sea Museum' }], accessed: { 'date-parts': [[2020, 6, 1]] }, URL: 'https://example.org/about' };
+  assert.deepEqual(await printed('chicago-note-bibliography', undated), ['Sea Museum, “About the Archive,” accessed June 1, 2020, https://example.org/about.', 'Sea Museum. “About the Archive.” Accessed June 1, 2020. https://example.org/about.']);
+  assert.equal((await printed('apa', undated))[1], 'Sea Museum. (n.d.). <i>About the Archive</i>. https://example.org/about');
+  assert.equal((await printed('mla', undated))[1], 'Sea Museum. “About the Archive.” https://example.org/about. Accessed 1 June 2020.');
+
+  const whale = { id: 'whale', type: 'entry-encyclopedia', title: 'Whale', 'container-title': 'Encyclopaedia Britannica', edition: '11', issued: { 'date-parts': [[1911]] } };
+  assert.deepEqual(await printed('chicago-author-date', whale), ['(“Whale” 1911)', '“Whale.” 1911. In <i>Encyclopaedia Britannica</i>. 11th ed.']);
+  assert.equal((await printed('mla', whale))[0], '(“Whale”)');
+
+  // A book is cited as before, and a whole summer is told once.
+  const book = { id: 'beowulf', type: 'book', title: 'Beowulf', publisher: 'Norton', issued: { 'date-parts': [[2000]] }, URL: 'https://example.org/beowulf' };
+  assert.deepEqual(await printed('chicago-note-bibliography', book), ['<i>Beowulf</i> (Norton, 2000).', '<i>Beowulf</i>. Norton, 2000.']);
+  assert.deepEqual(await printed('mla', book), ['(<i>Beowulf</i>)', '<i>Beowulf</i>. Norton, 2000.']);
+  const summer = { ...storm, issued: { 'date-parts': [[1899, 7, 1], [1899, 8, 2]] } };
+  assert.equal((await printed('apa', summer))[1], 'The Storm at Dover. (1899, July 1–August 2). <i>The Times</i>.');
+  assert.equal((await printed('apa', { ...storm, issued: { literal: 'Spring 1901' } }))[1], 'The Storm at Dover. (Spring 1901). <i>The Times</i>.');
+});
+
+await check('unsigned pieces stand in the list by their first letter, not by their quotation marks', async () => {
+  const sources = [
+    { id: 'z', type: 'entry-encyclopedia', title: 'Whale', 'container-title': 'Britannica', issued: { 'date-parts': [[1911]] } },
+    { id: 'y', type: 'entry-encyclopedia', title: 'Whale oil', 'container-title': 'Britannica', issued: { 'date-parts': [[1911]] } },
+    { id: 'b', type: 'book', title: 'Beowulf', issued: { 'date-parts': [[2000]] } },
+    { id: 's', type: 'book', title: 'Sea', author: [{ family: 'Smith', given: 'Ada' }], issued: { 'date-parts': [[2001]] } },
+  ];
+  for (const styleId of ['chicago-author-date', 'chicago-note-bibliography', 'apa', 'mla']) {
+    const styleXml = await fs.readFile(new URL(`../server/scholar/styles/${styleId}.csl`, import.meta.url), 'utf8');
+    const r = renderManuscriptCitationsSync('[@y; @z; @s; @b]', { sources: new Map(sources.map((s) => [s.id, s])), styleId, styleXml });
+    assert.deepEqual(r.bibliography.map((e) => e.id), ['b', 's', 'z', 'y'], styleId);
+  }
+});
+
+await check('what stands in the author’s place is printed once, and a work the style does not list leaves no empty line', () => {
+  const styleXml = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="note" version="1.0">
+  <info><title>Reference works</title><id>http://example.org/reference-works</id></info>
+  <macro name="edition"><group delimiter=" "><number variable="edition" form="ordinal"/><label variable="edition" form="short"/></group></macro>
+  <macro name="whole"><group delimiter=", ">
+    <text variable="container-title" font-style="italic"/><text macro="edition"/>
+    <date variable="issued"><date-part name="year"/></date>
+  </group></macro>
+  <macro name="title"><choose>
+    <if variable="container-title"><text variable="title" quotes="true"/></if>
+    <else><text variable="title" font-style="italic"/></else>
+  </choose></macro>
+  <citation><layout suffix="."><group delimiter=", ">
+    <names variable="author"><name/><substitute><text macro="whole"/></substitute></names>
+    <text macro="title"/><text macro="whole"/>
+  </group></layout></citation>
+  <bibliography><layout suffix="."><choose><if type="entry-encyclopedia"/><else><text variable="title"/></else></choose></layout></bibliography>
+</style>`;
+  const whale = { id: 'whale', type: 'entry-encyclopedia', title: 'Whale', 'container-title': 'Britannica', edition: '11', issued: { 'date-parts': [[1911]] } };
+  const signed = { ...whale, id: 'signed', author: [{ family: 'Smith', given: 'Ada' }] };
+  const book = { id: 'book', type: 'book', title: 'Sea', author: [{ family: 'Lee', given: 'Jo' }] };
+  const r = renderManuscriptCitationsSync('[@whale] [@signed] [@book]', { sources: new Map([whale, signed, book].map((s) => [s.id, s])), styleId: 'reference-works', styleXml });
+  assert.deepEqual(r.citations.map((c) => c.html), ['<i>Britannica</i>, 11th ed., 1911, “Whale.”', 'Ada Smith, “Whale,” <i>Britannica</i>, 11th ed., 1911.', 'Jo Lee, <i>Sea</i>.']);
+  assert.deepEqual(r.bibliography.map((e) => e.text), ['Sea.']);
+
+  // Of a date there, the year and then the day; and a date in words where the style only shortens the month
+  const dated = styleXml.replace(/<citation>[\s\S]*<\/citation>/, `<citation><layout><names variable="author"><name/><substitute><group delimiter=", ">
+    <date variable="issued"><date-part name="year"/></date><date variable="issued"><date-part name="month"/><date-part name="day" prefix=" "/></date>
+  </group></substitute></names><date variable="issued" form="text" prefix=" / "><date-part name="month" form="short"/></date></layout></citation>`);
+  const say = (item) => renderManuscriptCitationsSync(`[@${item.id}]`, { sources: new Map([[item.id, item]]), styleId: 'dated', styleXml: dated }).citations[0].text;
+  assert.equal(say({ ...whale, issued: { 'date-parts': [[1901, 3, 4]] } }), '1901, March 4');
+  assert.equal(say({ ...book, issued: { literal: 'Spring 1901' } }), 'Jo Lee / Spring 1901');
 });
 
 await check('a short title that begins with the author does not name the author twice', () => {

@@ -36,10 +36,13 @@ const inPage = () => {
     if (aria('current') && aria('current') !== 'false') state.push('current');
     if (el.disabled || aria('disabled') === 'true') state.push('unavailable');
     const value = 'value' in el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(button|checkbox|radio|submit)$/.test(el.type) ? tidy(el.value) : '';
+    const dial = aria('valuetext') || aria('valuenow') || '';
     const by = aria('describedby');
     const place = aria('posinset') ? `${aria('posinset')} of ${aria('setsize')}` : '';
-    const more = aria('description') ? tidy(aria('description')) : by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : '';
-    return [tidy(el.computedName) || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, more, place].filter(Boolean).join(', ');
+    // What stands over it under the mouse is read out after its name, unless it is the name, or the description is there and empty.
+    const over = !el.hasAttribute('aria-description') && tidy(el.title) !== tidy(el.computedName) ? tidy(el.title) : '';
+    const more = by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : tidy(aria('description')) || over;
+    return [tidy(el.computedName) || (/^(paragraph|blockquote|generic|none|)$/.test(el.computedRole) || el.matches('.blk') ? tidy(el.innerText) : '') || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, dial, more, place].filter(Boolean).join(', ');
   };
   const focused = el => {
     if (!el || el === document.body) return;
@@ -135,6 +138,8 @@ export async function listen(page) {
 }
 
 const bare = s => s.replace(/^¶ (\(unheard\) )?/, '').toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+/** Said where reading takes more than a moment. Whether it does depends on the machine, so it belongs to no list of what is said. */
+export const stillReading = line => /^¶ Reading (your notes|the agents’ memory)$/.test(line);
 /** The lines of one step that say again, whole, what another line of it said. */
 export function twice(lines) {
   const said = lines.map(bare), out = [];

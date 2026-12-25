@@ -140,4 +140,5 @@ try {
   if (server) await server.stop(false).catch(() => {});
 }
 
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);

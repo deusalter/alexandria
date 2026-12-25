@@ -2,12 +2,15 @@
 import { buildSky, GREEK, TYPES, KINDS, PROVS, FIG_EXT, FIG_RES, FIG_COLS, eclToEq, eqToEcl } from './layout.js';
 import { gl, programs } from './early.js';
 import * as SH from './shaders.js';
+import { FIRST_YEAR } from '../../years.js';
 import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
 import { createCame, EVER } from '../../came.js';
 import { HOSTED } from '../../hosted.js';
+import { thread, writeKey } from '../../key.js';
 import { wornAs, wardrobe, dress, facts, lettering, moments, spots } from '../../composed.js';
+import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
 
@@ -31,7 +34,7 @@ const st = {
   dome: Q.get('view') === 'dome',
   hud: Q.get('hud') === '1', legend: Q.get('legend') === '1',
   ambient: Q.get('ambient') === '1',
-  epoch: TODAY_EPOCH, epochShown: 2010.0, growT: Q.get('still') === '1' || PINNED_T !== null || HOSTED ? 99 : 0,
+  epoch: TODAY_EPOCH, epochShown: FIRST_YEAR - 1, growT: Q.get('still') === '1' || PINNED_T !== null || HOSTED ? 99 : 0,
   hover: -1, sel: -1, link: -1, lit: null, focusCluster: -1, focusOn: 0, focusClusterOn: 0, hostOff: [0, 0],
   lastInput: -1e9, time: 0, decoTime: 0,
 };
@@ -114,9 +117,14 @@ const condition = () => (made ? +!made.letters.dark : st.userTheme);
 
 // geometry
 const quadBuf = buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
-function stripBuf(seg) { const a = []; for (let i = 0; i <= seg; i++) a.push(i / seg, -1, i / seg, 1); return buffer(gl, new Float32Array(a)); }
-const SEG_E = 8, SEG_B = 48;
-const stripE = stripBuf(SEG_E), stripB = stripBuf(SEG_B), stripL = stripBuf(1);
+// Each arc is made of so many pieces, and so is each figure below. A slow computer takes the second number while the sky moves,
+// as it takes fewer pixels. Both lie in one buffer, one after the other.
+function stripBuf(...pieces) {
+  const a = [], cuts = pieces.map((seg) => { const first = a.length / 2; for (let i = 0; i <= seg; i++) a.push(i / seg, -1, i / seg, 1); return { seg, first, points: (seg + 1) * 2 }; });
+  return { buf: buffer(gl, new Float32Array(a)), cuts };
+}
+const cut = (s) => s.cuts[grain < 1 ? 1 : 0];
+const stripE = stripBuf(8, 4), stripB = stripBuf(48, 16), stripL = stripBuf(1);
 
 // stars VAO
 const vaoStar = gl.createVertexArray(); gl.bindVertexArray(vaoStar); attr(gl, { buf: quadBuf, loc: 0, size: 2 });
@@ -130,10 +138,11 @@ function edgeVAO(list, strip) {
     info.set([T.edgeKind[e], T.edgeProvenance[e], T.edgeConfidence[e], sky.edgeFlags[e]], 4 * k);
   });
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-  attr(gl, { buf: strip, loc: 0, size: 2 });
+  attr(gl, { buf: strip.buf, loc: 0, size: 2 });
   attr(gl, { buf: buffer(gl, ends), loc: 1, size: 2, int: true, divisor: 1 });
   attr(gl, { buf: buffer(gl, info), loc: 2, size: 4, divisor: 1 });
-  return { vao, count: list.length };
+  const came = buffer(gl, new Float32Array(list.length).fill(-1e6)); attr(gl, { buf: came, loc: 3, size: 1, divisor: 1 });
+  return { vao, count: list.length, list, came, strip };
 }
 // bundles: all real relations between each pair of constellations (drawn as one engraved band at the opera glass)
 const bundles = (() => {
@@ -152,6 +161,7 @@ const listE = [], listB = [];
 for (let e = 0; e < E; e++) (sky.edgeFlags[e] & 2 ? listB : listE).push(e);
 // constellation lines last so they sit on top of nothing (additive is order-free; this is only for clarity)
 const vE = edgeVAO(listE, stripE), vB = edgeVAO(listB, stripB);
+const vC = edgeVAO(listE.filter((e) => sky.edgeFlags[e] & 1), stripE);   // the lines of the constellations alone
 
 // graticule, equator, ecliptic (with its degree ladder)
 const lineSegs = [];
@@ -183,21 +193,24 @@ const lineCount = lineSegs.length / 3;
   const aA = new Float32Array(lineCount * 3), aB = new Float32Array(lineCount * 3), aS = new Float32Array(lineCount * 4);
   for (let k = 0; k < lineCount; k++) { aA.set(lineSegs[3 * k], 3 * k); aB.set(lineSegs[3 * k + 1], 3 * k); aS.set(lineSegs[3 * k + 2], 4 * k); }
   var vaoLine = gl.createVertexArray(); gl.bindVertexArray(vaoLine);
-  attr(gl, { buf: stripL, loc: 0, size: 2 });
+  attr(gl, { buf: stripL.buf, loc: 0, size: 2 });
   attr(gl, { buf: buffer(gl, aA), loc: 1, size: 3, divisor: 1 });
   attr(gl, { buf: buffer(gl, aB), loc: 2, size: 3, divisor: 1 });
   attr(gl, { buf: buffer(gl, aS), loc: 3, size: 4, divisor: 1 });
 }
 
 // figures: one tessellated patch per constellation
-const FG = 28;
-let vaoFig, figInst, figIB;
+let vaoFig, figInst, figIB, figCuts;
 {
   const v = [];
-  for (let j = 0; j < FG; j++) for (let i = 0; i < FG; i++) {
-    const u0 = i / FG * 2 - 1, u1 = (i + 1) / FG * 2 - 1, v0 = j / FG * 2 - 1, v1 = (j + 1) / FG * 2 - 1;
-    v.push(u0, v0, u1, v0, u0, v1, u0, v1, u1, v0, u1, v1);
-  }
+  figCuts = [28, 14].map((FG) => {
+    const first = v.length / 2;
+    for (let j = 0; j < FG; j++) for (let i = 0; i < FG; i++) {
+      const u0 = i / FG * 2 - 1, u1 = (i + 1) / FG * 2 - 1, v0 = j / FG * 2 - 1, v1 = (j + 1) / FG * 2 - 1;
+      v.push(u0, v0, u1, v0, u0, v1, u0, v1, u1, v0, u1, v1);
+    }
+    return { first, points: FG * FG * 6 };
+  });
   const inst = figInst = new Float32Array(C * 14);
   for (let c = 0; c < C; c++) {
     const ext = sky.rho[c] * FIG_EXT;
@@ -760,7 +773,7 @@ function projectAll() {
     sx[i] = cx + vx * f * m; sy[i] = cy - vy * f; sth[i] = th;
   }
 }
-const epochVis = (i) => st.epochShown - when[i] + 0.05 > 0.5;
+const epochVis = (i) => st.epochShown - when[i] + 0.05 > 0.5, tieVis = (e) => !came?.on || came.tieThere(e) >= 0.5;
 // ------------------------------------------------------------------ looking back (../../came.js)
 // While somebody does, the sky stands by days instead of years: the stars, the figures (from their first star) and the bands
 // between them. DAY of the epoch make one day, so that a star comes in the time a thing takes to come.
@@ -774,12 +787,13 @@ function lookBack() {
     for (let i = 0; i < n; i++) posData[4 * i + 3] = when[i];
     gl.bindTexture(gl.TEXTURE_2D, posTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, texW, texW, gl.RGBA, gl.FLOAT, posData);
     for (let c = 0; c < C; c++) sinceNow[c] = now < 0 ? (c === sky.pole ? -1 : Math.max(0, sky.since[c])) : sky.members[c].reduce((d, i) => Math.min(d, when[i]), EVER) + 0.3;
+    for (const v of [vE, vB, vC]) { gl.bindBuffer(gl.ARRAY_BUFFER, v.came); gl.bufferSubData(gl.ARRAY_BUFFER, 0, Float32Array.from(v.list, (e) => (now < 0 ? -1e6 : came.ties[e] * DAY))); }
     const ties = new Map();
     if (now >= 0) for (let e = 0; e < E; e++) { const a = comm[sky.src[e]], b = comm[sky.dst[e]], k = Math.min(a, b) * 256 + Math.max(a, b); if (a !== b && !(ties.get(k) <= came.ties[e] * DAY)) ties.set(k, came.ties[e] * DAY); }
     for (const bd of bundles) bd.when = now < 0 ? bd.year - 0.5 : ties.get(bd.a * 256 + bd.b);
     st.epochShown = st.epoch;
   }
-  if (now >= 0) st.epochShown = came.at * DAY;
+  if (now >= 0) st.epochShown = came.at * DAY - 0.05;   // by years a star is there a little before its own
 }
 const thetaMax = () => THETA_CHART + (THETA_DOME - THETA_CHART) * cam.k;
 const starR = (i, zf) => 3.5 * Math.pow(0.68, sky.mag[i] - 1) * zf;
@@ -816,7 +830,6 @@ function designation(i) {
 }
 const SPECTRAL = ['A', 'G', 'K', 'B', 'M'];
 // the engraved line of each relation kind, as an SVG sample (the same language as EDGE_FS)
-const KIND_GLOSS = { contains: 'contains: a heavy rule', wrote: 'wrote: a beaded rule', annotates: 'annotates: ticked, like a ruled margin', echoes: 'echoes: a double hairline', cites: 'cites: chevrons towards what is cited', recalls: 'recalls: long dashes', drafts: 'drafts: dash and dot', inferred: 'inferred: dotted by confidence', bridges: 'bridges: a meteor, thin at the source', links: 'links: a direct tie between notes' };
 function kindSVG(kind, conf = 1, w = 44, col = 'var(--ink2)', h = 10) {
   const y = h / 2; let s = '';
   const L = (sw, extra = '') => `<line x1="1" y1="${y}" x2="${w - 1}" y2="${y}" stroke="${col}" stroke-width="${sw}" ${extra}/>`;
@@ -1099,28 +1112,17 @@ function goCluster(c, opts = {}) {
 }
 
 // ------------------------------------------------------------------------------------------ legend & honesty
-const HONESTY = 'Every line drawn from star to star is a real relation of the archive, engraved in the hand of its kind; nothing else is ever drawn between two stars. The engraved figures and their washes, twinkle, diffraction spikes, the dust in the band, the glints and the turning of the sky are decoration, drawn in another ink and removed by D.';
-$('honesty').textContent = HONESTY;
-{
-  const lg = $('legend');
-  const desc = lg.querySelector('.lg-desc');
-  if (desc) {
-    const yr = g.stats && g.stats.yearRange;
-    const span = (n > 0 && yr && yr[0] !== yr[1]) ? `, ${fmtYear(yr[0])} – ${fmtYear(yr[1])},` : '';
-    desc.textContent = `Your Alexandria archive${span} set as the fixed stars of a celestial sphere; projected upon the plane of the pole.`;
-  }
-  const sphereH = [...lg.querySelectorAll('h3')].find((h) => /The sphere/i.test(h.textContent));
-  if (sphereH && sphereH.nextElementSibling) {
-    const poleStr = sky.pole >= 0 ? `${clusterName[sky.pole]}, the largest constellation, is at the pole.` : 'The largest constellation sits at the pole.';
-    sphereH.nextElementSibling.textContent = `${poleStr} The others lie along the ecliptic in chronological order; within a constellation, nearness follows relation. The grid is reference, not data.`;
-  }
-  const cmTgt = $('cm-target');
-  if (cmTgt) cmTgt.textContent = (sky.pole >= 0 && clusterName[sky.pole]) ? clusterName[sky.pole] : '—';
-}
-{
-  const KS = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
-  $('lg-kinds').innerHTML = KS.map((k) => `<div class="lg-row">${kindSVG(k, k === 'inferred' ? 0.7 : 1, 120, 'var(--ink)', 14)}<span>${KIND_GLOSS[k]}${k === 'inferred' ? '; the fainter and sparser, the less sure the agent was' : ''}</span></div>`).join('');
-}
+const cmTgt = $('cm-target');
+if (cmTgt) cmTgt.textContent = (sky.pole >= 0 && clusterName[sky.pole]) ? clusterName[sky.pole] : '—';
+const sign = (k, j = 0) => `<canvas class="lg-c" data-k="${k}" data-j="${j}"></canvas>`;
+writeKey(mine.whole || g, {
+  name: 'Uranographia', notes: sign('river'), strand: thread('#ffeecb', 'rgb(5, 8, 18)'),
+  things: [[sign('mag'), 'more ties, brighter']],
+  thing: (t) => sign('types', TYPES.indexOf(t)),
+  hand: (p) => sign('spec', PROVS.indexOf(p)),
+  ties: [[sign('con'), 'holds a book together'], [sign('bundle'), 'many ties together']],
+  tie: (k) => kindSVG(k, k === 'inferred' ? 0.7 : 1, 64, 'var(--ink)', 14),
+});
 const legendBtn = $('legend-btn');
 function toggleLegend(on = !st.legend) {
   st.legend = on; $('legend').hidden = !on;
@@ -1129,51 +1131,40 @@ function toggleLegend(on = !st.legend) {
   if (on) drawLegend();
 }
 if (legendBtn) legendBtn.addEventListener('click', () => { noteInput(); toggleLegend(); });
-const lgClose = $('legend').querySelector('.lg-close');
-if (lgClose) lgClose.addEventListener('click', () => toggleLegend(false));
+$('legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
 function drawLegend() {
   const night = st.theme === 0;
   const inkC = night ? '#d8ccb0' : '#2a2118';
   const provC = night ? ['#d9e2ff', '#ffd58e', '#ffa46e', '#86b4ff', '#ff7a6a'] : ['#22201e', '#a52a2a', '#b8731c', '#1f4e8c', '#2f7d6a'];
   for (const cv of document.querySelectorAll('.lg-c')) {
-    const r = Math.min(window.devicePixelRatio || 1, 2); cv.width = 120 * r; cv.height = 26 * r;
-    const c = cv.getContext('2d'); c.scale(r, r); c.clearRect(0, 0, 120, 26);
+    const r = 3; cv.width = 64 * r; cv.height = 22 * r;   // as large as the key can be
+    const c = cv.getContext('2d'); c.scale(r, r); c.clearRect(0, 0, 64, 22);
     const k = cv.dataset.k;
     const disc = (x, y, rad, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, rad, 0, 7); c.fill(); };
-    if (k === 'mag') [5, 4, 3.1, 2.3, 1.7, 1.2].forEach((rad, j) => disc(10 + j * 19, 13, rad, inkC));
-    if (k === 'spec') provC.forEach((col, j) => disc(12 + j * 24, 13, 4.2, col));
+    const j = +cv.dataset.j, x = 32, y = 11;
+    c.strokeStyle = inkC; c.fillStyle = inkC; c.lineWidth = 1;
+    if (k === 'mag') [1.4, 2.4, 3.6, 5].forEach((rad, i) => disc(8 + i * 15 + i * i * 0.6, y, rad, inkC));
+    if (k === 'river') {   // the stars of the Milky Way
+      const glow = c.createRadialGradient(x, y * 2, 0, x, y * 2, 30); glow.addColorStop(0, 'rgba(236, 222, 214, .34)'); glow.addColorStop(1, 'rgba(190, 186, 226, 0)');
+      c.save(); c.scale(1, 0.5); c.fillStyle = glow; c.fillRect(0, 0, 64, 44); c.restore();
+      [[7, 13, 1], [15, 8, 1.5], [21, 14, 1], [28, 10, 2.1], [35, 15, 1.2], [40, 7, 1.2], [47, 12, 1.7], [56, 9, 1]].forEach(([a, b, rad], i) => { if (!night) disc(a, b, rad + 0.7, inkC); disc(a, b, rad, i % 3 ? '#fffaf0' : '#ffe3b8'); });
+    }
+    if (k === 'spec') disc(x, y, 4.6, provC[j]);
     if (k === 'types') {
-      c.strokeStyle = inkC; c.fillStyle = inkC; c.lineWidth = 1;
-      const xs = [6, 18, 30, 42, 54, 66, 78, 90, 102, 114];
-      xs.forEach((x, j) => {
-        const y = 13; c.beginPath();
-        if (j === 0) { c.arc(x, y, 2.2, 0, 7); c.fill(); c.beginPath(); c.arc(x, y, 4.5, 0, 7); c.stroke(); }
-        if (j === 1) { c.moveTo(x, y - 4); c.lineTo(x + 4, y); c.lineTo(x, y + 4); c.lineTo(x - 4, y); c.fill(); }
-        if (j === 2) { c.arc(x, y, 3, 0, 7); c.fill(); }
-        if (j === 3) { c.arc(x, y, 2.4, 0, 7); c.fill(); c.fillRect(x - 5.5, y - 0.5, 11, 1); }
-        if (j === 4) { c.arc(x, y, 3.6, 0, 7); c.stroke(); c.beginPath(); c.arc(x, y, 1.2, 0, 7); c.fill(); }
-        if (j === 5) { c.fillRect(x - 2.6, y - 2.6, 5.2, 5.2); }
-        if (j === 6) { c.moveTo(x, y - 3.5); c.lineTo(x + 3.4, y + 2.4); c.lineTo(x - 3.4, y + 2.4); c.fill(); }
-        if (j === 7) { c.arc(x, y, 2, 0, 7); c.fill(); c.beginPath(); c.arc(x, y, 3.7, 0, 7); c.stroke(); c.beginPath(); c.arc(x, y, 5.3, 0, 7); c.stroke(); }
-        if (j === 8) { c.setLineDash([1.2, 1.8]); c.arc(x, y, 3.6, 0, 7); c.stroke(); c.setLineDash([]); }
-        if (j === 9) { c.arc(x, y, 3.2, 0, 7); c.stroke(); c.fillRect(x - 0.5, y - 6, 1, 2); c.fillRect(x - 0.5, y + 4, 1, 2); c.fillRect(x - 6, y - 0.5, 2, 1); c.fillRect(x + 4, y - 0.5, 2, 1); }
-      });
+      c.beginPath();
+      if (j === 0) { c.arc(x, y, 2.2, 0, 7); c.fill(); c.beginPath(); c.arc(x, y, 4.5, 0, 7); c.stroke(); }
+      if (j === 1) { c.moveTo(x, y - 4); c.lineTo(x + 4, y); c.lineTo(x, y + 4); c.lineTo(x - 4, y); c.fill(); }
+      if (j === 2) { c.arc(x, y, 3, 0, 7); c.fill(); }
+      if (j === 3) { c.arc(x, y, 2.4, 0, 7); c.fill(); c.fillRect(x - 5.5, y - 0.5, 11, 1); }
+      if (j === 4) { c.arc(x, y, 3.6, 0, 7); c.stroke(); c.beginPath(); c.arc(x, y, 1.2, 0, 7); c.fill(); }
+      if (j === 5) c.fillRect(x - 2.6, y - 2.6, 5.2, 5.2);
+      if (j === 6) { c.moveTo(x, y - 3.5); c.lineTo(x + 3.4, y + 2.4); c.lineTo(x - 3.4, y + 2.4); c.fill(); }
+      if (j === 7) { c.arc(x, y, 2, 0, 7); c.fill(); c.beginPath(); c.arc(x, y, 3.7, 0, 7); c.stroke(); c.beginPath(); c.arc(x, y, 5.3, 0, 7); c.stroke(); }
+      if (j === 8) { c.setLineDash([1.2, 1.8]); c.arc(x, y, 3.6, 0, 7); c.stroke(); c.setLineDash([]); }
+      if (j === 9) { c.arc(x, y, 3.2, 0, 7); c.stroke(); c.fillRect(x - 0.5, y - 6, 1, 2); c.fillRect(x - 0.5, y + 4, 1, 2); c.fillRect(x - 6, y - 0.5, 2, 1); c.fillRect(x + 4, y - 0.5, 2, 1); }
     }
-    if (k === 'con') { disc(8, 13, 3.4, inkC); disc(112, 13, 2.4, inkC); c.strokeStyle = night ? '#9e957f' : '#2a2118'; c.lineWidth = 1.3; c.beginPath(); c.moveTo(15, 13); c.lineTo(106, 13); c.stroke(); }
-    if (k === 'bundle') { c.strokeStyle = inkC; c.lineWidth = 0.8; c.beginPath(); c.moveTo(4, 9); c.lineTo(116, 9); c.moveTo(4, 17); c.lineTo(116, 17); c.stroke(); c.lineWidth = 0.6; c.beginPath(); for (let x = 6; x < 116; x += 3.4) { c.moveTo(x, 9); c.lineTo(x - 2.5, 17); } c.stroke(); }
-    if (k === 'ast') { disc(8, 13, 2.4, inkC); disc(112, 13, 2.4, inkC); c.strokeStyle = night ? 'rgba(220,200,150,0.55)' : 'rgba(40,30,20,0.55)'; c.lineWidth = 0.8; c.beginPath(); c.moveTo(14, 13); c.lineTo(106, 13); c.stroke(); }
-    if (k === 'inf') {
-      [[0.95, 6], [0.6, 13], [0.25, 20]].forEach(([cf, y]) => {
-        c.strokeStyle = provC[2]; c.lineWidth = 1.6; c.lineCap = 'round';
-        const per = 9 - 4.5 * cf, duty = (0.16 + 0.46 * cf * cf) * per;
-        c.setLineDash([duty, per - duty]); c.beginPath(); c.moveTo(6, y); c.lineTo(114, y); c.stroke(); c.setLineDash([]);
-      });
-    }
-    if (k === 'bridge') {
-      const col = night ? '#bba6ff' : '#6c3a8a';
-      for (let x = 6; x < 112; x += 1) { const t = (x - 6) / 106; c.fillStyle = col; c.globalAlpha = 0.25 + 0.75 * t; c.fillRect(x, 13 - (0.3 + 1.2 * t), 1, 2 * (0.3 + 1.2 * t)); }
-      c.globalAlpha = 1; disc(115, 13, 2.6, col);
-    }
+    if (k === 'con') { disc(6, y, 3.4, inkC); disc(58, y, 2.4, inkC); c.strokeStyle = night ? '#9e957f' : '#2a2118'; c.lineWidth = 1.3; c.beginPath(); c.moveTo(12, y); c.lineTo(53, y); c.stroke(); }
+    if (k === 'bundle') { c.lineWidth = 0.8; c.beginPath(); c.moveTo(2, 7); c.lineTo(62, 7); c.moveTo(2, 15); c.lineTo(62, 15); c.stroke(); c.lineWidth = 0.6; c.beginPath(); for (let i = 5; i < 62; i += 3.4) { c.moveTo(i, 7); c.lineTo(i - 2.5, 15); } c.stroke(); }
   }
 }
 
@@ -1208,12 +1199,14 @@ let down = null;
 const wheelGesture = { lastT: -1e9, startLogS: 0 };
 canvas.addEventListener('pointerleave', () => { pointer.near = false; });
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;   // the first button takes hold, and no other
   noteInput(); clearHover(); canvas.setPointerCapture(e.pointerId);
   basis();
   down = { x: e.clientX, y: e.clientY, w: unproject(e.clientX, e.clientY), t: performance.now(), moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now() };
   cam.fly = null; cam.anchor = null; cam.omega = null; cam.dragging = true; canvas.classList.add('dragging');
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (down && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!down) {
     if (st.ambient && (Math.abs(e.movementX) + Math.abs(e.movementY)) > 2) noteInput();
     hoverAt(e.clientX, e.clientY); return;
@@ -1230,6 +1223,7 @@ canvas.addEventListener('pointermove', (e) => {
   down.lt = now;
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (e.button) return;
   cam.dragging = false; canvas.classList.remove('dragging');
   if (down && !down.moved) {
     cam.omega = null;
@@ -1241,7 +1235,7 @@ canvas.addEventListener('pointerup', (e) => {
       if (c >= 0 && zl < 2.2) goCluster(c);
       else if (st.sel >= 0) backOut();
     }
-  } else if (cam.omega && performance.now() - down.lt > 80) cam.omega = null;
+  } else if (down && cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
 });
 // A drag that is taken away (another window comes to the front, the system wants the finger) ends where it is.
@@ -1473,7 +1467,7 @@ function nextAct() {
     caption('Tabula I', `Your Alexandria archive, ${n.toLocaleString()} stars${sky.pole >= 0 ? `, set about the pole of ${esc(clusterName[sky.pole])}` : ''}; along the ecliptic, the order of the years.`);
     amb.met = 0;
   } else if (act === 'years') {
-    amb.year = 2010.6;
+    amb.year = FIRST_YEAR - 0.4;
     caption('The precession of the years', 'The sky turns through the archive’s years.');
   } else if (act === 'legs') {
     amb.legs = 0; nextLeg();
@@ -1519,9 +1513,9 @@ function updateAmbient(dt) {
     if (amb.actT > 9.0) nextAct();
   } else if (act === 'years') {
     // rewind (2.4 s), then walk forward: 1.8 s a year
-    if (amb.actT < 2.4) { st.epoch = TODAY_EPOCH - (TODAY_EPOCH - 2010.6) * smoother(amb.actT / 2.4); st.sunA = Math.min(1, amb.actT / 1.8); st.sunYear = 2010.6 + 0.4 * amb.actT / 2.4; }
+    if (amb.actT < 2.4) { st.epoch = TODAY_EPOCH - (TODAY_EPOCH - FIRST_YEAR + 0.4) * smoother(amb.actT / 2.4); st.sunA = Math.min(1, amb.actT / 1.8); st.sunYear = FIRST_YEAR - 0.4 + 0.4 * amb.actT / 2.4; }
     else {
-      let y = Math.min(TODAY_EPOCH, 2011 + (amb.actT - 2.4) / 1.8);
+      let y = Math.min(TODAY_EPOCH, FIRST_YEAR + (amb.actT - 2.4) / 1.8);
       if (reduceMotion && y < TODAY_EPOCH) y = Math.floor(y) + 0.95;
       st.epoch = y; st.sunYear = y; st.sunA = 1;
       const yi = Math.floor(y);
@@ -2243,8 +2237,9 @@ function drawOverlay() {
     rimExclBoxes.push(rimInfo.sealBox);
   }
 
-  // ---- Empty archive: quiet centered plate legend, no stars or NaNs
+  // ---- Empty archive: quiet centered plate legend, no stars or NaNs. With notes of yours alone the river is all of the sky.
   if (n === 0) {
+    if (mine.count) return drawHandChrome(cl, tm, plateR, cx0, cy0, plateA);
     const emptyA = grow * 0.88;
     const hFs = Math.round(18 * us);
     const sFs = Math.round(14 * us);
@@ -2510,7 +2505,7 @@ function drawOverlay() {
   // Whose it is can be read without colour: a book's name is upright, yours is written, an agent's is in small capitals.
   const tryName = (i, force) => {
     if (!inView(i) || next.has(i)) return false;
-    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = !g.nodes[i].ref || provIdx[i] === 1 ? fontIt : provIdx[i] ? fontCaps : fontName, txt = short(nodeLabel(i), zl > 3.8 || st.link >= 0 ? 44 : 32);
+    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = !g.nodes[i].ref || provIdx[i] === 1 ? fontIt : provIdx[i] ? fontCaps : fontName, txt = fitName((alone() ? nodeLabel(i) : ownName(nodeLabel(i), clusterName[comm[i]])).replace(/\*/g, ''), st.link >= 0 ? 60 : zl > 3.8 || st.lit ? 48 : 38);
     const w = measure(font, txt), h = Math.ceil(fsName * 1.12), padX = 5, padY = 4;
     const base = [[sx[i] + r, sy[i] + h * 0.32, 1], [sx[i] - r - w, sy[i] + h * 0.32, -1], [sx[i] + r * 0.6, sy[i] - r - 3, 1], [sx[i] - w - r * 0.6, sy[i] - r - 3, -1], [sx[i] + r * 0.6, sy[i] + r + h * 0.9, 1], [sx[i] - w - r * 0.6, sy[i] + r + h * 0.9, -1]];
     const cands = st.link >= 0 ? [[sx[i] - w / 2, sy[i] - r - 5, 0], [sx[i] - w / 2, sy[i] + r + h * 1.05, 0], ...base.slice(2), ...base.slice(0, 2)] : base;
@@ -2786,11 +2781,12 @@ function render() {
     gl.uniform1f(P.fig.u.uEpochF, st.epochShown); gl.uniform4fv(P.fig.u.uCl, cl48); gl.uniform1i(P.fig.u.uMode, 0);
     gl.uniform3fv(P.fig.u.uAgentInk, flat(AGENT_IDS.map((a) => AGENTS[a].ink[st.theme === 1 ? 1 : 0].map((x) => (st.theme === 1 ? -Math.log(Math.max(x, 0.02)) * 0.9 : x))), 'agentInk'));
     gl.uniform3fv(P.fig.u.uInk, pl.figInk); gl.uniform3fv(P.fig.u.uWash, flat(pl.wash, 'wash'));
-    gl.bindVertexArray(vaoFig); gl.drawArraysInstanced(gl.TRIANGLES, 0, FG * FG * 6, C);
+    const patch = figCuts[grain < 1 && zl < 1.8 ? 1 : 0];   // near, a coarser patch would bend the lines
+    gl.bindVertexArray(vaoFig); gl.drawArraysInstanced(gl.TRIANGLES, patch.first, patch.points, C);
     if (show.figA.some((x) => x > 0.002)) {
       // the agents' figures: the same burin, the agent's own skeleton, ink and stippled double outline
       bindTex(0, agentFieldTex); gl.uniform1i(P.fig.u.uMode, 1);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, FG * FG * 6, C);
+      gl.drawArraysInstanced(gl.TRIANGLES, patch.first, patch.points, C);
       // Antigravity's comet veil: translucent luminous coma + twin tails rendered behind stars and relation lines
       if (!st.pristine) {
         let boundComet = false;
@@ -2835,15 +2831,19 @@ function render() {
   gl.uniform1f(E_.u.uTheme, st.theme); gl.uniform1f(E_.u.uFocusOn, st.focusOn); { const f = focusNode(); const d = f >= 0 ? adjO[f + 1] - adjO[f] : 1; gl.uniform1f(E_.u.uHotGain, st.link >= 0 ? 0 : st.lit ? 0.25 : Math.max(0.22, Math.min(1, 4.5 / Math.sqrt(Math.max(1, d))))); } gl.uniform1f(E_.u.uTime, mt); gl.uniform1f(E_.u.uDeco, deco);
   const lt = st.theme ? 1.0 : 1.0;
   gl.uniform1f(E_.u.uCon, grow * (0.95 - 0.25 * wNear) * lt);
-  gl.uniform1f(E_.u.uAster, (0.0 * wFar + 0.03 * wMid + 0.2 * wNear) * (st.theme ? 0.75 : 1));
-  gl.uniform1f(E_.u.uInfer, 0.0 * wFar + 0.05 * wMid + 0.36 * wNear);
+  const inferA = 0.05 * wMid + 0.36 * wNear;
+  gl.uniform1f(E_.u.uAster, (0.03 * wMid + 0.2 * wNear) * (st.theme ? 0.75 : 1));
+  gl.uniform1f(E_.u.uInfer, inferA);
   gl.uniform1f(E_.u.uThin, Math.min(1, Math.pow(5000 / Math.max(1, n), 0.65)));
   gl.uniform1f(E_.u.uBridge, grow * (0.24 + 0.39 * wMid + 0.5 * wNear));
   gl.uniform1f(E_.u.uKindOn, smooth(1.0, 2.0, zl)); gl.uniform2i(E_.u.uMet, meteor.a, meteor.b); gl.uniform1f(E_.u.uMetT, meteor.t);
   gl.uniform1fv(E_.u.uCG, cg48); gl.uniform1fv(E_.u.uKG, show.kg);
-  gl.uniform1f(E_.u.uSeg, SEG_E); gl.uniform3fv(E_.u.uProvE, flat(pl.provE, 'provE')); gl.uniform3fv(E_.u.uConCol, pl.con); gl.uniform3fv(E_.u.uBridgeCol, pl.bridge);
-  if (!OFF.has('edges') && vE.count > 0) { gl.bindVertexArray(vE.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG_E + 1) * 2, vE.count); }
-  if (!OFF.has('bridges') && vB.count > 0) { gl.uniform1f(E_.u.uSeg, SEG_B); gl.bindVertexArray(vB.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG_B + 1) * 2, vB.count); }
+  gl.uniform3fv(E_.u.uProvE, flat(pl.provE, 'provE')); gl.uniform3fv(E_.u.uConCol, pl.con); gl.uniform3fv(E_.u.uBridgeCol, pl.bridge);
+  const arcs = (v) => { const c = cut(v.strip); gl.uniform1f(E_.u.uSeg, c.seg); gl.bindVertexArray(v.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, c.first, c.points, v.count); };
+  // In the whole sky only the lines of the constellations are seen, unless a star is held or a meteor falls.
+  const seen = inferA > 0 || st.focusOn > 0 || meteor.a >= 0 ? vE : vC;
+  if (!OFF.has('edges') && seen.count > 0) arcs(seen);
+  if (!OFF.has('bridges') && vB.count > 0) arcs(vB);
 
   // stars
   const St = P.star;
@@ -2971,8 +2971,6 @@ if (st.legend) toggleLegend(true);
 if (st.hud) hud.hidden = false;
 st.userTheme = st.theme;
 applyThemeNow(st.theme);
-$('f-stars').textContent = n.toLocaleString();
-$('f-cons').textContent = String(C);
 if (st.ambient) { st.ambient = false; setAmbient(true); }
 
 // ------------------------------------------------------------------------------------------ loop
@@ -4047,7 +4045,7 @@ if (Q.get('arrange')) {
   setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); if (sched) sched.wake(); }, reduceMotion ? 50 : 2600);
 }
 window.__atlas = { names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
-let lastErr = 0, lastCm = 0, lastEpochTxt = '', lastInstTxt = '', lastZoomedCls = null, lastErrataCls = null;
+let lastErr = 0, lastCm = 0, lastZoomedCls = null, lastErrataCls = null;
 let lastScopeT = 0, lastOffT0 = 0, lastOffT1 = 0, lastFT = 0, lastFcT = 0;
 function frame(now, dt, wind) {
   const t0w = performance.now();
@@ -4060,18 +4058,12 @@ function frame(now, dt, wind) {
   st.decoShown += (st.deco - st.decoShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.25));
   if (Math.abs(st.deco - st.decoShown) < 0.01) st.decoShown = st.deco;
   // epoch: the plate engraves itself year by year on load
-  const growEpoch = 2010.2 + (TODAY_EPOCH - 2010.2) * smoother(Math.min(1, st.growT / 2.4));
+  const growEpoch = FIRST_YEAR - 0.8 + (TODAY_EPOCH - FIRST_YEAR + 0.8) * smoother(Math.min(1, st.growT / 2.4));
   const epochT = Math.min(st.epoch, growEpoch);
   st.epochShown += (epochT - st.epochShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.12));
   if (st.growT < 2.4) st.epochShown = epochT;
   else if (Math.abs(epochT - st.epochShown) < 0.002) st.epochShown = epochT;
   lookBack();
-  if (st.legend) {
-    const epTxt = st.epochShown >= TODAY_EPOCH - 0.01 ? liveTodayLabel() : (st.growT < 2.4 ? fmtYear(Math.floor(st.epochShown)) : 'end of ' + fmtYear(Math.floor(st.epochShown)));
-    if (epTxt !== lastEpochTxt) { $('f-epoch').textContent = epTxt; lastEpochTxt = epTxt; }
-    const inTxt = instrument();
-    if (inTxt !== lastInstTxt) { $('f-inst').textContent = inTxt; lastInstTxt = inTxt; }
-  }
   if (st.growT > 1.2) { const ld = $('loading'); if (!ld.hidden) { ld.classList.add('gone'); if (st.growT > 2.6 || EMBED || reduceMotion) ld.hidden = true; } }
 
   applyHover();
@@ -4207,7 +4199,7 @@ function edgeArcPts(e, steps = 48) {
   return out;
 }
 function drawChosenLink(cl, tm, us) {
-  const e = st.link; if (e < 0 || e >= E) return null;
+  const e = st.link; if (e < 0 || e >= E || !tieVis(e)) return null;
   const a = sky.src[e], b = sky.dst[e], pts = edgeArcPts(e, 64).filter((p) => p.th < tm - 0.02);
   if (pts.length >= 2) {
     const kn = KINDS[T.edgeKind[e]], pv = T.edgeProvenance[e], cf = T.edgeConfidence[e];
@@ -4229,7 +4221,7 @@ function drawChosenLink(cl, tm, us) {
 function pickLink(x, y) {
   const tm = thetaMax() - 0.04; let best = -1, bd = 49;
   const test = (e, steps) => {
-    const a = sky.src[e], b = sky.dst[e]; if (!epochVis(a) || !epochVis(b) || (sth[a] > tm && sth[b] > tm)) return;
+    const a = sky.src[e], b = sky.dst[e]; if (!epochVis(a) || !epochVis(b) || !tieVis(e) || (sth[a] > tm && sth[b] > tm)) return;
     const pts = edgeArcPts(e, steps);
     for (let k = 1; k < pts.length; k++) if (pts[k - 1].th <= tm && pts[k].th <= tm) { const d2 = ptSegD2(x, y, pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y); if (d2 < bd) { bd = d2; best = e; } }
   };

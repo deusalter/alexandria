@@ -55,12 +55,14 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector('.lib-picker', { state: 'attached', timeout: 6000 });
     await page.evaluate(() => { window.__noReloadSentinel = 'alive'; });
+    const over = page.waitForEvent('requestfailed', { predicate: r => r.url().endsWith('/api/import/events'), timeout: 20000 }); // the page stops listening when all is added
     await page.locator('.lib-picker').first().setInputFiles(epub1);
     await page.waitForFunction(() => !document.querySelector('.lib-start') && document.querySelector('.lib-title'), undefined, { timeout: 10000 });
     const title = await page.locator('.lib-title').innerText();
     if (!title.includes('Northern Soundings')) throw new Error('Expected Northern Soundings, got: ' + title);
     const sentinel = await page.evaluate(() => window.__noReloadSentinel);
     if (sentinel !== 'alive') throw new Error('Page reloaded during import');
+    await over; // the next book is one of its own, and not the second of these
   });
 
   // 4. Drag-and-drop second EPUB onto Library
@@ -76,7 +78,7 @@ try {
     await page.waitForFunction(() => {
       const el = document.querySelector('.lib-title');
       return el && el.textContent.includes('Second Voyage');
-    }, { timeout: 10000 });
+    }, undefined, { timeout: 10000 });
   });
 
   // 5. Reload Library and confirm imported books persist

@@ -58,8 +58,8 @@ await runner.check('about: the row about new versions keeps the keyboard, forget
     });
     const page = await context.newPage(); await page.goto(server.authUrl);
     await page.waitForFunction(() => document.documentElement.dataset.surface === 'library', null, { timeout: patient(20000) });
-    const go = (hash) => page.evaluate((to) => { window.location.hash = to; }, hash), button = page.locator('.set-about button.word').first(), said = page.locator('.set-about [role=status]');
-    const says = async (label, words) => { await page.waitForFunction((t) => document.querySelector('.set-about button.word')?.textContent === t, label, { timeout: patient(10000) }); assert.equal(await said.textContent(), words, label); };
+    const go = (hash) => page.evaluate((to) => { window.location.hash = to; }, hash), button = page.locator('.set-about .set-what:has([role=status]) .word').first(), said = page.locator('.set-about [role=status]');
+    const says = async (label, words) => { await page.waitForFunction((t) => document.querySelector('.set-about .set-what:has([role=status]) .word')?.textContent === t, label, { timeout: patient(10000) }); assert.equal(await said.textContent(), words, label); };
     const kept = async (when) => assert.equal(await button.evaluate((b) => b === document.activeElement), true, 'the keyboard is on the button ' + when);
     await go('#settings/about'); await says('Check for a new version', '');
     await button.focus(); await page.keyboard.press('Enter'); await page.evaluate(() => window.tell({ phase: 'checking' })); await says('Checking…', ''); await kept('while it asks'); await page.keyboard.press('Enter');

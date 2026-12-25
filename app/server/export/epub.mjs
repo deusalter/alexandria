@@ -3,6 +3,7 @@ import { slugify } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
+  isShortEssay,
   loadManuscriptForExport,
   normalizeHref,
   parseInlines,
@@ -222,6 +223,7 @@ body {
   font-kerning: normal;
   widows: 2;
   orphans: 2;
+  overflow-wrap: break-word;
 }
 
 section.chapter {
@@ -604,12 +606,13 @@ ${bodyHtml}
 `;
 }
 
-function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null, pictures = new Map(), book = {} }) {
+function createChapterRenderContext({ citationStyle, smartTypography, chapterCitations = null, pictures = new Map(), book = {}, notesBefore = 0 }) {
   const footnotes = []; // { num, blocks }
   const usedFootnoteLabels = new Set();
+  const numberOf = new Map(); // a footnote you refer to more than once is one note with one number
   let imageAltCount = 0;
   const addFootnote = (blocks) => {
-    const num = footnotes.length + 1;
+    const num = notesBefore + footnotes.length + 1;
     footnotes.push({ num, blocks });
     return num;
   };
@@ -621,6 +624,7 @@ function createChapterRenderContext({ citationStyle, smartTypography, chapterCit
     footnotes,
     pictures,
     usedFootnoteLabels,
+    numberOf,
     markImageAlt: () => { imageAltCount += 1; },
     getImageAltCount: () => imageAltCount,
     addFootnote,
@@ -670,8 +674,9 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
         ctx.usedFootnoteLabels?.add(node.label);
         for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.usedFootnoteLabels?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        const num = ctx.addFootnote(fnBlocks);
-        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
+        const again = ctx.numberOf.get(node.label), num = again || ctx.addFootnote(fnBlocks);
+        ctx.numberOf.set(node.label, num);
+        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref"${again ? '' : ` id="fnref-${num}"`} href="#fn-${num}">${num}</a></sup>`;
         if (inLink && deferredNotes) deferredNotes.push(mark);
         else out += mark;
       } else {
@@ -863,7 +868,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
   const includeTitlePage = options.includeTitlePage !== false;
   const includeTocPage = options.includeTocPage !== false;
   const includeBibliography = options.includeBibliography !== false;
-  const citePlan = await prepareManuscriptCitations(archiveDir, ms, options);
+  const notesThrough = isShortEssay(ms), citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough });
   const citationStyle = citePlan.styleId;
   const coverStyle = options.coverStyle || 'classic';
   const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
@@ -1006,6 +1011,7 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
       chapterCitations: chPlan ? chPlan.citationMap : null,
       pictures: shown,
       book,
+      notesBefore: notesThrough ? totalFootnotes : 0,
     });
     const h1Html = headingInlines
       ? renderInlinesHtml(headingInlines, ctx, chapterFootnotes, true)

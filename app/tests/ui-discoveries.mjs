@@ -94,6 +94,8 @@ try {
   let items = [make(1), make(2), make(3, { agent: 'codex' })];
   const told = [];
   let slow = null; // what an answer to a verdict waits for
+  let late = null; // what a list that was read already waits for
+  let lists = 0;
   let looksEnd = null; // what a look says instead of finding something
   await page.route(/\/api\/discoveries/, async route => {
     const req = route.request(),
@@ -111,7 +113,7 @@ try {
     if (url.pathname.endsWith('/settings')) return json({ mode: 'ask', perDay: 3, agent: 'claude' });
     if (url.pathname.endsWith('/look')) {
       const say = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('none', { reason: looksEnd }) });
+      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('looking', { left: words[0], right: null }) + say('none', { reason: looksEnd }) });
       const found = make(4);
       items.push(found);
       return route.fulfill({
@@ -119,7 +121,10 @@ try {
         body: say('looking', { left: words[0], right: words[1] }) + say('found', { discovery: found }),
       });
     }
-    return json({ items, nextCursor: null, total: items.length });
+    const read = JSON.parse(JSON.stringify(items));
+    lists += 1;
+    if (late) await late;
+    return json({ items: read, nextCursor: null, total: read.length });
   });
   const title = () => page.textContent('.th-title');
   const pause = () => page.waitForTimeout(760); // letters closer together than this are somebody typing
@@ -136,7 +141,50 @@ try {
       [...document.querySelectorAll('.lf-words')].map(w => w.getBoundingClientRect()).map(r => (r.top + r.bottom) / 2),
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
+    // A page that goes on from above begins with a whole line, so two of them begin at the same height, whatever the size.
+    await page.evaluate(() =>
+      document.querySelectorAll('.lf-text').forEach((text, k) => {
+        for (const n of [6, 7, 8]) {
+          const p = document.createElement('p');
+          p.className = 'lf-p';
+          p.textContent = 'It goes on from the page before, and ends on this one. '.repeat(n + 5 * k);
+          text.prepend(p);
+        }
+      }),
+    );
+    for (const height of [811, 823, 1080, 800]) {
+      await page.setViewportSize({ width: 1280, height });
+      await page.waitForFunction(
+        () => {
+          const starts = [...document.querySelectorAll('.lf-view')].map(v => {
+            const text = v.firstElementChild,
+              edge = v.getBoundingClientRect().top;
+            const all = document.createRange();
+            all.selectNodeContents(text);
+            const tops = [...all.getClientRects()].filter(l => l.width && l.height < 60).map(l => l.top - edge);
+            return tops[0] < -40 && v.style.clipPath.startsWith('inset(0px') && Math.min(...tops.filter(t => t > -1.5));
+          });
+          return starts.every(s => s !== false && s < 8) && Math.abs(starts[0] - starts[1]) <= 1.5;
+        },
+        null,
+        { timeout: 5000 },
+      );
+    }
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
+    // A name too long for one line still ends where the page's words end, on every line it takes.
+    const short = await page.evaluate(() => {
+      const r = document.querySelector('.leaf.r'),
+        name = r.querySelector('.lf-book'),
+        was = name.textContent;
+      name.textContent = 'On the Origin of Species by Means of Natural Selection, or the Preservation of Favoured Races';
+      const all = document.createRange();
+      all.selectNodeContents(name);
+      const lines = [...all.getClientRects()],
+        edge = r.querySelector('.lf-view').getBoundingClientRect().right;
+      name.textContent = was;
+      return { lines: lines.length, gaps: lines.map(l => Math.round(edge - l.right)) };
+    });
+    must(short.lines > 1 && short.gaps.every(g => Math.abs(g) <= 3), `a long name stands off the edge: ${JSON.stringify(short)}`);
     await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: one under the other, and no word cut off
     await page.waitForFunction(() => {
       const [above, say, below] = ['.leaf.l', '.th-say', '.leaf.r'].map(s => document.querySelector(s).getBoundingClientRect());
@@ -174,6 +222,30 @@ try {
       ['d-2', 'dismissed', ''],
     ];
     must(JSON.stringify(told) === JSON.stringify(want), `sent: ${JSON.stringify(told)}`);
+  });
+
+  await runner.check('what you contest stays contested, though a list from before it comes in late', async () => {
+    items = [make(1), make(2)];
+    await at('discovery/d-1');
+    await page.waitForSelector('.th-title');
+    let letGo;
+    late = new Promise(r => { letGo = r; });
+    const before = lists;
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }));
+    while (lists === before) await page.waitForTimeout(20);
+    await pause();
+    await page.keyboard.press('c');
+    await page.keyboard.type('Not so.');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.th-reply');
+    while (items[0].status !== 'contested') await page.waitForTimeout(20);
+    await page.evaluate(() => { window.__lost = false; new MutationObserver(() => { window.__lost ||= !document.querySelector('.th-reply'); }).observe(document.body, { childList: true, subtree: true }); });
+    late = null;
+    letGo();
+    const lost = () => page.evaluate(() => window.__lost);
+    for (let i = 0; i < 100 && lists < before + 2 && !(await lost()); i++) await page.waitForTimeout(20); // the list is read again, or the old one is shown
+    await page.waitForTimeout(100);
+    must(!(await lost()) && (await page.innerText('.th-reply')) === 'Not so.', 'it went back to new');
   });
 
   await runner.check('a long exchange scrolls in its place: the thought and the buttons stay in sight', async () => {
@@ -262,6 +334,8 @@ try {
     await page.click('text=Look between them');
     await page.waitForSelector('.th-working.ended');
     must((await page.textContent('.th-working')) === looksEnd, 'it does not say why');
+    must((await page.textContent('.looking .leaf.l .lf-words')).trim() === words[0].quote, 'the page it began with does not lie open');
+    must((await page.textContent('.looking .leaf.r')) === '', 'there is something on the other page');
     await page.click('.fd-kinds >> text=Kept');
     await page.waitForSelector('.ix-row');
     await pause();
@@ -300,7 +374,7 @@ try {
     await page.waitForSelector('text=Nothing new');
     const foot = await page.locator('.fd-foot').boundingBox();
     must(foot.y + foot.height > 790 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
-    must(/^New discoveries\s*When you ask/.test(await page.locator('.fd-look').innerText()), 'the choice does not say what it is about');
+    must(/\bNew discoveries\s*When you ask/.test(await page.locator('.fd-look').innerText()), 'the choice does not say what it is about');
     await page.click('.fd-look >> text=When you ask');
     await page.waitForSelector('.mind-menu');
     await page.keyboard.press('Escape');

@@ -1,6 +1,6 @@
 /* The one menu: a short list at the button that opened it, the same by hand and by key in every place.
    Its look is in css/pieces.css. */
-import { on } from './bus.js';
+import { emit, on } from './bus.js';
 import { h } from './dom.js';
 
 let open = null; // { el, button }
@@ -14,14 +14,19 @@ export function closeMenu(focus = true) {
   button.setAttribute('aria-expanded', 'false');
   if (focus && button.isConnected) button.focus({ preventScroll: true });
   el.remove();
+  emit('menu:shut');
   return true;
 }
+
+/** The arrow of a button that opens a menu, or goes 'back' or 'on'. It is drawn: not every face of the app has the letter, so it looked
+    different on every computer. */
+export const arrow = way => h('i', { class: 'arrow' + (way ? ' ' + way : ''), 'aria-hidden': 'true' });
 
 /** Opens a menu at a button; the same button closes it again.
     items: { label, act, on }, or null for a line between. on (true or false) makes it one of a few to choose from.
     within: the element whose inks it takes; the page's own if there is none. label: its spoken name.
     Arrows, Home, End and first letters move; Enter chooses; Esc, Tab or a press outside closes. */
-export function openMenu(button, items, { within = document.body, label = button.textContent.replace('▾', '').trim() } = {}) {
+export function openMenu(button, items, { within = document.body, label = button.textContent.trim() } = {}) {
   if (open && open.button === button) { closeMenu(); return; }
   closeMenu(false);
   const el = h('div', { class: 'menu-list mind-menu even', role: 'menu', popover: 'manual', 'aria-label': label }, items.map(i => (i

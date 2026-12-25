@@ -372,7 +372,7 @@ const svgCache = new Map();
 
 function daysAgo(iso, todayIso) {
   if (!iso) return 1e5;
-  const t = new Date((todayIso || new Date().toISOString().slice(0, 10)).slice(0, 10) + 'T12:00:00Z');
+  const t = new Date((todayIso || new Date().toLocaleDateString('sv')).slice(0, 10) + 'T12:00:00Z');
   const d = new Date(iso.slice(0, 10) + 'T12:00:00Z');
   return Math.round((t - d) / 864e5);
 }
@@ -469,10 +469,11 @@ kit.registerTheme({
   reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Your notes sit on the right in Special Elite with carmine marks, and your Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, each book and manuscript is grown as a deterministic specimen silhouette from its structure.',
 
   slots: {
+    strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
     // Every book is an organism grown from what it is: inked as far as you have read, more spines for more notes.
     shelf(el, ctx) {
-      const today = new Date().toISOString().slice(0, 10), { h } = kit;
+      const today = new Date().toLocaleDateString('sv'), { h } = kit;
       kit.grid(el, ctx, {
         spine: { font: 'italic 400 "Old Standard TT"' },
         least: 124, most: 620, across: 14, down: 8, tall: w => w * .78 + 78,
@@ -512,7 +513,8 @@ kit.registerTheme({
       const straddle = (innerWidth <= 1120 ? 8 : 12) * z;
       const rightPad = (innerWidth <= 1400 ? 12 : 26) * z;
       const chainReserve = innerWidth <= 1260 ? 8 : (innerWidth <= 1400 ? 40 : 56);
-      const L = Math.max(8, colR.left - pageR.left - realGutter - straddle);
+      // Two pages are one sheet, with a margin for the book's notes on both sides.
+      const L = Math.max(8, leftR && P.body.closest('.spread') ? leftR.left - pageR.left - rightPad : colR.left - pageR.left - realGutter - straddle);
       const R = Math.min(pageR.width - chainReserve, rightR.right - pageR.left + rightPad);
       const T = Math.max(8, bodyR.top - pageR.top + 10 * z);
       Object.assign(leaf.style, {

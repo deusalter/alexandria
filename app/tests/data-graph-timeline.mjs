@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
-import { followChapters, realDay } from '../server/graph-days.mjs';
+import { followChapters, realDay } from '../server/history/first-days.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -78,6 +78,11 @@ await put('summons/s-undated.json', { id: 's-undated', agent: 'claude', anchor: 
 await copy('2025-02-10-aa', '2025-02-10', ['memory/notes/Old.md', 'manuscripts/ms-one/02-b.md']);
 await copy('2025-02-14-aa', '2025-02-14', ['memory/notes/Old.md', 'memory/notes/Seen.md', ['manuscripts/ms-one/01-a.md', 'Words.\n'], 'books/w-copied/meta.json']);
 await copy('2025-02-15-aa', '2025-02-15', ['memory/notes/Old.md', 'memory/notes/Seen.md', ['manuscripts/ms-one/01-a.md', 'Words.\n']]);
+// Forgotten on the 20th and written again later. The copy of the 18th came only after that, from another computer.
+await put('memory/notes/Anew.md', 'Written again.\n');
+await put('history/forgotten/2025-02-20.json', { at: '2025-02-20T12:00:00.000Z', pages: [sha('memory/notes/Anew.md')], files: [] });
+await copy('2025-02-18-bb', '2025-02-18', ['memory/notes/Old.md', 'memory/notes/Seen.md', 'memory/notes/Anew.md']);
+await copy('2025-02-22-aa', '2025-02-22', ['memory/notes/Old.md', 'memory/notes/Seen.md', 'memory/notes/Anew.md']);
 
 let srv = null;
 try {
@@ -123,6 +128,11 @@ try {
     assert.equal(node('m-one-1').day, '2025-02-14', 'Not the day it was last written');
     assert.equal(node('note:Old.md').day, null, 'What the oldest copy holds was there before it');
     assert.equal(node('m-one-2').day, null, 'The day it was last written is not the day it came');
+  });
+
+  await check('a page that you had forgotten and wrote again has the day on which it came again', () => {
+    assert.equal(node('note:Anew.md').day, '2025-02-22');
+    assert.equal(node('note:Seen.md').day, '2025-02-14');
   });
 
   await check('a tie has the day of the record that made it, or the later day of its two ends', () => {

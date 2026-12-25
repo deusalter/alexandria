@@ -163,8 +163,6 @@ html[data-theme=engine] .hand-head h2 {
   font-family: var(--f-display);
   font-style: italic;
 }
-html[data-theme=engine] .hand-ctl button,
-html[data-theme=engine] .view,
 html[data-theme=engine] .vb {
   font-family: var(--f-mono);
   font-size: 11.5px;
@@ -172,8 +170,6 @@ html[data-theme=engine] .vb {
   border: 1px solid var(--ink);
   background: transparent;
 }
-html[data-theme=engine] .hand-ctl button:hover,
-html[data-theme=engine] .view:hover,
 html[data-theme=engine] .vb:hover {
   border-color: var(--p-you);
   color: var(--ink-you);
@@ -362,10 +358,8 @@ html[data-theme=engine] mark.hl.k-crossref {
   text-decoration-thickness: 1px;
   text-decoration-color: var(--ink-you);
 }
-html[data-theme=engine] mark.hl.lit,
-html[data-theme=engine] .flash {
-  outline: 1.5px solid var(--p-you);
-  outline-offset: 2px;
+html[data-theme=engine] mark.hl.lit {
+  text-decoration-thickness: 2.8px;
 }
 
 /* Your notes (right margin): solid gules rule + Junicode italic */
@@ -1161,3 +1155,7 @@ html[data-theme=engine][data-light=night] .pe-wheel .w-hx {
   opacity: .44;
 }
 html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }
+
+/* People: one plate as wide as the lines on it, without the wheel */
+html[data-theme=engine] .writing-page.names .pe-wheel-wrap { display: none; }
+html[data-theme=engine] .people-page::before { content: ""; position: absolute; inset: 0 calc(12 * var(--u)); background: var(--leaf); border-inline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }

@@ -75,34 +75,34 @@ Two different model families (`claude-opus-5-6` and `gpt-6.3-astra`), told nothi
 
 Scores shown as `Claude / Codex` (`overall`, `K` = worth keeping, `D` = dismiss).
 
-1. **Did the pagan fables know?** (`item-03`, `argument-parallel`, `4K / 5K`) — *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-4:25`) ↔ *Religio Medici* (`t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:69`)
+1. **Did the pagan fables know?** (`item-03`, `argument-parallel`, `4K / 5K`) — *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-6:25`) ↔ *Religio Medici* (`t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:69`)
    - **Thesis:** Emerson trusts pagan myth to have already confessed the moral law that binds everyone; Browne pictures the pagans condemned under a law their stories never told them about.
    - **Quotes:** `"it would seem impossible for any fable to be invented to get any currency which was not moral"` ↔ `"What a strange vision will it be to see their poetical fictions converted into verities"`
-2. **Who Gains When Love Takes Possession** (`item-06`, `argument-parallel`, `4K / 3D`) — *Phaedrus* (`t-phaedrus-2:83`) ↔ *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-4:52`)
+2. **Who Gains When Love Takes Possession** (`item-06`, `argument-parallel`, `4K / 3D`) — *Phaedrus* (`t-phaedrus-2:83`) ↔ *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-6:52`)
    - **Thesis:** Emerson says love erases inequality by making another's gifts your own. Socrates' speech asks what that taking is like for the person loved, and finds that love across a gap can be constraint.
    - **Quotes:** `"But what pleasure or consolation can the beloved be receiving all this time?"` ↔ `"by love I conquer and incorporate them in my own conscious domain"`
-3. **Is beauty addressed to us?** (`item-07`, `question-answer`, `4K / 4K`) — *Walden* (`t-walden-and-on-the-duty-of-civil-disobedience-10:35`) ↔ *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-8:2`)
+3. **Is beauty addressed to us?** (`item-07`, `question-answer`, `4K / 4K`) — *Walden* (`t-walden-and-on-the-duty-of-civil-disobedience-10:35`) ↔ *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-10:2`)
    - **Thesis:** Emerson takes the beauty of flowers as a compliment paid to you, while Thoreau says nature's beauty thrives best with no human audience and that people fail to answer it.
    - **Quotes:** `"She flourishes most alone, far from the towns where they reside."` ↔ `"what am I to whom these sweet hints are addressed?"`
 4. **Walton takes Thoreau's easier voyage** (`item-08`, `argument-parallel`, `5K / 4K`) — *Walden* (`t-walden-and-on-the-duty-of-civil-disobedience-19:4`) ↔ *Frankenstein* (`t-frankenstein-3:4`)
    - **Thesis:** Thoreau says sailing into the cold with a crew is easier than exploring yourself alone. Walton's cheerful letter from the ice shows that easier voyage: he measures progress in latitude and draws confidence from his men.
    - **Quotes:** `"it is easier to sail many thousand miles through cold and storm and cannibals, in a government ship, with five hundred men and boys to assist one"` ↔ `"my men are bold and apparently firm of purpose, nor do the floating sheets of ice that continually pass us"`
-5. **The sojourner boards a train** (`item-09`, `rare-phrase`, `4K / 5K`) — *Leaves of Grass* (`t-leaves-of-grass-227:9`) ↔ *Walden* (`t-walden-and-on-the-duty-of-civil-disobedience-2:61`)
+5. **The sojourner boards a train** (`item-09`, `rare-phrase`, `4K / 5K`) — *Leaves of Grass* (`t-leaves-of-grass-228:9`) ↔ *Walden* (`t-walden-and-on-the-duty-of-civil-disobedience-2:61`)
    - **Thesis:** Thoreau says men lost the wanderer's life by becoming tools of their tools. Whitman hands that same life, valley by valley and plain by plain, back to a passenger on the greatest tool of the age.
    - **Quotes:** `"I see the Humboldt range, I thread the valley and cross the river"` ↔ `"was either threading the valleys, or crossing the plains, or climbing the mountain tops"`
 6. **Private misery behind public morals** (`item-11`, `argument-parallel`, `5K / 5K`) — *Walden* (`t-walden-and-on-the-duty-of-civil-disobedience-2:131`) ↔ *Frankenstein* (`t-frankenstein-17:5`)
    - **Thesis:** Thoreau says curing a reformer's private pain would end his philanthropy; Shelley's creature says curing his would begin it. Each traces a stance toward mankind to a personal wound, with opposite results.
    - **Quotes:** `"Let this be righted, let the spring come to him, the morning rise over his couch, and he will forsake his generous companions without apology."` ↔ `"Let him live with me in the interchange of kindness, and instead of injury I would bestow every benefit upon him"`
-7. **Your thought in another's mouth** (`item-12`, `quotation-allusion`, `4K / 4K`) — *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-5:5`) ↔ *Religio Medici* (`t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:6`)
+7. **Your thought in another's mouth** (`item-12`, `quotation-allusion`, `4K / 4K`) — *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-7:5`) ↔ *Religio Medici* (`t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-3:6`)
    - **Thesis:** Emerson says a thought you dismiss will return to shame you from a stranger's mouth; Browne says opinions always find new minds, so recurrence proves nothing about their truth, since heresies return too.
    - **Quotes:** `"we shall be forced to take with shame our own opinion from another"` ↔ `"opinions do find, after certain revolutions, men and minds like those that first begat them"`
-8. **Who kills the black lamb?** (`item-13`, `argument-parallel`, `4K / 4K`) — *On the Origin of Species* (`t-on-the-origin-of-species-by-means-of-natural-selection-4:7`) ↔ *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-9:7`)
+8. **Who kills the black lamb?** (`item-13`, `argument-parallel`, `4K / 4K`) — *On the Origin of Species* (`t-on-the-origin-of-species-by-means-of-natural-selection-4:7`) ↔ *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-11:7`)
    - **Thesis:** Emerson says nature's forms change without violence, given enough space and time. Darwin shows what that calm leaves out: slight differences count because hawks, beetles and disease keep destroying the creatures that carry the wrong ones.
    - **Quotes:** `"we should remember how essential it is in a flock of white sheep to destroy every lamb with the faintest trace of black"` ↔ `"All changes pass without violence, by reason of the two cardinal conditions of boundless space and boundless time."`
 9. **Choosing to be nothing** (`item-14`, `argument-parallel`, `5K / 5K`) — *Religio Medici* (`t-religio-medici-hydriotaphia-and-the-letter-to-a-friend-9:20`) ↔ *Frankenstein* (`t-frankenstein-24:79`)
    - **Thesis:** Browne thinks death must be worse than death for anyone who expects nothing after it. Frankenstein's creature expects exactly that nothing, and calls it his only consolation.
    - **Quotes:** `"unto such as consider none hereafter, it must be more than death to die"` ↔ `"Light, feeling, and sense will pass away; and in this condition must I find my happiness."`
-10. **The harpoon line burns its thrower** (`item-15`, `rare-phrase`, `4K / 4K`) — *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-4:31`) ↔ *Moby-Dick* (`t-moby-dick-61:14`)
+10. **The harpoon line burns its thrower** (`item-15`, `rare-phrase`, `4K / 4K`) — *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-6:31`) ↔ *Moby-Dick* (`t-moby-dick-61:14`)
     - **Thesis:** Emerson says speech is a harpoon whose uncoiling line can maim the one who threw it. Melville shows that recoil literally, as the line sears Stubb's own hands the instant the harpoon flies.
     - **Quotes:** `"it is a harpoon hurled at the whale, unwinding, as it flies, a coil of cord in the boat"` ↔ `"it blisteringly passed through and through both of Stubb’s hands"`
 11. **Obedience: losing or overruling yourself** (`item-23`, `argument-parallel`, `5K / 4K`) — *Walden* (`t-walden-and-on-the-duty-of-civil-disobedience-20:6`) ↔ *Moby-Dick* (`t-moby-dick-9:11`)
@@ -126,13 +126,13 @@ Scores shown as `Claude / Codex` (`overall`, `K` = worth keeping, `D` = dismiss)
 17. **Ahab disowns both his legs** (`item-35`, `character-drift`, `5K / 4K`) — *Moby-Dick* (`t-moby-dick-51:3`) ↔ *Moby-Dick* (`t-moby-dick-134:29`)
     - **Thesis:** Early on, Ahab's live leg and dead limb sound out a war between life and death inside him. By the second day of the chase, he cancels that war by declaring neither leg to be himself.
     - **Quotes:** `"While his one live leg made lively echoes along the deck, every stroke of his dead limb sounded like a coffin-tap."` ↔ `"I account no living bone of mine one jot more me, than this dead one"`
-18. **The soft key, kept or released** (`item-36`, `rare-phrase`, `4K / 4K`) — *The Divine Comedy* (`t-divine-comedy-longfellow-s-translation-complete-13:20`) ↔ *Leaves of Grass* (`t-leaves-of-grass-247:2`)
+18. **The soft key, kept or released** (`item-36`, `rare-phrase`, `4K / 4K`) — *The Divine Comedy* (`t-divine-comedy-longfellow-s-translation-complete-13:20`) ↔ *Leaves of Grass* (`t-leaves-of-grass-248:2`)
     - **Thesis:** Dante's speaker turns soft keys both ways to govern another man's heart; Whitman asks for the same softness only to unlock, so that he can leave. Gentleness is control in one and release in the other.
     - **Quotes:** `"So softly in unlocking and in locking,"` ↔ `"With the key of softness unlock the locks—with a whisper,"`
-19. **Spring: fly off or stay rooted** (`item-38`, `rare-phrase`, `4K / 4K`) — *Leaves of Grass* (`t-leaves-of-grass-200:1`) ↔ *Walden* (`t-walden-and-on-the-duty-of-civil-disobedience-18:13`)
+19. **Spring: fly off or stay rooted** (`item-38`, `rare-phrase`, `4K / 4K`) — *Leaves of Grass* (`t-leaves-of-grass-201:1`) ↔ *Walden* (`t-walden-and-on-the-duty-of-civil-disobedience-18:13`)
     - **Thesis:** The same spring signs push Whitman and Thoreau in opposite directions: Whitman's soul wants to break loose and sail away, while Thoreau finds renewal in what stays rooted and grows back.
     - **Quotes:** `"Come, let us lag here no longer, let us be up and away!"` ↔ `"So our human life but dies down to its root, and still puts forth its green blade to eternity."`
-20. **Emerson's vision, seen from the mast-head** (`item-39`, `argument-parallel`, `5K / 4K`) — *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-5:29`) ↔ *Moby-Dick* (`t-moby-dick-35:12`)
+20. **Emerson's vision, seen from the mast-head** (`item-39`, `argument-parallel`, `5K / 4K`) — *Emerson, Essays* (`t-essays-by-ralph-waldo-emerson-7:29`) ↔ *Moby-Dick* (`t-moby-dick-35:12`)
     - **Thesis:** Emerson treats the loss of person, place and time in vision as contact with truth; Melville shows the same dissolving in a daydreaming lookout who mistakes the ocean for the universal soul and misses the whales.
     - **Quotes:** `"The soul raised over passion beholds identity and eternal causation, perceives the self-existence of Truth and Right"` ↔ `"at last he loses his identity; takes the mystic ocean at his feet for the visible image of that deep, blue, bottomless soul, pervading mankind and nature"`
 

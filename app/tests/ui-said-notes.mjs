@@ -3,7 +3,7 @@
 // said once and whole when it is there; and the fields you write in show where you are, in every theme.
 import fs from 'node:fs';
 import path from 'node:path';
-import { EAR, listen, twice } from './ear.mjs';
+import { EAR, listen, stillReading, twice } from './ear.mjs';
 import { ALL_THEMES, MOCK_AGENTS, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, makeSse, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -30,12 +30,11 @@ try {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
   await page.waitForSelector('.page.library');
   const go = async (hash, sel) => { await page.evaluate((h) => window.AX.go(h), hash); await page.waitForSelector(sel); await page.waitForFunction(() => ![...document.querySelectorAll('.nc-none, .mind-empty')].some((e) => /^Reading /.test(e.textContent))); return ear.said(); };
-  const waited = /^¶ Reading (your notes|the agents’ memory)$/;   // said where reading takes a while, and that depends on the machine
   const headings = () => page.evaluate(() => [...document.querySelectorAll('h1')].filter((e) => e.getClientRects().length).map((e) => e.textContent));
 
   await runner.check('Each of them says once where you are, and has one heading', async () => {
     for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/notes', '.db, .mind-empty', 'No notes yet'], ['#human-memory/n/' + encodeURIComponent(note.path), '.ns textarea.ns-title', 'Low water'], ['#agent-memory', '.vc', 'Agents’ memory']]) {
-      const heard = (await go(hash, sel)).filter((l) => !waited.test(l)), found = await headings();
+      const heard = (await go(hash, sel)).filter((l) => !stillReading(l)), found = await headings();
       ok(heard.length && !twice(heard).length, `${hash} says ${JSON.stringify(heard)}`);
       ok(found.length === 1 && found[0] === name, `${hash} has ${JSON.stringify(found)}`);
     }

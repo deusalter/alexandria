@@ -181,6 +181,7 @@ export const EDGE_VS = HEAD + PROJ + `
 layout(location=0) in vec2 aTS;          // t along the edge, side −1|+1
 layout(location=1) in uvec2 aEnds;
 layout(location=2) in vec4 aInfo;        // kind, provenance, confidence, flags (1 constellation, 2 bridge, 4 between constellations)
+layout(location=3) in float aCame;       // while somebody looks back, when it came itself
 uniform sampler2D uPos, uAttr, uFocus; uniform int uTexW;
 uniform float uZoomF, uDpr, uEpoch, uTheme, uFocusOn, uCon, uAster, uInfer, uBridge, uTime, uDeco, uZoomL, uSeg, uHotGain, uKindOn, uMetT, uThin;
 uniform ivec2 uMet; uniform float uCG[48]; uniform float uKG[12];
@@ -213,16 +214,6 @@ void main(){
   float chord = length(b2.xy - a2.xy);
   // stop short of the star discs (the atlas convention)
   float ga = (starR(ma) + 2.5 * uDpr), gb = (starR(mb) + 2.5 * uDpr);
-  float t0 = clamp(ga / max(chord, 1e-3), 0.0, 0.45), t1 = 1.0 - clamp(gb / max(chord, 1e-3), 0.0, 0.45);
-  float t = mix(t0, t1, aTS.x);
-  float dt = 0.002;
-  vec3 p = projP(slerpP(PA.xyz, PB.xyz, om, t));
-  vec3 q = projP(slerpP(PA.xyz, PB.xyz, om, min(t + dt, 1.0)));
-  vec3 q0 = projP(slerpP(PA.xyz, PB.xyz, om, max(t - dt, 0.0)));
-  vec2 tan2 = q.xy - q0.xy; float tl = length(tan2);
-  vec2 n = tl > 1e-6 ? vec2(-tan2.y, tan2.x) / tl : vec2(0.0, 1.0);
-  float stp = (t1 - t0) / uSeg;
-  float thN = max(projP(slerpP(PA.xyz, PB.xyz, om, min(t + stp, 1.0))).z, projP(slerpP(PA.xyz, PB.xyz, om, max(t - stp, 0.0))).z);
   float focusBoth = min(fa, fb);
   float hot = uFocusOn * smoothstep(0.62, 0.78, focusBoth) * uHotGain;
   float cls = con ? uCon : (bridge ? uBridge : (dotted ? uInfer : uAster));
@@ -234,15 +225,26 @@ void main(){
   else if (!con && !bridge) cls *= 1.0 - smoothstep(0.35, 0.9, chord / uVP.y);
   // in a crowded constellation the relations between two faint stars wait for the telescope: no haze at the opera glass
   if (!con && !bridge) cls *= uThin * mix(1.0, smoothstep(2.8, 4.0, uZoomL), step(3.5, min(ma, mb)));
-  float w = (con ? 1.25 : (bridge ? 1.5 : (dotted ? 1.15 : 0.85))) * uDpr;
-  w *= mix(1.0, 1.35, hot);
-  if (bridge) w *= mix(0.35, 1.6, t);
-  float vis = visTheta(p.z) * clamp(uEpoch - max(PA.w, PB.w) + 0.05, 0.0, 1.0);
   float recede = mix(1.0, mix(0.08, 1.0, smoothstep(0.12, 0.5, focusBoth)), uFocusOn);
   float alpha = max(cls * recede, hot * 0.95);
   alpha *= mix(cg * (con ? 1.0 : uKG[kind]), 1.0, step(0.05, hot));
   if (met) alpha = max(alpha, 1.0);
-  alpha *= vis;
+  // what cannot be seen is left out before its curve is worked out
+  if (alpha <= 0.002 || chord < ga + gb) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float t0 = clamp(ga / max(chord, 1e-3), 0.0, 0.45), t1 = 1.0 - clamp(gb / max(chord, 1e-3), 0.0, 0.45);
+  float t = mix(t0, t1, aTS.x);
+  float dt = 0.002;
+  vec3 p = projP(slerpP(PA.xyz, PB.xyz, om, t));
+  vec3 q = projP(slerpP(PA.xyz, PB.xyz, om, min(t + dt, 1.0)));
+  vec3 q0 = projP(slerpP(PA.xyz, PB.xyz, om, max(t - dt, 0.0)));
+  vec2 tan2 = q.xy - q0.xy; float tl = length(tan2);
+  vec2 n = tl > 1e-6 ? vec2(-tan2.y, tan2.x) / tl : vec2(0.0, 1.0);
+  float stp = (t1 - t0) / uSeg;
+  float thN = max(projP(slerpP(PA.xyz, PB.xyz, om, min(t + stp, 1.0))).z, projP(slerpP(PA.xyz, PB.xyz, om, max(t - stp, 0.0))).z);
+  float w = (con ? 1.25 : (bridge ? 1.5 : (dotted ? 1.15 : 0.85))) * uDpr;
+  w *= mix(1.0, 1.35, hot);
+  if (bridge) w *= mix(0.35, 1.6, t);
+  alpha *= visTheta(p.z) * clamp(uEpoch - max(aCame, max(PA.w, PB.w)) + 0.05, 0.0, 1.0);
   vec3 col = con ? uConCol : (bridge ? uBridgeCol : uProvE[int(aInfo.y + 0.5)]);
   if (!con && !bridge && !dotted) col *= 0.75;
 #ifdef MADE
@@ -260,7 +262,7 @@ void main(){
   vMet = met ? 1.0 : 0.0;
   vKind = int(mix(-1.0, float(kind), step(0.02, styled)));
   vColor = col * alpha * fade * (vKind >= 0 && con ? mix(1.0, 1.2, styled) : 1.0);
-  if (alpha <= 0.002 || chord < ga + gb) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (alpha <= 0.002) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = toClip(pp);
 }`;
 

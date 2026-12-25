@@ -38,6 +38,7 @@ html[data-theme=selvedge] {
   --sv-paper: #F5EAD4;
   --sv-paper-edge: #D2C5BB;
   --sv-warp-w: 44px;
+  --foot-start: max(var(--s-4), calc(var(--sv-warp-w) + var(--s-3)));   /* where the foot has little room it begins beside the band */
 
   /* Four-voice typography (all non-condensed; blackletter strictly for titles) */
   --f-text: "Crimson Pro", Georgia, serif;
@@ -139,19 +140,12 @@ html[data-theme=selvedge] .k {
   font-family: var(--f-label);
   font-weight: 700;
   font-size: .92em;
-  color: var(--accent-ink);
   border-bottom: 1.5px dashed currentColor;
   padding-bottom: 1px;
 }
 
 /* ── Top navigation: woven selvedge header band (never moved or reordered) ─ */
-/* Head & panel contrast: keep disabled Back, labels, menu subtext, and accent text >= 4.5:1 day & night */
-html[data-theme=selvedge] .fnref,
-html[data-theme=selvedge] .fnmark,
-html[data-theme=selvedge] .he .hw,
-html[data-theme=selvedge] .err {
-  color: var(--accent-ink);
-}
+/* Head & panel contrast: keep disabled Back, labels and menu subtext >= 4.5:1 day & night */
 html[data-theme=selvedge] .he.st-stepped-back,
 html[data-theme=selvedge] .he.st-superseded,
 html[data-theme=selvedge] .he.st-silent,
@@ -204,7 +198,6 @@ html[data-theme=selvedge] .menu-foot {
 }
 html[data-theme=selvedge] .hand-head h2 {
   font-family: var(--f-display);
-  font-size: 28px;
   text-transform: none;
   letter-spacing: 0;
 }
@@ -356,8 +349,7 @@ html[data-theme=selvedge] mark.hl.k-question {
 }
 html[data-theme=selvedge] mark.hl.lit {
   background: color-mix(in srgb, var(--p-you) 11%, transparent);
-  outline: 1.5px dashed var(--p-you);
-  outline-offset: 2px;
+  text-decoration-thickness: 2.4px;
 }
 html[data-theme=selvedge] .asked {
   text-decoration: underline double 2px;
@@ -643,7 +635,7 @@ html[data-theme=selvedge][data-light=night] .sv-iron-rod { background: var(--ink
 html[data-theme=selvedge] .st-book.yours .sv-title { font-family: var(--f-you); color: var(--p-you); }
 .sv-title span { display: inline-block; width: var(--wide); box-sizing: content-box; } html[data-theme=selvedge] .st-book[aria-selected=true] .sv-title span { margin: calc(-5 * var(--u)) 0; padding: calc(5 * var(--u)) calc(10 * var(--u)) calc(6 * var(--u)); background: var(--sv-marigold, #F2A71B); color: #1b1a2b; } /* its ticket */
 html[data-theme=selvedge] .st-book[aria-selected=true]::before { content: ""; position: absolute; z-index: 1; left: 50%; top: calc(3 * var(--u)); width: calc(34 * var(--u)); margin-left: calc(-17 * var(--u)); height: calc(14 * var(--u)); background: var(--sv-marigold, #F2A71B); border: 1px solid #1b1a2b; box-sizing: border-box; }
-.sv-empty { position: absolute; left: 22%; right: 22%; top: calc(12 * var(--u)); bottom: calc(62 * var(--u)); border: 1px dashed var(--ground-soft); border-radius: 0 0 50% 50% / 0 0 40% 40%; }
+.sv-empty { position: absolute; left: 22%; right: 22%; top: calc(12 * var(--u)); bottom: calc(74 * var(--u)); border: 1px dashed var(--ground-soft); border-radius: 0 0 50% 50% / 0 0 40% 40%; }
 html[data-theme=selvedge] .st-group { margin-top: calc(-4 * var(--u)); }
 
 /* ── Ornament slot: left chapter warp strip + silent right selvedge edge ── */
@@ -992,6 +984,8 @@ html[data-theme=selvedge] .your-verdict {
 
 /* Blackletter is for names set large: what you wrote, and names as small as text, are in your own face. */
 html[data-theme=selvedge] :is(.mg-title, .cv-node-head, .db-text h3, .sheet h2, .md-embed-from, .md-edit.n1, .ask-q, .ask-new, .ask-words.big) { font-family: var(--f-you); }
+/* Nor is it for capitals alone, which cannot be told apart in it: a name printed so stands in the book's face. */
+html[data-theme=selvedge] :is(.book .text-title, .book .blk-h, .lib-title, .fi-title:not([data-agent]), .det-book b)[data-capitals] { font-family: var(--f-text); letter-spacing: .03em; }
 html[data-theme=selvedge] .db-date b { font-size: calc(var(--t-5) * 1.3); }
 html[data-theme=selvedge] .today .db-date b { font-size: calc(var(--t-6) * 1.2); }
 

@@ -375,10 +375,10 @@ export function parseFrontMatter(text) {
       continue;
     }
 
-    const kvMatch = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
+    const kvMatch = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line) || /^([^\s:#"'[\]{},&*!|>%@`-][^:]*?|"[^"]+"|'[^']+')\s*:(?:\s+(.*))?$/.exec(line); // a name can have spaces and any letters
     if (kvMatch) {
-      const key = kvMatch[1];
-      const rest = kvMatch[2].trim();
+      const key = kvMatch[1].replace(/^(["'])(.*)\1$/, '$2');
+      const rest = (kvMatch[2] || '').trim();
       if (rest === '' || rest === '|' || rest === '>' || rest === '|-' || rest === '>-') {
         if (rest === '') {
           data[key] = [];
@@ -1201,6 +1201,11 @@ export function parseWikiInner(inner) {
 /**
  * Parse a Markdown file completely without altering any bytes.
  */
+/** The stretches of a note no link stands in or may be made in: front matter, code and comments. */
+export function unlinkable(content) {
+  return scanProtectedRanges(content, parseFrontMatter(content).bodyOffset, buildLineOffsets(content)).protectedRanges;
+}
+
 export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
   const text = String(content || '');
   const lineOffsets = buildLineOffsets(text);

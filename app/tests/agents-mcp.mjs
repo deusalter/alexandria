@@ -16,7 +16,7 @@ import {
   listOutbound,
   listProposedNotes,
 } from '../server/memory/index.mjs';
-import { buildMcpCommands, buildInvocationMcpConfig, getMcpServerEntrypoint } from '../server/mcp/index.mjs';
+import { prepareIsolatedMcpInvocation } from '../server/mcp/index.mjs';
 import { startServer } from '../server/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -35,10 +35,12 @@ async function check(name, fn) {
   }
 }
 
-function startMcpClient(archiveDir, agent = 'claude') {
+/** Started as the app starts it for an agent of its own. */
+async function startMcpClient(archiveDir, agent = 'claude') {
+  const { serverArgs } = await prepareIsolatedMcpInvocation(agent, archiveDir);
   const child = spawn(
     process.execPath,
-    [getMcpServerEntrypoint(), '--archive', archiveDir, '--agent', agent],
+    serverArgs,
     { cwd: APP_DIR, stdio: ['pipe', 'pipe', 'pipe'] }
   );
 
@@ -176,7 +178,7 @@ async function main() {
 
   try {
     await seedTestArchive(archiveDir);
-    client = startMcpClient(archiveDir, 'claude');
+    client = await startMcpClient(archiveDir, 'claude');
 
     await check('MCP stdio: initialize, ping, and tools/list expose all 7 archive tools', async () => {
       const init = await client.request('initialize', {
@@ -382,27 +384,6 @@ async function main() {
       assert.deepEqual(pong.result, {});
     });
 
-    await check('MCP setup: builds one copyable registration command for Claude, Codex, and Antigravity', () => {
-      const cmds = buildMcpCommands(archiveDir);
-      assert.match(cmds.claude.command, /^claude mcp add alexandria -- /);
-      assert.match(cmds.codex.command, /^codex mcp add alexandria -- /);
-      assert.match(cmds.antigravity.command, /^agy mcp add alexandria -- /);
-      assert.ok(cmds.claude.command.includes('--agent claude'));
-      assert.ok(cmds.codex.command.includes('--agent codex'));
-      assert.ok(cmds.antigravity.command.includes('--agent antigravity'));
-
-      const claudeCfg = buildInvocationMcpConfig('claude', archiveDir);
-      assert.ok(claudeCfg.args.includes('--mcp-config'));
-      assert.ok(claudeCfg.args.includes('--allowedTools'));
-      assert.ok(claudeCfg.args.some((a) => a.includes('mcp__alexandria__search_archive')));
-      const codexCfg = buildInvocationMcpConfig('codex', archiveDir);
-      assert.ok(codexCfg.args.some((a) => a.startsWith('mcp_servers.alexandria.command=')));
-      assert.ok(codexCfg.args.some((a) => a.includes('default_tools_approval_mode="approve"')));
-      const agyCfg = buildInvocationMcpConfig('antigravity', archiveDir);
-      assert.equal(agyCfg.inlineSupported, false);
-      assert.ok(!agyCfg.args.includes('--settings'), 'Antigravity must not be passed unsupported --settings mcpServers');
-    });
-
     await check('MCP privacy: block-level exclusion filters chapter reads and hides notes on that block', async () => {
       await setExclusion(archiveDir, 't-sea-log-1:1', { label: 'Excluded first block' });
       const chRes = await client.request('tools/call', {
@@ -556,23 +537,6 @@ async function main() {
       });
       assert.ok(!readRes.result.isError);
       assert.ok(readRes.result.content[0].text.includes('kept words after.'), 'Unclosed <archive-material must not eat following text');
-    });
-
-    await check('HTTP route: GET /api/mcp/commands serves copyable commands for all three agents', async () => {
-      const started = await startServer({ archiveDir, port: 0, quiet: true });
-      try {
-        const resp = await fetch(`http://127.0.0.1:${started.port}/api/mcp/commands`, {
-          headers: { 'X-Alexandria-Token': started.token },
-        });
-        assert.equal(resp.status, 200);
-        const body = await resp.json();
-        assert.equal(body.archiveDir, path.resolve(archiveDir));
-        assert.match(body.claude.command, /^claude mcp add alexandria -- /);
-        assert.match(body.codex.command, /^codex mcp add alexandria -- /);
-        assert.match(body.antigravity.command, /^agy mcp add alexandria -- /);
-      } finally {
-        await started.close();
-      }
     });
   } finally {
     if (client) await client.close();

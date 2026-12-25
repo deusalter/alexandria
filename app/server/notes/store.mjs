@@ -7,6 +7,7 @@ import {
   atomicWriteFile,
   contentRevision,
   copyToTrash,
+  rememberTime,
   readJsonIfExists,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
@@ -31,14 +32,19 @@ import {
   queryOutgoingLinks,
   queryUnresolvedLinks,
   queryListSearch,
+  queryNamed,
   querySearchNotes,
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
+import { wrote } from '../writers.mjs';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
   updatePrivacyForMove,
+  closeAsBefore,
+  rulesIn,
 } from './privacy.mjs';
+import { movedInApp } from './moved-outside.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 // OS-illegal characters (always refused)
@@ -100,11 +106,17 @@ const MIME_TYPES = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.aac': 'audio/aac',
+  '.3gp': 'audio/3gpp',
   '.m4a': 'audio/mp4',
   '.flac': 'audio/flac',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
   '.mov': 'video/quicktime',
+  '.ogv': 'video/ogg',
+  '.mkv': 'video/x-matroska',
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
   '.xml': 'application/xml; charset=utf-8',
@@ -453,6 +465,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs) {
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(srcAbs, destAbs);
       await fsp.rename(srcAbs, destAbs);
       return;
     } catch (err) {
@@ -695,6 +708,7 @@ export async function listNotes(
     limit = 500,
     offset = 0,
     sync = false,
+    among = [],
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
@@ -704,8 +718,8 @@ export async function listNotes(
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);
 
-  if (typeof q === 'string' && q.trim()) {
-    const { total, rows } = queryListSearch(db, q, {
+  if (among.length || (typeof q === 'string' && q.trim())) {
+    const { total, rows } = among.length ? queryNamed(db, among) : queryListSearch(db, q, {
       folder: folderNorm,
       recursive,
       tag,
@@ -717,7 +731,7 @@ export async function listNotes(
       total,
       limit: cap,
       offset: off,
-      q: q.trim(),
+      q: (q || '').trim(),
       notes: rows.map((r) => ({
         id: `note:${r.path}`,
         path: r.path,
@@ -736,6 +750,7 @@ export async function listNotes(
         aliases: JSON.parse(r.aliases_json || '[]'),
         allowAgents: evaluateAgentAccess(privacyDoc, r.path, { isFolder: false }).allowed,
         ...(r.match ? { match: r.match } : {}),
+        ...(r.shared ? { shared: true } : {}),
       })),
     };
   }
@@ -1239,6 +1254,7 @@ export async function saveNote(
       writtenMs = Math.max(Date.now(), prevDiskMs + 20);
       const nextDate = new Date(writtenMs);
       await fsp.utimes(absPath, nextDate, nextDate);
+      await rememberTime(absPath);
     }
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
@@ -1559,6 +1575,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
     markInAppPath(archiveDir, fromPath);
     markInAppPath(archiveDir, toPath);
+    await movedInApp(archiveDir, fromPath, toPath, isDir);
     if (isCaseOnlyRename) {
       const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
       await moveFileOrDirAtomic(srcAbs, tmpAbs);
@@ -1830,6 +1847,7 @@ export async function trashPath(archiveDir, relPath) {
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
+    const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
@@ -1840,6 +1858,7 @@ export async function trashPath(archiveDir, relPath) {
       trashRelPath,
       isDir,
       trashedAt: new Date().toISOString(),
+      ...(was.closed || was.items.length ? { rules: was } : {}),
     };
 
     const entries = await readTrashEntries(archiveDir);
@@ -1863,7 +1882,8 @@ export async function listTrash(archiveDir) {
 }
 
 /**
- * Restore a trashed note or folder back into `memory/notes/` without overwriting.
+ * Restore a trashed note or folder back into `memory/notes/` without overwriting. When another has its name now, it
+ * comes back beside that one ("Ideas 2"), as private as it was.
  */
 export async function restoreTrash(archiveDir, trashId, { targetPath = null } = {}) {
   if (typeof trashId !== 'string' || !/^tr-[a-z0-9-]+$/i.test(trashId)) {
@@ -1878,20 +1898,31 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
 
     const entry = entries[idx];
     const root = notesRootDir(archiveDir);
-    const destRel = await canonicalizeExistingSegments(
+    let destRel = await canonicalizeExistingSegments(
       root,
       validateRelPath(targetPath || entry.originalPath),
       { includeFinal: false }
     );
     const srcAbs = safeResolve(archiveDir, 'trash', 'notes', ...entry.trashRelPath.split('/'));
-    const destAbs = await assertNoSymlinkEscape(root, destRel);
+    let destAbs = await assertNoSymlinkEscape(root, destRel);
 
     if (!(await pathStat(srcAbs))) {
       throw httpError(404, 'Trashed file is no longer on disk.');
     }
-    if (await pathStat(destAbs)) {
-      throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+    const there = await pathStat(destAbs);
+    if (there) {
+      if (targetPath) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+      const { dir, name, ext } = path.posix.parse(destRel);
+      const [called, kind] = entry.isDir ? [name + ext, ''] : [name, ext];
+      if (!entry.isDir && there.isFile() && (await fsp.readFile(srcAbs)).equals(await fsp.readFile(destAbs))) {
+        throw httpError(409, `“${called}” is there already, word for word.`);
+      }
+      for (let n = 2; await pathStat(destAbs); n++) {
+        destRel = path.posix.join(dir, `${called} ${n}${kind}`);
+        destAbs = await assertNoSymlinkEscape(root, destRel);
+      }
     }
+    await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
 
     markInAppPath(archiveDir, destRel);
     await moveFileOrDirAtomic(srcAbs, destAbs);
@@ -1938,6 +1969,26 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   else if (subpath) heading = subpath;
 
   return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
+}
+
+/** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */
+export async function listRows(archiveDir, { made = false } = {}) {
+  const { db } = await ensureNoteIndexReady(archiveDir);
+  const links = new Map();
+  for (const l of db.prepare('SELECT source_path AS at, COALESCE(resolved_path, target_path_raw) AS leads, kind FROM links ORDER BY source_path, link_start').all()) {
+    if (!l.leads) continue;
+    if (!links.has(l.at)) links.set(l.at, { links: new Set(), embeds: new Set() });
+    links.get(l.at)[l.kind.includes('embed') ? 'embeds' : 'links'].add(l.leads);
+  }
+  const rows = db.prepare('SELECT path, size, mtime_ms, tags_json, frontmatter_json FROM files ORDER BY path').all().map((r) => ({
+    path: r.path, size: r.size, mtime: r.mtime_ms, tags: JSON.parse(r.tags_json || '[]'), props: JSON.parse(r.frontmatter_json || '{}'),
+    links: [...(links.get(r.path)?.links || [])], embeds: [...(links.get(r.path)?.embeds || [])],
+  }));
+  if (made) {
+    const root = notesRootDir(archiveDir);
+    for (let i = 0; i < rows.length; i += 64) await Promise.all(rows.slice(i, i + 64).map(async (r) => { const st = await pathStat(path.join(root, r.path)); if (st) r.ctime = Math.round(st.birthtimeMs || st.mtimeMs); }));
+  }
+  return { rows };
 }
 
 export async function listTags(archiveDir, { sync = false } = {}) {

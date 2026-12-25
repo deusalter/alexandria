@@ -48,7 +48,7 @@ kit.registerTheme({
   swatch: { ground, leaf, ink, accent, chips },       // hex; agents compare themes by it
   graph: 'cloisonne',                                 // the graph it opens: celestial, cloisonne, murmuration, pixelfield or planet
   reading: 'How to read this theme’s marks.',         // not shown at present
-  slots: { shelf, ornament, furniture },              // optional components
+  slots: { shelf, ornament, furniture, strand },      // optional components
   outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered) in outline
   decorate(main, ctx) {},                             // optional: a pass over each drawn place
 });
@@ -62,7 +62,7 @@ Every theme sets all of these on `html[data-theme=<id>]`.
 |---|---|---|
 | Ground | `--ground`, `--ground-2`, `--ground-ink`, `--ground-soft` | The window behind everything, and the inks for text that sits directly on it. |
 | Leaf | `--leaf`, `--ink`, `--ink-soft` | The page that text is read from. `--ink` on `--leaf` is body text. |
-| Rule and accent | `--rule`, `--accent` | `--accent` marks the current place, the Open action and focus. |
+| Rule and accent | `--rule`, `--accent`, `--accent-ink` | `--accent` marks the current place, the Open action and focus. `--accent-ink` is for words in that colour: `--accent` unless a theme sets it, at least 4.5:1 on `--leaf` and on `--ground`. |
 | Provenance | `--p-book`, `--p-you`, `--ink-you`, `--p-correspondent`, `--p-claude`, `--p-codex`, `--p-antigravity` | One colour per voice. A theme may give the three agents one hue if it tells them apart by something else (Proof does: one vermilion, three screens). |
 | Agent grounds | `--g-claude`, `--g-codex`, `--g-antigravity`, `--on-agent` | For themes whose agents speak out of a block. |
 | Agent inks on the bare ground | `--v-claude`, `--v-codex`, `--v-antigravity` | `--p-<agent>` unless a theme sets them. At least 4.5:1 on `--ground`. |
@@ -101,9 +101,10 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 | `shelf(el, ctx)` — the library's picture | Almost always `kit.stand(el, ctx, how)` or `kit.grid(el, ctx, how)`, below. `ctx.all` (books and manuscripts, in order), `ctx.groups` (`[{ name, ids }]`), `ctx.selected`, `ctx.matches` (a Set or null: what an agent pulled forward), `ctx.select(id)`, `ctx.open(id)`, `ctx.room()` → `{ row, case }` (the height there is above a full strip and above a low one), `ctx.onMode('faces' \| 'row' \| 'case')` (which of them it uses), `ctx.index(scrolls)` → the width the letters beside it take, `ctx.first` (bring the chosen one to the top) | Show everything in `ctx.all`, with its title in full; mark the chosen one unmistakably and keep it in sight; dim what is not in `ctx.matches`; set `el._update(ctx)`, and `el._beside(id, by)` for the keys up and down. A manuscript's id begins with `ms-`. A work that is `offered` is not in the library yet: draw it in outline. |
 | `ornament(el, ctx)` — a fixed layer behind everything | `ctx.surface`, `ctx.light` | `pointer-events: none`; never behind the reading column. |
 | `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. Where there is no room for margins they are still there, without width, close to the text. |
+| `strand(g, ctx)` — a name through a manuscript, on the Studio’s People page | `g`: an SVG group whose zero is the middle of the line. `ctx.from`, `ctx.to`: where the name is first and last. `ctx.hits`: every place it stands. `ctx.half(x)`: how thick the line is there to either side, about 0 to 6 × `ctx.unit`. `ctx.seed`: a number of its own, for `kit.wander(seed)(x)`, which is the same every time. `ctx.unit`: one pixel, scaled. `ctx.kind`: `people`, `places` or `threads` | Draw it in your own material, in `currentColor`; thin where the name is not, thick where it is much on the page, never ending before `to`. Stay within 8 × `unit` of the middle. While the page is open `.writing-page` has the class `names`: a sheet that `furniture` draws for the column must then be as wide as the page |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
-A slot that throws, or is missing, falls back to the skeleton's plain version.
+A slot that throws, or is missing, falls back to the skeleton's plain version. One that is drawn only in a part you open now and then stands in a file of its own, so that the app starts without it: `strand: kit.later(() => import('./strand.js').then((m) => m.strand))`.
 
 ### A shelf of your own
 
@@ -152,6 +153,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 | `thread.follow` | `params: { title, stops: [{ ref, why }] }`: three to twenty-four pages in order, along the foot of the page you are on, with why you are on each | Every `ref` as for `passages.gather`. `]` and `[` go along it, and the arrows do where they do not turn pages. The page is the book's; the reasons are the agent's, in its hand. |
 | `page.fold` | `params: { text, keep: [block ids] }`: a chapter with all but the paragraphs that carry it folded to thin lines | The words are all there, and pressing a line opens it. The paragraphs kept are in that chapter. |
 | `library.group` | `params: { title, groups: [{ name, ids }] }`: two to eight named shelves; what is on none of them stands under *The rest* | Real books only, each on one shelf. Choosing another order ends it. |
+| `morning.compose` | `params: { lead, side?, order?, found?, passage?: { ref, quote }, question?: { text, about, words }, day? }`: what leads the morning page (`writing`, `reading`, `found`, `passage` or `question`) and up to three things under it (`#morning`) | It stands for its day only, and is signed and stepped back on that page. The passage is word for word in a book; the question is the agent's own, in its voice and with its name; beside it stand the `words` it is about, yours or a book's, which the app takes from the archive, and it opens there. |
 | `view.keep` | `params: { name }` | Keeps the arrangement in force as a named view. |
 | `view.revert` | `params: { to: 'last' \| 'all' }` | |
 

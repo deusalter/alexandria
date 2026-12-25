@@ -7,6 +7,11 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
+import { stateForAgents } from '../graph-private.mjs';
+import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
+import { originalNameOf } from '../sync/names.mjs';
+import { besideWhichKept, copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
@@ -20,11 +25,14 @@ import {
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
+  matchKept,
   noteIdsBefore,
 } from '../memory/index.mjs';
 import { readAllowedLinkedNote } from '../memory/linked-notes.mjs';
+import { dayOf } from '../manuscripts/days.mjs';
 import { GRAPH_IDS, validateDirectives } from '../vocab/validate.mjs';
 import { loadArchiveRefIndex, buildArchivePromptContext } from '../vocab/archive-index.mjs';
+import { unreadIn } from '../morning.mjs';
 import {
   AGENT_IDS,
   normalizeAgentId,
@@ -32,21 +40,24 @@ import {
   streamAgentReply,
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
+import { wrote } from '../writers.mjs';
 import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
-const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources']);
-const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set']);
+const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
+const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
 const WHEN_SUPPORTED = new Set([...ARCHIVE_REF_VERBS, 'graph.compose', 'graph.wear']); // as in ../arrange.mjs
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
   'library.group', 'list.arrange', 'passages.gather', 'thread.follow', 'page.fold',
-  'desk.set', 'graph.direct', 'graph.compose', 'graph.wear', 'view.keep', 'view.revert',
+  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'graph.compose', 'graph.wear', 'view.keep', 'view.revert',
 ]);
 const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
 
-// In-process registry of currently streaming runs so stopConversation(threadId) can abort cleanly.
-const activeRuns = new Map(); // threadId -> { runId, controller, turnId, agent }
+// The answers being written now, so that they can be stopped. While you change to another archive two are open here,
+// and both have an s-01.
+export const activeRuns = new Map(); // runKey -> { runId, controller, turnId, agent }
+export const runKey = (archiveDir, id) => `${path.resolve(archiveDir)}::${String(id).trim().toLowerCase()}`;
 
 function httpError(statusCode, message) {
   const err = new Error(message);
@@ -54,7 +65,7 @@ function httpError(statusCode, message) {
   return err;
 }
 
-function normalizeSurface(place) {
+export function normalizeSurface(place) {
   if (typeof place !== 'string' || !place.trim()) return 'reader';
   const cleaned = place.trim().toLowerCase().replace(/^#/, '').split(/[/?:#\s]/)[0];
   if (VALID_SURFACES.has(cleaned)) return cleaned;
@@ -77,7 +88,7 @@ function extractBlockText(block) {
   return text.trim();
 }
 
-function normalizeAnchorInput(rawAnchor) {
+export function normalizeAnchorInput(rawAnchor) {
   if (!rawAnchor || typeof rawAnchor !== 'object') return null;
   if (Array.isArray(rawAnchor.refs)) {
     const refs = rawAnchor.refs.map((r) => String(r || '').trim()).filter(Boolean);
@@ -106,7 +117,7 @@ function splitParagraphs(text) {
   return parts.length > 0 ? parts : [cleaned];
 }
 
-function makeGloss(paragraphs) {
+export function makeGloss(paragraphs) {
   const firstPara = (paragraphs[0] || '').replace(/[*_`#]+/g, '').replace(/\s+/g, ' ').trim();
   if (!firstPara) return '';
   const sentMatch = firstPara.match(/^(.+?[.!?])(?:\s|$)/);
@@ -115,7 +126,7 @@ function makeGloss(paragraphs) {
   return words.length <= 40 ? words.join(' ') : words.slice(0, 39).join(' ') + '…';
 }
 
-async function loadAnchorContextBlocks(archiveDir, anchor) {
+export async function loadAnchorContextBlocks(archiveDir, anchor) {
   if (!anchor || typeof anchor !== 'object') return { workId: null, title: null, blocks: [] };
   const ref = anchor.ref || '';
 
@@ -171,13 +182,10 @@ async function loadAnchorContextBlocks(archiveDir, anchor) {
           const fullBlockId = blockSpec.includes(':') ? blockSpec : `${textId}:${blockSpec}`;
           const numMatch = blockSpec.match(/(\d+)$/);
           const blockNum = numMatch ? Number(numMatch[1]) : NaN;
-          idx = blocks.findIndex((b, i) => {
-            if (!b) return false;
-            if (b.id === blockSpec || b.id === fullBlockId) return true;
-            if (b.n !== undefined && String(b.n) === blockSpec) return true;
-            if (!Number.isNaN(blockNum) && (b.n === blockNum || i + 1 === blockNum)) return true;
-            return false;
-          });
+          // Its own address first: a count is only a guess, and where paragraphs are counted from 0 it finds the one before.
+          idx = blocks.findIndex((b) => b && (b.id === blockSpec || b.id === fullBlockId));
+          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks.findIndex((b) => b?.n === blockNum);
+          if (idx < 0 && !Number.isNaN(blockNum)) idx = blocks[blockNum - 1] ? blockNum - 1 : -1;
         }
         if (idx < 0 && quote) {
           const needle = quote.replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -223,45 +231,25 @@ async function loadAnchorContextBlocks(archiveDir, anchor) {
   return { workId: anchor.workId || null, title: null, blocks: [] };
 }
 
-async function nextThreadId(archiveDir) {
-  const summonsDir = safeResolve(archiveDir, 'summons');
-  await ensureDir(summonsDir);
-  const counterPath = safeResolve(summonsDir, '.counters.json');
-  const counters = (await readJsonIfExists(counterPath, {})) || {};
-  let maxNum = Number.isInteger(counters.summons) ? counters.summons : 0;
+export const nextThreadId = (archiveDir) => newId(archiveDir, 's', 'summons');
 
-  const files = await fs.readdir(summonsDir).catch(() => []);
-  for (const f of files) {
-    const m = /^s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const trashDir = safeResolve(archiveDir, 'trash', 'summons');
-  const trashFiles = await fs.readdir(trashDir).catch(() => []);
-  for (const f of trashFiles) {
-    const m = /-s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const next = maxNum + 1;
-  counters.summons = next;
-  await atomicWriteJson(counterPath, counters);
-  return `s-${String(next).padStart(2, '0')}`;
-}
-
-async function saveThreadRecord(archiveDir, thread) {
+export async function saveThreadRecord(archiveDir, thread) {
   const dest = safeResolve(archiveDir, 'summons', `${thread.id}.json`);
   await atomicWriteJson(dest, thread);
   return thread;
 }
 
-function hydrateThread(raw) {
+/** An answer that nobody is writing was broken off: the app ended before it could say so. Where two answer, one run writes both. */
+function brokenOff(archiveDir, { id, two }, turn) {
+  if (turn.status !== 'streaming') return false;
+  const run = activeRuns.get(runKey(archiveDir, id));
+  return Array.isArray(two) ? !run : !(turn.id && run?.turnId === turn.id);
+}
+
+function hydrateThread(archiveDir, raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const turns = Array.isArray(raw.turns) ? raw.turns.filter(Boolean) : [];
+  const turns = (Array.isArray(raw.turns) ? raw.turns.filter(Boolean) : [])
+    .map((t) => (brokenOff(archiveDir, raw, t) ? { ...t, status: 'stopped' } : t));
   // Upgrade legacy single-turn summons records on read without breaking shape.
   if (turns.length === 0 && (raw.prompt || (Array.isArray(raw.response) && raw.response.length > 0))) {
     const at = raw.createdAt || (raw.date ? `${raw.date}T00:00:00.000Z` : new Date().toISOString());
@@ -288,7 +276,7 @@ export async function getConversation(archiveDir, id) {
   const cleanId = id.trim().toLowerCase();
   const filePath = safeResolve(archiveDir, 'summons', `${cleanId}.json`);
   const raw = await readJsonIfExists(filePath, null);
-  return hydrateThread(raw);
+  return hydrateThread(archiveDir, raw);
 }
 
 export async function listConversations(archiveDir, { anchorRef = null, limit = 50 } = {}) {
@@ -297,7 +285,7 @@ export async function listConversations(archiveDir, { anchorRef = null, limit = 
   const out = [];
   for (const f of files.filter((x) => /^s-\d+\.json$/.test(x))) {
     const raw = await readJsonIfExists(safeResolve(summonsDir, f), null);
-    const thread = hydrateThread(raw);
+    const thread = hydrateThread(archiveDir, raw);
     if (!thread) continue;
     if (anchorRef) {
       const aRef = thread.anchor?.ref || '';
@@ -312,8 +300,8 @@ export async function listConversations(archiveDir, { anchorRef = null, limit = 
   return out.slice(0, cap);
 }
 
-export function isConversationRunning(threadId) {
-  return typeof threadId === 'string' && activeRuns.has(threadId);
+export function isConversationRunning(archiveDir, threadId) {
+  return typeof threadId === 'string' && activeRuns.has(runKey(archiveDir, threadId));
 }
 
 /**
@@ -325,13 +313,13 @@ export async function deleteConversation(archiveDir, id) {
   if (!/^s-\d+$/.test(cleanId)) {
     throw httpError(404, `Conversation "${id}" not found.`);
   }
-  if (isConversationRunning(cleanId)) {
+  if (isConversationRunning(archiveDir, cleanId)) {
     throw httpError(409, 'This conversation is currently writing an answer. Stop it before removing.');
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
   return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
-    if (isConversationRunning(cleanId)) {
+    if (isConversationRunning(archiveDir, cleanId)) {
       throw httpError(409, 'This conversation is currently writing an answer. Stop it before removing.');
     }
     const filePath = safeResolve(resolvedArchiveDir, 'summons', `${cleanId}.json`);
@@ -346,6 +334,7 @@ export async function deleteConversation(archiveDir, id) {
       id: cleanId,
       conversation: raw,
     });
+    wrote(filePath);
     await fs.unlink(filePath);
     return { ok: true, id: cleanId, trashPath };
   });
@@ -365,7 +354,7 @@ export async function restoreConversation(archiveDir, id) {
     const destPath = safeResolve(resolvedArchiveDir, 'summons', `${cleanId}.json`);
     const existing = await readJsonIfExists(destPath, null);
     if (existing) {
-      return hydrateThread(existing);
+      return hydrateThread(archiveDir, existing);
     }
 
     const trashDir = safeResolve(resolvedArchiveDir, 'trash', 'summons');
@@ -379,7 +368,7 @@ export async function restoreConversation(archiveDir, id) {
       const record = { ...snap.conversation, id: cleanId };
       await atomicWriteJson(destPath, record);
       await fs.unlink(snapPath).catch(() => {});
-      return hydrateThread(record);
+      return hydrateThread(archiveDir, record);
     }
 
     throw httpError(404, `Conversation "${cleanId}" not found in archive or trash.`);
@@ -389,8 +378,8 @@ export async function restoreConversation(archiveDir, id) {
 /**
  * Stop an in-flight conversation stream cleanly. Kills the CLI process tree.
  */
-export function stopConversation(threadId) {
-  const active = activeRuns.get(threadId);
+export function stopConversation(archiveDir, threadId) {
+  const active = activeRuns.get(runKey(archiveDir, threadId));
   if (!active) return { stopped: false };
   active.controller.abort();
   return { stopped: true, threadId, turnId: active.turnId, runId: active.runId };
@@ -437,7 +426,7 @@ function findExcludedRefInText(text, exclusions, archiveMap) {
   for (const m of text.matchAll(ARCHIVE_REF_IN_TEXT_RE)) {
     const ref = m[0].replace(/[.,;:!?)]+$/, '');
     if (!ref) continue;
-    const hit = matchExclusion(exclusions, ref, {}, archiveMap);
+    const hit = matchKept(exclusions, ref, {}, archiveMap);
     if (hit) return { ref, hit };
   }
   return null;
@@ -448,7 +437,7 @@ function findExcludedRefInValue(val, exclusions, archiveMap, depth = 0) {
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (/^(?:(?:w|t|h|a|ms)-|note:|note-folder:|(?:cl|cx|ag)-[uihr]-\d+)/i.test(trimmed)) {
-      const hit = matchExclusion(exclusions, trimmed, {}, archiveMap);
+      const hit = matchKept(exclusions, trimmed, {}, archiveMap);
       if (hit) return { ref: trimmed, hit };
     }
     return null;
@@ -488,7 +477,10 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
 
   const remaining = new Set(candidates);
 
-  const testRawChunks = (ref, hit, rawChunks) => {
+  // Words are the same whatever stands around them: a mark that was sent is written down as `Quote: "…"`.
+  const bare = (s) => s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  // open: gives words that may be sent, normalized; what a turn has in common with them is nothing private.
+  const testRawChunks = (ref, hit, rawChunks, open = () => '') => {
     if (remaining.size === 0 || !rawChunks || rawChunks.length === 0) return remaining.size === 0;
     const chunks = [];
     for (const c of rawChunks) {
@@ -497,23 +489,24 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     }
     if (chunks.length === 0) return false;
     const fullText = chunks.join(' ');
+    const isOpen = (words) => { const its = bare(words); return !!its && open().includes(its); };
 
     for (const cand of [...remaining]) {
       let matched = false;
       if (cand.quotes.length > 0) {
         for (const q of cand.quotes) {
-          if (fullText.includes(q)) { matched = true; break; }
+          if (fullText.includes(q) && !isOpen(q)) { matched = true; break; }
         }
       }
       if (!matched) {
         for (const chunk of chunks) {
-          if (chunk.length >= 20 && cand.normTurn.includes(chunk)) {
+          if (chunk.length >= 20 && cand.normTurn.includes(chunk) && !isOpen(chunk)) {
             matched = true;
             break;
           }
           if (chunk.length > 80) {
             for (const sent of chunk.split(/(?<=[.!?])\s+/)) {
-              if (sent.length >= 24 && cand.normTurn.includes(sent)) {
+              if (sent.length >= 24 && cand.normTurn.includes(sent) && !isOpen(sent)) {
                 matched = true;
                 break;
               }
@@ -530,19 +523,50 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     return remaining.size === 0;
   };
 
+  // The words you marked are the book's. With all your notes closed and nothing else, they are as open as the rest of the book, and
+  // only what you wrote beside them is held back. Closing the paragraph, the chapter, the book or this very mark closes them too.
+  const otherRules = { ...exclusions, items: (exclusions?.items || []).filter((x) => x.ref !== 'all:notes') };
+  const openWords = (row, ref, workId, textId) => {
+    if (typeof row?.quote !== 'string' || !row.quote.trim() || matchExclusion(otherRules, ref, { workId, textId, kind: 'note' }, archiveMap)) return '';
+    const inPart = typeof row.target === 'string' && row.target.includes(':');
+    // A mark on a whole chapter does not say which paragraph its words are from: none of that book may be closed.
+    const inBook = (rule) => { const its = archiveMap?.textToWork?.get(rule.split(':')[0]); return its ? its === workId : /^[tp]-/.test(rule); };
+    const shut = inPart ? matchExclusion(otherRules, row.target, { workId, textId }, archiveMap) : otherRules.items.some((x) => inBook(x.ref));
+    return shut ? '' : normalizeMatchText(row.quote);
+  };
+  const marks = new Map(); // book → what you marked in it, by its id
+  const markOf = async (id, workId) => {
+    if (!marks.has(workId)) {
+      const raw = await fs.readFile(safeResolve(archiveDir, 'notes', `${workId}.jsonl`), 'utf8').catch(() => ''), byId = new Map();
+      for (const line of raw.split(/\r?\n/)) { try { const row = JSON.parse(line); if (typeof row?.id === 'string') byId.set(row.id, row); } catch {} }
+      marks.set(workId, byId);
+    }
+    return marks.get(workId).get(id) || null;
+  };
+
   // 1. Check texts from any prior outbound items that are now excluded.
   for (const rec of outboundRecords) {
     if (remaining.size === 0) return;
     if (!Array.isArray(rec?.items)) continue;
     for (const it of rec.items) {
       if (!it || it.kind === 'conversation-turn' || it.kind === 'conversation-question' || it.kind === 'archive-context') continue;
-      const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
+      const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
       if (hit && typeof it.text === 'string' && it.text.trim()) {
-        if (testRawChunks(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/))) return;
+        const book = hit.ref === 'all:notes' && archiveMap?.annotationToWork?.get(it.ref)?.workId;
+        const row = book ? await markOf(it.ref, book).catch(() => null) : null;
+        if (testRawChunks(it.ref || it.workId || hit.ref, hit, it.text.split(/\n+/), row ? () => openWords(row, it.ref, book, row.textId || null) : undefined)) return;
       }
     }
   }
 
+  // Many small files, read some at a time: one after the other, a few thousand notes keep every question waiting.
+  const inTurn = async (files, look) => {
+    for (let i = 0; i < files.length && remaining.size > 0; i += 64) {
+      const some = files.slice(i, i + 64);
+      const texts = await Promise.all(some.map((x) => fs.readFile(x.full, 'utf8').catch(() => '')));
+      if (some.some((x, n) => texts[n] && look(x, texts[n]))) return;
+    }
+  };
   const notesRoot = safeResolve(archiveDir, 'memory', 'notes');
   const scannedNoteFolders = new Set();
   let scannedAllNotes = false;
@@ -559,12 +583,12 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     const rootDir = folderRel && folderRel !== '.'
       ? safeResolve(archiveDir, 'memory', 'notes', folderRel)
       : notesRoot;
-    const queue = [rootDir];
+    const queue = [rootDir], kept = [];
+    const look = () => inTurn(kept.splice(0), (x, text) => testRawChunks(x.noteRef, x.hit, stripFrontMatter(text).split(/\n+/)));
     while (queue.length > 0 && remaining.size > 0) {
       const cur = queue.shift();
       const entries = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
       for (const ent of entries) {
-        if (remaining.size === 0) return true;
         const full = path.join(cur, ent.name);
         if (ent.isDirectory()) {
           if (!ent.name.startsWith('.')) queue.push(full);
@@ -572,12 +596,12 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
           const relNote = path.relative(notesRoot, full).split(path.sep).join('/');
           const noteRef = `note:${relNote}`;
           const hit = matchExclusion(exclusions, noteRef, { kind: 'linked-note' }, archiveMap);
-          if (!hit) continue;
-          const content = stripFrontMatter(await fs.readFile(full, 'utf8').catch(() => ''));
-          if (content && testRawChunks(noteRef, hit || ex, content.split(/\n+/))) return true;
+          if (hit) kept.push({ full, noteRef, hit });
         }
       }
+      if (kept.length >= 64) await look();
     }
+    await look();
     return remaining.size === 0;
   };
 
@@ -610,7 +634,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
         const hit = matchExclusion(exclusions, annRef, { workId, textId: rowTextId, kind: 'note' }, archiveMap);
         if (!hit) continue;
         const parts = [row.note, row.quote].filter((s) => typeof s === 'string' && s.trim());
-        if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)))) return true;
+        if (parts.length > 0 && testRawChunks(annRef, hit || ex, parts.flatMap((p) => p.split(/\n+/)), () => openWords(row, annRef, workId, rowTextId))) return true;
       }
     }
     return remaining.size === 0;
@@ -624,29 +648,68 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
 
     const addTarget = (filePath, chNum) => {
       const resolved = path.resolve(filePath);
-      if (seenPaths.has(resolved)) return;
-      seenPaths.add(resolved);
+      if (seenPaths.has(`${resolved}\n${chNum}`)) return;
+      seenPaths.add(`${resolved}\n${chNum}`);
       targets.push({ filePath: resolved, chNum });
     };
 
-    if (meta && Array.isArray(meta.chapters)) {
-      for (const ch of meta.chapters) {
-        if (!ch || typeof ch.file !== 'string' || !ch.file.trim()) continue;
-        const chNum = Number.isFinite(ch.n) ? String(ch.n).padStart(2, '0') : ch.file.replace(/\.md$/i, '');
-        try {
-          addTarget(safeResolve(msDir, ch.file), chNum);
-        } catch {}
+    // A chapter is closed under the number that the Studio shows, whatever its file is called.
+    const top = await fs.readdir(msDir, { withFileTypes: true }).catch(() => []);
+    const mdFiles = top.filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md')).map((d) => d.name)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    const numberOf = new Map(); // file name -> number
+    const called = new Map(); // a name that a chapter's file has or had -> { name, numbers } of all that had it
+    const namesOf = new Map(); // number -> the names that its file has or had
+    const calls = (name, chNum) => {
+      const key = name.normalize('NFC').toLowerCase();
+      if (!called.has(key)) called.set(key, { name, numbers: new Set() });
+      called.get(key).numbers.add(chNum);
+      namesOf.set(chNum, [...(namesOf.get(chNum) || []), name]);
+    };
+    const nnOf = (ch) => (ch.n && Number.isInteger(Number(ch.n)) && Number(ch.n) >= 1 ? String(ch.n).padStart(2, '0') : null);
+    const declared = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((ch) => ch && typeof ch === 'object');
+    for (const ch of declared) {
+      for (const name of [ch.file, ...(Array.isArray(ch.formerFiles) ? ch.formerFiles : [])]) {
+        if (typeof name === 'string' && name && nnOf(ch)) calls(name, nnOf(ch));
       }
+      const found = await findChapterFileOnDisk(msDir, ch, top, declared).catch(() => null);
+      if (!found) continue;
+      numberOf.set(found.file, nnOf(ch) || found.file.replace(/\.md$/i, ''));
+      calls(found.file, numberOf.get(found.file));
+      addTarget(found.fullPath, numberOf.get(found.file));
+    }
+    for (const u of await discoverUnlistedChapters(archiveDir, msId, msDir, declared, new Set(numberOf.keys()), mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1).catch(() => [])) {
+      numberOf.set(u.file, u.nn);
+      calls(u.file, u.nn);
+      addTarget(u.fullPath, u.nn);
     }
 
-    // Also scan undeclared .md files directly in manuscripts/<id>/ (excluding README.md) and legacy chapters/
+    // A copy belongs to every chapter that has or had the name it was made from, whether that file is still there or not,
+    // and the one of a copy to those of that copy. What was kept from Obsidian goes by its number too. When a copy has become
+    // a chapter, only the names that its file had before say so.
+    const names = [...new Set([...mdFiles, ...[...called.values()].map((c) => c.name)])];
+    const numbersOfCopy = (name, seen = new Set()) => {
+      if (seen.has(name)) return [];
+      seen.add(name);
+      const kept = isKeptFromObsidian(name);
+      const from = [originalNameOf(name), kept && besideWhichKept(name), copyOfChapter(name, names)?.originalName].filter((f) => f && f !== name);
+      const n = kept && numberInName(besideWhichKept(name));
+      const before = numbersOfName(name).flatMap((nn) => namesOf.get(nn) || []);
+      return [...(n ? [String(n).padStart(2, '0')] : []), ...from.flatMap((f) => [...numbersOfName(f), ...numbersOfCopy(f, seen)]), ...before.flatMap((f) => numbersOfCopy(f, seen))];
+    };
+    const numbersOfName = (name) => [...(called.get(name.normalize('NFC').toLowerCase())?.numbers || [])];
+
+    // The rest is no chapter, but may hold the words of one: another version of it, what a rename left, and the files in an old
+    // chapters/. A copy that is shown as a chapter, because the first has another name by now, is its own and that one's.
     for (const dir of [msDir, safeResolve(msDir, 'chapters')]) {
       const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const ent of entries) {
-        if (!ent.isFile() || !ent.name.endsWith('.md') || /^readme\.md$/i.test(ent.name)) continue;
+        if (!ent.isFile() || !ent.name.toLowerCase().endsWith('.md') || /^readme\.md$/i.test(ent.name)) continue;
+        const shown = dir === msDir && numberOf.has(ent.name);
+        const its = dir === msDir ? [...(shown ? [] : numbersOfName(ent.name)), ...numbersOfCopy(ent.name)] : [];
         const numMatch = /^(\d+)/.exec(ent.name);
-        const chNum = numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, '');
-        addTarget(path.join(dir, ent.name), chNum);
+        if (!its.length && !shown) its.push(numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, ''));
+        for (const chNum of its) addTarget(path.join(dir, ent.name), chNum);
       }
     }
 
@@ -667,18 +730,17 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     if (!targetId) scannedAllMemories = true;
     const yoursDir = safeResolve(archiveDir, 'memory', 'yours');
     const files = (await fs.readdir(yoursDir).catch(() => [])).filter((f) => f.endsWith('.md'));
+    const idOf = new Map([...(archiveMap?.entries?.given || [])].map(([id, { file }]) => [file, id]));
     for (const fname of files) {
       if (remaining.size === 0) return true;
       const raw = await fs.readFile(safeResolve(yoursDir, fname), 'utf8').catch(() => '');
       if (!raw) continue;
       const idMatch = /^id:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(raw);
-      const memId = idMatch ? idMatch[1].trim() : fname.replace(/\.md$/i, '');
-      if (targetId && memId !== targetId && !fname.includes(targetId)) continue;
+      const memId = idOf.get(fname) || (idMatch ? idMatch[1].trim() : fname.replace(/\.md$/i, ''));
       const hit = matchExclusion(exclusions, memId, { kind: 'memory' }, archiveMap);
-      if (!hit) continue;
+      if (!hit || (targetId && hit.ref !== targetId)) continue;
       const body = stripFrontMatter(raw);
-      if (body && testRawChunks(memId, hit || ex, body.split(/\n+/))) return true;
-      if (targetId) return remaining.size === 0;
+      if (body && testRawChunks(memId, hit, body.split(/\n+/))) return true;
     }
     return remaining.size === 0;
   };
@@ -812,7 +874,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
  * Re-check earlier conversation turns against current privacy exclusions so follow-up turns
  * and crux comparisons never re-send material that was marked private after those turns ran.
  */
-async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
+export async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
   const list = Array.isArray(turns) ? turns : [];
   if (list.length === 0) return { allowed: [], excluded: [], excludedIds: new Set() };
 
@@ -843,7 +905,7 @@ async function filterPriorTurnsForPrivacy(archiveDir, thread, turns) {
         continue;
       }
       if (it.ref || it.workId) {
-        const hit = matchExclusion(exclusions, it.ref || '', { workId: it.workId, kind: it.kind }, archiveMap);
+        const hit = matchKept(exclusions, it.ref || '', { workId: it.workId, kind: it.kind, sent: it }, archiveMap);
         if (hit) return { ref: it.ref || it.workId, hit };
       }
     }
@@ -997,6 +1059,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
   const resolvedArchiveDir = path.resolve(archiveDir);
   const thread = await getConversation(resolvedArchiveDir, threadId);
   if (!thread) throw httpError(404, `Conversation "${threadId}" not found.`);
+  if (Array.isArray(thread.two)) throw httpError(409, TWO_ANSWER);
 
   const turns = Array.isArray(thread.turns) ? thread.turns : [];
   let lastHumanIdx = -1;
@@ -1036,6 +1099,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     prompt: question,
     place: thread.place || 'reader',
     anchor: thread.anchor || null,
+    keptAnchor: true,
   });
   if (!preview.allowed) {
     throw httpError(403, preview.blockedReason || 'This item is marked never to be sent to agents.');
@@ -1057,7 +1121,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     );
   }
 
-  await recordOutbound(resolvedArchiveDir, {
+  const sent = await recordOutbound(resolvedArchiveDir, {
     agent: judgeAgent,
     purpose: 'conversation:crux',
     threadId: thread.id,
@@ -1083,6 +1147,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     agent: judgeAgent,
     prompt: cruxPrompt,
     archiveDir: resolvedArchiveDir,
+    outboundId: sent.id,
     signal,
     useMcp: false,
     timeoutMs: 30_000,
@@ -1137,6 +1202,7 @@ export async function previewConversationOutbound(
     prompt,
     place,
     anchor: anchorForPreview,
+    keptAnchor: Boolean(existing),
     contextItems: ctx.blocks,
     memoryEntries,
   });
@@ -1249,6 +1315,9 @@ async function saveUnifiedArrangement(archiveDir, { agent, place, graph, scope, 
  * enforces privacy exclusions, records outbound disclosure, updates own memory when emitted,
  * and persists the thread atomically as a plain JSON file under <archive>/summons/.
  */
+/** Its turns have claims and a word on each of them: only two.mjs writes them. */
+const TWO_ANSWER = 'Two agents answer in this conversation. Reply to both.';
+
 export async function runConversationTurn(
   archiveDir,
   {
@@ -1279,21 +1348,23 @@ export async function runConversationTurn(
 
   const resolvedArchiveDir = path.resolve(archiveDir);
   await assertAgentAllowedOnArchive(resolvedArchiveDir, agent);
-  const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim() : null;
+  const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim().toLowerCase() : null;
 
   // Reserve the active-run slot synchronously BEFORE any await so two simultaneous
   // follow-ups on the same thread cannot race and run side by side.
   const controller = new AbortController();
   let reservedThreadId = null;
   if (cleanThreadId) {
-    if (activeRuns.has(cleanThreadId)) {
+    if (activeRuns.has(runKey(resolvedArchiveDir, cleanThreadId))) {
       throw httpError(409, 'This conversation already has an answer in progress. Stop it first.');
     }
     reservedThreadId = cleanThreadId;
-    activeRuns.set(cleanThreadId, { runId: `${cleanThreadId}:pending:${Date.now()}`, controller, turnId: null, agent });
+    activeRuns.set(runKey(resolvedArchiveDir, cleanThreadId), { runId: `${cleanThreadId}:pending:${Date.now()}`, controller, turnId: null, agent });
   }
 
-  let onExternalAbort = null;
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  if (externalSignal?.aborted) controller.abort();
   try {
   await ensureDir(resolvedArchiveDir);
 
@@ -1303,6 +1374,7 @@ export async function runConversationTurn(
     if (!existingThread) {
       throw httpError(404, `Conversation "${cleanThreadId}" not found.`);
     }
+    if (Array.isArray(existingThread.two)) throw httpError(409, TWO_ANSWER);
   }
 
   // Determine the user prompt text (explicit, or from retrying / inviting a second agent on the last reader question).
@@ -1355,6 +1427,7 @@ export async function runConversationTurn(
     prompt: effectivePrompt,
     place: resolvedPlace,
     anchor: anchorForPreview,
+    keptAnchor: Boolean(existingThread),
     contextItems: ctx.blocks,
     memoryEntries: relevantMemory,
   });
@@ -1370,6 +1443,7 @@ export async function runConversationTurn(
 
   // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
   let safeState = state;
+  let keptOfPage = [];
   if (state && typeof state === 'object') {
     const exclusionsForState = await getExclusions(resolvedArchiveDir);
     if (exclusionsForState.items.length > 0) {
@@ -1391,7 +1465,7 @@ export async function runConversationTurn(
         if (Object.keys(lo).length > 0) nextState.lastOpen = lo;
         else delete nextState.lastOpen;
       }
-      safeState = nextState;
+      ({ state: safeState, excluded: keptOfPage } = await stateForAgents(resolvedArchiveDir, nextState));
     }
   }
 
@@ -1406,6 +1480,7 @@ export async function runConversationTurn(
       place: resolvedPlace,
       state: safeState,
     });
+    if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }
 
   if (existingThread && (replyToTurn || reusedPromptTurn)) {
@@ -1450,7 +1525,7 @@ export async function runConversationTurn(
       };
       priorTurnsForPrompt = [];
       reservedThreadId = id;
-      activeRuns.set(id, { runId: `${id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
+      activeRuns.set(runKey(resolvedArchiveDir, id), { runId: `${id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
       await saveThreadRecord(resolvedArchiveDir, thread);
       return;
     }
@@ -1552,90 +1627,88 @@ export async function runConversationTurn(
     thread.turns = turns;
     thread.participants = [...new Set([...(thread.participants || []), agent])];
     thread.updatedAt = nowIso;
+    activeRuns.set(runKey(resolvedArchiveDir, thread.id), { runId: `${thread.id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
     await saveThreadRecord(resolvedArchiveDir, thread);
   });
 
-  // Re-check earlier turns against current privacy exclusions so material marked private
-  // after those turns ran is never sent again in follow-ups.
-  const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
-  priorTurnsForPrompt = priorPrivacy.allowed;
-
-  // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
-  const ledgerItems = [...preview.willSend];
-  if (archiveContext) {
-    ledgerItems.push({
-      ref: 'archive-context',
-      kind: 'archive-context',
-      title: 'Archive index & passage snippets',
-      text: archiveContext,
-    });
-  }
-  for (const pt of priorTurnsForPrompt || []) {
-    if (pt && pt.text && pt.status !== 'failed') {
-      ledgerItems.push({
-        ref: `${thread.id}:${pt.id}`,
-        kind: 'conversation-turn',
-        title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
-        text: pt.text,
-      });
-    }
-  }
-  const outboundRecord = await recordOutbound(resolvedArchiveDir, {
-    agent,
-    purpose: 'conversation',
-    threadId: thread.id,
-    place: resolvedPlace,
-    items: ledgerItems,
-    excluded: [...(preview.excluded || []), ...priorPrivacy.excluded],
-    promptChars: effectivePrompt.length,
-  });
-
-  if (typeof onEvent === 'function') {
-    onEvent('started', {
-      threadId: thread.id,
-      turnId: agentTurn.id,
-      agent,
-      outboundId: outboundRecord.id,
-    });
-  }
-
-  const fullPrompt = buildConversationPrompt({
-    agent,
-    prompt: effectivePrompt,
-    place: resolvedPlace,
-    graph: resolvedGraph,
-    anchor: anchorForPreview,
-    contextBlocks: safeContextBlocks,
-    relevantMemory: safeMemory,
-    priorTurns: priorTurnsForPrompt,
-    replyToTurn,
-    askForCrux,
-    allowRearrange,
-    state: safeState,
-    archiveContext,
-    useMcp,
-  });
-
-  const runId = `${thread.id}:${agentTurn.id}:${Date.now()}`;
-  onExternalAbort = () => controller.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) controller.abort();
-    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-  }
-  reservedThreadId = thread.id;
-  activeRuns.set(thread.id, { runId, controller, turnId: agentTurn.id, agent });
-
+  let outboundRecord = null;
   const startedAt = Date.now();
   const splitter = createActionStreamSplitter((proseDelta) => {
     if (typeof onDelta === 'function') onDelta(proseDelta);
   });
 
   try {
+    // Re-check earlier turns against current privacy exclusions so material marked private
+    // after those turns ran is never sent again in follow-ups.
+    const priorPrivacy = await filterPriorTurnsForPrivacy(resolvedArchiveDir, thread, priorTurnsForPrompt);
+    priorTurnsForPrompt = priorPrivacy.allowed;
+
+    // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
+    const ledgerItems = [...preview.willSend];
+    if (archiveContext) {
+      ledgerItems.push({
+        ref: 'archive-context',
+        kind: 'archive-context',
+        title: 'Archive index & passage snippets',
+        text: archiveContext,
+      });
+    }
+    for (const pt of priorTurnsForPrompt || []) {
+      if (pt && pt.text && pt.status !== 'failed') {
+        ledgerItems.push({
+          ref: `${thread.id}:${pt.id}`,
+          kind: 'conversation-turn',
+          title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
+          text: pt.text,
+        });
+      }
+    }
+    // Stopped before anything went out: your question is kept, and no agent gets it.
+    if (controller.signal.aborted) {
+      throw Object.assign(new Error('Stopped before the reply finished.'), { errorCode: 'stopped', aborted: true });
+    }
+    outboundRecord = await recordOutbound(resolvedArchiveDir, {
+      agent,
+      purpose: 'conversation',
+      threadId: thread.id,
+      place: resolvedPlace,
+      items: ledgerItems,
+      excluded: [...(preview.excluded || []), ...priorPrivacy.excluded, ...keptOfPage],
+      promptChars: effectivePrompt.length,
+    });
+
+    if (typeof onEvent === 'function') {
+      onEvent('started', {
+        threadId: thread.id,
+        turnId: agentTurn.id,
+        agent,
+        outboundId: outboundRecord.id,
+      });
+    }
+
+    const fullPrompt = buildConversationPrompt({
+      agent,
+      prompt: effectivePrompt,
+      place: resolvedPlace,
+      graph: resolvedGraph,
+      anchor: anchorForPreview,
+      contextBlocks: safeContextBlocks,
+      relevantMemory: safeMemory,
+      priorTurns: priorTurnsForPrompt,
+      replyToTurn,
+      askForCrux,
+      allowRearrange,
+      state: safeState,
+      archiveContext,
+      useMcp,
+    });
+
     await streamAgentReply({
       agent,
       prompt: fullPrompt,
       typed: effectivePrompt,
       archiveDir: resolvedArchiveDir,
+      outboundId: outboundRecord.id,
       signal: controller.signal,
       onDelta: (chunk) => splitter.push(chunk),
       useMcp,
@@ -1688,6 +1761,7 @@ export async function runConversationTurn(
             agent,
             state: safeState,
             archiveIndex,
+            unread: await unreadIn(resolvedArchiveDir, allowedCandidates),
           })
         : { valid: [], refused: [] };
 
@@ -1823,7 +1897,7 @@ export async function runConversationTurn(
         status: isStopped ? 'stopped' : 'failed',
         error: errorMessage,
         errorCode,
-        outboundId: outboundRecord.id,
+        outboundId: outboundRecord?.id,
       };
       if (idx !== -1) latest.turns[idx] = failedTurn;
       else latest.turns.push(failedTurn);
@@ -1841,7 +1915,7 @@ export async function runConversationTurn(
     throw outErr;
   }
   } finally {
-    if (reservedThreadId) activeRuns.delete(reservedThreadId);
-    if (externalSignal && onExternalAbort) externalSignal.removeEventListener('abort', onExternalAbort);
+    if (reservedThreadId) activeRuns.delete(runKey(resolvedArchiveDir, reservedThreadId));
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }

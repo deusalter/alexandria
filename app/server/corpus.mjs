@@ -6,8 +6,10 @@ import { loadArchive, withArchiveIndex } from './archive.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { todayIso, wordCount } from './fs-atomic.mjs';
 import { buildClientGraphSource } from './graph-real.mjs';
+import { lastArchiveEvent } from './events.mjs';
 import { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts } from './graph-cache.mjs';
 import { VERSION } from './version.mjs';
+import { WORDS } from './sync/removed.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATH = path.resolve(HERE, 'client-runtime.js');
@@ -180,13 +182,14 @@ function buildAgents(agentMemory, since) {
 export async function buildCorpusData(archiveDir, opts = {}) {
   const includeBlocks = opts.includeBlocks !== false;
   const includeTexts = opts.includeTexts !== undefined ? Boolean(opts.includeTexts) : includeBlocks;
+  const heard = lastArchiveEvent(archiveDir); // asked before anything is read: a change made meanwhile is told of again
   const archive = await loadArchive(archiveDir, { includeBlocks, includeTexts });
   const { works, texts, annotations, manuscripts, memories, agentMemory, summons } = archive;
 
   const today = todayIso();
   const discoveries = await loadAllDiscoveries(archiveDir);
   const earliest = collectEarliestDate({ ...archive, discoveries }, today);
-  const defaults = resolveDefaults(archive);
+  const defaults = resolveDefaults(archive), words = await fs.promises.stat(path.join(archiveDir, WORDS)).then((s) => s.size > 0, () => false); // their page is offered to nobody who has none
   const motifs = [];
   const agents = buildAgents(agentMemory, earliest);
 
@@ -248,10 +251,12 @@ export async function buildCorpusData(archiveDir, opts = {}) {
       name: 'Alexandria',
       version: VERSION,
       live: true,
+      ...(heard ? { heard } : {}),
       textOnDemand: !includeBlocks,
       chaptersOnDemand: !includeTexts,
       graphOnDemand: !includeBlocks,
       ...(archive.indexing && archive.indexing.active ? { indexing: archive.indexing } : {}),
+      ...(words ? { words } : {}),
       today,
       earliest,
       alexandriaSince: earliest,

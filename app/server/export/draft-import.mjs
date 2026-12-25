@@ -11,6 +11,7 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
+import { equationText } from '../import/docx.mjs';
 
 const MAX_ZIP_ENTRIES = 2000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -352,6 +353,44 @@ function findDescendants(nodes, targetLocalName, out = []) {
   return out;
 }
 
+/**
+ * Where the mark of a note stands a second time (Word's NOTEREF with \f, set as a note's number is), it is that note's
+ * reference once more. Without \f, or with \p, it is words of a sentence, "see note 3 above", and stays as written.
+ */
+function readNoteCrossReferences(bodyNodes) {
+  const refOf = new Map(), open = new Set();
+  const find = (nodes) => {
+    for (const node of nodes) {
+      const name = localName(nodeTag(node) || '');
+      if (name === 'bookmarkStart') open.add(getAttr(node, 'name'));
+      else if (name === 'footnoteReference' || name === 'endnoteReference') {
+        for (const mark of open) refOf.set(mark, node);
+        open.clear();
+      } else find(nodeChildren(node));
+    }
+  };
+  find(bodyNodes);
+  if (!refOf.size) return;
+  const target = (instruction) => /\\f\b/i.test(instruction) && !/\\p\b/i.test(instruction) && refOf.get(/^\s*NOTEREF\s+"?([^\s"\\]+)/i.exec(instruction)?.[1]);
+  const bare = (run) => !findChild(nodeChildren(run), 't');
+  const kind = (run) => getAttr(findChild(nodeChildren(run), 'fldChar'), 'fldCharType');
+  const put = (nodes) => {
+    for (let i = 0; i < nodes.length; i++) {
+      if (localName(nodeTag(nodes[i]) || '') === 'fldSimple') {
+        const ref = target(getAttr(nodes[i], 'instr') || '');
+        if (ref) nodes[i] = { 'w:r': [ref] };
+      } else if (kind(nodes[i]) === 'begin') {
+        let end = i + 1;
+        while (end < nodes.length && !['begin', 'end'].includes(kind(nodes[end]))) end += 1;
+        const ref = kind(nodes[end]) === 'end' && bare(nodes[i]) && bare(nodes[end]) && target(nodes.slice(i, end).flatMap((n) => findChildren(nodeChildren(n), 'instrText')).map((n) => collectPlainText(nodeChildren(n))).join(''));
+        if (ref) nodes.splice(i, end - i + 1, { 'w:r': [ref] });
+      }
+      put(nodeChildren(nodes[i]));
+    }
+  };
+  put(bodyNodes);
+}
+
 function hasDescendant(nodes, targetNames) {
   const list = Array.isArray(nodes) ? nodes : [];
   for (const node of list) {
@@ -504,9 +543,9 @@ function openSafeZip(buffer) {
 
 function escapeMarkdownInlineLiteral(text) {
   let s = String(text || '');
-  s = s.replace(/\*/g, '\\*');
+  s = s.replace(/\*/g, '\\*').replace(/\](?=\()/g, '\\]'); // `[1](x)` is no link here
   // Escape underscores at emphasis boundaries while leaving intra-word underscores untouched.
-  s = s.replace(/(^|[\s([{"'\u201C\u2018])_(?=\S)/g, '$1\\_');
+  s = s.replace(/(?<![\p{L}\p{N}_\\])_(?=\S)/gu, '\\_');
   s = s.replace(/(?<=\S)_(?=$|[\s.,;:!?)\]}"'\u201D\u2019])/g, '\\_');
   return s;
 }
@@ -1050,6 +1089,9 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
   return tokens;
 }
 
+/** A node of ours as the equations are read. */
+const asElement = (node) => (node['#text'] !== undefined ? { type: 'text', data: String(node['#text']) } : { type: 'tag', name: nodeTag(node) || '', attribs: Object.fromEntries(Object.entries(node[':@'] || {}).map(([k, v]) => [k.replace(/^@_/, ''), v])), children: nodeChildren(node).map(asElement) });
+
 function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects) {
   const tokens = [];
   const context = {
@@ -1085,6 +1127,10 @@ function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects)
         if (linkChildren.length) {
           target.push({ type: 'link', url, children: linkChildren });
         }
+      } else if (lname === 'oMath' || lname === 'oMathPara') {
+        const text = equationText(asElement(node));
+        if (text) target.push({ type: 'text', text, bold: false, italic: false, strike: false });
+        if (sideEffects) addWarning(sideEffects.warnings, 'Equations were written out as plain text.');
       } else if (
         lname === 'ins' ||
         lname === 'moveTo' ||
@@ -1095,6 +1141,9 @@ function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects)
         lname === 'customXml'
       ) {
         walk(nodeChildren(node), target);
+      } else if (lname === 'AlternateContent') {
+        const kids = nodeChildren(node);
+        walk(nodeChildren(findChild(kids, 'Choice') || findChild(kids, 'Fallback')), target);
       }
     }
   }
@@ -1236,7 +1285,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
   };
 }
 
-function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, styles, numbering, outMap) {
+function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, styles, numbering, outMap, warnings) {
   const xml = zip.readEntryText(partPath);
   if (!xml) return;
   const doc = parseOrderedXml(xml, partPath);
@@ -1252,6 +1301,7 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
       continue;
     }
     const paras = [];
+    if (hasDescendant(nodeChildren(item), new Set(['oMath']))) addWarning(warnings, 'Equations were written out as plain text.');
     for (const node of nodeChildren(item)) {
       const kind = localName(nodeTag(node) || '');
       if (kind === 'tbl') {
@@ -1274,7 +1324,7 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
   }
 }
 
-function parseDocxNotes(zip, styles, numbering) {
+function parseDocxNotes(zip, styles, numbering, warnings) {
   const map = new Map();
   parseDocxNotePart(
     zip,
@@ -1285,7 +1335,8 @@ function parseDocxNotes(zip, styles, numbering) {
     'fn',
     styles,
     numbering,
-    map
+    map,
+    warnings
   );
   parseDocxNotePart(
     zip,
@@ -1296,7 +1347,8 @@ function parseDocxNotes(zip, styles, numbering) {
     'en',
     styles,
     numbering,
-    map
+    map,
+    warnings
   );
   return map;
 }
@@ -1314,13 +1366,13 @@ function tableMarkdown({ table, sides }, footnoteHandler) {
 
 /** A Word table with two columns or more, every cell in its place. Null for one that only holds a layout. */
 function readDocxTable(node, styles, numbering, rels, warnings) {
-  const space = (text) => ({ type: 'text', text, bold: false, italic: false, strike: false }), rows = [], sides = [];
+  const space = (text) => ({ type: 'text', text, bold: false, italic: false, strike: false }), rows = [], sides = [], said = [];
   for (const tr of partsOf(node, 'tr')) {
     const before = findChild(nodeChildren(findChild(nodeChildren(tr), 'trPr')), 'gridBefore'), cells = Array.from({ length: Math.min(62, Number(getAttr(before, 'val')) || 0) }, () => []);
     for (const tc of partsOf(tr, 'tc')) {
       if (hasDescendant(nodeChildren(tc), new Set(['tbl', 'txbxContent']))) return null;
       const paras = [], tokens = [];
-      collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, paras, null);
+      collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, paras, said);
       for (const p of paras) {
         if (p.headingLevel !== null || p.listInfo || p.leadingPageBreak || p.trailingPageBreak) return null;
         if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) continue;
@@ -1337,6 +1389,7 @@ function readDocxTable(node, styles, numbering, rels, warnings) {
   const wide = Math.max(0, ...rows.map((r) => r.length));
   if (wide < 2) return null;
   for (const r of rows) while (r.length < wide) r.push([]);
+  for (const x of said) addWarning(warnings, x);
   const tokens = rows.flatMap((r, i) => [...(i ? [{ type: 'br' }] : []), ...r.filter((c) => c.length).flatMap((c, k) => [...(k ? [space(' | ')] : []), ...c])]);
   return {
     styleId: '', headingLevel: null, isTitle: false, isSubtitle: false, isSceneBreak: false, isQuote: false, listInfo: null, jc: null, isAllBold: false,
@@ -1644,8 +1697,9 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const styles = parseDocxStyles(zip);
   const numbering = parseDocxNumbering(zip);
   const docRels = parseDocxRels(zip, 'word/_rels/document.xml.rels');
-  const notesMap = parseDocxNotes(zip, styles, numbering);
+  const notesMap = parseDocxNotes(zip, styles, numbering, warnings);
 
+  readNoteCrossReferences(nodeChildren(bodyEl));
   const allParas = [];
   collectDocxBodyParagraphs(nodeChildren(bodyEl), styles, numbering, docRels, allParas, warnings);
 
@@ -2433,21 +2487,87 @@ function redistributeMarkdownFootnotes(rawChapters, warnings = null) {
   });
 }
 
-function findPartLinesInMarkdown(headings, partLevel = 1) {
+const STANDALONE_H2_MATTER_RE = /^(?:dedication|epigraph|prologue|epilogue|preface|foreword|introduction|conclusion|afterword|interlude|coda|bibliography|references|works\s+cited|further\s+reading|appendix(?:\b.*)?|notes|endnotes|(?:a\s+)?notes?\s+on\s+.+|(?:author|translator|editor)['\u2019]?s?\s+notes?|about\s+the\s+(?:author|book)|acknowledg(?:e)?ments?(?:\s+and\s+thanks)?|thanks|glossary|colophon|index)$/i;
+
+function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
   const chapterLevel = partLevel + 1;
-  const partLines = new Set();
+  const candidates = [];
+  const allPartLevelLines = new Set();
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i];
     if (h.level !== partLevel || !isPartHeading(h.title, { asHeading: true })) continue;
+    allPartLevelLines.add(h.lineIndex);
+    const children = [];
     for (let j = i + 1; j < headings.length; j++) {
       if (headings[j].level <= partLevel) break;
-      if (headings[j].level === chapterLevel) {
-        partLines.add(h.lineIndex);
-        break;
+      if (headings[j].level === chapterLevel) children.push(headings[j]);
+    }
+    if (children.length > 0) candidates.push({ heading: h, children });
+  }
+  if (candidates.length === 0) return new Set();
+
+  if (partLevel === 2) {
+    const candidateLines = new Set(candidates.map((c) => c.heading.lineIndex));
+    const otherH2s = headings.filter((h) => h.level === 2 && !allPartLevelLines.has(h.lineIndex));
+
+    // If sibling `##` headings are explicitly numbered chapters ("## Chapter 1"), `##` is the chapter level.
+    const hasExplicitChapterSiblingH2 = otherH2s.some((h) => {
+      const clean = extractHeadingFootnoteRefs(h.title).title.trim();
+      return /^chapter\b|^ch\.\s/i.test(clean);
+    });
+    if (hasExplicitChapterSiblingH2) return new Set();
+
+    // If any candidate has explicit chapter children (`### Chapter 1`, `### I`, etc.), treat it as a part
+    // regardless of trailing matter headings or intro text.
+    const hasExplicitChapterChild = candidates.some(({ children }) =>
+      children.some((c) => {
+        const clean = extractHeadingFootnoteRefs(c.title).title.trim();
+        return isExplicitChapterHeading(clean) || isRomanHeadingLine(clean, true);
+      })
+    );
+    if (hasExplicitChapterChild) return candidateLines;
+
+    // Two or more `## Part ...` headings (including an empty draft part such as `## Part Two`) indicate real parts.
+    if (allPartLevelLines.size >= 2) {
+      return candidateLines;
+    }
+
+    // A single `## Part ...` heading among other non-frontmatter `##` chapters (e.g. `## Arrival`, `## Return`)
+    // is a chapter whose title happens to look like a part, not a part.
+    const hasOrdinaryChapterH2 = otherH2s.some(
+      (h) => !STANDALONE_H2_MATTER_RE.test(extractHeadingFootnoteRefs(h.title).title.trim())
+    );
+    if (hasOrdinaryChapterH2) return new Set();
+
+    // A lone `## Part ...` heading with multi-paragraph or lengthy non-blockquote body prose
+    // before non-chapter `###` subheadings is a chapter with subheadings, not a part.
+    // A single short intro paragraph or blockquote epigraph stays a part.
+    const { heading, children } = candidates[0];
+    if (Array.isArray(lines)) {
+      const paragraphs = [];
+      let cur = [];
+      for (let li = heading.lineIndex + 1; li < children[0].lineIndex; li++) {
+        const trimmed = lines[li].trim();
+        if (!trimmed) {
+          if (cur.length) {
+            paragraphs.push(cur.join(' '));
+            cur = [];
+          }
+          continue;
+        }
+        if (trimmed.startsWith('>')) continue;
+        cur.push(trimmed);
+      }
+      if (cur.length) paragraphs.push(cur.join(' '));
+      const totalChars = paragraphs.reduce((sum, p) => sum + p.length, 0);
+      if (paragraphs.length >= 2 || totalChars > 240) {
+        return new Set();
       }
     }
+    return candidateLines;
   }
-  return partLines;
+
+  return new Set(candidates.map((c) => c.heading.lineIndex));
 }
 
 function isLeadingTitleMetaOnly(lines, { byline, subtitle }) {
@@ -2503,9 +2623,9 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
   }
 
   const partH1Lines =
-    splitMode === 'auto' || splitMode === 'h2' ? findPartLinesInMarkdown(headings, 1) : new Set();
+    splitMode === 'auto' || splitMode === 'h2' ? findPartLinesInMarkdown(headings, 1, lines) : new Set();
   const partH2Lines =
-    splitMode === 'auto' && partH1Lines.size === 0 ? findPartLinesInMarkdown(headings, 2) : new Set();
+    splitMode === 'auto' && partH1Lines.size === 0 ? findPartLinesInMarkdown(headings, 2, lines) : new Set();
 
   let splitLevel = null;
   let bookTitleHeadingIdx = -1;
@@ -3528,6 +3648,181 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
   };
 }
 
+function stripLeadingMatchingH1(text, title) {
+  const normalized = normalizeNewlines(text);
+  const firstLine = normalized.split('\n')[0] || '';
+  const m = /^#\s+(.+?)\s*#*\s*$/.exec(firstLine);
+  if (m && title && m[1].trim().toLowerCase() === String(title).trim().toLowerCase()) {
+    return normalized.slice(firstLine.length).replace(/^\n+/, '');
+  }
+  return normalized;
+}
+
+function parseMarkdownZip(zip, filename, options = {}) {
+  const warnings = [];
+  const mdEntries = [];
+  let hasImageEntries = false;
+  for (const entry of zip.entries) {
+    if (entry.isDirectory) continue;
+    const norm = normalizeZipEntryPath(entry.entryName);
+    if (norm.startsWith('__MACOSX/') || path.posix.basename(norm).startsWith('._')) continue;
+    if (/\.(?:md|markdown)$/i.test(norm)) {
+      mdEntries.push({ norm, base: path.posix.basename(norm) });
+    } else if (/\.(?:png|jpe?g|gif|webp|svg)$/i.test(norm)) {
+      hasImageEntries = true;
+    }
+  }
+  if (mdEntries.length === 0) return null;
+  if (hasImageEntries) {
+    addWarning(warnings, 'Pictures inside the zip were not imported; add them again in the Studio.');
+  }
+
+  // Prefer README.md at the shallowest depth as the manifest of a by-chapter Markdown export.
+  const readmeEntry = mdEntries
+    .filter((e) => e.base.toLowerCase() === 'readme.md')
+    .sort((a, b) => a.norm.split('/').length - b.norm.split('/').length)[0] || null;
+
+  let rootPrefix = '';
+  let readmeFm = {};
+  let readmeTitle = '';
+  let readmeSubtitle = '';
+  let readmeByline = '';
+  const readmeChapterOrder = [];
+
+  if (readmeEntry) {
+    rootPrefix = path.posix.dirname(readmeEntry.norm);
+    if (rootPrefix === '.') rootPrefix = '';
+    const readmeText = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(zip.getEntry(readmeEntry.norm)), warnings));
+    const parsedReadme = extractYamlFrontMatter(readmeText);
+    readmeFm = parsedReadme.fm || {};
+    const bodyLines = parsedReadme.body.split('\n');
+    let inContents = false;
+    for (const line of bodyLines) {
+      const trimmed = line.trim();
+      if (!readmeTitle && /^#\s+(.+)$/.test(trimmed)) {
+        readmeTitle = trimmed.replace(/^#\s+/, '').replace(/\s*#+\s*$/, '').trim();
+        continue;
+      }
+      if (!readmeSubtitle && /^\*([^*]+)\*$/.test(trimmed)) {
+        readmeSubtitle = trimmed.slice(1, -1).trim();
+        continue;
+      }
+      if (!readmeByline && /^By\s+(.+)$/i.test(trimmed)) {
+        readmeByline = trimmed.replace(/^By\s+/i, '').trim();
+        continue;
+      }
+      if (/^##\s+Contents\b/i.test(trimmed)) {
+        inContents = true;
+        continue;
+      }
+      if (inContents && /^##\s+/.test(trimmed)) {
+        inContents = false;
+        continue;
+      }
+      if (inContents) {
+        const m = /^\d+\.\s+\[(.+)\]\(([^)\r\n]+)\)\s*$/.exec(trimmed);
+        if (m) {
+          const linkTarget = m[2].trim().replace(/^\.\//, '');
+          const resolved = rootPrefix ? path.posix.normalize(`${rootPrefix}/${linkTarget}`) : path.posix.normalize(linkTarget);
+          if (zip.getEntry(resolved)) {
+            readmeChapterOrder.push({ path: resolved, title: m[1].trim() });
+          }
+        }
+      }
+    }
+  }
+
+  // Single-file Markdown zip (e.g. single Markdown export bundled with pictures)
+  const nonReadmeMds = mdEntries.filter((e) => e.norm !== readmeEntry?.norm);
+  if (readmeChapterOrder.length === 0 && nonReadmeMds.length === 1) {
+    const raw = decodeTextBuffer(zip.readEntryBuffer(zip.getEntry(nonReadmeMds[0].norm)), warnings);
+    return parseMarkdownDraft(raw, nonReadmeMds[0].base || filename, options, warnings);
+  }
+
+  let chapterSpecs = [...readmeChapterOrder];
+  const listedPaths = new Set(chapterSpecs.map((s) => s.path.toLowerCase()));
+  const unlisted = nonReadmeMds
+    .filter((e) => !listedPaths.has(e.norm.toLowerCase()) && e.base.toLowerCase() !== 'bibliography.md')
+    .sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
+  if (chapterSpecs.length === 0 && unlisted.length === 0) {
+    const fallback = nonReadmeMds.slice().sort((a, b) => a.norm.localeCompare(b.norm, undefined, { numeric: true, sensitivity: 'base' }));
+    chapterSpecs = fallback.map((e) => ({ path: e.norm, title: '' }));
+  } else {
+    for (const e of unlisted) {
+      chapterSpecs.push({ path: e.norm, title: '' });
+    }
+  }
+
+  const rawChapters = [];
+  const seenParts = new Set();
+
+  for (let i = 0; i < chapterSpecs.length; i++) {
+    const spec = chapterSpecs[i];
+    const entry = zip.getEntry(spec.path);
+    if (!entry) continue;
+    const raw = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(entry), warnings));
+    const { fm, body } = extractYamlFrontMatter(raw);
+
+    let chTitle = (typeof fm.title === 'string' && fm.title.trim()) || spec.title || '';
+    let chBody = body;
+    if (!chTitle) {
+      const firstLine = body.trimStart().split('\n')[0] || '';
+      const h1 = /^#\s+(.+?)\s*#*\s*$/.exec(firstLine);
+      if (h1) chTitle = h1[1].trim();
+    }
+    if (chTitle) {
+      chBody = stripLeadingMatchingH1(chBody.trimStart(), chTitle);
+    }
+    const parsedPart = Number(fm.part);
+    const part = Number.isInteger(parsedPart) && parsedPart >= 1 ? parsedPart : 1;
+    seenParts.add(part);
+
+    rawChapters.push({
+      title: chTitle || titleFromFilename(path.posix.basename(spec.path)),
+      part,
+      text: chBody,
+    });
+  }
+
+  if (rawChapters.length === 0) {
+    throw httpError(400, 'Zip archive contains no Markdown chapters.');
+  }
+
+  const title =
+    (typeof options.title === 'string' && options.title.trim()) ||
+    readmeFm.title ||
+    readmeTitle ||
+    titleFromFilename(filename);
+  const subtitle =
+    (typeof options.subtitle === 'string' && options.subtitle.trim()) ||
+    readmeFm.subtitle ||
+    readmeSubtitle ||
+    '';
+  const byline =
+    (typeof options.byline === 'string' && options.byline.trim()) ||
+    (typeof options.author === 'string' && options.author.trim()) ||
+    readmeFm.byline ||
+    readmeFm.author ||
+    readmeByline ||
+    '';
+  const kind = normalizeKind(options.kind || readmeFm.kind);
+
+  const parts = seenParts.size > 1 || [...seenParts].some((n) => n > 1)
+    ? [...seenParts].sort((a, b) => a - b).map((n) => ({ n, title: `Part ${n}` }))
+    : [];
+
+  return {
+    title,
+    subtitle,
+    byline,
+    author: byline,
+    kind,
+    parts,
+    chapters: finalizeChapters(rawChapters, title),
+    warnings,
+  };
+}
+
 async function parseScrivenerZipBuffer(buffer, filename, options = {}) {
   const zip = openSafeZip(buffer);
 
@@ -3543,7 +3838,9 @@ async function parseScrivenerZipBuffer(buffer, filename, options = {}) {
   }
 
   if (!scrivxEntry) {
-    throw httpError(400, 'Zip archive does not contain a Scrivener (.scrivx) project.');
+    const mdZip = parseMarkdownZip(zip, filename, options);
+    if (mdZip) return mdZip;
+    throw httpError(400, 'Zip archive does not contain a Scrivener (.scrivx) project or Markdown chapters.');
   }
 
   const scrivxXml = zip.readEntryText(scrivxEntry);
@@ -3752,6 +4049,22 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
         : String(parsed.byline || parsed.author || '').trim();
   const kind = normalizeKind(options.kind || parsed.kind);
 
+  const rawParts = parsed.parts;
+  if (rawParts !== undefined && rawParts !== null && !Array.isArray(rawParts)) {
+    throw httpError(400, 'Draft parts must be an array.');
+  }
+  const parts = Array.isArray(rawParts)
+    ? rawParts.map((p, idx) => {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) {
+          throw httpError(400, `Part ${idx + 1} must be an object.`);
+        }
+        return {
+          n: Number.isInteger(p.n) && p.n >= 1 ? p.n : idx + 1,
+          title: String(p.title || `Part ${idx + 1}`),
+        };
+      })
+    : [];
+
   const { msId, msDir } = await allocateManuscriptDir(archiveDir, title);
   const today = todayIso();
   const chapterMetaList = [];
@@ -3792,12 +4105,6 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
   }
 
   const totalWords = chapterMetaList.reduce((sum, c) => sum + c.words, 0);
-  const parts = Array.isArray(parsed.parts)
-    ? parsed.parts.map((p, idx) => ({
-        n: Number.isInteger(p.n) && p.n >= 1 ? p.n : idx + 1,
-        title: String(p.title || `Part ${idx + 1}`),
-      }))
-    : [];
 
   const manuscript = {
     id: msId,
@@ -3843,6 +4150,21 @@ export async function commitDraftSplit(archiveDir, split) {
     };
   });
 
+  if (split.parts !== undefined && split.parts !== null && !Array.isArray(split.parts)) {
+    throw httpError(400, 'Draft parts must be an array.');
+  }
+  const normalizedParts = Array.isArray(split.parts)
+    ? split.parts.map((p, idx) => {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) {
+          throw httpError(400, `Part ${idx + 1} must be an object.`);
+        }
+        return {
+          n: Number.isInteger(p.n) && p.n >= 1 ? p.n : idx + 1,
+          title: typeof p.title === 'string' && p.title.trim() ? p.title.trim() : `Part ${idx + 1}`,
+        };
+      })
+    : [];
+
   return writeImportedManuscript(
     archiveDir,
     {
@@ -3854,7 +4176,7 @@ export async function commitDraftSplit(archiveDir, split) {
           ? split.author.trim()
           : '',
       kind: normalizeKind(split.kind),
-      parts: Array.isArray(split.parts) ? split.parts : [],
+      parts: normalizedParts,
       chapters: normalizedChapters,
     },
     { premise: split.premise }

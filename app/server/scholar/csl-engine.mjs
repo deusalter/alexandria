@@ -1203,8 +1203,15 @@ function partShortTitles(items) {
   return out;
 }
 
+/** Whatever stands in for an author who is not named is printed there, and nowhere else in the citation. */
+function printedInPlace(name, ctx, { atOnce = false } = {}) {
+  if (!ctx.substituteCapture) return;
+  ctx.substituteCapture.add(name);
+  if (atOnce) ctx.suppressedVars.add(name); // a name or a title not twice there either; of a date the year and then the day
+}
+
+// What a style asks about a source is about the source: a name printed in the author's place is still its newspaper's.
 function hasVariable(item, name, ctx) {
-  if (ctx.suppressedVars.has(name)) return false;
   const val = resolveVariable(item, name, ctx);
   if (Array.isArray(val)) return val.length > 0;
   if (val && typeof val === 'object') {
@@ -1324,7 +1331,7 @@ function renderNode(el, item, ctx) {
         const attempted = attrs.variable === 'year-suffix' ? 0 : 1;
         return { runs: [], varsAttempted: attempted, varsRendered: 0 };
       }
-      if (ctx.substituteCapture) ctx.substituteCapture.add(attrs.variable);
+      printedInPlace(attrs.variable, ctx, { atOnce: true });
       return {
         runs: wrapAffixes(makeRun(str), attrs, ctx.locale, item),
         varsAttempted: 1,
@@ -1503,12 +1510,15 @@ function renderNode(el, item, ctx) {
       if (dateVal['date-parts'].length >= 2) {
         const startRuns = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale, '');
         const endRuns = formatDateTuple(dateVal['date-parts'][1], parts, attrs, ctx.locale, implicitSuffix);
-        runs = joinRunGroups([startRuns, endRuns], '–', ctx.locale.punctuationInQuote);
+        // From July to August of one year is one year where only the year is asked for.
+        const alike = runsToText(startRuns) === runsToText(formatDateTuple(dateVal['date-parts'][1], parts, attrs, ctx.locale, ''));
+        runs = alike ? endRuns : joinRunGroups([startRuns, endRuns], '–', ctx.locale.punctuationInQuote);
       } else {
         runs = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale, implicitSuffix);
       }
       if (implicitSuffix) ctx.yearSuffixApplied = true;
-    } else if (typeof dateVal.literal === 'string' && dateVal.literal.trim()) {
+    } else if (typeof dateVal.literal === 'string' && dateVal.literal.trim() && (attrs.form || !parts.length || parts.some((p) => p.attrs?.name === 'year'))) {
+      // A date in words is told once, with the year, and not again where its month and day are asked for.
       runs = makeRun(dateVal.literal.trim() + implicitSuffix);
       if (implicitSuffix) ctx.yearSuffixApplied = true;
     }
@@ -1516,6 +1526,7 @@ function renderNode(el, item, ctx) {
     if (!runs.length) {
       return { runs: [], varsAttempted: 1, varsRendered: 0 };
     }
+    printedInPlace(varName, ctx);
     return {
       runs: wrapAffixes(runs, attrs, ctx.locale, item),
       varsAttempted: 1,
@@ -1525,7 +1536,7 @@ function renderNode(el, item, ctx) {
 
   if (tag === 'number') {
     const varName = attrs.variable;
-    const raw = varName ? resolveVariable(item, varName, ctx) : '';
+    const raw = varName && !ctx.suppressedVars.has(varName) ? resolveVariable(item, varName, ctx) : '';
     if (!raw) return { runs: [], varsAttempted: 1, varsRendered: 0 };
     let formatted = String(raw).trim();
     const numMatch = /^\d+/.exec(formatted);
@@ -1537,6 +1548,7 @@ function renderNode(el, item, ctx) {
         formatted = toRoman(n);
       }
     }
+    printedInPlace(varName, ctx);
     return {
       runs: wrapAffixes(makeRun(formatted), attrs, ctx.locale),
       varsAttempted: 1,
@@ -1547,7 +1559,9 @@ function renderNode(el, item, ctx) {
   if (tag === 'label') {
     const varName = attrs.variable;
     if (!varName) return { runs: [], varsAttempted: 0, varsRendered: 0 };
-    const val = resolveVariable(item, varName, ctx);
+    // The word goes where its number goes: "11th ed." in the author's place leaves no "ed." behind.
+    const elsewhere = ctx.suppressedVars.has(varName) && !ctx.substituteCapture?.has(varName);
+    const val = elsewhere ? '' : resolveVariable(item, varName, ctx);
     if (!val) return { runs: [], varsAttempted: 1, varsRendered: 0 };
     const termName = varName === 'locator' ? (ctx.citeItem?.label || 'page') : varName;
     const pluralAttr = attrs.plural || 'contextual';
@@ -1662,7 +1676,8 @@ function extractSortKey(sortEl, item, ctx) {
     }
     ctx.suppressedVars = savedSuppressed;
     parts.push({
-      val: val.toLowerCase().trim(),
+      // A title stands under its first letter, whether the style sets it in quotation marks or not.
+      val: val.toLowerCase().replace(/["“”„‟«»‹›]|^\s*[‘‚']/g, '').trim(),
       desc: keyEl.attrs.sort === 'descending',
     });
   }
@@ -2229,7 +2244,8 @@ export function createCslProcessor({
       prepared.sort((a, b) => compareSortKeys(a.sortKey, b.sortKey));
     }
 
-    return prepared.map((x) => x.entry);
+    // A style may say that a work is not listed (Chicago cites a dictionary in the notes alone). Then there is no line for it.
+    return prepared.map((x) => x.entry).filter((entry) => entry.text.trim());
   }
 
   return {

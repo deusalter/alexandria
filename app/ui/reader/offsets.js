@@ -70,6 +70,18 @@ export function headOf(range) {
 
 export const blockAt = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('[data-block]') || null;
 
+// A selection drawn by hand over several words holds whole ones: each end goes to the nearer end of the word it fell in.
+// Within a single word it stays as it was drawn, and so it does in scripts that set no space between words.
+const LETTER = /[\p{L}\p{M}\p{N}]/u, UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+export function nearWord(text, at, grow) {
+  const inWord = (i) => i > 0 && i < text.length && [i - 1, i].every((j) => (LETTER.test(text[j]) || (/['’]/.test(text[j]) && LETTER.test(text[j - 1] || '') && LETTER.test(text[j + 1] || ''))) && !UNSPACED.test(text[j]));
+  let a = at, b = at; while (inWord(a)) a--; while (inWord(b)) b++; const to = at - a < b - at || (grow < 0 && at - a === b - at) ? a : b;
+  // A word that is left out takes along the space and the signs between it and the first or last word that stays.
+  let i = to; if (grow < 0 && to > at) { while (i < text.length && !LETTER.test(text[i])) i++; while (i > to && (/[“‘«‹„‚(\[{¿¡]/.test(text[i - 1]) || (/["']/.test(text[i - 1]) && /[\s(\[{“‘\u2013\u2014]/.test(text[i - 2] || ' ')))) i--; }
+  else if (grow > 0 && to < at) { while (i > 0 && !LETTER.test(text[i - 1])) i--; while (i < to && /[”’»›)\]}.,;:!?…"']/.test(text[i])) i++; }
+  return i;
+}
+export function wholeWords(text, start, end) { if (!/\s/.test(text.slice(start, end))) return [start, end]; const from = nearWord(text, start, -1), to = nearWord(text, end, 1); return from < to ? [from, to] : [start, end]; }
 // What is selected, block by block, in the book's own offsets. Whitespace at either end is not part of it.
 export function selected(root) {
   const s = getSelection();
@@ -91,10 +103,21 @@ export function selected(root) {
 
 // The sentence around an offset: what a note is about when it is begun in the margin with nothing selected.
 export function sentenceAt(text, at) {
-  const seg = new Intl.Segmenter('en', { granularity: 'sentence' });
-  let hit = null;
-  for (const s of seg.segment(text)) { if (s.index > at && hit) break; hit = s; }
-  if (!hit) return { start: 0, end: text.length };
-  const lead = hit.segment.length - hit.segment.trimStart().length;
-  return { start: hit.index + lead, end: hit.index + hit.segment.trimEnd().length };
+  const all = sentences(text); let hit = all[0];
+  for (const s of all) { if (s.from > at) break; hit = s; }
+  return hit ? { start: hit.start, end: hit.end } : { start: 0, end: text.length };
+}
+
+// The sentences of a block, in order. "Mr." and an initial do not end one, nor does “Here?” when "he asked" follows. from: where the space before it begins.
+// “Plan B. Then we left.”: after a single letter, a word that begins sentences and no names begins one.
+const SHORT = /(?:^|[\s(“‘"'—-])(?:Mrs?|Ms|Messrs|Mme|Mlle|Dr|St|Prof|Rev|Hon|Capt|Col|Gen|Lt|Sgt)\.\s*$/, INITIAL = /(?:^|[\s(“‘"'—-])[A-HJ-Z]\.\s*$/;
+const BEGINS = /^[“‘"'(—\s]*(?:The|An?|Then|There|Th[ei]se|Th[ai]t|This|Those|S?he|It|They|We|You|I|H(?:is|er)|Its|Their|My|Our|Your|But|And|Or|So|Yet|For|Nor|If|When|While|Where|Who|What|Why|How|As|At|By|In|On|To|From|With|After|Before|Now|No|Not|Yes|Every|Everyone|Everybody|Everything|Someone|Something|Nobody|Nothing|Some|Each|Both|Here|Once|Later|Perhaps|Until|Since|Because|Although|Though)\b(?!\.)/;
+export function sentences(text) {
+  const out = []; let joined = false, letter = false;
+  for (const { index, segment } of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text)) {
+    const start = index + segment.length - segment.trimStart().length, end = index + segment.trimEnd().length;
+    if (out.length && (joined || (letter && !BEGINS.test(segment)) || /^\p{Ll}/u.test(segment.trimStart()))) out.at(-1).end = Math.max(end, out.at(-1).end); else if (end > start) out.push({ from: index, start, end });
+    joined = !!out.length && SHORT.test(segment); letter = !!out.length && INITIAL.test(segment);
+  }
+  return out;
 }

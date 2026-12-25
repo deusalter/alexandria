@@ -107,7 +107,9 @@ function others(word) {
     ...swap(word, 'pt', 'p', 'v', 2), // "stript", "dropt"
     ...oldSpellings(word),
     ...(PRONOUNS.has(word) ? [{ base: PRONOUNS.get(word), kinds: '' }] : []),
-    ...(word.startsWith("o'er") ? [{ base: `over${word.slice(4)}`, kinds: '' }] : []),
+    ...(/^o'er./.test(word) ? [{ base: `over${word.slice(4)}`, kinds: '' }, ...guesses(`over${word.slice(4)}`, false)] : []), // "o'ercometh"
+    ...(/^\p{L}{2,}'\p{L}{2,}$/u.test(word) ? ['a', 'e', 'i', 'o'].flatMap((v) => [{ base: word.replace("'", v), kinds: '', unlessForm: stStem }, ...inflections(word.replace("'", v), false)]) : []), // "tow'rds", "med'cines", but "go'st" is only "go"
+    ...(/^a-[dltv]ying$/.test(word) ? [{ base: `${word[2]}ie`, kinds: 'v' }] : /^a-\p{L}{2,}ing$/u.test(word) ? [{ base: word.slice(2), kinds: '' }, ...inflections(word.slice(2), false)] : []), // "a-fishing"
     // "ev'ry", "heav'n": a letter left out for the metre.
     ...(/\p{L}{2}'[rn](?!e$)/u.test(word) ? [{ base: word.replace("'", 'e'), kinds: '' }] : []),
   ];

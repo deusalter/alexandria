@@ -5,9 +5,11 @@ import { ISO3_TO_ISO1 } from '../import/calibre.mjs';
 import { LANG_MAP } from '../import/common.mjs';
 import { searchArchive } from '../search.mjs';
 import { lookup } from './english.mjs';
-import { lookupYours } from './yours.mjs';
+import { isLatin } from './latin.mjs';
+import { keyOf, lookupYours } from './yours.mjs';
 
 const PLACES = 5;
+const ALL_PLACES = 200;
 const ID = /^[^/\\.][^/\\]*$/;
 
 /**
@@ -31,7 +33,7 @@ export function languageOf(said) {
 const readJson = (file) => fs.readFile(file, 'utf8').then((raw) => JSON.parse(raw.replace(/^\uFEFF/, ''))).catch(() => null);
 
 /** The chapter of a book with this id: named by its number as a rule, and looked for if it is not. */
-async function chapterOf(folder, textId) {
+export async function chapterOf(folder, textId) {
   const n = /-(\d+)$/.exec(textId);
   const usual = n && await readJson(safeResolve(folder, `${n[1].padStart(3, '0')}.json`));
   if (usual?.id === textId) return usual;
@@ -76,33 +78,73 @@ export function spellings(selected) {
   return [...new Set([tidy(bare.replace(cut, '$1')), tidy(bare.replace(cut, '$1-'))])].filter(Boolean);
 }
 
-/** A handful of other places the word stands, leaving out the chapter you are reading. */
-async function placesOf(archiveDir, forms, here) {
+const idOf = (hit) => `${hit.kind} ${hit.id} ${hit.blockId || ''}`;
+
+/** The first of each place, in the order given. */
+const once = (hits) => [...new Map(hits.map((hit) => [idOf(hit), hit]).reverse()).values()].reverse();
+
+/**
+ * Search gives one passage of each chapter; a book can be asked for all of them. Every paragraph of yours that holds
+ * one of the words, a book at a time and in the book's own order. Where there are more than `most`, they are shared
+ * out in turn, so that one long book does not crowd out your notes and your other books.
+ */
+async function everyPlace(archiveDir, asked, found, elsewhere, most) {
+  const books = new Map(); // a book, or a single note or chapter of yours → its places
+  for (const hit of found) {
+    const id = hit.kind === 'passage' && hit.workId ? hit.workId : idOf(hit);
+    if (!books.has(id)) books.set(id, { hit, places: [] });
+    books.get(id).places.push(hit);
+  }
+  let cut = books.size > most; // more than can each be given a place
+  const lists = [];
+  for (const [id, { hit, places }] of [...books].slice(0, most)) {
+    if (hit.kind !== 'passage' || !hit.workId) { lists.push(once(places)); continue; }
+    const whole = [];
+    for (const q of asked) {
+      const answer = await searchArchive(archiveDir, { q, kind: ['passage'], workId: id, order: 'reading', limit: 1000 });
+      cut ||= answer.total > 1000;
+      whole.push(...answer.hits.filter(elsewhere));
+    }
+    lists.push(once(whole).sort((a, b) => String(a.blockId).localeCompare(String(b.blockId), 'en', { numeric: true })));
+  }
+  const share = lists.map(() => 0);
+  for (let left = most, gave = true; left && gave;) {
+    gave = false;
+    lists.forEach((list, i) => { if (left && share[i] < list.length) { share[i] += 1; left -= 1; gave = true; } });
+  }
+  cut ||= lists.some((list, i) => share[i] < list.length);
+  return { places: lists.flatMap((list, i) => list.slice(0, share[i])), more: cut };
+}
+
+/** Other places the word stands, leaving out the chapter you are reading: a handful, or with `all` every one. */
+async function placesOf(archiveDir, forms, here, all) {
   // A book whose title has the word is not a place in its pages.
   const elsewhere = (hit) => !(hit.kind === 'passage' && !hit.textId) && !(here && (hit.textId === here || hit.id === here));
+  const asked = forms.map((form) => `"${form.replace(/"/g, ' ')}"`);
+  const most = all ? ALL_PLACES : PLACES;
   const lists = [];
-  for (const form of forms) {
-    const q = `"${form.replace(/"/g, ' ')}"`;
+  for (const q of asked) {
     const search = (limit, offset) => searchArchive(archiveDir, { q, kind: ['passage', 'note', 'manuscript', 'memory'], limit, offset });
     const first = await search(20, 0);
     let hits = first.hits.filter(elsewhere);
     // What you are reading may hold the first twenty of them.
-    for (let offset = 20; hits.length < PLACES && offset < Math.min(first.total, 420); offset += 200) {
+    for (let offset = 20; hits.length <= most && offset < Math.min(first.total, most + 420); offset += 200) {
       hits = hits.concat((await search(200, offset)).hits.filter(elsewhere));
     }
     lists.push(hits);
   }
-  const seen = new Set();
-  const out = [];
-  for (let i = 0; out.length < PLACES && lists.some((list) => i < list.length); i++) {
-    for (const list of lists) {
-      const hit = list[i];
-      if (!hit || out.length >= PLACES) continue;
-      const id = `${hit.kind} ${hit.id} ${hit.blockId || ''}`;
-      if (!seen.has(id)) { seen.add(id); out.push(hit); }
-    }
+  // A few are taken in turn from each word asked for.
+  const turns = Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, i) => lists.map((list) => list[i])).flat().filter(Boolean);
+  if (all) {
+    // A common word's passages can fill the whole ranking, so what you wrote yourself is asked for by itself too.
+    for (const q of asked) turns.push(...(await searchArchive(archiveDir, { q, kind: ['note', 'manuscript', 'memory'], limit: most })).hits.filter(elsewhere));
+    return everyPlace(archiveDir, asked, turns, elsewhere, most);
   }
-  return out;
+  const out = once(turns);
+  const places = out.slice(0, most);
+  // A word met in few chapters may still stand in them more often than once each.
+  const more = out.length > most || (await everyPlace(archiveDir, asked, turns, elsewhere, places.length)).more;
+  return { places, more };
 }
 
 /**
@@ -112,9 +154,9 @@ async function placesOf(archiveDir, forms, here) {
 const codesFor = ({ code }) => (code === 'el' ? ['el', 'grc'] : code ? [code] : []);
 
 export async function lookUp(archiveDir, asked) {
-  const language = await passageLanguage(archiveDir, asked);
+  let language = await passageLanguage(archiveDir, asked);
   const [joined, hyphened] = spellings(asked.word);
-  const builtIn = language.code === 'en';
+  let builtIn = language.code === 'en';
   const meanings = async (word) => {
     const yours = await lookupYours(archiveDir, codesFor(language), word, languageOf);
     return { ...yours, entries: [...(builtIn ? lookup(word) : []), ...yours.entries] };
@@ -125,6 +167,13 @@ export async function lookUp(archiveDir, asked) {
     const other = await meanings(hyphened);
     if (other.entries.length) { word = hyphened; result = other; }
   }
+  // An English book has Latin in it: a word that English does not know and Latin does is looked up as Latin.
+  const plain = (joined || '').replace(/^['’‘]+|['’‘]+$/g, '');
+  if (builtIn && !result.entries.length && isLatin(keyOf(plain, 'la'))) {
+    language = languageOf('la');
+    builtIn = false;
+    result = await meanings(plain);
+  }
   const { entries, skipped } = result;
   const answer = { word, language, dictionary: builtIn || result.covered, found: entries.length > 0, entries };
   if (skipped.length) answer.skipped = skipped;
@@ -132,7 +181,9 @@ export async function lookUp(archiveDir, asked) {
     // The word as you met it, and the words it is a form of: "went" also finds "go".
     const forms = [...new Set([word, ...entries.filter((e) => e.form).map((e) => e.word)].map((w) => w.toLowerCase()))].slice(0, 3);
     // Without the archive's index there is still a meaning to give.
-    answer.places = await placesOf(archiveDir, forms, asked.textId).catch(() => null);
+    const found = await placesOf(archiveDir, forms, asked.textId, asked.places === 'all').catch(() => null);
+    answer.places = found?.places ?? null;
+    if (found?.more) answer.more = true;
   }
   return answer;
 }

@@ -3,7 +3,10 @@ import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_
 import { createRenderer } from './render.js';
 import { createRest, FAST } from '../../rest.js';
 import { createCame, EVER } from '../../came.js';
+import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { HOSTED, hosted } from '../../hosted.js';
+import { writeKey } from '../../key.js';
+import { fitName, ownName } from '../../title.js';
 import { composeFor, facts, strength } from '../../composed.js';
 
 const A = window.ALEXANDRIA;
@@ -27,7 +30,7 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 const AGENT = ['', '', 'Claude', 'Codex', 'Antigravity'];
 const PROV_LONG = ['a book', 'yours', 'Claude', 'Codex', 'Antigravity'];
 const GLASS_NAME = ['clear antique glass', 'rippled glass, blown by hand', 'seeded glass', 'reeded glass', 'fractured glass'];
-let YEAR_END = new Date().getFullYear() + 0.999;
+const YEAR_END = LAST_YEAR + 0.999;
 // the stone the window is set in (CSS px): the words live on it, not on the glass (zero in embed/hosted mode)
 const FRAME = (PARAM.embed || PARAM.hosted) ? { top: 0, bottom: 0, side: 0 } : { top: 44, bottom: 46, side: 14 };
 
@@ -90,11 +93,7 @@ function boot() {
 async function finish(world, tb) {
   W = world;
   W.yearF = W.yearF || new Float32Array(W.N);
-  let maxY = new Date().getFullYear();
-  for (let i = 0; i < W.N; i++) if (W.year[i] > maxY) maxY = W.year[i];
-  YEAR_END = Math.max(maxY + 0.999, new Date().getFullYear() + 0.999);
-  if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
-  $('#scrub .from').textContent = '2011'; $('#scrub .to').textContent = String(Math.floor(YEAR_END));
+  $('#scrub .from').textContent = String(FIRST_YEAR); $('#scrub .to').textContent = String(LAST_YEAR);
   R = await createRenderer();
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
@@ -130,7 +129,7 @@ async function finish(world, tb) {
   }
   // glazing: the panes light in the year each thing entered the archive (data); on deep links or embed the glass is already in
   const glaze = !reduced && !PARAM.embed && !PARAM.hosted && PARAM.intro && PARAM.year === null && !PARAM.zoom && !PARAM.focus && !PARAM.ambient;
-  if (glaze) { state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; sched.wake(); }, 900); }
+  if (glaze) { state.year = FIRST_YEAR - 0.4; state.yearTarget = YEAR_END; state.yearRate = 0; setTimeout(() => { state.yearRate = 4.6; sched.wake(); }, 900); }
   if (PARAM.zoom === 'mid') setView(...midView(PARAM.focus));
   if (PARAM.zoom === 'near') setView(...nearView(PARAM.focus));
   if (PARAM.zoom === 'far') setView(...farView());
@@ -301,17 +300,18 @@ RMQ.addEventListener && RMQ.addEventListener('change', (e) => { reduced = e.matc
 const clock = () => (performance.now() - t0) / 1000;
 
 // ------------------------------------------------------------------------------ views and camera
+let foot = FRAME.bottom;   // what is kept free under the window: in the app, the line at its foot
 function computeFit() {
   const [x0, y0, x1, y1] = W.bounds;
   const availW = Math.max(100, state.W - 2 * FRAME.side);
-  const availH = Math.max(100, state.H - FRAME.top - FRAME.bottom);
+  const availH = Math.max(100, state.H - FRAME.top - foot);
   const padX = Math.max(18, Math.round(availW * 0.025));
   const padY = Math.max(16, Math.round(availH * 0.032));
   fitZoom = Math.min((availW - 2 * padX) / (x1 - x0), (availH - 2 * padY) / (y1 - y0));   // contain: whole window fits with dark margin on all four sides
   minZoom = HOSTED ? fitZoom * 0.35 : fitZoom;
   maxZoom = 185 / W.meanR;                                          // close-up antique glass: rich detail without oversized empty panes
 }
-function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - FRAME.bottom) / 2 / fitZoom, fitZoom]; }
+function farView() { const [x0, y0, x1, y1] = W.bounds; return [(x0 + x1) / 2, (y0 + y1) / 2 + (FRAME.top - foot) / 2 / fitZoom, fitZoom]; }
 function resolveFocus(f) {
   if (!f) return null;
   const low = f.toLowerCase();
@@ -347,7 +347,7 @@ function clampPan() {
     return;
   }
   const loX = x0 + (state.W / 2 - FRAME.side) / z, hiX = x1 - (state.W / 2 - FRAME.side) / z;
-  const loY = y0 + (state.H / 2 - FRAME.bottom) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
+  const loY = y0 + (state.H / 2 - foot) / z, hiY = y1 - (state.H / 2 - FRAME.top) / z;
   state.cx = loX > hiX ? (loX + hiX) / 2 : Math.max(loX, Math.min(hiX, state.cx));
   state.cy = loY > hiY ? (loY + hiY) / 2 : Math.max(loY, Math.min(hiY, state.cy));
 }
@@ -385,9 +385,10 @@ canvas.addEventListener('wheel', (e) => {
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
-canvas.addEventListener('pointerdown', (e) => { if (!ready) return; userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   state.mouse = [e.clientX, e.clientY];
+  if (state.dragging && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
   if (!ready) return;
   if (!state.dragging && Math.hypot(e.clientX - state.lastMouse[0], e.clientY - state.lastMouse[1]) > 2) {
     state.hoverMoved = true;
@@ -402,7 +403,7 @@ canvas.addEventListener('pointermove', (e) => {
   state.vx += (dx / dt - state.vx) * 0.35; state.vy += (dy / dt - state.vy) * 0.35;
 });
 canvas.addEventListener('pointerup', (e) => {
-  if (!ready) return;
+  if (!ready || !state.dragging || e.button) return;
   state.dragging = false;
   if (state.moved < 5) {
     const s = pickAt(e.clientX, e.clientY);
@@ -523,7 +524,7 @@ function buildMeta() {
     return yr !== null ? formatSignedYear(yr) : null;
   });
   W.byYear = new Map();
-  for (let i = 0; i < W.N; i++) { const y = W.year[i]; W.byYear.set(y, (W.byYear.get(y) || 0) + 1); }
+  for (let i = 0; i < W.N; i++) { const y = Math.min(W.year[i], LAST_YEAR); W.byYear.set(y, (W.byYear.get(y) || 0) + 1); }
 }
 const LIVE_TYPE_LABELS = {
   work: 'work', text: 'chapter', block: 'passage', footnote: 'footnote', passage: 'passage',
@@ -608,6 +609,7 @@ function quoteOf(i) {
   return W.realText[i];
 }
 const cellLabel = (i) => W.g.nodes[i].label;
+const nameThere = (i) => (alone() ? cellLabel(i) : ownName(cellLabel(i), W.g.clusters[W.cl[i]].name)); // in its own bloom, unless only some cells are lit and no bloom is named
 
 // ------------------------------------------------------------------------------ picking and focus
 function pickAt(sx, sy) { const [wx, wy] = toWorld(sx, sy); const s = pickSite(W, wx, wy); return s >= 0 && s < W.N && isThere(s) ? s : -1; }
@@ -944,6 +946,24 @@ function textW(s, font) {
   return w;
 }
 
+// A title inside the glass is measured in the letters it is set in (.ins .tt in index.html), or its last letter falls to a line of its own.
+function titleW(i, s, px) {
+  const weight = W.real[i] ? 500 : 400;
+  if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond"`) + s.length * px * 0.92 * 0.03;
+  return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond"`);
+}
+/** The lines a title takes with every word whole; Infinity when one of them is wider than the room. */
+function titleLines(i, title, px, room) {
+  let lines = 1, line = '';
+  for (const word of title.split(/\s+/)) {
+    if (titleW(i, word, px) > room) return Infinity;
+    const longer = line ? line + ' ' + word : word;
+    if (titleW(i, longer, px) <= room) line = longer; else { lines++; line = word; }
+  }
+  return lines;
+}
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); if (sched) sched.nudge(); });
+
 // bloom nameplates at far zoom: engraved pewter tablets soldered into the leading, never colliding or clipping
 const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [];
 let nameFontsReady = false, namesFading = false;
@@ -1119,6 +1139,7 @@ function placeInscriptions(nameAlpha, panels = []) {
   if (!W.byInR) { W.byInR = Array.from({ length: W.N }, (_, i) => i).sort((a, b) => W.incR[b] - W.incR[a]); }
   if (state.link < 0) for (const i of W.byInR) {
     if (W.incR[i] < rlim) break;
+    if (!isThere(i)) continue;
     const x = W.incX[i], y = W.incY[i], r = W.incR[i];
     if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1) continue;
     if (nameAlpha > 0.4 && W.isHead[i] && W.motifNode[W.cl[i]] === i) continue;
@@ -1134,21 +1155,17 @@ function placeInscriptions(nameAlpha, panels = []) {
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]);
     const boxW = rpx * 1.56, boxH = rpx * 1.36;
     const real = W.real[i];
-    const title = cellLabel(i);
+    const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
     const mayQuote = !!(real && rpx >= 78 * vps && quotes < 30 && quoteOf(i));
     const maxHFrac = mayQuote ? 0.58 : 0.86;
     const baseTfs = Math.max(12.5 * vps, Math.min((rpx > 110 * vps ? 19.5 : 17) * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
+    const roomW = Math.min(availW, boxW - (mayQuote ? 20 : 14)) - 1; // inside the card's own edges
     let tfs = baseTfs, lines = 99, fitsTitle = false;
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
-      const font = `${tfs}px "EB Garamond"`;
-      let maxWordW = 0;
-      for (const wd of title.split(/\s+/)) { const ww = textW(wd, font); if (ww > maxWordW) maxWordW = ww; }
-      if (maxWordW > availW) { if (tfs <= minTfs + 0.05) break; continue; }
-      const tw = textW(title, font);
-      lines = Math.ceil(tw / (availW * 0.96));
+      lines = titleLines(i, title, tfs, roomW);
       const maxLines = Math.min(3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
@@ -1163,9 +1180,9 @@ function placeInscriptions(nameAlpha, panels = []) {
     let el = insShown.get(i);
     if (!el && insFading.has(i)) { el = insFading.get(i).el; insFading.delete(i); insShown.set(i, el); el.classList.add('on'); }
     const mode = q ? 'q' : 't';
-    if (!el || el._mode !== mode) {
+    if (!el || el._mode !== mode || el._name !== title) {
       if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); el.style.visibility = ''; insShown.set(i, el); }
-      el._mode = mode;
+      el._mode = mode; el._name = title;
       const pv = W.prov[i];
       el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
@@ -1238,7 +1255,7 @@ function placePins(keep, occupied, panels) {
     if (i < 0 || i >= W.N || keep.has(i) || next.has(i) || !isThere(i)) continue;
     const [sx, sy] = toScreen(W.incX[i], W.incY[i]); if (sx < -20 || sx > state.W + 20 || sy < -20 || sy > state.H + 20) continue;
     const force = state.link >= 0 || i === state.selected || (al && al.size <= 2), isFocus = state.link >= 0 || i === state.selected || !!al;
-    const title = short(cellLabel(i), 38), bw = Math.min(260, Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
+    const title = fitName(nameThere(i), state.link >= 0 ? 60 : al ? 48 : 38), bw = Math.min(state.link >= 0 ? 440 : al ? 360 : 260, lim[2] - lim[0], Math.ceil(textW(title, font)) + 20), off = Math.max(10, Math.min(24, W.incR[i] * state.zoom * 0.65 + 8));
     const cands = [[sx - bw / 2, sy - off - bh], [sx - bw / 2, sy + off], [sx + off, sy - bh / 2], [sx - off - bw, sy - bh / 2], [sx + off, sy - off - bh], [sx - off - bw, sy - off - bh], [sx + off, sy + off], [sx - off - bw, sy + off]];
     let pos = null;
     for (const [cx, cy] of cands) { const r = [cx - 4, cy - 4, cx + bw + 4, cy + bh + 4]; if (cx >= lim[0] && cx + bw <= lim[2] && cy >= lim[1] && cy + bh <= lim[3] && !overlaps(r, occupied) && !overlaps(r, chromeRects) && !overlaps(r, panels)) { pos = [cx, cy, r]; break; } }
@@ -1478,55 +1495,33 @@ function relight() {
     return;
   }
   state.yearPinnedByAgent = false;
-  state.year = 2011.2; state.yearTarget = YEAR_END; state.yearRate = 2.2;
+  state.year = FIRST_YEAR + 0.2; state.yearTarget = YEAR_END; state.yearRate = 2.2;
   flash('Relighting by year (T to finish).', 2.4);
 }
 function buildLegend() {
-  const a = W.adjacency;
-  const notes = rest.cur && !rest.untouched ? rest.cur.notes : [];
-  const nearNote = notes.find((n) => n.enc === "nearness");
-  const changed = notes.length ? `<div class="changed">${notes.map((n) => `<p style="border-color:${AGC[n.agent]}"><span class="foil f${n.agent}"></span><b class="a${n.agent}c">Changed by ${AGN[n.agent]}</b> — ${esc(n.text)}</p>`).join("")}</div>` : "";
-  const pct = (x) => (Number.isFinite(x) ? (x * 100).toFixed(0) : '0') + '%';
-  const rows = [
-    ['sec', 'Gold — relations, and nothing else'],
-    [seamSample(KIND.contains, 0), '<i>contains, wrote</i> — heavy wire'],
-    [seamSample(KIND.cites, 0), '<i>cites, annotates</i> — fine wire'],
-    [seamSample(KIND.echoes, 1), '<i>echoes, recalls, drafts</i> — beaded wire'],
-    [seamSample(KIND.bridges, 1), '<i>bridges</i> — twisted cable: a discovery across blooms'],
-    [seamSample(KIND.inferred, 2), '<i>inferred</i> by an agent — broken white gold; the gaps widen as its confidence falls'],
-    ['<span class="sw" style="background:#f2c25a"></span><span class="sw" style="background:#f0925c"></span><span class="sw" style="background:#d9dcd2"></span>', 'who made the link: yellow gold a book, red gold you, white gold an agent (always broken, so it reads without colour)'],
-    [seamSample('agg', 0), 'far and middle distance: one cable per pair of blooms or lots, as thick as the relations between them; an agent strand runs beside it, broken'],
-    ['<span class="stud"></span>', 'a stud: the seam ends in that cell'],
-    ['sec', 'Glass — what a thing is and who made it'],
-    ['<span class="chip" style="background:linear-gradient(90deg,#b01030,#e0a024,#2440b8,#00808a)"></span>', 'a bloom is a work or collection: one colour family per bloom, with chapters and notes nested inside it'],
-    ['<span class="leads"><b></b><b></b><b></b></span>', 'lead: heavy between blooms, medium between lots, fine between cells'],
-    ['<span class="chip area"></span>', 'a cell’s area grows with how many relations it has (relations<sup>0.72</sup>, a little more for works)'],
-    ['<span class="pearl big"></span>', 'a pearl: a record with text behind it'],
-    ['<span class="glassk g0"></span><span class="glassk g1"></span><span class="glassk g2"></span><span class="glassk g3"></span><span class="glassk g4"></span>', 'the glass is cut by who made the thing: clear (a book), rippled (you), seeded (Claude), reeded (Codex), fractured (Antigravity)'],
-    ['<span class="chip dark"></span>', 'plain dark glass: no record — it fills the window between blooms'],
-    ['<span class="chip unlit"></span>', 'unglazed: not yet in the archive at the year on the scale'],
-    ['<span class="chip matt"></span>', 'pewter nameplates soldered into the leading carry each bloom’s name cleanly across every glass colour; inscriptions sit on compact smoked-glass grounds'],
-    ['sec', 'The agents’ hand — restorations, always marked'],
-    ['<span class="foil f1"></span><span class="foil f2"></span><span class="foil f3"></span>', 'panes an agent changed are set in foil instead of lead: copper for Claude, tin for Codex, verdigris for Antigravity. Whole-window refires or reorders use a lighter foil edge and are declared on the plaque. Foil stays when D puts decoration out'],
-    ['<span class="lozenge a1c"></span><span class="lozenge a2c"></span><span class="lozenge a3c"></span>', 'the restorer’s lozenge, etched low in each pane an agent touched (seen close to)'],
-    ['<svg width="64" height="14"><rect x="2" y="2" width="60" height="10" fill="none" stroke="#060504" stroke-width="5"/><rect x="2" y="2" width="60" height="10" fill="none" stroke="#d07a48" stroke-width="1.3"/></svg>', 'an inlaid figure: a double rule in the agent’s foil with a cartouche naming it and the agent (name); never gold, never on the lead'],
-    ['<span class="chip" style="background:#141110"></span>', 'dark plating: glass an agent folded away. It is still there; <b>O</b> shows the window as it was'],
-    ['sec', 'Nearness'],
-    ...(nearNote ? [['<span class="foil f' + nearNote.agent + '"></span>', '<b>' + esc(nearNote.text) + '</b>']] : []),
-    ['', `${nearNote ? 'Before the re-leading, cells' : 'Cells'} touch because the layout put related things close where it could: lots gather around their work, blooms around their work. A shared lead is not a relation. In this window ${a.neighbourPairs ? pct(a.relatedNeighbours / a.neighbourPairs) : '0%'} of touching cells are related, and ${a.relations ? pct(a.relationsAdjacent / a.relations) : '0%'} of relations join touching cells; the rest travel along the lead as gold.`],
-    ['sec', 'Decoration — not data, D removes it'],
-    ['<span class="chip deco"></span>', 'the sun behind the window and its slow travel, light through the glass, bevels, glints, the jewel rims, opal fire, bloom, dust'],
-  ];
-  $('#legend').innerHTML = `<h3>The glazier’s key</h3>${changed}<div class="cnt">${fmt(W.N)} records · ${fmt(W.E)} relations · ${W.C} blooms · ${W.L} lots · ${fmt(W.V)} panes of plain glass</div>
-    <div class="rule">Colour is work; area is relation count; only gold is a real relation — solid where a book or you made the link, beaded for an echo, twisted for a discovery, broken where an agent inferred it. The light, weather and lamp are the glazier’s, and <b>D</b> puts them out.</div>
-    <table>${rows.map((r) => r[0] === 'sec' ? `<tr><td colspan="2" class="sec">${r[1]}</td></tr>` : `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>
-    <div class="keys"><b>drag</b> / <b>wheel</b> pan and zoom · <b>arrows</b> pan · <b>+ −</b> zoom · <b>0</b> whole window · <b>/</b> find · <b>click</b> hold a cell · <b>Enter</b> open its page · <b>Esc</b> back · <b>D</b> decoration · <b>T</b> relight by year · <b>H</b> hour of the light · <b>R</b> conservation record · <b>O</b> as it was · <b>A</b> ambient · <b>L</b> this key · <b>P</b> timing</div>`;
+  const wire = (k) => (k === 'bridges' ? seamSample(KIND.bridges, 1) : k === 'inferred' ? seamSample(KIND.inferred, 2) : seamSample([KIND.contains, KIND.cites, KIND.echoes][kindStyle(KIND[k])[0]], 0));
+  const foils = rest.cur && !rest.untouched ? [...new Set((rest.cur.notes || []).map((n) => n.agent))] : [];
+  writeKey(W.g, {
+    name: 'Cloisonné',
+    notes: ['#f1ece0', '#e6e3ec', '#e2ebe5'].map((c) => `<span class="glassk" style="background:${c}"></span>`).join(''),
+    things: [
+      ['<span class="glassk" style="background:#b01030"></span><span class="glassk" style="background:#e0a024"></span><span class="glassk" style="background:#2440b8"></span>', 'one colour, one book'],
+      ['<span class="chip area"></span><span class="chip area"></span>', 'more ties, larger'],
+      ['<span class="pearl big"></span>', 'has words to read'],
+      ['<span class="chip dark"></span>', 'nothing'],
+    ],
+    hand: (p) => { const k = PROV_NAMES.indexOf(p); return `<span class="glassk g${k}"></span><span class="sw${k > 1 ? ' broken' : ''}" style="--wire:${['#f2c25a', '#f0925c', '#d9dcd2'][Math.min(k, 2)]}"></span>`; },   // an agent's wire is broken
+    ties: [[seamSample('agg', 0), 'many ties together']],
+    tie: wire,
+  });
+  if (foils.length) $('#legend .signs ul:last-child').insertAdjacentHTML('beforeend', foils.map((n) => `<li><span class="sign" aria-hidden="true"><span class="foil f${n}"></span></span>changed by ${AGN[n]}</li>`).join(''));
 }
+$('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
 // the year scale
 (function scrubber() {
   const el = $('#scrub'), track = el.querySelector('.track');
   let drag = false;
-  const setFrom = (x) => { const r = track.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (x - r.left) / r.width)); const y = 2011 + t * (YEAR_END - 2011); state.year = state.yearTarget = y; state.yearRate = 0; };
+  const setFrom = (x) => { const r = track.getBoundingClientRect(); const t = Math.max(0, Math.min(1, (x - r.left) / r.width)); const y = FIRST_YEAR + t * (YEAR_END - FIRST_YEAR); state.year = state.yearTarget = y; state.yearRate = 0; };
   track.addEventListener('pointerdown', (e) => { drag = true; track.setPointerCapture(e.pointerId); setFrom(e.clientX); e.stopPropagation(); });
   track.addEventListener('pointermove', (e) => { if (drag) setFrom(e.clientX); });
   track.addEventListener('pointerup', () => { drag = false; });
@@ -1535,7 +1530,7 @@ function buildLegend() {
 let _scrubEls = null, _scrubPct = '', _scrubTxt = null;
 function updateScrub() {
   if (!_scrubEls) _scrubEls = { knob: $('#scrub .knob'), fill: $('#scrub .fill'), now: $('#scrub .now') };
-  const t = (Math.min(state.year, YEAR_END) - 2011) / (YEAR_END - 2011);
+  const t = (Math.min(state.year, YEAR_END) - FIRST_YEAR) / (YEAR_END - FIRST_YEAR);
   const pct = (Math.max(0, Math.min(1, t)) * 100).toFixed(2) + '%';
   if (pct !== _scrubPct) {
     _scrubPct = pct;
@@ -1543,7 +1538,7 @@ function updateScrub() {
     if (_scrubEls.fill) _scrubEls.fill.style.width = pct;
   }
   const y = Math.floor(state.year);
-  const txt = state.year >= YEAR_END - 0.01 ? '' : (y < 2011 ? '' : String(y));
+  const txt = state.year >= YEAR_END - 0.01 ? '' : (y < FIRST_YEAR ? '' : String(y));
   if (txt !== _scrubTxt) {
     _scrubTxt = txt;
     if (_scrubEls.now) _scrubEls.now.textContent = txt;
@@ -1646,11 +1641,11 @@ function updateAmbient(dt) {
   if (!state.ambient || !amb.act) return;
   const a = amb.act; a.t += dt;
   if (a.kind === 'relight') {
-    if (a.t > a.start - 1.4 && a.t < a.start) { state.yearTarget = 2010.6; state.yearRate = 9; }
-    if (a.t >= a.start && !a.started) { a.started = true; state.year = 2010.6; state.yearTarget = YEAR_END; state.yearRate = 16.4 / 28; }
+    if (a.t > a.start - 1.4 && a.t < a.start) { state.yearTarget = FIRST_YEAR - 0.4; state.yearRate = 9; }
+    if (a.t >= a.start && !a.started) { a.started = true; state.year = FIRST_YEAR - 0.4; state.yearTarget = YEAR_END; state.yearRate = 16.4 / 28; }
     if (a.started) {
       const y = Math.floor(state.year);
-      if (y !== a.lastY && y >= 2011 && y <= 2026) {
+      if (y !== a.lastY && y >= FIRST_YEAR && y <= LAST_YEAR) {
         a.lastY = y;
         const mem = A.memories.filter((m) => +m.date.slice(0, 4) === y);
         const pick = mem.length ? mem[Math.floor(arnd() * mem.length)] : null;
@@ -2033,7 +2028,7 @@ function relScore(T) {
 const topBlooms = (score, k) => Array.from({ length: W.C }, (_, c) => c).filter((c) => score[c] > 0).sort((x, y) => score[y] - score[x]).slice(0, k);
 
 // ---- palettes for refiring (linear rgb)
-const YEAR_RAMP = [[2011, [0.02, 0.05, 0.34]], [2015, [0.01, 0.2, 0.26]], [2019, [0.14, 0.32, 0.04]], [2022, [0.6, 0.34, 0.02]], [2026, [0.62, 0.08, 0.03]]];
+const YEAR_RAMP = [[0, [0.02, 0.05, 0.34]], [4, [0.01, 0.2, 0.26]], [8, [0.14, 0.32, 0.04]], [11, [0.6, 0.34, 0.02]], [15, [0.62, 0.08, 0.03]]].map(([after, c]) => [FIRST_YEAR + after, c]);
 const PROV_GLASS = [[0.5, 0.4, 0.2], [0.55, 0.04, 0.07], [0.5, 0.18, 0.06], [0.12, 0.2, 0.42], [0.04, 0.34, 0.26]];
 function rampAt(y) { let k = 0; while (k < YEAR_RAMP.length - 2 && YEAR_RAMP[k + 1][0] <= y) k++; const [ya, a] = YEAR_RAMP[k], [yb, b] = YEAR_RAMP[k + 1]; const t = clampNum((y - ya) / (yb - ya), 0, 1); return a.map((v, i) => v + (b[i] - v) * t); }
 const PALETTES = {
@@ -2249,7 +2244,7 @@ const VERBS = {
       (async () => {
         for (const i of pick) {
           if (token !== rest.tourToken) break;
-          state.year = state.yearTarget = W.year[i] + 0.999; state.yearRate = 0;
+          state.year = state.yearTarget = Math.min(YEAR_END, W.year[i] + 0.999); state.yearRate = 0;
           flyTo(W.incX[i], W.incY[i] - 30 / cellZoom(i, 200), cellZoom(i, 200), 1.2);
           const q = quoteOf(i);
           showCaption(`<div class="cap-year">${W.year[i]}</div>${q ? `<div class="cap-q">“${esc(short(q))}”</div>` : ''}<div class="cap-src">${esc(cellLabel(i))} · ${esc(bname(W.cl[i]))}</div><div class="cap-small" style="color:${AGC[a]}">a tour by ${AGN[a]}</div>`, true);
@@ -2266,8 +2261,8 @@ const VERBS = {
   },
   time: {
     run: async (a, T, p, snap) => {
-      if (p.sweep) { const [y0, y1] = p.sweep; const over = clampNum(p.over ?? 8, 1, 60); snap.touchedTime = true; state.yearPinnedByAgent = false; state.year = y0; state.yearTarget = y1 >= 2026 ? YEAR_END : y1 + 0.999; state.yearRate = (state.yearTarget - y0) / over; return { said: `swept the year scale from ${y0} to ${y1} over ${over} s` }; }
-      if (p.year !== undefined) { snap.touchedTime = true; state.yearPinnedByAgent = true; state.year = state.yearTarget = Math.min(YEAR_END, +p.year + 0.999); state.yearRate = 0; return { said: `set the year scale to ${p.year}` }; }
+      if (p.sweep) { const [y0, y1] = [p.sweep[0] ?? FIRST_YEAR, p.sweep[1] ?? LAST_YEAR].map((y) => Math.min(LAST_YEAR, Math.round(y))); const over = clampNum(p.over ?? 8, 1, 60); snap.touchedTime = true; state.yearPinnedByAgent = false; state.year = y0; state.yearTarget = y1 + 0.999; state.yearRate = Math.abs(state.yearTarget - y0) / over; return { said: `swept the year scale from ${y0} to ${y1} over ${over} s` }; }
+      if (p.year !== undefined) { snap.touchedTime = true; state.yearPinnedByAgent = true; const y = Math.min(LAST_YEAR, Math.round(+p.year)); state.year = state.yearTarget = y + 0.999; state.yearRate = 0; return { said: `set the year scale to ${y}` }; }
       return { refused: 'time needs a year or a sweep.' };
     },
   },
@@ -3139,7 +3134,7 @@ function frame(now, dt, wind) {
   figAnimating = !reduced && rest.cur && !rest.untouched && rest.cur.figures.some((f) => f.born && (now - f.born) < 880);
   updateProposals(now);
   if (rest.open && rest.ctxOpen && now - (rest.ctxT || 0) > 1000) { rest.ctxT = now; const pre = document.querySelector("#ctx pre"); if (pre) pre.textContent = context(); }
-  const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) : state.year;
+  const shownYear = reduced && state.year < YEAR_END - 1e-3 ? Math.floor(state.year) + 0.999 : state.year;   // a still shows whole years, each to its end
   const sw = arr.sweep;
   const sweepU = sw ? [(sw.t * sw.t * (3 - 2 * sw.t)) * sw.maxD, sw.origin[0], sw.origin[1], sw.agent] : [-1, 0, 0, 0];
   lastView = { cx: state.cx, cy: state.cy, zoom: state.zoom, dpr: state.dpr, W: state.W, H: state.H, time: reduced ? 40 : state.decoTime, reduced, decor: state.decor, year: shownYear, meanR: W.meanR, sun: state.sun, bounds: W.bounds, order: ['bloom', 'lot', 'focus', 'lay'], exposure: 1.05, names: state.nameRects || [], light: lightAt(lightHour), weather: arr.weatherCur, craft: arr.craftCur, spot: arr.spotCur, sweep: sweepU, glint: state.glint, spotOn: arr.spotOn };
@@ -3184,7 +3179,7 @@ function pickLink(x, y) {
   const list = state.link >= 0 ? (linkSeam ? [linkSeam] : []) : (R.sets.focus && R.sets.focus.alpha > 0.01 ? focusSeams.list : []);
   let best = -1, bd = 49;
   for (const s of list) {
-    const pts = s.pts; if (!pts || pts.length < 2) continue;
+    const pts = s.pts; if (!pts || pts.length < 2 || (came?.on && s.e >= 0 && came.tieThere(s.e) < 0.5)) continue;
     let p0 = toScreen(pts[0][0], pts[0][1]);
     for (let k = 1; k < pts.length; k++) { const p1 = toScreen(pts[k][0], pts[k][1]), vx = p1[0] - p0[0], vy = p1[1] - p0[1], t = Math.max(0, Math.min(1, ((x - p0[0]) * vx + (y - p0[1]) * vy) / (vx * vx + vy * vy || 1e-9))), d2 = (x - p0[0] - vx * t) ** 2 + (y - p0[1] - vy * t) ** 2; if (d2 < bd) { bd = d2; best = s.e; } p0 = p1; }
   }
@@ -3208,12 +3203,13 @@ const joinApp = () => hosted({
     }
     flyTo(mx - ox / z, my + oy / z, z, 0.9);
   },
-  at(i) { if (i < 0 || i >= W.N) return null; const [x, y] = toScreen(W.incX[i], W.incY[i]); return x >= 0 && x <= state.W && y >= 0 && y <= state.H ? [x, y] : null; },
+  at(i) { if (i < 0 || i >= W.N || !isThere(i)) return null; const [x, y] = toScreen(W.incX[i], W.incY[i]); return x >= 0 && x <= state.W && y >= 0 && y <= state.H ? [x, y] : null; },
   view: () => (state.fly && state.fly.dest ? { cx: state.fly.dest[0], cy: state.fly.dest[1], zoom: state.fly.dest[2] } : { cx: state.cx, cy: state.cy, zoom: state.zoom }),
   giveBack: (v) => { hostFree = null; flyTo(v.cx, v.cy, v.zoom, 0.9); },
   move(dx, dy) { state.fly = null; state.anchor = null; state.vx = state.vy = 0; state.cx += dx * state.W / state.zoom; state.cy -= dy * state.H / state.zoom; clampPan(); },
   zoom: (times) => zoomBy(Math.log(times)),
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },
+  below(px) { if (px === foot) return; const whole = !state.fly && !hostFree && Math.abs(state.zoom / fitZoom - 1) < 0.01; foot = px; resize(); if (whole) setView(...farView()); sched.wake(); },
 });
 
 // ---- parent-window postMessage bridge (unified Round 3C reply shape)

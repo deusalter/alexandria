@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Where the books stand on Mordant's shelf, for no books, a few, a row, a case and a case that scrolls.
-import { plan, layGrid, linesOf, beside, standAt } from '../ui/js/shelf-plan.js';
+import { plan, layGrid, linesIn, linesOf, beside, standAt } from '../ui/js/shelf-plan.js';
 import { createRunner } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (c, m) => { if (!c) throw new Error(m); };
@@ -14,6 +14,19 @@ await runner.check('an empty shelf has one empty row', () => { const p = lay(0);
 await runner.check('up to six books all face you', () => { for (const n of [1, 3, 5]) { const p = lay(n); ok(p.mode === 'faces' && all(p).every((b) => b.face), n + ' books: ' + p.mode); } });
 await runner.check('one row while it holds everything, and the chosen book faces you', () => {
   for (const c of ['w0', 'w7', 'w9']) { const p = lay(10, { chosen: c }); ok(p.mode === 'row' && p.rows.length === 1, p.mode); ok(all(p).find((b) => b.id === c).face, c + ' shows its spine'); ok(all(p).some((b) => !b.face), 'some stand'); }
+});
+await runner.check('a book without a picture faces you only where its title has room', () => {
+  const books = shelf(8).map((b, i) => ({ ...b, least: i === 0 || i === 3 ? 110 : 0 })), at = (H) => plan({ books, groups: [{ name: '', ids: books.map((b) => b.id) }], W: 1000, H, caseH: H + 60, u: 1, chosen: 'w0', measure });
+  const low = all(at(300)), high = all(at(420)); ok(!low.some((b) => b.face && ['w0', 'w3'].includes(b.id)), 'its cover is too narrow'); ok(low.some((b) => b.face), 'no other takes its place'); ok(high.find((b) => b.id === 'w0').face, 'there is room, and it shows its spine');
+  const few = (n, o) => { const some = shelf(n).map((b) => ({ ...b, least: 170 })); return plan({ books: some, groups: [{ name: '', ids: some.map((b) => b.id) }], W: 740, H: 330, caseH: 420, u: 1, chosen: 'w0', air: 60, measure, ...o }); };
+  for (const n of [1, 4, 6]) { ok(!all(few(n)).some((b) => b.face), `${n} books: a title in pieces`); ok(all(few(n, { W: 1300, H: 520, caseH: 600 })).some((b) => b.face), `${n} books: there is room, and none faces you`); }
+});
+await runner.check('in a low window a few books stand as tall as many, and face you while they fit', () => {
+  for (const n of [1, 3, 4, 6]) for (const [H, caseH] of [[164, 290], [200, 350]]) for (const air of [60, 130]) { const p = lay(n, { W: 540, H, caseH, air }), low = Math.min(...all(p).map((b) => b.h)); ok(p.mode === 'case' && !p.scrolls && p.rows.length === 1 && low > 140, `${n} books at ${H}: ${p.mode}, ${p.rows.length} rows, ${low.toFixed()} high`); ok(all(p).filter((b) => b.face).length >= Math.min(n, 2), n + ' books show their spines'); }
+});
+await runner.check('in a low window ten books stand as tall as they can, not in a row of small ones', () => {
+  const tallest = (p) => Math.max(...all(p).map((b) => b.h)), p = lay(10, { W: 540, H: 200, caseH: 290, air: 60 }); ok(p.mode === 'case' && !p.scrolls, `${p.mode}, ${p.rows.length} rows`); ok(tallest(p) > 180, `only ${tallest(p).toFixed()} high`);
+  const same = lay(10, { W: 1176, H: 200, caseH: 200, air: 60 }); ok(same.mode === 'row', 'a case would have no more room here');
 });
 await runner.check('on the first shelf, choosing a book moves nothing', () => { const a = lay(10, { chosen: 'w1', still: true }), b = lay(10, { chosen: 'w8', still: true }); ok(JSON.stringify(a) === JSON.stringify(b), 'the books moved'); });
 await runner.check('a case fits the window while it can, then scrolls', () => {
@@ -62,6 +75,20 @@ await runner.check('a very long title, or one endless word, has all the room it 
 await runner.check('group names never run into each other', () => {
   const groups = Array.from({ length: 26 }, (_, i) => ({ name: 'A long name ' + i, ids: ['w' + i] })), p = lay(26, { groups });
   for (const r of p.rows) r.names.forEach((n, i) => { if (i) ok(n.x >= r.names[i - 1].x + measure(r.names[i - 1].name, 13), n.name); });
+});
+await runner.check('a name takes a new line only where it may break, and a part without such a place is broken at the edge', () => {
+  const parts = (...long) => { let at = 0; return long.map((n) => { const part = Array.from({ length: n }, (_, i) => [at + i * 10, at + i * 10 + 10]); at += n * 10 + 5; return part; }); }; // letters of 10, and 5 between two parts
+  for (const [long, room, want] of [[[3], 30, 1], [[3], 29, 2], [[3, 3], 65, 1], [[3, 3], 64, 2], [[3, 3, 3], 65, 2], [[3, 12], 40, 4], [[12, 1], 50, 3], [[1, 1, 1, 1], 10, 4], [[2], 5, 2]]) ok(linesIn(parts(...long), room) === want, `${long} in ${room}: ${linesIn(parts(...long), room)}, not ${want}`);
+});
+await runner.check('in a grid a long name stands over its own books: not over the edge, not in the next one, and no book moves for it', () => {
+  const nameWide = (t) => measure(t, 15), long = 'Natural things, and weather', short = 'A', partsOf = (t) => { let i = 0; return t.split(' ').map((word) => { const part = [...word].map((_, k) => [nameWide(t.slice(0, i + k)), nameWide(t.slice(0, i + k + 1))]); i += word.length + 1; return part; }); };
+  for (const [least, most] of [[136, 720], [260, 1184]]) for (const [W, H, u] of [[560, 300, 1], [836, 370, 1], [1176, 450, 1], [1800, 640, 1.167]]) for (const n of [4, 11, 40, 200]) for (const each of [1, 2, 5]) {
+    const books = shelf(n), made = (name) => { const groups = Array.from({ length: Math.ceil(n / each) }, (_, g) => ({ name: name + g, ids: books.slice(g * each, g * each + each).map((b) => b.id) })); return layGrid({ books, groups, W, H, caseH: H + 90 * u, u, least, most, across: 12, down: 8, tall: (w) => w * .62 + 66, partsOf }); };
+    const p = made(long), at = `${n} books, ${each} to a group, at ${W}`; ok(all(p).map((b) => b.id).join() === books.map((b) => b.id).join(), at + ': the books are not all there, in their order'); ok(p.rows.every((r, i) => i === p.rows.length - 1 || r.books.length === p.rows[0].books.length), at + ': an empty place in a row');
+    ok(p.rows.flatMap((r) => r.names).length === Math.ceil(n / each), at + ': a name is missing'); ok(p.scrolls || p.rows.length * p.rowH + p.over <= H + 98 * u + .5, `${at}: ${p.rows.length} rows of ${p.rowH.toFixed()}, and it does not scroll`);
+    for (const r of p.rows) r.names.forEach((x, i) => { const end = x.x + (x.w || nameWide(x.name)), next = r.names[i + 1]; ok(end <= W + 10 * u + .5 && (!next || end < next.x), `${at}: “${x.name}” ends at ${end.toFixed()}`); ok(!x.w || x.y + 40 * u <= p.growth, at + ': two lines have no room'); ok(x.name.split(' ').every((w) => nameWide(w) <= (x.w || Infinity)), `${at}: a word is wider than ${x.w}`); });
+    ok(made(short).rows.every((r) => r.names.every((x) => !x.w && !x.y)), at + ': a short name moved');
+  }
 });
 await runner.check('every group is named at its first book, also when it is one thin spine', () => {
   for (const n of [5, 10, 26]) { const groups = Array.from({ length: n }, (_, i) => ({ name: 'This month ' + i, ids: ['w' + i] })), p = lay(n, { groups, W: n === 10 ? 1800 : 1176 }), at = new Map(all(p).map((b) => [b.id, b.x]));

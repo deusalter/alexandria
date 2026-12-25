@@ -5,14 +5,20 @@ const same = (a, b) => { let n = 0; const most = Math.min(a.length, b.length); w
 const sameEnd = (a, b) => { let n = 0; const most = Math.min(a.length, b.length); while (n < most && a.at(-1 - n) === b.at(-1 - n)) n++; return n; };
 
 // p: { words, before, after, at }. Where its words stand, or -1. The same words somewhere else are not it: what stood
-// beside them has to be there still, on one side at least, unless the passage is long enough to be known by itself.
+// beside them has to be there still, on one side at least, unless the passage is long enough to be known by itself. The empty
+// lines a file ends with are not among it: the page does not have them.
 export function locate(text, p) {
-  if (!p.words) return -1; const before = p.before || '', after = p.after || '', need = p.words.length >= 40 ? 0 : Math.min(20, before.length + after.length); let best = -1, most = -1;
+  if (!p.words) return -1; const before = p.before || '', after = (p.after || '').replace(/\s+$/, ''), need = p.words.length >= 40 ? 0 : Math.min(20, before.length + after.length); let best = -1, most = -1;
   for (let i = text.indexOf(p.words); i >= 0; i = text.indexOf(p.words, i + 1)) {
     const n = sameEnd(before, text.slice(Math.max(0, i - before.length), i)) + same(after, text.slice(i + p.words.length, i + p.words.length + after.length));
     if (n >= need && (n > most || (n === most && Math.abs(i - (p.at || 0)) < Math.abs(best - (p.at || 0))))) { best = i; most = n; }
   }
   return best;
+}
+// The same, but not where a letter or a hyphen has come to an end of it that was none before: twenty is not in twenty-one.
+const GOES_ON = /[\p{L}\p{M}\p{N}-]/u;
+export function stands(text, p) {
+  const i = locate(text, p), grown = (now, was) => GOES_ON.test(now || ' ') && !GOES_ON.test(was || ' '); return i < 0 || grown(text[i - 1], (p.before || '').at(-1)) || grown(text[i + p.words.length], (p.after || '')[0]) ? -1 : i;
 }
 export const anchor = (text, from, to) => ({ before: text.slice(Math.max(0, from - NEAR), from), words: text.slice(from, to), after: text.slice(to, to + NEAR), at: from });
 
@@ -32,3 +38,7 @@ export function runs(words, instead) {
   return out;
 }
 export const reworded = (words, list) => { let out = '', at = 0; for (const r of list) { out += words.slice(at, r.from) + r.insert; at = r.to; } return out + words.slice(at); };
+
+/** A claim you took from an errand or from two agents is kept among the notes agents proposed, with its passage from there.
+    It is no such note. */
+export const ofErrand = p => !p.source && /^[es]-\d+: /.test(p.reason || '');

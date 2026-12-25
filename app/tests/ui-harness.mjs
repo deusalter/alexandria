@@ -206,7 +206,7 @@ export async function authenticateContext(ctx, srv) {
 
 const serverTokensByBaseUrl = new Map();
 
-export async function startRealServer({ archiveDir, port = 0, keepArchive = false } = {}) {
+export async function startRealServer({ archiveDir, port = 0, keepArchive = false, env = process.env } = {}) {
   if (!fs.existsSync(SERVER_ENTRY)) {
     throw new Error('app/server/index.mjs does not exist yet');
   }
@@ -215,6 +215,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   let chosenPort = port;
   const proc = spawn(process.execPath, [SERVER_ENTRY, '--archive', dir, '--port', String(chosenPort)], {
     cwd: REPO_ROOT,
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -265,7 +266,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
             proc.kill();
             await new Promise(r => proc.once('exit', r));
           }
-          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive });
+          return startRealServer({ archiveDir: dir, port: chosenPort, keepArchive: !ownsArchive, env });
         },
       };
     }
@@ -330,17 +331,26 @@ export async function launchBrowser({ args = [] } = {}) {
 
 export function createRunner() {
   let failed = 0;
+  const open = new Set(); // the checks begun and not ended
   return {
     async check(name, fn) {
+      const begun = { name };
+      open.add(begun);
       try {
         await fn();
         console.log(`PASS ${name}`);
       } catch (err) {
         failed++;
         console.log(`FAIL ${name} — ${err && err.message ? err.message : String(err)}`);
+      } finally {
+        open.delete(begun);
       }
     },
     finish() {
+      for (const { name } of open) {
+        failed++;
+        console.log(`FAIL ${name} — still running when the suite ended`);
+      }
       console.log(`failed: ${failed}`);
       return failed;
     },

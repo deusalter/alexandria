@@ -27,6 +27,7 @@ import {
 } from './web.mjs';
 import { isHighlightFormat } from './highlights.mjs';
 import { isSavedPageAssetsDir } from './folder.mjs';
+import { belongsInFolder, orderInFolder } from './readers.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
 const HTML_SAVED_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
@@ -49,6 +50,33 @@ function makeAbortError() {
   return err;
 }
 
+const AWAY_LOOK_MS = 5000;
+/** A folder that cannot be reached at all: its disk is not plugged in, or the computer it is on does not answer. */
+async function isAway(dir) {
+  try {
+    await fs.stat(dir);
+    return false;
+  } catch (err) {
+    return err?.code !== 'EACCES' && err?.code !== 'EPERM';
+  }
+}
+/** The folder or library an item is read from, when it is read from where it lies. */
+const rootOf = (rec) => (rec.sourcePath && !rec.stagedPath ? rec.sourceRoot || rec.sourceDir : null);
+
+/** What can only be a book, by its name. A text or a page may be a list of highlights: that is known once it is read. */
+const isBook = (rec) => Boolean(rec.calibreMeta) || /\.(?:epub|pdf|docx|md|markdown)$/i.test(rec.filename);
+
+/** A disk that falters is asked twice. */
+async function readBook(file) {
+  try {
+    return await fs.readFile(file);
+  } catch (err) {
+    if (err?.code === 'ENOENT') throw err;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return fs.readFile(file);
+  }
+}
+
 function yieldTurn() {
   return new Promise((resolve) => setImmediate(resolve));
 }
@@ -68,6 +96,7 @@ function toPublicItem(rec) {
   if (rec.sourceUrl) out.sourceUrl = rec.sourceUrl;
   if (rec.work) out.work = rec.work;
   if (rec.highlights) out.highlights = rec.highlights;
+  if (rec.marks) out.marks = rec.marks;
   if (rec.same) out.same = rec.same;
   if (rec.same && rec.sameReason) out.sameReason = rec.sameReason;
   if (rec.error) out.error = rec.error;
@@ -181,15 +210,18 @@ async function collectFolderFiles(rootDir, { recursive = true, archiveRealRoot =
       if (SKIP_FILES.has(lower)) continue;
 
       const ext = path.extname(lower);
-      if (!SUPPORTED_EXT_SET.has(ext)) continue;
       if (insideSavedAssets && HTML_SAVED_PAGE_EXTS.has(ext)) continue;
+      if (!SUPPORTED_EXT_SET.has(ext) || !(await belongsInFolder(fullPath))) continue;
       discovered.push({ fullPath, relPath, filename: name, ext });
     }
   }
 
   await walk(rootDir, '');
-  return discovered;
+  return discovered.sort((a, b) => orderInFolder(a.filename) - orderInFolder(b.filename));
 }
+
+/** Where a book that came is, for the index. Its marks too: read in again, they go along with their words, or wait for them. */
+export const placesOf = (work) => (work?.id ? [`books/${work.id}`, `notes/${work.id}.jsonl`] : ['books', 'notes']);
 
 export class ImportQueue extends EventEmitter {
   constructor(archiveDir) {
@@ -211,8 +243,12 @@ export class ImportQueue extends EventEmitter {
     this.persistTimer = null;
     this.persistDirtyCount = 0;
     this.pendingUnlinks = [];
+    this.preservedStaging = new Set();
     this.dupIndex = null;
     this.seq = 0;
+    this.awayRoots = new Set();
+    this.awayTimer = null;
+    this.awayLookMs = AWAY_LOOK_MS;
   }
 
   async ensureLoaded() {
@@ -241,16 +277,48 @@ export class ImportQueue extends EventEmitter {
   async _loadFromDisk() {
     let raw = null;
     let queueFileTrusted = false;
+    let queueFileCorrupt = false;
     try {
       const txt = await fs.readFile(this.queueFile, 'utf8');
       const parsed = JSON.parse(txt);
       if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
         raw = parsed;
         queueFileTrusted = true;
+      } else {
+        queueFileCorrupt = true;
       }
     } catch (err) {
       if (err && err.code === 'ENOENT') {
         queueFileTrusted = true;
+      } else {
+        queueFileCorrupt = true;
+      }
+    }
+    if (queueFileCorrupt) {
+      // Preserve a copy of the unreadable queue file in .trash/ and remember every existing
+      // staged file so a later enqueue + restart never sweeps uploads from the damaged queue.
+      try {
+        const trashDir = safeResolve(this.archiveDir, '.trash');
+        await ensureDir(trashDir);
+        const backupPath = path.join(trashDir, `import-queue.corrupt-${Date.now()}.json`);
+        await fs.copyFile(this.queueFile, backupPath);
+      } catch {
+        // best-effort backup
+      }
+      try {
+        const stagedEntries = await fs.readdir(this.stagingDir, { withFileTypes: true });
+        for (const e of stagedEntries) {
+          if (e.isFile()) this.preservedStaging.add(e.name.toLowerCase());
+        }
+      } catch {
+        // staging dir may not exist
+      }
+    }
+    if (raw && Array.isArray(raw.preservedStaging)) {
+      for (const name of raw.preservedStaging) {
+        if (typeof name === 'string' && name.trim()) {
+          this.preservedStaging.add(name.trim().toLowerCase());
+        }
       }
     }
     const items = raw && Array.isArray(raw.items) ? raw.items : [];
@@ -272,6 +340,8 @@ export class ImportQueue extends EventEmitter {
         stagedPath: this._fromStoredPath(r.stagedPath),
         sourcePath: this._fromStoredPath(r.sourcePath),
         sourceDir: this._fromStoredPath(r.sourceDir),
+        sourceRoot: this._fromStoredPath(r.sourceRoot),
+        otherFormats: r.otherFormats && Array.isArray(r.otherFormats.formats) ? r.otherFormats : undefined,
         sourceUrl: typeof r.sourceUrl === 'string' ? r.sourceUrl : null,
         fetchedFinalUrl: typeof r.fetchedFinalUrl === 'string' ? r.fetchedFinalUrl : null,
         collections: Array.isArray(r.collections) ? r.collections : [],
@@ -293,11 +363,12 @@ export class ImportQueue extends EventEmitter {
       this.records.push(rec);
     }
 
-    this.loaded = true;
-    // Sweep orphaned staging files/stale build folders ONLY when import-queue.json was absent or parsed cleanly
+    // Sweep orphaned staging files/stale build folders ONLY when import-queue.json was absent or parsed cleanly,
+    // and mark `loaded = true` strictly AFTER sweeping so no concurrent enqueueBuffer can race with the sweep.
     if (queueFileTrusted) {
       await this._sweepOrphanedStaging().catch(() => {});
     }
+    this.loaded = true;
     if (dirty) await this._persist();
     if (this.records.some((r) => r.state === 'waiting')) {
       this._kickWorker();
@@ -319,6 +390,7 @@ export class ImportQueue extends EventEmitter {
     for (const e of entries) {
       const full = path.resolve(this.stagingDir, e.name);
       if (e.isFile()) {
+        if (this.preservedStaging.has(e.name.toLowerCase())) continue;
         if (!referenced.has(full.toLowerCase())) {
           await safeUnlink(full);
         }
@@ -336,7 +408,7 @@ export class ImportQueue extends EventEmitter {
     return `imp-${Date.now()}-${this.seq}-${crypto.randomBytes(2).toString('hex')}`;
   }
 
-  _persist() {
+  _persist({ allowWhenClosed = false } = {}) {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
       this.persistTimer = null;
@@ -345,15 +417,17 @@ export class ImportQueue extends EventEmitter {
     const toUnlink = this.pendingUnlinks.length > 0 ? this.pendingUnlinks.splice(0) : [];
     const snapshot = {
       version: 1,
+      ...(this.preservedStaging.size > 0 ? { preservedStaging: [...this.preservedStaging] } : {}),
       items: this.records.map((r) => ({
         ...r,
         stagedPath: this._toStoredPath(r.stagedPath),
         sourcePath: this._toStoredPath(r.sourcePath),
         sourceDir: this._toStoredPath(r.sourceDir),
+        sourceRoot: this._toStoredPath(r.sourceRoot),
       })),
     };
     const write = async () => {
-      if (this.closed) return;
+      if (this.closed && !allowWhenClosed) return;
       await ensureDir(path.dirname(this.queueFile));
       await atomicWriteJson(this.queueFile, snapshot);
       // Unlink staged files strictly AFTER the updated queue state is safely on disk
@@ -369,8 +443,10 @@ export class ImportQueue extends EventEmitter {
   }
 
   _schedulePersist() {
+    // The whole list is written each time, and a book that came is known by its own folder too: a long one is written less often.
+    const many = this.records.length > 200;
     this.persistDirtyCount += 1;
-    if (this.persistDirtyCount >= 10) {
+    if (this.persistDirtyCount >= (many ? 50 : 10)) {
       return this._persist();
     }
     if (!this.persistTimer) {
@@ -379,7 +455,7 @@ export class ImportQueue extends EventEmitter {
         if (!this.closed && this.persistDirtyCount > 0) {
           this._persist().catch(() => {});
         }
-      }, 250);
+      }, many ? 3000 : 250);
       this.persistTimer.unref();
     }
     return Promise.resolve();
@@ -443,19 +519,108 @@ export class ImportQueue extends EventEmitter {
 
   _emitItem(rec) {
     this.emit('change', { type: 'item', item: toPublicItem(rec) });
+    if (this.awayRoots.size) this._emitAway();
   }
 
   _emitRemoved(id) {
     this.emit('change', { type: 'removed', id });
+    if (this.awayRoots.size) this._emitAway();
   }
 
   _emitSnapshot() {
-    this.emit('change', { type: 'snapshot', items: this.records.map(toPublicItem) });
+    this.emit('change', { type: 'snapshot', items: this.records.map(toPublicItem), away: this._away() });
   }
 
   async list() {
     await this.ensureLoaded();
-    return { items: this.records.map(toPublicItem) };
+    return { items: this.records.map(toPublicItem), away: this._away() };
+  }
+
+  /** The folders that are not there now, by name, each with how many items wait for it, and whether all of those are books. */
+  _away() {
+    return [...this.awayRoots]
+      .map((root) => {
+        const waiting = this.records.filter((r) => r.state === 'waiting' && rootOf(r) === root);
+        return { name: path.basename(root) || root, count: waiting.length, books: waiting.every(isBook) };
+      })
+      .filter((a) => a.count > 0);
+  }
+
+  _emitAway() {
+    this.emit('change', { type: 'away', away: this._away() });
+  }
+
+  /** A folder that was read just now is there: what waited for it goes on. */
+  _isThere(root) {
+    if (this.awayRoots.delete(root)) this._emitAway();
+  }
+
+  /** When the disk of an item is gone, the item waits for it, with all the others from there. */
+  async _waitsForDisk(rec) {
+    const root = rootOf(rec);
+    if (!root || !(await isAway(root))) return false;
+    this.awayRoots.add(root);
+    this._lookForDisks();
+    return true;
+  }
+
+  /** The book is here, with its details. Only its cover is still to come. */
+  async _coverWaits(rec) {
+    if (!(await this._waitsForDisk(rec))) return false;
+    rec.calibreMeta = { coverPath: rec.calibreMeta.coverPath, onlyCover: true };
+    return true;
+  }
+
+  _lookForDisks() {
+    if (this.awayTimer || this.closed || !this.awayRoots.size) return;
+    this.awayTimer = setTimeout(async () => {
+      const before = this.awayRoots.size;
+      for (const root of [...this.awayRoots]) {
+        const asked = this.records.some((r) => r.state === 'waiting' && rootOf(r) === root);
+        if (!asked || !(await isAway(root))) this.awayRoots.delete(root);
+      }
+      this.awayTimer = null;
+      if (this.closed) return;
+      if (this.awayRoots.size !== before) {
+        this._emitAway();
+        if (this._next()) this._kickWorker();
+      }
+      this._lookForDisks();
+    }, this.awayLookMs);
+    this.awayTimer.unref();
+  }
+
+  _next() {
+    return this.records.find((r) => r.state === 'waiting' && !this.awayRoots.has(rootOf(r)));
+  }
+
+  /** When the best format of a book in Calibre cannot be read, the next one is taken. The first error is the one that is said. */
+  async _takeNextFormat(rec, err) {
+    if (!rec.otherFormats || this.activeCommitted) return false;
+    const { relPath, at = 0, first, formats, said } = rec.otherFormats;
+    const { locateFormat } = await import('./calibre.mjs');
+    for (let i = at; i < formats.length; i++) {
+      const file = await locateFormat(rec.sourceRoot, relPath, formats[i]).catch(() => null);
+      if (!file) continue;
+      rec.otherFormats = { relPath, formats, at: i + 1, first: first || { filePath: rec.sourcePath, filename: rec.filename }, said: said || formatImportError(err, rec.filename) };
+      rec.sourcePath = file.filePath;
+      rec.filename = file.importFilename;
+      return true;
+    }
+    if (first) {
+      rec.sourcePath = first.filePath;
+      rec.filename = first.filename;
+      rec.otherFormats = { relPath, formats };
+      rec.error = said;
+    }
+    return false;
+  }
+
+  async _hasSource(rec) {
+    if (rec.sourceUrl || (await fileExists(rec.stagedPath))) return true;
+    if (!(await fileExists(rec.sourcePath))) return this._waitsForDisk(rec);
+    this._isThere(rootOf(rec));
+    return true;
   }
 
   async enqueueBuffer(buffer, filename, { collections = [] } = {}) {
@@ -524,6 +689,7 @@ export class ImportQueue extends EventEmitter {
       stagedPath: null,
       sourcePath: resolved,
       sourceDir: path.dirname(resolved),
+      sourceRoot: path.dirname(resolved),
       collections: Array.isArray(collections)
         ? collections.map((c) => String(c || '').trim()).filter(Boolean)
         : [],
@@ -532,6 +698,7 @@ export class ImportQueue extends EventEmitter {
     };
 
     this.records.push(rec);
+    this._isThere(rec.sourceRoot);
     await this._persist();
     this._emitItem(rec);
     this._kickWorker();
@@ -581,6 +748,7 @@ export class ImportQueue extends EventEmitter {
         stagedPath: null,
         sourcePath: file.fullPath,
         sourceDir: path.dirname(file.fullPath),
+        sourceRoot: resolvedFolder,
         collections: [...resolvedCollections],
         mode: 'normal',
         replaceWorkId: null,
@@ -588,14 +756,13 @@ export class ImportQueue extends EventEmitter {
       this.records.push(rec);
       added.push(rec);
     }
+    this._isThere(resolvedFolder);
 
     await this._persist();
     for (const rec of added) {
       this._emitItem(rec);
     }
-    if (added.length > 0) {
-      this._kickWorker();
-    }
+    if (this._next()) this._kickWorker(); // also when nothing new was in it: others may have waited for it
 
     return {
       collection,
@@ -633,6 +800,12 @@ export class ImportQueue extends EventEmitter {
     return toPublicItem(rec);
   }
 
+  /** The Calibre books that wait here or are being read, by their keys. */
+  async comingFromCalibre() {
+    await this.ensureLoaded();
+    return new Set(this.records.filter((r) => (r.state === 'waiting' || r.state === 'reading') && r.calibreMeta?.calibreKey).map((r) => r.calibreMeta.calibreKey));
+  }
+
   async enqueueCalibreEntries(entries) {
     await this.ensureLoaded();
     if (!Array.isArray(entries) || entries.length === 0) return [];
@@ -647,6 +820,8 @@ export class ImportQueue extends EventEmitter {
         stagedPath: null,
         sourcePath: entry.filePath,
         sourceDir: path.dirname(entry.filePath),
+        sourceRoot: entry.root || path.dirname(entry.filePath),
+        otherFormats: entry.root && entry.otherFormats?.length ? { relPath: entry.relPath, formats: entry.otherFormats } : undefined,
         collections: Array.isArray(entry.collections)
           ? entry.collections.map((c) => String(c || '').trim()).filter(Boolean)
           : [],
@@ -657,6 +832,7 @@ export class ImportQueue extends EventEmitter {
       this.records.push(rec);
       added.push(rec);
     }
+    for (const rec of added) this._isThere(rec.sourceRoot);
     if (added.length > 0) {
       await this._persist();
       for (const rec of added) this._emitItem(rec);
@@ -702,8 +878,7 @@ export class ImportQueue extends EventEmitter {
       if (rec.state !== 'failed' && rec.state !== 'cancelled') {
         throw httpError(400, 'Only failed or cancelled imports can be retried.');
       }
-      const hasSource = Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
-      if (!hasSource) {
+      if (!(await this._hasSource(rec))) {
         throw httpError(400, 'The original file is no longer available. Add it again.');
       }
       rec.state = 'waiting';
@@ -720,8 +895,7 @@ export class ImportQueue extends EventEmitter {
       if (rec.state !== 'same' || !rec.same) {
         throw httpError(400, 'Only duplicate items can replace an existing book.');
       }
-      const hasSource = Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
-      if (!hasSource) {
+      if (!(await this._hasSource(rec))) {
         throw httpError(400, 'The file is no longer available. Add it again.');
       }
       rec.mode = 'replace';
@@ -740,8 +914,7 @@ export class ImportQueue extends EventEmitter {
       if (rec.state !== 'same') {
         throw httpError(400, 'Only duplicate items can be kept alongside the existing book.');
       }
-      const hasSource = Boolean(rec.sourceUrl) || (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
-      if (!hasSource) {
+      if (!(await this._hasSource(rec))) {
         throw httpError(400, 'The file is no longer available. Add it again.');
       }
       rec.mode = 'keep-both';
@@ -813,6 +986,10 @@ export class ImportQueue extends EventEmitter {
       }
       remaining.push(rec);
     }
+    if (this.awayRoots.size) { // nothing waits for them now
+      this.awayRoots.clear();
+      this._emitAway();
+    }
 
     if (dismiss && dismissed > 0) {
       this.records = remaining;
@@ -863,7 +1040,7 @@ export class ImportQueue extends EventEmitter {
           await this._persist().catch(() => {});
         }
         this.processing = false;
-        if (!this.closed && this.records.some((r) => r.state === 'waiting')) {
+        if (!this.closed && this._next()) {
           this._kickWorker();
         }
         leave();
@@ -873,7 +1050,7 @@ export class ImportQueue extends EventEmitter {
 
   async _drain() {
     while (!this.closed) {
-      const rec = this.records.find((r) => r.state === 'waiting');
+      const rec = this._next();
       if (!rec) break;
       await yieldTurn();
       if (this.closed || rec.state !== 'waiting') continue;
@@ -907,15 +1084,16 @@ export class ImportQueue extends EventEmitter {
       if (alreadyCommitted) {
         this.activeCommitted = true;
         let finalWork = alreadyCommitted;
-        if (rec.calibreMeta && !alreadyCommitted.calibreKey) {
+        if (rec.calibreMeta && (rec.calibreMeta.onlyCover || !alreadyCommitted.calibreKey)) {
           const { applyCalibreMetadata } = await import('./calibre.mjs');
           const updated = await applyCalibreMetadata(this.archiveDir, alreadyCommitted.id, rec.calibreMeta, {
             preserveExisting: rec.mode === 'replace',
+            coverLost: () => this._coverWaits(rec),
           });
           if (updated) finalWork = updated;
         }
         this._recordWorkInDupIndex(finalWork, { isNewDir: false });
-        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        await notifyArchiveChanged(this.archiveDir, placesOf(finalWork)).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
         rec.work = compactWorkSummary(finalWork);
@@ -930,6 +1108,14 @@ export class ImportQueue extends EventEmitter {
         if (hasMoreWaiting) await this._schedulePersist();
         else await this._persist();
         if (this.records.includes(rec)) this._emitItem(rec);
+        return;
+      }
+
+      // Only its cover was to come, and you have deleted the book meanwhile. It is not added again.
+      if (rec.calibreMeta?.onlyCover) {
+        this.records = this.records.filter((r) => r !== rec);
+        await this._persist();
+        this._emitRemoved(rec.id);
         return;
       }
 
@@ -974,7 +1160,7 @@ export class ImportQueue extends EventEmitter {
         if (webRes && webRes.work && webRes.work.id) {
           this._recordWorkInDupIndex(webRes.work, { isNewDir: rec.mode !== 'replace' });
         }
-        await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        await notifyArchiveChanged(this.archiveDir, placesOf(webRes?.work)).catch(() => {});
         const oldStaged = rec.stagedPath;
         rec.state = 'done';
         rec.work = compactWorkSummary(webRes.work);
@@ -998,7 +1184,7 @@ export class ImportQueue extends EventEmitter {
       }
       let buf;
       try {
-        buf = await fs.readFile(readTarget);
+        buf = await readBook(readTarget);
       } catch (err) {
         if (err && err.code === 'ENOENT') {
           throw httpError(404, 'File could not be found. Check that it was not moved.');
@@ -1035,6 +1221,7 @@ export class ImportQueue extends EventEmitter {
         ...(isHighlights && rec.sourcePath ? { sourcePath: rec.sourcePath } : {}),
         ...(rec.mode === 'replace' && rec.replaceWorkId ? { replaceWorkId: rec.replaceWorkId } : {}),
         ...(rec.mode === 'keep-both' ? { forceNewId: true } : {}),
+        ...(rec.mode === 'normal' ? { sourceIsNew: true } : {}), // asked above, and once more before it is written
         onBeforeWrite: async (workMeta) => {
           if (controller.signal.aborted || rec.state !== 'reading') {
             throw makeAbortError();
@@ -1065,6 +1252,7 @@ export class ImportQueue extends EventEmitter {
         const { applyCalibreMetadata } = await import('./calibre.mjs');
         const updated = await applyCalibreMetadata(this.archiveDir, finalWork.id, rec.calibreMeta, {
           preserveExisting: rec.mode === 'replace',
+          coverLost: () => this._coverWaits(rec),
         });
         if (updated) finalWork = updated;
       }
@@ -1075,8 +1263,8 @@ export class ImportQueue extends EventEmitter {
       }
 
       // Once committed, notify the index, mark 'done', persist, and unlink staged file ONLY after persist succeeds.
-      const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
-      await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
+      // Only this book is named: to look through all of them for each one that comes takes longer the more there are.
+      await notifyArchiveChanged(this.archiveDir, res?.kind === 'highlights' ? ['notes'] : placesOf(finalWork)).catch(() => {});
 
       const oldStaged = rec.stagedPath;
       rec.state = 'done';
@@ -1088,11 +1276,13 @@ export class ImportQueue extends EventEmitter {
           placed: res.placed,
           waiting: res.waiting,
           duplicates: res.duplicates,
+          ...Object.fromEntries(['names', 'named', 'fromWaiting', 'noted', 'removed'].filter((k) => res[k]).map((k) => [k, res[k]])),
           works: res.works || [],
         };
       } else {
         rec.work = compactWorkSummary(finalWork);
         rec.highlights = undefined;
+        rec.marks = res?.marks; // of yours, when it was read in again: { moved, waiting }
       }
       rec.calibreMeta = null;
       rec.same = undefined;
@@ -1128,9 +1318,17 @@ export class ImportQueue extends EventEmitter {
           await this._persist();
           this._emitItem(rec);
         }
+      } else if (await this._waitsForDisk(rec)) {
+        rec.state = 'waiting';
+        await this._persist().catch(() => {});
+        this._emitItem(rec);
+      } else if (await this._takeNextFormat(rec, err)) {
+        rec.state = 'waiting';
+        await this._persist();
+        this._emitItem(rec);
       } else {
         rec.state = 'failed';
-        rec.error = formatImportError(err, rec.filename);
+        rec.error = rec.error || formatImportError(err, rec.filename);
         await this._persist();
         this._emitItem(rec);
       }
@@ -1146,16 +1344,24 @@ export class ImportQueue extends EventEmitter {
   }
 
   close() {
+    if (!this.closed && this.persistDirtyCount > 0) {
+      // Flush any debounced state changes from already-completed items before closing
+      this._persist({ allowWhenClosed: true }).catch(() => {});
+    }
     this.closed = true;
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
       this.persistTimer = null;
     }
+    clearTimeout(this.awayTimer);
+    this.awayTimer = null;
     this.dupIndex = null;
     if (this.activeAbort) {
       this.activeAbort.abort();
     }
     this.removeAllListeners();
+    const pending = [this.activeDonePromise, this.saveChain].filter(Boolean);
+    return pending.length > 0 ? Promise.allSettled(pending).then(() => {}) : Promise.resolve();
   }
 }
 
@@ -1171,11 +1377,38 @@ export function getImportQueue(archiveDir) {
   return q;
 }
 
+/**
+ * Resume persisted waiting/interrupted items in `.alexandria/import-queue.json` on server boot
+ * without instantiating a queue when no pending work exists on disk.
+ */
+export async function resumeImportQueueIfPending(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const queueFile = path.join(key, QUEUE_REL);
+  if (!(await fileExists(queueFile))) return false;
+  let needsLoad = false;
+  try {
+    const parsed = JSON.parse(await fs.readFile(queueFile, 'utf8'));
+    const items = parsed && Array.isArray(parsed.items) ? parsed.items : null;
+    if (!items) {
+      needsLoad = true;
+    } else {
+      needsLoad = items.some((r) => r && (r.state === 'waiting' || r.state === 'reading'));
+    }
+  } catch {
+    needsLoad = true;
+  }
+  if (!needsLoad) return false;
+  const q = getImportQueue(key);
+  await q.ensureLoaded();
+  return true;
+}
+
 export function closeImportQueue(archiveDir) {
   const key = path.resolve(archiveDir);
   const q = activeQueues.get(key);
   if (q) {
-    q.close();
     activeQueues.delete(key);
+    return q.close();
   }
+  return Promise.resolve();
 }

@@ -10,7 +10,7 @@ import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
 const FEW = 40; // pages of a place that are shown at once
-const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['agent-memory', 'Agents’ memory'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
+const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['words', 'Reader'], ['agent-memory', 'Agents’ memory'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
 const LEFT = /^(state\.json$|privacy\/|discoveries\/(settings\.json|usage\.jsonl)$)/; // what going back leaves as it is
 const dayOf = v => (v.auto ? v.day : iso(new Date(v.at)));
 const timeOf = v => dayOf(v) + 'T' + new Date(v.at).toTimeString().slice(0, 8);
@@ -23,9 +23,10 @@ export function named(f) {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
     return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
   }
-  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
+  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [/^\d+$/.test(stem) ? 'Chapter ' + Number(stem) : stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
   if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
   if (f.domain === 'agent-memory') return [agentName(parts[2]) || parts[2], stem];
+  if (f.domain === 'words') return ['Words you looked up', ''];
   if (/^book/.test(f.domain)) return [A.get(parts[1])?.title || parts[1], ''];
   return [stem, ''];
 }
@@ -36,17 +37,22 @@ function leftOf(paths) {
   const say = (n, one) => (n ? (n === 1 ? 'a ' + one : `${n} ${one}s`) : null);
   return [say(drafts, 'draft'), say(pages, 'page')].filter(Boolean).join(' and ');
 }
-/** Why a day did not come back. That all is as it was is said only when it is known. */
-function whyNot(e) {
-  const said = e.message || '', same = ' Everything is as it was.';
-  if (/stopped halfway/.test(said)) return 'It stopped halfway, and some pages are not back yet. Close Alexandria and open it again.';
-  if (e.status === 409 && /damaged/.test(said)) return 'A page of that day is damaged, so the day cannot be brought back.' + same;
-  if (e.status === 409 && /Another computer/.test(said)) return 'Another computer is still bringing a day back. Open Alexandria there first.';
-  if (e.status === 409 && /interrupted/.test(said)) return 'An earlier day has not finished coming back. Close Alexandria and open it again.';
-  return e.status ? 'It could not be brought back.' + same : 'Alexandria did not answer. Some pages may have come back.';
+const halfway = paths => { const left = leftOf(paths || []); return 'It stopped halfway' + (left ? `, and ${left} ${/^a \w+$/.test(left) ? 'is not as it was' : 'are not as they were'}.` : '.'); };
+/** How things stand after a day did not come back. That is asked for: the error does not know it. began: when the day was asked for.
+    done: it came back after all, and only its answer was lost. stuck: some of it has to be put back first. */
+async function standing(e, id, undo, began) {
+  const now = await api('GET', '/api/history/restore-status').catch(() => null), last = now?.lastReport, said = e.message || '', same = ' Everything is as it was.';
+  if (!now) return { says: 'Alexandria did not answer. Some pages may have come back.' };
+  if (now.pendingRecovery) return { stuck: true, says: e.status === 409 ? 'An earlier day has not finished coming back.' : halfway(last?.notPutBack) };
+  if (last?.endedIn === 'new' && last.snapshotId === id && Date.parse(last.at) > began - 1000) return { done: last };
+  if (now.elsewhere?.length) return { says: 'Another computer is still bringing a day back. Open Alexandria there first.' };
+  if (undo) return { says: 'It could not be undone. What was there is kept as a day of its own.' };
+  if (e.status === 409 && /damaged/.test(said)) return { says: 'A page of that day is damaged, so the day cannot be brought back.' + same };
+  if (e.status === 409 && /privacy choices/.test(said)) return { says: 'What you keep from agents cannot be read, and they could see a private page of that day.' + same };
+  return { says: 'It could not be brought back.' + same };
 }
-/** Pages of words can be read as they were; lists and settings of the app cannot. */
-const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
+/** Pages of words can be read as they were, and your marks in a book; lists and settings of the app cannot. */
+const read = f => (/\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain)) || f.domain === 'annotations';
 
 export function mount(main, route, ctx) {
   const head = h('header', { class: 'tw-head' }), text = h('div', { class: 'ad-text' });
@@ -63,34 +69,49 @@ export function mount(main, route, ctx) {
     days = got.days.filter(v => v.changed !== 0 || v.name).sort((a, b) => (timeOf(a) < timeOf(b) ? 1 : -1));
   };
 
-  /** Back to a day. id: a day, or what stood before the last one. */
-  async function restore(id, undo = false) {
-    const done = await api('POST', `/api/history/days/${encodeURIComponent(id)}/restore`, undo ? { undo } : { keepNewerFiles: true });
+  /** The page as the archive is now, whether a day came back or not. */
+  async function again() {
     kept.clear();
     await refresh([{ kind: 'notes' }, { kind: 'memory' }]).catch(e => console.error(e));
     if (!gone) await list().then(() => { if (!gone) { strip.set(items()); return show(strip.at() ?? days[0].id); } }).catch(e => console.error(e)); // the archive is as it should be, whatever the screen says
+    if (!gone && document.activeElement === document.body) (head.querySelector('button') || side.querySelector('.eg-list'))?.focus({ preventScroll: true });
+  }
+  /** Back to a day. id: a day, or what stood before the last one. Gives what the server says, or nothing when it did not work: then that is said. */
+  async function restore(id, undo = false) {
+    const began = Date.now();
+    let done = null, not = null;
+    try { done = await api('POST', `/api/history/days/${encodeURIComponent(id)}/restore`, undo ? { undo } : { keepNewerFiles: true }); }
+    catch (e) { console.error(e); not = await standing(e, id, undo, began); done = not.done || null; }
+    await again();
+    if (!done) toast(not.says, not.stuck ? 60000 : 8000, not.stuck ? { label: 'Put everything back', run: putBack } : null);
     return done;
   }
-  async function bringBack(v, button) {
-    if (busy) return;
-    busy = true; button.disabled = true; page.setAttribute('aria-busy', 'true');
-    const slow = setTimeout(() => { button.textContent = 'Bringing it back…'; }, 400);
-    try {
-      const { checkpointId, madePrivate = [], changedMeanwhile = [], booksNotBroughtBack = [], notKept = [] } = await restore(v.id), day = longDate(dayOf(v));
-      const but = [many(madePrivate, 'note stays', 'notes stay', 'closed to agents'), many(changedMeanwhile, 'page has', 'pages have', 'newer words and stays as it is', 'newer words and stay as they are'), many(booksNotBroughtBack, 'book stays', 'books stay', 'in the trash'), many(notKept, 'file was', 'files were', 'not kept from that day')].filter(Boolean);
-      toast([day + ' is back.', ...but].join(' '), 20000, checkpointId ? { label: 'Undo', run: async () => {
-        if (busy) return toast('Another day is on its way back. What was there before is kept as a day of its own.', 8000);
-        busy = true; page.setAttribute('aria-busy', 'true');
-        try {
-          toast('Going back…', 120000);
-          const { leftFiles: left = [] } = await restore(checkpointId, true);
-          toast(left.length ? `As it was, except ${leftOf(left)} you have changed since.` : 'As it was.', 6000);
-        } catch (e) { console.error(e); toast('It could not be undone. What was there is kept as a day of its own.', 6000); }
-        busy = false; page.removeAttribute('aria-busy');
-      } } : null);
-    } catch (e) { console.error(e); kept.clear(); toast(whyNot(e), 8000); if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } }
-    clearTimeout(slow); busy = false; page.removeAttribute('aria-busy');
+  const atWork = async (job) => { busy = true; page.setAttribute('aria-busy', 'true'); try { await job(); } finally { busy = false; page.removeAttribute('aria-busy'); } };
+  const wait = () => toast('Another day is on its way back. What was there before is kept as a day of its own.', 8000);
+  /** What stopped halfway goes back to what was there before it began. */
+  async function putBack() {
+    if (busy) return wait();
+    await atWork(async () => {
+      toast('Going back…', 120000);
+      const got = await api('POST', '/api/history/recover', {}).catch(e => (console.error(e), null));
+      await again();
+      if (!got || got.ok === false) toast(got ? halfway(got.notPutBack) : 'It could not be put back.', 60000, { label: 'Try again', run: putBack });
+      else toast(got.interrupted && got.endedIn === 'new' ? longDate(got.day) + ' is back.' : 'Everything is as it was before.', 6000);
+    });
   }
+  const bringBack = (v, button) => (busy ? null : atWork(async () => {
+    button.disabled = true;
+    const slow = setTimeout(() => { button.textContent = 'Bringing it back…'; }, 400), done = await restore(v.id);
+    clearTimeout(slow);
+    if (!done) { if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } return; }
+    const { checkpointId, madePrivate = [], changedMeanwhile = [], booksNotBroughtBack = [], notKept = [] } = done, day = longDate(dayOf(v));
+    const but = [many(madePrivate, 'note stays', 'notes stay', 'closed to agents'), many(changedMeanwhile, 'page has', 'pages have', 'newer words and stays as it is', 'newer words and stay as they are'), many(booksNotBroughtBack, 'book stays', 'books stay', 'in the trash'), many(notKept, 'file was', 'files were', 'not kept from that day')].filter(Boolean);
+    toast([day + ' is back.', ...but].join(' '), 20000, checkpointId ? { label: 'Undo', run: () => (busy ? wait() : atWork(async () => {
+      toast('Going back…', 120000);
+      const undone = await restore(checkpointId, true), left = undone?.leftFiles || [];
+      if (undone) toast(left.length ? `As it was, except ${leftOf(left)} you have changed since.` : 'As it was.', 6000);
+    })) } : null);
+  }));
 
   function row(f, v, before) {
     const [title, place] = named(f), is = f.status === 'removed-since' ? 'Gone' : 'Changed';

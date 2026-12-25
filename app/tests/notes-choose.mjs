@@ -1,0 +1,110 @@
+// Choosing in a note as in one text: on into the next paragraph by keyboard and with the mouse, or all of it, and what is
+// taken out, copied or written over is exactly that. Real keys and a real mouse; then many choices at random. The words are invented.
+import { openBare, equal, ok } from './helpers/bare.mjs';
+import { deeper } from '../ui/js/mind/indent.js';
+
+const t = await openBare(['css/shell.css', 'css/scale.css', 'css/mind.css']);
+const lay = async (text) => {
+  const p = await t.page({ body: '<div class="mind"><div id="d" class="scroller" style="width:620px;height:640px;overflow:auto"></div></div>' });
+  await p.evaluate(async (text) => {
+    const { sheet } = await import('/ui/js/mind/sheet.js'), { h } = await import('/ui/js/dom.js');
+    window.ctx = { link: (t, s) => h('span', { class: 'wl' }, s), tag: (t) => '#' + t, address: (u, kids) => h('a', { href: u }, kids), embed: (t) => h('span', { class: 'md-embed' }, 'E ' + t) };
+    window.lay = (text) => { window.s?.destroy(); window.now = text; window.s = sheet({ text, ctx, onChange: (x) => { window.now = x; } }); document.getElementById('d').replaceChildren(s.el); };
+    window.clip = (name, words) => { const data = new DataTransfer(); if (words) data.setData('text/plain', words); document.activeElement.dispatchEvent(new ClipboardEvent(name, { clipboardData: data, bubbles: true, cancelable: true })); return data.getData('text/plain'); };
+    lay(text);
+  }, text); return p;
+};
+const now = (p) => p.evaluate(() => now), chosen = (p) => p.evaluate(() => { const b = document.activeElement; return b.tagName === 'TEXTAREA' ? '«' + b.value.slice(b.selectionStart, b.selectionEnd) + '»' : getSelection().toString().trim().replace(/\s*\n\s*/g, ' / '); });
+// Presses in the middle of a word, or drags from one to another.
+const word = (p, s, end) => p.evaluate(async ([s, end]) => { for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame); /* a paragraph just drawn has its height by then */ const w = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT); for (let x = w.nextNode(); x; x = w.nextNode()) { const i = x.data.indexOf(s); if (i < 0) continue; const r = document.createRange(); r.setStart(x, i); r.setEnd(x, i + s.length); const b = r.getBoundingClientRect(); return { x: end ? b.right : b.left, y: b.top + b.height / 2 }; } }, [s, end]);
+const press = async (p, s, end = true) => { const at = await word(p, s, end); await p.mouse.click(at.x, at.y); };
+const drag = async (p, a, b) => { const x = a.x ? a : await word(p, a), y = await word(p, b, true); await p.mouse.move(x.x, x.y); await p.mouse.down(); await p.mouse.move((x.x + y.x) / 2, (x.y + y.y) / 2, { steps: 4 }); await p.mouse.move(y.x, y.y, { steps: 4 }); await p.mouse.up(); };
+const keys = async (p, ...l) => { for (const k of l) await p.keyboard.press(k); };
+const WATER = '## Water\n\nThe butt holds **two weeks** in June.\n\n- fill it\n- cover it\n\nAsk [[Leaf mould|the heap]] in August.\n';
+
+await Promise.all([
+  t.runner.check('by keyboard: Shift and an arrow go on into the next paragraph, Delete takes what is chosen, and one undo brings it back', async () => {
+    const p = await lay(WATER); await press(p, 'June'); equal(await chosen(p), '«»', 'you write in it');
+    await keys(p, 'Shift+End', 'Shift+ArrowRight', ...Array(4).fill('Shift+ArrowRight')); equal(await chosen(p), '. / fill', 'over the edge, and a letter with each press'); await keys(p, 'Delete'); equal(await now(p), '## Water\n\nThe butt holds **two weeks** in June it\n- cover it\n\nAsk [[Leaf mould|the heap]] in August.\n', 'joined');
+    await keys(p, 'Control+z'); equal(await now(p), WATER, 'undone');
+    await press(p, 'August'); await keys(p, 'Shift+Control+ArrowLeft', 'Shift+ArrowUp', 'Shift+ArrowUp', 'Shift+ArrowUp', 'Shift+ArrowUp', 'Shift+ArrowUp', 'Shift+Control+Home'); equal(await chosen(p), 'Water / The butt holds two weeks in June. / fill it / cover it / Ask the heap in August', 'up to the top');
+    await keys(p, 'Shift+Control+End'); equal(await chosen(p), '.', 'and down to the end from where it began'); await keys(p, 'ArrowRight'); await p.keyboard.type(' Or not.'); equal(await now(p), WATER.replace('August.', 'August. Or not.'), 'an arrow leaves it, and you write on there');
+  }),
+  t.runner.check('all of a note, and part of it, is written over by a letter, and stays as it was by one undo', async () => {
+    const p = await lay('---\ntags: a\n---\n' + WATER); await press(p, 'June'); await keys(p, 'Control+a'); equal((await chosen(p)).replace(/ \/ /g, ' '), 'Water The butt holds two weeks in June. fill it cover it Ask the heap in August.', 'all of it');
+    await p.keyboard.type('New'); equal(await now(p), '---\ntags: a\n---\nNew\n', 'what stands above the page stays'); await keys(p, 'Control+z', 'Control+z', 'Control+z', 'Control+z'); equal(await now(p), '---\ntags: a\n---\n' + WATER, 'undone');
+    await press(p, 'two', false); await keys(p, 'Shift+ArrowDown', 'Shift+ArrowDown'); await p.keyboard.type('x'); ok(/^The butt holds (\*\*)?x/m.test(await now(p)) && !/fill/.test(await now(p)), 'from the middle: ' + (await now(p))); await keys(p, 'Control+z'); equal(await now(p), '---\ntags: a\n---\n' + WATER, 'undone too');
+  }),
+  t.runner.check('with the mouse: out of the paragraph you write in, or on the page as it stands; letters are keys there, and Delete takes it', async () => {
+    const p = await lay(WATER), butt = await word(p, 'butt'); await press(p, 'holds'); await drag(p, butt, 'cover'); equal(await chosen(p), 'butt holds two weeks in June. / fill it / cover', 'from one into another'); await keys(p, 'Backspace'); equal(await now(p), '## Water\n\nThe  it\n\nAsk [[Leaf mould|the heap]] in August.\n', 'taken'); await keys(p, 'Control+z'); equal(await now(p), WATER, 'undone'); await keys(p, 'Escape');
+    await drag(p, 'Water', 'August'); await p.keyboard.type('x'); equal(await now(p), WATER, 'a letter is a key while you read'); await keys(p, 'Delete'); equal(await now(p), '.\n', 'and Delete takes it'); await p.keyboard.type('So'); equal(await now(p), 'So.\n', 'you write where it was'); await keys(p, 'Control+z', 'Control+z', 'Control+z'); equal(await now(p), WATER, 'undone');
+    const at = await word(p, 'holds', true); await press(p, 'butt', false); await p.keyboard.down('Shift'); await p.mouse.click(at.x, at.y); await p.keyboard.up('Shift'); equal(await chosen(p), '«butt holds»', 'Shift and a press, in the same one'); await keys(p, 'Escape'); await press(p, 'butt', false); const to = await word(p, 'fill', true); await p.keyboard.down('Shift'); await p.mouse.click(to.x, to.y); await p.keyboard.up('Shift'); equal(await chosen(p), 'butt holds two weeks in June. / fill', 'and in another');
+  }),
+  t.runner.check('cut, copy and paste carry the Markdown, whole signs and all', async () => {
+    const p = await lay(WATER); await press(p, 'June'); await keys(p, 'Shift+Home', 'Shift+Control+ArrowLeft'); await keys(p, 'Escape'); await drag(p, 'weeks', 'fill');
+    equal(await p.evaluate(() => clip('copy')), '**weeks** in June.\n\n- fill', 'bold stays bold'); equal(await p.evaluate(() => clip('cut')), '**weeks** in June.\n\n- fill', 'cut'); equal(await now(p), '## Water\n\nThe butt holds **two**  it\n- cover it\n\nAsk [[Leaf mould|the heap]] in August.\n', 'and gone'); await keys(p, 'Control+z');
+    await drag(p, 'heap', 'August'); equal(await p.evaluate(() => clip('copy')), '[[Leaf mould|the heap]] in August', 'a link goes whole'); await p.evaluate(() => clip('paste', 'my\r\nneighbour')); equal(await now(p), WATER.replace('[[Leaf mould|the heap]] in August', 'my\nneighbour'), 'pasted over it');
+    const T = 'One.\n\n| a | b |\n| --- | --- |\n| c | d |\n\nTwo.\n\n```\nx = 1\n```\n\nThree.'; await p.evaluate((t) => lay(t), T); await drag(p, 'One', 'c'); await keys(p, 'Delete'); equal(await now(p), 'Two.\n\n```\nx = 1\n```\n\nThree.', 'a table goes whole');
+  }),
+  t.runner.check('Tab sets an item of a list in and Shift Tab out, with what hangs on it; Escape and Tab leave the page', async () => {
+    const p = await lay('1. one\n2. two\n   - deep\n3. three\n\nEnd'); await press(p, 'two'); await keys(p, 'Tab'); equal(await now(p), '1. one\n   1. two\n      - deep\n3. three\n\nEnd', 'in'); await p.keyboard.type('!'); await keys(p, 'Tab'); equal(await now(p), '1. one\n   1. two!\n      - deep\n3. three\n\nEnd', 'no further than under the one above, and the caret stays');
+    await keys(p, 'Shift+Tab', 'Control+z', 'Control+z', 'Control+z'); equal(await now(p), '1. one\n2. two\n   - deep\n3. three\n\nEnd', 'each undone'); ok(await p.evaluate(() => document.activeElement.className.includes('md-edit')), 'and you are still in it'); await keys(p, 'Escape', 'Tab'); ok(await p.evaluate(() => !document.activeElement.className.includes('md-edit')), 'and out');
+    await press(p, 'End'); await keys(p, 'Tab'); equal(await now(p), '1. one\n2. two\n   - deep\n3. three\n\nEnd', 'elsewhere Tab goes on');
+  }),
+  t.runner.check('the properties above a note are never chosen with its words, by keyboard or with the mouse', async () => {
+    const T = '---\n# only a comment\n---\n\nFirst line.\n\nSecond line.\n', p = await lay(T); await press(p, 'Second', false); await keys(p, 'Shift+Control+Home'); equal(await chosen(p), 'First line.', 'up to the top'); await keys(p, 'Delete'); equal(await now(p), '---\n# only a comment\n---\n\nSecond line.\n', 'they stay'); await keys(p, 'Control+z'); equal(await now(p), T, 'undone'); await keys(p, 'Escape');
+    await press(p, 'First'); await keys(p, 'Shift+ArrowUp', 'Shift+ArrowUp', 'Delete'); equal(await now(p), T.replace('First', ''), 'no further than the first line'); await p.evaluate((t) => lay(t), T.replace('# only a comment', 'tags: garden')); const from = await word(p, 'Second'), top = await p.locator('.sheet').boundingBox(); await press(p, 'Second', false);
+    await p.mouse.move(from.x, from.y); await p.mouse.down(); await p.mouse.move(from.x, from.y - 20, { steps: 3 }); await p.mouse.move(top.x + 2, top.y + 2, { steps: 5 }); await p.mouse.up(); await keys(p, 'Delete'); equal(await now(p), '---\ntags: garden\n---\n\nSecond line.\n', 'with the mouse too');
+  }),
+  t.runner.check('a formula and an embedded note go whole, also when they were drawn anew; a table alone in a note goes by Ctrl A; a link keeps its address', async () => {
+    const T = 'Before $x^2 + y^2$ after.\n\nThen ![[Heap]] and on.\n', p = await lay(T), into = async (s, sel) => { const a = await word(p, s), b = await p.locator('.sheet ' + sel).boundingBox(); await p.mouse.move(a.x, a.y); await p.mouse.down(); await p.mouse.move(b.x + b.width / 2 - 2, b.y + b.height / 2, { steps: 5 }); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.up(); };
+    await into('Before', '.md-math'); equal(await p.evaluate(() => clip('copy')), 'Before $x^2 + y^2$', 'into the middle of a formula'); await into('Then', '.md-embed'); equal(await p.evaluate(() => clip('copy')), 'Then ![[Heap]]', 'and of a note');
+    await p.evaluate(() => { const x = document.createElement('div'); x.className = 'md-embed'; x.textContent = 'Two winters in the bin'; document.querySelector('.sheet .md-embed').replaceWith(x); getSelection().removeAllRanges(); }); await into('Then', '.md-embed'); equal(await p.evaluate(() => clip('copy')), 'Then ![[Heap]]', 'drawn anew'); await keys(p, 'Delete'); equal(await now(p), T.replace('Then ![[Heap]]', ''), 'taken');
+    await p.evaluate(() => lay('| a | b |\n| --- | --- |\n| c | d |\n')); await p.evaluate(() => s.el.focus()); await keys(p, 'Control+a'); equal(await p.evaluate(() => clip('copy')), '| a | b |\n| --- | --- |\n| c | d |', 'a table'); await keys(p, 'Delete'); equal((await now(p)).trim(), '', 'gone');
+    const L = 'See https://a.example [important](https://b.example/secret) end.'; await p.evaluate((t) => lay(t), L); await p.evaluate(() => { const [a, b] = document.querySelectorAll('.sheet a'), r = getSelection(); s.el.focus(); r.setBaseAndExtent(a.nextSibling, 0, b.previousSibling, b.previousSibling.length); }); await keys(p, 'Delete'); equal(await now(p), L.replace('example [', 'example['), 'the space goes, the address stays');
+    await p.evaluate(() => { lay('So $x^2$ is not $y^2$.'); const [a, b] = document.querySelectorAll('.sheet .md-math'), r = getSelection(); s.el.focus(); r.setBaseAndExtent(a.nextSibling, 0, b.previousSibling, b.previousSibling.length); }); await keys(p, 'Delete'); equal(await now(p), 'So $x^2$ $y^2$.', 'two formulas stay two');
+    await p.evaluate(() => { lay('One.\n\n---\n\nTwo.\n\n---'); const [one] = document.querySelectorAll('.sheet > p'), r = getSelection(); s.el.focus(); r.setBaseAndExtent(one.firstChild, 0, one.firstChild, 4); }); await keys(p, 'Delete', 'Escape'); equal([await now(p), await p.locator('.sheet > p').count()], ['\n---\n\nTwo.\n\n---', 1], 'a line across the page is no beginning of properties');
+    for (const [src, left] of [['\uFEFFOne.\n\nTwo.', '\uFEFFTwo.'], ['\uFEFFOne.\n\n---\n\nTwo.', '\uFEFF\n---\n\nTwo.']]) { await p.evaluate((x) => { lay(x); const [one] = document.querySelectorAll('.sheet > p'), r = getSelection(); s.el.focus(); r.setBaseAndExtent(one.firstChild, 0, one.firstChild, 4); }, src); await keys(p, 'Delete', 'Escape'); equal(await now(p), left, 'the sign a file begins with is no paragraph'); }
+    await p.evaluate(() => { lay('**one *two three* four** five'); const [em] = document.querySelectorAll('.sheet em'), b = em.nextSibling, r = getSelection(); s.el.focus(); r.setBaseAndExtent(em.firstChild, 4, b, b.length); }); await keys(p, 'Delete'); equal(await now(p), '**one *two***  five', 'signs in signs are closed in their order');
+    const set = (text, at, back) => deeper(text, text.indexOf(at), text.indexOf(at), back).words; equal([set('- one\n- two\n\n  - child\n\nEnd', 'two'), set('- one\n  - two\n\t- deep', 'two', true)], ['  - two\n\n    - child', '- two\n  - deep'], 'what hangs on an item goes along, over an empty line and past a tab');
+  }),
+  t.runner.check('a link by a name leaves the words beside it, and what is left of a heading keeps the line under it', async () => {
+    const L = 'First one has [a link][1] and trailing words.\n\nSecond one starts [here][1] now.\n\n[1]: https://example.org/one\n', p = await lay(L);
+    await drag(p, 'trailing', 'Second'); await keys(p, 'Delete'); equal(await now(p), L.replace('trailing words.\n\nSecond', ''), 'above'); await keys(p, 'Control+z', 'Escape'); equal(await now(p), L, 'undone');
+    await drag(p, 'words', 'starts'); await keys(p, 'Delete'); equal(await now(p), L.replace('words.\n\nSecond one starts', ''), 'below');
+    for (const [text, a, b, want] of [['My Setext\n=========\n\nBody.\n', 'Setext', 'Setext', 'My \n=========\n\nBody.\n'], ['My Setext\n---\n\nBody.\n', 'My', 'Setext', 'Body.\n'], ['# Top line\n\nMy Setext\n===\n\nBody.\n', 'line', 'My', '# Top  Setext\n\nBody.\n'], ['> Its words\n>\n> My Setext\n> ===\n\nBody.\n', 'Setext', 'Setext', '> Its words\n>\n> My \n> ===\n\nBody.\n'], ['Top line.\n\nMy Setext\n===\n\nBody.\n', 'line', 'Setext', 'Top \n\nBody.\n']]) { await p.evaluate((t) => lay(t), text); await drag(p, a, b); await keys(p, 'Delete'); equal((await now(p)).replace(/^\n+/, '\n'), want, JSON.stringify([text, a])); }
+  }),
+  t.runner.check('what is copied from behind a heading leaves the line under it there', async () => {
+    const p = await lay('');
+    for (const line of ['===', '---']) equal(await p.evaluate(async (line) => { await lay('My Setext\n' + line + '\n\nThe body.\n'); const s = document.querySelector('.sheet'), [a, b] = ['h2, h3', 'p'].map((x) => { const w = document.createTreeWalker(s.querySelector(x), NodeFilter.SHOW_TEXT); return w.nextNode(); }), data = new DataTransfer(); s.focus(); getSelection().setBaseAndExtent(a, a.length, b, 3); s.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })); return data.getData('text/plain').trim(); }, line), 'The', line);
+  }),
+  t.runner.check('two thousand choices at random: what goes is what was chosen, what is copied is the same, and undo is exact', async () => {
+    const p = await lay(''), out = await p.evaluate(async ([seed, many]) => {
+      const { sheet } = await import('/ui/js/mind/sheet.js'), { lettersIn } = await import('/ui/js/mind/places.js');
+      const rnd = (n) => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return Math.floor(((t ^ (t >>> 14)) >>> 0) / 4294967296 * n); }, pick = (l) => l[rnd(l.length)];
+      let w = 0; const word = () => { let n = ++w, s = ''; do { s += 'bdfgklmnprst'[n % 12] + 'aeiou'[n % 5]; n = Math.floor(n / 12); } while (n); return s; }, some = (n) => Array.from({ length: 1 + rnd(n) }, word).join(' ');
+      const bit = () => pick([() => some(3), () => some(3), () => '**' + some(3) + '**', () => '*' + some(2) + '*', () => '==' + some(2) + '==', () => '~~' + some(2) + '~~', () => '**' + some(1) + ' *' + some(2) + '* ' + some(1) + '**', () => '`' + some(2) + '`', () => '[[' + word() + ']]', () => `[[F/${word()}|${some(2)}]]`, () => `[${some(2)}](https://a.b/c)`, () => 'https://www.a.b/' + word(), () => '#t' + word(), () => '![[' + word() + ']]', () => '$x^2$', () => `[${some(2)}][1]`, () => `<u>${some(2)}</u>`, () => `<b>${some(2)}</b>`, () => `<del>${some(1)}</del>`, () => '&amp;'])();
+      const line = () => Array.from({ length: 1 + rnd(4) }, bit).join(' ');
+      const block = () => pick([line, line, line, () => line() + '\n' + line(), () => '#'.repeat(1 + rnd(3)) + ' ' + some(3), () => some(3) + '\n' + pick(['===', '---']), () => { let d = 0; return Array.from({ length: 1 + rnd(4) }, (_, i) => { d = i ? Math.max(0, Math.min(d + 1, d - 1 + rnd(3))) : 0; return '  '.repeat(d) + '- ' + pick(['', '', '[ ] ', '[x] ']) + line(); }).join('\n'); }, () => Array.from({ length: 2 + rnd(3) }, (_, i) => `${i + 1}. ${line()}`).join('\n'), () => '> ' + line() + '\n> ' + line(), () => '> [!note] ' + some(2) + '\n> ' + line(), () => '```\n' + some(3) + '\n' + some(2) + '\n```', () => '| a | b |\n| --- | --- |\n| ' + word() + ' | ' + word() + ' |', () => '---', () => '$$\nx\n$$'])();
+      const d = document.getElementById('d'), log = [], BY = '[1]: https://a.b/d'; let ops = 0;
+      while (ops < many && log.length < 3) {
+        const src = Array.from({ length: 1 + rnd(6) }, block).join('\n\n').replace(/^(?=---\n[^]*\n---(\n|$))/, 'So:\n\n' /* or they are its properties */).replace(/^(?=[^]*\]\[1\])([^]*)$/, '$1\n\n' + BY) + pick(['', '\n']); let now = src; const s = sheet({ text: src, ctx, onChange: (x) => { now = x; } }); d.replaceChildren(s.el);
+        for (let k = 0; k < 3; k++) {
+          s.close(); const was = s.text(), all = lettersIn(s.el), nodes = [], walk = document.createTreeWalker(s.el, NodeFilter.SHOW_TEXT); for (let x = walk.nextNode(); x; x = walk.nextNode()) if (x.data.trim()) nodes.push(x); if (!nodes.length) break;
+          const a = pick(nodes), b = pick(nodes), i = rnd(a.length + 1), j = rnd(b.length + 1); s.el.focus(); getSelection().setBaseAndExtent(a, i, b, j); dispatchEvent(new PointerEvent('pointerup')); if (getSelection().isCollapsed) continue;   // what can only go whole is chosen whole by then
+          const r = getSelection().getRangeAt(0), at = (node, off) => { const c = document.createRange(); c.setStart(node, off); let n = 0; for (const x of all.runs) { if (x.node === node) return x.n + x.at.filter((y) => y < off).length; if (x.node.nodeType === 1 && x.node.contains(node)) return x.n + (off === 0 ? 0 : off === node.length ? 1 : NaN); /* never in the middle of one */ const text = x.node.nodeType === 3, up = text ? x.node : x.node.parentNode, after = text ? x.node.length : [...up.childNodes].indexOf(x.node) + 1; if (c.comparePoint(up, after) > 0) return n; n = x.n + x.at.length; } return n; };
+          const n1 = at(r.startContainer, r.startOffset), n2 = at(r.endContainer, r.endOffset), data = new DataTransfer(); s.el.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })); const copied = data.getData('text/plain');
+          s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })); ops++; const open = s.isOpen(); s.close(); const got = lettersIn(s.el).text, res = s.text(); let why = '';
+          if (res === was) { if (n2 > n1 && open) why = 'nothing went'; }
+          else { const named = /\]\[1\]/, lost = named.test(was) && !res.includes('\n' + BY); /* without its address a link is words */ if (!lost && got !== all.text.slice(0, n1) + all.text.slice(n2) && !/[^\s(]https:\/\/www|https:\/\/www\.a\.b\/\w*[^\w\s]|\[!note\] *\n/.test(res)) why = 'other letters went'; /* joined to an address, words are part of it; and a note without a title is called by its kind */ const more = named.test(copied) && !copied.includes('\n' + BY) ? '\n\n' + BY : '', c = sheet({ text: copied + more, ctx, onChange() {} }), cl = lettersIn(c.el).text; c.destroy(); if (cl !== all.text.slice(n1, n2) + (more && BY.replace(' https://', ''))) why ||= 'copied otherwise'; if (/\n{4}/.test(res)) why ||= 'a gap is left'; }
+          if (res !== was) { s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })); if (s.text() !== was || now !== was) why ||= 'undo'; }
+          if (why) { log.push({ why, was, chosen: all.text.slice(n1, n2), copied, res }); break; }
+        }
+        s.destroy();
+      }
+      return { ops, log };
+    }, [Number(process.env.SEED) || 1, Number(process.env.MANY) || 2000]);
+    ok(!out.log.length, `after ${out.ops}: ` + out.log.map((l) => JSON.stringify(l)).join('\n'));
+  }),
+]);
+await t.finish();

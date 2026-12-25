@@ -619,6 +619,22 @@ try {
   });
 
   // 2. Two-column reading order
+  await check('a heading at the top of a page is not run into the sentence before it', async () => {
+    const lines = (texts) => texts.map((text, i) => ({ text, yTop: 90 + i * 14 }));
+    const filler = Array.from({ length: 20 }, (_, i) => `The binder set the pages in their order for line ${i} of the day`);
+    const headed = async (last) => {
+      const buf = buildPdf({ pages: [{ ops: lines(['Chapter 1: The Press', ...filler, last]) }, { ops: lines(['Chapter 2: The Bindery', 'The second part begins here with other matters and goes on', ...filler]) }, { ops: lines([...filler, 'The end.']) }] });
+      const res = await importPdfBuffer(tmpDir, buf, 'headed.pdf', { keepBoth: true });
+      const dir = path.join(tmpDir, 'books', res.work.id, 'text');
+      const blocks = [];
+      for (const f of (await fs.readdir(dir)).sort()) blocks.push(...JSON.parse(await fs.readFile(path.join(dir, f), 'utf8')).blocks);
+      return blocks.some((b) => b.text === 'Chapter 2: The Bindery');
+    };
+    for (const last of ['and so the work was done.', 'and so the work was done.12', 'and so the work was done. [12]', 'from the Essays of Montaigne']) assert.ok(await headed(last), `run in after "${last}"`);
+    // A sentence that goes on over the page keeps what it says.
+    for (const last of ['The binder set the pages in their order as the reader will find told in', 'as told in']) assert.ok(!(await headed(last)), `cut off after "${last}"`);
+  });
+
   await check('two-column PDF: reads full-width top, complete left column, complete right column, full-width bottom', async () => {
     const buf = buildTwoColumnPdf();
     const res = await importPdfBuffer(tmpDir, buf, 'two-col.pdf');

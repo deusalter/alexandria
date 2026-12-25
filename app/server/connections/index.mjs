@@ -55,6 +55,9 @@ export function isContestAnswerInFlight(archiveDir, discoveryId) {
 /**
  * Abort any active `lookForDiscovery` runs for an archive (for example when you turn mode Off).
  */
+/** Why nothing is sent before you have said yes to this agent, or when it has become more than you said yes to. */
+export const NOT_ASKED = 'You have not said yes to this yet.';
+
 export function abortActiveLooks(archiveDir, reason = 'Discoveries were turned off.') {
   const key = path.resolve(archiveDir);
   const set = activeLookControllers.get(key);
@@ -62,6 +65,25 @@ export function abortActiveLooks(archiveDir, reason = 'Discoveries were turned o
   for (const entry of [...set]) {
     entry.reason = reason;
     try { entry.ac.abort(); } catch {}
+  }
+}
+
+/** Runs `fn({ signal, reason })` as a look that `abortActiveLooks` can stop; `reason()` says why it did. */
+export async function withLook(archiveDir, signal, fn) {
+  const key = path.resolve(archiveDir);
+  const entry = { ac: new AbortController(), reason: null };
+  if (!activeLookControllers.has(key)) activeLookControllers.set(key, new Set());
+  activeLookControllers.get(key).add(entry);
+  const onAbort = () => entry.ac.abort();
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await fn({ signal: entry.ac.signal, reason: () => entry.reason });
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    const all = activeLookControllers.get(key);
+    all?.delete(entry);
+    if (all?.size === 0) activeLookControllers.delete(key);
   }
 }
 
@@ -89,7 +111,7 @@ function markPairError(archiveDir, pairKey) {
   }
 }
 
-function isBroadContainerRef(ref) {
+export function isBroadContainerRef(ref) {
   if (typeof ref !== 'string') return false;
   const r = ref.trim();
   if (r.startsWith('w-')) return true;
@@ -1004,6 +1026,8 @@ export async function updateDiscoverySettings(archiveDir, patch = {}, opts = {})
   const updated = await storeUpdateDiscoverySettings(archiveDir, patch, opts);
   if (updated.mode === 'off') {
     abortActiveLooks(archiveDir, 'Discoveries were turned off.');
+  } else if ('agent' in patch && updated.asks) {
+    abortActiveLooks(archiveDir, NOT_ASKED);
   }
   return updated;
 }

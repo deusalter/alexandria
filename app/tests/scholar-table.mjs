@@ -104,6 +104,7 @@ async function startServer(archiveDir) {
     baseUrl,
     token,
     reqJson,
+    server: srv.server,
     close: () => srv.close(),
   };
 }
@@ -353,6 +354,18 @@ await check('Agent proposal preview, privacy exclusions, verbatim verification, 
       });
       assert.equal(exclRun.json.excluded, 1);
       assert.equal(runnerCalledForExcluded, false, 'Excluded book is never sent to agent');
+
+      // Whoever asks and goes away at once has asked no agent
+      let askedForNobody = 0;
+      setTableProposalRunner(async () => { askedForNobody += 1; return '{"found":false}'; });
+      srv.server.once('request', (req) => req.once('end', () => req.socket.destroy()));
+      await assert.rejects(fetch(`${srv.baseUrl}/api/scholar/projects/${proj.id}/table/propose`, {
+        method: 'POST',
+        headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ agent: 'claude', confirm: true, cells: [{ rowKey: 'w-phaedrus', questionId: q2.id }] }),
+      }));
+      await srv.server._waitForMutations();
+      assert.equal(askedForNobody, 0, 'nobody waits for this answer');
 
       // Stopping mid-run via POST .../stop preserves cell 1 saved before stop and skips remaining cells
       let calls = 0;

@@ -35,8 +35,8 @@ export function checkList(host) {
       else if (keys) list.querySelector('.word')?.focus({ preventScroll: true });
     } catch (e) {
       if (button) button.disabled = false;
-      if (e.status === 409) { draw(all(e.data)); toast('It has just changed. Look again.', 6000); }
-      else toast('Not done. Try again.');
+      if (e.status === 409 && e.data?.items) { draw(all(e.data)); toast('It has just changed. Look again.', 6000); }
+      else toast(e.status === 507 ? e.message : 'Not done. Try again.', 8000);
       if (keys) list.querySelector('.word')?.focus({ preventScroll: true });
     }
     busy = false;
@@ -56,26 +56,36 @@ export function checkList(host) {
     ? h('a', { class: 'word', href: it.fix.href }, it.fix.label)
     : h('button', { type: 'button', class: 'word', onclick: e => send({ id: it.id }, e.currentTarget, e.detail === 0) }, it.fix.label));
 
-  const line = (name, problem, where, what, title) => h('div', { class: 'set-line' }, name,
+  // What may have been taken away on purpose can be left so.
+  const leave = group => (group.every(it => it.leave)
+    ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id), leave: true }, e.currentTarget, e.detail === 0) }, group.length === 1 ? group[0].leave : 'Leave them')
+    : null);
+
+  // A long title takes two lines at most; the whole of it is in its tooltip.
+  const name = (tag, props, text) => h(tag, { title: text, ...props }, h('span', { class: 'set-two' }, text));
+
+  const line = (named, problem, where, what, title) => h('div', { class: 'set-line' }, named,
     h('div', { class: 'set-what' }, h('div', { class: 'set-wrong-said', title }, problem ? h('span', null, problem) : null, where ? h('span', { class: 'set-path set-soft' }, where) : null), what));
 
-  // Under a line that has already said what is wrong, it is not said again.
+  // Under a heading that says what is wrong, it is not said again.
   const row = (it, said = true) => line(
-    it.href && it.code !== 'alone' ? h('a', { class: 'set-name word', href: it.href }, called(it)) : h('span', { class: 'set-name' }, called(it)),
-    said ? it.problem : null, it.code === 'restore' ? null : it.target || it.file, action(it), it.detail || null);
+    it.href && it.code !== 'alone' ? name('a', { class: 'set-name word', href: it.href }, called(it)) : name('span', { class: 'set-name' }, called(it)),
+    [said || it.code === 'book' ? it.problem : null, it.lost].filter(Boolean).join(' ') || null, it.code === 'restore' ? null : it.target || it.file, it.leave ? h('div', { class: 'set-wrong-acts' }, action(it), leave([it])) : action(it), it.detail || null);
 
-  const together = group => (group.every(it => it.fix.kind === 'bring' || it.fix.kind === 'restore')
+  const together = group => (group.every(it => ['bring', 'restore', 'book'].includes(it.fix.kind))
     ? h('button', { type: 'button', class: 'word', onclick: e => send({ ids: group.map(it => it.id) }, e.currentTarget, e.detail === 0) }, group.every(it => it.fix.mend) ? 'Mend all' : 'Bring all back')
     : null);
 
   function rows() {
     const kinds = new Map();
-    for (const it of items) kinds.set(it.code, [...(kinds.get(it.code) || []), it]);
-    return [...kinds].flatMap(([code, group]) => {
-      if (group.length <= MANY) return group.map(it => row(it));
-      const shown = open.has(code);
-      const more = h('button', { type: 'button', class: 'word', 'aria-expanded': String(shown), 'data-code': code, onclick: () => { if (!open.delete(code)) open.add(code); draw(items); } }, shown ? 'Fold away' : 'Show');
-      return [line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} files`), group[0].many || group[0].problem, null, h('div', { class: 'set-wrong-acts' }, together(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
+    for (const it of items) kinds.set(it.head || it.code, [...(kinds.get(it.head || it.code) || []), it]);
+    const headed = [...kinds.values()].some(group => group.length > 1);
+    return [...kinds].flatMap(([kind, group]) => {
+      const head = headed && group[0].head ? [h('h2', null, group[0].head)] : [];
+      if (group.length <= MANY) return [...head, ...group.map(it => row(it, !head.length))];
+      const shown = open.has(kind);
+      const more = h('button', { type: 'button', class: 'word', 'aria-expanded': String(shown), 'data-code': kind, onclick: () => { if (!open.delete(kind)) open.add(kind); draw(items); } }, shown ? 'Fold away' : 'Show');
+      return [...head, line(h('span', { class: 'set-name' }, `${group.length.toLocaleString()} ${group[0].code === 'book' ? 'books' : 'files'}`), null, null, h('div', { class: 'set-wrong-acts' }, together(group), leave(group), more)), ...(shown ? group.map(it => row(it, false)) : [])];
     });
   }
 

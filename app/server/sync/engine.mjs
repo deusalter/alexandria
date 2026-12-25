@@ -11,11 +11,14 @@ import {
   moveToTrash,
   renameWithRetry,
   safeResolve,
+  stillHolds,
+  untilKept,
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { createVersionSnapshot } from '../manuscripts/versions.mjs';
-import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { manuscriptMetaPath, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import {
   canonicalPathKey,
   checkPortableFilename,
@@ -27,14 +30,18 @@ import {
   normalizeNfcPath,
   parseConflictFilename,
 } from './names.mjs';
+import { madeOf, settleMade } from './made.mjs';
 import { copyIn } from './pages.mjs';
-import { unfinishedPair } from '../check/scan.mjs';
 import {
   mergeGitConflictedJsonl,
   mergeJsonlContent,
   mergeStateJson,
   splitMark,
 } from './merge.mjs';
+import { removedFrom } from './removed.mjs';
+import { RULES_REL, settleRules } from './rules.mjs';
+import { withArchiveLock } from '../memory/lock.mjs';
+import { rulesChanged } from '../memory/rules-changed.mjs';
 
 // An app says that it is there when it starts and when you write, not by the clock: in a synced folder every saying is sent
 // to your other computers, and an app left open would go on saying it all day.
@@ -58,6 +65,9 @@ const USER_SCAN_ROOTS = [
   'scholar',
   'summons',
   'templates',
+  'errands',
+  'compositions',
+  'mornings',
 ];
 
 const TEXT_EXTENSIONS = new Set([
@@ -248,19 +258,15 @@ export async function inspectFileIntegrity(filePath, fileName, preStat = null) {
   }
 
   if (ext === '.jsonl' && buf.length > 0) {
-    const trimmedEnd = text.replace(/\r\n/g, '\n').trimEnd();
-    if (trimmedEnd.length > 0) {
-      const lastNl = trimmedEnd.lastIndexOf('\n');
-      const lastLine = lastNl === -1 ? trimmedEnd : trimmedEnd.slice(lastNl + 1);
-      try {
-        JSON.parse(lastLine);
-      } catch {
-        return { status: 'incomplete', reason: 'JSONL file ends with an incomplete record (still syncing).', stat };
-      }
-    }
+    if (endsInHalfALine(text)) return { status: 'incomplete', reason: 'JSONL file ends with an incomplete record (still syncing).', stat };
   }
 
   return { status: 'ok', text, buf, stat };
+}
+
+function endsInHalfALine(text) {
+  const last = text.replace(/^\uFEFF/, '').trimEnd().split('\n').at(-1);
+  try { if (last) JSON.parse(last); return false; } catch { return true; }
 }
 
 /**
@@ -683,6 +689,18 @@ export async function reconcileSyncArchive(
         const cls = classifyArchiveFile(primaryRel);
 
         const conflictInfo = await inspectFileIntegrity(fullPath, name, st);
+        if (conflictInfo.status === 'missing') continue; // put away since, with another one
+        // What agents made is settled without a question (`made.mjs`).
+        if (madeOf(primaryRel) && conflictInfo.status === 'ok' && (autoMerge || conflictInfo.binary)) {
+          const done = await settleMade(base, primaryRel, { copyAbs: fullPath }).catch(() => false);
+          if (done && !conflictInfo.binary) {
+            fileCheckCache.delete(primaryRel);
+            autoMerged += 1;
+            mergedRelPaths.push(primaryRel);
+          }
+          if (done === false) incomplete.push({ relPath, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+          if (done !== null) continue;
+        }
         if (conflictInfo.status === 'incomplete') {
           incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: conflictInfo.reason });
           continue;
@@ -727,15 +745,27 @@ export async function reconcileSyncArchive(
           continue;
         }
 
+        // What you closed to agents on either computer is closed (`rules.mjs`): never a choice between the two.
+        if (primaryRel === RULES_REL && autoMerge && conflictInfo.status === 'ok' && conflictInfo.json) {
+          if ((await writeJoinedRules(base)) && !(await safeStat(fullPath))) {
+            autoMerged += 1;
+            mergedRelPaths.push(primaryRel);
+          } else {
+            incomplete.push({ relPath: primaryRel, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+          }
+          continue;
+        }
+
         // Record-level merge for append-only `.jsonl` files (notes/*.jsonl, agent memory, logs).
         if (cls.isAppendOnlyJsonl && conflictInfo.status === 'ok') {
-          const primaryRaw = primaryInfo && primaryInfo.text ? primaryInfo.text : '';
-          const conflictRaw = conflictInfo.text || '';
-          const res = mergeJsonlContent(primaryRaw, conflictRaw, { domain: cls.domain });
+          const merge = async (raw) => mergeJsonlContent(raw || '', conflictInfo.text || '', { domain: cls.domain, removed: await removedFrom(base, primaryRel) });
+          const seen = primaryInfo?.text ?? null;
+          const res = await merge(seen);
           if (res.recordConflicts.length === 0) {
             if (autoMerge) {
-              if (res.changed || !primaryExists) {
-                await atomicWriteFile(primaryAbs, res.mergedText, 'utf8');
+              if (!(await mergeInto(base, primaryRel, seen, merge))) {
+                incomplete.push({ relPath: primaryRel, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+                continue;
               }
               await moveToTrash(base, fullPath).catch(() => {});
               autoMerged += 1;
@@ -816,15 +846,30 @@ export async function reconcileSyncArchive(
         if (info.status === 'git-markers') {
           const cls = classifyArchiveFile(relPath);
           if (cls.isAppendOnlyJsonl && autoMerge) {
-            const res = mergeGitConflictedJsonl(info.text, { domain: cls.domain });
+            const merge = async (raw) => mergeGitConflictedJsonl(raw, { domain: cls.domain, removed: await removedFrom(base, relPath) });
+            const res = await merge(info.text);
             if (res && res.recordConflicts.length === 0) {
-              await copyToTrash(base, fullPath).catch(() => {});
-              await atomicWriteFile(fullPath, res.mergedText, 'utf8');
               fileCheckCache.delete(relPath);
+              if (!(await mergeInto(base, relPath, info.text, merge, { keepOld: true }))) {
+                incomplete.push({ relPath, openRoute: cls.openRoute, reason: 'File is busy or unavailable while syncing.' });
+                continue;
+              }
               autoMerged += 1;
               mergedRelPaths.push(relPath);
               continue;
             }
+          }
+          if (madeOf(relPath) && autoMerge && (await settleMade(base, relPath, { sides: [info.markers.oursText, info.markers.theirsText] }).catch(() => false))) {
+            fileCheckCache.delete(relPath);
+            autoMerged += 1;
+            mergedRelPaths.push(relPath);
+            continue;
+          }
+          if (relPath === RULES_REL && autoMerge && (await writeJoinedRules(base))) {
+            fileCheckCache.delete(relPath);
+            autoMerged += 1;
+            mergedRelPaths.push(relPath);
+            continue;
           }
           if (cls.domain === 'state' && autoMerge) {
             try {
@@ -981,6 +1026,7 @@ async function syncConflict(base, conflictId) {
 
 // An unfinished save the archive check found beside its page: two versions, settled like any other two.
 async function unfinishedConflict(base, id) {
+  const { unfinishedPair } = await import('../check/index.mjs');
   const pair = await unfinishedPair(base, id);
   if (!pair) return null;
   const { item, saved, other } = pair;
@@ -997,7 +1043,13 @@ async function unfinishedConflict(base, id) {
  */
 export async function getSyncConflictDetail(archiveDir, conflictId) {
   const base = path.resolve(archiveDir);
-  const item = String(conflictId).startsWith('chk-') ? await unfinishedConflict(base, conflictId) : await syncConflict(base, conflictId);
+  return (await readConflict(base, await findConflict(base, conflictId)))?.detail || null;
+}
+
+const findConflict = (base, id) => (String(id).startsWith('chk-') ? unfinishedConflict(base, id) : syncConflict(base, id));
+
+/** Both texts of a conflict as they are now, and `held`: all that its file held when they were read. */
+async function readConflict(base, item) {
   if (!item) return null;
 
   const currentAbs = safeResolve(base, ...item.relPath.split('/'));
@@ -1011,24 +1063,26 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
   let otherRev = null;
   let currentMtime = item.currentMtime;
   let otherMtime = item.otherMtime;
+  let held = null;
 
   if (item.kind === 'git-markers') {
     const info = await inspectFileIntegrity(currentAbs, path.posix.basename(item.relPath));
-    if (info.status === 'git-markers') {
-      currentText = info.markers.oursText;
-      otherText = info.markers.theirsText;
-      currentBy = info.markers.oursLabel && info.markers.oursLabel !== 'HEAD' ? info.markers.oursLabel : null;
-      otherBy = info.markers.theirsLabel && info.markers.theirsLabel !== 'incoming' ? info.markers.theirsLabel : null;
-      currentRev = info.buf ? contentRevision(info.buf) : null;
-      otherRev = currentRev;
-      currentMtime = null;
-      otherMtime = null;
-    }
+    if (info.status !== 'git-markers') return null; // settled elsewhere meanwhile
+    held = info.buf.toString('utf8');
+    currentText = info.markers.oursText;
+    otherText = info.markers.theirsText;
+    currentBy = info.markers.oursLabel && info.markers.oursLabel !== 'HEAD' ? info.markers.oursLabel : null;
+    otherBy = info.markers.theirsLabel && info.markers.theirsLabel !== 'incoming' ? info.markers.theirsLabel : null;
+    currentRev = contentRevision(info.buf);
+    otherRev = currentRev;
+    currentMtime = null;
+    otherMtime = null;
   } else {
     const curRead = await safeReadBuffer(currentAbs);
     const othRead = await safeReadBuffer(otherAbs);
     currentText = curRead ? curRead.buf.toString('utf8') : '';
     otherText = othRead ? othRead.buf.toString('utf8') : '';
+    held = curRead ? currentText : null;
     currentRev = curRead ? contentRevision(curRead.buf) : null;
     otherRev = othRead ? contentRevision(othRead.buf) : null;
     currentBy = item.currentBy || null;
@@ -1038,14 +1092,14 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
   let recordConflicts = null;
   const cls = classifyArchiveFile(item.relPath);
   if (item.kind === 'jsonl-record' || (item.kind === 'git-markers' && cls.isAppendOnlyJsonl)) {
-    const merged = mergeJsonlContent(currentText, otherText, { domain: item.domain });
+    const merged = mergeJsonlContent(currentText, otherText, { domain: item.domain, removed: await removedFrom(base, item.relPath) });
     recordConflicts = merged.recordConflicts;
   }
 
   const diff = computeLineDiff(currentText, otherText);
   const rev = { current: currentRev, other: otherRev };
 
-  return {
+  const detail = {
     ...makeConflictSummary(item),
     rev,
     current: {
@@ -1068,6 +1122,7 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
     ...(recordConflicts ? { recordConflicts } : {}),
     actions: ['keep-current', 'keep-other', 'keep-both', 'save-merged'],
   };
+  return { detail, held };
 }
 
 async function allocateNonConflictSibling(dirAbs, baseName, requestedName = null, { domain = 'other' } = {}) {
@@ -1094,8 +1149,7 @@ async function allocateNonConflictSibling(dirAbs, baseName, requestedName = null
   // For manuscript chapters, strip leading chapter number (e.g. `01-opening` -> `opening`) so
   // `discoverUnlistedChapters` treats the kept sibling as a new chapter rather than an interrupted-rename leftover.
   if (domain === 'manuscript') {
-    const stripped = stem.replace(/^\d+[-_\s]*/, '').trim();
-    stem = stripped || 'chapter';
+    stem = stemBesideChapter(stem, 'chapter');
   }
   for (let n = 1; n <= 999; n++) {
     const suffix = n === 1 ? '-other' : `-other-${n}`;
@@ -1128,6 +1182,42 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
   }
 }
 
+/** What you save here takes its turn to write a book's marks, or your words, and so does a sync: neither writes over the other. */
+const inTurn = (base, relPath, work) => { const queue = { annotations: 'notes', words: 'memory::yours' }[classifyArchiveFile(relPath).domain]; return queue ? enqueueWrite(archiveQueueKey(base, queue), work) : work(); };
+
+/** Writes down the rules of both computers as one, and puts the others away. False when that cannot be done now. */
+async function writeJoinedRules(base) {
+  try {
+    if (await withArchiveLock(base, 'privacy', () => settleRules(base))) rulesChanged.emit('change', base);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Writes the lines of both into the file, which held `seen` when they were first looked at. When something was saved there
+ * since, it is done anew with what is there now. False when that does not end, or when there is half a line now, or the two
+ * differ over one: the next pass looks again.
+ */
+async function mergeInto(base, relPath, seen, merge, { keepOld = false } = {}) {
+  const filePath = safeResolve(base, ...relPath.split('/'));
+  try {
+    return await inTurn(base, relPath, () => untilKept(async () => {
+      const raw = await fs.readFile(filePath, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+      if (raw && raw !== seen && endsInHalfALine(raw)) return false;
+      const res = await merge(raw);
+      if (!res || res.recordConflicts.length) return false;
+      if (keepOld) await copyToTrash(base, filePath).catch(() => {});
+      if (keepOld || res.changed || raw === null) await atomicWriteFile(filePath, res.mergedText, 'utf8', { beforeRename: () => stillHolds(filePath, raw) });
+      return true;
+    }));
+  } catch (err) {
+    if (err.statusCode === 503) return false;
+    throw err;
+  }
+}
+
 /**
  * Safely resolve a conflict by id. Every replaced or retired file is moved or copied into
  * `<archive>/.trash/` (never permanently deleted), and manuscript chapters capture a version first.
@@ -1145,10 +1235,19 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
     throw httpError(400, 'mergedText is required when choice is save-merged.');
   }
 
-  const detail = await getSyncConflictDetail(base, conflictId);
-  if (!detail) {
+  const item = await findConflict(base, conflictId);
+  if (!item) {
     throw httpError(404, 'Conflict not found.');
   }
+  return inTurn(base, item.relPath, () => settleConflict(base, item, body, choice));
+}
+
+async function settleConflict(base, item, body, choice) {
+  const found = await readConflict(base, item);
+  if (!found) {
+    throw httpError(404, 'Conflict not found.');
+  }
+  const { detail, held } = found;
 
   // Optimistic revision check: if either file changed since GET /api/sync/conflicts/:id,
   // refuse with 409 and return the fresh conflict detail so nothing unseen is decided on.
@@ -1184,6 +1283,8 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
     await snapshotManuscriptBeforeReplace(base, detail.relPath);
   }
 
+  // What another program wrote since the two were read is not written over: you are asked to choose again.
+  const seen = { beforeRename: () => stillHolds(currentAbs, held) };
   const isJsonlGitConflict = detail.kind === 'git-markers' && classifyArchiveFile(detail.relPath).isAppendOnlyJsonl;
 
   if (detail.kind === 'jsonl-record' || isJsonlGitConflict) {
@@ -1198,13 +1299,14 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
         }
       }
       if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
-      await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8');
+      await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8', seen);
       if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
     } else {
-      const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain });
+      const removed = await removedFrom(base, detail.relPath);
+      const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain, removed });
       let finalText = merged.mergedText;
       if (choice === 'keep-other') {
-        const rev = mergeJsonlContent(detail.other.text, detail.current.text, { domain: detail.domain });
+        const rev = mergeJsonlContent(detail.other.text, detail.current.text, { domain: detail.domain, removed });
         finalText = rev.mergedText;
       } else if (choice === 'keep-both') {
         // Keep current's records + all non-conflicting records from both sides, AND append each
@@ -1226,24 +1328,24 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
         finalText = finalText + (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '');
       }
       if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
-      await atomicWriteFile(currentAbs, finalText, 'utf8');
+      await atomicWriteFile(currentAbs, finalText, 'utf8', seen);
       if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
     }
   } else if (detail.kind === 'git-markers') {
     trackTrash(await copyToTrash(base, currentAbs));
     if (choice === 'keep-current') {
-      await atomicWriteFile(currentAbs, detail.current.text, 'utf8');
+      await atomicWriteFile(currentAbs, detail.current.text, 'utf8', seen);
     } else if (choice === 'keep-other') {
-      await atomicWriteFile(currentAbs, detail.other.text, 'utf8');
+      await atomicWriteFile(currentAbs, detail.other.text, 'utf8', seen);
     } else if (choice === 'keep-both') {
-      await atomicWriteFile(currentAbs, detail.current.text, 'utf8');
+      await atomicWriteFile(currentAbs, detail.current.text, 'utf8', seen);
       const dirAbs = path.dirname(currentAbs);
       const siblingName = await allocateNonConflictSibling(dirAbs, path.basename(currentAbs), body.keepBothName, { domain: detail.domain });
       const siblingAbs = path.join(dirAbs, siblingName);
       await atomicWriteFile(siblingAbs, detail.other.text, 'utf8');
       createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
     } else if (choice === 'save-merged') {
-      await atomicWriteFile(currentAbs, body.mergedText, 'utf8');
+      await atomicWriteFile(currentAbs, body.mergedText, 'utf8', seen);
     }
   } else if (detail.kind === 'name-collision') {
     const sameInode = await areSameFile(currentAbs, otherAbs);
@@ -1297,7 +1399,7 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
   const after = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
   return {
     ok: true,
-    id: conflictId,
+    id: item.id,
     choice,
     keptPath: detail.relPath,
     trashedPaths,
@@ -1463,7 +1565,7 @@ export async function stopSyncMonitor(archiveDir) {
   }
   syncMonitors.delete(key);
   archiveFileCheckCaches.delete(key);
-  await state.saying;
+  await Promise.all([state.readyPromise, state.saying]);
   await removePeerHeartbeat(base, { instanceId: state.instanceId });
 }
 

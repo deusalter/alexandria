@@ -5,6 +5,25 @@
     <id>chicago-author-date</id>
   </info>
 
+  <macro name="title-short">
+    <choose>
+      <if type="article-journal article-magazine article-newspaper chapter paper-conference entry-encyclopedia entry-dictionary webpage post post-weblog" match="any">
+        <text variable="title" form="short" quotes="true"/>
+      </if>
+      <else>
+        <text variable="title" form="short" font-style="italic"/>
+      </else>
+    </choose>
+  </macro>
+
+  <macro name="paper">
+    <choose>
+      <if type="article-magazine article-newspaper" match="any">
+        <text variable="container-title" font-style="italic"/>
+      </if>
+    </choose>
+  </macro>
+
   <macro name="author-short">
     <names variable="author">
       <name form="short" and="text" delimiter=", "/>
@@ -12,7 +31,8 @@
         <names variable="editor">
           <name form="short" and="text" delimiter=", "/>
         </names>
-        <text variable="title" form="short" font-style="italic"/>
+        <text macro="paper"/>
+        <text macro="title-short"/>
       </substitute>
     </names>
   </macro>
@@ -25,7 +45,8 @@
           <name name-as-sort-order="first" and="text" sort-separator=", " delimiter=", " delimiter-precedes-last="always"/>
           <label form="short" prefix=", "/>
         </names>
-        <text variable="title" font-style="italic"/>
+        <text macro="paper"/>
+        <text macro="title-bib"/>
       </substitute>
     </names>
   </macro>
@@ -64,7 +85,7 @@
 
   <macro name="title-bib">
     <choose>
-      <if type="article-journal article-magazine article-newspaper chapter paper-conference entry-encyclopedia entry-dictionary webpage" match="any">
+      <if type="article-journal article-magazine article-newspaper chapter paper-conference entry-encyclopedia entry-dictionary webpage post post-weblog" match="any">
         <text variable="title" quotes="true"/>
       </if>
       <else>
@@ -98,6 +119,45 @@
           <text variable="locator"/>
         </group>
       </else>
+    </choose>
+  </macro>
+
+  <macro name="day">
+    <choose>
+      <if variable="issued">
+        <date variable="issued">
+          <date-part name="month"/>
+          <date-part name="day" prefix=" "/>
+        </date>
+      </if>
+      <else-if variable="accessed">
+        <group delimiter=" ">
+          <text term="accessed" text-case="capitalize-first"/>
+          <date variable="accessed" form="text"/>
+        </group>
+      </else-if>
+    </choose>
+  </macro>
+
+  <macro name="site">
+    <choose>
+      <if type="webpage">
+        <text variable="container-title"/>
+      </if>
+      <else>
+        <text variable="container-title" font-style="italic"/>
+      </else>
+    </choose>
+  </macro>
+
+  <macro name="address">
+    <choose>
+      <if variable="DOI">
+        <text variable="DOI" prefix="https://doi.org/"/>
+      </if>
+      <else-if type="article-magazine article-newspaper entry-encyclopedia entry-dictionary webpage post post-weblog" match="any">
+        <text variable="URL"/>
+      </else-if>
     </choose>
   </macro>
 
@@ -138,7 +198,20 @@
         <text macro="issued-year"/>
         <text macro="title-bib"/>
         <choose>
-          <if type="article-journal article-magazine article-newspaper" match="any">
+          <if type="article-magazine article-newspaper" match="any">
+            <group delimiter=", ">
+              <text variable="container-title" font-style="italic"/>
+              <text macro="day"/>
+              <text variable="page"/>
+            </group>
+          </if>
+          <else-if type="webpage post post-weblog" match="any">
+            <group delimiter=". ">
+              <text macro="site"/>
+              <text macro="day"/>
+            </group>
+          </else-if>
+          <else-if type="article-journal">
             <group delimiter=": ">
               <group delimiter=" ">
                 <text variable="container-title" font-style="italic"/>
@@ -149,7 +222,7 @@
               </group>
               <text variable="page"/>
             </group>
-          </if>
+          </else-if>
           <else>
             <group delimiter=". ">
               <group delimiter=", ">
@@ -168,7 +241,7 @@
             </group>
           </else>
         </choose>
-        <text variable="DOI" prefix="https://doi.org/"/>
+        <text macro="address"/>
       </group>
     </layout>
   </bibliography>

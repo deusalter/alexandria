@@ -2,7 +2,7 @@
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
 import { faces } from './faces.js';
-import { toast } from './pieces.js';
+import { announce, toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
@@ -70,7 +70,7 @@ export function toggleLight() {
 }
 /** The person chooses a theme: it is kept, and it stands above any an agent chose. */
 export function userSetTheme(id, { quiet = false } = {}) {
-  if (setTheme(id, { chosen: true }) && !quiet) toast(themes[id].name);
+  if (setTheme(id, { chosen: true }) && !quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); }
 }
 export const nextTheme = () => userSetTheme(themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length]);
 
@@ -84,6 +84,15 @@ export function slot(name, el, ctx, plain) {
   if (plain) plain(el, ctx);
   return false;
 }
+/** A slot in a file of its own, for what is drawn only in a part you open now and then: fetched when that is opened. */
+export function later(load) {
+  let fn = null, coming = null;
+  const it = (el, ctx) => fn(el, ctx);
+  it.coming = () => fn ? null : coming ??= load().then(f => { fn = f; }, e => { coming = null; throw e; });
+  return it;
+}
+/** When this slot of the theme in use will be here; null when it is, or when the theme has none. */
+export const coming = name => currentTheme().slots?.[name]?.coming?.() || null;
 /** After a place is drawn, a theme may add to it. */
 export function decorate(main, ctx) {
   const t = currentTheme();

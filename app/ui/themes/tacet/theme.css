@@ -211,6 +211,10 @@ html[data-theme=tacet][data-light=night] .page.reader .column {
 html[data-theme=tacet] .page.studio .desk-sides .column {
   box-shadow: -38px 0 0 0 var(--t-studio-leaf), 38px 0 0 0 var(--t-studio-leaf);
 }
+/* Only the page: it runs to the edges of the window. */
+html[data-theme=tacet] body.only-page {
+  --leaf: var(--t-studio-leaf);
+}
 
 html[data-theme=tacet] .column {
   background: var(--leaf);
@@ -234,6 +238,11 @@ html[data-theme=tacet] .page.studio .column {
   border-top: 6px solid var(--p-you);
   padding: 26px 22px 44px;
   box-shadow: 0 1px 0 var(--rule);
+}
+
+/* Notes: by day the page is the paper of the Studio, or it would be a frame on its own ground */
+html[data-theme=tacet]:not([data-light=night]) .nt-leaf {
+  --leaf: var(--t-studio-leaf);
 }
 
 html[data-theme=tacet] .page.studio .text-title {
@@ -295,7 +304,8 @@ html[data-theme=tacet] .pn {
   display: none;
 }
 
-html[data-theme=tacet] .blk {
+/* paragraphs only: verses, quotations, letters and pictures keep the space of the page */
+html[data-theme=tacet] p.blk {
   margin-bottom: 0.35em;
 }
 
@@ -343,10 +353,9 @@ html[data-theme=tacet] mark.hl.k-question {
   text-decoration-thickness: 2px;
 }
 
-html[data-theme=tacet] mark.hl.lit,
-html[data-theme=tacet] .flash {
-  outline: 2px solid var(--p-you);
-  outline-offset: 2px;
+html[data-theme=tacet] mark.hl.lit {
+  text-decoration-color: var(--p-you);
+  text-decoration-thickness: 3px;
 }
 
 /* ---------- Your notes (RIGHT margin — vermilion legato bar + Alegreya italic) ---------- */
@@ -550,6 +559,11 @@ html[data-theme=tacet] .mk-agent.mk-inferred::after {
   border-left-width: 2.5px;
 }
 
+/* A claim's words stand under their heading, nearer than an answer's: its band and bracket are narrower, and keep clear of the first letter. */
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent::before { width: 9px; }
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent[data-agent=claude]::before { background-size: 9px calc(100% - 8px); }
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent::after { left: 11px; width: 2.5px; }
+
 html[data-theme=tacet] .mk-agent .who {
   padding-bottom: 4px;
   margin-bottom: 5px;
@@ -564,7 +578,7 @@ html[data-theme=tacet] .mk-agent.mk-inferred .who {
 }
 
 html[data-theme=tacet] .mk-agent .mk-name,
-html[data-theme=tacet] .mk-name[data-agent=claude] { color: var(--t-claude-t); }
+html[data-theme=tacet] :is(.mk-name[data-agent=claude], .desk-sides .said-spot:not([data-agent=codex], [data-agent=antigravity])) { color: var(--t-claude-t); }
 html[data-theme=tacet] .mk-name[data-agent=codex] { color: var(--t-codex-t); }
 html[data-theme=tacet] .mk-name[data-agent=antigravity] { color: var(--t-ag-t); }
 html[data-theme=tacet] .mk-agent .mk-name { color: var(--at); font-weight: 600; }

@@ -110,7 +110,11 @@ try {
   });
 
   const other = await add('codex', 'You read letters before treatises.', 0.7);
-  await add('codex', 'Benchmarks of 1894', 0.5, { kind: 'research', summary: 'They were cut above mean high water.', evidence: [] });
+  const found = await add('codex', 'Benchmarks of 1894', 0.5, {
+    kind: 'research',
+    summary: 'They were cut above mean high water.',
+    evidence: [],
+  });
 
   await runner.check('each agent speaks for itself, louder the surer it is', async () => {
     await at('agent-memory');
@@ -177,6 +181,36 @@ try {
     }, usual);
     await page.setViewportSize({ width: 1280, height: 800 });
     must((await page.getAttribute('.cm-side.l a', 'href')).endsWith('?at=' + first.ref), 'it leads elsewhere');
+  });
+
+  await runner.check('where it has something from is a link only if that is in your archive', async () => {
+    const { note: kept } = await sent('POST', '/api/notes/file', { title: 'A note you have', content: 'Kept.' });
+    await page.route(/\/api\/agent-memory(\?|$)/, async r => {
+      if (r.request().method() !== 'GET') return r.continue();
+      const res = await r.fetch(),
+        list = await res.json();
+      for (const x of list.items)
+        if (x.id === found)
+          x.sources = [
+            { title: 'A pilot nobody has', year: 1801, ref: 't-a-pilot-nobody-has-1:2' },
+            { title: 'Yours', ref: first.ref },
+            { title: 'A note you threw away', ref: 'note:Gone/A note you threw away.md' },
+            { title: 'A note you have', ref: 'note:' + kept.path },
+          ];
+      await r.fulfill({ response: res, json: list });
+    });
+    const gone = page.waitForResponse(r => /\/notes\/file\?path=Gone/.test(r.url()));
+    await at('agent-memory/codex/' + found);
+    await (await gone).finished();
+    await until(() => document.querySelectorAll('.cm-from').length === 4 && document.querySelectorAll('.cm-from a').length === 2);
+    const said = await page.locator('.cm-from').evaluateAll(all => all.map(p => [p.textContent, p.querySelectorAll('a').length]));
+    must(said[0][0] === 'A pilot nobody has, 1801' && said.map(x => x[1]).join() === '0,1,0,1', JSON.stringify(said));
+    const leads = await page.locator('.cm-from a').evaluateAll(all => all.map(a => a.getAttribute('href')));
+    must(leads[0].startsWith('#reader/') && leads[1].startsWith('#human-memory/n/'), leads.join());
+    await page.unroute(/\/api\/agent-memory(\?|$)/);
+    await at('agent-memory');
+    await page.click(`.cl[data-id=${sure}] .cl-say`);
+    await page.waitForSelector('.claim .threads g');
   });
 
   await runner.check('you say it is not so in your own words, kept as you typed them, and take it back', async () => {
@@ -278,6 +312,33 @@ try {
     const before = await page.locator('.cl').count();
     free();
     await shown(before - 1);
+    await page.unroute(list);
+    await page.evaluate(id => (location.hash = '#agent-memory/claude/' + id), guess);
+    await page.waitForSelector('.claim');
+  });
+
+  await runner.check('left before the first list has come, the page shows the memory as it is when you come back', async () => {
+    const id = await add('codex', 'You read at night.', 0.5),
+      held = [],
+      list = /\/api\/agent-memory$/;
+    await page.goto('about:blank'); // no list of the page before is on its way
+    await page.route(list, async r => {
+      const answer = await r.fetch();
+      if (!held.length) await new Promise(done => held.push(done));
+      return r.fulfill({ response: answer }).catch(() => {});
+    });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#agent-memory`);
+    for (let i = 0; i < 100 && !held.length; i++) await page.waitForTimeout(50);
+    must(held.length && !(await page.locator('.cl').count()), 'the first list was not held');
+    await page.evaluate(() => (location.hash = '#library'));
+    await page.waitForSelector('.page.library');
+    // Nobody tells the page of this one either.
+    await sent('DELETE', '/api/agent-memory/' + id);
+    await page.evaluate(() => (location.hash = '#agent-memory'));
+    await page.waitForSelector('.page.minds');
+    held.forEach(done => done());
+    await page.waitForSelector('.voices .cl');
+    must(!(await page.locator('.cl', { hasText: 'You read at night.' }).count()), 'what was forgotten meanwhile is shown');
     await page.unroute(list);
     await page.evaluate(id => (location.hash = '#agent-memory/claude/' + id), guess);
     await page.waitForSelector('.claim');

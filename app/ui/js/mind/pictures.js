@@ -177,8 +177,10 @@ export function picturesPlace(main, graph) {
 
   // ---------- a sheet ----------
   function sheet(c) {
-    const look = { class: 'sh-pic', draggable: 'false' },
-      img = c.plain ? h('img', { ...look, alt: '' }) : picture(today.get(c.id) || pictureOf(c), look),
+    const look = { class: 'sh-pic', draggable: 'false', alt: '' },
+      now = today.get(c.id),
+      // one that was drawn here is in this window already: the page may show it, and may not fetch it
+      img = c.plain ? h('img', look) : now?.startsWith('blob:') ? h('img', { ...look, src: now }) : picture(now || pictureOf(c), look),
       el = h('li', { class: 'sh', 'data-id': c.id, 'aria-label': c.plain ? c.title : `${c.title}, ${agentName(c.agent)}` }, img),
       foot = h('div', { class: 'sh-foot' });
     img.addEventListener('click', () => (at === c.id ? put(c) : bring(c.id)));
@@ -342,7 +344,10 @@ export function picturesPlace(main, graph) {
         oninput: () => (wish = line.value),
         onkeydown: e => {
           if (e.key === 'Enter') who.querySelector('button')?.click();
-          else if (e.key === 'ArrowRight' && !line.value) step(1);
+          else if (e.key === 'ArrowRight' && !line.value) {
+            e.preventDefault(); // or the strip goes on to the one after
+            step(1);
+          }
         },
       }),
       title = h('h2', { class: 'sh-title', hidden: true }),
@@ -495,7 +500,14 @@ export function picturesPlace(main, graph) {
     const ids = new Set([BLANK, ...list.map(c => c.id)]);
     for (const [id, s] of sheets) if (!ids.has(id)) (s.el.remove(), sheets.delete(id));
     sheets.set(BLANK, blank);
-    for (const c of list) if (!sheets.has(c.id)) sheets.set(c.id, sheet(c));
+    for (const c of list) {
+      const s = sheets.get(c.id);
+      if (s && JSON.stringify(s.c) === JSON.stringify(c)) continue;
+      const now = sheet(c); // new, or another file under its name
+      s?.el.replaceWith(now.el);
+      now.el.toggleAttribute('data-here', c.id === at);
+      sheets.set(c.id, now);
+    }
     const els = [blank.el, ...list.map(c => sheets.get(c.id).el)];
     els.forEach((el, i) => strip.children[i] !== el && strip.insertBefore(el, strip.children[i] || null));
     for (const [id, s] of sheets) s.foot.inert = id !== at;
@@ -506,6 +518,10 @@ export function picturesPlace(main, graph) {
     if (what === 'making') (blank.draw(), drawOn());
     else if (what === 'worn') for (const s of sheets.values()) s.c && fill(s);
     else if (what === 'gone') draw();
+    else if (what === 'elsewhere') {
+      const i = order().indexOf(at);
+      draw().then(() => gone || sheets.has(at) || bring(order()[i] || order().at(-1)), () => {});
+    }
   });
   draw().then(
     () => {

@@ -203,6 +203,26 @@ try {
     must(small[0] <= 0 && small[1] > 300, `the words end ${small[0]} px below, under a picture ${small[1]} px wide`);
   });
 
+  await runner.check('the sheet you leafed to is the one you come back to, however fast you went away', async () => {
+    const [was, next] = await page.evaluate(() =>
+      [document.querySelector('.sh[data-here]'), document.querySelector('.sh[data-here]').nextElementSibling].map(s => s.dataset.id),
+    );
+    // you leaf on and go away before the sheets have come to rest
+    await page.evaluate(id => {
+      const strip = document.querySelector('.sheets'),
+        to = document.querySelector(`.sh[data-id="${id}"]`);
+      strip.scrollTo({ left: to.offsetLeft + to.offsetWidth / 2 - strip.clientWidth / 2, behavior: 'instant' });
+      location.hash = '#library';
+    }, next);
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library' && !document.querySelector('.pictures'));
+    await page.waitForTimeout(400); // whatever the closed page still had to say
+    await back();
+    const here = await page.evaluate(() => document.querySelector('.sh[data-here]').dataset.id);
+    must(here === was || here === next, `you come back to ${here}`);
+    if (here !== was) await page.evaluate(id => document.querySelector(`.sh[data-id="${id}"] img`).click(), was);
+    await middle(LONG.title);
+  });
+
   await runner.check('one with the title of one you threw away has its own picture, and your graph wears that', async () => {
     const src = () => page.evaluate(() => document.querySelector('.sh[data-here] img').currentSrc);
     const first = await src(),

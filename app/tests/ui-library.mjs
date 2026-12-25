@@ -13,14 +13,14 @@ const shelve = (n) => corpus + `;(() => { const A = ALEXANDRIA, one = A.works[0]
   const more = Array.from({ length: ${n} - 1 }, (_, i) => ({ ...one, id: 'w' + i, title: ['The Tides', 'A Short History of Fog and Other Weather', 'Soundings', 'On Lighthouses', 'Kelp'][i % 5] + ' ' + i, short: '', author: authors[i % 26], authorSort: authors[i % 26],
     year: 1500 + i, spineMm: 10 + i % 40, heightMm: 170 + i % 90, annotationCount: i * 7 % 60, timesRead: i % 4, collections: i % 3 ? [] : ['Sea'] }));
   A.works.push(...more); A.get = (id) => more.find((w) => w.id === id) || get(id); })();`;
-const open = async (n, size, state = {}, query = '', keys = {}) => {
+const open = async (n, size, state = {}, query = '', keys = {}, theme = 'mordant') => {
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, reducedMotion: 'reduce' });
   await authenticateContext(page.context(), srv);
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
   await page.route('**/api/start.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `window.ALEXANDRIA_STATE = ${JSON.stringify(state)}; window.ALEXANDRIA_STATE_META = ${JSON.stringify({ keys })}` }));
-  await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}#library`, { waitUntil: 'load' });
+  await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${query}#library`, { waitUntil: 'load' });
   await page.waitForSelector('.shelf [role=option][aria-selected=true]');
   return page;
 };
@@ -79,15 +79,35 @@ try {
     const at = () => moving.locator('.shelf').evaluate((e) => [e.scrollTop, e.querySelector('.m-row').getBoundingClientRect().height]); await moving.mouse.move(640, 420);
     for (let i = 0; i < 6; i++) { await moving.mouse.wheel(0, 100); await moving.waitForTimeout(40); }
     // A notch is 100 px. When they come quickly their ways are added up; when there is time to rest between two, each is a row.
-    let s = 0, h = 1; await waitForCondition(async () => { [s, h] = await at(); return s > 598 && s < h * 6.02 && Math.abs(s / h - Math.round(s / h)) < .02; }, 'six notches').catch(() => { throw new Error(`six notches went ${s.toFixed(0)} px, ${(s / h).toFixed(2)} rows`); });
+    let s = 0, h = 1; await waitForCondition(async () => { [s, h] = await at(); return s > 598 && s < h * 6.02 && Math.abs(s / h - Math.round(s / h)) < .02; }, 'six notches', 15000).catch(() => { throw new Error(`six notches went ${s.toFixed(0)} px, ${(s / h).toFixed(2)} rows`); });
     // Pressed while it glides, it goes on once you let go; and in a window of another size it stands on whole rows again.
     const whole = async () => { [s, h] = await at(); return Math.abs(s / h - Math.round(s / h)) < .02; }, from = s; await moving.mouse.wheel(0, 100); await waitForCondition(async () => (await at())[0] > from + 60, 'a seventh notch');
     await moving.mouse.down(); await moving.mouse.up(); await waitForCondition(async () => await whole() && s > from + 60, 'whole rows after a press');
     for (const height of [720, 1000, 800]) {
       await moving.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await moving.setViewportSize({ width: 1280, height }); await moving.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
-      ok(await whole() && s > h, `at ${height} it stands ${(s / h).toFixed(2)} rows down`);
+      await waitForCondition(async () => await whole() && s > h, 'whole rows').catch(() => { throw new Error(`at ${height} it stands ${(s / h).toFixed(2)} rows down`); }); // on a slow machine the last notch still glides
     }
     await moving.close();
+  });
+  // The page hears of a notch before the shelf has moved by it, and where it is busy by a good while before.
+  for (const theme of ['mordant', 'engine']) await runner.check('a notch that comes just as the shelf goes on to a whole row counts too: ' + theme, async () => {
+    const p = await open(500, [1280, 800], { libSort: 'author' }, '', {}, theme); await p.emulateMedia({ reducedMotion: 'no-preference' }); await p.waitForFunction(() => document.querySelector('.shelf')._rows?.());
+    await p.evaluate(async () => { await document.fonts.ready; const laid = () => document.querySelector('.shelf')._rows()?.p; for (let p = laid(), n = 0; n < 30; n++) { await new Promise((r) => requestAnimationFrame(r)); if (laid() !== p) { p = laid(); n = 0; } } }); // a letter that comes late lays the shelf anew, which ends every way it is on
+    const least = await p.evaluate(async () => {
+      const now = performance.now.bind(performance), start = now(); performance.now = () => start + (now() - start) / 8; // a glide lasts two seconds, so that a slow machine too has more than one step of it
+      const el = document.querySelector('.shelf'), { over, rowH } = el._rows(), goesOn = async () => { const from = el.scrollTop, end = now() + 5000; for (let last = from; now() < end; last = el.scrollTop) { await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); if (el.scrollTop > from + 1 && el.scrollTop > last) return; } }; // until a step has moved it, and before the page is told of that
+      el.scrollTop = over + 2.7 * rowH; await goesOn(); // to the third row, which is less than a notch away
+      const to = el.scrollTop + 100; el.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 })); await goesOn(); el.scrollTop += 100; return to; // heard of; it goes on; and only now has it moved the shelf
+    }), at = () => p.evaluate(() => { const el = document.querySelector('.shelf'), { over, rowH } = el._rows(); return [el.scrollTop, (el.scrollTop - over) / rowH]; });
+    let s, row; await waitForCondition(async () => { [s, row] = await at(); return s > least - 2 && Math.abs(row - Math.round(row)) < .02; }, 'the notch', 10000).catch(() => { throw new Error(`it stands at ${s.toFixed()} px, ${row.toFixed(2)} rows, and the notch went to ${least.toFixed()}`); });
+    await p.close();
+  });
+  await runner.check('a notch right after the shelf has jumped counts from where it jumped to, and a last word of the browser does not leave it between two rows', async () => {
+    const p = await open(500, [1280, 800], { libSort: 'author' }), row = () => p.evaluate(() => { const el = document.querySelector('.shelf'), { over, rowH } = el._rows(); return (el.scrollTop - over) / rowH; }), rests = async (want, why) => { let r; await waitForCondition(async () => Math.abs((r = await row()) - want) < .02, why).catch(() => { throw new Error(`${why}: ${r.toFixed(2)} rows down, not ${want}`); }); };
+    await p.locator('.shelf').focus(); await p.keyboard.press('End'); await p.waitForFunction(() => document.querySelector('.shelf').scrollTop > 1500); await p.waitForTimeout(300);
+    await p.evaluate(() => { const el = document.querySelector('.shelf'); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); el.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 })); }); await rests(1, 'a notch after Home');
+    await p.evaluate(async () => { const el = document.querySelector('.shelf'), { over, rowH } = el._rows(), end = new Promise((r) => el.addEventListener('scrollend', r, { once: true })); el.scrollTop = over + 2.5 * rowH; await end; el.dispatchEvent(new Event('scroll')); }); await rests(3, 'one more scroll after it stood');
+    await p.close();
   });
   await runner.check('a letter beside the shelf goes to its first author, and Page Down to the next', async () => {
     await page.locator('.lib-index button', { hasText: /^M$/ }).click(); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not Melville');
@@ -95,6 +115,20 @@ try {
     await page.keyboard.press('PageDown'); ok(/Nabokov/.test(await page.locator('.lib-by').innerText()), 'not the next letter'); await page.keyboard.press('PageUp'); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not back');
   });
   await page.close();
+
+  await runner.check('beside the shelf a long name of a group is cut and told whole, and the wheel there moves the shelf', async () => {
+    const p = await open(500, [1280, 800]), names = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'A name that goes on for four lines or more, though it stands over a hundred books and no other', 'Everything that is left'];
+    await p.evaluate(async (names) => { const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id);
+      await window.alexandria.direct([{ agent: 'claude', verb: 'library.group', target: { surface: 'library' }, params: { title: 'By what they look at', groups: names.map((name, i) => ({ name, ids: ids.slice(i * 100, i * 100 + 100) })) }, reason: 'Because.' }]); }, names);
+    await p.waitForFunction(() => /^Voyages/.test(document.querySelector('.lib-index:not([hidden]) button')?.textContent || ''));
+    const list = await p.evaluate(() => { const all = [...document.querySelectorAll('.lib-index button')], nav = document.querySelector('.lib-index'); return { wide: nav.offsetWidth, most: 150 * parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')), said: all.map((b) => b.textContent), titles: all.map((b) => b.title), out: all.filter((b) => b.offsetLeft < 0 || b.offsetLeft + b.offsetWidth > nav.offsetWidth + 1).length }; });
+    ok(list.wide <= list.most + 1 && !list.out, `the names take ${list.wide} of ${list.most} px`); ok(list.said.join('|') === names.join('|'), 'not whole for a screen reader: ' + list.said);
+    ok(list.titles.join('|') === ['', ...names.slice(1)].join('|'), 'the titles are ' + list.titles.join('|'));
+    await p.locator('.shelf').focus(); await p.keyboard.press('Home'); await p.waitForFunction(() => document.querySelector('.shelf').scrollTop < 1);
+    const at = await p.locator('.lib-index button', { hasText: 'Undated' }).boundingBox(); await p.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await p.mouse.wheel(0, 100);
+    let s = 0, h = 1; await waitForCondition(async () => { [s, h] = await p.locator('.shelf').evaluate((e) => [e.scrollTop, e.querySelector('.m-row').getBoundingClientRect().height]); return s > 98 && Math.abs(s / h - Math.round(s / h)) < .02; }, 'the wheel').catch(() => { throw new Error(`one notch over the names went ${s.toFixed(0)} px, ${(s / h).toFixed(2)} rows`); });
+    await p.close();
+  });
 
   await runner.check('which books: all, or one of your collections, and the choice is kept', async () => {
     const p = await open(10, [1280, 800]); await p.getByRole('button', { name: /^Which books/ }).click(); await p.getByRole('menuitemradio', { name: 'Sea', exact: true }).click();
@@ -135,7 +169,8 @@ try {
     const long = 'The Collected Histories, Being a True and Faithful Account of Everything That Happened in the Northern Parishes Between the Great Frost and the Second Flood, With Notes, Tables, Maps, a Glossary and an Appendix on ' + 'pneumonoultramicroscopic'.repeat(4);
     for (const n of [3, 200]) for (const theme of ['mordant', n === 3 ? 'engine' : 'lucubration']) {
       const p = await open(n, n === 3 ? [1280, 800] : [1024, 720]); await p.evaluate(async ([long, theme]) => { const { redraw } = await import('./js/router.js'), { setTheme } = await import('./js/themes.js'); Object.assign(ALEXANDRIA.get('w1'), { title: long, short: '', author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' }); (await import('./js/store.js')).store.set('libSel', 'w1'); setTheme(theme); redraw(); }, [long, theme]);
-      await p.waitForSelector(n === 3 ? '#book-w1.face' : '#book-w1'); await waitForCondition(async () => await p.locator('.lib-title').innerText() === long, 'the strip has another');
+      await p.waitForSelector('#book-w1:not(.face)'); // no cover holds that word whole, and it shows its spine
+      await waitForCondition(async () => await p.locator('.lib-title').innerText() === long, 'the strip has another');
       const out = () => p.evaluate(() => { const strip = document.querySelector('.lib-hand').getBoundingClientRect(), book = document.querySelector('#book-w1'), b = book.getBoundingClientRect(), said = book.querySelector('.m-title, .st-title'), a = document.querySelector('.lib-book'), t = said && said.getBoundingClientRect(), s = document.querySelector('.lib-title').getBoundingClientRect();
         const spine = book.querySelector('.m-spine, .st-spine'), r = document.createRange(); if (spine) r.selectNodeContents(spine); const q = spine && r.getBoundingClientRect();
         return [spine && (q.left < b.left - 3 || q.right > b.right + 3 || b.width > 140) && 'it leaves its spine', said && (t.bottom > b.bottom - 30 || t.right > b.right + 1 || said.scrollWidth > said.clientWidth + 1) && 'it leaves its cover', (s.bottom > strip.bottom || a.scrollHeight > a.clientHeight + 1 || a.scrollWidth > a.clientWidth + 1) && 'the strip cuts it'].filter(Boolean).join('; '); });

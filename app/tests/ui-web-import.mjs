@@ -199,6 +199,7 @@ try {
     await page.waitForSelector('.lib-from');
     await waitForCondition(async () => /^1 not added$/.test(await page.locator('.adding').innerText().catch(() => '')), async () => `second changed item not shown; adding=${JSON.stringify(await page.locator('.adding').innerText().catch(() => ''))}`, 15000);
     await page.locator('.adding > .word').first().click();
+    await page.route('**/api/import/imp-web-changed-yes', async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.continue(); }); // a slow answer: the question is gone all the same
     await page.locator('.adding-row').first().getByRole('button', { name: 'Yes' }).click();
     await waitForCondition(async () => !(await page.locator('.adding').isVisible()), 'Yes did not complete replace', 15000);
 
