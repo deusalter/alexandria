@@ -7,7 +7,8 @@ import { announce } from '../pieces.js';
 import { fitTitle, shelve } from '../places/library.js';
 import { beginning } from './arrival.js';
 
-const THIN = 30; // units: a year stands above it
+const THIN = 30, // units: a year stands above it
+  MOST = 400; // names in a list
 export const TO = { notes: 'Notes', daybook: 'Your days', manuscript: 'Studio', sources: 'Library', templates: 'Templates', exclude: 'Leave out' };
 const STAYS = 'Stays behind';
 const num = n => Number(n || 0).toLocaleString('en');
@@ -263,10 +264,10 @@ function underName(el, slip) {
 const dots = () => h('i', { class: 'nb-dots', 'aria-hidden': 'true' }, ['claude', 'codex', 'antigravity'].map(a => h('i', { style: { '--v': `var(--v-${a}, var(--p-${a}))` } })));
 const saidOf = b =>
   b.never
-    ? count(b.names.length, 'file')
+    ? [...b.names.slice(0, 5).map(x => last(x.path)), b.names.length > 5 ? `and ${num(b.names.length - 5)} more` : null].filter(Boolean).join(', ')
     : [count(b.notes, 'note'), count(b.files, 'other file'), b.author, b.state.conflict ? count(b.state.conflict, 'kept twice', 'kept twice') : b.state.same && b.state.new ? count(b.state.new, 'new', 'new') : b.state.changed ? count(b.state.changed, 'changed', 'changed') : b.state.same && !b.state.new ? 'here already' : null].filter(Boolean).join(' · ');
 /** What lies open: the notes written last, as they begin. Of what stays behind, what it is. */
 function inside(b) {
-  const list = b.never ? b.names.map(x => ({ title: x.path, begins: x.why, said: true })) : [...b.odd.map(x => ({ title: x.name, begins: x.kind === 'non-utf8' ? 'Its letters cannot be read' : x.kind === 'templater' ? 'Templater’s commands stay as they are' : 'Only Obsidian can show it', said: true })), ...b.latest];
-  return h('div', { class: 'nb-last scroller', tabindex: list.length > 3 ? '0' : null, role: 'group', 'aria-label': `In ${b.title}` }, list.map(x => h('p', null, h('b', { class: 'mk-you' }, x.title), x.begins ? h('span', { class: x.said ? null : 'mk-you' }, x.said ? x.begins : beginning(x.begins, Math.max(24, 62 - x.title.length))) : null)));
+  const list = b.never ? [...b.names.slice(0, MOST).map(x => ({ title: x.path, begins: x.why, said: true })), ...(b.names.length > MOST ? [{ begins: `and ${num(b.names.length - MOST)} more`, said: true }] : [])] : [...b.odd.map(x => ({ title: x.name, begins: x.kind === 'non-utf8' ? 'Its letters cannot be read' : x.kind === 'templater' ? 'Templater’s commands stay as they are' : 'Only Obsidian can show it', said: true })), ...b.latest];
+  return h('div', { class: 'nb-last scroller', tabindex: list.length > 3 ? '0' : null, role: 'group', 'aria-label': `In ${b.title}` }, list.map(x => h('p', null, x.title ? h('b', { class: 'mk-you' }, x.title) : null, x.begins ? h('span', { class: x.said ? null : 'mk-you' }, x.said ? x.begins : beginning(x.begins, Math.max(24, 62 - x.title.length))) : null)));
 }
