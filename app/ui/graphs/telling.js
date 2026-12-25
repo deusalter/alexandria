@@ -148,6 +148,7 @@ Let something true decide what stands out: age, ties, how large its group is, wh
 Surfaces have texture close by and stay quiet from far away. Movement is slow, like weather: time * 0.02 to time * 0.2.
 
 WHAT ALWAYS HOLDS
+Nothing is hidden. A thing or a tie may be faint or small where the picture is quiet, but it can be found: never give it the colour of what lies around it.
 The names have to be read: the app writes them light on dark or dark on light, as your picture is where they stand, so do not put strong patterns of light and dark there.
 What the person wrote, what a book said and what an agent supposed must stay possible to tell apart.
 Nothing may beat faster than three times a second. The app refuses what does.
