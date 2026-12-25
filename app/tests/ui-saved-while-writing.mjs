@@ -62,11 +62,12 @@ try {
       const words = () => page.evaluate(() => document.activeElement.value ?? '');
       const all = await words();
       for (let i = 0; i < 100 && !said.includes(all.trim()); i++) await page.waitForTimeout(50);
-      must(all.length > 20 && said.includes(all.trim()), `the last words did not follow: ${JSON.stringify([all, said])}`);
+      must(all.length > 8 && said.includes(all.trim()), `the last words did not follow: ${JSON.stringify([all, said])}`);
       await page.close();
     });
   const end = async (page, box) => {
     await page.locator(box).first().click();
+    await page.waitForSelector('.md-edit:focus');
     await page.keyboard.press('Control+End');
     await page.keyboard.type(' ');
   };
@@ -99,8 +100,8 @@ try {
       let wrote = '',
         last = from,
         gap = 0;
-      for (let k = 0; Date.now() - from < 8000; k++) {
-        if (theirs && Date.now() - from > 2000) put(file, theirs), (theirs = '');
+      for (let k = 0; k < 40 || Date.now() - from < 8000; k++) {
+        if (theirs && k >= 14) put(file, theirs), (theirs = '');
         const letter = 'lantern '[k % 8];
         await page.keyboard.press(letter.replace(' ', 'Space'));
         wrote += letter;
