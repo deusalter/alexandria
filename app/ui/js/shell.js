@@ -246,20 +246,19 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
-  // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
+  // The server is told while you type, read or turn pages, so that nothing it does unasked goes on until you pause.
   let lastTypingPing = 0;
-  const noteTyping = () => {
+  const noteTyping = (e, looking) => {
     if (!location.protocol.startsWith('http')) return;
     const now = Date.now();
     if (now - lastTypingPing < 5000) return;
     lastTypingPing = now;
-    fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+    fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(looking ? { looking } : {}) }).catch(() => {});
   };
+  setInterval(() => { if (document.documentElement.dataset.surface === 'graph' && !document.hidden) noteTyping(null, true); }, 6000); // a graph moves by itself
   document.addEventListener('input', noteTyping, true);
-  document.addEventListener('keydown', e => {
-    const t = e.target;
-    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable)) noteTyping();
-  }, true);
+  for (const kind of ['wheel', 'pointerdown']) document.addEventListener(kind, noteTyping, { capture: true, passive: true }); // you read, or turn a page
+  document.addEventListener('keydown', noteTyping, true);
 }
 
 /** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:
