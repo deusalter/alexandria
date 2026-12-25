@@ -1913,8 +1913,17 @@ async function noteNow(archiveDir, relPath) {
   const there = (p) => safeStat(safeResolve(archiveDir, ...p.split('/')));
   const went = await wentElsewhere(archiveDir, relPath);
   if (!went || (await there(relPath)) || !(await there(went.relPath))) return relPath;
-  const again = (await readAllSnapshotManifests(archiveDir)).some((m) => m.at > went.since && m.files.some((f) => pageKey(f.path) === pageKey(relPath)));
+  // Another one had the name later: a day has it, or it was thrown away.
+  const { listTrash } = await import('../notes/store.mjs');
+  const again = (await listTrash(archiveDir)).items.some((t) => t.trashedAt > went.since && `${pageKey(relPath)}/`.startsWith(`${pageKey(`memory/notes/${t.originalPath}`)}/`))
+    || (await readAllSnapshotManifests(archiveDir)).some((m) => m.at > went.since && m.files.some((f) => pageKey(f.path) === pageKey(relPath)));
   return again ? relPath : went.relPath;
+}
+
+/** Where the note is that was called so among your notes, by its path there. Null when none is, or the last one of that name is gone. */
+export async function noteThatWas(archiveDir, notePath) {
+  const top = 'memory/notes/', was = normalizePosix(top + notePath), now = await noteNow(path.resolve(archiveDir), was);
+  return now === was ? null : now.slice(top.length);
 }
 
 function parseTrashTimestampIso(tsStr) {

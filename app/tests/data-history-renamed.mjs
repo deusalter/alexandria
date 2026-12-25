@@ -8,10 +8,10 @@ import { mock } from 'node:test';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { copyToTrash } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, noteThatWas, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllNoteIndexes, syncNoteIndex } from '../server/notes/index-db.mjs';
-import { moveNoteOrFolder } from '../server/notes/store.mjs';
+import { moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -85,6 +85,15 @@ try {
     const a = await lamp();
     const old = await a.history('Untitled.md');
     assert.deepEqual([old.path, old.versions.length], [`${N}The lamp.md`, 3]);
+  });
+
+  await check('who asks for it by its old name is told the new one, but not once another note had that name', async () => {
+    const a = await lamp();
+    assert.deepEqual([await noteThatWas(a.dir, 'Untitled.md'), await noteThatWas(a.dir, 'The lamp.md'), await noteThatWas(a.dir, 'Never.md')], ['The lamp.md', null, null]);
+    at(3, 12); await a.write('Untitled.md', 'another\n'); assert.equal(await noteThatWas(a.dir, 'Untitled.md'), null, 'it is there');
+    await trashPath(a.dir, 'Untitled.md'); assert.equal(await noteThatWas(a.dir, 'Untitled.md'), null, 'thrown away');
+    assert.equal((await a.history('Untitled.md')).path, `${N}Untitled.md`);
+    const b = await lamp(); at(3, 12); await trashPath(b.dir, 'The lamp.md'); assert.equal(await noteThatWas(b.dir, 'Untitled.md'), null, 'it is gone itself');
   });
 
   await check('a new note with that name has its own days, and each is forgotten by itself', async () => {
