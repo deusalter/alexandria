@@ -264,7 +264,7 @@ export async function openNoteIndex(archiveDir) {
     watcher: null,
     watchTimer: null,
     watchDirty: false,
-    restUntil: 0, // see triggerWatcherSync
+    restUntil: 0, // see lookSoon
     pendingWatchFiles: new Set(),
     pendingWatchUnknown: false,
     lookup: null,
@@ -293,10 +293,9 @@ export function getCachedLookup(archiveDir, db) {
 /**
  * Whether the index holds these files as they are on the disk: then there is nothing to look for, as after each save in
  * the app. Runs in the line of the writes, so no save is caught half done. What changes inside a folder is told under
- * its own name; of the folder itself only its names are compared. Many at once are left to the sync.
+ * its own name; of the folder itself only its names are compared.
  */
 async function isTakenIn(archiveDir, entry, pendingFiles) {
-  if (pendingFiles.length > 20) return false;
   const root = notesRootDir(archiveDir);
   const byPath = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
   const names = entry.db.prepare('SELECT name FROM files WHERE folder = ?');
@@ -339,15 +338,51 @@ function triggerWatcherSync(archiveDir, key, entry) {
       const c = dbCache.get(key);
       if (!c || c !== entry) return;
       c.bgSync = null;
-      // While files go on coming by the hundred, most of the time belongs to what you write.
       const took = Date.now() - began;
-      c.restUntil = took > 100 ? Date.now() + Math.min(took * 8, 20_000) : 0;
+      c.restUntil = Date.now() + Math.min(took * 8, 20_000);
       if (c.watchDirty) {
         c.watchDirty = false;
-        const again = setTimeout(triggerWatcherSync, Math.max(0, c.restUntil - Date.now()), archiveDir, key, entry);
-        again.unref?.();
+        triggerWatcherSync(archiveDir, key, entry);
       }
     });
+}
+
+const MANY_FILES = 20;
+const cameByTheDozen = (entry) => entry.pendingWatchUnknown || entry.pendingWatchFiles.size > MANY_FILES;
+
+/**
+ * What the watcher told of is looked at when no more has come for a moment. For many files all are looked through, and
+ * while they go on coming most of the time in the line belongs to what you write.
+ */
+function lookSoon(archiveDir, key, entry) {
+  if (entry.watchTimer) clearTimeout(entry.watchTimer);
+  const soon = cameByTheDozen(entry) ? Math.max(120, entry.restUntil - Date.now()) : 120;
+  entry.watchTimer = setTimeout(() => {
+    const latest = dbCache.get(key);
+    if (!latest || latest !== entry) return;
+    latest.watchTimer = null;
+    const many = cameByTheDozen(latest);
+    if (many && latest.bgSync) {
+      latest.bgSync.finally(() => lookSoon(archiveDir, key, entry));
+      return;
+    }
+    const pendingFiles = [...latest.pendingWatchFiles];
+    latest.pendingWatchFiles.clear();
+    latest.pendingWatchUnknown = false;
+
+    if (!many && pendingFiles.length > 0) {
+      enqueueArchiveOp(archiveDir, () => isTakenIn(archiveDir, latest, pendingFiles))
+        .then((taken) => {
+          if (!taken) triggerWatcherSync(archiveDir, key, entry);
+        })
+        .catch(() => {
+          triggerWatcherSync(archiveDir, key, entry);
+        });
+    } else {
+      triggerWatcherSync(archiveDir, key, entry);
+    }
+  }, soon);
+  if (typeof entry.watchTimer.unref === 'function') entry.watchTimer.unref();
 }
 
 function attachNotesWatcher(archiveDir, entry) {
@@ -366,30 +401,7 @@ function attachNotesWatcher(archiveDir, entry) {
     } else {
       cur.pendingWatchUnknown = true;
     }
-    if (cur.watchTimer) clearTimeout(cur.watchTimer);
-    const soon = Math.max(120, cur.restUntil - Date.now());
-    cur.watchTimer = setTimeout(() => {
-      const latest = dbCache.get(key);
-      if (!latest || latest !== entry) return;
-      latest.watchTimer = null;
-      const pendingFiles = [...latest.pendingWatchFiles];
-      const pendingUnknown = latest.pendingWatchUnknown;
-      latest.pendingWatchFiles.clear();
-      latest.pendingWatchUnknown = false;
-
-      if (!pendingUnknown && pendingFiles.length > 0) {
-        enqueueArchiveOp(archiveDir, () => isTakenIn(archiveDir, latest, pendingFiles))
-          .then((taken) => {
-            if (!taken) triggerWatcherSync(archiveDir, key, entry);
-          })
-          .catch(() => {
-            triggerWatcherSync(archiveDir, key, entry);
-          });
-      } else {
-        triggerWatcherSync(archiveDir, key, entry);
-      }
-    }, soon);
-    if (typeof cur.watchTimer.unref === 'function') cur.watchTimer.unref();
+    lookSoon(archiveDir, key, cur);
   };
 
   try {
