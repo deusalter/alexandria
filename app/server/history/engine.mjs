@@ -1201,7 +1201,7 @@ export async function captureArchiveSnapshotUnlocked(
       return;
     }
 
-    if (st.size > MAX_SINGLE_OBJECT_BYTES && !isTextFileName(item.path)) {
+    if (st.size > MAX_SINGLE_OBJECT_BYTES && (!isTextFileName(item.path) || st.size > 32 * 1024 * 1024)) {
       const sha256 = await sha256FileStreaming(item.abs);
       filesHashed += 1;
       bytesRead += st.size;
