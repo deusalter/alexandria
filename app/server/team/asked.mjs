@@ -135,6 +135,7 @@ function promptFor(r, reach, novel, { text, nonce, earlier, given = [] }, step =
       ...(working || step.kind === 'answers' ? ['- You cannot write files. What you hand in below is put into the novel by the app, with your name on it, and the writer sees every change.',
       '- Do what was asked and no more. "change" is for what the request itself calls for. Whatever goes further, above all another event, another fact, or something else that somebody did or knows, which the writer did not ask about, you hand in as "propose", even when it would serve the request.',
       '- Give what is missing rather than take away what the writer wrote. To take out more than a sentence, when the request does not ask for that, is a proposal too.',
+      '- When the request asks for a new chapter, write all of it and hand it in as "chapter". It never replaces one that is there.',
       '- Only chapters and notes from the list below can be changed. Something wrong that you were not asked about goes into "say".',
       '- Keep the writer’s voice, language, tense and spelling. Agree with what stands elsewhere in the novel and its notes. Change as few words as the request needs.',
       '- Never invent facts about the real world, quotations or sources. Leave [^1], [@source] and quoted words of others as they are.'] : []),
@@ -204,12 +205,21 @@ async function run(archiveDir, ms, id, controller, begun) {
 
 // ---- its hand in the files ----
 const added = (list, back) => { const t = tally(list.map((c) => (back ? c.instead : c.words)), list.map((c) => (back ? c.words : c.instead))); return back ? [{ how: 'restored', words: t.added, ...(t.added ? { kept: true } : { out: t.out }) }] : t.added ? [{ how: 'suggested', words: t.added }] : []; };
-/** Chapters, all in one save. work(textOf) -> { texts: Map(n -> text), list }; asked again when you saved meanwhile. */
-async function intoDraft(archiveDir, ms, work, { back = false, before: first = null } = {}) {
+/** Puts a new chapter where it belongs in the order. news: Map(n -> { title, after }) of the new ones; `after` is a number, 0 for the beginning, null for the end. Those that follow the same one keep the order they came in. */
+function seat(order, n, news) {
+  const { title, after: first } = news.get(n), at = (k) => order.findIndex((x) => x.n === k), next = (i) => order[i]?.n !== undefined && news.get(order[i].n)?.after === first; let after = first;
+  while (after && at(after) < 0 && news.has(after)) after = news.get(after).after;       // it follows one that is not there
+  let i = after === 0 ? order.findIndex((x) => x.n !== undefined) : after ? at(after) + 1 || order.length : order.length; if (i < 0) i = order.length;
+  if (after === null) while (next(i - 1) && order[i - 1].n > n) i--; else while (next(i) && order[i].n < n) i++; order.splice(i, 0, { n, title });
+}
+const newsOf = (r) => new Map(r.changes.filter((c) => c.fresh).map((c) => [c.n, c.fresh]));
+/** Chapters, all in one save. work(textOf) -> { texts: Map(n -> text), list }; asked again when you saved meanwhile. A new chapter comes with its text, and goes when that is taken back, unless you have made it yours. */
+async function intoDraft(archiveDir, ms, work, { back = false, before: first = null, news = new Map() } = {}) {
   for (let i = 0; ; i++) {
-    const d = await getDraft(archiveDir, ms), there = (n) => d.texts[formatChapterKey(n)], got = await work((n) => (there(n) ? plain(there(n).text) : null)); if (!got.texts.size) return got; await first?.(got);
-    const texts = Object.fromEntries([...got.texts].map(([n, t]) => [formatChapterKey(n), asItWas(there(n).text, t)]));
-    try { await saveDraft(archiveDir, ms, { base: Object.fromEntries(Object.entries(d.texts).map(([k, v]) => [k, v.rev])), order: deriveOrderFromMeta(d.manuscript), orderRev: d.orderRev, texts, came: added(got.list, back) }); await notifyArchiveChanged(archiveDir, ['manuscripts']).catch(() => {}); return got; } catch (e) { if (e.statusCode !== 409 || i >= TRIES) throw e; }
+    const d = await getDraft(archiveDir, ms), there = (n) => d.texts[formatChapterKey(n)], got = await work((n) => (there(n) ? plain(there(n).text) : news.has(n) && !back ? '' : null)); if (!got.texts.size) return got; await first?.(got);
+    const theirs = (c) => news.has(c.n) && back && got.texts.has(c.n) && !got.texts.get(c.n).trim() && c.title === news.get(c.n).title && !c.summary && !c.target, gone = d.manuscript.chapters.filter(theirs).map((c) => c.n), order = deriveOrderFromMeta(d.manuscript).filter((x) => !gone.includes(x.n)); for (const n of got.texts.keys()) if (!there(n)) seat(order, n, news);
+    const texts = Object.fromEntries([...got.texts].filter(([n]) => !gone.includes(n)).map(([n, t]) => [formatChapterKey(n), asItWas(there(n)?.text || '', t)]));
+    try { await saveDraft(archiveDir, ms, { base: Object.fromEntries(Object.entries(d.texts).map(([k, v]) => [k, v.rev])), order, orderRev: d.orderRev, texts, came: added(got.list, back) }); await notifyArchiveChanged(archiveDir, ['manuscripts']).catch(() => {}); return got; } catch (e) { if (e.statusCode !== 409 || i >= TRIES) throw e; }
   }
 }
 async function intoNote(archiveDir, rel, work, first = null) {
@@ -246,20 +256,21 @@ const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words:
 async function put(archiveDir, ms, id, got, was) {
   await apart(archiveDir, ms, async () => {
     const r = await read(archiveDir, ms, id), novel = await novelOf(archiveDir, ms), reach = await reachOf(archiveDir, novel, r.about), { showFirst } = novel, next = (list, sign) => sign + (1 + Math.max(0, ...list.map((x) => Number(x.id.slice(1)) || 0)));
-    const chapters = new Map(), notes = new Map(), into = (map, key, e) => map.set(key, [...(map.get(key) || []), e]);
+    const chapters = new Map(), notes = new Map(), into = (map, key, e) => map.set(key, [...(map.get(key) || []), e]); let number = got.changes.some((c) => c.title !== undefined) ? (await getDraft(archiveDir, ms)).nextN + 1 : 0;       // one is left free: you may be beginning a chapter this very moment
     for (const c of got.changes) {
       const e = { id: next(r.changes, 'c'), ref: c.ref, where: c.ref, why: c.why, ...told(c), ...(c.story && { story: c.story }), ...(c.proposed && { proposed: true }), asked: { words: c.words, instead: c.instead } }; r.changes.push(e);
+      if (c.title !== undefined) { const n = number++, to = (c.follows || '').toLowerCase(), after = to === 'start' ? 0 : (reach.chapters.find((x) => x.open && x.ref.toLowerCase() === to) || r.changes.find((x) => x.fresh?.title.toLowerCase() === to))?.n ?? null; Object.assign(e, { n, ref: formatChapterId(ms, n), where: c.title || 'A new chapter', fresh: { title: c.title, after } }); into(chapters, n, e); continue; }
       const chapter = reach.chapters.find((x) => x.ref === c.ref && x.open), note = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === c.ref.toLowerCase() && x.open);
       if (chapter) { Object.assign(e, { n: chapter.n, where: chapter.title || `Chapter ${reach.chapters.indexOf(chapter) + 1}` }); into(chapters, chapter.n, e); } else if (note) { Object.assign(e, { ref: `note:${note.path}`, path: note.path, where: note.title }); into(notes, note.path, e); } else Object.assign(e, { words: c.words, instead: c.instead, state: 'lost', problem: 'outside' });
     }
-    markBeyond(r, reach, [...chapters.values(), ...notes.values()].flat(), (e) => besideWords(was.get(e.ref) || '', r.about.part, e.asked));
+    markBeyond(r, reach, [...chapters.values(), ...notes.values()].flat().filter((e) => !e.fresh), (e) => besideWords(was.get(e.ref) || '', r.about.part, e.asked));
     // What is about to be done is written down first: if the light goes out, it is known what to look for.
     const later = [], entry = (l, c) => l.find((e) => e.id === c.id), fresh = [...chapters.values()].flat(); let work = null;
     const jot = async (list = []) => { const wrote = structuredClone(r); for (const c of list) settledAs(entry(wrote.changes, c), c, 'making'); for (const e of wrote.changes) if (e.asked) { const c = e.state === 'lost' ? e : changeIn(was.get(e.ref) ?? '', e.asked, { note: !!e.path }); if (c.problem) { Object.assign(e, e.asked, { state: 'lost', problem: c.problem }); delete e.asked; } else settledAs(e, c, 'waiting'); } await keep(archiveDir, ms, wrote); };       // what its turn has not come for is held to the same
     if (fresh.length) {
       await intoDraft(archiveDir, ms, (textOf) => {
         const texts = new Map(), list = [], waits = []; for (const [n, l] of chapters) { const text = textOf(n); if (text === null) { for (const e of l) Object.assign(e, { state: 'lost', problem: 'lost' }); continue; } const d = decide(text, was.get(formatChapterId(ms, n)), l, { showFirst }); if (d.made.length) texts.set(n, d.text); list.push(...d.made); waits.push(...d.waits); } return work = { texts, list, waits };
-      }, { before: async ({ list }) => { r.version ||= (await createNamedVersion(archiveDir, ms, { name: nameOfVersion(r) })).version.id; await jot(list); } });
+      }, { before: async ({ list }) => { r.version ||= (await createNamedVersion(archiveDir, ms, { name: nameOfVersion(r) })).version.id; await jot(list); }, news: newsOf(r) });
       for (const c of work.list) settledAs(entry(fresh, c), c, 'made'); later.push(...work.waits);
     }
     const beside = later.filter((c) => c.place !== false && c.words.trim()), ids = beside.length ? await addSuggestions(archiveDir, ms, beside.map((c) => { const e = entry(fresh, c); return { agent: e.by || r.agent, asked: r.ask, chapter: e.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: e.why, ...further(e), at: c.at, from: id }; })) : [];
@@ -291,7 +302,7 @@ async function turn(archiveDir, ms, id, only, back) {
     const r = await shown(archiveDir, ms, await read(archiveDir, ms, id)), stayed = [], again = !back && !only && r.state === 'back', from = back ? ['made'] : only ? ['waiting', 'left', 'back'] : again ? ['back'] : ['waiting', 'back'], mine = (e) => (only ? only.includes(e.id) : back || e.state === 'back' || !(e.beyond || e.disputed)) && from.includes(e.state), to = back ? 'back' : 'made', hand = (text, l, key) => { const x = turned(text, r.changes.filter((c) => c[key] === l[0][key] && ['made', 'waiting', 'left', 'back'].includes(c.state) && typeof c.before === 'string'), l.map((c) => c.id), back); return { ...x, done: [...x.done, ...l.filter((c) => !x.done.includes(c.id) && standsAs(x.text, c, back ? c.words : c.instead)).map((c) => c.id)] }; };       // a version you brought back may have done it
     const stand = (beside) => { for (const [cid, at] of beside) { const c = r.changes.find((x) => x.id === cid); Object.assign(c, at); delete c.now; } }, did = (l, done) => { for (const e of l) if (done.includes(e.id)) { e.state = to; delete e.problem; delete e.along; } else stayed.push(e.id); }, by = (key) => Map.groupBy(r.changes.filter((c) => mine(c) && c[key] !== undefined), (c) => c[key]);
     const chapters = by('n'); if (chapters.size) {
-      const got = await intoDraft(archiveDir, ms, (textOf) => { const texts = new Map(), list = [], beside = []; for (const [n, l] of chapters) { const text = textOf(n); if (text === null) continue; const x = hand(text, l, 'n'); if (x.text !== text) texts.set(n, x.text); list.push(...l.filter((c) => x.done.includes(c.id))); beside.push(...x.beside); } return { texts, list, beside }; }, { back, before: async () => { if (!back) r.version ||= (await createNamedVersion(archiveDir, ms, { name: nameOfVersion(r) })).version.id; } });
+      const got = await intoDraft(archiveDir, ms, (textOf) => { const texts = new Map(), list = [], beside = []; for (const [n, l] of chapters) { const text = textOf(n); if (text === null) { if (back) list.push(...l.filter((c) => c.fresh)); continue; } const x = hand(text, l, 'n'); if (x.text !== text) texts.set(n, x.text); list.push(...l.filter((c) => x.done.includes(c.id))); beside.push(...x.beside); } return { texts, list, beside }; }, { back, news: newsOf(r), before: async () => { if (!back) r.version ||= (await createNamedVersion(archiveDir, ms, { name: nameOfVersion(r) })).version.id; } });
       const done = got.list.map((c) => c.id); did([...chapters.values()].flat(), done); stand(got.beside);
     }
     for (const [rel, l] of by('path')) { let x = { done: [], beside: [] }; try { await intoNote(archiveDir, rel, (text) => (x = hand(text, l, 'path'))); } catch (e) { if (e.statusCode !== 404) throw e; } did(l, x.done); stand(x.beside); }

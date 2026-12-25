@@ -47,7 +47,7 @@ const answerForm = (nonce, first) => `Answer in this form and with nothing else,
 
 /** The work of a share as another agent reads it; cut where a program takes only so much. */
 function laidOut({ got }, room) {
-  const all = [...got.changes.map((c) => `(${c.id}) ${c.proposed ? 'only proposed to the writer, not to be put in: ' : ''}in [${c.ref}], these words:\n${c.words || '(it has no words yet)'}\n\nbecome:\n${c.instead || '(nothing: they go)'}\n\nReason given: ${c.why || 'none'}${c.story ? `\nIn the story, then: ${c.story}` : ''}`), ...got.pages.map((p) => `(${p.id}) a new page, “${p.title}”:\n${p.text}`), ...got.gone.map((g) => `(${g.id}) this note goes to the trash: [${g.ref}]`)];
+  const all = [...got.changes.map((c) => `(${c.id}) ${c.proposed ? 'only proposed to the writer, not to be put in: ' : ''}${c.title !== undefined ? `a new chapter, “${c.title}”${c.follows ? `, after [${c.follows}]` : ''}:\n${c.instead}` : `in [${c.ref}], these words:\n${c.words || '(it has no words yet)'}\n\nbecome:\n${c.instead || '(nothing: they go)'}`}\n\nReason given: ${c.why || 'none'}${c.story ? `\nIn the story, then: ${c.story}` : ''}`), ...got.pages.map((p) => `(${p.id}) a new page, “${p.title}”:\n${p.text}`), ...got.gone.map((g) => `(${g.id}) this note goes to the trash: [${g.ref}]`)];
   const each = Math.max(200, Math.floor(room / Math.max(1, all.length))); return all.map((s) => (s.length > each ? s.slice(0, each) + '\n(the rest is left out here)' : s)).join('\n\n---\n\n');
 }
 const others = (parts, part) => parts.filter((p) => p !== part).map((p) => `${name(p.by)}: ${p.what}`).join('\n\n');
@@ -91,7 +91,7 @@ export function settle(part, raw, nonce) {
     const doubts = part.doubts.filter((d) => d.of === e.id).map(({ ref, words, why }) => ({ by: part.asks, ...(ref !== e.id && { ref }), words, why })); if (!doubts.length) continue; e.doubts = doubts; const a = said.get(e.id);
     if (a?.how === 'drop') { list.splice(list.indexOf(e), 1); dropped.push({ ...e, by: part.by }); continue; }
     if (a?.how === 'offer' && list === part.got.changes) { e.proposed = true; continue; }
-    if (a?.how === 'anew' && typeof a.instead === 'string' && (list === part.got.pages ? a.instead.trim() : list === part.got.changes)) { if (list === part.got.pages) e.text = a.instead.trim(); else { e.instead = a.instead; if (typeof a.words === 'string' && a.words.trim()) e.words = a.words; } if (a.why) e.why = a.why; e.anew = true; continue; }
+    if (a?.how === 'anew' && typeof a.instead === 'string' && (list === part.got.pages ? a.instead.trim() : list === part.got.changes)) { if (list === part.got.pages) e.text = a.instead.trim(); else { e.instead = a.instead; if (e.title === undefined && typeof a.words === 'string' && a.words.trim()) e.words = a.words; } if (a.why) e.why = a.why; e.anew = true; continue; }
     e.disputed = true; if (a?.why) e.answer = a.why;
   } return dropped;
 }
@@ -122,5 +122,5 @@ export async function together({ r, nonce, fence, textOf, call, save, signal }) 
 /** What is left of all shares, as one answer: each piece with who did it. `since`: its text is no longer the one that was read. */
 export function gathered(parts, textOf) {
   const list = (key) => parts.flatMap((p) => (p.got?.[key] || []).map(({ id, ...e }) => ({ ...e, by: p.by, ...(key === 'changes' && p.read?.[e.ref] && p.read[e.ref] !== markOf(textOf(e.ref) ?? '') && { since: true }) })));
-  return { changes: list('changes').filter((c, i, l) => l.findIndex((x) => x.ref === c.ref && x.words === c.words && x.instead === c.instead) === i), pages: list('pages'), gone: list('gone'), say: '', whole: true };
+  return { changes: list('changes').filter((c, i, l) => l.findIndex((x) => x.ref === c.ref && x.title === c.title && x.words === c.words && x.instead === c.instead) === i), pages: list('pages'), gone: list('gone'), say: '', whole: true };
 }

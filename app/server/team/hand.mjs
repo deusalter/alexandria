@@ -26,6 +26,9 @@ export const formFor = (nonce) => [
 @@${nonce} story
 <only when something in the story is otherwise after this change, an event, a fact, what somebody did or knows: first the name of whom or what it concerns and a colon, then what it is now, in at most twenty words>
 @@${nonce} propose <the reference of a chapter or note, for a change that goes further than the request; its words, instead, why and story follow in the same way. It is not put in: the writer sees it and decides>
+@@${nonce} chapter <a title for a new chapter of the novel, only if the request asks for one>
+<all of its text, as it is to stand in the novel, without its title>
+@@${nonce} after <the reference of the chapter it follows, or the title of a new one above, or start; without this line it comes last>
 @@${nonce} page <a title for a new page of notes>
 <the page, in Markdown, without its title>
 @@${nonce} gone <the reference of a note that should go to the trash, only if the request asks for that>
@@ -45,14 +48,18 @@ export function pieces(raw, nonce, kinds) {
   }
   const whole = !parts.length || parts.at(-1).kind === 'end'; if (!whole) parts.pop(); return { before, whole, parts: parts.map(({ kind, name, body }) => ({ kind, name, text: unfenced(body.join('\n')) })) };
 }
-/** What it hands in. Half a change is never made. */
+/** A chapter without the heading that only says its title again. */
+const unheaded = (text, title) => { const m = /^\s*#{1,6}[ \t]+(.+?)[ \t#]*(?:\n|$)/.exec(text), same = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); return (m && same(m[1]) === same(title) ? text.slice(m[0].length) : text).trim(); };
+/** What it hands in. Half a change is never made. A new chapter is a change where nothing stood: it has a `title`, and `follows` another. */
 export function readAnswer(raw, nonce) {
-  const { before, whole, parts } = pieces(raw, nonce, ['change', 'propose', 'words', 'instead', 'why', 'story', 'page', 'gone', 'say', 'end']), out = { say: '', changes: [], pages: [], gone: [], whole };
+  const { before, whole, parts } = pieces(raw, nonce, ['change', 'propose', 'words', 'instead', 'why', 'story', 'chapter', 'after', 'page', 'gone', 'say', 'end']), out = { say: '', changes: [], pages: [], gone: [], whole };
   if (!parts.length && whole) return { ...out, say: before.trim().slice(0, 1200) };       // plain words, and nothing to put anywhere
   let now = null;
   for (const { kind, name, text } of parts) {
     if (kind === 'change' || kind === 'propose') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '', ...(kind === 'propose' && { proposed: true }) }; out.changes.push(now); }
-    else if (kind === 'words' || kind === 'instead') { if (now) now[kind] = text; }
+    else if (kind === 'chapter') { const title = tidy(name, 120); now = { ref: '', title, words: '', instead: unheaded(text, title), why: '' }; out.changes.push(now); }
+    else if (kind === 'after') { if (now?.title !== undefined) now.follows = tidy(name.replace(/^[[<]|[\]>]$/g, ''), 200); }
+    else if (kind === 'words' || kind === 'instead') { if (now && now.title === undefined) now[kind] = text; }
     else if (kind === 'why') { if (now) now.why = tidy(text, 280); }
     else if (kind === 'story') { const s = tidy(text, 280); if (now && /\p{L}/u.test(s) && !/^\W*(?:nothing|none|no|n\/a)\W*$/i.test(s)) now.story = s; }
     if (['page', 'gone', 'say'].includes(kind)) now = null;
@@ -60,7 +67,7 @@ export function readAnswer(raw, nonce) {
     else if (kind === 'gone') out.gone.push({ ref: name.replace(/^[[<]|[\]>]$/g, '') });
     else if (kind === 'say') out.say = text.trim().slice(0, 2400);
   }
-  out.changes = out.changes.filter((c) => c.ref && typeof c.words === 'string' && typeof c.instead === 'string' && c.words.length <= LONGEST_CHANGE && c.instead.length <= LONGEST_CHANGE).slice(0, MOST_CHANGES);
+  out.changes = out.changes.filter((c) => (c.title !== undefined ? has(c.instead) && c.instead.length <= LONGEST_PAGE : c.ref) && typeof c.words === 'string' && typeof c.instead === 'string' && c.words.length <= LONGEST_CHANGE && (c.title !== undefined || c.instead.length <= LONGEST_CHANGE)).slice(0, MOST_CHANGES);
   out.gone = out.gone.slice(0, MOST_PAGES); out.pages = out.pages.filter((p) => p.title && p.text && p.text.length <= LONGEST_PAGE).slice(0, MOST_PAGES); return out;
 }
 
@@ -143,7 +150,7 @@ export function seated(list, turn) { for (const x of list) { const n = list.filt
  */
 export function turned(text, all, ids, back) {
   const it = [...all].sort((a, b) => a.at - b.at || (a.seat || 0) - (b.seat || 0)).map((c, k) => ({ c, k, now: c.state === 'made' ? c.instead : c.words, at: -1, left: ids.includes(c.id) })), done = []; if (back) it.reverse();
-  const find = (x) => { if (!filled(x.c)) x.at = placeOf(text, x.c, x.now); else if (x.c.state !== 'made' ? !has(text) : text.trim() === x.c.instead.trim()) Object.assign(x, { at: 0, now: text }); else if (x.c.state === 'made') { x.now = x.c.instead.trim(); x.at = placeOf(text, x.c, x.now); } };
+  const find = (x) => { if (!filled(x.c)) x.at = placeOf(text, x.c, x.now); else if (x.c.state !== 'made' ? !has(text) : text.trim() === x.c.instead.trim()) Object.assign(x, { at: 0, now: text }); else if (x.c.state === 'made') { x.now = x.c.instead.trim(); x.at = placeOf(text, { ...x.c, instead: x.now }, x.now); } };
   for (let more = true; more;) {
     more = false; for (const x of it) if (x.at < 0) find(x);
     for (const x of it) if (x.left && x.at >= 0) {
