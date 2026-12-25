@@ -653,7 +653,8 @@ layout(location=2) in vec4 aP;        // d0 (css px along the polyline), width p
 layout(location=3) in vec4 aCol;
 layout(location=4) in vec2 aZ;        // ndc depth at a and b
 uniform vec2 uRes; uniform float uDpr;
-out vec2 vLocal, vCss; out float vLen, vHW, vS0, vStyle, vParam; out vec4 vCol;
+uniform vec4 uMask[48]; uniform highp int uNMask;   // where the names stand (css px)
+out vec2 vLocal, vCss; out float vLen, vHW, vS0, vStyle, vParam; out vec4 vCol; flat out int vNamed;
 void main(){
   vec2 res = uRes / uDpr;
   vec2 a = aAB.xy, b = aAB.zw;
@@ -664,15 +665,18 @@ void main(){
   vec2 p = a + t * s + nn * aCorner.y * across;
   vLocal = vec2(s, aCorner.y * across); vCss = p; vLen = L; vHW = hw;
   vS0 = aP.x; vStyle = aP.z; vParam = aP.w; vCol = aCol;
+  // whether a name may break this piece: only then every point of it is asked how far the names are
+  vNamed = 0; float reach = ext + across + 3.5; vec2 lo = min(a, b) - reach, hi = max(a, b) + reach;
+  for (int i = 0; i < 48; i++) { if (i >= uNMask) break; if (all(lessThan(lo, uMask[i].zw)) && all(greaterThan(hi, uMask[i].xy))) { vNamed = 1; break; } }
   float z = mix(aZ.x, aZ.y, clamp(s / max(L, 1e-4), 0.0, 1.0));
   gl_Position = vec4(p / res * 2.0 - 1.0, z, 1.0); gl_Position.y = -gl_Position.y;
 }`;
 const FS_LINE = `#version 300 es
 precision highp float;
-in vec2 vLocal, vCss; in float vLen, vHW, vS0, vStyle, vParam; in vec4 vCol; out vec4 o;
+in vec2 vLocal, vCss; in float vLen, vHW, vS0, vStyle, vParam; in vec4 vCol; flat in int vNamed; out vec4 o;
 uniform float uTime;
 uniform vec4 uMask[48];
-uniform int uNMask;
+uniform highp int uNMask;
 uniform vec4 uVp;
 uniform float uPortBorder;
 float band(float x, float on, float period){ float m = mod(x, period); return 1.0 - smoothstep(on - 0.6, on + 0.6, m) ; }
@@ -720,7 +724,8 @@ void main(){
   }
   if (hollow > 0.5) { float rim = smoothstep(hw - 1.6, hw - 0.9, dCap); a *= max(rim, 0.0); }
   // engraved map knockout: break roads, expeditions, and relation threads cleanly around label letters so the ground beneath shows through
-  if (uNMask > 0) {
+  if (a <= 0.003) discard;
+  if (vNamed > 0) {
     float kMin = 1.0;
     for (int i = 0; i < 48; i++) {
       if (i >= uNMask) break;
