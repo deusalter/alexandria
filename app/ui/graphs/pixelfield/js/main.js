@@ -609,7 +609,8 @@ function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' *
   }
   const m = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   m.font = `${weight} ${px}px ${font}`;
-  const dark = other ? 110 : 170, w = Math.ceil(m.measureText(text).width) + 6, h = Math.ceil(px * (other ? 2 : 1.5)) + 4, base = Math.round(px * (other ? 1.3 : 1.08)) + 1;
+  // Departure Mono is drawn for 11 pixels: at the 13 and 15 of a large window its strokes lie between two, and are taken when fainter
+  const dark = other || (font === LABEL_FONT && px !== 11) ? 110 : 170, w = Math.ceil(m.measureText(text).width) + 6, h = Math.ceil(px * (other ? 2 : 1.5)) + 4, base = Math.round(px * (other ? 1.3 : 1.08)) + 1;
   m.canvas.width = w; m.canvas.height = h;
   m.font = `${weight} ${px}px ${font}`; m.fillStyle = '#000'; m.textBaseline = 'alphabetic';
   m.fillText(text, 3, base);
@@ -3208,7 +3209,7 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = toBuf(v, X[f.node], Y[f.node]); return [bufToCss(v, bx), bufToCss(v, by)]; },
   /** A name as it is written, small and large: how wide, how high, and how much of it is ink. */
-  print: (name) => [coarse(name, 'plate'), makeBitmap(name, LABEL_FONT, 11, 'plate'), makeBitmap(name, TITLE_FONT, 24, 'plate', null, 700)].map((b) => { const d = b.c.getContext('2d').getImageData(0, 0, b.w, b.h).data; let k = 0; const p = hexRgb(pal().ink)[0]; for (let i = 0; i < d.length; i += 4) k += d[i] === p; return { w: b.w, h: b.h, ink: k, other: b.other }; }),
+  print: (name) => [coarse(name, 'plate'), makeBitmap(name, LABEL_FONT, 11, 'plate'), makeBitmap(name, LABEL_FONT, 13, 'plate'), makeBitmap(name, TITLE_FONT, 24, 'plate', null, 700)].map((b) => { const d = b.c.getContext('2d').getImageData(0, 0, b.w, b.h).data; let k = 0; const p = hexRgb(pal().ink)[0]; for (let i = 0; i < d.length; i += 4) k += d[i] === p; return { w: b.w, h: b.h, ink: k, other: b.other }; }),
   titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
   shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };

@@ -48,6 +48,13 @@ try {
     }
   });
 
+  await runner.check('in a large window the small face is larger, and loses no strokes', async () => {
+    for (const name of ['The Measure of Annealed Caustics', 'Война и мир']) {
+      const [, small, large] = await print(name);
+      must(!large.other && large.ink > small.ink, `“${name}” has ${small.ink} pixels of ink at 11 and ${large.ink} at 13`);
+    }
+  });
+
   await runner.check('every book is named, the one with the long name too', async () => {
     const titles = await page.evaluate(() => window.__pf.titles());
     const missing = NAMES.filter(name => !titles.some(t => t.name === name));
