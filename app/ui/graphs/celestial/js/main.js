@@ -2242,14 +2242,10 @@ function drawOverlay() {
     if (mine.count) return drawHandChrome(cl, tm, plateR, cx0, cy0, plateA);
     const emptyA = grow * 0.88;
     const hFs = Math.round(18 * us);
-    const sFs = Math.round(14 * us);
     const hFont = `${hFs}px "IM Fell English SC"`;
-    const sFont = `italic ${sFs}px "IM Fell English"`;
     const hTxt = 'AN UNCHARTED SKY';
-    const sTxt = 'Add a book, a note, or a manuscript to set the first stars.';
-    const hw = measure(hFont, hTxt), sw = measure(sFont, sTxt);
-    drawLabelSprite(hTxt, cx0 - hw / 2, cy0 - 6 * us, hFont, hFs, cl.name + '0.92)', cl.halo + '0.88)', emptyA, 4.0);
-    drawLabelSprite(sTxt, cx0 - sw / 2, cy0 + 18 * us, sFont, sFs, cl.grid + '0.95)', cl.halo + '0.88)', emptyA * 0.9, 3.6);
+    const hw = measure(hFont, hTxt);
+    drawLabelSprite(hTxt, cx0 - hw / 2, cy0 + 6 * us, hFont, hFs, cl.name + '0.92)', cl.halo + '0.88)', emptyA, 4.0);
     drawHandChrome(cl, tm, plateR, cx0, cy0, plateA);
     return;
   }

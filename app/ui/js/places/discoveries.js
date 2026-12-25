@@ -14,14 +14,16 @@ import { slashTo } from '../mind/find-key.js';
 import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
+import { passageOf } from '../mind/things.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { announce, nowhere, toast, unread } from '../pieces.js';
+import { announce, nothing, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 
+const FEW = 4; // of a kind, that stand on the page whole
 const KINDS = { new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' };
 const MODES = { off: 'Off', ask: 'When you ask', daily: 'A few a day' };
 const PAGE = 200;
@@ -330,7 +332,7 @@ function show(main, r) {
     return;
   }
   if (known.absent) {
-    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'No discoveries yet')));
+    page.append(nothing('No discoveries yet'));
     return;
   }
   // A few a day, for an agent you haven't said yes to: nothing is sent, and you are asked once.
@@ -572,15 +574,31 @@ const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConne
 
 /** Nothing new: said once, with what can be done about it. */
 function none(page) {
-  page.append(
-    h(
-      'div',
-      { class: 'mind-empty', 'data-empty': 'true' },
-      h('h1', null, 'Nothing new'),
-      b('Look now', () => go('#discovery/look'), 'main big'),
-    ),
-    foot('new', null, true),
-  );
+  lie(page, 'Nothing new', b('Look now', () => go('#discovery/look'), 'main big'));
+  page.append(foot('new', null, true));
+}
+/** Two pages lie open and wait: the first with how your only book begins, when there is one. */
+function lie(page, title, act, chapter = null) {
+  const first = chapter && passageOf({ ref: chapter }),
+    l = first?.quote ? leaf(first, 'l') : blank('l'),
+    r = blank('r'),
+    h1 = h('h1', { class: 'th-title' }, h('span', null, title)),
+    canvas = threads(),
+    el = h('section', { class: 'join looking lying' }, l, h('div', { class: 'thought mind-empty', 'data-empty': 'true' }, h1, h('div', { class: 'th-acts' }, act)), r, canvas);
+  page.append(el);
+  keepSettled(el, () => {
+    if (l.view) settleLeaf(l);
+    const box = el.getBoundingClientRect(),
+      [a, m, z] = [l, h1.firstChild, r].map(x => x.getBoundingClientRect()),
+      y = m.top + m.height / 2;
+    canvas.setAttribute('width', box.width);
+    canvas.setAttribute('height', box.height);
+    canvas.replaceChildren();
+    if (a.right > m.left) return; // one above the other
+    thread(canvas, a.right, y, m.left - 16, y, 'l');
+    thread(canvas, z.left, y, m.right + 16, y, 'r');
+  });
+  if (chapter) fetchPages(el, [{ ref: chapter }]);
 }
 
 /** All of a kind, set like a concordance: one book's words run up to the title, the other's run on from it. */
@@ -663,6 +681,9 @@ function index(page, kind) {
     if (document.activeElement !== document.body) back = null;
     const held = back || (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id);
     body.replaceChildren(...rows.slice(from, to).map((d, k) => row(d, from + k)));
+    const lines = [...body.querySelectorAll('.ix-words')],
+      cut = lines.map(e => e.scrollWidth > e.clientWidth + 2);
+    lines.forEach((e, i) => e.classList.toggle('cut', cut[i]));
     if (held) {
       const again = body.querySelector(`[data-id="${CSS.escape(held)}"]`);
       if (again) again.focus({ preventScroll: true });
@@ -677,7 +698,12 @@ function index(page, kind) {
     ].map(d => row(d, 0));
     for (const r of longest) Object.assign(r.style, { height: 'auto', visibility: 'hidden' });
     view.append(p, ...longest);
-    height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + 8));
+    // A few stand there whole, as long as all of them have room.
+    for (const size of all.length <= FEW && !find.value ? ['few', 'few snug', ''] : ['']) {
+      ix.className = `ix ${size}`;
+      height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + (size === 'few' ? 40 : size ? 24 : 8)));
+      if (all.length * height <= view.clientHeight) break;
+    }
     for (const x of [p, ...longest]) x.remove();
     draw();
   };
@@ -709,7 +735,8 @@ function index(page, kind) {
       find.dispatchEvent(new Event('input'));
     }
   });
-  page.append(h('div', { class: 'ix' }, h('h1', { class: 'sr-only' }, KINDS[kind]), find, view), foot(kind));
+  const ix = h('div', { class: 'ix' }, h('h1', { class: 'sr-only' }, KINDS[kind]), find, view);
+  page.append(ix, foot(kind));
   measure();
   if (was?.caret) {
     find.focus({ preventScroll: true });
@@ -730,15 +757,10 @@ function choose(page) {
     sources = [...known.folders, ...books];
   const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => (c.rawText || (c.text || []).join('')).trim())).length;
   if (books.length + known.notes + drafts < 2) {
-    page.append(
-      h(
-        'div',
-        { class: 'mind-empty', 'data-empty': 'true' },
-        h('h1', null, 'Discoveries'),
-        h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books'),
-      ),
-      foot(null),
-    );
+    const say = books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books';
+    const [w] = books;
+    lie(page, 'Discoveries', h('a', { class: 'mbt main big', href: '#library' }, say), w && ((w.toc || []).find(t => t.chars > 2000)?.textId || w.anchorTexts[0]));
+    page.append(foot(null));
     return;
   }
   for (const k in wanted) if (!sources.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
