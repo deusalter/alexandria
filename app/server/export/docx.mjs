@@ -9,7 +9,7 @@ import {
   smartenText,
   surnameOf,
 } from './markdown-ast.mjs';
-import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { isPartHeading } from './draft-import.mjs';
 import { eastFace, inScripts, localeOf } from './docx-script.mjs';
 import { bookWay, lineWay, setChapterWays } from './script.mjs';
@@ -213,6 +213,9 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
   };
 }
 
+/** Two note marks side by side would be read as one number: a comma stands between them. Its own style, so that a draft brought back leaves it out. */
+const apart = (xml) => (/(?:<w:footnoteReference w:id="\d+"\/>|<w:fldChar w:fldCharType="end"\/>)<\/w:r>(?:<\/w:hyperlink>)?$/.test(xml) ? '<w:r><w:rPr><w:rStyle w:val="NoteComma"/></w:rPr><w:t>,</w:t></w:r>' : '');
+
 function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFootnotes = true) {
   let xml = '';
   for (const node of inlines || []) {
@@ -251,7 +254,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
         ctx.chapterUsedFootnotes?.add(node.label);
         for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.chapterUsedFootnotes?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        xml += ctx.refer(node.label, fnBlocks);
+        xml += apart(xml) + ctx.refer(node.label, fnBlocks);
       } else {
         xml += renderTextRun(`[${node.label}]`, styleState);
       }
@@ -262,9 +265,10 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
         const noteInlines = cslRunsToInlines(cite.noteRuns || cite.runs || []);
         const fnId = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }]);
         xml = xml.replace(/ +(<\/w:t><\/w:r>)$/, '$1');
-        xml += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
+        xml += apart(xml) + `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
       } else {
         const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
+        if (cite.takesSpace && runsInto(node.before || '')) xml += renderTextRun(' ', styleState);
         xml += renderInlines(inlineRuns, ctx, chapterFootnotes, styleState, false);
       }
     } else if (node.type === 'citation') {
@@ -285,11 +289,15 @@ function renderPicture({ picture, alt }, ctx) {
   return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${escapeXml(alt)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${file}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 }
 
+/** How wide words stand in a table cell, in twips: by the kind of each letter, so that no word is cut to fit its column. */
+const cellWide = (text, em) => [...text].reduce((w, c) => w + (/[MW@%\u2E80-\u{3FFFF}]/u.test(c) ? 1 : /[A-Zmw0-9]/.test(c) ? 0.68 : /[ilIjtfr.,:;'!| ()]/.test(c) ? 0.34 : 0.52), 0) * em + 300;
+
 /** A table: a rule above and below it and one under its head, each column as wide as its words ask, the whole no wider than the page. */
 function renderTable(block, ctx, chapterFootnotes, inNote = false) {
   const all = [...(block.head ? [block.head] : []), ...block.rows], room = Math.round(ctx.space.wide * 1440);
   const texts = block.aligns.map((_, c) => all.map((r) => inlinesToPlainText(r[c].inlines)));
-  const wants = texts.map((t) => Math.max(...t.map((x) => x.length)) * 110 + 260), needs = texts.map((t) => Math.max(...t.flatMap((x) => x.split(/\s+/)).map((x) => x.length)) * 110 + 260);
+  const em = ctx.preset === 'manuscript' ? 240 : 200, widest = (list) => Math.max(...list.map((x) => cellWide(x, em)));
+  const wants = texts.map(widest), needs = texts.map((t) => widest(t.flatMap((x) => x.split(/\s+/))));
   const sum = (list) => list.reduce((a, b) => a + b, 0);
   let widths = wants;
   if (sum(wants) > room) {
@@ -742,6 +750,13 @@ function buildStylesXml({ preset, font, book }) {
     </w:rPr>
   </w:style>
 
+  <w:style w:type="character" w:styleId="NoteComma">
+    <w:name w:val="Note Comma"/>
+    <w:rPr>
+      <w:vertAlign w:val="superscript"/>
+    </w:rPr>
+  </w:style>
+
   <w:style w:type="character" w:styleId="FootnoteReference">
     <w:name w:val="footnote reference"/>
     <w:rPr>
@@ -1052,7 +1067,8 @@ function buildManuscriptTitlePage(ms, options, paper, way) {
   }
 
   // Push title down roughly halfway down the page.
-  body.push(renderParagraph(renderTextRun(ms.title.toUpperCase()), {
+  // Set in capitals, not typed in them: a title you retype here comes back as you wrote it.
+  body.push(renderParagraph(renderTextRun(ms.title, { caps: true }), {
     pStyle: 'Title',
     spacing: { before: 4320, after: 120, line: 480 },
     jc: 'center',

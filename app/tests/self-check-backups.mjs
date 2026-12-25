@@ -165,6 +165,7 @@ check('a whole book has the newest details, from the backup or from the history'
   await assert.rejects(fs.access(path.join(dir, book)));
   await resolveCheck(dir, { id: item.id });
   await fs.rm(path.join(root, 'details-backups'), { recursive: true });
+  await fs.mkdir(path.join(root, 'details-backups'));
   await lose(dir, `${book}/text`);
   await edit(meta, { textIds: undefined });
   await backUp(dir, 1); // made when the details had lost their chapters

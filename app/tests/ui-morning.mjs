@@ -25,12 +25,13 @@ try {
     const p = await start(null, '#library'), r = await p.evaluate(async () => {
       const m = await import('/ui/js/morning.js'), at = (s) => { const i = s.indexOf('|'); return m.brokenAt(s.replace('|', ''), i); };
       return {
-        open: at('One. Two is here. They ran over|'), done: at('One. Two is here.|'), between: at('One. | Two is here.'), inside: at('One. Two is| here.'), empty: at('First words.\n\nThen more.\n\n|'), rule: at('A last line.\n\n***|'), name: at('He met Mr. Smith at the gate|'),
+        open: at('One. Two is here. They ran over|'), done: at('One. Two is here.|'), between: at('One. | Two is here.'), inside: at('One. Two is| here.'), empty: at('First words.\n\nThen more.\n\n|'), rule: at('A last line.\n\n***|'), name: at('He met Mr. Smith at the gate|'), few: at('The tower turned. It stood.\n\nIt took|'), under: at('The tower turned.\n\n# Channel\n\nIt took|'), drawn: at('![The pier](pier.png)\n\nIt took|'), item: at('- bread\n- milk|'), many: at('It stood.\n\nThey carried the stones up for eleven summers|'),
         head: at('# A heading of yours|'), middle: at('They ran| over into'), said: at('“Is it?” Yes. “It is.”|'), han: at('他合上了书。海是灰色的|'), arabic: at('أغلق الكتاب. كان البحر|'), none: at('|'), above: [at('\n|\nFirst words.'), at('|\n\nFirst words.'), at('\n***\n|\nFirst words.')], runs: m.runs('It was *his* log[^2], he said', 11), end: m.runs('And so', 6),
         day: [m.dayOf(new Date(2027, 2, 2, 3, 59)), m.dayOf(new Date(2027, 2, 2, 4, 0)), m.dayOf(new Date(2027, 0, 1, 1, 0))], asked: [m.askedIn('Slate. Why does it end with a book?\nI do not know.'), m.askedIn('Really?'), m.askedIn('No question here.')],
       };
     });
     assert.deepEqual(r.open, { before: 'Two is here.', words: 'They ran over', at: 13 }); assert.deepEqual(r.done, { before: 'One.', words: 'Two is here.', at: null }); assert.equal(r.between.words, 'One.'); assert.deepEqual(r.inside, { before: 'One.', words: 'Two is here.', at: null });
+    assert.deepEqual(r.few, { before: 'It stood.', words: 'It took', at: 7 }, 'two words alone'); assert.deepEqual([r.under.before, r.drawn.before, r.item.before, r.many.before], ['', '', 'bread', '']);
     assert.equal(r.empty.words, 'Then more.'); assert.equal(r.rule.words, 'A last line.'); assert.equal(r.name.words, 'He met Mr. Smith at the gate'); assert.equal(r.head.words, 'A heading of yours'); assert.equal(r.none, null); assert.deepEqual(r.above, [null, null, null], 'nothing stands above the caret');
     assert.equal(r.middle.at, 8); assert.equal(r.said.at, null); assert.deepEqual(r.han, { before: '他合上了书。', words: '海是灰色的', at: 5 }); assert.equal(r.arabic.words, 'كان البحر'); assert.ok(r.arabic.at);
     assert.equal(await p.evaluate(async () => { const { near } = await import('/ui/js/morning.js'), w = Array.from({ length: 40 }, (_, i) => 'word' + i).join(' '); return near(w, w.length, 34).words === w; }), true, 'a sentence a few words longer has lost its beginning');
@@ -114,13 +115,13 @@ try {
     assert.equal(await text(p, '.mn-question .mn-words'), 'Why does everyone who writes about the sea end with a book?'); assert.equal(await p.locator('.mn-it').count(), 4);
     for (const [key, sel] of [['ArrowRight', 0], ['ArrowRight', 1], ['ArrowLeft', 0], ['ArrowLeft', 3]]) { await p.keyboard.press(key); assert.ok(await p.locator('.mn-it').nth(sel).evaluate((el) => el === document.activeElement), `${key} does not go to ${sel}`); }
     await p.click('.mn-question'); await p.waitForFunction(() => location.hash === '#human-memory/h-2027-03-03'); await p.goBack(); await stands(p); await p.click('.mn-found'); await p.waitForFunction(() => location.hash === '#discovery/d-001'); await kept((s) => s.morning.page.found === 'd-001', 'not kept'); await p.context().close();
-    p = await start('2027-03-05T09:00:00Z', '#morning'); await stands(p); assert.equal(await p.locator('.mn-found, .mn-question').count(), 0, 'shown on a second day'); await p.context().close();
+    p = await start('2027-03-05T09:00:00Z', '#morning'); await stands(p); assert.equal(await p.locator('.mn-found, .mn-question').count(), 0, 'shown on a second day'); await kept((s) => s.morning.page.day === '2027-03-05', 'the day was not kept'); await p.context().close();
   });
 
   await runner.check('on a day with nothing new it is not yesterday’s page again: words you marked lead, or it does not open', async () => {
     let p = await start('2027-03-06T09:00:00Z'); assert.ok(!(await where(p)).startsWith('#morning'), 'the same page with another date'); await p.context().close();
     put('mornings/2027-03-07.json', { day: '2027-03-07', agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day: '2027-03-07', lead: 'question', order: ['reading'], question: { text: 'What else did they leave on the chart?', about: `t-${work.id.slice(2)}-2:1`, words: 'Nothing on a nautical chart speaks louder than an empty bay where soundings stop.' } }, why: '' }] });
-    p = await start('2027-03-07T09:00:00Z'); await p.waitForSelector('.morning.is-set .mn-lead.mn-question[data-agent=claude]'); await p.context().close(); // unless an agent found another to make of it
+    p = await start('2027-03-07T09:00:00Z'); await p.waitForSelector('.morning.is-set .mn-lead.mn-question[data-agent=claude]'); await kept((s) => s.morning.page.day === '2027-03-07' && s.morning.page.theirs, 'the day was not kept'); await p.context().close(); // unless an agent found another to make of it
     const id = `t-${work.id.slice(2)}-2`, quote = 'A conscientious hydrographer leaves doubt visible rather than inventing a shoal.', old = { id: 'a-700', uids: ['u-700'], workId: work.id, textId: id, target: `${id}:2`, block: `${id}:2`, start: 0, end: quote.length, quote, kind: 'mark', note: '', date: '2026-10-04', created: '2026-10-04' }; put(`notes/${work.id}.jsonl`, JSON.stringify(old) + '\n');
     p = await start('2027-03-08T09:00:00Z'); await stands(p); assert.equal(await lead(p), 'marked'); assert.equal(await text(p, '.mn-lead mark.hl'), quote); assert.match(await text(p, '.mn-lead .mn-of'), /White Paper/); assert.equal(await p.locator('.mn-it').count(), 1, 'what you left alone for days is brought up again');
     await p.click('.mn-lead .mn-it'); await p.waitForFunction((quote) => location.hash.startsWith('#reader/') && [...document.querySelectorAll('.reader .blk')].some((el) => { const b = el.getBoundingClientRect(); return el.textContent.replace(/\u00ad/g, '').includes(quote) && b.top >= 0 && b.bottom <= innerHeight; }), quote); await kept((s) => s.morning.page.marked, 'not kept'); await p.context().close();
@@ -271,7 +272,11 @@ try {
     // In the middle of something, or going on by yourself, you stay. The page waits under 0.
     await leave(5, '#library'); await p.keyboard.press('Shift'); await still(p, '#library', 'taken away from somebody who goes on'); await back(p); await still(p, '#library', 'and a moment later');
     await wrote(6); await p.click('#ask'); await p.waitForSelector('.dlg'); await p.clock.fastForward(24 * 3600e3); await back(p); await still(p, '#library', 'a question was open'); assert.ok(await p.evaluate(() => document.querySelector('.dlg')?.contains(document.activeElement)), 'the question lost the keyboard'); await p.keyboard.press('Escape');
-    await p.keyboard.press('Alt+0'); await stands(p); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'left'))); await leave(8, '#library'); await back(p); await still(p, '#library', 'you had chosen where you stopped'); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'morning'))); await kept((s) => s.opens === 'morning', 'not kept'); await p.context().close();
+    // A web address you have typed stays, also with the keyboard elsewhere.
+    await wrote(7); await p.locator('.lib-from').click(); await p.getByRole('menuitem', { name: 'A web page' }).click(); await p.fill('.adding-url-in', 'https://harbour.example/log'); await p.evaluate(() => document.activeElement.blur()); await p.clock.fastForward(24 * 3600e3); await back(p); await still(p, '#library', 'an address was typed'); assert.equal(await p.inputValue('.adding-url-in'), 'https://harbour.example/log', 'the address'); await p.fill('.adding-url-in', '');
+    // In the graph you are seen too: a press there is going on, and the bar is no way out of it.
+    await leave(8, '#graph'); await p.waitForFunction(() => { const f = document.querySelector('.graph-frame:not([hidden])'); return f?.contentDocument?.readyState === 'complete' && f.contentWindow.location.href !== 'about:blank'; }, null, { timeout: 30000 }); const g = await (await p.$('.graph-frame:not([hidden])')).contentFrame(); await g.evaluate(() => dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))); await p.mouse.move(400, 20); await p.mouse.move(430, 22); await still(p, '#graph', 'taken out of the graph on the way to the bar');
+    await p.keyboard.press('Alt+0'); await stands(p); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'left'))); await leave(9, '#library'); await back(p); await still(p, '#library', 'you had chosen where you stopped'); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'morning'))); await kept((s) => s.opens === 'morning', 'not kept'); await p.context().close();
   });
 
   await runner.check('what you wrote a moment ago is on the page, straight from the Studio and while it stands open', async () => {
@@ -279,7 +284,8 @@ try {
       await waitForCondition(() => p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'), { sectionOf } = await import('/ui/studio/text.js'), st = window.AX.state.page.view.state, at = store.get('place.' + id); return sectionOf(st, at.kind, at.n).pos + at.at === st.selection.main.head; }, ms.id), 'the caret was not kept'); };
     await write(' He hung the lamp in the upper'); await p.keyboard.press('Alt+0'); await stands(p); assert.match(await text(p, '.mn-writing .mn-words'), /He hung the lamp in the upper/, 'the words from before');
     await p.goBack(); await write(' window and'); await waitForCondition(async () => /upper window and/.test(await (await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/draft`, { headers: srv.headers })).text()), 'not saved');
-    assert.match(await p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words; }), /upper window and/, 'kept, and not known to the page'); await p.context().close();
+    // The Studio hears of it a moment after the disk has it.
+    await waitForCondition(() => p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words.includes('upper window and'); }), 'kept, and not known to the page'); await p.context().close();
   });
 
   await runner.check('what you wrote last may be a note: it stands without its marks, and once you write in the Studio your draft is back', async () => {
@@ -324,6 +330,36 @@ try {
     await p.click('.mn-reading'); await p.waitForSelector('.reading-host .page'); const told = () => p.evaluate(async ([id, w]) => { const { store } = await import('/ui/js/store.js'); return store.get('last.reader', null) === id && [store.get('place.' + w, null)?.block]; }, [at(work.id), work.id]);
     await waitForCondition(told, 'the book did not open'); assert.deepEqual(await told(), [first.id], 'it opens at the head of the chapter, and your place in it is lost'); await p.context().close();
   });
+  await runner.check('a chapter that has only its name stands by its name, and a question that stood as what you wrote is not asked again', async () => {
+    const words = '.mn-writing .mn-words', p = await start('2027-07-05T20:00:00Z', '#studio/' + ms.id), again = async () => { await p.keyboard.press('Alt+0'); await stands(p); }; await p.waitForSelector('.cm-content'); await p.focus('.cm-content'); await p.keyboard.press('Control+End');
+    await p.keyboard.press('Control+Enter'); await p.keyboard.type('Bread in a Cloth'); await again(); assert.deepEqual([await text(p, words), await text(p, '.mn-writing .mn-of')], ['Bread in a Cloth', ms.title]); assert.ok((await text(p, '.mn-writing .mn-before')).length > 3, 'without what stands before it');
+    await p.click('.mn-writing'); await p.waitForFunction((id) => location.hash === `#studio/${id}/02`, ms.id); await p.waitForSelector('.cm-content'); await p.focus('.cm-content'); await p.keyboard.press('Control+End'); await p.keyboard.type('She came on the thirtieth day'); await again(); assert.equal(await text(p, words), 'She came on the thirtieth day'); assert.match(await text(p, '.mn-writing .mn-of'), /Bread in a Cloth$/);
+    const asked = await p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'), { store } = await import('/ui/js/store.js'), on = async (d) => (await today(new Date(2027, 6, d, 9))).things.filter((t) => t.kind === 'question').map((t) => t.id).join(), out = []; store.set('morning', null); store.set('last.note', null); out.push(await on(6)); store.set('morning', null);
+      store.set('last.note', { day: 'h-2027-06-03', date: '2027-06-03', at: 9999 }); out.push(await on(7)); store.set('last.note', null); out.push(await on(8));
+      // Also when the archive has not heard of that day yet, and with a link in it.
+      const { A } = await import('/ui/js/archive.js'), all = A.memories.splice(0); store.set('morning', null); store.set('last.note', { day: 'h-2027-06-03', date: '2027-06-03', at: 9999 }); out.push(await on(7)); store.set('last.note', null); A.memories.push(...all); out.push(await on(8));
+      const day = A.memories.find((m) => m.id === 'h-2027-06-03'), was = day.text; day.text = ['Who lit the [[Lamp|lamp]] before he came?']; store.set('morning', null); const plain = (await today(new Date(2027, 6, 7, 9))).things.find((t) => t.kind === 'question').words; day.text = was; if (plain !== 'Who lit the lamp before he came?') out.push('h-2027-06-03 as ' + plain); return out; });
+    assert.equal(asked[0], 'h-2027-06-03', 'it is the newest you asked'); assert.ok(!asked.slice(1).includes('h-2027-06-03'), 'asked again: ' + asked); await p.context().close();
+  });
+  await runner.check('what you wrote while the archive was being read again is on the page, and stays there', async () => {
+    const p = await start('2027-05-05T20:00:00Z', `#studio/${ms.id}`), type = async (words) => { await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.type(words); };
+    const onDisk = (words) => waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/draft`, { headers: srv.headers })).text()).includes(words), `not saved: ${words}`);
+    // The archive is read now, and what was read comes when it is let go; so does what is sent to be saved.
+    const gate = () => { let open; const shut = new Promise((r) => { open = r; }); return { open, shut, met: 0 }; }; let read = null, save = null;
+    await p.route('**/api/corpus.js*', async (r) => { const g = read; if (!g) return r.continue(); const response = await r.fetch({ headers: { ...r.request().headers(), ...srv.headers } }); g.met++; await g.shut; await r.fulfill({ response }); });
+    await p.route('**/api/manuscripts/*/draft', async (r) => { const g = save; if (!g || r.request().method() !== 'PUT') return r.continue(); g.met++; await g.shut; await r.continue(); });
+    await p.evaluate(async () => { const { on } = await import('/ui/js/bus.js'); window.times = 0; on('archive:changed', () => { window.times++; }); });
+    const known = () => p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words; });
+    const older = async () => { const g = read, n = await p.evaluate(() => window.times); read = null; g.open(); await p.waitForFunction((n) => window.times > n, n); };
+    // You leave, come back before all has been read, and write on.
+    await type(' The clock struck'); await onDisk('clock struck'); read = gate(); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => read.met, 'not read again');
+    await p.goBack(); await type(' twice'); await onDisk('struck twice'); await older(); assert.match(await known(), /struck twice/, 'the older words came back while the Studio stood open');
+    // You leave again before that, with words that are still on their way.
+    await type(' and'); await onDisk('twice and'); read = gate(); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => read.met, 'not read again');
+    await p.goBack(); save = gate(); await type(' stopped'); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => save.met, 'not sent'); await older(); assert.match(await known(), /twice and stopped/, 'the older words came back when you had left');
+    const g = save; save = null; g.open(); await onDisk('twice and stopped'); await p.context().close();
+  });
+
   await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);
