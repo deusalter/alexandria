@@ -55,7 +55,7 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
 
 const laid = new WeakMap(); let sized = null; // a line is drawn for one width: where it stands gets another, it is drawn again
 function follows(el, again) {
-  sized ||= new ResizeObserver(all => { for (const { target: x } of all) { const was = laid.get(x); if (x.isConnected && Math.abs(x.getBoundingClientRect().width - was.wide) > 1) was.again(); } });
+  sized ||= new ResizeObserver(all => { for (const { target: x } of all) { const was = laid.get(x), wide = x.getBoundingClientRect().width; if (wide && Math.abs(wide - was.wide) > 1) was.again(); } }); // hidden, it stays as it is
   laid.set(el, { wide: el.getBoundingClientRect().width, again }); sized.observe(el);
 }
 /** A line in the same hand under what is chosen: a thread, a stem, a rule. It swells under the words of `under`, or where the line ends. size: how large the hand is. */
