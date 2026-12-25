@@ -4,7 +4,7 @@ import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
 import { indexAt, places, section, unseen } from './text.js';
 import { opened } from './caret.js';
-import { LEAD, lines, pieces } from './setting.js';
+import { DEF, LEAD, lines, pieces } from './setting.js';
 import { shift } from './shift.js';
 
 // How much of a line's beginning is a sign a key may take away. A number is words ("1986. That was the year."), and so is a plus.
@@ -60,6 +60,9 @@ export function enter({ state: st, dispatch }) {
     dispatch(st.update(gap ? { changes: { from: at, insert: gap }, ...caret(at), userEvent: 'input' } : caret(at))); return true;
   }
   if (r.empty && here.kind === 'q' && !here.line.text.slice(lead).trim()) { dispatch(st.update({ changes: { from: here.line.from, to: here.line.to }, userEvent: 'delete', scrollIntoView: true })); return true; }
+  // After the properties of a chapter you go on in its words, not above the heading nobody sees.
+  const s = section(st, indexAt(st, r.from)), u = s && unseen(st, s);
+  if (r.empty && u && r.from === here.line.to && r.from < u.from && !st.doc.sliceString(r.from, u.from).trim()) { const gap = DEF.test(st.doc.lineAt(u.to).text) ? '\n\n' : ''; dispatch(st.update({ changes: gap ? { from: u.to, insert: gap } : [], ...caret(u.to), userEvent: 'input' })); return true; }
   let from = r.from, to = r.to; const ch = (p) => st.doc.sliceString(p, p + 1);
   while (from > here.line.from + lead && ch(from - 1) === ' ') from--; while (ch(to) === ' ') to++;
   const insert = '\n\n' + (here.kind === 'q' ? '> ' : ''); dispatch(st.update({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent: 'input', scrollIntoView: true })); return true;

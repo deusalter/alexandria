@@ -113,9 +113,9 @@ function kept(tr) {
 function shield(st, from, to, out, last = -1) {
   const l = st.field(places);
   for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos - 1 <= to; i++) {
-      if (i <= last) continue; const e = l[i], head = st.doc.lineAt(e.pos).to, start = Math.max(0, e.pos - 1), u = e.kind === 'chapter' ? unseen(st, section(st, i)) : null, next = Math.min(st.doc.length, head + 1), after = u?.from === next ? u.to : next; last = i;
+      if (i <= last) continue; const e = l[i], head = st.doc.lineAt(e.pos).to, start = Math.max(0, e.pos - 1), u = e.kind === 'chapter' ? unseen(st, section(st, i)) : null, next = Math.min(st.doc.length, head + 1), bare = u && !st.doc.sliceString(next, u.from).trim(), after = bare ? u.to : next; last = i;
       if (from <= start && to >= head) out.push(start, after); else { out.push(start, e.pos + e.len); if (e.kind === 'chapter') out.push(head, after); }
-      if (u && u.from !== next) out.push(u.from - 1, u.to);   // below its properties, which are yours to change
+      if (u && !bare) out.push(u.from - 1, u.to);   // below its properties, which are yours to change
     }
   return last;
 }
