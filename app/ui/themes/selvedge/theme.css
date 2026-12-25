@@ -968,3 +968,6 @@ html[data-theme=selvedge] .set-sheet dd.one, html[data-theme=selvedge] .set-name
 
 /* The names of places, before you type, are read at a glance: not in blackletter. */
 html[data-theme=selvedge] .alone .fi-name { font-family: var(--f-text); }
+
+/* Nothing here yet (nothing.js): the words stand where the threads part, and what you press is the shuttle. */
+html[data-theme=selvedge] .nothing { --no-x: 21%; --no-y: 40%; } html[data-theme=selvedge] .no-ways { flex-direction: column; align-items: flex-start; margin-left: calc(38 * var(--u)); }

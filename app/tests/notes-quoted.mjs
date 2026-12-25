@@ -86,6 +86,22 @@ try {
   await check('what is in no book, a few words, code, and words that are not quoted have none; nor has a note that is not there', async () => {
     assert.deepEqual([await of('none.md'), await of('gone.md'), await of('../../books/w-harbour/meta.json').catch(() => [])], [[], [], []]);
   });
+  await check('the other way round: which notes quote a chapter, and where; a note written since is known at once', async () => {
+    const quoting = async (textId) => { const res = await fetch(`http://127.0.0.1:${srv.port}/api/notes/quoting?textId=${encodeURIComponent(textId)}`, { headers: { 'X-Alexandria-Token': srv.token || '' } }); assert.equal(res.status, 200); return (await res.json()).quotations; };
+    const morning = await quoting('t-harbour-1');
+    assert.deepEqual(morning.map((q) => [q.block, q.notes.map((n) => n.path)]), [['t-harbour-1:1', ['after.md', 'gap-said.md', 'gap.md', 'marks.md', 'plain.md']], ['t-harbour-1:2', ['marks.md', 'sayings.md']], ['t-harbour-1:3', ['line.md']]]);
+    const [{ start, stop }] = morning;
+    assert.equal('Nobody saw it. “The tide does not wait,” he said; it goes out over the bar while the clerks are still asleep. Then the bell rang.'.slice(start, stop), 'it goes out over the bar while the clerks are still asleep');
+    assert.deepEqual((await quoting('t-harbour-2')).map((q) => [q.block, q.to, q.notes.map((n) => n.title)]), [['t-harbour-2:1', 't-harbour-2:2', ['over']]]);
+    assert.deepEqual(await quoting('t-nowhere-1'), []);
+    // Two that begin at the same word: as far as the longer one goes, whichever note comes first.
+    await fetch(`http://127.0.0.1:${srv.port}/api/notes/file`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token || '', 'Content-Type': 'application/json' }, body: JSON.stringify({ path: 'a-short.md', content: '> it goes out over the bar while the clerks\n' }) });
+    const [both] = await quoting('t-harbour-1');
+    assert.deepEqual([both.stop, both.notes[0].path], [stop, 'a-short.md']);
+    const headers = { 'X-Alexandria-Token': srv.token || '', 'Content-Type': 'application/json' }, res = await fetch(`http://127.0.0.1:${srv.port}/api/notes/file`, { method: 'POST', headers, body: JSON.stringify({ path: 'new.md', content: '> What is mended twice is loved\n' }) });
+    assert.equal(res.ok, true);
+    assert.deepEqual((await quoting('t-sayings-1')).map((q) => q.notes.map((n) => n.path)), [['marks.md', 'sayings.md'], ['new.md'], ['far.md'], ['far.md']]);
+  });
   await check('no note is changed by it', () => { for (const [name, text] of Object.entries(notes)) assert.equal(fs.readFileSync(path.join(dir, 'memory/notes', name), 'utf8'), text); });
   await check('a long note is read quickly', () => {
     const t = performance.now();

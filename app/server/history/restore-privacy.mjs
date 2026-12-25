@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { evaluateAgentAccess, noteRef, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
@@ -49,11 +48,11 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   } catch {
     throw httpError(409, 'Your privacy choices cannot be read, so going back could show agents a private page.');
   }
+  // A day keeps every name in one spelling. A rule is asked by the one on the disk, where two notes can lie side by side.
+  const diskOf = (x) => x.diskPath || x.path;
   const allowedByName = new Set(now.allow.map((x) => openedName(x.ref)));
-  const open = comingBack.filter(
-    (x) => isNote(x.path) && !isPrivate(now, x.path) && !allowedByName.has(openedName(refOf(x.path)))
-  );
-  const keep = new Set(open.filter((x) => !x.buf).map((x) => x.path));
+  const open = comingBack.filter((x) => isNote(x.path) && !isPrivate(now, diskOf(x)) && !allowedByName.has(openedName(refOf(diskOf(x)))));
+  const keep = new Set(open.filter((x) => !x.buf).map(diskOf));
   if (open.length === keep.size) return [...keep].sort();
 
   // What an earlier restore did by itself is not a choice of yours.
@@ -61,11 +60,7 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   const broughtByRestore = new Set((record.addedByRestore || []).map((x) => x.path));
   const inRecord = new Set(record.files.map((f) => f?.path));
 
-  // A day keeps every name in one spelling. A rule is asked by the one on the disk, where two notes can lie side by side.
-  const here = (await collectTrackedArchiveFiles(base)).filter((f) => isNote(f.path)).map((f) => {
-    const rel = path.relative(path.resolve(base), f.abs).split(path.sep).join('/');
-    return { ...f, rel, shut: isPrivate(now, rel) };
-  });
+  const here = (await collectTrackedArchiveFiles(base)).filter((f) => isNote(f.path)).map((f) => ({ ...f, shut: isPrivate(now, diskOf(f)) }));
   const live = here.filter((f) => f.shut);
   const timesIn = (files) => files.reduce((all, f) => all.set(f?.path, (all.get(f?.path) || 0) + 1), new Map());
   let then = { items: [], allow: [] };
@@ -103,16 +98,20 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   let answer = null;
   const anyMadePrivate = () => (answer ??= madePrivateSince());
   for (const x of open) {
-    if (!keep.has(x.path) && !x.existedBefore && (isPrivate(then, x.path) || (await anyMadePrivate()))) keep.add(x.path);
+    const dp = diskOf(x);
+    if (!keep.has(dp) && !x.existedBefore && (isPrivate(then, dp) || isPrivate(then, x.path) || (await anyMadePrivate()))) {
+      keep.add(dp);
+    }
   }
   const read = async (file) => linesOf(await fs.readFile(file).catch(() => Buffer.alloc(0)));
   const opened = []; // notes that would show agents lines that they do not show them now
   for (const x of open) {
-    if (keep.has(x.path)) continue;
+    const dp = diskOf(x);
+    if (keep.has(dp)) continue;
     const thatDay = [...linesOf(x.buf)];
-    const today = x.existedBefore ? await read(safeResolve(base, ...x.path.split('/'))) : new Set();
+    const today = x.existedBefore ? await read(safeResolve(base, ...dp.split('/'))) : new Set();
     const lines = thatDay.filter((l) => !today.has(l));
-    if (lines.length > 0) opened.push({ path: x.path, existedBefore: x.existedBefore, thatDay, today: [...today], lines });
+    if (lines.length > 0) opened.push({ path: x.path, diskPath: dp, existedBefore: x.existedBefore, thatDay, today: [...today], lines });
   }
   if (opened.length === 0) return [...keep].sort();
 
@@ -121,20 +120,21 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   const isOpenText = (f) => !f.shut && /\.(md|markdown|txt)$/i.test(f.path);
   const notes = comparePages ? [...live, ...here.filter(isOpenText)] : live;
   const standsIn = new Map(); // line -> the notes it stands in
-  const privateNotes = new Map(); // path -> its lines
+  const privateNotes = new Map(); // diskPath -> its lines
   await eachAtOnce(notes, async (f) => {
-    const lines = await read(f.abs), name = f.shut ? f.rel : f.path;
-    if (f.shut) privateNotes.set(name, lines);
+    const lines = await read(f.abs), dp = diskOf(f);
+    if (f.shut) privateNotes.set(dp, lines);
     for (const line of lines) {
       if (!standsIn.has(line)) standsIn.set(line, []);
-      standsIn.get(line).push(name);
+      standsIn.get(line).push(dp);
     }
   });
   const isLong = (l) => l.length >= LONG;
   for (const x of opened) {
-    const itsOwn = (l) => !isHeading(l) && !(standsIn.get(l) || []).some((p) => p !== x.path);
+    const dp = x.diskPath;
+    const itsOwn = (l) => !isHeading(l) && !(standsIn.get(l) || []).some((p) => p !== dp);
     if (x.existedBefore && comparePages && !halfShared(x.thatDay.filter(itsOwn), x.today.filter(itsOwn))) {
-      keep.add(x.path);
+      keep.add(dp);
       continue;
     }
     const near = new Set(x.thatDay.flatMap((l) => standsIn.get(l) || []).filter((p) => privateNotes.has(p)));
@@ -147,7 +147,7 @@ export async function notesToKeepPrivate(base, record, comingBack) {
         halfShared(x.thatDay.filter(isLong), [...there].filter(isLong))
       );
     });
-    if (inPrivate) keep.add(x.path);
+    if (inPrivate) keep.add(dp);
   }
   return [...keep].sort();
 }

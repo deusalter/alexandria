@@ -439,7 +439,7 @@ try {
   await check('it is found again by Search', async () => {
     mood = {};
     await open('#two/s-99');
-    equal(await text('.duo'), 'That conversation is not here.', 'One that is gone');
+    equal(await text('.duo'), 'That conversation is not here', 'One that is gone');
     await page.keyboard.press('/');
     await page.keyboard.type('The wind put the lamp');
     equal((await page.getByRole('option', { name: /Codex: The wind put the lamp out/ }).count()) > 0, true, 'What only one of them said is found, under its name');
