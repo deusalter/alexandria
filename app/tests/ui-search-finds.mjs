@@ -34,6 +34,8 @@ await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Wood and Bush', auth
 await importEpubApi(srv.baseUrl, Buffer.from('# Birds of the Quay\n\n## Morning\n\nIn the morning, in the harbour, in the wind, they came.[^1]\n\nThe men went out.\n\n[^1]: The kittiwake is a gull.\n'), 'birds.md');
 await post('/api/notes/file', { path: 'Coast/Watch.md', content: 'A sentry is a man.\n\n' + 'Nothing here.\n\n'.repeat(40) + 'A sentry waited.\n\nHis brazier glowed.\n' });
 await post('/api/notes/file', { path: 'Hills/Lit.md', content: 'A little while went by, and a little more.\n\nNobody knew who had lit it.\n\nIt was a little lamp.\n' });
+await post('/api/notes/file', { path: 'Hills/Dock.md', content: 'The watchman held a zinnia.\n' }); await post('/api/notes/file', { path: 'Hills/Pier.md', content: 'The watchman paced the pier.\n\n' + 'Nothing here.\n\n'.repeat(40) + 'A zinnia, a zinnia, a zinnia bloomed.\n' });
+await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Night Work', author: 'Ada Wick', chapters: [{ title: 'Early', body: ['Nothing yet.'] }, { title: 'Late', body: ['The brass lamp was lit.', long, 'He who little knew it slept.', long, 'They lit it again at dawn.'] }] }), 'night.epub');
 const asked = (id, prompt, anchor, place) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response: ['Because the winter was long.'], anchor, place, surface: place }));
 asked('s-1', 'Which halyard was it?', { ref: 'library', quote: '' }, 'library');
 asked('s-2', 'Who paid the bosun?', { ref: work, quote: '' }, 'library');
@@ -88,6 +90,12 @@ try {
       await only('Everything');
     }
     ok((await type('boske')).some((r) => /Fourth, /.test(r)), 'typing on does not find it: ' + (await rows()).join(' / ')); ok(/^“?The skerryman/.test((await type('skerrym'))[0]), (await rows()).join(' / '));
+    ok(!(await type('bosk ')).some((r) => /Grown, Woods/.test(r)), 'a space after it brings them back: ' + (await rows()).join(' / '));
+    // Where it stands whole nowhere, none is kept back for another, whatever their lines show.
+    const both = await type('watchman zinn'); ok(['Dock', 'Pier'].every((name) => both.some((r) => r.includes(name + ', Hills'))), both.join(' / '));
+    // Typing on, what the page itself holds is there before the server has answered.
+    await type('skerry'); let go; const held = new Promise((r) => { go = r; }); for (const at of ['search', 'notes/list']) await page.route(`**/api/${at}?*`, async (r) => { await held; await r.continue().catch(() => {}); });
+    await page.locator('#finder input').fill('skerryma'); const there = await waitForCondition(async () => (await rows()).some((r) => /The skerryman rows/.test(r)), '').then(() => page.locator('.fi-list').getAttribute('aria-busy'), () => 'nothing'); go(); ok(there === 'true', 'it waits for the server: ' + there); await page.waitForSelector('.fi-list[aria-busy=false]'); for (const at of ['search', 'notes/list']) await page.unroute(`**/api/${at}?*`);
     ok((await type('tarn')).some((r) => /Two, Hills/.test(r)), 'the same word with an ending is kept back: ' + (await rows()).join(' / '));
     // The same for names, and for your days among your notes.
     const before = (all, ...names) => { const at = names.map((n) => all.findIndex((r) => r.includes(n))); ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), `not ${names.join(', ')}: ${all.join(' / ')}`); };
@@ -102,6 +110,8 @@ try {
     const see = async () => { await page.waitForSelector('.fi-see mark', { timeout: 5000 }).catch(() => {}); return (await page.locator('.fi-see').innerText()).replace(/\s+/g, ' '); }, marks = async () => (await page.locator('.fi-see mark').allInnerTexts()).join('|');
     let list = await type('in the kittiwake'); ok(list.length === 1 && /The kittiwake is a gull/.test(list[0]), list.join(' / ')); let said = await see(); ok(/The kittiwake is a gull/.test(said) && await marks() === 'kittiwake', said + ' / ' + await marks());
     list = await type('sentry brazier'); ok(/^A sentry waited|^…?.*sentry waited/.test(list[0]), list.join(' / ')); said = await see(); ok(/^\S* ?Watch.* A sentry waited\. His brazier glowed\./.test(said) && await marks() === 'sentry|brazier', said.slice(0, 200) + ' / ' + await marks());
+    // The other places of a chapter are those with the word itself, though a longer one stands beside the small word.
+    await type('who lit'); await page.locator('.fi-chips button', { hasText: 'In books' }).click().catch(() => {}); await page.locator('.fi-hit', { hasText: 'Night Work' }).click(); await page.waitForSelector('.fi-place'); const places = (await page.locator('.fi-place').allInnerTexts()).join(' / '); ok(/lit it again/.test(places) && !/little/.test(places), places); await page.keyboard.press('Escape');
     list = await type('who lit'); ok(/who had lit it/.test(list[0]), list.join(' / ')); said = await see(); ok(await marks() === 'lit', 'marked beside it: ' + await marks()); await page.keyboard.press('Escape');
   });
   await runner.check('with "the" before it, a word is shown where the two stand together: in your own chapters, in notes and in books, and those come first', async () => {
