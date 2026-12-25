@@ -35,6 +35,7 @@ const answerForm = (nonce, first) => `Answer in this form and with nothing else,
 @@${nonce} keep <the sign, such as ${first}>
 <why it stands all the same, in at most thirty words>
 @@${nonce} drop <the sign of what you let go>
+@@${nonce} offer <the sign of a change that is right and yet more than was asked: it is not put in, the writer sees it and decides>
 @@${nonce} anew <the sign of what you do differently now>
 @@${nonce} words
 <for a change: the words as they stand in the novel now, character for character>
@@ -46,7 +47,7 @@ const answerForm = (nonce, first) => `Answer in this form and with nothing else,
 
 /** The work of a share as another agent reads it; cut where a program takes only so much. */
 function laidOut({ got }, room) {
-  const all = [...got.changes.map((c) => `(${c.id}) in [${c.ref}], these words:\n${c.words || '(it has no words yet)'}\n\nbecome:\n${c.instead || '(nothing: they go)'}\n\nReason given: ${c.why || 'none'}`), ...got.pages.map((p) => `(${p.id}) a new page, “${p.title}”:\n${p.text}`), ...got.gone.map((g) => `(${g.id}) this note goes to the trash: [${g.ref}]`)];
+  const all = [...got.changes.map((c) => `(${c.id}) ${c.proposed ? 'only proposed to the writer, not to be put in: ' : ''}in [${c.ref}], these words:\n${c.words || '(it has no words yet)'}\n\nbecome:\n${c.instead || '(nothing: they go)'}\n\nReason given: ${c.why || 'none'}${c.story ? `\nIn the story, then: ${c.story}` : ''}`), ...got.pages.map((p) => `(${p.id}) a new page, “${p.title}”:\n${p.text}`), ...got.gone.map((g) => `(${g.id}) this note goes to the trash: [${g.ref}]`)];
   const each = Math.max(200, Math.floor(room / Math.max(1, all.length))); return all.map((s) => (s.length > each ? s.slice(0, each) + '\n(the rest is left out here)' : s)).join('\n\n---\n\n');
 }
 const others = (parts, part) => parts.filter((p) => p !== part).map((p) => `${name(p.by)}: ${p.what}`).join('\n\n');
@@ -59,7 +60,7 @@ const toDivide = (r, nonce) => ({ kind: 'divides', how: [
 const toWork = (parts, part, nonce, fence) => ({ kind: 'works', working: true, how: parts.length > 1 ? ['- You do one share of this, and others do theirs at the same time. A share says which part of the request is yours: it adds nothing to the request. Leave the other shares to those who have them.'] : [], more: [fence('share', part.what), ...(parts.length > 1 ? [fence('others', others(parts, part))] : [])], form: formFor(nonce) });
 const toQuestion = (part, nonce, fence, room) => ({ kind: 'questions', work: laidOut(part, room), how: [
   `- ${part.by === part.asks ? 'This was done in another call' : `${name(part.by)} did this`}, and nothing of it is in the novel yet. You decide with what you find whether it can go in.`,
-  '- Look for what is wrong with it: it contradicts a place in the novel or the notes; it does more, or something else, than was asked; a person knows or does what they cannot; it breaks with the writer’s voice.',
+  '- Look for what is wrong with it: it contradicts a place in the novel or the notes; it does more, or something else, than was asked, and is not marked as only proposed; a person knows or does what they cannot; it breaks with the writer’s voice.',
   '- Go to the chapters before and after and read them. Do not go by what the reason given says.',
   '- A doubt counts only with exact words that show it. What you cannot show, leave out. A matter of taste is no doubt. Say nothing in its favour.'], more: [fence('work', laidOut(part, room))], form: doubtForm(nonce, (part.got.changes[0] || part.got.pages[0] || part.got.gone[0]).id) });
 const toAnswer = (part, nonce, fence, room) => { const said = part.doubts.map((d) => `(${d.of}) ${d.why}\nIt points to these words${d.ref === d.of ? ' of yours' : d.ref === 'request' ? ' of the request' : ` in [${d.ref}]`}: ${d.words}`).join('\n\n'); return { kind: 'answers', work: said, how: [
@@ -84,11 +85,12 @@ export function readDoubts(raw, nonce, part, textOf) {
 }
 /** What the one who did it says to the doubts, applied to its share. What it says nothing to stays disputed. */
 export function settle(part, raw, nonce) {
-  const said = new Map(); let now = null; for (const { kind, name: sign, text } of raw === null ? [] : pieces(raw, nonce, ['keep', 'drop', 'anew', 'words', 'instead', 'why', 'end']).parts) {
-    if (['keep', 'drop', 'anew'].includes(kind)) { now = { how: kind, why: kind === 'keep' ? tidy(text, 300) : '' }; said.set(sign.replace(/^\(|\)$/g, ''), now); } else if (now?.how === 'anew') now[kind] = kind === 'why' ? tidy(text, 280) : text; }
+  const said = new Map(); let now = null; for (const { kind, name: sign, text } of raw === null ? [] : pieces(raw, nonce, ['keep', 'drop', 'offer', 'anew', 'words', 'instead', 'why', 'end']).parts) {
+    if (['keep', 'drop', 'offer', 'anew'].includes(kind)) { now = { how: kind, why: kind === 'keep' ? tidy(text, 300) : '' }; said.set(sign.replace(/^\(|\)$/g, ''), now); } else if (now?.how === 'anew') now[kind] = kind === 'why' ? tidy(text, 280) : text; }
   const dropped = []; for (const list of [part.got.changes, part.got.pages, part.got.gone]) for (const e of [...list]) {
     const doubts = part.doubts.filter((d) => d.of === e.id).map(({ ref, words, why }) => ({ by: part.asks, ...(ref !== e.id && { ref }), words, why })); if (!doubts.length) continue; e.doubts = doubts; const a = said.get(e.id);
     if (a?.how === 'drop') { list.splice(list.indexOf(e), 1); dropped.push({ ...e, by: part.by }); continue; }
+    if (a?.how === 'offer' && list === part.got.changes) { e.proposed = true; continue; }
     if (a?.how === 'anew' && typeof a.instead === 'string' && (list === part.got.pages ? a.instead.trim() : list === part.got.changes)) { if (list === part.got.pages) e.text = a.instead.trim(); else { e.instead = a.instead; if (typeof a.words === 'string' && a.words.trim()) e.words = a.words; } if (a.why) e.why = a.why; e.anew = true; continue; }
     e.disputed = true; if (a?.why) e.answer = a.why;
   } return dropped;
