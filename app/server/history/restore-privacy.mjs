@@ -157,12 +157,12 @@ export async function keepNotesPrivate(base, paths) {
   await setEntityAgentAccess(base, entries);
 }
 
-/** Take away rules a restore had added. A note you have allowed by name since stays allowed. */
+/** Take away rules a restore had added, not one you made since for another of the same name. A note you have allowed by name since stays allowed. */
 export async function forgetRestoreRules(base, paths) {
   if (paths.length === 0) return;
-  const items = new Set((await readPrivacyDoc(base)).items.map((x) => sameName(x.ref)));
+  const items = new Set((await readPrivacyDoc(base)).items.map((x) => openedName(x.ref)));
   const entries = paths
-    .filter((p) => isNote(p) && items.has(sameName(refOf(p))))
+    .filter((p) => isNote(p) && items.has(openedName(refOf(p))))
     .map((p) => ({ ref: refOf(p), kind: 'linked-note', allowAgents: true }));
   await setEntityAgentAccess(base, entries);
 }

@@ -9,7 +9,7 @@ import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
-import { onDisk, openedName, restOf, sameName } from './same-name.mjs';
+import { isOfTwo, onDisk, openedName, renameFirst, restOf, sameName } from './same-name.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 /** The rules for every linked note there is, and every one to come. */
@@ -287,6 +287,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
       const ref = folderRef(folder);
       const name = sameName(ref);
       const label = folder || 'Notes root';
+      if (allowAgents && itemsMap.has(name) && (await isOfTwo(archiveDir, ref))) throw renameFirst();
       itemsMap.delete(name);
 
       if (!allowAgents) {
@@ -386,7 +387,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
       const prevItem = itemsMap.get(name);
       if (allowAgents) {
         // A rule that names its files was made by you, for an entry that is there.
-        if (prevItem && !prevItem.files) {
+        if (prevItem && !prevItem.files && !(/^note(-folder)?:/.test(ref) && (await isOfTwo(archiveDir, ref)))) {
           itemsMap.delete(name);
           changed = true;
         }

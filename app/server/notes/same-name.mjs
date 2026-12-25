@@ -1,5 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { safeResolve } from '../fs-atomic.mjs';
+import { httpError } from '../http.mjs';
 
 /** A note's path, or a rule about it, as it is compared: in small letters, and each letter one sign with its accents. A Mac
     and some sync programs write é as two signs; it is the same name. */
@@ -30,3 +32,8 @@ export async function onDisk(root, rel, read = new Map()) {
   }
   return found;
 }
+
+/** Whether a rule (`note:…`, `note-folder:…`) is about two that lie side by side. One rule closes both, so neither is
+    opened by name while the other is there. */
+export const isOfTwo = async (archiveDir, ref) => (await onDisk(safeResolve(archiveDir, 'memory', 'notes'), ref.slice(ref.indexOf(':') + 1))).length > 1;
+export const renameFirst = () => httpError(409, 'Two here have this name, each written in its own way, and they are private together. Give one of them another name first.');

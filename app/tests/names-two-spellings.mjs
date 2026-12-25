@@ -9,7 +9,7 @@ import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
-import { getExclusions, matchExclusion, setAllowance } from '../server/memory/privacy.mjs';
+import { getExclusions, matchExclusion, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { filterPriorTurnsForPrivacy } from '../server/agents/threads.mjs';
 import { forgetRestoreRules, notesToKeepPrivate } from '../server/history/restore-privacy.mjs';
@@ -206,8 +206,10 @@ try {
       const then = (items) => ({ at: '2026-05-01T10:00:00Z', files: [{ path: 'privacy/exclusions.json', buf: Buffer.from(JSON.stringify({ items: items.map(rule) })) }, ...back] });
       assert.deepEqual(await notesToKeepPrivate(dir, then(['note:Café.md', 'note:Señal.md'].map(file)), back), [], 'nothing was made private since');
       assert.deepEqual(await notesToKeepPrivate(dir, then([file('note:Café.md')]), back), [back[0].path], 'one was');
-      await forgetRestoreRules(dir, [`memory/notes/${file('Café.md')}`]);
-      assert.deepEqual((await refs()).items, [written('note:Señal.md')]);
+      for (const [spelled, left] of [[file, 2], [written, 1]]) { // the rule goes that a restore made, under the name it gave it
+        await forgetRestoreRules(dir, [`memory/notes/${spelled('Café.md')}`]);
+        assert.equal((await refs()).items.length, left);
+      }
     });
   }
 
@@ -258,6 +260,38 @@ try {
     await restoreTrash(dir, id);
     assert.deepEqual([await may(mine), await may(other)], [false, true]);
     closeNoteIndex(dir); closeArchiveIndex(dir);
+  });
+
+  if (beside) await check('of two side by side neither is opened while the other is there, and each by itself once they have two names', async () => {
+    const [plan, diary, cup, mug] = [one('Été/Plan.md'), two('Été/Diary.md'), one('Café.md'), two('Café.md')], { dir, root, refs, may } = await plain('side-open', { [plan]: LINE('plan'), [diary]: LINE('diary'), [cup]: LINE('cup'), [mug]: LINE('mug') }, {});
+    for (const s of [one, two]) await setFoldersAgentAccess(dir, [{ folder: s('Été'), allowAgents: false }]), await setExclusion(dir, s('note:Café.md'));
+    const closed = async (when) => { for (const rel of [plan, diary, cup, mug]) assert.equal(await may(rel), false, `${when}: ${rel}`); };
+    await closed('closed');
+    for (const s of [one, two]) {
+      await assert.rejects(setFoldersAgentAccess(dir, [{ folder: s('Été'), allowAgents: true }]), /another name first/);
+      await assert.rejects(setAllowance(dir, s('note-folder:Été')), /another name first/);
+      await assert.rejects(setExclusion(dir, s('note:Café.md'), false), /another name first/);
+      await setEntityAgentAccess(dir, [{ ref: s('note:Café.md'), allowAgents: true }]);
+    }
+    await closed('asked for');
+    await setExclusion(dir, two('note:Café.md'));
+    await forgetRestoreRules(dir, [one('memory/notes/Café.md')]);
+    await fs.rename(path.join(root, mug), path.join(root, 'Mug.md'));
+    await updatePrivacyForMove(dir, mug, 'Mug.md', false);
+    await fs.rename(path.join(root, two('Été')), path.join(root, 'Summer'));
+    await updatePrivacyForMove(dir, two('Été'), 'Summer', true);
+    await setFoldersAgentAccess(dir, [{ folder: one('Été'), allowAgents: true }]);
+    await setExclusion(dir, one('note:Café.md'), false);
+    assert.deepEqual([await may(plan), await may('Summer/Diary.md'), await may(cup), await may('Mug.md')], [true, false, true, false], JSON.stringify(await refs()));
+  });
+
+  if (beside) await check('of two side by side a day that is undone takes away the rule it made, and not yours for the other', async () => {
+    const { dir, may } = await plain('side-undone', { [two('Café.md')]: LINE('mug') }, { items: [two('note:Café.md')] });
+    await forgetRestoreRules(dir, [one('memory/notes/Café.md')]);
+    assert.equal(await may(two('Café.md')), false);
+    await setEntityAgentAccess(dir, [{ ref: one('note:Café.md'), allowAgents: false }]);
+    await forgetRestoreRules(dir, [one('memory/notes/Café.md')]);
+    assert.equal(await may(two('Café.md')), true);
   });
 
   if (beside) for (const [name, gone, stays] of [['one', one, two], ['two', two, one]]) await check(`of two side by side another program moves the one spelled in ${name}`, async () => {

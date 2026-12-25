@@ -21,7 +21,7 @@ import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
-import { onDisk, openedName, sameName } from '../notes/same-name.mjs';
+import { isOfTwo, onDisk, openedName, renameFirst, sameName } from '../notes/same-name.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
@@ -424,8 +424,9 @@ async function removedBeside(archiveDir, ref, taken) {
   return out;
 }
 
-/** Opened now, it could be the other computer's chapter that is open in a moment. */
-function mustBeSure({ unsure }) {
+/** Opened now, it could be the other computer's chapter that is open in a moment, or the other one of its name. */
+function mustBeSure({ unsure, ofTwo }) {
+  if (ofTwo) throw renameFirst();
   if (unsure) throw httpError(409, 'The chapters of two computers are just being put together. Until they are, this one stays closed to agents.');
 }
 
@@ -476,6 +477,7 @@ async function rulesBeside(archiveDir, current, ref, marking) {
       allow: others(current.allow, !isFiled ? same : marking ? sameName : openedName),
       its: () => ({}),
       held: noteIdsBefore(ref).some((old) => items.some((x) => x.ref === old)) && {},
+      ofTwo: isFiled && !marking && items.length < current.items.length && (await isOfTwo(archiveDir, ref)),
     };
   }
   const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
@@ -625,7 +627,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, excluded);
-    if (!excluded && (beside.held || current.items.some((x) => x.ref === ref))) mustBeSure(beside);
+    if (!excluded && (beside.held || beside.ofTwo || current.items.some((x) => x.ref === ref))) mustBeSure(beside);
     const { items } = beside;
     const allow = excluded || beside.held?.shared ? beside.allow : current.allow;
     if (!excluded && beside.held) {
