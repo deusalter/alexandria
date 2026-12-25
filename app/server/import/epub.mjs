@@ -2037,7 +2037,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     }
   }
   const noteCalled = ({ targetPath, frag }) => globalFnByFileFrag.get(`${(targetPath || '').toLowerCase()}#${frag}`);
-  const byNotes = new Set(extractedDocs.flatMap(({ docData }) => docData.footnoteEntries.flatMap((fn) => fn.calls || [])).map(noteCalled).filter((entry) => entry && !calledSomewhere.has(entry)));   // called by other notes only
+  const inTitles = new Set(extractedDocs.flatMap(({ docData }) => docData.items.filter((it) => it.kind === 'fn-inline' && it.of).map((it) => it.fnEntry)));   // these stay by their chapter
+  const byNotes = new Set(extractedDocs.flatMap(({ docData }) => docData.footnoteEntries.flatMap((fn) => fn.calls || [])).map(noteCalled).filter((entry) => entry && !calledSomewhere.has(entry) && !inTitles.has(entry)));   // called by other notes only
   for (const entry of byNotes) calledSomewhere.add(entry);
   const fileFirstTextId = new Map();
   let totalWords = 0;

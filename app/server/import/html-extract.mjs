@@ -1201,7 +1201,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       if (/^(?:full size|enlarge|zoom)$/i.test(inner)) return;
 
       // In a table or in another note the sign of a note stays among the words, apart from them: "2,840 [162]", not "2,840162".
-      if (calls && (hasAnyContent || !stripBacklinks)) {
+      if (calls && (!stripBacklinks || segments.some((x) => /[\p{L}\p{N}]/u.test(x.text || '')))) {   // what stands before the first word of a note leads back
         const to = resolveHrefTarget(sourcePath, href), mark = inner.replace(/^[[(]\s*(.*?)\s*[\])]$/, '$1');
         const raised = state.inSup || countElements(n, (el) => tagName(el) === 'sup') > 0;
         if (to && MARK_RE.test(inner) && (isNoteRef || raised || NOTE_NAME_RE.test(to.frag)) && !/(?:anchor|ref)[-_:]?\w*$/i.test(to.frag)) {
@@ -1979,11 +1979,12 @@ export function extractHtmlDocument(html, {
       if (isFootnotesWrapperNode(ch)) {
         footnoteNodeSet.add(ch);
         // What only holds several notes together is no note: each of those in it is one.
-        const holds = (el) => !isFootnoteContainerNode(el) && /^(?:div|section|aside)$/.test(tagName(el)) && countElements(el, isFootnoteContainerNode) > 0;
-        const apart = (el) => { footnoteNodeSet.add(el); return (el.children || []).filter(isElement).flatMap((kid) => (holds(kid) ? apart(kid) : [kid])); };
+        const within = new Set(), holds = (el) => !isFootnoteContainerNode(el) && /^(?:div|section|aside)$/.test(tagName(el)) && countElements(el, isFootnoteContainerNode) > 1;
+        const apart = (el) => { footnoteNodeSet.add(el); return (el.children || []).filter(isElement).flatMap((kid) => { if (el !== ch && !isFootnoteContainerNode(kid)) within.add(kid); return holds(kid) ? apart(kid) : [kid]; }); };
         const kids = [];
         for (const kid of apart(ch)) {   // the second paragraph of a note may say that it goes on
-          if (kids.length && getClasses(kid).includes('cont')) { footnoteNodeSet.add(kid); footnoteNodeSet.add(kids.at(-1)); kids.push({ ...ch, name: 'div', attribs: { class: 'footnote' }, children: [kids.pop(), kid] }); } else kids.push(kid);
+          const on = getClasses(kid).includes('cont') || (within.has(kid) && tagName(kid) === 'p' && !collectAnchorIds(kid).size);
+          if (on && kids.length && /^(?:p|div|aside)$/.test(tagName(kids.at(-1)))) { footnoteNodeSet.add(kid); footnoteNodeSet.add(kids.at(-1)); kids.push({ ...ch, name: 'div', attribs: { class: 'footnote' }, children: [kids.pop(), kid] }); } else kids.push(kid);
         }
         let wrapperPending = [...pendingAnchorIds];
         pendingAnchorIds = [];
