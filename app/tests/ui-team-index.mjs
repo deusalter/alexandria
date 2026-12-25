@@ -1,5 +1,6 @@
 // The index of your novel, in the Studio: what the draft says under each name and in each chapter, the words under a line and
-// the way to them, by mouse and by keyboard; and what has not been read since you changed it.
+// the way to them, by mouse and by keyboard; what is said in several chapters on one line; and what has not been read since you
+// changed it.
 import { equal, ok } from './helpers/bare.mjs';
 import { ONE, stage, TWO, within } from './helpers/team.mjs';
 
@@ -21,6 +22,13 @@ const checks = [
     const { p, press, text } = await open(); await p.click('.writing-page .cm-line:has-text("The carts stood ready")'); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with .thr-index'); await press('.thr-index'); await p.waitForSelector('.ix-it:focus'); await press('.ix-ways [data-way=chapters]'); equal(await p.locator('.ix-entry h3').allTextContents(), ['1The Tally', '2Tobit'], 'its chapters'); equal(await p.locator('.ix-it').allTextContents(), ['the key under the sill', 'Ines goes, and does not know why'], 'what happens, and where');
     equal(await p.textContent('.ix-rest'), '', 'all of it is read'); await p.keyboard.press('Escape'); ok(await p.isHidden('.ix-page'), 'closed'); ok(await p.evaluate(() => document.activeElement.classList.contains('cm-content')), 'the keyboard is in the text');
     await p.evaluate(() => { const v = AX.state.page.view, i = v.state.doc.toString().indexOf('brown eyes'); v.dispatch({ changes: { from: i, to: i + 5, insert: 'grey' }, userEvent: 'input.type' }); }); await within(() => text(2).includes('His grey eyes'), 'kept'); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with .thr-index'); await press('.thr-index'); await p.waitForSelector('.ix-rest button'); equal(await p.textContent('.ix-rest'), 'Not read yet: 2', 'told'); ok(!(await p.locator('.ix-it').allTextContents()).some((t) => t.includes('brown')), 'gone'); await press('.ix-rest button'); await p.waitForSelector('.thr-asking .thr-against[aria-checked=true]'); await p.waitForSelector('.thr-calls'); ok(await p.isHidden('.ix-page'), 'asked beside the text');
+  }),
+  () => check('what is said in the same words is one line with all its chapters, each a way there, and a long entry goes by what it is about', async () => {
+    const { p, press } = await open(), at = (n, words, more) => ({ id: 'i' + n + more.says, by: 'claude', n, words, before: '', after: '', at: 0, ...more }), KIND = ['look', 'age', 'knows', 'turn'], many = Array.from({ length: 16 }, (_, i) => at(1, EYES, { kind: KIND[i % 4], says: 'thing ' + i })), grey = (n, words, more) => at(n, words, { kind: 'look', says: n === 1 ? 'grey eyes' : 'Grey eyes.', ...more });
+    await p.route('**/index', (r) => r.fulfill({ json: { entries: [{ name: 'Ines', said: [grey(1, 'Ines counted the baskets.'), at(2, BROWN, { kind: 'turn', says: 'goes' })] }, { name: 'Tobit', said: [...many, grey(1, EYES), grey(2, BROWN, { odd: ['a-0001/f1'] }), grey(2, 'His')] }], chapters: [{ n: 1, title: 'The Tally' }, { n: 2, title: 'Tobit' }], unread: [], by: ['claude'], found: { 'a-0001/f1': { by: 'claude', why: 'Not so.' } } } }));
+    await press('.thr-body .thr-acts >> text=Index'); await p.waitForSelector('.ix-it:focus'); equal(await p.locator('.ix-entry >> nth=0 >> h4').count(), 0, 'a short entry stays in the order of the draft'); equal(await p.locator('.ix-entry >> nth=1 >> h4').allTextContents(), ['looks', 'age', 'knows', 'turns'], 'a long one by what it is about');
+    equal((await p.locator('.ix-entry >> nth=1 >> .ix-line').allTextContents()).filter((t) => /grey/i.test(t)), ['grey eyes 1, 2'], 'one line, each chapter once'); await p.keyboard.type('t'); for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowDown'); equal(await line(p), 'grey eyes 1', 'the arrows go line by line'); equal(await p.textContent('.ix-quote b'), EYES, 'its first place'); await p.keyboard.press('Tab');
+    equal([await p.evaluate(() => document.activeElement.textContent), await p.textContent('.ix-quote b'), await p.getAttribute(':focus', 'aria-label')], ['2', BROWN, 'Grey eyes., 2, does not agree'], 'Tab goes along its chapters'); await p.keyboard.press('Enter'); await within(async () => (await here(p)) === BROWN.slice(0, 12), 'there');
   }),
 ];
 await run(checks);
