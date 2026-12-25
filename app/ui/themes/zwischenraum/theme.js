@@ -21,6 +21,11 @@ kit.registerTheme({
   swatch: { ground: '#0e0e0d', leaf: '#ebe5d6', ink: '#1e1c19', accent: '#c9432a', chips: ['#0e0e0d', '#ebe5d6', '#c9432a'] },
   graph: 'murmuration',
   reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose.',
+  // Beside what you threw away is the wall it hung on (bare.js).
+  decorate(main) {
+    const { surface, arg } = kit.state.route || {}, page = main.querySelector('.nts');
+    if (page && surface === 'human-memory' && arg === 'trash') import('./bare.js').then((m) => page.isConnected && m.bare(page), (e) => console.error('bare', e));
+  },
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
