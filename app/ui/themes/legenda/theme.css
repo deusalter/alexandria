@@ -1004,6 +1004,7 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
 
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=legenda] .even { font-variation-settings: "opsz" 13; }
+html[data-theme=legenda] .page.sources .src-when { font-variation-settings: "opsz" 18; }   /* a year is read stroke by stroke: 1658 is not 1638 */
 
 /* People: no columns, so no rules between them */
 html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
