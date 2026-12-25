@@ -262,6 +262,8 @@ try {
     ok(said(cut('A keel. The brown lugger keelson was laid.', 'brown lugger keel', Infinity)) === 'keel|brown lugger keelson', 'so much of a phrase stands though its last word grows: ' + said(cut('A keel. The brown lugger keelson was laid.', 'brown lugger keel', Infinity)));
     // Not in a row anywhere: where those that tell are closest, and that is the first that is marked in the line.
     const lamp = 'The lamp was lit. ' + far + 'The keeper slept. ' + far + 'The keeper took his lamp and went.', near = cut(lamp, 'keeper lamp'); ok(said(near) === 'keeper|lamp' && near.map((p) => p[0]).join('').endsWith('The keeper took his lamp and went.'), near.map((p) => p[0]).join(''));
+    // A phrase that is still growing is what is meant, though its last word is whole elsewhere.
+    const keel = cut('A keel. ' + far + 'The brown lugger keelson was laid.', 'brown lugger keel'); ok(said(keel) === 'brown lugger keelson', said(keel)); ok(said(cut('A keel. The brown lugger keelson was laid.', 'brown lugger keel', Infinity)) === 'keel|brown lugger keelson', 'in the whole text');
     const short = 'The woods, or a wood, or whatever they call it here: I went to the old woods.', then = cut(short, 'old woods'); ok(said(then) === 'old woods', said(then)); ok(said(cut(short, 'old woods', Infinity)) === 'woods|old woods', 'in the whole text all are marked');
     ok(said(cut(wood, 'the woods', 150, 4)) === 'the woods', 'closer to it'); ok(said(cut('Mice came. Of mice and men he wrote, and of the sea.', 'of mice and men', Infinity)) === 'Mice|Of mice and men', said(cut('Mice came. Of mice and men he wrote, and of the sea.', 'of mice and men', Infinity)));
   });

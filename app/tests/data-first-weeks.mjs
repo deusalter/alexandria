@@ -40,7 +40,7 @@ async function run() {
     await write('memory/notes/Vault/Œuvres.md', '# Œuvres\n\nA list.\n');
     await write('memory/notes/Vault/Harbour.md', 'The mill was shut that year, and no one spoke of it; people came and went, and boats lay at anchor under a grey sky for weeks. A farolim burned.\n');
     const far = 'It rained, and rained, and the rain ran down over every stone. '.repeat(6);
-    for (const [name, words] of Object.entries({ Longer: 'Whose gloaming, whose gloaming, whose gloaming was it?', Apart: `Whose, whose and whose? A gloaming, a gloaming. ${far}It was the gloam.`, Together: `Whose gloaming? ${far}Nobody knew whose the gloam was, or the gloaming.`, Typed: 'Whose, in a gloam? Whose gloam was it?', Lone: `Whose, whose and whose? ${far}A gloaming.`, Quoted: `We slept by the bosket. ${far}By Sunday the bosk was quiet.` })) await write(`memory/notes/Evenings/${name}.md`, words + '\n');
+    for (const [name, words] of Object.entries({ Longer: 'Whose gloaming, whose gloaming, whose gloaming was it?', Apart: `Whose, whose and whose? A gloaming, a gloaming. ${far}It was the gloam.`, Together: `Whose gloaming? ${far}Nobody knew whose the gloam was, or the gloaming.`, Typed: 'Whose, in a gloam? Whose gloam was it?', Lone: `Whose, whose and whose? ${far}A gloaming.`, Quoted: `We slept by the bosket. ${far}By Sunday the bosk was quiet.`, Verdict: 'The verdict was guilty at noon.', Cleared: `He was not at home. ${far}Guilty, was the verdict.`, Dock: 'The watchman held a zinnia.', Pier: `The watchman paced the pier. ${far}A zinnia, a zinnia, a zinnia bloomed.` })) await write(`memory/notes/Evenings/${name}.md`, words + '\n');
     for (let i = 0; i < 265; i++) await write(`memory/notes/Zoo/${i}.md`, i % 53 ? 'One quokka sat.\n' : 'We went to quokkaville.\n');
     for (const [name, [head]] of Object.entries(DAYS)) await write(`memory/yours/${name}`, `${head}A few words of the day, enough to stand.\n`);
     srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
@@ -80,6 +80,11 @@ async function run() {
       const list = async (q) => JSON.parse(await get('/api/notes/list?q=' + encodeURIComponent(q))).notes, shown = (n) => n.match.text.slice(n.match.start, n.match.end).toLowerCase();
       for (const q of ['whose gloam', '"whose" gloam']) { const all = await list(q); assert.deepEqual(all.map((n) => [n.title, shown(n)]), [['Typed', 'whose gloam'], ['Together', 'gloam'], ['Apart', 'gloam'], ['Longer', 'whose gloam'], ['Lone', 'gloam']], q); assert.ok(all.every((n, i) => !i || n.match.how > all[i - 1].match.how), 'it is said how well: ' + all.map((n) => n.match.how)); }
       assert.equal((await list('whose gloa')).length, 5, 'a word half typed finds them all');
+      // A small word is not what a note is found by, but it is in it.
+      for (const q of ['not guilty verdict', '"not" guilty verdict', 'not guilty verd']) assert.deepEqual((await list(q)).map((n) => n.title), ['Cleared'], q);
+      // Whether the last word is only the beginning of a longer one is said of the whole note, not of the piece that is shown.
+      for (const q of ['watchman zinn', 'watchman zinn ']) assert.deepEqual((await list(q)).map((n) => [n.title, n.match.longer]), [['Dock', true], ['Pier', true]], q);
+      for (const q of ['watchman zinnia', 'whose gloam', 'watchm']) assert.ok((await list(q)).every((n) => q === 'watchm' ? n.match.longer : !n.match.longer), q);
       const [quoted] = await list('"bosk" slept'); assert.ok(/slept|bosk\b/.test(shown(quoted)) && !/^bosket/.test(shown(quoted)), JSON.stringify(quoted.match));
     });
 

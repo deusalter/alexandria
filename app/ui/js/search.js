@@ -115,7 +115,7 @@ async function notes(words, signal) {
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([foldAll(n.match.text)], terms).how);
     const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || holds(foldAll(name), loose), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: !mine ? 3 : called ? (holds(foldAll(name), loose) ? nameRank(foldAll(name), loose) : 1.9) : 2 + how / 8, longer: !called && how >= HOW.rowGrows && outgrown(foldAll(said), terms) }; // as your days are ranked beside them
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: !mine ? 3 : called ? (holds(foldAll(name), loose) ? nameRank(foldAll(name), loose) : 1.9) : 2 + how / 8, longer: !called && !!n.match.longer }; // as your days are ranked beside them
   });
   all.more = total > all.length; return all;
 }
@@ -290,7 +290,7 @@ let field, make, clear, chips, list, see, from = null;        // its parts, and 
 let typed = '', only = 'all', terms = [], rows = [], shown = 0, chosen = 0; // what it says; it says it again when it is opened again
 let moved = false; // you have moved among the rows since it was opened
 let soon = 0; // the list is a moment behind the typing
-let exact = false; // what you typed stands somewhere to the letter: a line that only has a longer word is kept for the list of its own kind
+let exact = false, exactOf = ''; // what you typed stands somewhere to the letter: a line that only has a longer word is kept for the list of its own kind
 /** Brings the list up to what is typed, now: a key pressed straight after typing is about the new list. */
 function upToDate() { if (!soon) return; clearTimeout(soon); soon = 0; if (!host.hidden) look(); }
 const painted = some => some.map(([t, is]) => (is ? h('mark', null, t) : t)), text = (s, most, by = terms) => painted(marked(s, by, most));
@@ -319,7 +319,7 @@ const lineOf = el => rows[el.closest('.fi-hit').dataset.i]?.line || '';
 
 function look(afresh = true) {
   const at = afresh ? 0 : list.scrollTop, was = !afresh && chosen ? rows[chosen] : null, found = find(typed), some = GROUPS.filter(([id]) => found.hits[id].length); terms = found.terms; sought = found.instead || typed;
-  if (found.exact || asked.get(typed) !== null) exact = found.exact; // while the books are asked it is as it was a letter ago
+  if (found.exact || asked.get(typed) !== null || terms.at(-1)?.s !== exactOf) exact = found.exact; exactOf = terms.at(-1)?.s; // while the books are asked again for the same last word it is as it was
   if (only !== 'all' && !found.hits[only].length && asked.get(typed) !== null) only = 'all';
   chips.replaceChildren(...[
     found.instead ? h('p', { class: 'fi-instead' }, h('span', runs(found.instead), found.instead),
@@ -437,9 +437,9 @@ function excerpt(s, before, most = Infinity) {
 const foldedOf = new WeakMap(), inFold = b => foldedOf.get(b) ?? (foldedOf.set(b, foldAll(b.text)), foldedOf.get(b));
 const FEW = 40; // as many are drawn at once, and more when you come near the last
 function places(read, chapter) {
-  const all = read.filter(b => holds(inFold(b), terms)), tell = telling(terms), some = all.length ? all : read.filter(b => tell.some(t => seek(inFold(b), t) >= 0));
-  const sure = new Set(some.filter(b => (all.length ? holdsWhole(inFold(b), terms) : tell.some(t => holdsWhole(inFold(b), [t])))));
-  return [...sure, ...some.filter(b => !sure.has(b) && !(sure.size && outgrown(inFold(b), terms)))].map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
+  const here = grownIn(read.map(inFold).join('\n'), terms), said = by => { const all = read.filter(b => holds(inFold(b), by)), tell = telling(by); return all.length ? all : read.filter(b => tell.some(t => seek(inFold(b), t) >= 0)); };
+  const sure = new Set(said(here));
+  return [...sure, ...said(terms).filter(b => !sure.has(b) && !outgrown(inFold(b), terms))].map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
 }
 function listOf(some) {
   const el = h('div', { class: 'fi-places' });

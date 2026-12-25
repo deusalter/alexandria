@@ -69,10 +69,17 @@ const ended = t => (t.whole ? t : { ...t, whole: true });
 export const holdsWhole = (text, terms) => holds(text, terms.map(ended));
 /** The terms as they are looked for in this folded text: a word that stands whole in it is not looked for in longer ones ("lit" is not in "little"
     then); one that stands nowhere may still be growing. */
-export const grownIn = (text, terms) => (terms.every(t => t.whole) ? terms : terms.map(t => (!t.whole && seek(text, ended(t)) >= 0 ? ended(t) : t)));
+export function grownIn(text, terms) {
+  if (terms.every(t => t.whole)) return terms;
+  const sure = terms.map(t => (!t.whole && seek(text, ended(t)) >= 0 ? ended(t) : t)), last = terms.at(-1);
+  // A phrase that stands here with its last word still growing is what is meant, though that word is whole elsewhere.
+  return sure.at(-1) !== last && isPhrase(terms.map(t => t.s)) && !span(text, inARow(sure)) && span(text, inARow(terms)) ? [...sure.slice(0, -1), last] : sure;
+}
 
-/** Whether the last word typed stands in this folded text only in longer ones ("little" for "lit"), and not with an ending of its own either ("lamps" for "lamp"). */
-export const outgrown = (text, terms) => seek(text, terms.at(-1)) >= 0 && !['', 's', "'s", 'es', 'ed', 'ing'].some(end => seek(text, { s: terms.at(-1).s + end, whole: true }) >= 0);
+/** Whether the last word typed stands in this folded text, whole or with an ending of its own. */
+export const hasLast = (text, terms) => ['', 's', "'s", 'es', 'ed', 'ing'].some(end => seek(text, { s: terms.at(-1).s + end, whole: true }) >= 0);
+/** Whether it stands there only in longer ones ("little" for "lit"), and not with an ending of its own either ("lamps" for "lamp"). */
+export const outgrown = (text, terms) => seek(text, terms.at(-1)) >= 0 && !hasLast(text, terms);
 
 /** All the words in a row, as they were typed, looked for as one: to the letter, and with the last of them still growing. */
 const inARow = (terms, whole = terms.at(-1)?.whole) => (terms.length ? { s: terms.map(t => t.s).join(' '), whole } : null);

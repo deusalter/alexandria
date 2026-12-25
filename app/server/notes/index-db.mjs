@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { apart, bare, bareWithPlaces, forIndex, nearForIndex, plain } from '../bare.mjs';
-import { HOW, isPhrase, isSmall, spelled, WORD } from '../../ui/js/match.js';
+import { fold, hasLast, HOW, isPhrase, isSmall, spelled, termsOf, unbroken, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
@@ -1855,7 +1855,8 @@ function exprsOf(rawQuery) {
   const asked = [...bare(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => [((m[1] || m[2]).match(/[\p{L}\p{N}]+/gu) || []).join(' '), !m[1]]).filter(([words]) => words);
   if (!asked.length) return [];
   const words = asked.map(([w]) => w.toLowerCase()), tell = asked.filter((x, i) => !isSmall(words[i])), last = asked.at(-1)[1];
-  const row = (grows) => forIndex(words.join(' '), grows && last), near = (grows) => nearForIndex((tell.length > 1 ? tell : asked).map(([w, open]) => [w, grows && open]), CLOSE);
+  const row = (grows) => forIndex(words.join(' '), grows && last), sought = tell.length > 1 ? tell : asked;
+  const near = (grows) => [nearForIndex(sought.map(([w, open]) => [w, grows && open]), CLOSE), ...asked.filter((x) => !sought.includes(x)).map(([w, open]) => forIndex(w, grows && open))].join(' AND '); // the small words may stand anywhere, and are there
   const all = [[row(false), HOW.row], [isPhrase(words) && row(true), HOW.phrase], [near(false), HOW.near], [asked.map(([w]) => forIndex(w)).join(' AND '), HOW.apart],
     [row(true), HOW.rowGrows], [near(true), HOW.nearGrows], [buildFtsMatchExpr(rawQuery), HOW.apartGrows]];
   return all.filter(([expr], i) => expr && all.findIndex((x) => x[0] === expr) === i).map(([expr, how]) => ({ expr, how }));
@@ -2062,11 +2063,13 @@ export function queryListSearch(
     // SQLite's snippet() takes a second or more for a hundred long notes and a word of one letter; reading them does not.
     const file = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
     const body = db.prepare('SELECT coalesce(said, body) AS text FROM notes_fts WHERE rowid = ?');
+    const terms = termsOf(q);
     for (const r of ftsPageRows) {
       const id = r._ftsRowid, how = r._how;
       delete r._ftsRowid; delete r._how;
       Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0, how } });
-      try { r.match = { ...(r.has_frontmatter ? saidInside : saidAround)(body.get(id)?.text || '', q), how }; } catch {}
+      const said = body.get(id)?.text || ''; if (how >= HOW.rowGrows && terms.length && !hasLast(fold(unbroken(said.slice(0, 200_000))), terms)) r.match.longer = true;
+      try { Object.assign(r.match, (r.has_frontmatter ? saidInside : saidAround)(said, q)); } catch {}
     }
   }
 
