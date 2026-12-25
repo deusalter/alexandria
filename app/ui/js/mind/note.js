@@ -7,7 +7,7 @@ import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
 import { iso } from './daybook.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
-import { comeBack, keeps, leaves, patience, renamed } from './keeping.js';
+import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
@@ -323,7 +323,7 @@ export async function note(P, at) {
         P.path = mine.path;
         mtime = mine.mtimeMs;
         rev = mine.rev || null;
-        if (!naming) title.value = called();
+        if (!naming) sayIn(title, called());
         fit();
         wroteIn({ path: P.path }, saved, text);
         saved = text;

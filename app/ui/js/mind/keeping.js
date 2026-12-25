@@ -48,6 +48,12 @@ export function patience(by) {
   by.since ||= now;
   return Math.max(0, Math.min(700, by.since + 5000 - now));
 }
+/** The field says another name. Had you chosen all of it to write over, you still have. */
+export function sayIn(field, name) {
+  const all = document.activeElement === field && field.value && field.selectionStart === 0 && field.selectionEnd === field.value.length;
+  field.value = name;
+  if (all) field.select();
+}
 let turn = 0;
 addEventListener('alexandria:keep', async () => {
   const mine = ++turn;

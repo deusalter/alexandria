@@ -6,7 +6,7 @@ import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
-import { comeBack, keeps, leaves, patience, renamed } from './keeping.js';
+import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { nowOpen } from './folders.js';
 import { sheet } from './sheet.js';
 import { KINDS, TEMPLATES, toTemplate } from './templates.js';
@@ -110,7 +110,7 @@ async function one(P, path, naming) {
         }
       const naming = title.value.trim() !== t.name;
       t = made; // what you wrote meanwhile goes there too
-      if (!naming) title.value = t.name; // or the name you are giving it is asked for next
+      if (!naming) sayIn(title, t.name); // or the name you are giving it is asked for next
       fit();
       saved = page;
       toast(`${e.status === 422 ? e.message : 'This template changed somewhere else.'} What you wrote is beside it.`, 8000);
@@ -140,6 +140,7 @@ async function one(P, path, naming) {
     inTurn(async () => {
       const name = title.value.trim();
       if (!name || name === t.name) return void ((title.value = t.name), fit());
+      await write(); // the words first: did the template change somewhere else, their copy gets the name
       const was = t.id;
       try {
         await put({ name });

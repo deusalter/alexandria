@@ -31,6 +31,7 @@ const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 /* id → { id, was: what its file has, text: what you have written, timer, since, busy, late }. Outlives the page. A box
    that is open writes in one of these, also when its words have another file from then on. */
 const kept = new Map();
+const inRow = new WeakMap(); // the row of a day whose box is open → what you write in it
 const place = id => '/api/memory/' + encodeURIComponent(id);
 const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
 let grew = () => {}; // the days are open, and their edge is drawn again when one of them has more words or fewer
@@ -44,7 +45,7 @@ const busy = id => kept.has(id) && (unsaved(kept.get(id)) || kept.get(id).busy);
 async function opened(id) {
   if (!busy(id)) {
     const { body } = await api('GET', place(id));
-    if (!busy(id)) kept.set(id, { id, was: body, text: body });
+    if (!busy(id) && !kept.get(id)?.open) kept.set(id, { id, was: body, text: body }); // a box may have been opened on it meanwhile
   }
   return kept.get(id);
 }
@@ -351,20 +352,29 @@ function yours(P, m) {
   );
   direct(still.children);
   still.append(h('div', { class: 'sheet-end' }));
-  const open = async (at, box = -1) => {
+  let pressed = null; // where, while its words are on their way: pressed again, it opens once
+  const start = async (...where) => {
+    const waits = pressed;
+    pressed = where;
+    if (waits) return;
     let k;
     try {
       k = await opened(m.id);
     } catch (e) {
+      pressed = null;
       toast(e.message);
       return;
     }
     if (!still.isConnected) return;
+    const [at, box = -1] = pressed;
     const s = sheet({ text: k.text, ctx: plain, onChange: t => write(k, t) });
+    k.open = true;
     P.stop.push(() => {
       s.close();
       s.destroy();
+      k.open = false;
     });
+    inRow.set(still.closest('.db-day'), k);
     still.replaceWith(s.el);
     if (box >= 0) {
       const it = s.el.querySelectorAll('.md-box')[box];
@@ -385,17 +395,17 @@ function yours(P, m) {
       const box = e.target.closest('.md-box');
       if (!box) return;
       e.stopPropagation();
-      open(null, [...still.querySelectorAll('.md-box')].indexOf(box));
+      start(null, [...still.querySelectorAll('.md-box')].indexOf(box));
     },
     true,
   );
   still.addEventListener('click', e => {
-    if (!e.target.closest('a') && getSelection().isCollapsed) open(e);
+    if (!e.target.closest('a') && getSelection().isCollapsed) start(e);
   });
   still.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.target !== still) return;
     e.preventDefault();
-    open();
+    start();
   });
   return h('div', { class: 'db-text' }, titleOf(m), still);
 }
@@ -467,15 +477,17 @@ function inBook(a, alone, source = 'under') {
 
 /** What can be done with a day of yours: its weekday is the button. A second entry of a day has no weekday, and
     shows a mark when you are on it. */
-function dayMenu(row, id, weekday) {
-  const copy = () =>
+function dayMenu(row, day, weekday) {
+  const now = () => inRow.get(row)?.id || day; // what you write there can have a file of its own since
+  const copy = (id = now()) =>
     // A box may be open on it, so what the file says is not taken for something you have seen there.
     (busy(id) ? Promise.resolve({ body: kept.get(id).text }) : api('GET', place(id))).then(
       ({ body }) => useAsTemplate('day', { name: '', content: body }), // its title is its date, which names no template
       e => toast(e.message),
     );
   const earlier = async () => { // what you have just written goes first
-    const k = kept.get(id);
+    const id = now(),
+      k = kept.get(id);
     if (!k || !(unsaved(k) || k.busy)) return go(daysHref(id));
     await send(k);
     for (let i = 0; k.busy && i < 40; i++) await new Promise(r => setTimeout(r, 50));
@@ -484,7 +496,7 @@ function dayMenu(row, id, weekday) {
   };
   const items = [
     { label: 'Earlier days', act: earlier },
-    { label: 'Use as a template', act: copy },
+    { label: 'Use as a template', act: () => copy() },
   ];
   const said = row.querySelector('.db-date > span'),
     button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : arrow());
@@ -527,6 +539,7 @@ function writeToday(P, has) {
   takesBack(box, () => f.given);
   f.has = id => { // today has its file: what can be done with a day of yours can be done with it
     const row = box.closest('.db-day');
+    if (row) inRow.set(row, kept.get(id));
     if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
   };
   box.addEventListener('keydown', e => {

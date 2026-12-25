@@ -23,7 +23,10 @@ try {
   put('memory/notes/Cove.md', 'The seals were there.\n');
   put('memory/notes/Slow.md', 'The tide was out.\n');
   put('memory/yours/h-2025-03-06.md', '---\nid: h-2025-03-06\ndate: 2025-03-06\n---\n\nNo wind.\n');
+  put('memory/yours/h-2025-03-07.md', '---\nid: h-2025-03-07\ndate: 2025-03-07\n---\n\nFog all day.\n');
+  put('memory/notes/Reed.md', 'The reeds were high.\n');
   put('templates/note/Shore.md', 'Shells.\n');
+  put('templates/note/Dune.md', 'Sand.\n');
   must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -215,6 +218,71 @@ try {
       const weir = () => files('memory/notes/Weir', '')();
       for (let i = 0; i < 100 && !fs.existsSync(path.join(srv.archiveDir, 'memory/notes/Weir/Herons at dusk.md')); i++) await page.waitForTimeout(100);
       must(weir().length === 2 && fs.readFileSync(path.join(srv.archiveDir, 'memory/notes/Weir/Herons at dusk.md'), 'utf8').includes('Herons at dusk') && fs.readFileSync(path.join(srv.archiveDir, 'memory/notes', at), 'utf8') === 'From elsewhere.\n', JSON.stringify(weir()));
+      await page.close();
+    }),
+  ]);
+  await Promise.all([
+    runner.check('a day pressed twice while its words are on their way is one day: what you write is known until it is saved', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      let asked = 0;
+      await page.route('**/api/memory/h-2025-03-07', async route => {
+        if (route.request().method() === 'GET') asked++, await new Promise(done => setTimeout(done, 300 * asked));
+        return route.continue();
+      });
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory`);
+      await page.locator('.db-day[data-id="h-2025-03-07"] .sheet').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(60);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.md-edit:focus');
+      await page.waitForTimeout(700); // a second answer would be here by now
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(' lantern words');
+      const kept = await page.evaluate(async () => {
+        dispatchEvent(new Event('alexandria:keep'));
+        while (document.documentElement.dataset.keeping === 'yes') await new Promise(r => setTimeout(r, 20));
+        return document.documentElement.dataset.keeping || 'kept';
+      });
+      const now = fs.readFileSync(path.join(srv.archiveDir, 'memory/yours/h-2025-03-07.md'), 'utf8');
+      must(kept === 'kept' && /Fog all day\.\s+lantern words/.test(now), `${kept}: ${now}`);
+      await page.close();
+    }),
+    runner.check('a name you chose to write over is still chosen when the note changes elsewhere just then', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Reed.md`);
+      await end(page, '.ns-body .sheet p');
+      await page.keyboard.type('And geese.');
+      put('memory/notes/Reed.md', 'From elsewhere.\n');
+      await page.click('.ns-title');
+      await page.keyboard.press('Control+a');
+      await page.waitForFunction(() => document.querySelector('.ns-title').value.startsWith('Reed (yours'));
+      await page.keyboard.type('Geese');
+      await page.keyboard.press('Enter');
+      await until(n => n['Geese.md']?.includes('And geese.') && n['Reed.md'] === 'From elsewhere.\n', 'the names');
+      await page.close();
+    }),
+    runner.check('a template that changes elsewhere while you give it a name: your words get the name, and you write on', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/templates/note/Dune.md`);
+      await end(page, '.sheet p');
+      put('templates/note/Dune.md', 'From elsewhere.\n');
+      await page.keyboard.type('one');
+      await page.click('.ns-title');
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type('Beach');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('Now and further. ', { delay: 60 });
+      const beach = path.join(srv.archiveDir, 'templates/note/Beach.md'),
+        now = () => (fs.existsSync(beach) ? fs.readFileSync(beach, 'utf8') : '');
+      for (let i = 0; i < 100 && !(now().includes('Now and further.') && now().includes('Sand. one')); i++) await page.waitForTimeout(100);
+      const all = fs.readdirSync(path.dirname(beach)).filter(x => /^(Dune|Beach)/.test(x)).sort().join();
+      must(now().includes('Now and further.') && now().includes('Sand. one') && all === 'Beach.md,Dune.md', `${all}: ${now()}`);
       await page.close();
     }),
   ]);
