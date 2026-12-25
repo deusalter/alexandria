@@ -108,7 +108,7 @@ export function makeQuoting(room) {
     } catch (e) { return room.say('It could not be quoted. ' + e.message); }
     const view = room.view(); if (dead || !view) return; const state = view.state, long = /\n/.test(text) || text.split(/\s+/).length > 40, s = section(state, indexAt(state, state.selection.main.to)); if (s.kind !== 'chapter') return room.say('A part has no text of its own.');
     let at = state.selection.main.to, gap = '', insert; if (at < s.body) ({ at, gap } = opened(state, s)); const cite = `[@${key}]${mark}`;
-    if (long) { gap = ''; at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + '\n> ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
+    if (long) { gap = ''; at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.trimEnd().split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + ' ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
     else insert = (/[\p{L}\p{N},;:.]/u.test(state.sliceDoc(Math.max(s.body, at - 1), at)) ? ' ' : '') + `“${text}” ${cite}`;
     view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.announce?.(`Quoted from ${work.title}: ${quoted(text)}`); room.taken?.(); ask(0);
   }
