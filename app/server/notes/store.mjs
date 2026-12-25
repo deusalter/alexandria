@@ -1171,8 +1171,9 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
  */
 export async function keepBeside(archiveDir, relPath, content, { closed = false } = {}) {
   const at = validateRelPath(relPath), { dir, name, ext } = path.posix.parse(at);
+  const clean = name.replace(/[#^[\]]/g, ' ').replace(/\s+/g, ' ').trim(); // signs that a new note cannot have in its name
   for (let k = 1; ; k++) {
-    const its = path.posix.join(dir, `${name} (yours, ${todayIso()}${k > 1 ? ` ${k}` : ''})${ext || '.md'}`);
+    const its = path.posix.join(dir, `${clean} (yours, ${todayIso()}${k > 1 ? ` ${k}` : ''})${ext || '.md'}`.trim());
     const there = await getNote(archiveDir, its).catch((err) => { if (err.statusCode !== 404) throw err; return null; });
     if (there && there.content === content) return there;
     if (there) continue;
@@ -1240,6 +1241,9 @@ export async function saveNote(
       err.diskMtimeMs = ms;
       return err;
     };
+
+    // The same words are there already: a closing window sends its last ones twice.
+    if (existingDecoded.ok && existingDecoded.text === content) return getNote(archiveDir, normPath, { alreadyQueued: true });
 
     if (checkRev) {
       if (wantedRev !== currentRev) {

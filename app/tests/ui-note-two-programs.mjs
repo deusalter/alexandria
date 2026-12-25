@@ -57,6 +57,26 @@ try {
     must(is(yours('Gate')[0]) === 'High at noon. Last words.\n\nLow at six.\n', is(yours('Gate')[0])); must(yours('Gate').length === 1 && is('Gate') === 'Theirs.\n', 'theirs: ' + is('Gate'));
   });
 
+  await runner.check('closing the window just after you typed leaves one note, when nobody else wrote in it', async () => {
+    for (let i = 0; i < 6; i++) {
+      const page = await writingIn('Shut ' + i); page.on('dialog', (d) => d.accept());
+      await page.keyboard.type(' Done.'); await page.close({ runBeforeUnload: true });
+      await waitForCondition(() => is('Shut ' + i) === 'High at noon. Done.\n\nLow at six.\n', 'not saved: ' + is('Shut ' + i));
+    }
+    // The same words sent twice from the same beginning, as a closing window may.
+    put('Twice', 'One.\n'); const { note } = await api('GET', '/api/notes/file?path=Twice.md'), last = { path: 'Twice.md', content: 'One, two.\n', expectedRev: note.rev, beside: true };
+    for (const x of [await api('PUT', '/api/notes/file', last), await api('PUT', '/api/notes/file', last)]) must(x.status === 200 && x.note.path === 'Twice.md' && x.note.content === last.content, JSON.stringify(x).slice(0, 200));
+    must(!yours('Shut').length && !yours('Twice').length && !fs.readdirSync(root).some((n) => /^Shut.*yours/.test(n)), 'a copy was made: ' + fs.readdirSync(root));
+  });
+
+  await runner.check('a name with signs that a new note cannot have keeps your words too', async () => {
+    for (const [n, own] of [['C# ideas', 'C ideas'], ['Paper [2024]', 'Paper 2024'], ['#', '']]) {
+      put(n, 'Theirs.\n');
+      const got = await api('PUT', '/api/notes/file', { path: n + '.md', content: 'Mine.\n', expectedRev: '0'.repeat(32), beside: true });
+      must(got.status === 200 && got.note.path.startsWith((own + ' (yours').trim()) && got.note.content === 'Mine.\n' && is(n) === 'Theirs.\n', n + ': ' + JSON.stringify(got).slice(0, 200));
+    }
+  });
+
   await runner.check('yours beside a private note is private too, also when that one is gone, and the same words make one note', async () => {
     const open = async (p) => (await api('GET', '/api/notes/file?path=' + encodeURIComponent(p + '.md'))).note.allowAgents;
     put('Secret', 'Ours.\n'); put('Told', 'All.\n');
