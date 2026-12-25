@@ -848,6 +848,14 @@ html[data-theme=selvedge] .hn p.mk-you {
 }
 
 
+/* Notes: each sheet is a cloth that hangs from a rod, with the woven edge of its folder at the left and its cord at the right (band.js). */
+html[data-theme=selvedge] .nts .nt-leaf { --sv-edge: calc(15 * var(--u)); box-shadow: inset 0 calc(4 * var(--u)) var(--ground-ink); }
+html[data-theme=selvedge][data-light=night] .nts .nt-leaf { box-shadow: inset 0 calc(4 * var(--u)) var(--ground-soft); }
+html[data-theme=selvedge] .nts .nt-leaf::before, html[data-theme=selvedge] .nts .nt-leaf::after { content: ""; position: absolute; z-index: 1; inset: calc(4 * var(--u)) auto 0 0; width: var(--sv-edge); pointer-events: none; background: var(--sv-band, none) 0 0 / var(--sv-edge) auto repeat-y; }
+html[data-theme=selvedge] .nts .nt-leaf::after { inset-inline: auto 0; width: calc(var(--sv-edge) * .16); background-position: 100% 0; }
+@media print { html[data-theme=selvedge] .nts .nt-leaf { box-shadow: none; } html[data-theme=selvedge] .nts .nt-leaf::before, html[data-theme=selvedge] .nts .nt-leaf::after { display: none; } }
+@media (max-width: 1000px) { html[data-theme=selvedge] .nts .nt-leaf { --sv-edge: calc(9 * var(--u)); } }
+
 /* ── Discoveries: knotted ribbon cards & status glyphs ───────────────────── */
 html[data-theme=selvedge] .disc-list {
   background: var(--ground);
