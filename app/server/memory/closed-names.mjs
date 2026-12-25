@@ -7,7 +7,7 @@ import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { formerNames } from '../notes/moved-outside.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
-import { decoded, netOf, unsigned } from './names-net.mjs';
+import { decoded, leadToOpen, netOf, unsigned } from './names-net.mjs';
 import { getExclusions, matchExclusion } from './privacy.mjs';
 
 /** Names are compared without regard to case, accents, spacing, signs that show nothing, or the way the accents are written. */
@@ -403,18 +403,19 @@ export const definitionsIn = (text) => (/\]:/.test(text) ? [...text.matchAll(DEF
  * The text with every link to a closed name hidden. `names` is what `closedNames` answered, `beside` a text whose definitions
  * hold here too, and `said` gets the names that were hidden. In a text that is `whole` nothing was cut: an open bracket
  * there is yours, as in [start, end) or in a list over several lines, and no rest of a link. `folder` is where the note
- * lies whose text it is: a path in it may step up from there.
+ * lies whose text it is: a path in it may step up from there. `json`: 'each' where every text in it has been here already, 'broken'
+ * where that may not be all of it.
  */
-function hideIn(text, names, { within = false, beside = '', said = null, whole = false, folder = null } = {}) {
+function hideIn(text, names, { within = false, beside = '', said = null, whole = false, folder = null, json = null } = {}) {
   // First the net: a name it finds stands as one sign from here on, which no rule for links can tear apart, and is … at the end.
   const held = new Map();
-  const hold = (t, more) => names.net(t, { folder, whole, sure: true, ...more, put: (raw, at, name) => {
+  const hold = (t, more) => names.net(t, { folder, whole, sure: true, json: Boolean(json), ...more, put: (raw, at, name) => {
     if (!held.has(raw)) held.set(raw, { sign: `\uF5E0${String.fromCharCode(0xF600 + (held.size >> 8), 0xF600 + (held.size & 255))}\uF5E1`, names: [asPath(unsigned(decoded(raw))), name] });
     return held.get(raw).sign;
   } });
   const heldIn = (t) => (held.size && t.includes('\uF5E0') ? [...held.values()].filter(({ sign }) => t.includes(sign)).flatMap((one) => one.names) : []);
   const letGo = (t) => (held.size ? t.replace(/\uF5E0[\uF600-\uF6FF]{2}\uF5E1/g, '…') : t);
-  if (!within) { text = hold(text, { said }); beside &&= hold(beside); }
+  if (!within && json !== 'each') { text = hold(text, { said }); beside &&= hold(beside); }
   const closed = (target) => namesClosed(names, target);
   const address = (url) => {
     const its = heldIn(url), found = closedTarget(names, url.replace(/^\\?["'<]|\\?["'>]$/g, ''), folder);
@@ -519,7 +520,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
         else if (names.inside(t)) lies = true;
       }
       // In a closed folder the rest of the path is told by nothing but the end of the value.
-      if (lies && !(found && !found.shut)) found = { to: Math.max(valueEnd(i, end), found?.to || 0), shut: true };
+      if (lies && !(found && !found.shut)) { const to = Math.max(valueEnd(i, end), found?.to || 0); if (!paths || !leadToOpen(plain(i, to).trim(), (name) => names.open(asPath(name)))) found = { to, shut: true }; }
       if (goesOn && !found?.shut) {
         const t = asPath(plain(i, end));
         if (t.length >= 3 && names.some((name) => name.startsWith(t))) found = { to: end, shut: true };
@@ -637,7 +638,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
     // Where the address was hidden, your words for it stay only if they do not say the name.
     .replace(WORDS, (raw, edge, words) => (says(words) || (edge !== '[' && ends(words)) ? `${edge}…` : raw));
   // And the net once more, for a page in a private folder that is not written yet: how far its name goes the rules know better.
-  return within ? text : names.net(text, { folder, whole, said });
+  return within || json === 'each' ? text : names.net(text, { folder, whole, said, json: Boolean(json) });
 }
 
 /** Every way a link can name something closed: a set with `has`, or null when nothing is closed. */
@@ -743,7 +744,16 @@ export async function closedNames(archiveDir) {
   }
 
   const wasClosed = (rel) => { const name = fold(rel); return past.has(bare(name)) || pastFolders.has(name) || [...pastFolders].some((f) => name.startsWith(`${f}/`)); };
-  const inside = (name) => folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`));
+  // A folder that you let be read within a private one is open, also for a page that is not there yet. The nearest one decides.
+  const letBe = (exclusions.allow || []).map(({ ref }) => String(ref)).filter((ref) => ref.startsWith('note-folder:')).map((ref) => `${fold(ref.slice('note-folder:'.length))}/`);
+  const nearest = (some, name) => Math.max(0, ...some.filter((folder) => name.startsWith(folder)).map((folder) => folder.length)), shutFold = shutFolders.map((folder) => `${fold(folder)}/`);
+  const letIn = (name) => {
+    if (!letBe.length) return false;
+    // The path may begin above your notes: C:/Mine/Shut/Seen/Harbour.md
+    const steps = name.split('/'), near = steps.map((_, i) => `${steps.slice(i).join('/')}/`).filter((tail) => nearest(shutFold, tail));
+    return near.length > 0 && near.every((tail) => nearest(letBe, tail) > nearest(shutFold, tail));
+  };
+  const inside = (name) => folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`)) && !letIn(name);
   const page = (rel) => pages.get(fold(rel)) || null;
   /** The folders within the private ones, as long as nothing in them is open. */
   const foldersIn = () => {
@@ -757,7 +767,7 @@ export async function closedNames(archiveDir) {
   // Also a note that is not written yet, when the link says it is in a closed folder.
   return {
     /** A text without the paths and the files' names that are left in it, whatever stands around them. */
-    net: netOf({ paths: () => paths, folders: () => shutFolders, within: foldersIn, open: (name) => open.has(asPath(name)), opens: () => open, page, shut }),
+    net: netOf({ paths: () => paths, folders: () => shutFolders, within: foldersIn, open: (name) => open.has(asPath(name)), opens: () => open, page, shut, letIn: (rel) => letIn(asPath(rel)) }),
     is: (name) => names.has(name),
     /** Whether it is a file and no page. */
     file: (name) => files.has(name),
@@ -780,31 +790,32 @@ export async function closedNames(archiveDir) {
 }
 
 /** Whether a text could name a page at all. This only saves the time to look closer: whatever has a bracket, a path, or the ending of a file in it, may. */
-const MAY_NAME = /[[\]\\/\u00AD\u200B-\u200F\u2060]|\.[a-z0-9]{1,10}(?![a-z0-9])|(?:inFolder|hasLink|link|file|image|pages?)\(|FROM\s|(?:`{3}|~~~)[ \t]*(?:base|dataview|query|tasks|mermaid)\b|\b(?:href|src|data|poster|cite|action)\s*=|%[0-9a-f]{2}|&(?:[\w-]+=|#x?[0-9a-f]+;|[a-z]{2,6};)/i;
+const MAY_NAME = /[[\]\\/\u00AD\u200B-\u200F\u2060]|\.[a-z0-9]{1,16}(?![a-z0-9])|(?:inFolder|hasLink|link|file|image|pages?)\(|FROM\s|(?:`{3}|~~~)[ \t]*(?:base|dataview|query|tasks|mermaid)\b|\b(?:href|src|data|poster|cite|action)\s*=|%[0-9a-f]{2}|&(?:[\w-]+=|#x?[0-9a-f]+;|[a-z]{2,6};)/i;
 
 /** The same for a text that may be cut short: one that is long enough to be may break off within a name. */
 export const mayName = (text) => MAY_NAME.test(text) || /<[a-z][^<>]*$/i.test(text) || text.length > 120;
 
 /**
  * JSON with each text in it hidden for itself, since in the whole of it nothing says where one ends; also a canvas that
- * is broken. Anything else stays: a line of writing may begin with a bracket too.
+ * is broken. Anything else stays: a line of writing may begin with a bracket too. → [it, whether it is JSON]
  */
 function eachText(json, names, { beside, ...how }) {
-  if (!/^\uFEFF?\s*(?:\{\s*"|\[\s*[[{"])/.test(json)) return json;
-  try { JSON.parse(json.replace(/^\uFEFF/, '')); } catch { if (!/"(?:nodes|edges)"\s*:/.test(json)) return json; }
+  if (!/^\uFEFF?\s*(?:\{\s*"|\[\s*[[{"])/.test(json)) return [json, null];
+  let is = 'each';
+  try { JSON.parse(json.replace(/^\uFEFF/, '')); } catch { if (!/"(?:nodes|edges)"\s*:/.test(json)) return [json, null]; is = 'broken'; }
   const TEXT = /"(?:[^"\\]|\\[\s\S])*"/g, read = (raw) => { try { return JSON.parse(raw); } catch { return ''; } };
   // A definition in one text holds in the others too; each gets those of the labels that stand in it.
   const defined = new Map();
   for (const match of [beside, ...(json.match(TEXT) || []).filter((raw) => raw.includes(']:')).map(read)].join('\n\n').matchAll(DEFINITION)) {
     if (isDefinition(match)) defined.set(fold(match[2]), (defined.get(fold(match[2])) || new Set()).add(match[0]));
   }
-  return json.replace(TEXT, (raw) => {
+  return [json.replace(TEXT, (raw) => {
     const text = MAY_NAME.test(raw) ? read(raw) : '';
     if (!text) return raw;
     const labels = new Set(defined.size ? [...text.matchAll(/\[((?:\\.|[^[\]\\]){1,600})\]/g)].map(([, label]) => fold(label)) : []);
     const sent = hideIn(text, names, { ...how, beside: [...labels].flatMap((label) => [...(defined.get(label) || [])]).join('\n') });
     return sent === text ? raw : JSON.stringify(sent);
-  });
+  }), is];
 }
 
 /**
@@ -814,8 +825,8 @@ function eachText(json, names, { beside, ...how }) {
  */
 export function withoutNames(names, text, { beside = '', whole = false, folder = null } = {}) {
   if (!names || typeof text !== 'string' || !MAY_NAME.test(text)) return text;
-  const how = { beside, whole, folder };
-  return hideIn(eachText(text, names, how), names, how);
+  const how = { beside, whole, folder }, [each, json] = eachText(text, names, how);
+  return hideIn(each, names, { ...how, json });
 }
 
 /**
