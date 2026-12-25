@@ -43,6 +43,7 @@ function closeOne() {
   else if (askOpen()) backOutOfAsk();
   else if (closeGraphSelection()) return true;
   else if (!changes.hidden) hand.toggle(false);
+  else if (state.place?.closeOne?.()) return true; // what is open in the place itself
   else if (state.route.surface === 'settings') back();
   else return false;
   return true;
