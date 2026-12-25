@@ -27,20 +27,24 @@ export function view({ id, share, read, marks }) {
 }
 
 /** Every chapter of a book: how long it is, how much of it lies before the place you have come to, and where your marks are. */
-function chapters(ids) {
+function chapters(ids, at) {
   const texts = ids.map((id) => kit.A.get(id)); if (texts.some((t) => !t?.chars)) return null;   // not every length is known: then nothing is drawn, rather than something wrong
   const work = kit.A.get(texts[0].workId), all = (work?.anchorTexts || []).map((id) => kit.A.get(id)?.chars || 1), total = all.reduce((a, b) => a + b, 0), most = Math.max(...texts.map((t) => t.chars));
-  let far = (work?.progress || 0) * total; const read = new Map((work?.anchorTexts || []).map((id, i) => { const part = Math.max(0, Math.min(1, far / all[i])); far -= all[i]; return [id, part]; }));
+  let far = at * total; const read = new Map((work?.anchorTexts || []).map((id, i) => { const part = Math.max(0, Math.min(1, far / all[i])); far -= all[i]; return [id, part]; }));
   const marks = Map.groupBy(kit.A.annotations.filter((a) => a.workId === work?.id), (a) => a.textId);
   return texts.map((t) => ({ id: t.id, share: t.chars / most, read: read.get(t.id) || 0, marks: [...new Set((marks.get(t.id) || []).map((a) => +/:(\d+)$/.exec(a.target || '')?.[1]))].filter((n) => n > 0 && n <= t.blockCount).map((n) => (n - .5) / t.blockCount) }));
 }
+
+/** Where you are in the book, 0 to 1, as the line at the foot of the Reader has it: what the book itself says of it is only brought up to date in the Library. */
+const threadOf = (list) => (list.closest('.page') || document).querySelector('.read-thread') || document.querySelector('.read-thread');
+const placeAt = (list) => Math.max(0, Math.min(1, Number(threadOf(list)?.style.getPropertyValue('--at')) || 0));
 
 function draw(list) {
   if (kit.state.theme !== 'fairsheet') return;
   const rows = [...list.querySelectorAll('.pp-row.chapter, .pp-row:has(> .pp-t > .pp-rule)')], own = rows.some((r) => r.querySelector('.pp-rule'));
   // A book is drawn from the whole of its contents: among what was found there is no longest chapter.
   const lands = own ? rows.map((r) => ({ id: r.querySelector('.pp-t')?.textContent || r.id, share: parseFloat(r.querySelector('.pp-rule')?.style.getPropertyValue('--long')) / 100 || 0, read: 1, marks: [] }))
-    : list.getAttribute('aria-label') === 'Chapters' && rows.length && rows.every((r) => r._place?.textId) ? chapters(rows.map((r) => r._place.textId)) : null;
+    : list.getAttribute('aria-label') === 'Chapters' && rows.length && rows.every((r) => r._place?.textId) ? chapters(rows.map((r) => r._place.textId), placeAt(list)) : null;
   rows.forEach((row, i) => {
     const land = lands?.[i], key = JSON.stringify(land || 0), was = row.querySelector('.fs-view'); if (row._land === key && (was || !land)) return;
     row._land = key; was?.remove(); if (land && land.share) (own ? row.querySelector('.pp-rule') : row).append(view(land));
@@ -51,7 +55,7 @@ const watched = new WeakSet();
 /** Draws the lists of contents within el, now and whenever they change. */
 export function watch(el) {
   for (const list of el.querySelectorAll('.page-panel[aria-label=Contents] .pp-list')) {
-    if (!watched.has(list)) { watched.add(list); new MutationObserver(() => draw(list)).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] }); }
+    if (!watched.has(list)) { watched.add(list); new MutationObserver(() => draw(list)).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] }); const thread = threadOf(list); if (thread) new MutationObserver(() => { if (list.getClientRects().length) draw(list); }).observe(thread, { attributes: true, attributeFilter: ['style'] }); }
     draw(list);
   }
 }
