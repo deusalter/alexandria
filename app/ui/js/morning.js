@@ -250,6 +250,15 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
 }
 /** The end of what comes before a place, for so many words at most: all of it, or from a line of verse or a semicolon on, or nothing. */
 const since = (s, room) => { const at = [0, ...[...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + m[0].length)].find(i => count(s.slice(i)) <= room); return at === undefined ? '' : s.slice(at); };
+const LEADS = new Set('a about above after against among an and as at because before behind beneath beside between beyond but by for from her his if in into its my nor of off on or our over since than that the their through to toward towards under unless until upon when where which while who whom whose with within without your'.split(' '));
+/** Words that end nowhere do not break off just after one that leads on, nor one or two words later: "no reference", and not "no reference to former". At least so many are left. */
+function brokenOff(s, least) {
+  const words = [...s.matchAll(/\S+/g)], leads = i => LEADS.has(words[i][0].toLowerCase().replace(/[^\p{L}]/gu, ''));
+  let n = words.length;
+  for (let i = Math.max(least, n - 3); i < n; i++) if (leads(i)) n = i;
+  while (n > least && leads(n - 1)) n--;
+  return n < words.length ? s.slice(0, words[n].index).trimEnd() : s;
+}
 /** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a semicolon, at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
   if (s.length > most * 60) s = s.slice(0, most * 60); // so much is never shown, and looking through it takes long
@@ -257,7 +266,7 @@ export function clause(s, most) {
   const whole = said(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
   if (whole && count(whole) > most / 2) return whole;
   const [clauses, words, letters] = CUTS, last = (cuts, room, more) => cuts(s).map(([i]) => i + more).findLast(i => i && count(s.slice(0, i)) <= room);
-  return s.slice(0, pause(s, most) || last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
+  return s.slice(0, pause(s, most) || last(clauses, most * 1.3, 1) || brokenOff(s.slice(0, last(words, most, 0) || 0), Math.ceil(most / 2)).length || last(letters, most, 0) || s.length);
 }
 /** A book, open at a chapter: its words come when they are asked for (load). */
 function open(kind, w, id, at = {}) {
