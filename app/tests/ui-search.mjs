@@ -264,7 +264,7 @@ try {
     const pieces = (s) => s.normalize('NFD');
     await post('/api/memory', { title: 'Birds over the port', body: pieces('Первая чайка над портом.') });
     await post('/api/annotations', { textId: book.texts[0], block: `${book.texts[0]}:1`, start: 22, end: 26, quote: 'mark', kind: 'note', note: pieces('Здесь сидела чайка.') });
-    await post('/api/notes/file', { path: 'Coast/Gulls.md', content: pieces('Старая чайка вернулась.\n') });
+    await post('/api/notes/file', { path: 'Coast/Two towers.md', content: pieces('Старая чайка вернулась.\n') });
     for (const typed of ['чайка', pieces('чайка')]) {
       const how = typed === 'чайка' ? 'whole' : 'in pieces', all = async () => (await type(typed)).map((r) => r.normalize('NFC'));
       await waitForCondition(async () => { const got = await all(); return ['Первая чайка', 'сидела чайка', 'Старая чайка'].every((w) => got.some((r) => r.includes(w))); }, `typed ${how}, not all three are found`);
