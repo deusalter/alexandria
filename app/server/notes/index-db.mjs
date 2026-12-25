@@ -712,7 +712,10 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
       // Of a drawing only its words are read; what it leads to and shows stands in the rest of it.
       const { title, words, headings, tasks, tags, features } = parseMarkdown(wordsOnly(raw), names);
       const said = sayings(raw).filter((s) => s !== title).map((s) => s.replace(/\s+/g, ' ')).join(' · ');
-      Object.assign(parsed, { title, words, headings, tasks, tags, features, opening: said.length > 140 ? said.slice(0, 140) : said });
+      const leads = parseMarkdown(wordsOnly(raw, { links: true }), names).links, // said in the words that stand there, and once
+        alone = (l) => /^!?\[\[[^\]]*\]\]$/.test(l.sentence.trim());
+      const links = leads.filter((l, i) => !alone(l) || !leads.some((x, k) => x.target === l.target && (!alone(x) || k < i)));
+      Object.assign(parsed, { title, words, headings, tasks, tags, features, links, opening: said.length > 140 ? said.slice(0, 140) : said });
     }
     baseRecord.title = parsed.title;
     baseRecord.opening = parsed.opening || '';

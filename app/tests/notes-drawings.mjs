@@ -84,6 +84,8 @@ try {
     const to = new Set(note.outgoingLinks.concat(note.embeds || []).map(l => l.resolvedPath));
     assert(to.has('The ledger.md') && to.has('harbour.png'), [...to].join());
     assert.equal((await get('/api/notes/resolve?target=' + encodeURIComponent('What everybody wants.excalidraw'))).resolvedPath, main);
+    const from = (await get('/api/notes/file?path=' + encodeURIComponent('The ledger.md'))).note.backlinks.map(l => [l.title, l.text.trim(), l.text.slice(l.start, l.end)]);
+    assert.deepEqual(from, [['Rope', 'See [[The ledger]].', '[[The ledger]]'], ['What everybody wants', 'wants [[The ledger|the ledger]]', '[[The ledger|the ledger]]']], 'what is said beside the note it leads to');
   });
   await check('its lines go to no agent and into no connection, only its words', async () => {
     const { note } = await readAllowedLinkedNote(root, main, [], null);

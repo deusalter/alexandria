@@ -472,7 +472,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .xs { stroke: var(--xs); } .xf { fill: var(--xf); } .xsg { stroke: var(--xs); } .xfg { fill: var(--xf); }
 .night .xs { stroke: oklch(from var(--xs) clamp(.7, 1.3 - l, .94) c h); } .night .xf { fill: oklch(from var(--xf) clamp(.7, 1.3 - l, .94) c h); }
 .night .xsg { stroke: oklch(from var(--xs) clamp(.42, 1.36 - l, .66) c h); } .night .xfg { fill: oklch(from var(--xf) clamp(.27, 1.24 - l, .5) c h); }
-.xt { white-space: pre; user-select: text; } .xt.hand { font-family: "Caveat", cursive; } .xt.plain { font-family: "IBM Plex Sans", sans-serif; } .xt.code { font-family: "Commit Mono", monospace; }
+.xt { white-space: pre; user-select: text; font-size-adjust: none; letter-spacing: normal; } .xt.hand { font-family: "Caveat", cursive; } .xt.plain { font-family: "IBM Plex Sans", sans-serif; } .xt.code { font-family: "Commit Mono", monospace; }
 .xd-frame { fill: none; stroke: color-mix(in srgb, var(--ink) 42%, transparent); } .xd-frame-name { fill: var(--ink-soft); }
 .xd-file { position: relative; width: 100%; height: 100%; overflow: hidden; display: grid; place-items: center; } .xd-file img { width: 100%; height: 100%; object-fit: fill; max-width: none; }
 .xd-lost { font: 14px/1.3 "IBM Plex Sans", sans-serif; color: var(--ink-soft); padding: 4px; text-align: center; overflow-wrap: anywhere; }

@@ -8,6 +8,7 @@ const PAD = 16;
 const INK = /^#(?:0{3}|0{6}|1e1e1e|1b1b1f)(?:ff)?$|^black$/i;
 const LEAF = /^#(?:f{3}|f{6})(?:ff)?$|^white$/i;
 const NONE = /^transparent$|^#(?:[\da-f]{3}0|[\da-f]{6}00)$/i;
+const COLOUR = /^#[\da-f]{3,8}$|^[a-z]+$|^(?:rgb|hsl|oklch)a?\([\d.,%/\s a-z-]*\)$/i; // and nothing that would fetch something
 const FACES = { 2: 'plain', 3: 'code', 6: 'plain', 7: 'plain', 8: 'code', 9: 'plain' }; // the rest is written by hand
 
 /** Always the same numbers for the same seed, so that a drawing stands still. */
@@ -194,7 +195,7 @@ function pen(e) {
 /** Black is the ink of the theme and white its leaf; any other colour is yours, by night a lighter one for lines and a darker one for grounds (mind.css). */
 function dye(el, what, colour, ground = false) {
   const kind = what === 'fill' ? 'f' : 's';
-  if (!colour || NONE.test(colour)) return el.style.setProperty(what, 'none'), el;
+  if (!COLOUR.test(colour || '') || NONE.test(colour)) return el.style.setProperty(what, 'none'), el;
   if (INK.test(colour)) return el.style.setProperty(what, 'var(--ink)'), el;
   if (LEAF.test(colour)) return el.style.setProperty(what, 'var(--leaf)'), el;
   el.style.removeProperty(what);

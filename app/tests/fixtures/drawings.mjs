@@ -36,7 +36,7 @@ const it = (id, type, x, y, width, height, more = {}) => ({
 const say = (id, x, y, text, { size = 20, width, rows = text.split('\n').length, ...more } = {}) =>
   it(id, 'text', x, y, width ?? Math.max(...text.split('\n').map((r) => r.length)) * size * 0.5, rows * size * 1.25, { text, rawText: text, originalText: text, fontSize: size, fontFamily: 5, textAlign: 'left', verticalAlign: 'top', containerId: null, lineHeight: 1.25, ...more });
 const inside = (id, box, text, more = {}) => {
-  const size = more.size || 20, rows = text.split('\n').length, high = rows * size * 1.25, width = Math.max(...text.split('\n').map((r) => r.length)) * size * 0.5;
+  const size = more.size || 20, rows = text.split('\n').length, high = rows * size * 1.25, width = more.width ?? Math.max(...text.split('\n').map((r) => r.length)) * size * 0.5;
   box.boundElements.push({ id, type: 'text' });
   return say(id, box.x + (box.width - width) / 2, box.y + (box.height - high) / 2, text, { textAlign: 'center', verticalAlign: 'middle', containerId: box.id, width, ...more });
 };
