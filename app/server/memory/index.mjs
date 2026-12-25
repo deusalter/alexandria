@@ -25,6 +25,7 @@ export {
   resolveAnchorRef,
   chaptersForRules,
   entriesForRules,
+  footnotesBesideRules,
   entriesNow,
   learnEntryRules,
   entriesAsked,
