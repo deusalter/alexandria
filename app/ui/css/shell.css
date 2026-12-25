@@ -3,7 +3,7 @@
 
 :root {
   /* colour roles (fallbacks; every theme sets all of these) */
-  --ground: #efece4; --ground-2: #e6e2d8; --leaf: #f6f3ec; --ink: #232220; --ink-soft: #66625a; --rule: #c9c3b6; --accent: #9b3b22;
+  --ground: #efece4; --ground-2: #e6e2d8; --leaf: #f6f3ec; --ink: #232220; --ink-soft: #66625a; --rule: #c9c3b6; --accent: #9b3b22; --accent-ink: var(--accent);
   --ink-you: #3a2a1c; --p-you: #9b3b22; --p-book: #232220; --p-correspondent: #5d6b78;
   --p-claude: #2b4a6b; --p-codex: #2c5a45; --p-antigravity: #7e2a40;
   --g-claude: #2b4a6b; --g-codex: #2c5a45; --g-antigravity: #7e2a40; --on-agent: #f2ece0;
@@ -42,7 +42,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .entry,
 .margin.right,
 .disc { color: var(--ink); --soft: var(--ink-soft); }
-.k { font-family: var(--f-mono); font-size: .86em; color: var(--accent); }
+.k { font-family: var(--f-mono); font-size: .86em; color: var(--accent-ink); }
 
 #ornament { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 
@@ -91,7 +91,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .loc { margin: 1.6em 0 .4em; }
 .fn-head { margin: 3em 0 .8em; padding-top: 1em; border-top: 1px solid var(--rule); }
 .blk.footnote { font-size: .9em; }
-.fnref, .fnmark { color: var(--accent); }
+.fnref, .fnmark { color: var(--accent-ink); }
 .end { margin-top: 3em; }
 mark.hl { background: var(--hl); color: inherit; padding: .05em 0; }
 mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
@@ -153,7 +153,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .selbar button:hover { background: color-mix(in srgb, var(--leaf) 18%, transparent); }
 
 /* An agent arranged this page: the mark says which. */
-.reading-body[data-arranged-by]::before { content: "arranged by " attr(data-arranged-by); position: absolute; top: 14px; left: calc(50% - var(--measure) / 2); font: 11px var(--f-label); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); border: 1px dashed var(--accent); padding: 2px 7px; }
+.reading-body[data-arranged-by]::before { content: "arranged by " attr(data-arranged-by); position: absolute; top: 14px; left: calc(50% - var(--measure) / 2); font: 11px var(--f-label); letter-spacing: .06em; text-transform: uppercase; color: var(--accent-ink); border: 1px dashed var(--accent); padding: 2px 7px; }
 
 /* confidence meter */
 .conf { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; }
@@ -168,7 +168,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .modes a { color: var(--ground-soft); }
 .modes a.on, .modes a:hover { color: var(--ground-ink); }
 .modes a.on { border-bottom-color: currentColor; }
-.yr { font: 600 13px var(--f-label); padding: 16px 28px 4px 56px; color: var(--accent); }
+.yr { font: 600 13px var(--f-label); padding: 16px 28px 4px 56px; color: var(--accent-ink); }
 /* Group headings in the long lists stay in view while their rows scroll under them (eighth pass).
    --list-ground and --stick-top are set by AX.restList from the list's own ground and padding. */
 .disc-list .dl-h { position: sticky; top: var(--stick-top, 0); z-index: 2; margin-top: 0; background-color: var(--list-ground, var(--ground)); }
@@ -271,7 +271,7 @@ body { --hand-w: min(calc(340 * var(--u)), 60vw); }
 .he .mk-name { font-weight: inherit; } .he .mk-name[data-agent=claude] { font-family: var(--f-claude); } .he .mk-name[data-agent=codex] { font-family: var(--f-codex); } .he .mk-name[data-agent=antigravity] { font-family: var(--f-antigravity); }
 .he-at { font-size: var(--t-1); line-height: calc(var(--t-3) * var(--l-3)); color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .he :is(.hr, .hw, .ho) { grid-column: 1 / -1; margin-top: var(--s-1); font-size: var(--t-2); line-height: var(--l-3); color: var(--ink-soft); }
-.he .hw { color: var(--accent); }
+.he .hw { color: var(--accent-ink); }
 .he:not(.st-applied) .hs { color: var(--ink-soft); } .he.st-refused .hs { text-decoration: line-through; text-decoration-color: var(--accent); }
 .hand-part { padding-top: var(--s-5); font-size: var(--t-2); font-weight: 400; line-height: var(--l-2); color: var(--ink-soft); }
 .views { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--s-1); } .views .word { height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
@@ -281,7 +281,7 @@ body.holding .hand-was { background: var(--wash-2); }
 html[data-surface=graph] #toast { --clear: calc(var(--s-6) + var(--s-4)); }
 @media (max-width: 1199px) { html[data-surface=human-memory] #toast { --clear: calc(var(--s-7) + var(--s-4)); } }
 #toast button { margin-left: var(--s-4); color: inherit; font: inherit; font-size-adjust: inherit; text-decoration: underline; text-underline-offset: .22em; }
-.err { padding: 40px; color: var(--accent); }
+.err { padding: 40px; color: var(--accent-ink); }
 
 @media (max-width: 1500px) { :root { --margin-w: 250px; --gutter: 40px; } }
 .mk-agent .xref, .mk-agent a { color: inherit; border-bottom-color: color-mix(in srgb, currentColor 40%, transparent); }
@@ -379,7 +379,7 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 .summon.changed[data-agent=antigravity] { border-left-color: var(--p-antigravity); }
 .summon.changed .ch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .summon.changed .ch-line { font-size: 13.5px; line-height: 1.35; flex: 1; min-width: 180px; }
-.summon.changed .ch-ref { font-size: 12.5px; color: var(--accent); margin-top: 6px; }
+.summon.changed .ch-ref { font-size: 12.5px; color: var(--accent-ink); margin-top: 6px; }
 .summon.changed .ch-act { display: flex; align-items: center; gap: 6px; flex: none; }
 .summon.changed .ask-undo { min-height: 28px; padding: 4px 10px; border: 1px solid var(--ink); font: 12.5px var(--f-label); color: var(--ink); }
 .summon.changed .ask-undo:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }

@@ -62,7 +62,7 @@ Every theme sets all of these on `html[data-theme=<id>]`.
 |---|---|---|
 | Ground | `--ground`, `--ground-2`, `--ground-ink`, `--ground-soft` | The window behind everything, and the inks for text that sits directly on it. |
 | Leaf | `--leaf`, `--ink`, `--ink-soft` | The page that text is read from. `--ink` on `--leaf` is body text. |
-| Rule and accent | `--rule`, `--accent` | `--accent` marks the current place, the Open action and focus. |
+| Rule and accent | `--rule`, `--accent`, `--accent-ink` | `--accent` marks the current place, the Open action and focus. `--accent-ink` is for words in that colour: `--accent` unless a theme sets it, at least 4.5:1 on `--leaf` and on `--ground`. |
 | Provenance | `--p-book`, `--p-you`, `--ink-you`, `--p-correspondent`, `--p-claude`, `--p-codex`, `--p-antigravity` | One colour per voice. A theme may give the three agents one hue if it tells them apart by something else (Proof does: one vermilion, three screens). |
 | Agent grounds | `--g-claude`, `--g-codex`, `--g-antigravity`, `--on-agent` | For themes whose agents speak out of a block. |
 | Agent inks on the bare ground | `--v-claude`, `--v-codex`, `--v-antigravity` | `--p-<agent>` unless a theme sets them. At least 4.5:1 on `--ground`. |
