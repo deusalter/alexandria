@@ -85,6 +85,15 @@ try {
     await page.close();
   });
 
+  await runner.check('a view of a base is shown in a day too', async () => {
+    fs.writeFileSync(path.join(root, 'memory', 'yours', '2026-01-31.md'), '---\nid: h-2026-01-31\ndate: 2026-01-31\nkind: journal\n---\n\nStorm.\n\n```base\nfilters: file.inFolder("Boats") && height > 5 && file.name != this.file.name\nviews:\n  - type: table\n    order: [file.name, height]\n```\n');
+    const page = await context.newPage();
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/h-2026-01-31`);
+    await waitForCondition(async () => JSON.stringify(await cells(page.locator('.db-day', { hasText: 'Storm.' }))) === '[["Marten","14.25"],["Petrel","12"]]', 'the day does not show it');
+    await page.close();
+  });
+
   await runner.check('no error on any page', () => is(errors, [], 'errors'));
 } finally {
   if (browser) await browser.close();
