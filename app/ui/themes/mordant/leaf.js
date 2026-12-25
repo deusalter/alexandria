@@ -38,6 +38,12 @@ export function leaf(seed, { dye, much = 1, night }) {
   const line = (d, w, opacity) => kit.shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity });
   g.append(line(edge(-1, 0) + edge(1, 0), .95, 1), line(edge(1, .7), .5, .7), line(rib, .8, 1), line(veins, .5, .7)); return g;
 }
+/** What is left of a leaf when it is dry: its ribs and a net between them. */
+export function net(seed) {
+  const hand = kit.wander(seed + 3), bend = 5 * hand(9.3), pick = kit.wander(seed + 17); let d = '';
+  for (let i = 1; i < 13; i++) for (const side of [-1, 1]) { const t = i / 13.5, w = wide(t); for (const k of [.3, .55, .8]) { const x = LONG * t + 3 * pick(i * 3 + k * 9 + side), y = bend * Math.sin(Math.PI * t) + side * w * k; d += `M${n(x)} ${n(y)}l${n(2.6 + pick(i + k))} ${n(side * (2.2 + pick(i * 2 + k)))}l${n(2.4)} ${n(-side * 1.6)}`; } }
+  return kit.shape('path', { class: 'm-net', d, fill: 'none', stroke: 'currentColor', 'stroke-width': .4, 'stroke-linejoin': 'round', opacity: .75 });
+}
 /** How many days ago a list says that something was: "25 December" is this year's, "March 2025" has no day. */
 export function daysAgo(said, now = new Date()) {
   const [, day, month, year] = /^(?:(\d+) )?(\p{L}+)(?: (\d+))?$/u.exec(said.trim()) || [], m = month ? new Date(`${month} 1, 2000`).getMonth() : NaN; if (Number.isNaN(m)) return null;
