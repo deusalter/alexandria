@@ -30,13 +30,14 @@ on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again())
 let due = null,
   asking = false,
   more = false; // others came while it was being asked
-export function awaits(el, target, from, found) {
+/** now: whether it is asked for at once, or only when something has come. */
+export function awaits(el, target, from, found, now = true) {
   el.dataset.awaits = target;
   el.seek = sync =>
     ask('/api/notes/resolve', { target, from: from || '', ...(sync ? { sync: 1 } : {}) })
       .then(x => x?.resolvedPath && el.parentNode && el.replaceWith(found(x)))
       .catch(() => {}); // its name stays
-  queueMicrotask(() => el.parentNode && el.seek()); // what was only drawn to be compared has no place
+  if (now) queueMicrotask(() => el.parentNode && el.seek()); // what was only drawn to be compared has no place
   return el;
 }
 async function seek() {
