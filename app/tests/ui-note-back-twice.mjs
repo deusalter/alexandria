@@ -5,10 +5,12 @@ import { openReader, equal, select } from './helpers/reader.mjs';
 import { patient } from './ui-harness.mjs';
 
 const t = await openReader(), { check } = t.runner;
-const until = async (fn, what) => { for (const end = Date.now() + patient(8000); Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await fn()) return; throw new Error('never: ' + what); };
+const until = async (fn, what, ms = 8000) => { for (const end = Date.now() + patient(ms); Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await fn()) return; throw new Error('never: ' + what); };
 const file = path.join(t.dir, 'notes', 'w-moby-dick.jsonl');
 const kept = (n) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => a.textId === 't-moby-dick-' + n).map((a) => a.note).sort();
 const LOST = '**/api/annotations/*/restore';
+/** Presses Remove until the note has left the page: on a full computer one press can take longer than it is waited for. */
+const remove = (note) => until(async () => { const wait = { timeout: 700 }; if (await note.count()) { await note.hover(wait).catch(() => {}); await note.getByRole('button', { name: 'Remove' }).click(wait).catch(() => {}); } return !await note.count(); }, 'off the page', 30000);
 
 /** A note whose last words are not in the archive, removed and brought back; the archive did so, and its answer was lost. */
 async function broughtBackOnce(n) {
@@ -21,8 +23,7 @@ async function broughtBackOnce(n) {
   await p.route('**/api/annotations/*', (r) => r.request().method() === 'PATCH' ? r.abort() : r.continue());
   await nt.click(); await p.keyboard.press('Control+End'); await p.keyboard.type(' and two'); await p.waitForSelector('.saying .read-status >> text=could not be saved');
   const note = p.locator(`.book[data-text="${id}"] .note`);
-  for (let i = 0; i < 12; i++) { await note.hover(); if (await note.getByRole('button', { name: 'Remove' }).click({ timeout: 700 }).then(() => true, () => false)) break; }
-  await until(() => !kept(n).length, 'removed');
+  await remove(note); await until(() => !kept(n).length, 'removed');
   await p.route(LOST, async (r) => { await r.fetch(); await r.abort(); });
   await p.click('.read-status >> text=Undo'); await p.waitForSelector('.saying .read-status >> text=could not be brought back');
   await until(() => kept(n)[0] === 'One', 'back in the archive');
@@ -136,14 +137,13 @@ await check('a note that comes back while its chapter is put away stands in it w
     await select(p, `${id}:2`, quote); await p.waitForSelector('.selbar:not([hidden])');
     await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type(words); await p.keyboard.press('Escape');
   };
-  const remove = async () => { for (let i = 0; i < 12; i++) { await note.hover(); if (await note.getByRole('button', { name: 'Remove' }).click({ timeout: 700 }).then(() => true, () => false)) break; } };
-  await write('Ordinary'); await until(() => kept(30)[0] === 'Ordinary', 'kept'); await remove(); await until(() => !kept(30).length, 'removed');
+  await write('Ordinary'); await until(() => kept(30)[0] === 'Ordinary', 'kept'); await remove(note); await until(() => !kept(30).length, 'removed');
   await put(p, 32, 30); await undo(p); await until(() => kept(30)[0] === 'Ordinary', 'back in the archive');
   await go(p, 30); equal([await nt.allInnerTexts(), await p.locator(`.book[data-text="${id}"] mark.hl`).count() > 0], [['Ordinary'], true], 'on the page');
   // One that the archive refused and never had, while you are on your way back to it.
-  await remove(); await until(() => !kept(30).length, 'removed again');
+  await remove(note); await until(() => !kept(30).length, 'removed again');
   const NEW = (u) => u.pathname === '/api/annotations';
-  await p.route(NEW, (r) => r.request().method() === 'POST' ? r.fulfill({ status: 507, json: { error: 'Disk is full.' } }) : r.continue()); await write('Never kept'); await said(p, 'Disk is full'); await remove(); await p.unroute(NEW);
+  await p.route(NEW, (r) => r.request().method() === 'POST' ? r.fulfill({ status: 507, json: { error: 'Disk is full.' } }) : r.continue()); await write('Never kept'); await said(p, 'Disk is full'); await remove(note); await said(p, 'Note removed'); await p.unroute(NEW);
   await go(p, 40, 30); let answer = null; const held = new Promise((r) => { answer = r; });
   await p.route(NEW, async (r) => { if (r.request().method() !== 'POST') return r.continue(); await held; await r.continue(); });
   await undo(p); await go(p, 30); equal(await nt.count(), 0, 'not yet'); answer();

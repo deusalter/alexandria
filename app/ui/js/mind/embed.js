@@ -30,13 +30,14 @@ on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again())
 let due = null,
   asking = false,
   more = false; // others came while it was being asked
-export function awaits(el, target, from, found) {
+/** now: whether it is asked for at once, or only when something has come. */
+export function awaits(el, target, from, found, now = true) {
   el.dataset.awaits = target;
   el.seek = sync =>
     ask('/api/notes/resolve', { target, from: from || '', ...(sync ? { sync: 1 } : {}) })
       .then(x => x?.resolvedPath && el.parentNode && el.replaceWith(found(x)))
       .catch(() => {}); // its name stays
-  queueMicrotask(() => el.parentNode && el.seek()); // what was only drawn to be compared has no place
+  if (now) queueMicrotask(() => el.parentNode && el.seek()); // what was only drawn to be compared has no place
   return el;
 }
 async function seek() {
@@ -55,6 +56,17 @@ on('elsewhere', ({ changes }) => {
   if (changes && !changes.some(c => ofNotes(c) && c.action !== 'removed')) return;
   clearTimeout(due);
   due = setTimeout(seek, 300); // many files may come at once
+});
+
+// A picture you changed in another program is shown as it is now, wherever it stands.
+on('elsewhere', ({ changes }) => {
+  for (const c of changes || []) {
+    if (c.kind !== 'note-file' || !PICTURE.test(c.relPath)) continue;
+    const from = rawUrl(c.relPath);
+    window.__alexandriaLoadImage(null, from, true);
+    if (c.action === 'removed') continue; // it is not shown anew; where it stands it stays, until its page is drawn again
+    for (const img of document.images) if (img.dataset.from === from) window.__alexandriaLoadImage(img, from);
+  }
 });
 
 function fetchEmbeddedNote(path) {
@@ -487,7 +499,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       parsed.alt || parsed.targetPart,
     );
     // It may have been written a moment ago, or come later.
-    return parsed.filePart ? awaits(lost, parsed.filePart, currentPath, x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })) : lost;
+    return parsed.filePart ? awaits(lost, plain(parsed.filePart), currentPath, x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })) : lost;
   }
 
   // Image embed

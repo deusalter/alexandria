@@ -206,6 +206,8 @@ async function one(P, path, naming) {
       type: 'button',
       class: 'nc-more',
       'aria-label': 'This template',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       onclick: e =>
         openMenu(
           e.currentTarget,

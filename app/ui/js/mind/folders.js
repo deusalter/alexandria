@@ -18,6 +18,7 @@ import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
 import { castMoved, castOf, choose, plates } from './cast.js';
+import { besides } from './prints.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -278,7 +279,7 @@ export function column(P) {
                 ? null
                 : h(
                     'button',
-                    { type: 'button', class: 'nc-more', 'aria-label': 'This folder', onclick: e => folderMenu(P, e.currentTarget) },
+                    { type: 'button', class: 'nc-more', 'aria-label': 'This folder', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => folderMenu(P, e.currentTarget) },
                     arrow(),
                   ),
             )
@@ -579,6 +580,13 @@ export const opening = s => {
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };
+const TAG = /(?<!`)<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gi;
+/* The lines of an opening stand behind each other: in the middle only the mark it began with is one again, or "in 1990." and "a + b" would lose theirs. */
+function unlisted(s) {
+  const began = /^\s*(?:([-*+>])|\d+[.)])\s/.exec(s),
+    words = s.replace(/(^|\n)[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX/-]\]\s+|\[![\w-]+\][+-]?\s*)?)+/g, '$1').replace(/(\s)[-*+]\s+\[[ xX/-]\]\s+/g, '$1');
+  return began ? words.replace(began[1] ? new RegExp(`(\\s)\\${began[1]}\\s+`, 'g') : /(\s)\d{1,2}[.)]\s+/g, '$1') : words;
+}
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s => {
   const [away, back] = putAway(s);
@@ -586,21 +594,25 @@ export const asRead = s => {
 };
 const withoutMarks = s =>
   s
-    .replace(/%%[^%]*(?:%%|$)|\[\^[^\]\s]+\]:?/g, '') // a comment, the number of a footnote
+    .replace(/%%[^%]*(?:%%|$)|<!--.*?(?:-->|$)|\[\^[^\]\s]+\]:?|\^\[(?:\[\[?[^\]]*\]\]?|[^[\]])*(?:\]|\[[^\]]*$|$)/gs, '') // a comment, a footnote or its number
+    .replace(TAG, tag => (/^<br/i.test(tag) ? ' ' : ''))
+    .replace(/^.*?\s:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+(?=\s|$).*$/s, table => table.replace(/\s:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+/, ' |').replace(/\s\|(?=\s)/g, ' \u00b7')) // a table without bars at its sides
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
-    .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
+    .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (all, target, shown) => shown || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')) // as the page names it
     .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
     .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
-    .replace(/(^|\s)(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX/-]\]\s+|\[![\w-]+\][+-]?\s*)?/g, '$1')
+    .replace(/^[^]*$/, unlisted)
     .replace(/[*_=~]{2}|`/g, '')
     .replace(/(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu, '$1$3')
-    .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '));
+    .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
+    .replace(/\\(?:([*_`~=#[\]()+.!|$<>-])|(?=\s|$))/g, '$1')
+    .replace(/&(nbsp|amp|lt|gt|quot);/g, (all, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"' })[name]);
 const PART = 200, // so many notes of a folder at a time
   come = new Map(); // folder → how many of them you had come to
 let back = 0; // where you were in the page that Back has brought you to
 on('route', o => (back = o?.restore || 0));
 /* A row's height is only guessed until it is seen, so a place in a long folder is a row and how far down it stood. */
-const ROWS = 'a.fp-row, a.cs-one';
+const ROWS = 'a:is(.fp-row, .cs-one, .fp-file, .fp-print)';
 const opened = new Map(), // folder → the row you opened
   spot = (list, row) => row && { href: row.getAttribute('href'), top: row.getBoundingClientRect().top - list.getBoundingClientRect().top },
   inSight = list => [...list.querySelectorAll(ROWS)].find(a => a.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
@@ -618,10 +630,10 @@ export async function contents(P) {
     const old = P.leaf.firstElementChild;
     if (!old || !getSelection().isCollapsed) return;
     const top = old.scrollTop,
-      at = top ? spot(old, inSight(old)) : null,
-      held = old.contains(document.activeElement) && document.activeElement.getAttribute('href');
+      at = top ? spot(old, inSight(old)) : null;
     await contents(P);
     if (P.leaf.lastElementChild === old) return;
+    const held = old.contains(document.activeElement) && document.activeElement.getAttribute('href'); // asked now: "more" may have brought you to another row meanwhile
     old.remove();
     const now = P.leaf.firstElementChild;
     if (!putBack(now, at)) now.scrollTop = top;
@@ -663,7 +675,8 @@ export async function contents(P) {
         .filter(n => isNote(n.path))
         .map(n => {
           const now = n.mtimeMs ? when(n) : '',
-            say = now === last ? '' : now;
+            say = now === last ? '' : now,
+            begins = opening(n.opening || '').trim(); // nothing, when it was only marks
           last = now;
           return h(
             'a',
@@ -673,7 +686,7 @@ export async function contents(P) {
               'span',
               null,
               h('b', null, n.title || stem(n.path)),
-              n.opening ? h('span', { class: 'fp-opening' }, opening(n.opening)) : null,
+              begins ? h('span', { class: 'fp-opening' }, begins) : null,
               n.folder !== P.folder ? h('span', { class: 'fp-in' }, n.folder.slice(P.folder.length + 1).split('/').join(' › ')) : null,
             ),
           );
@@ -681,20 +694,21 @@ export async function contents(P) {
       left > 0 && notes.length
         ? b(`${left.toLocaleString()} more`, async e => {
             const button = e.currentTarget,
-              had = asked;
+              had = asked,
+              stood = P.leaf.querySelectorAll('a.fp-row').length; // files that are no notes are asked for too, and have no row
             come.set(P.folder, had + 1); // it counts from now on, also for a page that is being drawn afresh
             try {
               const next = await part(had);
               if (!button.isConnected) {
                 // The page was drawn afresh meanwhile, with these on it.
-                if (document.activeElement === document.body) P.leaf.querySelectorAll('a.fp-row')[had]?.focus({ preventScroll: true });
+                if (document.activeElement === document.body) P.leaf.querySelectorAll('a.fp-row')[stood]?.focus({ preventScroll: true });
                 return;
               }
               const some = rows(next);
               button.replaceWith(...some);
               some[0]?.focus();
             } catch (x) {
-              failed(x);
+              if (button.isConnected) failed(x); // else the page has them by now, or you have gone on
             }
           })
         : null,
@@ -706,7 +720,9 @@ export async function contents(P) {
   // What the other computer has and this one has not got yet.
   const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
     .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
-  const late = h('div', { class: 'fp-lates' }, missing());
+  const late = h('div', { class: 'fp-lates' }, missing()),
+    faces = new Set(who?.map(n => n.picture)), // they hang above already
+    files = besides(P, at.files.filter(x => !faces.has(x.path)), toNote);
   P.stop.push(on('versions:changed', () => late.replaceChildren(...missing())));
   P.leaf.append(
     h(
@@ -722,7 +738,8 @@ export async function contents(P) {
       cast?.el,
       some,
       late,
-      cast || some.length ? null : b('New note', () => newNote(P), 'main big'),
+      files,
+      cast || some.length || files.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || (P.leaf.firstElementChild.scrollTop = back);

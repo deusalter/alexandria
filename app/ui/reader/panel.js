@@ -51,13 +51,13 @@ export function makePanel(o) {
   }
   const foundLine = (x) => { const own = x.before + x.hit + x.after, line = printed(own, o.book.lang), at = x.before.length, to = at + x.hit.length; return h('span', { class: 'pp-line', ...runs(own) }, line.slice(0, at), h('b', null, line.slice(at, to)), line.slice(to)); };
   function find(q) {
-    const names = o.book.named(q).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [], named = places(q);
+    const names = o.book.named(q).slice(0, 8), enough = q.length > 1 || /[^\x00-\x7f]/.test(q), hits = enough ? o.book.find(q) : [], named = places(q);
     coming = !named ? 'place' : !hits ? 'words' : ''; if (coming) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
     for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('span', { class: 'pp-q', ...runs(x.quote || q) }, printed(x.quote || q, o.book.lang))));
-    list.append(...names.map(chapterRow)); const own = inNotes(q);
+    list.append(...names.map(chapterRow)); const own = enough ? inNotes(q) : [];
     for (const g of grouped(own)) list.append(...g.map((x, i) => i ? row(x, 'words', ...noted(x, x.painted)) : head(x)));
     for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', foundLine(x)) : head(x)));
-    const many = (hits?.length || 0) + own.length; count.textContent = !hits ? '' : many ? String(many) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
+    const many = (hits?.length || 0) + own.length; count.textContent = !hits || !enough ? '' : many ? String(many) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
   }
 
   function select(i, move = true) {
