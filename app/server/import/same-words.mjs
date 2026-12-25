@@ -77,13 +77,16 @@ export function wordsOfBook(parts) {
         // Whole words before parts of others: “art” is not in “heart”.
         const whole = out.filter((i) => !(open && isWord(all[i - 1])) && !(shut && isWord(all[i + q.length]))); return whole.length ? whole : out;
       };
+      const cutIn = (i) => (open && isWord(all[i - 1])) || (shut && isWord(all[i + q.length])), home = at.get(here);
+      // Its paragraph still says what stood around it, and not the words: they were mended there, and the same ones elsewhere are others.
+      const mended = !!home && known > 0 && inOrder([...beside[0], ...beside[1]], wordsIn(home.f.text)) >= known * 0.45;
       const best = (list) => {
         if (!known) { const alike = list.filter((i) => isNote(partAt(i).id) === isNote(here)); if (alike.length) list = alike; } // in the text, or for words of a printed note among those
         if (!list.length) return { why: 'gone' }; if (list.length > MOST) return { why: 'twice' };
         const say = (i, n) => { const x = partAt(i); return { ...real(x, i - x.i, q.length), most: n }; };
         if (!known) return list.length > 1 ? { why: 'twice' } : say(list[0], 0);
         const rated = list.map((i) => { const n = near(i, i + q.length); return [inOrder(beside[0], n[0]) + inOrder(beside[1], n[1]), i]; }).sort((a, b) => b[0] - a[0]), [[most, i], next] = rated;
-        const sure = most >= known * 0.45 || ((long || alone) && list.length === 1);
+        const sure = most >= known * 0.45 || (list.length === 1 && (long || (alone && !mended && !cutIn(list[0]))));
         if (!sure) return { why: list.length > 1 ? 'twice' : 'gone' };
         return next && next[0] >= most ? { why: 'twice' } : say(i, most);
       };

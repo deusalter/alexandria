@@ -132,6 +132,11 @@ await check('a word that stood once in the book and does still is known by itsel
   const n = got.filter((a) => a.was && a.was.target !== a.target).length; assert.equal(await marksBack(dir, work.id), n); await placeMarksIn(dir, work.id, { again: true }); assert.deepEqual((await marks(dir, work.id)).map((a) => [a.target, a.start]), got.map((a) => [a.target, a.start]));
 });
 
+await check('a word that stood once and was mended: the same word in a new introduction is another, and so is one inside a longer word', async () => {
+  const dir = await archive(), work = await bring(dir, epub([['One', ['The pilot had an astrolabe of brass that nobody else could read.', 'She called it the art of coming home before the light went out.']]])); await mark(dir, work.id, ['astrolabe', 'art']);
+  await bring(dir, epub([['Before', ['An astrolabe hung in the shop where this was first printed.', 'It was done with a full heart.']], ['One', ['The pilot had an astrolabium of brass that nobody else could read.', 'She called it the craft of coming home before the light went out.']]]), { replaceWorkId: work.id }); assert.deepEqual((await marks(dir, work.id)).map((a) => a.waits), ['gone', 'gone']);
+});
+
 await check('a paragraph that is cut in two, and two that become one: the marks are where their words went', async () => {
   const [a, b] = ['The ferry left at six with nobody aboard but the pilot and his dog. She watched it from the window until the light was gone.', 'In the morning there was a letter under the door, and the letter was not for her.'], dir = await archive(), work = await bring(dir, epub([['One', [a, b]]])), quotes = ['pilot and his dog', 'the light', 'the letter was']; await mark(dir, work.id, quotes);
   const hold = async (list) => { await bring(dir, epub([['One', list]]), { replaceWorkId: work.id }); const text = said(await chapters(dir, work.id)); for (const [i, m] of (await marks(dir, work.id)).entries()) { assert.equal(m.waits, undefined, quotes[i]); assert.equal(text.get(m.target).slice(m.start, m.end), quotes[i]); } };

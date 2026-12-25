@@ -47,7 +47,9 @@ const placeOf = (a, quote) => ({ textId: a.textId, target: a.target || a.block, 
  */
 export async function placeMarks(archiveDir, id, texts, { again = false, moved = {}, before = null } = {}) {
   const told = { moved: 0, waiting: 0 }; let book = null, old = null;
-  await eachMark(archiveDir, id, (a) => {
+  await eachMark(archiveDir, id, (one) => {
+    // Where a mark had gone before a step back is of the edition from before.
+    const { to: gone, ...kept } = one, a = before && gone ? kept : one, same = a === one ? null : a;
     book ||= wordsOfBook(partsOf(texts)); old ||= before && wordsOfBook(partsOf(before));
     const { waits, was, to, ...mark } = a, at = a.target || a.block, stands = (id, start, quote) => !!book.wordsAt(id)?.startsWith(quote, start);
     const on = again && to && { ...to, quote: to.quote ?? a.quote }; // where it was before the step back
@@ -57,13 +59,13 @@ export async function placeMarks(archiveDir, id, texts, { again = false, moved =
     const back = was && { textId: was.textId, target: was.target, start: was.start, end: was.end, quote: was.quote ?? a.quote }, home = back && stands(back.target, back.start, back.quote);
     if (start < 0) { // what stood around it is not known
       if (home && !(waits === 'back')) { if (was.target !== at) told.moved++; return put(mark, back); } // the book is again what it was
-      if (book.wordsAt(at)?.includes(a.quote)) return waits ? { ...mark, ...(was ? { was } : {}) } : null;
-      if (waits === 'back' && !again) return null;
-    } else if (said.length > SHORT && said === book.wordsAt(at)) return null;
+      if (book.wordsAt(at)?.includes(a.quote)) return waits ? { ...mark, ...(was ? { was } : {}) } : same;
+      if (waits === 'back' && !again) return same;
+    } else if (said.length > SHORT && said === book.wordsAt(at)) return same;
     const p = book.find(a.quote, moved?.[at] || at, start < 0 ? null : old.around(at, start, start + a.quote.length), start >= 0 && old.once(a.quote));
-    if (p.why) { if (!waits) told.waiting++; return waits === p.why ? null : { ...a, waits: p.why }; }
+    if (p.why) { if (!waits) told.waiting++; return waits === p.why ? same : { ...a, waits: p.why }; }
     if (p.target !== at) told.moved++; if (home && p.target === back.target && p.start === back.start) return put(mark, back);
-    if (p.target === at && p.start === a.start && p.quote === a.quote) return waits ? { ...mark, ...(was ? { was } : {}) } : null;
+    if (p.target === at && p.start === a.start && p.quote === a.quote) return waits ? { ...mark, ...(was ? { was } : {}) } : same;
     return { ...put(mark, p), was: placeOf(a, p.quote) };
   });
   return told;
