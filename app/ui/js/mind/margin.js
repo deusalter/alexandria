@@ -48,7 +48,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
       out.push({ href, el, ways });
     }
-    for (const p of pages) out.push({ el: bookPage(p), ways: [p.line], begins: p.begins, book: true });
+    for (const p of pages) out.push({ el: bookPage(p), ways: [p.line], begins: p.begins, book: p.textId });
     const all = now.backlinks || [];
     into = (all.length > FEW + 1 && !more ? all.slice(0, FEW) : all).map(l => ({
       el: h(
@@ -165,7 +165,8 @@ export function margin(P, n, scroll, body, written = () => null) {
       now = written(out.map(x => x.ways)),
       field = now?.box.getBoundingClientRect().top,
       drawn = Map.groupBy(body && out.length ? body.querySelectorAll('a.wl') : [], hrefOf);
-    let end = 30 * u;
+    let end = 30 * u,
+      before = null;
     for (const [i, x] of out.entries()) {
       // A link you are changing stays where it was until it is saved, and known again.
       x.at = now && (now.lines[i] || (x.at?.box === now.box ? x.at : null));
@@ -181,6 +182,9 @@ export function margin(P, n, scroll, body, written = () => null) {
       const { line } = x,
         want = line - 14 * u;
       x.el.classList.remove('short');
+      // Two pages of one book after each other: it is named once.
+      x.el.classList.toggle('on-it-goes', !!x.book && before === x.book && !!x.el.querySelector('.mg-say'));
+      before = x.book;
       if (end - want > 90 * u) x.el.classList.add('short'); // a line with many links: their names are enough
       const y = Math.max(want, end);
       x.el.style.top = y + 'px';
@@ -239,8 +243,9 @@ export function margin(P, n, scroll, body, written = () => null) {
     grows.observe(body);
     grows.observe(P.side);
     drawn.observe(body, { childList: true });
+    document.fonts.addEventListener('loadingdone', later); // the title above them can grow, and the words not
     body.addEventListener('input', later);
-    P.stop.push(() => (grows.disconnect(), drawn.disconnect(), cancelAnimationFrame(frame)));
+    P.stop.push(() => (grows.disconnect(), drawn.disconnect(), document.fonts.removeEventListener('loadingdone', later), cancelAnimationFrame(frame)));
   }
   // When you press something here, the words you were writing in are drawn. What you pressed holds still until you let go.
   box.addEventListener('pointerdown', e => {
@@ -278,6 +283,7 @@ function bookPage(p) {
     {
       class: 'mg-to mg-page',
       href: `#reader/${p.textId}?` + new URLSearchParams({ at: p.block, start: p.start, end: p.stop, ...(p.to && { to: p.to }) }),
+      'aria-label': [p.title, p.chapter !== p.title && p.chapter, on].filter(Boolean).join('. '),
       style: `--cloth:${A.get(p.workId)?.spineColor || 'currentColor'}`,
     },
     h('span', { class: 'mg-title' }, p.title),

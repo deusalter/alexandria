@@ -13,7 +13,7 @@ import { decodeStrictUtf8 } from './obsidian-scan.mjs';
 const MOST = 40, // quotations of a note that are looked for
   PHRASE = 8, // words of one that the index is asked for
   CHAPTERS = 12, // that have them
-  AFTER = 170; // letters of the book on either side
+  AFTER = 130; // letters of the book on either side
 
 /** What of a line of Markdown is read: without the signs, the remarks, and where a link leads. */
 const read = (s) =>
@@ -94,7 +94,7 @@ function rowOf(chapter) {
 const after = (s) => {
   const t = s.replace(/^[^\p{L}\p{N}“„«"‘(]+/u, '').trimEnd();
   if (t.length <= AFTER) return t;
-  const full = /^[\s\S]{60,170}?[.!?;](?=["”’]?\s)["”’]?/u.exec(t);
+  const full = /^[\s\S]{40,130}?[.!?;](?=["”’]?\s)["”’]?/u.exec(t);
   return full ? full[0] : t.slice(0, AFTER).replace(/[\s,;:]+\S*$/, '') + '…';
 };
 const before = (s) => {
