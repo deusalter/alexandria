@@ -1886,10 +1886,11 @@ function trashManifestPath(archiveDir) {
   return safeResolve(archiveDir, 'trash', 'notes', 'manifest.jsonl');
 }
 
-/** Whether what a line of the list names lies in the folder of its own number. */
-function isInTrash(archiveDir, entry) {
-  const own = path.resolve(archiveDir, 'trash', 'notes', String(entry?.id)), at = path.resolve(archiveDir, 'trash', 'notes', String(entry?.trashRelPath));
-  return path.dirname(own) === path.resolve(archiveDir, 'trash', 'notes') && at.startsWith(own + path.sep);
+/** Whether what a line of the list names lies in the folder of its own number. A line that does not say so stays in the list's file. */
+async function isInTrash(archiveDir, entry) {
+  if (typeof entry?.id !== 'string' || !/^tr-[a-z0-9-]+$/i.test(entry.id) || typeof entry.trashRelPath !== 'string') return false;
+  const root = path.resolve(archiveDir, 'trash', 'notes'), at = path.resolve(root, entry.trashRelPath);
+  return at.startsWith(path.join(root, entry.id) + path.sep) && (await standsIn(root, path.dirname(at))) && !(await pathStat(at))?.isSymbolicLink();
 }
 
 async function readTrashEntries(archiveDir) {
@@ -1905,8 +1906,7 @@ async function readTrashEntries(archiveDir) {
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
-      const entry = JSON.parse(line);
-      if (isInTrash(archiveDir, entry) && (await standsIn(path.resolve(archiveDir), path.resolve(archiveDir, 'trash', 'notes', entry.id)))) items.push(entry);
+      items.push(JSON.parse(line));
     } catch {}
   }
   return items;
@@ -1975,7 +1975,8 @@ export async function trashPath(archiveDir, relPath) {
 /** What is in the trash, the last thrown away first: a note with its first words, a folder with the first of the notes in it. */
 export async function listTrash(archiveDir) {
   const note = /\.(?:md|markdown|txt)$/i;
-  const items = (await readTrashEntries(archiveDir)).reverse(), at = (e) => path.join(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
+  const all = await readTrashEntries(archiveDir), ours = await Promise.all(all.map((e) => isInTrash(archiveDir, e)));
+  const items = all.filter((_, i) => ours[i]).reverse(), at = (e) => path.join(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
   for (let i = 0; i < items.length; i += 24) {
     await Promise.all(items.slice(i, i + 24).map(async (e) => {
       if (e.isDir) e.holds = (await fsp.readdir(at(e)).catch(() => [])).filter((f) => note.test(f)).sort((a, b) => a.localeCompare(b)).slice(0, 8).map((f) => f.replace(note, ''));
@@ -1996,7 +1997,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
   return enqueueWrite(archiveDir, async () => {
     const entries = await readTrashEntries(archiveDir);
     const idx = entries.findIndex((e) => e.id === trashId);
-    if (idx === -1) {
+    if (idx === -1 || !(await isInTrash(archiveDir, entries[idx]))) {
       throw httpError(404, 'Trash item not found.');
     }
 

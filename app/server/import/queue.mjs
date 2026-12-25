@@ -341,7 +341,7 @@ export class ImportQueue extends EventEmitter {
         same: typeof r.same === 'string' ? r.same : undefined,
         sameReason: typeof r.sameReason === 'string' ? r.sameReason : undefined,
         error: typeof r.error === 'string' ? r.error : undefined,
-        stagedPath: await heldIn(this.archiveDir, this.stagingDir, this._fromStoredPath(r.stagedPath)),
+        stagedPath: await heldIn(this.stagingDir, this._fromStoredPath(r.stagedPath)),
         sourcePath: this._fromStoredPath(r.sourcePath),
         sourceDir: this._fromStoredPath(r.sourceDir),
         sourceRoot: this._fromStoredPath(r.sourceRoot),
@@ -386,7 +386,7 @@ export class ImportQueue extends EventEmitter {
   }
 
   async _sweepOrphanedStaging() {
-    if (!(await standsIn(this.archiveDir, this.stagingDir))) return;
+    if (!(await standsIn(path.dirname(this.stagingDir), this.stagingDir))) return;
     let entries;
     try {
       entries = await fs.readdir(this.stagingDir, { withFileTypes: true });
