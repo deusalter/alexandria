@@ -7,7 +7,7 @@
   "author": "Alexandria",
   "description": "Alexandria: a local-first place to read, write, research and remember.",
   "scripts": {
-    "start": "node server/index.mjs",
+    "start": "node --disable-warning=ExperimentalWarning server/index.mjs",
     "desktop": "node desktop/launch.mjs",
     "dist:dir": "electron-builder --config electron-builder.yml --dir",
     "dist:win": "electron-builder --config electron-builder.yml --win nsis portable",
