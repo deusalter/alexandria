@@ -64,10 +64,14 @@ export function dialogue(act) {
   );
 
   const running = () => now.turns.some(t => t.status === 'streaming');
-  const grow = () => {
+  const fit = () => {
     line.style.height = 'auto';
     line.style.height = line.scrollHeight + 'px';
     if (act.grown) act.grown();
+  };
+  const grow = () => {
+    fit();
+    if (document.fonts.status !== 'loaded') document.fonts.ready.then(fit); // in its own letters it may be longer
   };
   const submit = e => {
     if (e) e.preventDefault();
