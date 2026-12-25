@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -507,8 +507,14 @@ try {
           const a = await line(2).boundingBox(), b = await line(3).boundingBox();
           await page.mouse.click(a.x + 40, (a.y + a.height + b.y) / 2);
         } else {
-          await line(2).evaluate(el => (el.closest('.db').scrollTop += el.getBoundingClientRect().top - innerHeight + 14));
-          const a = await line(2).boundingBox();
+          // Until it stays there: a page that was opened again is still going back to where it was.
+          let a = null;
+          await waitForCondition(async () => {
+            await line(2).evaluate(el => (el.closest('.db').scrollTop += el.getBoundingClientRect().top - innerHeight + 14));
+            a = await line(2).boundingBox();
+            await page.waitForTimeout(250);
+            return (await line(2).boundingBox()).y === a.y;
+          }, 'the line does not stay at the foot', 20000);
           await page.mouse.click(a.x + 40, a.y + 6);
         }
       };
@@ -518,6 +524,19 @@ try {
       must(/^Line [23] of the third\.$/.test(await box.inputValue()), what + ': ' + JSON.stringify(await box.inputValue()));
       await page.keyboard.press('Escape');
     }
+    // The days move while the file of the one you pressed is on its way: it is still what you pressed that opens.
+    await page.route('**/api/memory/h-2024-05-03', async route => { await new Promise(done => setTimeout(done, 600)); await route.continue(); });
+    await page.reload();
+    const third = page.locator('.db-text p', { hasText: 'Line 9 of the third.' });
+    await third.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await third.scrollIntoViewIfNeeded();
+    await third.click();
+    await page.evaluate(() => { const db = document.querySelector('.db'); db.scrollTop += db.scrollTop > 200 ? -120 : 120; });
+    await page.locator('.db-text textarea').waitFor();
+    must((await page.locator('.db-text textarea').inputValue()) === 'Line 9 of the third.', 'moved meanwhile: ' + (await page.locator('.db-text textarea').inputValue()));
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/memory/h-2024-05-03');
     const told = await page.evaluate(async () => {
       const { onlyDate } = await import('/ui/js/mind/daybook.js');
       return ['2024-05-04', 'Saturday 4 May 2024', 'May 4th, 2024', '04.05.2024', 'Sat, 4 May 2024', '5 May 2024', '4 May', '4 May 2024: the gate', 'The gate'].map(w => onlyDate(w, '2024-05-04')).concat(onlyDate('Sept 4, 2024', '2024-09-04'), onlyDate('Se 4, 2024', '2024-09-04'));
