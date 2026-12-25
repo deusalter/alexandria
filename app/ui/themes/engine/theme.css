@@ -943,6 +943,16 @@ html[data-theme=engine] .your-verdict .label {
   html[data-theme=engine] .page.discovery .where { padding: 14px 24px 0; }
 }
 
+@media (min-height: 760px) { html[data-theme=engine] .ix.few:not(.snug) .ix-row { min-height: calc(112 * var(--u)); } } /* room for a large wheel */
+/* An index of discoveries: each book is a wheel of its chapters (kept.js). A large one stands around its name, a small one before it, at the edge. */
+html[data-theme=engine] .ix-book { position: relative; }
+.pe-book { position: absolute; fill: none; pointer-events: none; }
+.ix.few .ix-book.in-wheel { isolation: isolate; display: grid; place-content: center; padding-inline: calc(13 * var(--u)); text-align: center; } .pe-book:not(.small) { z-index: -1; left: 50%; top: 50%; translate: -50% -50%; }
+html[data-theme=engine] .ix-view { display: grid; grid-template-columns: minmax(0, 1fr); } html[data-theme=engine] .ix:not(.few) .ix-view { align-content: start; } .ix-view > :is(.ix-body, .pe-beside) { grid-area: 1 / 1; } .pe-beside { position: relative; align-self: start; height: 0; } /* in one cell with the rows: wherever they are laid, the wheels are */ .pe-book.small { left: calc(var(--edge) - 30 * var(--u)); } .pe-book.small.far { left: auto; right: calc(var(--edge) - 30 * var(--u)); }
+.pe-book .k-disc { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.1; stroke-linejoin: round; }
+.pe-book .k-ln { stroke: var(--ink); stroke-width: .8; stroke-opacity: .75; } .pe-book .k-hair { stroke: var(--ink); stroke-width: .7; stroke-opacity: .55; }
+.pe-book .k-here { fill: var(--k, var(--accent)); } .pe-book[data-agent=claude] { --k: var(--p-claude); } .pe-book[data-agent=codex] { --k: var(--p-codex); } .pe-book[data-agent=antigravity] { --k: var(--p-antigravity); }
+
 /* ---------- Graph — The Planisphere ---------- */
 
 /* A month of your days lies under its table of the moon (moons.js), as wide as the leaf. The heading keeps its room from the first. */
