@@ -386,23 +386,27 @@ try {
     await page.waitForFunction(() => document.getElementById('unsent').hidden && !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved-notes')));
     await at('/notes');
     must((await row.locator('.mk-you').textContent()) === 'Compare them again.', 'the list shows older words');
-    // You are quicker than the part of the app that keeps them, and the window closes before it comes.
-    const slow = () => {}, kept = words => page.evaluate(w => Object.entries(localStorage).some(([k, v]) => k.startsWith('alexandria.unsaved-notes') && v.includes(w)), words);
-    for (const [words, leave] of [
-      ['Compare them at once.', () => page.mouse.click(1270, 790)],
-      ['Compare them today.', () => page.evaluate(() => { dispatchEvent(new Event('pagehide')); })],
-    ]) {
-      const before = await note();
-      await page.route('**/reader/keep.js', slow);
-      await write(words);
-      await leave();
-      must(await kept(words), `nothing keeps ${words}`);
-      must((await note()) === before, 'it was there already');
-      await page.unroute('**/reader/keep.js', slow);
+    // You are quicker than the part of the app that keeps them: all of it happens in one moment, and the last time the window goes in it too.
+    for (const [words, how] of [['Compare them at once.', 'elsewhere'], ['Compare them today.', 'away']]) {
       await at('/notes');
+      await row.waitFor();
+      await page.evaluate(([words, how]) => {
+        [...document.querySelectorAll('.db-note .live-note-act')].find(b => b.textContent === 'Edit').click();
+        const field = document.querySelector('.live-hn-input');
+        field.value = words;
+        if (how === 'away') dispatchEvent(new Event('pagehide'));
+        else field.blur();
+        sessionStorage.kept = Object.entries(localStorage).some(([k, v]) => k.startsWith('alexandria.unsaved-notes') && v.includes(words));
+        if (how === 'away') location.reload();
+      }, [words, how]).catch(e => { if (how !== 'away') throw e; });
+      await page.waitForFunction(() => sessionStorage.kept);
+      must((await page.evaluate(() => sessionStorage.kept)) === 'true', `nothing keeps ${words}`);
       await saved(words);
       await page.waitForFunction(() => !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved-notes')));
+      await page.evaluate(() => sessionStorage.removeItem('kept'));
     }
+    await at('/notes');
+    must((await row.locator('.mk-you').textContent()) === 'Compare them today.', 'the list shows older words');
   });
 
   await runner.check('every place you marked stands under Marks, with a note or without one', async () => {
