@@ -182,7 +182,7 @@ export function mount(host, route, ctx) {
   function onlyPage(yes = !only) {
     if (!view || yes === !!only) return; if (yes) {
       const held = document.activeElement, panel = openNow(), book = !!beside?.open;
-      shut(null); if (book) stand(false); only = { held, panel, book }; root.classList.add('only'); ctx.only?.(true); view.focus(); view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest', yMargin: 0 }) });
+      shut(null); desk?.asked.close(); if (book) stand(false); only = { held, panel, book }; root.classList.add('only'); ctx.only?.(true); view.focus(); view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest', yMargin: 0 }) });
       if (store.get('only.told', false)) heard.textContent = 'Only the page. Esc brings the rest back.'; else { store.set('only.told', true); say('Esc brings the rest back.'); }
     } else {
       const { held, panel, book } = only; only = null; root.classList.remove('only', 'aside'); ctx.only?.(false); wake(); if (book) stand(true); shut(null); if (panel) toggle(panel);
