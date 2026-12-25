@@ -28,6 +28,7 @@ import {
   withHistoryLock,
 } from './engine.mjs';
 import { forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { keepPrivateBack } from '../memory/privacy.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { asPutBack } from '../manuscripts/paths.mjs';
 
@@ -257,11 +258,16 @@ export async function restoreArchiveToDay(
   assertValidSnapshotId(snapshotId);
   if (undo) keepNewerFiles = true;
 
-  return withExclusiveArchiveAccess(base, () =>
+  const done = await withExclusiveArchiveAccess(base, () =>
     withHistoryLock(base, async () => {
       // Refuse a new restore if an interrupted one still needs recovery first.
       const jPath = await historyRestoreJournalPath(base);
-      const existingJournal = await readJsonIfExists(jPath, null);
+      let existingJournal = await readJsonIfExists(jPath, null);
+      if (existingJournal?.phase === 'committed') {
+        // All its pages are in place: only the tidying was left.
+        await finishInterruptedRestore(base, existingJournal, jPath).catch(() => {});
+        existingJournal = await readJsonIfExists(jPath, null);
+      }
       if (existingJournal && existingJournal.phase) {
         throw httpError(
           409,
@@ -538,8 +544,11 @@ export async function restoreArchiveToDay(
           if (curBuf) await atomicWriteFile(safeResolve(base, ...item.backupRel.split('/')), curBuf);
         });
 
-        // No note is written before the rule that keeps it private.
+        // No note is written before the rule that keeps it private, and no mark in a book.
         await keepNotesPrivate(base, madePrivate);
+        for (const x of toRestore.filter((f) => /^notes\/[^/]+\.jsonl$/i.test(f.path))) {
+          await keepPrivateBack(base, String((await safeReadBuf(safeResolve(base, ...x.path.split('/')))) || ''), String(x.buf));
+        }
         await bringingBack(base);
 
         journal.phase = 'swapping';
@@ -648,9 +657,15 @@ export async function restoreArchiveToDay(
       }
 
       // 8. Clean up staging & journal, refresh live indexes, and notify SSE.
-      await forgetRestoreRules(base, journal.rulesToForget);
-      await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
-      await fs.unlink(jPath).catch(() => {});
+      //    The day is back, so nothing here may turn it into a failure. While the journal stays, the next
+      //    restore or the next start tidies up.
+      try {
+        await forgetRestoreRules(base, journal.rulesToForget);
+        await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
+        await fs.unlink(jPath).catch(() => {});
+      } catch {
+        warnings.push('Some notes are still closed to agents that were open before. That is put right with the next start.');
+      }
 
       await refreshLiveIndexes(base);
       notifyArchiveChanged(base, {
@@ -668,6 +683,8 @@ export async function restoreArchiveToDay(
       return report;
     })
   );
+  await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+  return done;
 }
 
 export async function restoreArchiveToDaySafe(

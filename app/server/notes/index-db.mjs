@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { bare, bareWithPlaces, plain } from '../bare.mjs';
-import { WORD } from '../../ui/js/match.js';
+import { apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
+import { spelled, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
@@ -11,7 +11,7 @@ import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -75,7 +75,9 @@ export function noteIndexDbPath(archiveDir) {
 }
 
 function initSchema(db) {
+  // The worker has the same file open: when both write, one waits for the other.
   db.exec(`
+    PRAGMA busy_timeout = 3000;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA temp_store = MEMORY;
@@ -264,6 +266,7 @@ export async function openNoteIndex(archiveDir) {
     watcher: null,
     watchTimer: null,
     watchDirty: false,
+    awaited: null,
     pendingWatchFiles: new Set(),
     pendingWatchUnknown: false,
     recentInAppPaths: new Map(),
@@ -282,8 +285,12 @@ export function invalidateCachedLookup(archiveDir) {
 export function getCachedLookup(archiveDir, db) {
   const entry = dbCache.get(path.resolve(archiveDir));
   if (entry && entry.db === db) {
-    if (!entry.lookup) {
+    // Another number means that the worker has written in the file since.
+    entry.version ??= db.prepare('PRAGMA data_version');
+    const { data_version: version } = entry.version.get();
+    if (!entry.lookup || entry.lookupVersion !== version) {
       entry.lookup = buildLookupFromDb(db);
+      entry.lookupVersion = version;
     }
     return entry.lookup;
   }
@@ -309,7 +316,9 @@ export function markInAppPath(archiveDir, relPath) {
 async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
   const root = notesRootDir(archiveDir);
   const now = Date.now();
-  const lookupStmt = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ? OR lower(path) = ? LIMIT 1');
+  const exact = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
+  const anyCase = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE lower(path) = ? LIMIT 1');
+  const lookup = (rel) => exact.get(rel) || anyCase.get(rel.toLowerCase()); // the second reads every row: only when the first finds nothing
   for (const rel of pendingFiles) {
     const keyLower = rel.toLowerCase();
     const exp = entry.recentInAppPaths?.get(keyLower);
@@ -328,7 +337,7 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
     }
     if (!st) {
       // File removed on disk: self-echo only if already removed from index
-      const row = lookupStmt.get(rel, keyLower);
+      const row = lookup(rel);
       if (row) return false;
       continue;
     }
@@ -345,7 +354,7 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
         if (!ent.isFile()) continue;
         if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
         const childRel = rel ? `${rel}/${ent.name}` : ent.name;
-        const childRow = lookupStmt.get(childRel, childRel.toLowerCase());
+        const childRow = lookup(childRel);
         if (!childRow) return false;
         let childSt;
         try {
@@ -360,7 +369,7 @@ async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
       continue;
     }
     if (!st.isFile()) return false;
-    const row = lookupStmt.get(rel, keyLower);
+    const row = lookup(rel);
     if (!row) return false;
     if (Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) {
       return false;
@@ -390,11 +399,41 @@ function triggerWatcherSync(archiveDir, key, entry) {
     });
 }
 
+/** There are no notes yet, and no folder for them: the folder above is watched until somebody puts one there. */
+function awaitNotesRoot(archiveDir, key, entry) {
+  if (entry.awaited) return;
+  const root = notesRootDir(archiveDir);
+  let above = path.dirname(root);
+  while (!fs.existsSync(above) && path.dirname(above) !== above && above !== key) above = path.dirname(above);
+  const done = () => {
+    try { entry.awaited?.close(); } catch {}
+    entry.awaited = null;
+  };
+  const look = () => {
+    if (dbCache.get(key) !== entry) return done();
+    // Closer by a folder, or there.
+    if (!fs.existsSync(root) && !(above !== path.dirname(root) && fs.existsSync(path.dirname(root)))) return;
+    done();
+    attachNotesWatcher(archiveDir, entry);
+    if (entry.watcher) triggerWatcherSync(archiveDir, key, entry); // what came with it
+  };
+  try {
+    const w = (entry.awaited = fs.watch(above, { persistent: false }, look));
+    w.unref?.();
+    w.on('error', done);
+    if (fs.existsSync(root)) look(); // it came while we began
+  } catch {
+    // Non-fatal: the next look at the notes finds them
+  }
+}
+
 function attachNotesWatcher(archiveDir, entry) {
   if (!entry || entry.watcher) return;
   const root = notesRootDir(archiveDir);
-  if (!fs.existsSync(root)) return;
   const key = path.resolve(archiveDir);
+  if (!fs.existsSync(root)) return awaitNotesRoot(archiveDir, key, entry);
+  try { entry.awaited?.close(); } catch {}
+  entry.awaited = null;
   const onWatchEvent = (_eventType, filename) => {
     const cur = dbCache.get(key);
     if (!cur || cur !== entry) return;
@@ -477,6 +516,7 @@ export function closeNoteIndex(archiveDir) {
   if (cached.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
   try {
     cached.watcher?.close();
+    cached.awaited?.close();
   } catch {}
   try {
     cached.db.close();
@@ -504,6 +544,7 @@ export function closeAllNoteIndexes() {
     if (cached?.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
     try {
       cached?.watcher?.close();
+      cached?.awaited?.close();
     } catch {}
     try {
       cached?.db?.close();
@@ -632,7 +673,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   if (kind === 'markdown') {
     const raw = await fsp.readFile(absPath, 'utf8');
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && raw.trim() === '';
-    const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
+    const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     baseRecord.title = parsed.title;
     baseRecord.opening = parsed.opening || '';
     baseRecord.words = parsed.words;
@@ -1324,7 +1365,7 @@ export function isFullSyncDone(db) {
  * avoiding a full filesystem walk on every folder open or search keystroke.
  * On first open of an existing saved index after startup, triggers one coalesced
  * background sync so external edits are picked up without blocking the first screen.
- * `upToDate` waits for that sync: for what must know every note, not only those of the last time.
+ * `upToDate` waits for that sync, and for one that is due: for what must know every note, not only those of the last time.
  */
 export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate = false } = {}) {
   const db = await openNoteIndex(archiveDir);
@@ -1338,7 +1379,17 @@ export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate
   if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
     triggerWatcherSync(archiveDir, key, cached);
   }
-  if (upToDate) await cached?.bgSync;
+  if (upToDate && cached) {
+    if (cached.watchTimer) {
+      // Files were written a moment ago: they are read now, and not when all has been quiet for a while.
+      clearTimeout(cached.watchTimer);
+      cached.watchTimer = null;
+      cached.pendingWatchFiles.clear();
+      cached.pendingWatchUnknown = false;
+      triggerWatcherSync(archiveDir, key, cached);
+    }
+    while (cached.bgSync) await cached.bgSync;
+  }
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
   return { db, folders };
@@ -1760,10 +1811,10 @@ function buildFtsMatchExpr(rawQuery) {
   while ((m = phraseRe.exec(rawQuery)) !== null) {
     if (m[1]) {
       const clean = m[1].replace(/"/g, '""').trim();
-      if (clean) tokens.push(`"${clean}"`);
+      if (clean) tokens.push(forIndex(clean));
     } else if (m[2]) {
       const clean = m[2].replace(/["*():^]/g, '').trim();
-      if (clean) tokens.push(`"${clean}"*`);
+      if (clean) tokens.push(forIndex(clean, true));
     }
   }
   return tokens.join(' AND ');
@@ -1772,7 +1823,7 @@ function buildFtsMatchExpr(rawQuery) {
 /** All the words of a query one after another, for FTS5; null where that says no more than the query itself. */
 function asTypedExpr(rawQuery) {
   const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [];
-  return parts.length > 1 && words.length > 1 ? `"${words.join(' ')}"${/"$/.test(parts.at(-1)) ? '' : '*'}` : null;
+  return parts.length > 1 && words.length > 1 ? forIndex(words.join(' '), !/"$/.test(parts.at(-1))) : null;
 }
 
 const WORDS = new RegExp(`[${WORD}]+`, 'gu');
@@ -1794,7 +1845,7 @@ const NEAR = 100, MANY = 300; // words so close stand together; of a word that i
 function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
   const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
-  const where = (words) => new RegExp(`(?<![${WORD}])${words.join(`[^${WORD}]+`)}`, 'gu');
+  const where = (words) => new RegExp(`(?<![${WORD}])${words.map((w, i) => spelled(w, i === words.length - 1)).join(`[^${WORD}]+`)}`, 'gu');
   let first = asked.length > 1 ? where(asked.flat()).exec(text) : null;
   if (!first) {
     const all = asked.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
@@ -1874,7 +1925,7 @@ export function queryListSearch(
   { folder = '', recursive = true, tag = null, kind = null, limit = 100, offset = 0 } = {}
 ) {
   const q = String(rawQuery || '').trim();
-  const qLower = q.toLowerCase();
+  const qLower = apart(q.toLowerCase());
   const cap = Math.max(1, Math.min(500, Number(limit) || 100));
   const off = Math.max(0, Number(offset) || 0);
 
@@ -1905,17 +1956,19 @@ export function queryListSearch(
   // 1. Title matches first (exact, prefix, then substring)
   const likeSub = `%${qLower.replace(/[%_\\]/g, '\\$&')}%`;
   const likePre = `${qLower.replace(/[%_\\]/g, '\\$&')}%`;
+  // As apart() has it; lower() of SQLite knows only a to z.
+  const named = (column) => [['æ', 'ae'], ['Æ', 'ae'], ['œ', 'oe'], ['Œ', 'oe'], ['ß', 'ss']].reduce((x, [one, two]) => `replace(${x}, '${one}', '${two}')`, `lower(${column})`);
   const titleRows = db.prepare(`
     SELECT
       f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
       f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
       CASE
-        WHEN lower(f.title) = ? THEN 0
-        WHEN lower(f.title) LIKE ? ESCAPE '\\' THEN 1
+        WHEN ${named('f.title')} = ? THEN 0
+        WHEN ${named('f.title')} LIKE ? ESCAPE '\\' THEN 1
         ELSE 2
       END AS title_rank
     FROM files f
-    WHERE (lower(f.title) LIKE ? ESCAPE '\\' OR f.stem_lower LIKE ? ESCAPE '\\')
+    WHERE (${named('f.title')} LIKE ? ESCAPE '\\' OR ${named('f.stem_lower')} LIKE ? ESCAPE '\\')
       ${scopeSql}
     ORDER BY title_rank ASC, f.mtime_ms DESC, f.path ASC
     LIMIT 500

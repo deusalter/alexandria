@@ -152,6 +152,8 @@ try {
     await waitForCondition(async () => { try { fs.renameSync(shelf, shelf + ' away'); return true; } catch { return false; } }, 'it cannot be taken away');
     let hears; const held = new Promise((go) => { hears = go; }); await page.route('**/api/import/events*', async (route) => { await held; await route.continue(); }); // the first answer is enough for it
     await page.reload({ waitUntil: 'load' }); await reads(/^“Sea shelf” cannot be found\. \d+ books wait for it\.\s+Stop$/, 'the line'); hears();
+    const was = page.viewportSize(); await page.setViewportSize({ width: 900, height: 800 }); await line.getByRole('button').first().click();
+    const at = await page.locator('.adding-list').boundingBox(); ok(at && at.x >= 0 && at.x + at.width <= 900, 'the list is cut off in a narrow window: ' + JSON.stringify(at)); await page.keyboard.press('Escape'); await page.setViewportSize(was);
     const said = await page.evaluate(async () => { const { cannotBeFound } = await import('/ui/js/adding.js'), one = { name: 'Sea', count: 1, books: true }; return [[one], [{ ...one, books: false }], [{ ...one, count: 2400 }, { name: 'Land', count: 3, books: false }], [{ ...one, name: 'Old laptop, books from the years in Lisbon and after' }], [one, one, one]].map(cannotBeFound); });
     ok(said.join(' | ') === '“Sea” cannot be found. 1 book waits for it. | “Sea” cannot be found. 1 file waits for it. | “Sea” and “Land” cannot be found. 2,403 files wait for them. | “Old laptop, books fro…on and after” cannot be found. 1 book waits for it. | 3 folders cannot be found. 3 books wait for them.', said.join(' | '));
   });
@@ -161,6 +163,13 @@ try {
   });
   await runner.check('what was still asked when the window closed is asked again', async () => {
     await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => (await queue()).some((x) => x.state === 'failed'), 'it did not fail'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`); await reads(/^1 not added$/, 'the line');
+  });
+  await runner.check('it is not said once more on another page, each time the app is opened', async () => {
+    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#settings`); await page.waitForSelector('.page.settings');
+    // Something that comes now is told, and what was left before is not told with it.
+    await page.evaluate(() => { window.saw = []; new MutationObserver(() => window.saw.push(document.querySelector('#toast').innerText)).observe(document.querySelector('#toast'), { childList: true, characterData: true, subtree: true }); });
+    await page.waitForTimeout(900); ok(!(await page.evaluate(() => window.saw.join('|') + document.querySelector('#toast').innerText)), 'it is said again: ' + await page.locator('#toast').innerText());
+    await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => /^1 not added\.$/.test(await page.locator('#toast').innerText()), 'a new one is not told: ' + await page.locator('#toast').innerText(), 20000);
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); }

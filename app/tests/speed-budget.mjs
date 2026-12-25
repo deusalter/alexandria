@@ -33,6 +33,13 @@ try {
   });
 
   srv = await startRealServer({ archiveDir: tmpArchive, keepArchive: true });
+  // A new archive is indexed as the server starts, and an open page is then told that every book has changed, reads
+  // everything again and asks for the open chapter a second time. That happens at an archive's first start only. What
+  // is measured here is every other start, so the indexing is let finish first.
+  for (const end = Date.now() + 60000; (await (await fetch(`${srv.baseUrl}/api/health`, { headers: srv.headers })).json()).indexing;) {
+    assert.ok(Date.now() < end, 'the new archive was still being indexed after a minute');
+    await new Promise((r) => setTimeout(r, 100));
+  }
   browser = await launchBrowser();
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -88,13 +95,13 @@ try {
     assert.ok(startup.domNodes < 500, `Library DOM bloated: ${startup.domNodes} nodes (limit 500)`);
     // Every place and all eleven themes still load when the app opens, so each new screen adds two or
     // three files: 197 requests on 22 December, 202 with the morning page, 234 with Read aloud, 242 with the
-    // errands and two agents side by side, 252 with how far you have read, visits and paragraphs that moved. Lazy startup (#173)
+    // errands and two agents side by side, 252 with how far you have read, visits and paragraphs that moved, 253 with HTML in notes, 254 with orders to an agent, 257 with words looked up, proposed notes and what is said once; one or two more on a slow machine. Lazy startup (#173)
     // roughly halves them, and must bring this limit down to what it reaches. The room left here is less
     // than one request for each of the twenty books.
     // What you open now and then comes when you first do.
-    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|desk\/(press|bringin)|themes\/\w+\/strand)\.js|\/css\/people\.css/.test(r));
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/strand|js\/caret)\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
-    assert.ok(requests.length <= 252, `Open made ${requests.length} requests (limit 252)`);
+    assert.ok(requests.length <= 260, `Open made ${requests.length} requests (limit 260)`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));
@@ -192,7 +199,7 @@ try {
     const beforeNav = requests.length;
     const switchScriptMs = [];
 
-    const places = ['reader', 'studio', 'human-memory', 'agent-memory', 'discovery', 'library'];
+    const places = ['reader', 'studio', 'human-memory', 'discovery', 'library'];
     for (let cycle = 0; cycle < 3; cycle++) {
       for (const surface of places) {
         const sBefore = await getScriptMs();

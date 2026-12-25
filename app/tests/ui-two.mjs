@@ -11,6 +11,7 @@ import { startServer } from '../server/index.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { setTwoFreeMemory } from '../server/agents/two.mjs';
 import { byline } from '../ui/js/byline.js';
+import { marksOnWords } from './helpers/marks.mjs';
 import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
@@ -54,7 +55,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id), version: '1' })) }));
-  const open = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForSelector('#main .page'); };
+  const open = async (hash, theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`); await page.waitForSelector('#main .page'); };
   const ask = async () => { await open('#reader/t-harbour-1?at=t-harbour-1:2'); await page.locator('[data-block="t-harbour-1:2"]').waitFor(); await page.evaluate(() => { const at = document.querySelector('[data-block="t-harbour-1:2"]'); getSelection().selectAllChildren(at); }); await page.keyboard.press('a'); if (!(await page.locator('.dl-line').count())) await page.getByRole('button', { name: 'Ask', exact: true }).first().click(); await page.locator('.dl-line').fill('Who put the lamp out?'); await page.locator('.dl-who button').first().waitFor({ state: 'attached' }); };
   const text = async sel => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
   const names = () => page.locator('.dl-who button').allInnerTexts();
@@ -156,6 +157,13 @@ try {
     ok((await page.evaluate(() => location.hash)).endsWith('?claim=turn-2/c2'), 'The address says which');
   });
 
+  await check('in every theme the marks before the chosen claim keep clear of its words', async () => {
+    const marks = await marksOnWords(theme => open('#two/' + id, theme), page, '.du-point.on .du-say.mk-agent');
+    await open('#two/' + id);
+    await settled();
+    equal(marks, [], 'Marks that reach the words');
+  });
+
   await check('both whole answers are one press away, as they were given', async () => {
     await page.getByRole('button', { name: 'Whole answers' }).click();
     equal(await page.locator('.du-whole').evaluateAll(all => all.map(x => [x.getAttribute('aria-label'), [...x.children].map(p => p.textContent)])), [['Claude Code', ['claude: nobody was told.', 'The keeper put the lamp out.', 'claude finds no reason given.']], ['Codex', ['codex: nobody was told.', 'The wind put the lamp out.', 'codex finds no reason given.']]], 'The answers');
@@ -191,6 +199,11 @@ try {
     const [mine, other] = [await note.evaluate(look), await note.locator('.gx-other').evaluate(look)];
     ok(mine[0] !== other[0] && mine[1] !== other[1], 'It wears its own colour and letters: ' + JSON.stringify([mine, other]));
     equal(await page.locator('.gloss', { hasText: 'The keeper put the lamp out.' }).count(), 1, 'The claim stands there once, the conversation behind it');
+    // Something else is written meanwhile: the page is not drawn again, and what stands beside it is not added again.
+    const mark = { textId: 't-harbour-1', block: 1, start: 2, end: 15, quote: 'quiet evening', kind: 'mark' };
+    equal((await fetch(srv.baseUrl + '/api/annotations', { method: 'POST', headers: { 'X-Alexandria-Token': raw.token, 'Content-Type': 'application/json' }, body: JSON.stringify(mark) })).ok, true, 'A mark from another window');
+    await page.locator('mark[data-a]', { hasText: 'quiet evening' }).waitFor();
+    equal(await note.count(), 1, 'And still once when the archive was read again');
     const took = (state) => page.evaluate(async ([url, token, body]) => (await fetch(url, { method: 'PUT', headers: { 'X-Alexandria-Token': token, 'Content-Type': 'application/json' }, body })).status, [`${srv.baseUrl}/api/two/${id}/claims/turn-2/c2`, raw.token, JSON.stringify({ state })]);
     await took('open');
     const talk = page.locator('.gloss[data-two]');
@@ -203,6 +216,19 @@ try {
     await page.waitForFunction(want => location.hash.startsWith('#two/' + want), id);
     await settled();
     equal(await text('.du-point.on .du-side:not(.said) .du-say'), 'The keeper put the lamp out.', 'It opens at that claim');
+  });
+
+  await check('an objection you take says whom it is against, and what it was said of; it is not said to be disputed', async () => {
+    const put = state => fetch(`${srv.baseUrl}/api/two/${id}/claims/turn-2/c2`, { method: 'PUT', headers: { 'X-Alexandria-Token': raw.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ state, said: true }) });
+    const back = await page.evaluate(() => location.hash);
+    equal((await put('taken')).status, 200, 'Taken');
+    await open('#reader/t-harbour-1?at=t-harbour-1:2');
+    const note = page.locator('.gloss[data-taken][data-agent=codex]');
+    await note.waitFor();
+    equal([await note.locator('.who').innerText(), (await note.locator('.gx-other').textContent()).trim()], ['Codex · against Claude Code', 'Claude Code The keeper put the lamp out.'], 'The note');
+    await put('open');
+    await open(back);
+    await page.locator('.du-point.on').waitFor();
   });
 
   await check('a reply goes to both; the question before stays one press away', async () => {
@@ -255,15 +281,19 @@ try {
   await check('a claim taken while your reply is on its way does not hide the reply', async () => {
     const answers = hold();
     mood = { claude: answers.until, codex: answers.until };
-    let sent = null;
-    await page.route('**/api/two/*/go-on', async r => { await sent; await r.continue(); });
+    let sent = null, late = false;
+    await page.route('**/api/two/*/go-on', async r => { await sent; late = true; await r.continue(); });
+    await page.route('**/api/two/' + id, async r => { if (late) await new Promise(done => setTimeout(done, 300)); await r.continue(); });
     await page.getByRole('button', { name: 'Reply to both' }).click();
     await page.keyboard.type('And the lamp?');
     // The claim is taken, and the page has asked again, before the reply arrives.
     sent = page.waitForResponse(x => x.request().method() === 'PUT').then(() => page.waitForResponse(x => x.request().method() === 'GET' && x.url().endsWith('/api/two/' + id)));
     await page.keyboard.press('Enter');
     await page.locator('.du-point.on').getByRole('button', { name: 'Take' }).first().evaluate(x => x.click());
-    await page.locator('.du-q', { hasText: 'And the lamp?' }).waitFor();
+    // When your words leave their field, it is they that stand above: never the question before, for a moment.
+    const there = await page.waitForFunction(() => !document.querySelector('.du-reply') && [document.querySelector('.du-q').textContent, document.activeElement.className.split(' ')[0]]);
+    equal(await there.jsonValue(), ['And the lamp?', 'du-q'], 'Above, and the keyboard');
+    await page.unroute('**/api/two/' + id);
     await page.locator('.duo').getByRole('button', { name: 'Stop' }).waitFor();
     answers.letGo();
     await settled();
@@ -333,6 +363,13 @@ try {
     ok(await page.locator('.du-q').evaluate(x => x.scrollTop > 0), 'The question stays where you read it');
     await page.getByRole('button', { name: 'Whole answers' }).click();
     await more.click();
+    // Closed by keyboard in a window where it fits by now, its button is gone: the keyboard goes to the question.
+    await more.press('Enter');
+    await page.locator('.du-q').evaluate(x => { x.style.maxHeight = 'none'; });
+    await page.addStyleTag({ content: '.du-q.long:not(.all) { max-height: none !important; -webkit-line-clamp: unset !important; }' }).then(tag => tag.evaluate(x => { x.id = 'fits'; }));
+    await more.press('Enter');
+    equal(await page.evaluate(() => [document.querySelector('.du-more').hidden, document.activeElement.className.split(' ')[0]]), [true, 'du-q'], 'The button, and the keyboard');
+    await page.evaluate(() => document.getElementById('fits').remove());
     await page.setViewportSize({ width: 800, height: 1100 });
     await page.setViewportSize({ width: 800, height: 600 });
     await waitForCondition(() => page.evaluate(() => { const x = document.querySelector('.duo-spread'), r = document.querySelector('.du-rows'); return x.scrollHeight <= r.offsetTop + r.offsetHeight + 4; }), 'there is nothing under it to scroll to');
