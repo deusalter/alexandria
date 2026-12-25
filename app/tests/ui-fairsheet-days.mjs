@@ -32,7 +32,7 @@ await runner.check('the first words of today make a new island, and more words m
 });
 await runner.check('an earlier day that is emptied takes its own land away and leaves the bays of the others', async () => {
   const p = await open('day'); await drawn(p, 6); const bays = () => p.evaluate(() => [...document.querySelectorAll('.fs-days .land')].reduce((n, l) => n + l.getAttribute('d').match(/C/g).length, 0)), was = await bays();
-  const day = p.locator('.db-day[data-date="2025-03-02"]'); await day.locator('.db-text').first().click(); await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await drawn(p, 5); await p.waitForTimeout(300); const now = await bays(); ok(was - now <= 2 && now > 6, `curves: ${was}, then ${now}`);
+  const day = p.locator('.db-day[data-date="2025-03-02"]'); await day.locator('.db-text').first().click(); await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await drawn(p, 5); await p.waitForTimeout(300); const now = await bays(); ok(was - now === 2, `only the two sides of its own island go: ${was}, then ${now}`);
   await p.keyboard.type('The tide went out. The tide went out. The tide went out. The tide went out. The tide went out.'); await drawn(p, 6); await p.waitForTimeout(300); ok(await bays() === was, 'as it was');
 });
 await runner.check('scrolling draws nothing, and in another theme the lines are as they were', async () => {
