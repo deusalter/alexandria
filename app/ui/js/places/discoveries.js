@@ -74,12 +74,12 @@ function load() {
 }
 /** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
 async function readFolders() {
-  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false').catch(() => null);
+  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false&forAgents=1').catch(() => null);
   if (!tree) return false;
   const was = JSON.stringify([known.notes, known.folders]),
     may = x => x.allowAgents !== false;
-  const open = (tree.folders || []).filter(f => f.notes && may(f));
-  known.notes = open.reduce((n, f) => n + f.notes, (tree.files || []).filter(may).length);
+  const open = (tree.folders || []).filter(f => f.open && may(f));
+  known.notes = open.reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
   known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
   if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
   return was !== JSON.stringify([known.notes, known.folders]);
