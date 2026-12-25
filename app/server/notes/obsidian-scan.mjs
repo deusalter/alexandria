@@ -16,6 +16,7 @@ import {
   notesRootDir,
 } from './index-db.mjs';
 import { templateFileName } from './templates.mjs';
+import { agesOf } from './vault-look.mjs';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
 const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
@@ -52,6 +53,9 @@ const DAYBOOK_FOLDER_RE = /^(?:daily|daybook|journal|journals|diary|diaries|log|
 const MANUSCRIPT_FOLDER_RE = /^(?:manuscripts?|novels?|drafts?|chapters?|fiction|essays?|thesis|dissertation|book)$/i;
 const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|library|readings?|papers?|articles?|clippings?|pdfs?)$/i;
 
+/** Folders of what you read: a "Novels" or "Essays" in one holds notes about other people's books, not drafts of yours. */
+const READING_FOLDER_RE = /^(?:readings?|reading notes|read|books|library|sources|references|research|clippings)$/i;
+const unnumbered = (name) => name.replace(/^\d+(?:\.\d+)?[\s._-]+/, ''); // "40 Reading" is Reading
 const DATED_FILENAME_RE = /^(\d{4}-\d{2}-\d{2})(?:[\s._-].*)?$/;
 export const ANY_DATE_IN_NAME_RE = /(\d{4}-\d{2}-\d{2})/;
 const NUMBERED_CHAPTER_RE = /^(?:(?:ch(?:apter)?|part|section|act|canto|letter)[\s._-]*)?(\d{1,3})(?:[\s._-]+.*)?$/i;
@@ -458,6 +462,7 @@ export async function walkVaultReadOnly(vaultPath) {
           ext,
           size: st.size,
           mtimeMs: Math.round(st.mtimeMs),
+          bornMs: Math.round(st.birthtimeMs || 0),
           isNote: NOTE_EXTS.has(ext),
           isMarkdown: MARKDOWN_EXTS.has(ext),
           kind: classifyExtension(ext),
@@ -755,14 +760,20 @@ const ONLY_A_VAULT = /^(?:my |the )?(?:obsidian(?:[\s._-]*vault)?|vault|notes|no
  * that only says what is in it gives way to the one round it, at last to the vault. Two out of one folder say which they are.
  */
 export function manuscriptTitles(folders, vaultName = '') {
-  const leaf = (folder) => folder.split('/').at(-1);
+  const leaf = (folder) => folder.split('/').at(-1), low = (name) => name?.toLowerCase();
   const called = folders.map((folder) => {
     const own = folder.split('/').findLast((name) => name && !ONLY_CHAPTERS.test(name.trim()));
     return own || (vaultName && !ONLY_A_VAULT.test(vaultName.trim()) ? vaultName : leaf(folder) || vaultName);
   });
+  // Of the folders of twins only the names in which they differ, and no more of these than it takes.
+  const apart = folders.map((folder, i) => {
+    const twins = folders.filter((_, j) => low(called[j]) === low(called[i])).map((name) => name.split('/'));
+    return twins.length < 2 ? [] : folder.split('/').filter((name, k) => name && low(name) !== low(called[i]) && twins.some((other) => low(other[k]) !== low(name)));
+  });
   return new Map(folders.map((folder, i) => {
-    const twin = called.some((name, j) => j !== i && name.toLowerCase() === called[i].toLowerCase());
-    return [folder, twin && folder && leaf(folder) !== called[i] ? `${called[i]}, ${leaf(folder)}` : called[i]];
+    const first = (l, n) => low(l.slice(0, n).join('/')), others = apart.filter((_, j) => j !== i && low(called[j]) === low(called[i]));
+    let n = Math.min(1, apart[i].length); while (n < apart[i].length && others.some((l) => first(l, n) === first(apart[i], n))) n++;
+    return [folder, [called[i], ...apart[i].slice(0, n)].join(', ')];
   }));
 }
 
@@ -859,7 +870,8 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
   // 3. Manuscript: 3+ numbered chapter .md/.txt files OR manuscript folder name with ordered chapters
   if (noteFiles.length > 0) {
     const numbered = noteFiles.filter((f) => f.chapterOrder !== null);
-    const isMsName = MANUSCRIPT_FOLDER_RE.test(leafName);
+    const inReading = folderPath.split('/').slice(0, -1).some((part) => READING_FOLDER_RE.test(unnumbered(part)));
+    const isMsName = MANUSCRIPT_FOLDER_RE.test(leafName) && !inReading;
     if (
       (numbered.length >= 3 && numbered.length / noteFiles.length >= 0.5) ||
       (isMsName && numbered.length >= 1) ||
@@ -963,7 +975,7 @@ export function templatePlaces(files, { day = '', vaultFiles = {} } = {}) {
     const name = templateFileName(f.stem);
     let dest = `${dir}/${name}.md`;
     for (let k = 1; taken.has(dest.toLowerCase()); k += 1) {
-      const which = [short(path.posix.basename(f.folder), 40), k > 1 ? k : null].filter(Boolean).join(', ');
+      const which = [f.folder ? short(templateFileName(path.posix.basename(f.folder)), 40) : '', k > 1 ? k : null].filter(Boolean).join(', ');
       dest = `${dir}/${short(name, 60)} (${which || 1}).md`;
     }
     put(f, dest);
@@ -1144,6 +1156,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let words = 0;
       let title = f.stem || f.name;
       let fmDate = null;
+      let opening = '';
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
 
@@ -1180,6 +1193,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
             words = parsed.words;
             templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
+            opening = parsed.opening;
             fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
             chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
           } else {
@@ -1209,6 +1223,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         words,
         title,
         fmDate,
+        opening,
         chapterOrder,
         templater,
       };
@@ -1228,7 +1243,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));
-  const holdsTemplates = (folder) => templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
+  const holdsTemplates = (folder) => ['templates', undefined].includes(chosenBefore.get(folder)) && templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
   const templateFiles = inspected.filter((f) => f.isMarkdown && holdsTemplates(f.folder));
   const places = templatePlaces(templateFiles, { day: templates.day, vaultFiles: vaultManifest });
   for (const f of inspected) {
@@ -1338,6 +1353,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       conflict: countConflict,
       suggest,
       allowAgents: false,
+      ...agesOf(directByFolder.get(fp) || []), // of what lies in it, not in a folder in it
     };
     if (suggest === 'manuscript' && chapters) {
       entry.chapters = chapters;

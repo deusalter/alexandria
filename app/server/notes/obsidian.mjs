@@ -23,6 +23,8 @@ import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { withTemplateLock } from './templates.mjs';
 import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { daysHere } from './days-here.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import {
@@ -514,8 +516,8 @@ function computeAuthorSort(author) {
   return `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}`;
 }
 
-function markdownToBookBlocks(text) {
-  const parsed = parseMarkdown(text);
+function markdownToBookBlocks(text, name) {
+  const parsed = parseMarkdown(text, { fallbackTitle: name });
   const body = text.slice(parsed.frontMatter.endOffset || 0).replace(/\r\n?/g, '\n');
   const rawParas = body.split(/\n{2,}/);
   const blocks = [];
@@ -1177,6 +1179,8 @@ export async function importObsidianVault(
           } else {
             await atomicWriteFile(targetAbs, buf);
           }
+          // It keeps the day you last wrote in it: your notes stand in that order, and not as they happened to be copied.
+          if (file.mtimeMs > 0) await fsp.utimes(targetAbs, new Date(), new Date(file.mtimeMs)).catch(() => {});
         };
 
         if (cls.status === 'same') {
@@ -1677,7 +1681,7 @@ export async function importObsidianVault(
           collectNotUnderstood(file, buf, decoded, parsed, chNotUnderstood);
           const order = extractChapterOrder(file, parsed?.frontMatter?.data);
           const chTitle = cleanChapterTitle(file.stem, parsed?.title);
-          const chWords = parsed ? parsed.words : (decoded.ok ? wordCount(decoded.text) : 0);
+          const chWords = decoded?.ok ? wordsIn(decoded.text) : 0;
           readChapters.push({
             file,
             buf,
@@ -1888,7 +1892,7 @@ export async function importObsidianVault(
           let diskWords = ch.words;
           try {
             const diskText = await fsp.readFile(destAbs, 'utf8');
-            diskWords = wordCount(diskText);
+            diskWords = wordsIn(diskText);
           } catch {}
           msWords += diskWords;
 
@@ -1967,7 +1971,7 @@ export async function importObsidianVault(
         if (existingCh.file) {
           try {
             const diskText = await fsp.readFile(safeResolve(msDir, existingCh.file), 'utf8');
-            diskWords = wordCount(diskText);
+            diskWords = wordsIn(diskText);
             fileExistsOnDisk = true;
           } catch {}
         }
@@ -2563,7 +2567,7 @@ export async function importObsidianVault(
             if (file.isMarkdown) {
               decoded = decodeStrictUtf8(buf);
               if (decoded.ok) {
-                const mdRes = markdownToBookBlocks(decoded.text);
+                const mdRes = markdownToBookBlocks(decoded.text, title);
                 parsed = mdRes.parsed;
                 title = parsed.title || title;
                 if (typeof parsed.frontMatter?.data?.author === 'string' && parsed.frontMatter.data.author.trim()) {
@@ -2910,19 +2914,17 @@ export async function importObsidianVault(
     // Query resolved & unresolved links across imported `notes` files from SQLite cache
     let linksKept = 0;
     const unresolved = [];
-    // A link to one of your days leads to the daybook ([[2026-12-22]], [[Daily/2026-12-22 Tuesday]]: dayAt in ui/js/mind/daybook.js).
-    const daysHere = new Set(daybookBucket.map(({ file }) => file.stem.toLowerCase()).filter((s) => /^\d{4}-\d\d-\d\d(?:[\s._-]+[a-z]+day)?$/.test(s)));
-    const leafOf = (raw) => String(raw).replace(/^!?\[\[|\]\]$/g, '').split(/[|#]/)[0].trim().split('/').pop().replace(/\.md$/i, '').toLowerCase();
     if (importedNotePathsForLinks.size > 0 && syncRes?.db) {
       const db = syncRes.db;
+      const leadsToDay = await daysHere(archiveDir); // those that came earlier, and those you wrote here, count too
       const linkRows = db
         .prepare(
-          'SELECT source_path, raw_target, status FROM links ORDER BY source_path ASC, line ASC'
+          'SELECT source_path, raw_target, target_path_raw, status FROM links ORDER BY source_path ASC, line ASC'
         )
         .all();
       for (const r of linkRows) {
         if (!importedNotePathsForLinks.has(r.source_path)) continue;
-        if (r.status === 'resolved' || (r.status === 'unresolved' && daysHere.has(leafOf(r.raw_target)))) {
+        if (r.status === 'resolved' || (r.status === 'unresolved' && leadsToDay(r.target_path_raw))) {
           linksKept += 1;
         } else if (
           r.status === 'unresolved' ||
@@ -3048,4 +3050,31 @@ export async function importObsidianVault(
       cleanupToken();
     }
   });
+}
+
+/**
+ * A link in a note to a file that moved into the Studio as a chapter: where that chapter is now, or null. Where several
+ * files have the name (an old draft beside the new one), a folder called old comes last, then the longer manuscript wins.
+ */
+export async function movedChapter(archiveDir, target) {
+  const bare = (s) => String(s || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.(md|markdown|txt)$/i, '').toLowerCase();
+  const want = bare(String(target || '').split('#')[0]);
+  if (!want) return null;
+  const found = [];
+  for (const vault of Object.values((await readManifest(archiveDir)).vaults)) {
+    for (const [rel, entry] of Object.entries(vault?.files || {})) {
+      if (entry?.action !== 'manuscript' || !entry.manuscriptId || !entry.chapterId) continue;
+      const at = bare(rel);
+      if (at === want || at.endsWith('/' + want)) found.push({ ...entry, old: /(^|\/)[^/]*\b(old|archived?|backups?|previous)\b[^/]*\//.test(at) });
+    }
+  }
+  const metas = new Map();
+  for (const x of found) {
+    if (!metas.has(x.manuscriptId)) metas.set(x.manuscriptId, await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', x.manuscriptId, 'manuscript.json'), null).catch(() => null));
+    const chapters = metas.get(x.manuscriptId)?.chapters || [];
+    x.length = chapters.length;
+    x.chapter = chapters.find((c) => c.id === x.chapterId);
+  }
+  const [best] = found.filter((x) => x.chapter).sort((a, b) => a.old - b.old || b.length - a.length);
+  return best ? { id: best.chapterId, title: best.chapter.title || '' } : null;
 }
