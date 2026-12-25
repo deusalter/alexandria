@@ -161,6 +161,14 @@ try {
       await page.locator('#places a[href="#graph"]').focus(); await page.evaluate(change); await page.waitForTimeout(300);
       const on = await page.evaluate(() => document.activeElement.getAttribute('href') || document.activeElement.tagName); ok(on === '#graph', `after ${what} it is on ${on}`);
     }
+    // From Search, too, which is closed before the light changes.
+    const light = () => page.evaluate(() => document.documentElement.dataset.light), was = await light();
+    await page.keyboard.press('Control+k'); await page.locator('#finder input').fill('day or night'); await page.locator('.fi-hit', { hasText: 'Day or night' }).waitFor(); await page.keyboard.press('Enter');
+    await waitForCondition(async () => await light() !== was, 'the light is the same');
+    ok(await page.evaluate(() => document.activeElement.getAttribute('href')) === '#graph', 'from Search the keyboard is nowhere');
+    // The key of the place you are in leads into its page, as it does from elsewhere.
+    await page.keyboard.press('1');
+    await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), 'the keyboard is still in the bar');
     await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant'));
   });
   await runner.check('every command has a name and a key of its own, and Settings lists it', async () => {

@@ -28,10 +28,12 @@ export const milkyWay = ({ sky, project, edge, view, bring }) => (notes) => {
   const place = new Float32Array(count * 3); let from = -2.2;
   folders.forEach((f, k) => {
     const span = TAU * share[k] / all - GAP; arcs.push({ from, span, mid: from + span / 2, name: f.name, thick: Math.min(1, 0.35 + Math.sqrt(f.notes.length) / 22) });
+    const held = Math.min(1, (0.4 + 0.35 * f.notes.length) / span);   // a few alone in a long stretch keep near their name
     f.notes.forEach((n, q) => {
       // thicker in the middle of the river than at its banks
-      const along = (q + 0.5 + (rnd(n, 1) - 0.5) * 0.9) / f.notes.length, g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
-      place.set(dir(from + span * (0.04 + 0.92 * along), g * 1.05), n * 3);
+      const along = 0.5 + ((q + 0.5 + (rnd(n, 1) - 0.5) * 0.9) / f.notes.length - 0.5) * held, g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
+      const off = f.notes.length > 3 ? g * 1.05 : (g < 0 ? -1 : 1) * (0.4 + 0.6 * Math.abs(g));   // and not under it
+      place.set(dir(from + span * (0.04 + 0.92 * along), off), n * 3);
     });
     from += span + GAP;
   });
