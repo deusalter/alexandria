@@ -9,6 +9,7 @@ import {
   copyToTrash,
   rememberTime,
   readJsonIfExists,
+  translateWriteError,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
 import {
@@ -484,7 +485,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs) {
       throw err;
     }
   }
-  throw lastErr;
+  throw translateWriteError(lastErr);
 }
 
 function safeNotifyDataIndex(archiveDir, relNotePaths = null) {

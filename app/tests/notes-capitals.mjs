@@ -50,8 +50,8 @@ try {
     try {
       await put('oil.md', 'Colza.\n');
       await put('ropes/one.md', 'Sisal.\n');
-      await assert.rejects(moveNoteOrFolder(dir, 'oil.md', 'Oil.md'), /busy/);
-      await assert.rejects(moveNoteOrFolder(dir, 'ropes', 'Ropes'), /busy/);
+      await assert.rejects(moveNoteOrFolder(dir, 'oil.md', 'Oil.md'), /locked by another program/);
+      await assert.rejects(moveNoteOrFolder(dir, 'ropes', 'Ropes'), /locked by another program/);
     } finally {
       fs.rename = rename;
     }
@@ -69,12 +69,25 @@ try {
     await fs.writeFile(list, (await fs.readFile(list, 'utf8')).replace(file, own));
     fs.rename = (from, to) => (path.basename(from).startsWith('.case-') && path.basename(to) !== own ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : rename(from, to));
     try {
-      await save('Low!').catch((err) => assert.match(err.message, /busy/)); // elsewhere it is another file, and nothing fails
+      await save('Low!').catch((err) => assert.match(err.message, /locked by another program/)); // elsewhere it is another file, and nothing fails
     } finally {
       fs.rename = rename;
     }
     const { chapters: [{ file: now }] } = JSON.parse(await fs.readFile(list, 'utf8'));
     assert.equal(await fs.readFile(path.join(folder, now), 'utf8').catch(() => fs.readdir(folder).then(String)), 'High water.\n');
+    // Another program that reads it lets go of it a moment later: then it gets its name.
+    let held = 0;
+    fs.rename = (from, to) => (path.basename(from).startsWith('.case-') && ++held < 5 ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : rename(from, to));
+    try {
+      await save('Low!');
+    } finally {
+      fs.rename = rename;
+    }
+    const { chapters } = await getDraft(dir, id).then((d) => d.manuscript || d);
+    assert.equal(chapters.length, 1);
+    assert.equal(await fs.readFile(path.join(folder, chapters[0].file), 'utf8'), 'High water.\n');
+    assert.deepEqual((await fs.readdir(folder)).filter((n) => n.startsWith('.case-')), []);
+    if (!apart) assert.deepEqual([held, chapters[0].file], [5, '01-low.md']);
   });
 
   if (apart) {

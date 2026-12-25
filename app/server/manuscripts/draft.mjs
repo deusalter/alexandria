@@ -5,6 +5,7 @@ import {
   atomicWriteJson,
   copyToTrash,
   readJsonIfExists,
+  renameWithRetry,
   safeResolve,
   todayIso,
   wordCount,
@@ -282,11 +283,11 @@ async function renameCaseOnly(msDir, oldFile, newFile) {
   const oldPath = safeResolve(msDir, oldFile);
   const newPath = safeResolve(msDir, newFile);
   const tmpPath = safeResolve(msDir, `.case-${process.pid}-${Date.now()}-${newFile}`);
-  await fs.rename(oldPath, tmpPath);
+  await renameWithRetry(oldPath, tmpPath);
   try {
-    await fs.rename(tmpPath, newPath);
+    await renameWithRetry(tmpPath, newPath);
   } catch (err) {
-    await fs.rename(tmpPath, oldPath); // or nobody would see it any more
+    await renameWithRetry(tmpPath, oldPath).catch(() => {}); // or nobody would see it any more
     throw err;
   }
 }
