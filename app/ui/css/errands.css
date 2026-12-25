@@ -6,33 +6,51 @@
 .errands .mk-name[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); }
 
 /* ---------- one ---------- */
-.eo { position: relative; z-index: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: calc(76 * var(--u)); width: 100%; max-width: calc(1480 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
-.eo-said { min-width: 0; overflow: hidden auto; scrollbar-width: none; margin-left: calc(-1 * var(--s-4)); padding: calc(36 * var(--u)) 0 var(--s-6) var(--s-4); scroll-padding: var(--s-5) 0 var(--s-6); mask-image: linear-gradient(transparent, #000 var(--s-5), #000 calc(100% - var(--s-6)), transparent); }
-.eo-book { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; }
-.mind .eo-q { font: 400 var(--t-6)/1.12 var(--f-you); color: var(--ground-ink); text-wrap: balance; overflow-wrap: anywhere; margin-bottom: var(--s-3); }
-.mind .eo-q.long { font-size: var(--t-5); line-height: 1.24; text-wrap: pretty; }
+/* The question over the page, what it says to the left, and to the right where in the whole that stands: the page of two agents (two.css) with one. */
+.eo-said { grid-area: 3 / 1; min-width: 0; min-height: 0; overflow: hidden auto; scrollbar-width: none; margin-left: calc(-1 * var(--s-4)); padding: var(--s-3) 0 var(--s-7) var(--s-4); scroll-padding: var(--s-5) 0 var(--s-6); mask-image: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); }
+.mind .eo-by { grid-column: 1 / 3; align-items: center; padding: var(--s-2) 0; }
+.eo-by > :not(.mk-name) { font: 400 var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); }
+.eo-by .mbt { color: var(--ground-ink); }
+.errands .leaf.own .lf-p { color: var(--ink-soft); }
+.errands .leaf.own .lf-words { color: var(--ink-you); }
+
+/* Where a claim stands: the book, its chapters, and in the open one the words. */
+.wh { grid-area: 3 / 3; min-width: 0; min-height: 0; overflow: hidden auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-3)); padding: var(--s-4) var(--s-3) var(--s-7); scroll-padding: var(--s-7) 0; display: grid; align-content: start; row-gap: var(--s-5); mask-image: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-6)), transparent); }
+.mind .wh-name { font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); margin-bottom: var(--s-2); }
+.mind .wh-in { font: var(--t-3)/1.35 var(--f-label); }
+button.wh-in { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+button.wh-in, .wh-at { width: calc(100% + 2 * var(--s-3)); margin: 0 calc(-1 * var(--s-3)); padding: var(--s-2) var(--s-3); text-align: left; color: var(--ground-soft); }
+.wh-in:is(button):hover, .wh-at:hover { background: var(--wash-1); color: var(--ground-ink); }
+.wh-n { flex: none; font-size: var(--t-2); }
+.wh-open { padding-block: var(--s-2); }
+.wh-open > .wh-in { font-weight: 600; color: var(--ground-ink); margin-bottom: var(--s-1); }
+.wh-at { display: block; }
+.wh > .wh-book > .lvs { display: block; margin: 0 0 var(--s-3); }
+.wh-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: var(--t-3); line-height: 1.42; text-wrap: pretty; }
+html .errands .wh-at .wh-words { color: inherit; }
+html .errands .wh-at[aria-pressed=true] .wh-words { color: var(--ground-ink); }
 /* The words it is asked about, under the question. */
 .mind .eo-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: 400 var(--t-3)/1.45 var(--f-text); color: var(--ground-soft); text-decoration: none; text-wrap: pretty; } h1 + .eo-about { margin-bottom: var(--s-2); }
 .mind .eo-about.mk-you { font-family: var(--f-you); }
 .mind .eo-about:hover { color: var(--ground-ink); text-decoration: underline; text-underline-offset: 4px; }
 .mind .en-about:empty { display: none; }
 .mind .en-about { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); margin: var(--s-4) 0 var(--s-2); } .mind .en-about .eo-about { -webkit-line-clamp: 3; } .en-about .mbt { margin: calc((1.45 * var(--t-3) - var(--control-h)) / 2) calc(-1 * var(--s-3)) 0 0; }
-.eo-by { display: flex; align-items: center; gap: var(--s-3); min-height: var(--control-h); font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); }
-.eo-by .mbt { color: var(--ground-ink); }
-.ec { margin: 0 0 var(--s-2) calc(-1 * var(--s-4)); }
+.ec { margin: 0 0 var(--s-4) calc(-1 * var(--s-4)); }
 .ec-say { display: block; position: relative; width: 100%; text-align: left; text-wrap: pretty; padding: var(--s-2) var(--s-4); }
 .errands .ec-say { font-size: var(--t-3); line-height: 1.5; }
-html .errands .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-4); line-height: 1.4; padding: var(--s-4); margin: var(--s-3) 0 var(--s-2); }
+html .errands .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-3); line-height: 1.46; padding: var(--s-4); margin: 0 0 var(--s-1); }
 .ec-say.voice:hover { background: var(--wash-1); }
 .ec[data-state=left]:not(.on) .ec-say > span { opacity: .6; text-decoration: line-through 1px; }
 .ec[data-state=taken]:not(.on) .ec-say { box-shadow: inset 2px 0 0 currentColor; }
 .ec.bare .ec-say.voice > span { text-decoration: underline dotted 1.5px; text-underline-offset: .34em; }
 .mind .ec-none { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); padding: 0 var(--s-4) var(--s-2); }
 .ec-acts { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-1) 0 var(--s-4) 0; }
-.eo-book > * { grid-area: 1 / 1; }
-.eo-turn { align-self: end; justify-self: end; z-index: 1; margin: 0 var(--s-4) var(--s-3); color: var(--ink-soft); font: var(--t-2)/1 var(--f-label); }
+@media (min-width: 860px) { .eo > .du-book > .eo-turn { display: none; } .eo > .many > .leaf .lf-view { margin-bottom: var(--s-4); } } /* there the places stand beside the page */
+.eo-turn { align-self: end; justify-self: end; z-index: 1; margin: 0 var(--s-4) calc(var(--s-2) + var(--s-3)); /* the leaf's own, and its foot's */ color: var(--ink-soft); font: var(--t-2)/1 var(--f-label); }
 .eo-turn .mbt { color: var(--ink); }
 .many > .leaf .lf-view { margin-bottom: calc(var(--control-h) + var(--s-4)); }
+.many > .leaf.own .lf-view { margin-bottom: var(--s-4); } /* the way to the Studio stands beside the turner */
+.eo-turn { height: var(--control-h); }
 .eo-spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .leaf.blank { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ground-ink) 14%, transparent); background: none; }
 .leaf.blank::before { display: none; }
@@ -44,6 +62,7 @@ html .errands .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-4); line-hei
 :is(.eo-book, .du-book) > .pick a[data-by]::after { padding-inline-start: var(--s-3); font-size: var(--t-2); }
 .eo-rest { display: grid; gap: var(--s-2); margin-top: var(--s-5); padding-top: var(--s-4); border-top: 1px solid var(--rule); font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); }
 .eo-on { display: flex; align-items: center; gap: var(--s-3); color: var(--ground-ink); margin-top: var(--s-2); }
+.eo-on > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
 .errands .fd-foot > .mbt { justify-self: start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
 .errands .fd-foot > .eo-away { justify-self: end; margin: 0 calc(-1 * var(--s-3)) 0 0; }
 .errands .fd-foot > .mbt:hover { color: var(--ground-ink); }
@@ -98,14 +117,21 @@ time.ea-do { color: var(--ground-soft); }
 
 
 @media (max-width: 859px) {
-  .eo { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); gap: 0; }
-  .eo > .threads { display: none; }
+  .eo > :is(.threads, .wh) { display: none; }
+  .eo > .eo-said { grid-area: 4 / 1 / 5 / -1; }
+  .mind .eo > .eo-by { grid-column: 1 / -1; padding-inline: 0; }
   /* The books above, the question under them. The books give way first, down to a few of them; then the question scrolls. */
   .join.choosing.en { grid-template: minmax(calc(120 * var(--u)), 1fr) minmax(0, max-content) / minmax(0, 1fr); gap: var(--s-5); align-content: stretch; }
   .choosing.en > .pick { grid-row: 1; justify-self: stretch; }
 }
 
 /* ---------- notes agents proposed ---------- */
+/* Proposed notes: the notes to the left, and to the right the page of the one that is chosen. */
+.proposed .eo { position: relative; z-index: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: calc(76 * var(--u)); width: 100%; max-width: calc(1480 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
+.proposed .eo > .eo-said { grid-area: auto; padding: calc(36 * var(--u)) 0 var(--s-6) var(--s-4); mask-image: linear-gradient(transparent, #000 var(--s-5), #000 calc(100% - var(--s-6)), transparent); }
+.proposed .eo-book { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; }
+html .errands.proposed .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-4); line-height: 1.4; margin: var(--s-3) 0 var(--s-2); }
+@media (max-width: 859px) { .proposed .eo { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); gap: 0; } }
 .mind .pn-h { font: var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); font-style: var(--title-style); margin-bottom: var(--s-5); }
 .pn-by { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); padding: 0 var(--s-4); font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
 .proposed .ec { margin-bottom: var(--s-4); }
