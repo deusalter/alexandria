@@ -8,24 +8,18 @@ import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { inDay } from './embed.js';
 import { keeps } from './keeping.js';
+import { finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
+import { MONTHS, DAYS, dayOf, iso, longDate } from './dates.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { offer, takesBack, useAsTemplate } from './templates.js';
 import { dayLate, twoOfDay, versionHref } from '../versions.js';
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-export const iso = (d = new Date()) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const dayOf = s => new Date(s.slice(0, 10) + 'T12:00:00');
-export const longDate = s => {
-  const d = dayOf(s);
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
-};
+export { iso, longDate };
 const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 
 // ---------- keeping your words ----------
@@ -67,7 +61,7 @@ async function send(k) {
     k.was = text;
     k.late = false;
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
-    emit('notes:changed');
+    emit('notes:changed', { words: true });
   } catch (e) {
     if (e.status === 409 || e.status === 404) again = await beside(k, e.status === 404).catch(() => 4000);
     else again = 4000;
@@ -171,6 +165,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       if (a.date && (!book || a.workId === book) && (book || only === 'marks' ? a.note || a.quote : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
   days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : counted.compare(y.id, x.id)));
   if (only === 'marks') asRead(days);
+  const one = only === 'marks' && book && A.get(book); // the marks of one book: its name stands over them
   if (order === 'chronological') days.reverse();
   const heading = grouped(days, order);
 
@@ -210,7 +205,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   const paragraphs = s => s.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean).join('\n\n'),
     coming = m => mine && !mine.id && mine.making && m?.date === today && paragraphs((m.text || []).join('\n\n')) === paragraphs(mine.sent);
   let from = '';
-  for (const x of days) {
+  const fill = some => { for (const x of some) {
     if ((own && x.id === own.id) || coming(x.m)) continue;
     if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), () => length(x.id));
     else {
@@ -219,7 +214,20 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       add(x, inBook(x.a, book, only === 'marks' ? (here === from ? 'said' : 'over') : 'under'), () => (x.a.note || x.a.quote || '').length);
       from = here;
     }
-  }
+  } };
+  // Among your marks only those stay that have the words you look for in the column.
+  const narrow = typed => {
+    const yes = typed && finder(typed), some = yes ? days.filter(x => yes(x.a)) : days;
+    head = last = from = '';
+    at.length = 0;
+    scroll.replaceChildren(...(one ? [h('h1', { class: 'db-book' }, h('a', { href: '#library/' + book, ...runs(one.title) }, one.short || one.title))] : []));
+    fill(some);
+    if (typed && !some.length) scroll.append(h('div', { class: 'mind-empty' }, h('p', null, `No marks with “${typed}”`)));
+    light(scroll.querySelectorAll('.db-quote q, .db-note > .mk-you'), typed);
+  };
+  if (only === 'marks' && days.length) narrow(P.find.value.trim());
+  else fill(days);
+  scroll.classList.toggle('is-first', writing && at.length === 1); // your first day is a page of its own
   if (!writing && !days.length)
     scroll.append(
       h(
@@ -240,11 +248,21 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
-  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, only === 'marks' ? 'Marks' : 'Notes'));
+  if (writing || (days.length && !one)) P.leaf.append(h('h1', { class: 'sr-only' }, only === 'marks' ? 'Marks' : 'Notes'));
   if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
     import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
   }
-  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
+  const edge = !order || order === 'reverse' || order === 'chronological' ? foreEdge(P, scroll, at) : null;
+  if (only === 'marks' && days.length) {
+    let shown = P.find.value.trim();
+    P.narrow = typed => {
+      if (typed === shown) return;
+      narrow(shown = typed);
+      scroll.scrollTop = 0;
+      edge?.();
+    };
+    P.stop.push(() => light([], ''));
+  }
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
     if (row) {
@@ -316,12 +334,19 @@ function grouped(days, order) {
   }
   return x => monthOf(x.date);
 }
+/** Whether these words are the date of a day and no more, whatever way it is written: 2026-12-23, Wednesday 23 December 2026, 23.12.2026. */
+export function onlyDate(words, date) {
+  const [y, m, d] = date.split('-').map(Number), month = new Date(y, m - 1, d).toLocaleDateString('en', { month: 'long' }).toLowerCase();
+  const left = (words.toLowerCase().match(/\p{L}+|\d+/gu) || []).filter(w => !/^((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?|st|nd|rd|th|of)$/.test(w));
+  const take = is => { const i = left.findIndex(is); return i >= 0 && !!left.splice(i, 1); };
+  return take(w => +w === y) && take(w => (w.length > 2 && month.startsWith(w)) || +w === m) && take(w => +w === d) && !left.length;
+}
 export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
 /** What it is called, unless that is its day, or what it begins with itself. */
 const titleOf = (m, text = '') => {
   const bare = s => s.replace(/[*_=~`[\]]/g, '').trim(),
     first = /^\s*#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*(?:\r?\n|$)/.exec(text);
-  return m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date && bare(m.title) !== bare(first?.[1] || '') ? h('h3', null, m.title) : null;
+  return m.title && m.title !== longDate(m.date || iso()) && !onlyDate(m.title, m.date || iso()) && bare(m.title) !== bare(first?.[1] || '') ? h('h3', null, m.title) : null;
 };
 /** The words of a day as you have them now. */
 export const wordsOf = m => {
@@ -342,10 +367,11 @@ async function follow(target) {
     day = dayAt(target),
     place = target.split('#').slice(1).join('#');
   if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/') + (place ? '?at=' + encodeURIComponent(place) : ''));
+  else if (at?.chapter) go('#studio/' + at.chapter.id);
   else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
-/** [her](../People/Ines%20M.md) is the note [[People/Ines M]]. */
+/** [them](../People/Ana%20M.md) is the note [[People/Ana M]]. */
 const written = u => {
   try {
     u = decodeURIComponent(u);
@@ -392,7 +418,7 @@ function yours(P, m) {
       s.destroy();
     });
     const kids = [...still.children],
-      pressed = at ? kids.findLastIndex(x => (at.target === still ? x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
+      pressed = at ? kids.findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
       top = kids[pressed]?.getBoundingClientRect().top;
     // Pictures and diagrams that are drawn already are taken along, and what you pressed stays where it is.
     const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed[data-kind="image"]')],
@@ -408,11 +434,14 @@ function yours(P, m) {
     boxes(now)[keyboard]?.focus({ preventScroll: true });
     if (box >= 0) return boxes(now)[box]?.click();
     if (!at) return s.el.lastChild.click();
-    if (s.el.children[pressed]) P.leaf.querySelector('.db').scrollTop += s.el.children[pressed].getBoundingClientRect().top - top;
-    let under = document.elementFromPoint(at.clientX, at.clientY);
-    if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= at.clientY); // between two paragraphs
-    (under && s.el.contains(under) ? under : s.el.lastChild).dispatchEvent(
-      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: at.clientX, clientY: at.clientY }),
+    const it = s.el.children[pressed];
+    if (it) P.leaf.querySelector('.db').scrollTop += it.getBoundingClientRect().top - top;
+    // Where the day cannot be scrolled so far, under a heading that was not shown, it is still what you pressed.
+    const y = at.clientY + (it ? it.getBoundingClientRect().top - top : 0);
+    let under = document.elementFromPoint(at.clientX, y);
+    if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= y); // between two paragraphs
+    (under && s.el.contains(under) ? under : it || s.el.lastChild).dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: at.clientX, clientY: y }),
     );
   };
   // A box is ticked where it stands, open or not.
@@ -434,6 +463,9 @@ function yours(P, m) {
     e.preventDefault();
     open();
   });
+  // The date stands beside the day already. A heading that says it once more is there when you write.
+  const head = still.firstElementChild;
+  if (still.children.length > 2 && /^H\d$/.test(head.tagName) && onlyDate(head.textContent, m.date || iso())) head.hidden = true;
   return h('div', { class: 'db-text' }, titleOf(m, text), still);
 }
 /** A letter you were sent, or a conversation: whoever said it is named, and nothing in it can be written over. */
@@ -589,7 +621,7 @@ function writeToday(P, has) {
   });
   return h('div', { class: 'db-new' }, box, names);
 }
-/* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
+/* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. Returns what draws it again. */
 function foreEdge(P, scroll, days) {
   let first = null; // the newest day with a line
   const to = row => (scroll.scrollTop = row === first ? 0 : row.offsetTop - 60),
@@ -693,4 +725,5 @@ function foreEdge(P, scroll, days) {
     clearTimeout(soon);
     if (grew === later) grew = () => {};
   });
+  return draw;
 }

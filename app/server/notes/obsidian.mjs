@@ -30,6 +30,7 @@ import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
   STREAM_THRESHOLD_BYTES,
+  MAX_TEXT_IMPORT_BYTES,
   NON_FILE_HASH_SENTINEL,
   SOURCE_DOC_EXTS,
   ANY_DATE_IN_NAME_RE,
@@ -42,6 +43,7 @@ import {
   naturalCompare,
   yamlScalar,
   mapConcurrent,
+  formatImportFileError,
   statIfExists,
   hashFileIfExists,
   validateObsidianVaultPath,
@@ -55,9 +57,11 @@ import {
   listObsidianReports,
   extractChapterOrder,
   cleanChapterTitle,
+  manuscriptTitles,
   orderManuscriptChapters,
   classifyFileAgainstArchive,
   pickConflictSiblingPath,
+  pickConflictFolderPath,
   toArchiveRelPosix,
   templatesOfVault,
   templatePlaces,
@@ -511,8 +515,8 @@ function computeAuthorSort(author) {
   return `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}`;
 }
 
-function markdownToBookBlocks(text) {
-  const parsed = parseMarkdown(text);
+function markdownToBookBlocks(text, name) {
+  const parsed = parseMarkdown(text, { fallbackTitle: name });
   const body = text.slice(parsed.frontMatter.endOffset || 0).replace(/\r\n?/g, '\n');
   const rawParas = body.split(/\n{2,}/);
   const blocks = [];
@@ -1174,6 +1178,8 @@ export async function importObsidianVault(
           } else {
             await atomicWriteFile(targetAbs, buf);
           }
+          // It keeps the day you last wrote in it: your notes stand in that order, and not as they happened to be copied.
+          if (file.mtimeMs > 0) await fsp.utimes(targetAbs, new Date(), new Date(file.mtimeMs)).catch(() => {});
         };
 
         if (cls.status === 'same') {
@@ -1189,13 +1195,25 @@ export async function importObsidianVault(
           }
           if (file.isMarkdown) importedNotePathsForLinks.add(file.relPath);
         } else if (cls.status === 'conflict') {
-          const siblingAbs = await pickConflictSiblingPath(destAbs, today);
+          const siblingAbs =
+            cls.conflictReason === 'destination-parent-is-file' && cls.blockingAncestor
+              ? await pickConflictFolderPath(notesRoot, cls.blockingAncestor, file.relPath, today)
+              : await pickConflictSiblingPath(destAbs, today);
           const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
-          if (!file.folder && !allowAgents && keptRel.startsWith('memory/notes/')) {
-            const keptNoteRef = `note:${keptRel.slice('memory/notes/'.length)}`;
-            const privItem = { ref: keptNoteRef, kind: 'linked-note', label: path.basename(siblingAbs), allowAgents: false };
-            await setEntityAgentAccess(archiveDir, [privItem]);
-            entityPrivacyEntries.push(privItem);
+          if (!allowAgents && keptRel.startsWith('memory/notes/')) {
+            const keptNoteRel = keptRel.slice('memory/notes/'.length);
+            const keptFolder = path.posix.dirname(keptNoteRel) === '.' ? '' : path.posix.dirname(keptNoteRel);
+            if (!file.folder && !keptFolder) {
+              const keptNoteRef = `note:${keptNoteRel}`;
+              const privItem = { ref: keptNoteRef, kind: 'linked-note', label: path.basename(siblingAbs), allowAgents: false };
+              await setEntityAgentAccess(archiveDir, [privItem]);
+              entityPrivacyEntries.push(privItem);
+            } else if (keptFolder && keptFolder !== file.folder) {
+              await setFoldersAgentAccess(archiveDir, [{ folder: keptFolder, allowAgents: false }]);
+              if (!notesPrivacyEntries.some((e) => e.folder === keptFolder)) {
+                notesPrivacyEntries.push({ folder: keptFolder, allowAgents: false });
+              }
+            }
           }
           await writeDest(siblingAbs);
           conflicts.push({
@@ -1255,7 +1273,7 @@ export async function importObsidianVault(
           if (file.isMarkdown) importedNotePathsForLinks.add(file.relPath);
         }
       } catch (err) {
-        errors.push({ path: file.relPath, error: err?.message || String(err) });
+        errors.push({ path: file.relPath, error: formatImportFileError(err) });
       } finally {
         doneCount += 1;
         emitProgress(file.folder);
@@ -1278,6 +1296,12 @@ export async function importObsidianVault(
         for (const { file, allowAgents } of chunk) {
           if (isStopping()) break;
           try {
+            if (file.size > MAX_TEXT_IMPORT_BYTES) {
+              errors.push({ path: file.relPath, error: 'File is too large to read as a daybook entry.' });
+              doneCount += 1;
+              emitProgress(file.folder);
+              continue;
+            }
             const buf = await fsp.readFile(file.absPath);
             const srcHash = sha256(buf);
             const decoded = decodeStrictUtf8(buf);
@@ -1449,7 +1473,7 @@ export async function importObsidianVault(
               });
             }
           } catch (err) {
-            errors.push({ path: file.relPath, error: err?.message || String(err) });
+            errors.push({ path: file.relPath, error: formatImportFileError(err) });
             doneCount += 1;
             emitProgress(file.folder);
           }
@@ -1469,7 +1493,7 @@ export async function importObsidianVault(
             }
           } catch (privErr) {
             for (const s of sameItems) {
-              errors.push({ path: s.file.relPath, error: privErr?.message || String(privErr) });
+              errors.push({ path: s.file.relPath, error: formatImportFileError(privErr) });
               doneCount += 1;
               emitProgress(s.file.folder);
             }
@@ -1486,7 +1510,7 @@ export async function importObsidianVault(
           }
         } catch (privErr) {
           for (const item of prepared) {
-            errors.push({ path: item.file.relPath, error: privErr?.message || String(privErr) });
+            errors.push({ path: item.file.relPath, error: formatImportFileError(privErr) });
             doneCount += 1;
             emitProgress(item.file.folder);
           }
@@ -1585,7 +1609,7 @@ export async function importObsidianVault(
             daybookEntries += 1;
             totalWords += item.entryWords;
           } catch (err) {
-            errors.push({ path: item.file.relPath, error: err?.message || String(err) });
+            errors.push({ path: item.file.relPath, error: formatImportFileError(err) });
           } finally {
             doneCount += 1;
             emitProgress(item.file.folder);
@@ -1599,13 +1623,14 @@ export async function importObsidianVault(
     }
 
     // ----- 3. Process `manuscript` groups -----
+    const titles = manuscriptTitles([...manuscriptGroups.entries()].filter(([, grp]) => grp.chapters.length).map(([folder]) => folder), path.basename(resolvedVault));
     for (const [ownerFolder, grp] of manuscriptGroups.entries()) {
       if (isStopping()) break;
       if (grp.chapters.length === 0) continue;
 
       const msTitle =
         grp.config?.title ||
-        (ownerFolder ? path.posix.basename(ownerFolder) : path.basename(resolvedVault)) ||
+        titles.get(ownerFolder) ||
         'Untitled Manuscript';
 
       let msId = vaultEntry.manuscriptsByFolder[ownerFolder] || null;
@@ -1639,6 +1664,12 @@ export async function importObsidianVault(
       for (const file of grp.chapters) {
         if (isStopping()) break;
         try {
+          if (file.size > MAX_TEXT_IMPORT_BYTES) {
+            errors.push({ path: file.relPath, error: 'File is too large to read as a chapter.' });
+            doneCount += 1;
+            emitProgress(file.folder);
+            continue;
+          }
           const buf = await fsp.readFile(file.absPath);
           const srcHash = sha256(buf);
           const decoded = decodeStrictUtf8(buf);
@@ -1663,7 +1694,7 @@ export async function importObsidianVault(
             notUnderstood: chNotUnderstood,
           });
         } catch (err) {
-          errors.push({ path: file.relPath, error: err?.message || String(err) });
+          errors.push({ path: file.relPath, error: formatImportFileError(err) });
           doneCount += 1;
           emitProgress(file.folder);
         }
@@ -1897,7 +1928,7 @@ export async function importObsidianVault(
           vaultChapterRelByEntry.set(entryObj, { relPath: ch.relPath, manifestRecord: nextManifestRec });
           if (ch.notUnderstood.length > 0) notUnderstood.push(...ch.notUnderstood);
         } catch (err) {
-          errors.push({ path: ch.relPath, error: err?.message || String(err) });
+          errors.push({ path: ch.relPath, error: formatImportFileError(err) });
         } finally {
           doneCount += 1;
           emitProgress(ch.file.folder);
@@ -2235,6 +2266,10 @@ export async function importObsidianVault(
       const processOneEpubSource = async ({ file, allowAgents }) => {
         if (isStopping()) return;
         try {
+          if (file.size > MAX_TEXT_IMPORT_BYTES) {
+            errors.push({ path: file.relPath, error: 'File is too large to read as a book.' });
+            return;
+          }
           const buf = await fsp.readFile(file.absPath);
           const srcHash = sha256(buf);
           const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'sources');
@@ -2454,7 +2489,7 @@ export async function importObsidianVault(
             });
           }
         } catch (err) {
-          errors.push({ path: file.relPath, error: err?.message || String(err) });
+          errors.push({ path: file.relPath, error: formatImportFileError(err) });
         } finally {
           doneCount += 1;
           emitProgress(file.folder);
@@ -2479,8 +2514,16 @@ export async function importObsidianVault(
         await mapConcurrent(chunk, COPY_CONCURRENCY, async ({ file, allowAgents }) => {
           if (isStopping()) return;
           try {
-            const buf = await fsp.readFile(file.absPath);
-            const srcHash = sha256(buf);
+            const isVerbatimBinary = file.ext === '.pdf' || file.ext === '.doc';
+            const useStream = isVerbatimBinary && file.size > STREAM_THRESHOLD_BYTES;
+            if (!isVerbatimBinary && file.size > MAX_TEXT_IMPORT_BYTES) {
+              errors.push({ path: file.relPath, error: 'File is too large to read as a source document.' });
+              doneCount += 1;
+              emitProgress(file.folder);
+              return;
+            }
+            const buf = useStream ? null : await fsp.readFile(file.absPath);
+            const srcHash = useStream ? await sha256FileStream(file.absPath) : sha256(buf);
             const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'sources');
 
             if (cls.status === 'same') {
@@ -2505,6 +2548,7 @@ export async function importObsidianVault(
                 file,
                 allowAgents,
                 buf,
+                useStream,
                 srcHash,
                 cls,
                 siblingAbs,
@@ -2522,7 +2566,7 @@ export async function importObsidianVault(
             if (file.isMarkdown) {
               decoded = decodeStrictUtf8(buf);
               if (decoded.ok) {
-                const mdRes = markdownToBookBlocks(decoded.text);
+                const mdRes = markdownToBookBlocks(decoded.text, title);
                 parsed = mdRes.parsed;
                 title = parsed.title || title;
                 if (typeof parsed.frontMatter?.data?.author === 'string' && parsed.frontMatter.data.author.trim()) {
@@ -2570,6 +2614,7 @@ export async function importObsidianVault(
               file,
               allowAgents,
               buf,
+              useStream,
               decoded,
               parsed,
               srcHash,
@@ -2581,7 +2626,7 @@ export async function importObsidianVault(
               privItem,
             });
           } catch (err) {
-            errors.push({ path: file.relPath, error: err?.message || String(err) });
+            errors.push({ path: file.relPath, error: formatImportFileError(err) });
             doneCount += 1;
             emitProgress(file.folder);
           }
@@ -2600,7 +2645,7 @@ export async function importObsidianVault(
             }
           } catch (privErr) {
             for (const s of sameItems) {
-              errors.push({ path: s.file.relPath, error: privErr?.message || String(privErr) });
+              errors.push({ path: s.file.relPath, error: formatImportFileError(privErr) });
               doneCount += 1;
               emitProgress(s.file.folder);
             }
@@ -2617,7 +2662,7 @@ export async function importObsidianVault(
           }
         } catch (privErr) {
           for (const item of prepared) {
-            errors.push({ path: item.file.relPath, error: privErr?.message || String(privErr) });
+            errors.push({ path: item.file.relPath, error: formatImportFileError(privErr) });
             doneCount += 1;
             emitProgress(item.file.folder);
           }
@@ -2629,11 +2674,18 @@ export async function importObsidianVault(
           if (isStopping()) return;
           if (item.privItem) startedRefsLower.add(item.privItem.ref.trim().toLowerCase());
           const { file } = item;
+          const writeSourceDest = async (targetAbs) => {
+            if (item.useStream) {
+              await atomicCopyFileStream(file.absPath, targetAbs);
+            } else {
+              await atomicWriteFile(targetAbs, item.buf);
+            }
+          };
           try {
             if (item.privItem) entityPrivacyEntries.push(item.privItem);
 
             if (item.kind === 'conflict') {
-              await atomicWriteFile(item.siblingAbs, item.buf);
+              await writeSourceDest(item.siblingAbs);
               const keptRel = toArchiveRelPosix(archiveDir, item.siblingAbs);
               conflicts.push({
                 path: file.relPath,
@@ -2666,7 +2718,7 @@ export async function importObsidianVault(
               const origRel = liveCls.prev?.destRelPath || `books/${item.workId}/source${file.ext || ''}`;
               const origAbs = safeResolve(archiveDir, ...origRel.split('/'));
               const siblingAbs = await pickConflictSiblingPath(origAbs, today);
-              await atomicWriteFile(siblingAbs, item.buf);
+              await writeSourceDest(siblingAbs);
               const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
               conflicts.push({
                 path: file.relPath,
@@ -2709,7 +2761,7 @@ export async function importObsidianVault(
             await ensureDir(textDir);
 
             const sourceFileName = `source${file.ext || ''}`;
-            await atomicWriteFile(safeResolve(bookDir, sourceFileName), buf);
+            await writeSourceDest(safeResolve(bookDir, sourceFileName));
 
             const effectiveTitle = existingWorkMeta?.title || title;
             const textObj = {
@@ -2740,6 +2792,7 @@ export async function importObsidianVault(
               subjects: [],
               motifs: [],
               acquired: today,
+              addedAt: new Date().toISOString(), // `acquired` is only a day: this keeps the order in which the books of one day came
               lastOpened: null,
               status: 'unread',
               progress: 0,
@@ -2760,6 +2813,7 @@ export async function importObsidianVault(
               sourcePath: file.relPath,
               textIds: [textId],
             };
+            if (existingWorkMeta && !existingWorkMeta.addedAt) delete workMeta.addedAt; // it came before moments were kept, and has only its day
             await atomicWriteJson(safeResolve(bookDir, 'meta.json'), workMeta);
 
             if (cls.status === 'changed') updated += 1;
@@ -2781,7 +2835,7 @@ export async function importObsidianVault(
               format: (file.ext || '').replace(/^\./, '') || 'file',
             });
           } catch (err) {
-            errors.push({ path: file.relPath, error: err?.message || String(err) });
+            errors.push({ path: file.relPath, error: formatImportFileError(err) });
           } finally {
             doneCount += 1;
             emitProgress(file.folder);
@@ -2995,4 +3049,31 @@ export async function importObsidianVault(
       cleanupToken();
     }
   });
+}
+
+/**
+ * A link in a note to a file that moved into the Studio as a chapter: where that chapter is now, or null. Where several
+ * files have the name (an old draft beside the new one), a folder called old comes last, then the longer manuscript wins.
+ */
+export async function movedChapter(archiveDir, target) {
+  const bare = (s) => String(s || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.(md|markdown|txt)$/i, '').toLowerCase();
+  const want = bare(String(target || '').split('#')[0]);
+  if (!want) return null;
+  const found = [];
+  for (const vault of Object.values((await readManifest(archiveDir)).vaults)) {
+    for (const [rel, entry] of Object.entries(vault?.files || {})) {
+      if (entry?.action !== 'manuscript' || !entry.manuscriptId || !entry.chapterId) continue;
+      const at = bare(rel);
+      if (at === want || at.endsWith('/' + want)) found.push({ ...entry, old: /(^|\/)[^/]*\b(old|archived?|backups?|previous)\b[^/]*\//.test(at) });
+    }
+  }
+  const metas = new Map();
+  for (const x of found) {
+    if (!metas.has(x.manuscriptId)) metas.set(x.manuscriptId, await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', x.manuscriptId, 'manuscript.json'), null).catch(() => null));
+    const chapters = metas.get(x.manuscriptId)?.chapters || [];
+    x.length = chapters.length;
+    x.chapter = chapters.find((c) => c.id === x.chapterId);
+  }
+  const [best] = found.filter((x) => x.chapter).sort((a, b) => a.old - b.old || b.length - a.length);
+  return best ? { id: best.chapterId, title: best.chapter.title || '' } : null;
 }

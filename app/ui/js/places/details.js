@@ -10,9 +10,10 @@ import { tell, youSay } from '../read.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
-import { fitTitle, inHand } from './library.js';
+import { fitTitle, inHand, nextTo } from './library.js';
 
 const CLOTHS = Object.entries({ '#7E1F22': 'Oxblood', '#A3262F': 'Madder', '#B8431F': 'Vermilion', '#A8552D': 'Rust', '#C9952F': 'Ochre', '#D0AE45': 'Straw', '#7C7C38': 'Olive', '#55643A': 'Moss', '#2F4F3A': 'Forest', '#1F3B33': 'Bottle green', '#2A6A6F': 'Teal', '#4F827C': 'Verdigris',
   '#5C7C90': 'Slate', '#1F3F5F': 'Navy', '#27408B': 'Ultramarine', '#232A4D': 'Midnight', '#4B2A45': 'Plum', '#7A2340': 'Wine', '#9C8BA6': 'Lilac', '#C9B79A': 'Sand', '#E0D6C0': 'Linen', '#EDE6D6': 'Ivory', '#5A3A26': 'Tobacco', '#1A1817': 'Black' });
@@ -31,7 +32,7 @@ const FIELDS = [
   ['note', 'Your note', w => w.note, v => ({ note: v })],
 ];
 const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'binding'];
-const reading = w => (/reading/i.test(w.status || '') ? 'reading' : w.status === 'read' ? 'read' : 'unread');
+const reading = w => (/reading/i.test(w.status || '') ? 'reading' : /^read$/i.test(w.status || '') ? 'read' : 'unread');
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
 function ocrLanguageLabel(raw) {
@@ -60,7 +61,8 @@ async function remove(w, button, fields, keepAll) {
   const stay = () => { button.disabled = fields.inert = false; button.textContent = 'Remove'; };
   if (!await keepAll()) { stay(); return; } // something you wrote is not kept yet, and says so
   try {
-    const gone = await api('DELETE', '/api/works/' + encodeURIComponent(w.id));
+    const next = nextTo(w.id), gone = await api('DELETE', '/api/works/' + encodeURIComponent(w.id));
+    if (next) store.set('libSel', next); // you stay where you were on the shelf
     await refresh(); go('#library', { replace: true });
     toast(`Removed “${w.short || w.title}”.`, 12000, { label: 'Undo', run: () => putBack(gone.id) });
   } catch (e) { stay(); toast(e.message, 6000); }
@@ -81,11 +83,11 @@ export function mountDetails(page, app, w) {
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
+    const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      if (patch.status) youSay(w, patch.status);
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
-    }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
+    }, e => { if (unsay) unsay(); for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); } throw e; });
     writing = done.catch(() => {}); return done;
   };
   const rows = [];

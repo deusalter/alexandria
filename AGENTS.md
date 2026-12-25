@@ -9,7 +9,7 @@ Read before you start: `app/docs/ROADMAP.md` (who owns what), `app/CONTRACT.md` 
 - **Looks first, then ease.** It must be beautiful and original, and as easy to navigate as the Mordant theme. No generic SaaS look, rounded card grids, chat bubbles, or superficial gradients.
 - **Intelligent UI.** Agents can rearrange the page and the graph. Every change is signed, and one Step back undoes it.
 - **Few words.** Screens hold content, titles and navigation. No explanatory subtitles, no captions that describe the interface. Marks saying who wrote something (the person, a book, an agent) are content and stay.
-- **The person's words are never changed** by the server or by an agent. Nothing invented is ever shown as real.
+- **The person's words are never changed** by the server, or by an agent unless the person asked it to work on that text. Then the version from before is kept, the change is signed, and one Step back undoes it. Nothing invented is ever shown as real.
 - **Local.** No telemetry, no network calls except those the person starts (asking an agent, which runs their own installed CLI).
 
 Interface text is plain English, addressed to "you". Never "she" or "her": that was the invented persona of the prototypes.
@@ -34,7 +34,7 @@ node scripts/look-on-github.mjs library reader all day night   pictures from the
 ```
 
 - Every worktree uses its own port and its own archive. Tests take a free port from the system and a temporary archive.
-- Many threads share this computer, and it is the slowest thing we have. **Do not run all the tests here**: GitHub runs every suite on six machines, once, when your pull request is ready. Here, run the suites your change touches, and when there are more than two or three, or this computer is full, let GitHub run them: `node scripts/on-github.mjs ui-studio any-day`. That works for a draft too.
+- Many threads share this computer, and it is the slowest thing we have. **Do not run all the tests here**: GitHub runs every suite on eight machines, once, when your pull request is ready. Here, run the suites your change touches, and when there are more than two or three, or this computer is full, let GitHub run them: `node scripts/on-github.mjs ui-studio any-day`. That works for a draft too.
 - GitHub has no desktop window and no Windows. If your change touches `desktop/`, or how files are written, moved or locked, also run `desktop`, `durability` and `export-backup` here.
 - Run one browser at a time, close browsers and servers you start, and stop only processes you started.
 - Keep checks quick: wait for a condition, not a fixed time. Split long ones so they run side by side.
