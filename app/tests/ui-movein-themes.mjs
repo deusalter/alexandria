@@ -52,7 +52,7 @@ try {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}#human-memory/movein`);
       await page.fill('.mv-where', vault);
       await page.keyboard.press('Enter');
-      await page.waitForSelector('.nb .nb-slip');
+      await page.waitForSelector('.nb .nb-slip', { state: 'attached' });
       await page.click('.lib-do [data-key="may|*"]');
       await page.click('.mind-menu >> text="all of it"');
       let wrong = null;
@@ -62,7 +62,9 @@ try {
             words = el => {
               const r = document.createRange();
               r.selectNodeContents(el);
-              return r.getBoundingClientRect();
+              const a = r.getBoundingClientRect(), // the room a face keeps above and below its letters is not theirs
+                b = box(el);
+              return { left: a.left, right: a.right, top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) };
             },
             over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1,
             seen = x => x.width && x.height;

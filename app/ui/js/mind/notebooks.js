@@ -271,6 +271,14 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
     setTimeout(() => was.remove(), 400);
   }
   marks();
+  // Letters that are still on their way have another width.
+  if (document.fonts.status === 'loading')
+    document.fonts.ready.then(() => {
+      if (!page.isConnected) return;
+      for (const el of shelf.querySelectorAll('[data-nb]')) delete el.dataset.nb;
+      marks();
+      held();
+    });
   app.onKey([' ', 'Delete'], () => leave(inHand()));
   const key = S.key;
   S.key = null;
@@ -288,11 +296,12 @@ function underName(el, slip) {
   range.setEndAfter(words.at(-1));
   const box = el.getBoundingClientRect(),
     at = range.getBoundingClientRect(),
+    foot = Math.min(at.bottom, words.at(-1).parentElement.getBoundingClientRect().bottom), // letters have more room below them than their line
     left = /^(start|left)$/.test(getComputedStyle(words[0].parentElement).textAlign);
   slip.classList.add('under');
   if (box.width > box.height * 2.5) slip.classList.add('end'); // a cell hardly higher than its line: at the end of it
   slip.classList.toggle('left', left);
-  for (const [k, px] of [['--top', at.bottom - box.top], ['--left', (left ? at.left : at.left + at.width / 2) - box.left], ['--ends', at.right - box.left]]) slip.style.setProperty(k, px + 'px');
+  for (const [k, px] of [['--top', foot - box.top], ['--left', (left ? at.left : at.left + at.width / 2) - box.left], ['--ends', at.right - box.left]]) slip.style.setProperty(k, px + 'px');
 }
 const READS = { none: 'nothing', some: 'some of it', all: 'all of it' },
   MARKS = { some: 'some', all: 'all' }; // three dots, in outline while it is not all

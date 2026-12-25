@@ -62,6 +62,8 @@ export function arrival(page, S, { open, again, goOn }) {
       if (main.scrollHeight <= main.clientHeight + 1) break;
     }
     thread(main);
+    // Letters that are still on their way have another width.
+    if (document.fonts.status === 'loading') document.fonts.ready.then(() => page.isConnected && shown < 0 && !main.contains(document.activeElement) && notes());
   }
   /** One of the lists takes the place of the notes, and gives it back. */
   function show(i) {
