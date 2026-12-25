@@ -9,7 +9,7 @@ const HELP = `  --mcp-config <configs...>             Load MCP servers\n  --mode
 const CATALOGUE = JSON.stringify({ models: [{ slug: 'gpt-b', visibility: 'list', priority: 2 }, { slug: 'gpt-hidden', visibility: 'hide', priority: 0 }, { slug: 'gpt-a', visibility: 'list', priority: 1 }, { slug: '--sandbox', visibility: 'list', priority: 3 }] });
 
 await check('the names are those the program gives, and nothing else of what it says', async () => {
-  equal(namesIn('claude', HELP), ['fable', 'opus', 'sonnet'], 'from its help'); equal(namesIn('codex', CATALOGUE), ['gpt-a', 'gpt-b'], 'from its catalogue, the first first'); equal([namesIn('claude', 'nothing of the kind'), namesIn('codex', 'not JSON'), namesIn('antigravity', 'x')], [[], [], []], 'said in another way: none');
+  equal(namesIn('claude', HELP), ['fable', 'opus', 'sonnet'], 'from its help'); equal(namesIn('codex', CATALOGUE), ['gpt-a', 'gpt-b'], 'from its catalogue, the first first'); equal([namesIn('claude', 'nothing of the kind'), namesIn('codex', 'not JSON'), namesIn('antigravity', 'Sign in first.')], [[], [], []], 'said in another way: none'); equal(namesIn('antigravity', 'Fetching available models...\ngemini-b-high\tGemini B (High)\r\n--sandbox\tx\ngemini-a-low\tGemini A (Low)\n'), ['gemini-b-high', 'gemini-a-low'], 'from its list');
   setConversationRunner(async () => ''); equal(await modelsOf('claude'), [], 'a stand-in has none, and nothing is started'); const a = await open(), r = await fetch(`http://${a.srv.host}:${a.srv.port}/api/agents/codex/models`, { headers: { 'X-Alexandria-Token': a.srv.token } }); equal([r.status, await r.json()], [200, { models: [] }], 'asked for');
 });
 await check('each program is given it as one word of its own, and what looks like a flag never', () => {

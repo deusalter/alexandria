@@ -1,12 +1,13 @@
 // Which models a program can be asked for, as the program itself names them: Claude Code in its help, Codex in the catalogue it
-// brings along. Both answer from what is installed here; nobody is asked anything and nothing goes out. Antigravity has a list
-// only for who is signed in, so its models are typed, by the names that "agy models" gives.
+// brings along: both answer from what is installed here. Antigravity asks for its list where you are signed in, so it is asked
+// only when you open the list; when it cannot say, you type the name.
 import os from 'node:os';
 import { getConversationRunner, isModel, resolveAgentBinary, runQuick } from '../agents/cli.mjs';
 
 const ASK = {
   claude: { args: ['--help'], names: (said) => [...(/--model <model>([\s\S]*?)(?=\n\s*-)/.exec(said)?.[1] || '').matchAll(/'([^'\s]+)'/g)].map((m) => m[1]) },
   codex: { args: ['debug', 'models', '--bundled'], names: (said) => { const o = JSON.parse(said); return (Array.isArray(o?.models) ? o.models : []).filter((m) => m?.visibility === 'list').sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999)).map((m) => m.slug); } },
+  antigravity: { args: ['models'], names: (said) => said.split(/\r?\n/).map((l) => /^([\w.-]+)(?:\t| {2,})\S/.exec(l)?.[1]).filter(Boolean) },
 };
 export function namesIn(agent, said) { try { return [...new Set(ASK[agent].names(said))].filter(isModel).slice(0, 24); } catch { return []; } }
 
