@@ -338,7 +338,7 @@ export const wordsOf = m => {
 };
 /** The day that [[2026-12-22]] or [[Daily/2026-12-22 Tuesday]] means: your days stand here, and not among the notes. */
 export function dayAt(target) {
-  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+?))?(?:\.md)?$/i.exec(target.split('#')[0].trim()) || [],
+  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(target.split('#')[0].trim().replace(/\.md$/i, '')) || [],
     days = date ? A.memories.filter(m => m.date === date && isYours(m)) : [];
   if (rest && !/^[a-z]+day$/i.test(rest)) return days.find(m => m.title === rest) || null;
   return days.find(m => m.title !== longDate(date)) || days[0] || null;
