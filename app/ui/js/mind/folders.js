@@ -90,6 +90,8 @@ on('elsewhere', ({ changes, own }) => {
 });
 
 // ---------- the column: one folder, like a page of contents ----------
+const counted = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), // Day 2 comes before Day 10, and apple before Zoo
+  byName = (list, name) => list.map(x => [name(x), x]).sort((a, b) => counted.compare(a[0], b[0])).map(x => x[1]);
 async function level(folder, again) {
   if (!again && levels.has(folder)) return levels.get(folder);
   const [tree, list] = await Promise.all([
@@ -99,8 +101,8 @@ async function level(folder, again) {
   const it = {
     trail: tree.trail || [],
     folders: tree.folders || [],
-    files: (tree.files || []).filter(f => !isNote(f.path)),
-    notes: (list.notes || []).filter(n => isNote(n.path)),
+    files: byName((tree.files || []).filter(f => !isNote(f.path)), f => called(f.name)),
+    notes: byName((list.notes || []).filter(n => isNote(n.path)), n => n.title || stem(n.path)),
     allowAgents: tree.allowAgents,
   };
   levels.set(folder, it);
