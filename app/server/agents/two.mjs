@@ -38,8 +38,8 @@ const EARLIER_ROOM = 9_000;
 const EARLIER_QUESTION = 1_000; // of an earlier question of yours, when it is longer, its beginning
 const MAX_PASSAGES = 24;
 const LONG_PASSAGE = 1_300; // of a longer paragraph only what stands around the answer goes along
-// With less than this free, the second agent starts when the first is through. It is as blind as before.
-const FREE_FOR_BOTH = 2.5 * 1024 ** 3;
+// With less than this free for each, the next agent starts when the one before is through. It is as blind as before.
+const FREE_FOR_EACH = 1.25 * 1024 ** 3;
 let freeMemory = os.freemem;
 export function setTwoFreeMemory(fn) {
   freeMemory = fn || os.freemem;
@@ -354,7 +354,7 @@ async function read(archiveDir, id, agent, signal) {
 }
 
 /** All at the same moment, or one after the other where memory is short. */
-const together = (jobs) => (freeMemory() < FREE_FOR_BOTH
+const together = (jobs) => (freeMemory() < FREE_FOR_EACH * jobs.length
   ? jobs.reduce((before, job) => before.then(job), Promise.resolve())
   : Promise.all(jobs.map((job) => job())));
 

@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteFile, atomicWriteJson, copyToTrash, moveToTrash, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { DEFAULT_DISCOVERY_SETTINGS } from '../connections/store.mjs';
+import { putWord, wordsOn } from '../../ui/js/mind/words-on.js';
 import { hashOf, otherId } from '../given-ids.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { withManuscriptLock } from '../manuscripts/paths.mjs';
@@ -98,9 +99,9 @@ function oneTurn(a, b, agents) {
       else if (mine.why === word.why) decide(mine, word);
     }
   }
-  const of = [...new Set([out, second].flatMap((t) => t.read?.of || []))];
+  const of = agents.filter((agent) => [first, second].some((t) => t.read?.of?.includes(agent))); // where three were asked: whose answers it has read
   if (second.read?.status === 'done' && out.read?.status !== 'done') out.read = structuredClone(second.read);
-  if (of.length) out.read.of = of;
+  if (of.length) out.read = { ...(out.read || second.read), of };
   return out;
 }
 
