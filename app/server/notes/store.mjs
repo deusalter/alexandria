@@ -36,7 +36,7 @@ import {
   indexSingleFile,
   applyMoveIndexUpdate,
   removeIndexedPaths,
-  markInAppPath,
+  settleNotes,
   getCachedLookup,
   resolveLinkTarget,
   asKey,
@@ -496,7 +496,9 @@ async function assertNoSymlinkEscape(rootDir, relPath) {
 async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
   await ensureDir(path.dirname(destAbs));
   let lastErr = null;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  // Windows moves no folder while a file in it is open, and its notes may be read just now: that takes a little longer.
+  const tries = (await fsp.stat(srcAbs).catch(() => null))?.isDirectory() ? 15 : 6;
+  for (let attempt = 0; attempt < tries; attempt++) {
     try {
       free();
       wrote(srcAbs, destAbs);
@@ -1194,7 +1196,6 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     };
     taken();
 
-    markInAppPath(archiveDir, relPath);
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
@@ -1315,7 +1316,6 @@ export async function saveNote(
     };
 
     // Write the person's words verbatim, atomically.
-    markInAppPath(archiveDir, normPath);
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
     try {
       await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
@@ -1357,7 +1357,6 @@ export async function createFolder(archiveDir, folderPath) {
       throw httpError(409, `A file already exists at "${norm}".`);
     }
     await ensureDir(absDir);
-    markInAppPath(archiveDir, norm);
     await recordIndexedFolder(archiveDir, norm);
     return { folder: norm, ref: `note-folder:${norm}` };
   });
@@ -1384,7 +1383,6 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
         absPath = await assertNoSymlinkEscape(root, normPath);
       }
     }
-    markInAppPath(archiveDir, normPath);
     const lastLook = () => {
       if (!overwrite && isThere(absPath)) throw httpError(409, `A file already exists at "${normPath}".`);
     };
@@ -1528,6 +1526,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
 
+  await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     await finishMove(archiveDir, { letGo: true }); // one that broke off, on a full disk perhaps
     const root = notesRootDir(archiveDir);
@@ -1806,8 +1805,6 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       await ensureDir(path.dirname(dest));
       return renameLetters(src, dest, look).catch((err) => { throw err?.code === 'ENOENT' ? httpError(404, 'It is not here any more.') : err; });
     };
-    markInAppPath(archiveDir, fromPath);
-    markInAppPath(archiveDir, toPath);
     const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir);
     try {
       await moveIt(srcAbs, destAbs, free);
@@ -1847,7 +1844,6 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           if (!rawBuf) return;
           const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
           if (page.changes > 0) {
-            markInAppPath(archiveDir, page.path);
             await atomicWriteFile(file, page.text, 'utf8', { lastLook: () => holdsNow(file, rawBuf.toString('utf8')) });
             updatedFiles.push({ path: page.path, count: page.changes });
           }
@@ -1943,6 +1939,7 @@ async function writeTrashEntries(archiveDir, entries) {
  */
 export async function trashPath(archiveDir, relPath) {
   const requestedPath = validateRelPath(relPath);
+  if ((await pathStat(safeResolve(notesRootDir(archiveDir), requestedPath)))?.isDirectory()) await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     await assertNoSymlinkEscape(root, requestedPath);
@@ -1977,7 +1974,6 @@ export async function trashPath(archiveDir, relPath) {
     entries.push(entry);
     // Listed before it goes: were the app to stop in between, nobody would find it in the trash.
     await writeTrashEntries(archiveDir, entries);
-    markInAppPath(archiveDir, normPath);
     try {
       await moveFileOrDirAtomic(srcAbs, destAbs);
     } catch (err) {
@@ -2021,6 +2017,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
   if (typeof trashId !== 'string' || !/^tr-[a-z0-9-]+$/i.test(trashId)) {
     throw httpError(400, 'Invalid trash id.');
   }
+  if ((await readTrashEntries(archiveDir)).find((e) => e.id === trashId)?.isDir) await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     const entries = await readTrashEntries(archiveDir);
     const idx = entries.findIndex((e) => e.id === trashId);
@@ -2056,7 +2053,6 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     }
     await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
 
-    markInAppPath(archiveDir, destRel);
     await moveFileOrDirAtomic(srcAbs, destAbs, () => {
       if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
     });
