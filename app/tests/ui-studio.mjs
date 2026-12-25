@@ -113,7 +113,7 @@ const checks = [
     await p.keyboard.press('Alt+3'); await here(p); for (const words of ['Second', 'Third']) { await type(words); await p.keyboard.press('Enter'); await p.keyboard.press('Escape'); } await within(() => asks.length === 2, 'two on their way'); refuse(); await p.keyboard.press('Alt+c'); await p.waitForFunction((x) => document.querySelector('.pp-book').value === x, one); equal(a.meta().title, one, 'as it is in the archive'); await p.close();
   }),
   () => check('an essay of one piece without a name goes by its title, also when that changes', async () => {
-    const a = await t.archive({ title: 'Writing and Memory', kind: 'essay', chapters: [{ n: 1, title: '', text: 'He says it.' }] }), p = await open(a, `/${t.MS}/01`), on = (x) => p.waitForFunction((x) => document.querySelector('.ed-opening.unnamed')?.dataset.name === x && document.querySelector('.read-name').textContent.includes(x), x); await here(p); await on('Writing and Memory');
+    const a = await t.archive({ title: 'Writing and Memory', kind: 'essay', chapters: [{ n: 1, title: '', text: 'He says it.' }] }), p = await open(a, `/${t.MS}/01`), on = (x) => p.waitForFunction((x) => document.querySelector('.ed-opening.unnamed')?.dataset.name === x && document.querySelector('.read-name')?.textContent.includes(x), x); await here(p); await on('Writing and Memory');
     await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); await p.fill('.pp-book', 'Plato on Writing'); await p.keyboard.press('Enter'); await on('Plato on Writing'); await within(() => a.meta().title === 'Plato on Writing', 'kept'); await p.close();
   }),
   () => check('words saved while a new title and a number are on their way do not take them back', async () => {
