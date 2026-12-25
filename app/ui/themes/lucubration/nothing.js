@@ -3,7 +3,7 @@ import { dice, drift, sheet } from '../../js/nothing.js';
 
 /** The window on the wall: six panes, slanting, with a branch before them. */
 export function daylight(pen, { w, h, u, r, left, high }) {
-  const light = document.createElement('canvas'); light.width = w; light.height = h; const g = light.getContext('2d'); g.setTransform(1, .17, -.36, 1, 0, 0);
+  const light = document.createElement('canvas'); light.width = w; light.height = h; const g = light.getContext('2d', { willReadFrequently: true }); g.setTransform(1, .17, -.36, 1, 0, 0);
   const ox = left + 170 * u, oy = high * u, pw = Math.max(150 * u, (w - left) * .27), ph = 262 * u; g.fillStyle = '#fffdf6'; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) g.fillRect(ox + i * (pw + 20 * u), oy + j * (ph + 22 * u), pw, ph);
   g.globalCompositeOperation = 'destination-out'; g.lineCap = 'round'; const twig = (x, y, a, len, thick, depth) => { const x2 = x + Math.cos(a) * len, y2 = y + Math.sin(a) * len; g.lineWidth = thick; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo((x + x2) / 2 + (r() - .5) * len * .3, (y + y2) / 2 + (r() - .5) * len * .3, x2, y2); g.stroke(); if (depth) for (let i = 0; i < 3; i++) twig(x + (x2 - x) * (.45 + i * .27), y + (y2 - y) * (.45 + i * .27), a + (i % 2 ? 1 : -1) * (.35 + r() * .5), len * (.5 + r() * .16), thick * .55, depth - 1); else for (let i = 0; i < 4; i++) { const t = .3 + i * .22, b = a + (i % 2 ? 1 : -1) * .8, L = 34 * u * (.7 + r() * .6); g.save(); g.translate(x + (x2 - x) * t + Math.cos(b) * L * .5, y + (y2 - y) * t + Math.sin(b) * L * .5); g.rotate(b); g.beginPath(); g.ellipse(0, 0, L * .55, L * .22, 0, 0, 7); g.fill(); g.restore(); } };
   twig(w + 330 * u, 120 * u, Math.PI + .22, 430 * u, 11 * u, 3);

@@ -8,7 +8,7 @@ const hex = (v) => [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16));
 export function screen(el, { w, h, u, night }, cls = 'no-proof') {
   const dot = Math.max(2, Math.round(3 * u)), W = Math.ceil(w / dot), H = Math.ceil(h / dot), c = colours(el);
   const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H; canvas.className = cls; Object.assign(canvas.style, { width: W * dot + 'px', height: H * dot + 'px' });
-  const g = canvas.getContext('2d'), img = g.createImageData(W, H), d = img.data, blue = hex(c('--p-you')), red = hex(c('--s-claude')), both = night ? blue.map((v, i) => Math.max(v, red[i])) : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
+  const g = canvas.getContext('2d', { willReadFrequently: true }), img = g.createImageData(W, H), d = img.data, blue = hex(c('--p-you')), red = hex(c('--s-claude')), both = night ? blue.map((v, i) => Math.max(v, red[i])) : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
   return { dot, W, H, s: u / dot, print(say) {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const it = say(x, y); if (!it) continue;

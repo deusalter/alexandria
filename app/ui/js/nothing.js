@@ -56,7 +56,7 @@ export const drift = seed => {
   return (x, y = 0) => { const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, a = f * f * (3 - 2 * f), b = g * g * (3 - 2 * g); return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; };
 };
 
-/** A canvas over the whole of the drawing, ready to be drawn on in its units. */
+/** A canvas over the whole of the drawing, ready to be drawn on in its units. What is laid into it is drawn like it, without the graphics card: fetching it back takes longer than drawing it. */
 export function sheet(el, { w, h: height }, cls = '') {
   const dpr = Math.min(2, devicePixelRatio || 1), c = h('canvas', { class: cls, width: Math.round(w * dpr), height: Math.round(height * dpr), style: { width: w + 'px', height: height + 'px' } });
   const pen = c.getContext('2d', { willReadFrequently: true }); pen.scale(dpr, dpr); el.append(c);
