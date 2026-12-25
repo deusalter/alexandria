@@ -112,6 +112,11 @@ function shelve(page, shelf, app, ctx, held, label, more) {
   const { groups } = ctx;
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   page.append(index);
+  index.addEventListener('wheel', e => { // it stands beside the shelf, not in it: the wheel means the shelf
+    if (!e.deltaY || e.ctrlKey) return;
+    shelf.dispatchEvent(new WheelEvent('wheel', { deltaY: e.deltaY }));
+    shelf.scrollBy(0, e.deltaY);
+  }, { passive: true });
   const groupAt = id => groups.findIndex(g => g.ids.includes(id));
   const jump = i => { ctx.first = true; ctx.select(groups[(i + groups.length) % groups.length].ids[0]); ctx.first = false; };
   function showIndex(on) {
@@ -120,6 +125,7 @@ function shelve(page, shelf, app, ctx, held, label, more) {
     Object.assign(index.style, { top: shelf.offsetTop + 'px', height: ctx.room().case + 'px' });
     const every = Math.ceil(groups.length * 19 * U() / index.clientHeight); // as many as there is room to read
     index.replaceChildren(...groups.map((g, i) => [g, i]).filter(([, i]) => i % every === 0).map(([g, i]) => h('button', { type: 'button', tabindex: '-1', 'data-from': i, onclick: () => jump(i) }, g.name)));
+    for (const b of index.children) if (b.scrollWidth > b.clientWidth) b.title = b.textContent; // cut short: the whole name
     markIndex();
     return index.offsetWidth;
   }

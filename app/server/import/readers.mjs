@@ -10,7 +10,7 @@ import { decodeTextBuffer, httpError, stripSoftHyphens } from './common.mjs';
 
 const text = (v) => stripSoftHyphens(typeof v === 'string' ? v : '').replace(/\r\n?/g, '\n').trim();
 const isRecord = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-const stem = (file) => path.posix.basename(String(file || '').replace(/\\/g, '/')).replace(/\.[^.]{1,8}$/, '');
+const stem = (file) => path.posix.basename(String(file || '').replace(/\\/g, '/')).replace(/\.(?:calibre_\w+|[^.]{1,8})$/i, '');
 
 /** The day of a moment, as it was where you are. Nothing for one that cannot be. */
 function dayOf(ms) {
@@ -71,7 +71,7 @@ export function readLuaValue(source) {
     skip();
     if (source[i] === '"' || source[i] === "'") return string();
     if (source[i] === '{') return table(depth);
-    const word = /^(?:true|false|nil|-?(?:0x[\da-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|inf|nan|math\.huge))/i.exec(source.slice(i, i + 40))?.[0];
+    const word = /^(?:true|false|nil|-?(?:0x[\da-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:\/0)?|inf|nan|math\.huge))/i.exec(source.slice(i, i + 40))?.[0];
     if (!word) throw wrong();
     i += word.length;
     return word === 'true' ? true : word === 'false' ? false : word === 'nil' ? null : Number(word) || 0;
@@ -243,7 +243,24 @@ export const READER_EXTENSIONS = ['.lua', '.json', '.mrexpt', '.calibre_highligh
 export const sourceOf = (format) => SOURCES[format];
 
 const parsed = (buf) => { try { return JSON.parse(decodeTextBuffer(buf)); } catch { return null; } };
-const isLua = (sample) => /^\uFEFF?(?:\s|--[^\n]*\n)*return\s*\{/.test(sample) && /\["(?:annotations|highlight|bookmarks|doc_props|doc_path)"\]/.test(sample);
+function isLua(sample, ours) {
+  let i = sample.startsWith('\uFEFF') ? 1 : 0;
+  while (i < sample.length) {
+    while (i < sample.length && /\s/.test(sample[i])) i++;
+    if (sample.startsWith('--[[', i)) {
+      const end = sample.indexOf(']]', i + 4);
+      if (end < 0) return false;
+      i = end + 2;
+    } else if (sample.startsWith('--', i)) {
+      const end = sample.indexOf('\n', i + 2);
+      if (end < 0) return false;
+      i = end + 1;
+    } else {
+      break;
+    }
+  }
+  return /^return\s*\{/.test(sample.slice(i, i + 24)) && (ours || /\["(?:annotations|highlight|bookmarks|doc_props|doc_path)"\]/.test(sample));
+}
 
 const KOREADERS = /^metadata\.[a-z0-9]+\.lua$/i;
 
@@ -252,7 +269,10 @@ export function readerFormat(filename, buf) {
   const ext = path.extname(String(filename || '')).toLowerCase();
   if (buf.subarray(0, 15).toString('latin1') === 'SQLite format 3') return buf.includes('ZAEANNOTATION') ? 'apple-books' : buf.includes('ZBKLIBRARYASSET') ? 'apple-library' : null;
   if (ext === '.mrexpt') return 'moon-reader';
-  if (ext === '.lua') return isLua(decodeTextBuffer(buf)) ? 'koreader-lua' : KOREADERS.test(path.basename(filename)) ? 'damaged' : null;
+  if (ext === '.lua') {
+    const ours = KOREADERS.test(path.basename(filename));
+    return isLua(decodeTextBuffer(buf), ours) ? 'koreader-lua' : ours ? 'damaged' : null;
+  }
   if (ext === '.json' || ext.startsWith('.calibre_')) {
     const doc = parsed(buf);
     return doc === null && (ext !== '.json' || HOLDS_HIGHLIGHTS.test(decodeTextBuffer(buf.subarray(0, 65536)))) ? 'damaged' : jsonKind(doc);
