@@ -61,6 +61,17 @@ export function section(state, i) {
 export const sections = (state) => state.field(places).map((_, i) => section(state, i));
 export const sectionOf = (state, kind, n) => { const i = state.field(places).findIndex((e) => e.kind === kind && e.n === n); return i < 0 ? null : section(state, i); };
 export const bodyOf = (state, s, ending = '\n') => { const t = unguard(state.doc.sliceString(s.body, s.end, '\n')); return ending === '\n' ? t : t.replaceAll('\n', ending); };
+// The heading at the head of a chapter that says its name once more, as in a file from Obsidian: its line, or null. It stays in the
+// file and is not shown, as it is not exported. One you write yourself shows for as long as the caret is in it.
+const plainly = (t) => t.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+export function again(state, s) {
+  const doc = state.doc; if (!s || s.kind !== 'chapter' || !s.title.trim() || s.end <= s.body) return null; let l = doc.lineAt(s.body);
+  const down = () => (l.to < s.end && l.number < doc.lines ? (l = doc.line(l.number + 1)) : null);
+  if (l.text === '---') { let most = 80; do { if (!down() || !most--) return null; } while (!/^---\s*$/.test(l.text)); if (!down()) return null; }   // its properties
+  while (!l.text.trim()) if (!down()) return null;
+  const m = /^#\s+(\S.*?)\s*#*\s*$/.exec(l.text); return m && l.to < s.end && plainly(m[1]) === plainly(s.title) ? l : null;
+}
+
 // The properties at the head of a chapter that came from Obsidian (`---`, lines of `key: value`, `---`): where the last
 // of them ends, or 0. They are not words of the book: no scene begins in them, and they are set small.
 export function propsEnd(state, s) {
@@ -225,12 +236,34 @@ export const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/;
 export function scenes(state, s) {
   if (!s || s.kind !== 'chapter' || s.end === s.body) return []; const out = []; let from = -1, to = -1, note = false; const shut = () => { if (from >= 0) out.push({ from, to }); from = -1; };
   const props = propsEnd(state, s); if (props && props >= Math.min(s.end, state.doc.length)) return [];
-  for (let l = state.doc.lineAt(props ? props + 1 : s.body); ; l = state.doc.line(l.number + 1)) { if (/^\[\^[^\]\s]+\]:/.test(l.text)) note = true; else if (note && /^(\t| {2,})/.test(l.text)) { /* still that footnote */ } else if (BREAK.test(l.text)) { shut(); note = false; } else if (l.text.trim()) { if (from < 0) from = l.from; to = l.to; note = false; } if (l.to >= s.end || l.number === state.doc.lines) break; }
+  const head = again(state, s)?.to ?? (props || s.body - 1);   // the words begin after its properties, and after its name said once more
+  for (let l = state.doc.lineAt(head + 1); ; l = state.doc.line(l.number + 1)) { if (/^\[\^[^\]\s]+\]:/.test(l.text)) note = true; else if (note && /^(\t| {2,})/.test(l.text)) { /* still that footnote */ } else if (BREAK.test(l.text)) { shut(); note = false; } else if (l.text.trim()) { if (from < 0) from = l.from; to = l.to; note = false; } if (l.to >= s.end || l.number === state.doc.lines) break; }
   shut(); return out;
 }
 // One scene to another place in its chapter. The breaks between them stay where they are.
-export function moveScene(state, s, i, to) {
-  const l = scenes(state, s); if (!l[i] || to < 0 || to >= l.length || to === i) return null; const order = l.map((_, k) => k); order.splice(to, 0, order.splice(i, 1)[0]);
-  const changes = order.flatMap((k, at) => k === at ? [] : [{ from: l[at].from, to: l[at].to, insert: state.doc.slice(l[k].from, l[k].to) }]); let anchor = l[0].from;
-  for (let at = 0; at < to; at++) anchor = anchor + (l[order[at]].to - l[order[at]].from) + (l[at + 1].from - l[at].to); return change(state, changes, { selection: { anchor }, scrollIntoView: true });
+/** The headings inside a chapter: { from, to: the end of all that is under it, level, text, up: the heading it is under, at: its scene }. */
+export function headings(state, s) {
+  const out = [];
+  scenes(state, s).forEach(({ from, to }, at) => {
+    const open = []; let end = from, note = false; const shut = (level) => { while (open.length && open.at(-1).level >= level) open.pop().to = end; };
+    for (let l = state.doc.lineAt(from); ; l = state.doc.line(l.number + 1)) {
+      const m = /^(#{1,3})\s+(\S.*)$/.exec(l.text); if (m) { shut(m[1].length); const x = { from: l.from, to: l.to, level: m[1].length, text: m[2], up: open.at(-1) || null, at }; out.push(x); open.push(x); }
+      note = /^\[\^[^\]\s]+\]:/.test(l.text) || (note && (!l.text.trim() || /^(\t| {2,})/.test(l.text))); if (l.text.trim() && !note) end = l.to; if (l.to >= to || l.number === state.doc.lines) break;
+    }
+    shut(0);
+  });
+  return out;
+}
+/** Those that can change places with it: as high, and under the same one. */
+export const kin = (l, k) => l.map((x, i) => (x.up === l[k]?.up && x.level === l[k].level && x.at === l[k].at ? i : -1)).filter((i) => i >= 0);
+/** One heading, with all that is under it, d places on among those. */
+export function moveHeading(state, s, k, d) { const l = headings(state, s), near = kin(l, k), i = near.indexOf(k); return i < 0 ? null : reorder(state, near.map((x) => l[x]), i, i + d); }
+export const moveScene = (state, s, i, to) => reorder(state, scenes(state, s), i, to);
+// goes(pos): where a place in one of them is afterwards.
+function reorder(state, l, i, to) {
+  if (!l[i] || to < 0 || to >= l.length || to === i) return null; const order = l.map((_, k) => k); order.splice(to, 0, order.splice(i, 1)[0]);
+  const changes = order.flatMap((k, at) => k === at ? [] : [{ from: l[at].from, to: l[at].to, insert: state.doc.slice(l[k].from, l[k].to) }]);
+  const start = (place) => { let p = l[0].from; for (let at = 0; at < place; at++) p += (l[order[at]].to - l[order[at]].from) + (l[at + 1].from - l[at].to); return p; };
+  const goes = (pos) => { const k = l.findIndex((x) => pos >= x.from && pos <= x.to); return k < 0 ? null : start(order.indexOf(k)) + pos - l[k].from; };
+  return { ...change(state, changes, { selection: { anchor: start(to) }, scrollIntoView: true }), goes };
 }

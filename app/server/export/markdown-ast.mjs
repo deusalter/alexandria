@@ -1351,7 +1351,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     const n = ch.n != null ? Number(ch.n) : i + 1;
     let rawText = '';
     let file = null;
-    const found = await findChapterFileOnDisk(msDir, { file: ch.file, n }, dirEntries);
+    const found = await findChapterFileOnDisk(msDir, { file: ch.file, n }, dirEntries, declared);
     if (found) {
       file = found.file;
       rawText = await fs.readFile(found.fullPath, 'utf8');

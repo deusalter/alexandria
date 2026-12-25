@@ -44,6 +44,11 @@ async function archive() {
   const shut = [await mark('t-open-1:2', `hid ${word('paragraph')}`, `The lantern again, ${word('note on a paragraph')}.`),
     await mark('t-open-2:1', word('chapter'), `The lantern, ${word('note on a chapter')}.`),
     await mark('t-shut-1:1', word('book'), `The lantern, ${word('note on a book page')}.`)].map((x) => x.annotation.id);
+  // What you wrote beside a footnote goes with the paragraph that the footnote stands under.
+  for (const [id, target, about] of [['a-beside-1', 't-open-1:fn1', 'footnote of a paragraph'], ['a-beside-2', 't-open-1#fn2', 'second footnote']]) {
+    fs.appendFileSync(path.join(dir, 'notes', 'w-open.jsonl'), `${JSON.stringify({ id, workId: 'w-open', textId: 't-open-1', target, kind: 'note', quote: `lantern note ${word(about)}`, note: `The lantern, ${word(`note on the ${about}`)}.`, by: 'you', date: '2026-03-01' })}\n`);
+    shut.push(id);
+  }
 
   put(`${NOTES}/Open/Lamp.md`, `---\naliases: [lampion]\ntags: [light]\n---\nA lantern of mine. See [[Shut/${word('note name')}]] and ![[${word('sealed name')}]] and [the page](../Shut/${word('note name')}.md) and [[${word('alias')}]].\n`);
   put(`${NOTES}/Open/${word('sealed name')}.md`, `The lantern ${word('sealed note')}.\n`);
@@ -139,7 +144,7 @@ try {
     if (text.includes('<!--') || text.includes('not yet')) throw new Error(text);
     const wrong = await ask('propose_note', { target, note: 'x', quote: 'nothing of the kind' });
     await everyOf([word('note to self'), `not yet: ${word('note to self')}`, word('long note to self'), word('note to self never closed')], async (quote) => { const got = await ask('propose_note', { target, note: 'x', quote }); if (got.text !== wrong.text) throw new Error(`${quote}: ${got.text}`); });
-    const real = await ask('propose_note', { target, note: 'x', quote: 'The lamp burns' }); if (real.refused) throw new Error(real.text);
+    const real = await ask('propose_note', { target, note: 'x', quote: 'The lamp burns' }); if (real.text !== wrong.text) throw new Error(`what stands there is told from what does not: ${real.text}`);
   });
 
   await check('its own memory brings back nothing it could not read, and never what another agent keeps', async () => {

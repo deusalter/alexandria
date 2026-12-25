@@ -5,6 +5,7 @@ import { emit, on } from './bus.js';
 import { h } from './dom.js';
 import { arrow, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
+import { ofErrand } from '../desk/passage.js';
 import { go, hrefFor } from './router.js';
 
 export const errands = { list: null, failed: false };
@@ -200,14 +201,53 @@ export function slip({ book, anchor, agent, question, cancel, gone }) {
   return { el, off, ready, look: line.look, focus: () => what.focus() };
 }
 
+// ---------- notes they proposed ----------
+/* Notes that agents proposed beside a passage: the list as the archive has it, and the way to them. Drawn by places/proposed.js. */
+export const proposed = { list: null, failed: false };
+let reading = null, again = false;
+export function loadProposed() {
+  if (reading) return (again = true), reading; // something changed while it was read: once more after it
+  reading = api('GET', '/api/proposals')
+    .then(
+      r => Object.assign(proposed, { list: r.proposals.filter(p => !ofErrand(p)).reverse(), failed: false }),
+      () => Object.assign(proposed, { failed: true }),
+    )
+    .finally(() => {
+      reading = null;
+      if (again) return (again = false), loadProposed();
+      emit('proposed');
+    });
+  return reading;
+}
+let drawWay = null, // of the link on the page now
+  way = null;
+on('proposed', () => drawWay?.());
+on('proposed:changed', () => (proposed.list || drawWay) && loadProposed());
+/** The way to them, there only while one waits. */
+export function proposedLink() {
+  const el = (way = h('span', { hidden: true }, h('a', { class: 'mbt', href: '#proposed' })));
+  drawWay = () => {
+    const n = (proposed.list || []).filter(p => p.status === 'pending').length;
+    el.hidden = !n;
+    el.firstChild.replaceChildren('Proposed notes\u00a0', h('span', { class: 'n' }, String(n)));
+  };
+  drawWay();
+  loadProposed();
+  return el;
+}
+// An agent in a window of its own writes without a word to this one.
+const back = () => document.visibilityState === 'visible' && way?.isConnected && loadProposed();
+addEventListener('focus', back);
+document.addEventListener('visibilitychange', back);
+
 // ---------- what you took ----------
-/* Claims you took, from an errand or from two agents, stand in the margin of the book, signed. They are asked for once, and again when an errand changes. */
+/* What you took, a claim from an errand or from two agents or a note an agent proposed, stands in the margin of the book, signed. It is asked for once, and again when one of them changes. */
 let taken = null;
 function loadTaken() {
   return api('GET', '/api/proposals?status=accepted').then(
     r => {
       const was = JSON.stringify(taken || []);
-      taken = r.proposals.filter(p => !p.source && /^[es]-\d+: /.test(p.reason || ''));
+      taken = r.proposals;
       if (JSON.stringify(taken) !== was) emit('taken');
     },
     () => {},
@@ -216,11 +256,13 @@ function loadTaken() {
 export const takenAgain = () => taken && loadTaken();
 on('errands', takenAgain);
 on('two:changed', takenAgain);
-/** Those that stand in a chapter: { id, agent, target, text, from, disputed? }. `beside` gives the paragraph a passage stands beside: itself, or for a footnote the one it hangs on. from: the errand or the conversation. disputed: { agent, note }, what the other of two agents holds against it. */
+on('proposed:changed', takenAgain);
+/** Those that stand in a chapter: { id, agent, target, text, from, disputed?, against? }. `beside` gives the paragraph a passage stands beside: itself, or for a footnote the one it hangs on. from: the errand or the conversation, null for a note that was proposed. disputed: { agent, note }, what the other of two agents holds against it; against, in the same form, what it was said against. */
 export function takenBeside(beside) {
   if (!taken) {
     taken = [];
     loadTaken();
   }
-  return taken.filter(p => beside(p.target)).map(p => ({ id: p.id, agent: p.agent, target: beside(p.target), text: p.note, from: p.reason.split(':')[0], disputed: p.disputed || null }));
+  const at = p => beside(p.place || p.target);
+  return taken.filter(at).map(p => ({ id: p.id, agent: p.agent, target: at(p), text: p.note, from: ofErrand(p) ? p.reason.split(':')[0] : null, disputed: p.disputed || null, against: p.against || null }));
 }

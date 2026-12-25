@@ -33,6 +33,10 @@ await check('a chapter is found by its number too when only its printed name is 
   const texts = [['Chapter 4', 'CHAPTER IV'], ['Chapter 5', 'The Whale'], [null, 'Preface']].map(([label, title], i) => ({ id: 't' + i, workId: 'w', label, title, chars: 9 })), b = openBook({ A: { get: (id) => id === 'w' ? { id: 'w' } : texts.find((x) => x.id === id), texts, isWorkTextsLoaded: () => true } }, 'w');
   equal(['chapter 4', 'iv', 'Chapter 5', '5 the', 'pre', 'chapter 6'].map((q) => b.named(q).map((c) => c.id).join()), ['t0', 't0', 't1', 't1', 't2', ''], 'found'); equal(b.chapters.map((c) => c.label), ['', 'Chapter 5', ''], 'shown once');
 });
+await check('a chapter is found by its name typed plainly, whatever marks and accents were printed', () => {
+  const texts = ['The Harbour–Master’s Wife', 'The “Pequod” meets the Señor'].map((title, i) => ({ id: 't' + i, workId: 'w', title, chars: 9 })), b = openBook({ A: { get: (id) => id === 'w' ? { id: 'w' } : texts.find((x) => x.id === id), texts, isWorkTextsLoaded: () => true } }, 'w');
+  equal(["harbour-master's", 'master’s  wife', '"pequod" meets', 'senor', 'SEÑOR', 'the', 'harbor'].map((q) => b.named(q).map((c) => c.id).join()), ['t0', 't0', 't1', 't1', 't1', 't0,t1', '']);
+});
 await check('a press on the line of the book goes to the words it shows, and there is a way back', async () => {
   const p = await t.page('#reader/t-moby-dick-44'); const line = await p.locator('.read-thread').boundingBox(); await p.mouse.move(line.width * .612, line.y + 1); await p.waitForSelector('.thread-words');
   const shown = await p.textContent('.thread-words'), name = await p.textContent('.thread-name'); ok(shown.length > 20 && shown.endsWith('\u00a0…'), shown);
@@ -55,5 +59,16 @@ await check('Find knows "37%" and "page 214", and says when a book has no such p
 await check('Enter at once goes to page 9, though a chapter 9 is found sooner', async () => {
   const p = await t.page('#reader/t-moby-dick-44'); await p.keyboard.press('f'); await p.fill('.pp-find', '9'); await p.keyboard.press('Enter');
   await p.waitForFunction(() => { const f = AX.state.page.flow; return document.querySelector('.page-panel').hidden && f.active.blocks.get(f.place().block)?.b.pageLabel === '9'; }); await p.close();
+});
+await check('Esc from Contents brings you back from far away, and the keyboard with you', async () => {
+  const p = await t.page('#reader/t-moby-dick-44'), on = (id) => p.waitForFunction((id) => AX.state.page?.id === id && AX.state.page.flow?.place(), id), spot = () => p.evaluate(() => AX.state.page.flow.place().block);
+  await p.mouse.move(640, 400); await p.mouse.wheel(0, 700); await p.waitForFunction(() => AX.state.page.flow.place().block); const was = await spot();
+  await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); for (let i = 0; i < 4; i++) await p.keyboard.press('ArrowDown'); await on('t-moby-dick-48'); await p.waitForFunction(() => !document.querySelector('.book[data-text="t-moby-dick-44"]'));
+  await p.keyboard.press('Escape'); await on('t-moby-dick-44'); await p.waitForFunction(() => document.activeElement !== document.body); equal([await spot(), await p.evaluate(() => document.activeElement.closest('.book')?.dataset.text)], [was, 't-moby-dick-44'], 'on the words you were at'); await p.close();
+});
+await check('pages to turn are measured once, as they will stand', async () => {
+  const p = await t.page('#reader/t-moby-dick-44'); for (const turned of [true, false, true]) {
+    const is = await p.evaluate(async (turned) => { const f = AX.state.page.flow, own = () => [f.geo.pageH, f.geo.H, f.active.col.offsetHeight]; f.setType({ turned }); const at = own(); for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30))); return [at, own()]; }, turned); equal(is[0], is[1], turned ? 'turned' : 'scrolled');
+  } await p.close();
 });
 await t.finish();
