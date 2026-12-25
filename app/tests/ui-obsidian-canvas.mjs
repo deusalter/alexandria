@@ -517,8 +517,8 @@ try {
       await page.evaluate((w) => { location.hash = '#human-memory/n/' + w; }, where);
       const words = page.locator(where === 'Still.md' ? '.cv-still .cv-said' : '.cv .cv-edge-label');
       await words.waitFor();
-      const at = await words.evaluate((el) => { const a = el.getBoundingClientRect(); return [...el.closest('.cv, .cv-still').querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom; }).length; });
-      must(at === 0, where + ': its words lie on a card');
+      const at = () => words.evaluate((el) => { const a = el.getBoundingClientRect(); return [...el.closest('.cv, .cv-still').querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom; }).length; });
+      await waitForCondition(async () => (await at()) === 0, where + ': its words lie on a card'); // their typeface may still be on its way
       const img = page.locator('.cv-node.is-picture img');
       await img.waitFor();
       must(await img.evaluate((el) => { const a = el.getBoundingClientRect(), b = el.closest('.cv-node').getBoundingClientRect(), body = el.closest('.cv-body'); return a.bottom <= b.bottom && a.right <= b.right && a.width > b.width * 0.8 && body.scrollHeight <= body.clientHeight + 1; }), where + ': the picture is not whole in its card');
