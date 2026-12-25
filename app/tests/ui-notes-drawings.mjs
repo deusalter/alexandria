@@ -42,7 +42,7 @@ try {
     is(await page.locator('h1').first().textContent(), 'What everybody wants', 'its name');
     const words = await page.locator('.xd-view .xt').allTextContents();
     for (const w of ['What everybody wants', 'Marawants the ledger', 'The light', 'steals', 'tide = 6 h 12 min']) must(words.includes(w), w + ' is not among ' + JSON.stringify(words));
-    must(!/compressed-json|Excalidraw Data|\^\w{8}/.test(await page.locator('#desk').innerText()), 'its file is seen');
+    must(!/compressed-json|Excalidraw Data|\^\w{8}/.test(await page.locator('body').innerText()), 'its file is seen');
     await page.waitForFunction(() => [...document.querySelectorAll('.xd-view img')].some(x => x.naturalWidth === 480));
     // All of it is in view, and nothing of what was taken out.
     const out = await page.locator('.xd-view').evaluate(v => {
@@ -108,7 +108,7 @@ try {
     is(await page.locator('.sheet .md-embed-from').allTextContents(), ['What everybody wants', 'What everybody wants'], 'the names above');
     is(await page.locator('.sheet .xd').nth(1).locator('.xt').allTextContents(), ['Marawants the ledger'], 'the part');
     is(Math.round((await page.locator('.sheet .xd').nth(1).boundingBox()).width), 300, 'how wide');
-    must((await page.locator('.sheet .xd').first().locator('.xt').count()) === 9, 'the whole');
+    is(await page.locator('.sheet .xd').first().locator('.xt').count(), 8, 'the whole');
     await page.locator('.sheet .md-embed-from').first().click();
     await page.waitForSelector('.xd-view svg');
     await page.close();

@@ -419,7 +419,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ns.is-canvas > .ns-head { max-width: none; width: 100%; display: flex; align-items: center; gap: var(--s-3); flex-shrink: 0; padding: 0 var(--s-5); margin-bottom: var(--s-3); box-sizing: border-box; }
 .ns.is-canvas > .ns-head { flex-wrap: wrap; } .ns.is-canvas > .ns-head .ns-title { flex: 1 0 min(100%, 7em); overflow-wrap: anywhere; } .ns.is-canvas > .ns-head .nc-more { margin-top: 0; } /* where the tools have no room beside its name, they stand below it */
 .ns.is-canvas .cv-tools { margin-inline-start: calc(-1 * var(--s-3)); } @media (max-width: 859px) { .ns.is-canvas > .ns-head .ns-title { font-size: var(--t-5); } }
-.cv-tools, .cv-end { display: flex; align-items: center; gap: var(--s-2); } .cv-end { gap: var(--s-3); } .cv-tools { font: var(--t-2)/1 var(--f-label); color: var(--ink-soft); }
+.cv-tools, .cv-end { display: flex; align-items: center; gap: var(--s-2); } .cv-tools[hidden] { display: none; } .cv-end { gap: var(--s-3); } .cv-tools { font: var(--t-2)/1 var(--f-label); color: var(--ink-soft); }
 .cv-tools button[aria-label^="Zoom"] { font-family: var(--f-text); color: var(--ink); }
 .cv-zoom-read { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }
 .cv { position: relative; flex: 1; min-height: calc(160 * var(--u)); overflow: hidden; cursor: grab; user-select: none; border-top: 1px solid color-mix(in srgb, var(--ink) 13%, transparent); background: var(--leaf); }
