@@ -376,7 +376,7 @@ try {
     await waitForCondition(async () => (await errandsNow()).some(e => e.isNew), 'it does not come back');
     await open('#discovery');
     const way = page.locator('.fd-look a[href="#errands"][aria-label="Errands, 1 back"]');
-    ok(await way.evaluate(x => { const r = document.createRange(); r.selectNodeContents(x.firstChild); return x.querySelector('.n').getBoundingClientRect().left - r.getBoundingClientRect().right >= 3; }), 'The number stands against the word');
+    await waitForCondition(() => way.evaluate(x => { const r = document.createRange(); r.selectNodeContents(x.firstChild); return x.querySelector('.n').getBoundingClientRect().left - r.getBoundingClientRect().right >= 3; }), 'The number stands against the word'); // the page may be drawn again when what stands near is known
     await way.click();
     await page.locator('.ea-row').first().waitFor();
     equal(await page.locator('.ea-row').evaluateAll(all => all.map(r => [r.querySelector('.ea-q').textContent, r.classList.contains('new')])), [['Was anybody told?', true], ['And who saw it?', false], ['Who put the lamp out?', false]], 'The list');
@@ -415,11 +415,11 @@ try {
     const [{ id: gone, question }] = await errandsNow();
     await fetch(srv.baseUrl + '/api/errands/' + gone, { method: 'DELETE', headers: { 'X-Alexandria-Token': raw.token } });
     await open('#errands/' + gone);
-    await page.locator('.mind-empty', { hasText: 'You removed this errand.' }).getByRole('button', { name: 'Bring it back' }).click();
+    await page.locator('.nothing', { hasText: 'You removed this errand' }).getByRole('button', { name: 'Bring it back' }).click();
     await page.locator('.eo-q', { hasText: question }).waitFor();
     equal((await errandsNow()).length, 3, 'Errands after it was brought back');
     await open('#errands/e-999');
-    await page.locator('.mind-empty', { hasText: 'That errand is not here.' }).waitFor();
+    await page.locator('.nothing', { hasText: 'That errand is not here' }).waitFor();
     await page.route('**/api/errands', r => r.fulfill({ json: { errands: [] } }));
     await open('#errands');
     await page.getByRole('link', { name: 'Send an agent off' }).waitFor();
@@ -461,12 +461,14 @@ try {
   });
 
   await check('its looks lie in the same order when they come at the second try', async () => {
-    let refused = 0;
-    await page.route('**/css/errands.css', r => (refused++ ? r.continue() : r.abort()));
-    await open('#errands/' + id).catch(() => {});
+    let down = true; // as long as it is, the place says so: it is asked for again by itself (js/shell.js)
+    await page.route('**/css/errands.css', r => (down ? r.abort() : r.continue()));
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#errands/${id}`);
     await page.locator('#main .err').waitFor();
     await page.evaluate(() => { location.hash = '#library'; });
     await page.locator('#main .page').waitFor();
+    down = false;
     await page.evaluate(x => { location.hash = '#errands/' + x; }, id);
     await page.locator('.eo-q').waitFor();
     equal(await page.locator('link[rel=stylesheet]').evaluateAll(all => all.map(x => x.getAttribute('href')).filter(x => /css.(errands|two|search|mind).css/.test(x))), ['css/mind.css', 'css/errands.css', 'css/two.css', 'css/search.css'], 'Their order');

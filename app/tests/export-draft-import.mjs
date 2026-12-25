@@ -274,7 +274,7 @@ try {
     assert.ok(text.includes('Callout inside text box.'), `Missing text box content: ${text}`);
     assert.ok(text.includes('Col A | Col B'), `Missing table content: ${text}`);
     assert.ok(parsed.warnings.some((w) => /comment/i.test(w)), `Missing comments warning: ${parsed.warnings}`);
-    assert.ok(parsed.warnings.some((w) => /image/i.test(w)), `Missing image warning: ${parsed.warnings}`);
+    assert.ok(parsed.warnings.some((w) => /^A picture could not/.test(w)), `Missing picture warning: ${parsed.warnings}`);
     assert.ok(parsed.warnings.some((w) => /text box/i.test(w)), `Missing text box warning: ${parsed.warnings}`);
     assert.ok(parsed.chapters.some((c) => c.text.includes('| Col A | Col B |')), 'Missing table');
   });
@@ -285,7 +285,7 @@ try {
     const picture = '<w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></w:drawing></w:r>';
     const parsed = await parseDraftBuffer(buildSampleDocx({ bodyXml: `<w:p>${words('He wrote ')}${math(square)}${words(' and left, and ')}${math(sum)}${words(' of _course_.')}</w:p><w:p><m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${math(half)}</m:oMathPara></w:p><w:tbl><w:tr>${cell(words('Energy'))}${cell(math(square))}</w:tr><w:tr>${cell(words('Size') + picture)}${cell(math(size))}</w:tr></w:tbl>` }), 'equations.docx'), text = parsed.chapters[0].text;
     for (const x of ['He wrote E=mc^2 and left, and ∑\\_(i=0)^n a_i of \\_course\\_.', '\n\n(a_1\\*b)/2\n\n', '| Energy | E=mc^2 |', '| Size | \\|x\\| |']) assert.ok(text.includes(x), `${x} in: ${text}`);
-    assert.deepEqual(parsed.warnings.filter((w) => /equation|image|table/i.test(w)).sort(), ['Embedded images were not imported.', 'Equations were written out as plain text.']);
+    assert.deepEqual(parsed.warnings.filter((w) => /equation|picture|table/i.test(w)).sort(), ['A picture could not be brought in.', 'Equations were written out as plain text.']);
   });
 
   await check('Word (.docx): what an equation says goes out as it came in, with Greek letters, brackets and bars; one in a footnote is said too', async () => {

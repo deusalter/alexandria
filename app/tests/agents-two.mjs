@@ -316,10 +316,10 @@ try {
     await put('turn-3', 'c1', { said: true });
     await put('turn-2', 'c3');
     const notes = await listProposedNotes(at.dir, {});
-    assert.deepEqual(notes.map((n) => [n.agent, n.note, n.disputed || null]).sort(), [
-      ['claude', 'Nobody was told.', null],
-      ['claude', 'The keeper put the lamp out.', { agent: 'codex', note: 'codex reads it the other way.' }],
-      ['claude', 'claude reads it the other way.', { agent: 'codex', note: 'The wind put the lamp out.' }],
+    assert.deepEqual(notes.map((n) => [n.agent, n.note, n.disputed || null, n.against || null]).sort(), [
+      ['claude', 'Nobody was told.', null, null],
+      ['claude', 'The keeper put the lamp out.', { agent: 'codex', note: 'codex reads it the other way.' }, null],
+      ['claude', 'claude reads it the other way.', null, { agent: 'codex', note: 'The wind put the lamp out.' }],
     ].sort());
     await at.srv.close();
   });
@@ -335,8 +335,8 @@ try {
     letGo();
     await at.until(id);
     assert.deepEqual((await listProposedNotes(at.dir, {}))[0].disputed, { agent: 'codex', note: 'codex reads it the other way.' });
-    const forged = await proposeNote(at.dir, 'claude', { target: 't-harbour-1:1', note: 'So it was.', disputed: { agent: 'codex', note: 'Never said.' } });
-    assert.equal(forged.disputed, undefined);
+    const forged = await proposeNote(at.dir, 'claude', { target: 't-harbour-1:1', note: 'So it was.', disputed: { agent: 'codex', note: 'Never said.' }, against: { agent: 'codex', note: 'Never said.' } });
+    assert.deepEqual([forged.disputed, forged.against], [undefined, undefined]);
     await at.srv.close();
   });
 

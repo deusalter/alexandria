@@ -16,7 +16,7 @@ import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
 import { dayOf } from '../morning.js';
 import { newest } from '../newest.js';
-import { count, toast } from '../pieces.js';
+import { count, nothing, toast } from '../pieces.js';
 import { go, hrefFor, replace } from '../router.js';
 import { store } from '../store.js';
 
@@ -119,7 +119,7 @@ function all(page) {
     if (now === was) return;
     was = now;
     if (!errands.list.length) {
-      page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#errands/new' }, 'Send an agent off')));
+      page.replaceChildren(nothing('Errands', h('a', { class: 'primary', href: '#errands/new' }, 'Send an agent off')));
       return;
     }
     const held = document.activeElement?.closest?.('.ea-row')?.dataset.id,
@@ -178,7 +178,7 @@ function one(page, id, chosenId, note, place = 1) {
       r => page.isConnected && take(r),
       err => {
         if (!page.isConnected) return;
-        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, err.message), err.data?.removed ? b('Bring it back', bringBack, 'main big') : h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
+        if (err.status === 404) page.replaceChildren(nothing(err.message.replace(/\.$/, ''), err.data?.removed ? h('button', { type: 'button', class: 'primary', onclick: bringBack }, 'Bring it back') : h('a', { class: 'primary', href: '#errands' }, 'Errands')));
         else if (!e) failed(page, fetchIt);
       },
     );
@@ -304,7 +304,7 @@ function one(page, id, chosenId, note, place = 1) {
       out ? h('p', null, `The answer holds ${e.findings.length - out} of its ${e.findings.length} notes.`) : null,
       e.problem ? h('p', null, e.problem) : null,
       open.length ? h('p', null, 'Not read: ', few(open.map(stretch), 4)) : null,
-      never.length ? h('p', null, 'Kept from it or gone: ', few(never.map(stretch), 4)) : null,
+      never.length ? h('p', null, 'Not sent, or gone: ', few(never.map(stretch), 4)) : null,
       calls
         ? h(
             'div',
@@ -438,7 +438,7 @@ function compose(page) {
     sets = shelves(),
     all = [...drafts, ...books];
   if (!all.length) {
-    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')));
+    page.append(nothing('Errands', h('a', { class: 'primary', href: '#library' }, 'Add a book')));
     return;
   }
   carried.works = carried.works.filter(id => all.some(w => w.id === id));
