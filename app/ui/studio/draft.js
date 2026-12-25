@@ -1,7 +1,8 @@
 // A manuscript as it is loaded and kept. Until the archive has your words, this browser keeps them too. A chapter that
 // was changed somewhere else is never written over: its text becomes a version first.
+import { isolateHistory } from '../vendor/codemirror/commands.js';
 import { Transaction } from '../vendor/codemirror/state.js';
-import { add, bodyOf, change, endings, entries, indexAt, join, nn, orderOf, places, replace, retitle, rewrite, sectionOf, sections, structure } from './text.js';
+import { add, bodyOf, change, endings, entries, indexAt, join, nn, orderOf, places, replace, retitle, rewrite, sectionOf, sections, structural, structure } from './text.js';
 import { packUndo } from './editor.js';
 import { tally } from './tally.js';
 import { claimRecord } from './records.js';
@@ -203,7 +204,7 @@ async function load(id, o, KEY, free, both) {
     id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get lost() { return lost; }, get kept() { return !!kept; }, changed, save, check, follow, settled: () => !st || settled(st),
     async start(state) { st = state; if (crossed.length || renamed) await keepOther(crossed, (key) => had.get(key).rev, renamed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; if (renamed) { order = JSON.stringify(kept.was); orderRev = ''; } }); else if (both) o.onOutside?.(both); if (found) { if (settled(st)) journal(); else later(); } },
     // What to do about chapters that have lost their words: put them back as the archive has them, or leave them empty there too.
-    bringBack() { const all = lost.map((k) => { const s = sectionOf(st, 'chapter', Number(k)); return s && rewrite(st, s.i, had.get(k).body); }).filter(Boolean); if (all.length) o.apply(change(st, all.map((x) => x.changes), { userEvent: 'structure.kept' })); return save(); },
+    bringBack() { const all = lost.map((k) => { const s = sectionOf(st, 'chapter', Number(k)); return s && rewrite(st, s.i, had.get(k).body); }).filter(Boolean); if (all.length) o.apply(change(st, all.map((x) => x.changes), { userEvent: 'structure.kept', annotations: [structural.of(true), isolateHistory.of('full')] })); return save(); },
     leaveEmpty() { meant = new Set(lost); return save(); },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); wrote = Date.now(); later(); },
