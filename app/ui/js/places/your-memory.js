@@ -12,12 +12,16 @@
      #human-memory/templates       your templates, and templates/<kind>/<name>.md one of them (mind/template-page.js)
      #human-memory/trash           what you threw away
      #human-memory/movein          moving in from Obsidian (mind/movein.js) */
+import { askOpen } from '../ask.js';
 import { h, looks } from '../dom.js';
 import { hand } from '../hand.js';
 import { daybook } from '../mind/daybook.js';
 import { column, contents, lookFor, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
 import { note } from '../mind/note.js';
 import { placeName } from '../router.js';
+import { searching } from '../search.js';
+
+let came = null; // the way here that was drawn last: drawn again, the page leaves the caret where it is
 
 let moving = null; // mind/movein.js, once it is fetched
 
@@ -41,6 +45,7 @@ export function mount(main, r, ctx) {
     return {};
   }
   const folder = kind === 'f' || kind === 'new' ? path : kind === 'n' ? parent(path) : '';
+  let settling = null; // until the caret is on today's page
   const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, stop: [] });
   if (r.query.has('find')) { if (!r.restored) lookFor(r.query.get('find')); r.query.delete('find'); } // once: what you type after that stays
   column(P);
@@ -54,12 +59,14 @@ export function mount(main, r, ctx) {
       beside = kind === 'notes' || kind === 'marks';
     P.days = true;
     page.classList.add('days');
-    daybook(P, {
+    const days = daybook(P, {
       entry: beside ? null : kind,
       book: (beside && path) || null,
       only: beside ? kind : (kind ? null : asked.list || null),
       order: kind === 'marks' ? null : asked.order, // an agent puts your days in order, not your marks
     });
+    // You go to your days to write, unless you came for an earlier one, or back to where you were, or are putting a note in its place.
+    if (!kind && came !== r && !r.restored && !searching() && !askOpen() && !col.contains(document.activeElement)) settling = days.begin();
   }
   ctx.onKey(['n', 'N'], () => newNote(P));
   ctx.onKey(['f', 'F'], () => P.find.focus());
@@ -70,7 +77,9 @@ export function mount(main, r, ctx) {
   };
   ctx.onKey([']'], () => turn(1));
   ctx.onKey(['['], () => turn(-1));
+  came = r;
   return {
+    settling,
     leaf: own ? leaf : null,
     destroy() {
       for (const f of P.stop) f();
