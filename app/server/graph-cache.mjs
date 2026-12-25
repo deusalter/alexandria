@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { todayIso } from './fs-atomic.mjs';
 import { cachedAgentWork, cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from './index-db.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import {
@@ -959,7 +960,7 @@ function buildMinimalCorpusForGraph(archiveData, linkedNotes = [], noteLinks = [
     memory: (archiveData.agentMemory && archiveData.agentMemory[id]) || {},
   }));
   return {
-    meta: { today: new Date().toISOString().slice(0, 10) },
+    meta: { today: todayIso() },
     motifs: [],
     works: archiveData.works || [],
     texts: archiveData.texts || [],
