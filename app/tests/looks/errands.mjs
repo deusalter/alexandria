@@ -1,4 +1,4 @@
-// An errand that has come back, for scripts/look-on-github.mjs: a draft, a long book, all together, or one still reading. All of it invented.
+// An errand that has come back, for scripts/look-on-github.mjs: a draft, a long book, all together, or one still reading; and errands?notes, the notes an agent proposes. All of it invented.
 //   node scripts/look-on-github.mjs errands?draft errands?book errands?both errands?running mordant night 1920x1080 do=tests/looks/errands.mjs
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -6,6 +6,7 @@ import { resetConversationRunner, setConversationRunner } from '../../server/age
 import { ensureArchiveLayout } from '../../server/archive.mjs';
 import { atomicWriteJson } from '../../server/fs-atomic.mjs';
 import { startServer } from '../../server/index.mjs';
+import { proposeNote } from '../../server/memory/index.mjs';
 
 const T = ['Dusk', 'Eleven Tins', 'The Uncle', 'What the Harbour Heard', 'Salt', 'The Second Lantern', 'A Letter from the Company', 'Low Water', 'The Relief', 'Names', 'The Glass', 'Morning'];
 const KEY = { 1: 'She turned the lamp down before the boat came in, and nobody on the stairs said a word.', 2: 'She wrote eleven in the book under the ten her father had written, and did not say which of them was wrong.', 4: 'Mara told them that she had been asleep. It was the first thing she had ever told them that they believed at once.', 7: 'She read the letter from the Company twice and put it under the oil, where nobody looked but her.', 9: 'When the relief came she gave him the keys and kept the small one.', 11: '“I wanted it dark,” said Mara. “Only once. I wanted to see what it was that we were keeping them from.”', 12: 'In the morning she cleaned the glass, as she had every morning, and it was the cleaning that her uncle could not forgive.' };
@@ -31,6 +32,10 @@ async function made(dir) {
   await atomicWriteJson(path.join(at, 'manuscript.json'), { id: 'ms-room', title: 'The Lamp Room', chapters: T.map((title, i) => ({ n: i + 1, title, file: `${String(i + 1).padStart(2, '0')}.md` })) });
   for (let n = 1; n <= 12; n++) { const f = k => F[(n * 3 + k) % F.length]; await fs.writeFile(path.join(at, `${String(n).padStart(2, '0')}.md`), [f(0), f(1), ...(KEY[n] ? [KEY[n]] : []), f(2), f(3), f(4)].join('\n\n') + '\n'); }
   await book(dir, 'harbour', 'The Harbour', 'A. Keeper', 24); await book(dir, 'island', 'The Island', 'A. Keeper', 7);
+  for (const [n, agent, note] of [[3, 'codex', 'The first time that the oil is counted twice.'], [9, 'antigravity', 'He says “we” here, and never again.'], [12, 'claude', 'The keeper does it himself, and the sentence hides it behind “was”.']]) {
+    const [{ id: target, text }] = JSON.parse(await fs.readFile(path.join(dir, 'books/w-harbour/text', `${String(n).padStart(3, '0')}.json`), 'utf8')).blocks;
+    await proposeNote(dir, agent, { target, textId: `t-harbour-${n}`, workId: 'w-harbour', quote: text.split(/(?<=[.,]) /)[0], note, source: 'external-mcp' });
+  }
   const srv = await startServer({ archiveDir: dir, port: 0 }), headers = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
   const call = async (method, url, body) => (await fetch(`http://${srv.host}:${srv.port}${url}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) })).json();
   try {
@@ -44,7 +49,9 @@ async function made(dir) {
 }
 
 export default async ({ page, shot, place, base, headers }) => {
-  const kind = place.split('?')[1] || 'draft', running = kind === 'running', agent = KINDS[running ? 'draft' : kind][0];
+  const kind = place.split('?')[1] || 'draft', running = kind === 'running';
+  if (kind === 'notes') { await page.evaluate(() => { location.hash = '#proposed'; }); await page.locator('.proposed .ec.on').waitFor(); return; }
+  const agent = KINDS[running ? 'draft' : kind][0];
   const { errands } = await (await fetch(base + '/api/errands', { headers })).json(), { id } = errands.find((one) => one.agent === agent);
   if (running) await page.route('**/api/errands/' + id, async (route) => {
     const got = await route.fetch(), said = await got.json(), one = said.errand || said;
