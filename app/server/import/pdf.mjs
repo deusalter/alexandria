@@ -2278,19 +2278,30 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     }
     const counts = groups.map((lines) => {
       const asked = lines.slice(1).map((_, i) => i).filter((i) => !/[.!?:…؟۔।。！？：]["'”’)\]»」』）]*$/.test(lines[i].text) && !TOC_DOT_LEADER_RE.test(lines[i].text));
-      return { lines, asked, byHand: asked.filter((i) => endedByHand(lines, i, 4)).length };
+      return { lines, asked, byHand: asked.filter((i) => endedByHand(lines, i, 4)).length, capitals: asked.filter((i) => /^["'“‘«(]?\p{Lu}/u.test(lines[i + 1].text)).length };
     });
+    // Older verse begins each line with a capital, in the middle of a sentence too. Eight such lines tell; three do where
+    // the page had room for more words on them.
+    const mostly = (list) => sum(list, (c) => c.capitals) >= sum(list, (c) => c.asked.length) * 0.8;
+    const sum = (list, of) => list.reduce((n, c) => n + of(c), 0);
+    const roomLeft = (c) => {
+      const margin = colMargins.get(`${pg.page}:${c.lines[0].col}`);
+      return margin && c.asked.every((i) => c.lines[i].x0 + roomNeeded(c.lines[i], c.lines[i + 1], 4) < margin.end);
+    };
+    const together = counts.filter((c) => c.asked.length && mostly([c]));
+    const manyCapitals = sum(together, (c) => c.asked.length) >= 8 && mostly(counts);
+    const capital = (c) => (c.asked.length ? mostly([c]) && (c.asked.length >= 8 || manyCapitals || (c.asked.length >= 3 && roomLeft(c))) : manyCapitals && c.lines.length > 1);
     // Three lines tell little alone. Stanzas do together: most of them have a line that ends well before the longest line of
     // all, and some one that ends before the longest of its own. Paragraphs, quotations and text beside a picture do not.
     const small = counts.filter((c) => c.asked.length && c.asked.length < 6);
     const longest = Math.max(0, ...small.map((c) => widest(c.lines)));
     for (const c of small) c.free = c.asked.some((i) => roomNeeded(c.lines[i], c.lines[i + 1], 2) < longest);
     const free = small.filter((c) => c.free);
-    const sum = (list, of) => list.reduce((n, c) => n + of(c), 0);
-    const stanzas = free.length > 1 && free.length >= small.length * 0.6 && sum(free, (c) => c.asked.filter((i) => endedByHand(c.lines, i)).length) >= sum(free, (c) => c.asked.length) * 0.1;
+    const stanzas = free.length > 1 && free.length >= small.length * 0.6 && sum(free, (c) => c.asked.filter((i) => endedByHand(c.lines, i)).length) >= sum(free, (c) => c.asked.length) * 0.2;
     for (const c of counts) {
-      const verse = c.asked.length >= 6 ? c.byHand >= Math.max(3, c.asked.length * 0.3) : stanzas && (c.free || !c.asked.length);
-      for (const line of c.lines) line.verse = verse && (c.asked.length >= 6 ? 'long' : 'stanza');
+      const old = capital(c);
+      const verse = old || (c.asked.length >= 6 ? c.byHand >= Math.max(3, c.asked.length * 0.4) : stanzas && (c.free || !c.asked.length));
+      for (const line of c.lines) line.verse = verse && (old ? 'capitals' : c.asked.length >= 6 ? 'long' : 'stanza');
       const margin = colMargins.get(`${pg.page}:${c.lines[0].col}`);
       if (margin && verse) margin.verse = true;
     }
@@ -2326,7 +2337,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     const breaks = lines.length - 1;
     const free = lines.slice(1).filter((_, i) => endedByHand(lines, i, 2)).length;
     const byHand = kind === 'p' && breaks > 0 && lines[0].scanLevel === undefined && !lines.some((l) => TOC_DOT_LEADER_RE.test(l.text)) && (
-      (lines.every((l) => l.verse || poems) && (poems || lines[0].verse === 'stanza' || free >= breaks * 0.25)) || (breaks > 1 && free >= breaks * 0.6));
+      (lines.every((l) => l.verse || poems) && (poems || lines[0].verse !== 'long' || free >= breaks * 0.25)) || (breaks > 1 && free >= breaks * 0.6 && lines.slice(1).filter((l) => /^\p{Ll}/u.test(l.text)).length < breaks * 0.5));
     const joined = joinLinesIntoParagraph(lines, documentHyphenWords, true, byHand);
     if (joined.text) {
       const left = Math.min(...lines.map((l) => l.x0));
@@ -2402,7 +2413,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const prevShort = prevMargin.right - prev.x1 > Math.max(bodyFontSize * 2.5, prevMargin.width * 0.22);
       if (gapBreak) {
         startNewParagraph = true;
-      } else if (line.verse && endedByHand([prev, line], 0)) {
+      } else if (line.verse && (line.verse === 'capitals' || endedByHand([prev, line], 0))) {
         startNewParagraph = false;
       } else if (isIndented && !prevEndedHyphen && (prevEndedTerminal || !startsLower)) {
         startNewParagraph = true;

@@ -56,6 +56,11 @@ try {
     assert.deepEqual(blocks[1].lines.map((l) => l.indent || 0), [0, 2, 0, 2]);
   });
 
+  await runner.check('a poem without stanzas keeps its lines, though all are about equally long', async () => {
+    const poem = ['The river that goes down beside the wall', 'Has never told the keeper where it went,', 'And he who wrote of it when he was young', 'Remembers now the colour of the stones', 'Below the bridge, and how the winter came', 'With snow on every roof and on the lamp', 'That burned for him who came along the road', 'From Whitby in the evening, with a horse', 'As old as he was, and the letters lay', 'Unopened in the bag beneath his coat', 'Until the bell had rung, and all the town', 'Came out to hear the story he had brought.'];
+    assert.deepEqual((await read(archive, typed([lines(poem)]))).blocks.map((b) => [b.kind, b.text]), [['verse', poem.join('\n')]]);
+  });
+
   await runner.check('prose in uneven lines, some of them longer than the others, is not verse', async () => {
     const words = PROSE.join(' ').split(/ +/), page = [], said = [];
     for (let p = 0, k = 0; p < 5; p++) {
