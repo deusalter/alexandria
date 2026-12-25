@@ -470,6 +470,18 @@ try {
     must((await open.locator('textarea').inputValue()).includes('The gate was open.') && /2024-05-04/.test(await open.innerText()), 'another paragraph is open, or the heading is not there when you write: ' + (await open.innerHTML()));
     await page.keyboard.press('Escape');
     must(read('2024-05-04.md') === file, 'the file was changed');
+    // Found, it says it once as well, and what it is called besides its date where it is called something.
+    const names = await page.evaluate(async () => {
+      const { calledOf } = await import('/ui/js/mind/daybook.js'), date = '2024-05-04';
+      return ['2024-05-04', '4 May 2024', 'Saturday 4 May 2024', 'The gate', ''].map(title => calledOf({ title, date })).concat(calledOf(undefined), calledOf({ title: 'No day' }));
+    });
+    must(JSON.stringify(names) === JSON.stringify(['', '', '', 'The gate', '', '', 'No day']), JSON.stringify(names));
+    await page.locator('.tool', { hasText: 'Search' }).click();
+    await page.getByRole('combobox', { name: 'Search' }).fill('gate was open');
+    const found = page.locator('[role=option]', { hasText: 'gate was open' });
+    await found.waitFor();
+    must((await found.innerText()).replace(/\s+/g, ' ').trim().endsWith('4 May 2024') && !(await found.innerText()).includes('2024-05'), 'found, it says: ' + (await found.innerText()));
+    await page.keyboard.press('Escape');
     // Moved in from Obsidian it is called what its heading says. Between two paragraphs, and at the foot of the window, it is what you pressed that opens.
     const many = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the third.`);
     put('2024-05-03.md', `---\nid: h-2024-05-03\ndate: 2024-05-03\ntitle: Friday 3 May 2024\n---\n\n# Friday 3 May 2024\n\n${many.join('\n\n')}\n`);

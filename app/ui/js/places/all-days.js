@@ -5,7 +5,7 @@ import { A, agentName, api, known, refresh } from '../archive.js';
 import { clock } from '../beside.js';
 import { h } from '../dom.js';
 import { daysHref, edge } from '../edge.js';
-import { iso, longDate } from '../mind/daybook.js';
+import { calledOf, iso, longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
@@ -21,7 +21,7 @@ export function named(f) {
   if (f.domain === 'note') return [stem, parts.slice(2, -1).join(' › ')];
   if (f.domain === 'memory') {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
-    return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
+    return [calledOf(m) || (day ? longDate(day) : stem), ''];
   }
   if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [/^\d+$/.test(stem) ? 'Chapter ' + Number(stem) : stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
   if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
