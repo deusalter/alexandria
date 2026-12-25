@@ -139,12 +139,18 @@ export function wroteIn(where, was, text) {
   while (a < most && was[a] === text[a]) a++;
   while (b < most - a && was.at(-1 - b) === text.at(-1 - b)) b++;
   const put = text.slice(a, text.length - b), ticked = /^[xX]$/.test(put) && text[a - 1] === '[' && text[a + 1] === ']';
-  if (/[\p{L}\p{N}]/u.test(put) && !ticked) store.set('last.note', { ...where, at: text.length - b });
+  if (!/[\p{L}\p{N}]/u.test(put) || ticked) return;
+  store.set('last.note', { ...where, at: text.length - b });
+  // What no copy of a day can tell the page in the evening (js/evening.js): that it was begun today, or that a page or more came into it at once.
+  const id = where.path || where.day, how = put.length > 1400 ? 'came' : was.trim() ? null : 'begun', now = Date.now();
+  if (how) store.set('notes.today', [...(store.get('notes.today', null) || []).filter(x => x.at > now - 864e5 && !(x.id === id && x.how === how)), { id, how, at: now }]);
 }
 /** The note you last wrote in has another name, or lies elsewhere. */
 export function lastWroteMoved(from, to) {
   const last = store.get('last.note', null), path = last?.path && newName(last.path, { from, to });
   if (path) store.set('last.note', { ...last, path });
+  const today = store.get('notes.today', null) || [], named = today.map(x => ({ ...x, id: newName(x.id, { from, to }) || x.id }));
+  if (named.some((x, i) => x.id !== today[i].id)) store.set('notes.today', named);
   const made = store.get('morning', null), note = made?.page?.note, now = note?.startsWith('note:') && newName(note.slice(5), { from, to }); // or it stands on the page of today (js/morning.js)
   if (now) store.set('morning', { ...made, page: { ...made.page, note: 'note:' + now } });
 }

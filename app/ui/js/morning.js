@@ -153,7 +153,7 @@ function inDraft() {
   let at = kept && kept.kind !== 'part' && kept.n === c.n ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length;
   if (at <= 0) at = body.length; // opened, and nothing written: where the words end
   const found = brokenAt(body, at) || brokenAt(body, body.length); // above the first words: where they end
-  return found && stopped(ms, c, { from: { ms: ms.id, body, at }, ...found });
+  return found && stopped(ms, c, { from: { ms: ms.id, n: c.n, body, at }, ...found });
 }
 const stopped = (ms, c, found) => ({ kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: c.title === found.words ? '' : partOf(c.title, ms.title), keys: ['last.studio', 'place.' + ms.id], mark: `${c.id} ${hash(found.words)}`, ...found });
 const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.lastEdited : d), '');
@@ -172,13 +172,14 @@ const OFF = /^[ \t]*(?:(?:(?:[-*+]|\d{1,9}[.)])[ \t]+\[[^\]\n]\]|\[\^[^\]\n]+\]:
 const OVER = /(?:^(?![ \t]*(?:[-*+>|]|\d{1,9}[.)])[ \t])[ \t]*\S.*\n)+[ \t]*(?:=+|-{3,})[ \t]*$/gm; // a heading with a line drawn under it
 const SEE = /(?<=[.!?…。！？"”)][ \t]*)(?:see(?: also)?|cf\.?):?[ \t]+(?:\[\[[^\]\n]*\]\](?:,|[ \t]|and)*)+\.?[ \t]*$/gim; // "See [[another note]]." after the last sentence only points somewhere
 const BUSY = /https?:|www\.|::|\{\{|<%|\$\$|<\/?[a-z]/i; // an address, a field, a formula
+/** _Italics_ of a note as *italics*, every letter in its place. */
+export const starred = s => s.replace(/(?<![\p{L}\p{N}_*\\])(_{1,3})(?=\S)([^_\n]+?)(?<=\S)\1(?![\p{L}\p{N}_])/gu, (_, m, words) => '*'.repeat(m.length) + words + '*'.repeat(m.length));
 /** Your own words in a text of yours, without marks, quotations, tasks and headings, and where a place in it is then. */
 export const yoursAt = (text, at = 0) => plainAt(...without(text, at, OFF));
 /** A passage of a note, as it stands there without its marks: the first that has some length and ends as a sentence does, or else a shorter one, or a line that has no full stop. '' if there is none. */
 export function passageIn(text) {
   const front = MARKUP[1][0], ended = [], other = [];
-  const plain = plainAt(text.replace(/\r\n?/g, '\n').replace(front, '').replace(OVER, '').replace(OFF, '').replace(SEE, '').replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '\n'))[0]
-    .replace(/(?<![\p{L}\p{N}_*\\])(_{1,3})(?=\S)([^_\n]+?)(?<=\S)\1(?![\p{L}\p{N}_])/gu, (_, m, words) => '*'.repeat(m.length) + words + '*'.repeat(m.length));
+  const plain = starred(plainAt(text.replace(/\r\n?/g, '\n').replace(front, '').replace(OVER, '').replace(OFF, '').replace(SEE, '').replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '\n'))[0]);
   for (const part of plain.split(/\n[ \t]*\n/)) {
     let words = '', wide = false; // lines broken by hand at a width are one paragraph; short ones are verse
     for (const line of part.split('\n').map(l => l.trim().replace(/(?:\s+#[^\s#]+)+$/, '')).filter(Boolean)) {
