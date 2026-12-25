@@ -55,7 +55,7 @@ html[data-theme=legenda] {
   --margin-w: 280px;
   --gutter: 44px;
   --title-size: 52px;
-  --title-weight: 400;
+  --title-weight: 400; --title-firm: .015em;
   --title-style: italic;
 
   --rule-w: 1px;
@@ -961,6 +961,8 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
 html[data-theme=legenda] .even, html[data-theme=legenda] body :not(.look, .look *) { font-variation-settings: "opsz" 13 !important; }
 
 /* People: no columns, so no rules between them */
-html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark) { display: none; }
+html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
 /* An open panel has an edge of its own there. */
 html[data-theme=legenda] .reading-host:has(> .page-panel:not([hidden])) .lg-rule-v.left { display: none; }
+/* How another place, or another light, comes: hatched in with crayon, from the left. */
+html[data-theme=legenda] .comes, html[data-theme=legenda][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 260px), transparent 0), repeating-linear-gradient(-56deg, #000 0 7px, transparent 8px 13px), linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 170px), transparent calc(var(--laid) * (100% + 260px))); --comes-by: add, intersect; }

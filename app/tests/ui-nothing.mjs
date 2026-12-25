@@ -56,6 +56,10 @@ try {
       await p.evaluate(() => window.AX.go('#human-memory/n/nope.md')); await p.waitForSelector('.nothing h1:has-text("This note is not here any more")'); await dry(p); await p.getByRole('link', { name: 'Back to the folder' }).waitFor();
       await p.evaluate(() => window.AX.go('#sources')); await dry(p); await wear(p, 'mordant', 'night'); await p.context().close();
     }),
+    runner.check('a very long name is read from its first word', async () => {
+      const p = await open('#days'); await dry(p); await p.evaluate(() => { document.querySelector('.nothing h1').textContent = 'The harbourmaster explained with considerable patience that nobody would keep the supply boat from landing'; });
+      const wrong = []; for (const theme of ALL_THEMES) { await wear(p, theme, 'day'); const s = await p.evaluate(() => [document.querySelector('.nothing h1'), document.querySelector('.nothing')].map((x) => x.getBoundingClientRect().top)); if (s[0] < s[1]) wrong.push(`${theme} ${s}`); } assert.deepEqual(wrong, []); await p.context().close();
+    }),
     runner.check('Settings: the drawing lies in the room below the lines, and goes where there is none', async () => {
       const p = await open('#settings/backup'); await dry(p); const where = () => p.evaluate(() => { const e = document.querySelector('.nothing.bare'); return [e.hidden, e.textContent, e.getBoundingClientRect().top - document.querySelector('.set-part').getBoundingClientRect().bottom]; });
       const [hidden, words, under] = await where(); assert.deepEqual([hidden, words], [false, '']); assert.ok(under > 0, `${under} below them`);

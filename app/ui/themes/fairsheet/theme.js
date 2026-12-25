@@ -86,8 +86,6 @@ function island(w, W, H, u) {
   return g;
 }
 
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('600 100px "STIX Two Text"', '0123456789')]).then(([m]) => m);
-
 /** Where the last row of islands leaves a square free stands the rose, and its bearings run out over the sheet. */
 function rose(el, books, { u, width }) {
   const stage = el.querySelector('.st-stage'), row = [...stage.querySelectorAll('.st-row')].at(-1); if (stage.querySelector('.fs-rose')) return;
@@ -139,7 +137,7 @@ kit.registerTheme({
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    day: kit.later(() => morning().then((m) => m.day)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // ── Library: an archipelago. A book is an island, larger for a longer one; its coast is drawn as far as you have read
     //    and pecked where you have not been, and the soundings off it are your notes. One nobody knows is only guessed at.
