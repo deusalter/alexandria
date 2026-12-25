@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+// Lucubration, the daybook: beside each day the moon as it truly stood that evening, and today's in the empty sky. Held to new and full moons that everybody could see.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { authenticateContext, createRunner, launchBrowser, patient, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-moon-'));
+// Two eclipses of the sun, two of the moon, a half moon growing and one waning: the moments are those of the almanacs, in universal time.
+const KNOWN = [['2024-04-08T18:21Z', 0], ['2026-08-12T17:37Z', 0], ['2025-03-14T06:55Z', 180], ['2025-09-07T18:09Z', 180], ['2024-04-15T19:13Z', 90], ['2024-05-01T11:27Z', 270], ['2000-01-06T18:14Z', 0], ['2000-01-21T04:40Z', 180]];
+const DAYS = { '2024-04-08': 0, '2024-04-15': 90, '2025-09-07': 180, '2024-05-01': 270 }, off = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+fs.mkdirSync(path.join(dir, 'memory/yours'), { recursive: true });
+for (const day of Object.keys(DAYS)) fs.writeFileSync(path.join(dir, `memory/yours/${day}-entry.md`), `---\nid: h-${day}\ndate: ${day}\ntitle: ${day}\nkind: journal\n---\n\nLooked up for a while.\n`);
+const srv = await startRealServer({ archiveDir: dir }), browser = await launchBrowser(), errors = [];
+const open = async (light, width = 1280, hash = '#human-memory') => {
+  const c = await browser.newContext({ viewport: { width, height: 800 }, reducedMotion: 'reduce', timezoneId: 'UTC' }); await authenticateContext(c, srv);
+  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=lucubration&light=${light}&nohint${hash}`); return p;
+};
+try {
+  await runner.check('the phase is right to a degree at new, half and full moons that are known', async () => {
+    const p = await open('night'), got = await p.evaluate(async (all) => { const { phase } = await import('/ui/themes/lucubration/moon.js'); return all.map(([t]) => phase(new Date(t))); }, KNOWN);
+    got.forEach((at, i) => assert.ok(off(at, KNOWN[i][1]) < 1, `${KNOWN[i]}: ${at}`)); await p.context().close();
+  });
+  await runner.check('a new moon is dark, a growing one is lit at the right, a full one all over, a waning one at the left', async () => {
+    const p = await open('night'), got = await p.evaluate(async () => {
+      const { NIGHT, paint } = await import('/ui/themes/lucubration/moon.js'), pen = Object.assign(document.createElement('canvas'), { width: 60, height: 60 }).getContext('2d'), side = (x) => { const d = pen.getImageData(x, 20, 12, 20).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i]; return s / (d.length / 4) > 120 ? 1 : 0; };
+      return [0, 90, 180, 270].map((at) => { paint(pen, 0, 60, at, NIGHT); return `${side(8)}${side(40)}`; });
+    }); assert.deepEqual(got, ['00', '01', '11', '10']); await p.context().close();
+  });
+  await Promise.all(['night', 'day'].map((light) => runner.check(`each day has the moon of its own evening, and the controls stay where they are (${light})`, async () => {
+    const p = await open(light); await p.waitForSelector('.luc-tonight canvas'); const got = await p.evaluate(() => [...document.querySelectorAll('.db-day')].map((d) => [d.dataset.date, d.querySelector('.luc-moon')?.dataset.at, d.classList.contains('today')]));
+    for (const [day, at] of got.filter((x) => !x[2])) assert.ok(off(+at, DAYS[day]) < 8, `${day}: ${at}`); assert.equal(got.length, 5); // by ten in the evening it has gone on for at most half a day
+    const now = await p.evaluate(async () => { const { phaseOf } = await import('/ui/themes/lucubration/moon.js'); return [document.querySelector('.luc-tonight').dataset.at, document.querySelector('.today .luc-moon').dataset.at, phaseOf(document.querySelector('.today').dataset.date).toFixed(1)]; }); assert.equal(new Set(now).size, 1, now.join());
+    const lies = await p.evaluate(() => {
+      const r = (e) => e.getBoundingClientRect(), meet = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom, words = (e) => { const x = document.createRange(); x.selectNodeContents(e); return r(x); }, big = r(document.querySelector('.luc-tonight'));
+      return { over: [...document.querySelectorAll('.db-date')].some((d) => [...d.querySelectorAll('b, span, button')].some((w) => meet(words(w), r(d.querySelector('.luc-moon'))))), under: [...document.querySelectorAll('.fe > *')].some((l) => meet(r(l), big)), beside: big.left > r(document.querySelector('.nt-leaf')).right && big.right < innerWidth && big.bottom < innerHeight, silent: [...document.querySelectorAll('.luc-moon, .luc-tonight')].every((e) => e.getAttribute('aria-hidden') === 'true' && getComputedStyle(e).pointerEvents === 'none') };
+    }); assert.deepEqual(lies, { over: false, under: false, beside: true, silent: true });
+    await p.locator('.fe .fe-year').last().click(); await p.waitForFunction(() => document.querySelector('.db').scrollTop > 0); await p.context().close();
+  })));
+  await runner.check('in a small window the moons stand after the dates, and the large one has no room; on other pages there are none', async () => {
+    const p = await open('night', 700); await p.waitForSelector('.luc-moon'); assert.equal(await p.locator('.luc-tonight').isVisible(), false);
+    assert.equal(await p.evaluate(() => [...document.querySelectorAll('.db-date')].every((d) => { const m = d.querySelector('.luc-moon').getBoundingClientRect(); return m.width > 10 && [...d.querySelectorAll('b, span')].every((w) => w.getBoundingClientRect().right <= m.left); })), true);
+    for (const at of ['marks', 'trash']) { await p.evaluate((at) => { location.hash = '#human-memory/' + at; }, at); await p.getByText(/No marks yet|trash is empty/i).waitFor(); assert.equal(await p.locator('.luc-moon, .luc-tonight').count(), 0, at); } await p.context().close();
+  });
+  await runner.check('no page had an error', () => assert.deepEqual(errors, []));
+} finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+process.exit(runner.finish() ? 1 : 0);
