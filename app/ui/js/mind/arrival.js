@@ -22,7 +22,7 @@ export function beginning(s, most, late = 0.45) {
 }
 
 /** How many letters of the note the others lead to, of a sentence that leads there, and of each day or note below: fewer where the page is lower. */
-const LETTERS = [[300, 150, 170], [240, 110, 110], [180, 80, 70]];
+const LETTERS = [[300, 150, 170], [240, 110, 110], [180, 80, 70], [150, 70, 45]];
 
 /** page, S: what movein.js knows, with its report. acts: { open(), again(), goOn() or null }. */
 export function arrival(page, S, { open, again, goOn }) {
@@ -56,7 +56,8 @@ export function arrival(page, S, { open, again, goOn }) {
   /** As much of each as lets all of them be seen at once; where that cannot be, the page scrolls. */
   function notes() {
     size = [main.clientWidth, main.clientHeight].join();
-    for (const most of [...LETTERS, LETTERS[0]]) {
+    for (const [i, most] of [...LETTERS, LETTERS[0]].entries()) {
+      main.classList.toggle('low', i === LETTERS.length - 1);
       main.replaceChildren(...pageOf(got, most));
       if (main.scrollHeight <= main.clientHeight + 1) break;
     }

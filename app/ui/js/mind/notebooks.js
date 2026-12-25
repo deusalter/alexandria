@@ -101,7 +101,8 @@ function asThick(books, page, shelf) {
   const mm = b => {
     const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1,
       high = Math.max(150, Math.min(560, (page.clientHeight - shelf.offsetTop) / u - 264)),
-      free = shelf.clientWidth / u - 112 - groups * 34 - (books.length > 10 ? 0 : high * 0.7) - books.length * (THIN + 3);
+      apart = parseFloat(getComputedStyle(page).getPropertyValue('--nb-apart')) || 34, // what a theme keeps between two groups
+      free = shelf.clientWidth / u - 112 - groups * apart - (books.length > 10 ? 0 : high * 0.7) - books.length * (THIN + 3);
     return (THIN + Math.min(120, Math.sqrt(b.bulk) * 0.7, (Math.max(0, free) * b.bulk) / all)) / ((1.02 * high) / 250);
   };
   for (const b of books) Object.defineProperty(b, 'spineMm', { get: () => mm(b), enumerable: true });
@@ -222,6 +223,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
         slip = h('span', { class: 'nb-slip', 'aria-hidden': 'true' }, may ? dots(may) : null, years.map(y => h('b', null, y)));
       if (cells) underName(el, slip);
       el.append(slip);
+      if (slip.matches('.end') && slip.offsetLeft < parseFloat(slip.style.getPropertyValue('--ends')) + 8) shelf.classList.add('nb-long');
       if (!cells) el.append(h('i', { class: 'nb-edge', 'aria-hidden': 'true', style: { '--sheets': Math.round(2 + Math.min(18, Math.sqrt(b.bulk) / 12)) } }));
     }
   }
@@ -288,9 +290,9 @@ function underName(el, slip) {
     at = range.getBoundingClientRect(),
     left = /^(start|left)$/.test(getComputedStyle(words[0].parentElement).textAlign);
   slip.classList.add('under');
-  if (box.width > box.height * 2.5) return slip.classList.add('end'); // a cell no higher than its line: at the end of it
+  if (box.width > box.height * 2.5) slip.classList.add('end'); // a cell hardly higher than its line: at the end of it
   slip.classList.toggle('left', left);
-  Object.assign(slip.style, { top: at.bottom - box.top + 'px', left: (left ? at.left : at.left + at.width / 2) - box.left + 'px' });
+  for (const [k, px] of [['--top', at.bottom - box.top], ['--left', (left ? at.left : at.left + at.width / 2) - box.left], ['--ends', at.right - box.left]]) slip.style.setProperty(k, px + 'px');
 }
 const READS = { none: 'nothing', some: 'some of it', all: 'all of it' },
   MARKS = { some: 'some', all: 'all' }; // three dots, in outline while it is not all

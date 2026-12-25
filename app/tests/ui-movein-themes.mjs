@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+// UI test: the two pages of moving in from Obsidian, in every theme. The years and the agents' dots of a folder lie on
+// nothing else, with eighteen folders of which one has a long name; what has come is seen at once, without scrolling.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+
+const THEMES = fs.readdirSync(new URL('../ui/themes', import.meta.url)).filter(n => fs.existsSync(new URL(`../ui/themes/${n}/theme.js`, import.meta.url)));
+const runner = createRunner();
+const errors = [];
+let srv = null,
+  browser = null;
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-vault-'));
+const FOLDERS = ['Archive', 'Attachments', 'Dreams', 'Garden', 'Handwriting', 'Inbox', 'Languages', 'Letters', 'Novel', 'People', 'Places', 'Projects', 'Quotations', 'Reading in winter', 'Recipes', 'Tides', 'Walks', 'Work'];
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="#9ab"/></svg>';
+const note = (n, begins) => ({ path: `Places/${n}.md`, title: n, begins });
+const CAME = {
+  days: ['Fog until ten, then all at once the far side of the river. Sown today, in the shelter of the wall.', 'Sown today, in the shelter of the wall. The tide had turned before we were on the sand, and the whole way back we walked in our own steps.', 'Bread, twice. The second one better, and I do not know why. She said the mill was never finished.'].map((begins, i) => ({ id: 'me-' + i, date: `2026-12-${20 - i * 4}`, begins })),
+  linked: { ...note('The river', 'It comes down from the lake in two arms and is one river only from the mill on. Everything I have written about this town has it somewhere, even where I did not see it.'), count: 254, from: [['After the choir 18', 'The field ends where The river begins, or did.'], ['Under the north road 30', 'There is a gate there that opens on The river and nothing else.'], ['Under the second map 19', 'Everything we carried up from The river was wet for a week.']].map(([title, sentence]) => ({ path: `Places/${title}.md`, title, sentence })) },
+  picture: { path: 'Attachments/coast.svg', note: { path: 'Places/The river.md', title: 'The river' } },
+  latest: [note('Towards the second map 17', 'She said the mill was never finished; the wheel was brought and stood in the yard for forty years. The tide had turned before we were on the sand.')],
+};
+
+try {
+  FOLDERS.forEach((name, i) => {
+    for (let k = 0; k <= i % 5; k++) {
+      const at = path.join(vault, name, `${name} ${k}.md`),
+        day = Date.parse(`${2014 + ((i + k * 3) % 12)}-05-02T09:00:00Z`) / 1000;
+      fs.mkdirSync(path.dirname(at), { recursive: true });
+      fs.writeFileSync(at, 'Low water. '.repeat(1 + ((i * 37) % 200)) + '\n');
+      fs.utimesSync(at, day, day);
+    }
+  });
+  fs.mkdirSync(path.join(vault, '.obsidian'));
+  fs.writeFileSync(path.join(vault, '.obsidian/app.json'), '{}');
+  srv = await startRealServer();
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  let asked = 0; // a copy that is under way when you come, and done a moment later
+  const coming = r => r.fulfill({ json: asked++ ? { running: false, lastReport: { vaultPath: vault, copied: 254, notesImported: 251, daybookEntries: 3, attachments: 1, conflicts: [], errors: [], skipped: [{ path: '.obsidian', why: 'Obsidian configuration folder' }], unresolved: [{ path: 'Work/Work 0.md', link: '[[Nobody]]' }] } } : { running: true, done: 3, total: 9, folder: 'Tides' } });
+
+  for (const theme of THEMES) {
+    await runner.check(`${theme}: the years of a folder lie on nothing`, async () => {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}#human-memory/movein`);
+      await page.fill('.mv-where', vault);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.nb .nb-slip');
+      await page.click('.lib-do [data-key="may|*"]');
+      await page.click('.mind-menu >> text="all of it"');
+      let wrong = null;
+      await waitForCondition(async () => {
+        wrong = await page.evaluate(() => {
+          const box = x => x.getBoundingClientRect(),
+            words = el => {
+              const r = document.createRange();
+              r.selectNodeContents(el);
+              return r.getBoundingClientRect();
+            },
+            over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1,
+            seen = x => x.width && x.height;
+          const all = [...document.querySelectorAll('.nb [role=option]')],
+            slips = all.flatMap(o => [...o.querySelectorAll('.nb-slip > *')].map(x => ({ of: o.getAttribute('aria-label').split(',')[0], at: box(x) })).filter(x => seen(x.at)));
+          const leaves = all.flatMap(o => [...o.querySelectorAll('*')].filter(x => !x.closest('.nb-slip') && !x.children.length && x.textContent.trim())).map(x => ({ of: x.textContent, at: words(x) }));
+          // What a theme draws round its books or on top of them: a frame has nothing in it, so its four sides are what counts.
+          const frames = [...document.querySelectorAll('.nb .z-photo')].flatMap(x => {
+            const a = box(x),
+              w = parseFloat(getComputedStyle(x).borderTopWidth);
+            return [{ of: 'a frame', at: { left: a.left, right: a.right, top: a.top, bottom: a.top + w } }];
+          });
+          const tabs = [...document.querySelectorAll('.nb .lg-tabs i')].map(x => ({ of: 'a tab', at: box(x) }));
+          const shelf = box(document.querySelector('.nb .shelf'));
+          if (all.length < 19 && !document.querySelector('.nb .shelf[data-scrolls=true]')) return `${all.length} things`;
+          if (!slips.length) return 'no years';
+          for (const s of slips) {
+            const on = [...leaves, ...frames, ...tabs].find(x => over(s.at, x.at)) || slips.find(x => x !== s && over(s.at, x.at));
+            if (on) return `${s.of}: over ${on.of}`;
+            if (s.at.top < shelf.top - 8) return `${s.of}: above the shelf`;
+          }
+          return '';
+        });
+        return wrong === '';
+      }, 'the years').catch(() => {
+        throw new Error(wrong);
+      });
+    });
+
+    await runner.check(`${theme}: what has come is seen at once`, async () => {
+      asked = 0;
+      await page.route('**/api/notes/import/obsidian/progress*', coming);
+      await page.route('**/api/notes/import/obsidian/arrival*', r => r.fulfill({ json: CAME }));
+      await page.route('**/api/notes/raw*', r => r.fulfill({ contentType: 'image/svg+xml', body: SVG }));
+      await page.reload();
+      await page.waitForSelector('.ar .ar-under');
+      await page.evaluate(() => document.fonts.ready);
+      let now = '';
+      await waitForCondition(async () => {
+        now = await page.evaluate(() => {
+          const m = document.querySelector('.ar-main');
+          return m.scrollHeight <= m.clientHeight + 1 && m.querySelectorAll('.ar-one').length === 4 ? '' : `${m.scrollHeight} high in ${m.clientHeight}, ${m.querySelectorAll('.ar-one').length} below`;
+        });
+        return now === '';
+      }, 'the page').catch(() => {
+        throw new Error(now);
+      });
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+  }
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+  fs.rmSync(vault, { recursive: true, force: true });
+}
+process.exit(runner.finish() ? 1 : 0);
