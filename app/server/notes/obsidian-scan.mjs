@@ -16,6 +16,7 @@ import {
   notesRootDir,
 } from './index-db.mjs';
 import { templateFileName } from './templates.mjs';
+import { agesOf } from './vault-look.mjs';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
 const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
@@ -461,6 +462,7 @@ export async function walkVaultReadOnly(vaultPath) {
           ext,
           size: st.size,
           mtimeMs: Math.round(st.mtimeMs),
+          bornMs: Math.round(st.birthtimeMs || 0),
           isNote: NOTE_EXTS.has(ext),
           isMarkdown: MARKDOWN_EXTS.has(ext),
           kind: classifyExtension(ext),
@@ -967,7 +969,7 @@ export function templatePlaces(files, { day = '', vaultFiles = {} } = {}) {
     const name = templateFileName(f.stem);
     let dest = `${dir}/${name}.md`;
     for (let k = 1; taken.has(dest.toLowerCase()); k += 1) {
-      const which = [short(path.posix.basename(f.folder), 40), k > 1 ? k : null].filter(Boolean).join(', ');
+      const which = [f.folder ? short(templateFileName(path.posix.basename(f.folder)), 40) : '', k > 1 ? k : null].filter(Boolean).join(', ');
       dest = `${dir}/${short(name, 60)} (${which || 1}).md`;
     }
     put(f, dest);
@@ -1148,6 +1150,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let words = 0;
       let title = f.stem || f.name;
       let fmDate = null;
+      let opening = '';
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
 
@@ -1184,6 +1187,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
             words = parsed.words;
             templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
+            opening = parsed.opening;
             fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
             chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
           } else {
@@ -1213,6 +1217,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         words,
         title,
         fmDate,
+        opening,
         chapterOrder,
         templater,
       };
@@ -1232,7 +1237,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));
-  const holdsTemplates = (folder) => templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
+  const holdsTemplates = (folder) => ['templates', undefined].includes(chosenBefore.get(folder)) && templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
   const templateFiles = inspected.filter((f) => f.isMarkdown && holdsTemplates(f.folder));
   const places = templatePlaces(templateFiles, { day: templates.day, vaultFiles: vaultManifest });
   for (const f of inspected) {
@@ -1342,6 +1347,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       conflict: countConflict,
       suggest,
       allowAgents: false,
+      ...agesOf(directByFolder.get(fp) || []), // of what lies in it, not in a folder in it
     };
     if (suggest === 'manuscript' && chapters) {
       entry.chapters = chapters;

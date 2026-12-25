@@ -108,7 +108,7 @@ async function run() {
         id: 't-alpha-2',
         title: 'Second Harbour',
         blocks: [
-          'Another sighting of the white whale near the meridian.',
+          'Another sighting of the white whale near the meridian, off the Große Straße.',
           'Soundings showed twelve fathoms of pale water.',
         ],
       },
@@ -193,6 +193,20 @@ async function run() {
       fetch(url, { ...init, headers: { ...(init.headers || {}), 'X-Alexandria-Token': srv.token } });
 
     // 3. Unified search across all 6 public kinds + archive-wide counts + snippet pairs + exact block
+    await check('GET /api/search/places says where in a book the words stand, in its order', async () => {
+      const where = async (work, q) => (await authFetch(`${base}/api/search/places?work=${work}&q=${encodeURIComponent(q)}`)).json();
+      const whale = await where('w-alpha', 'white whale'), of = (id) => (x) => x[1].startsWith(id), last = await where('w-alpha', 'meridian'), either = await where('w-alpha', 'lantern meridian');
+      assert.deepEqual(whale.at.map((x) => x[1]).slice(0, 3), ['t-alpha-1:2', 't-alpha-1:3', 't-alpha-2:1']); assert.ok(whale.at.every((x) => of('t-alpha-')(x)), 'from another book');
+      assert.deepEqual(whale.chapters.map((c) => c.slice(1)).slice(0, 2), [['t-alpha-1', 'First Harbour'], ['t-alpha-2', 'Second Harbour']]);
+      const parts = whale.at.map((x) => x[0]); assert.ok(parts[0] > 0 && parts.every((p, i) => !i || p > parts[i - 1]) && parts[1] < whale.chapters[1][0] && parts[2] >= whale.chapters[1][0] && parts[2] < 1, parts.join());
+      assert.deepEqual(whale.at.map((x) => x[2]).slice(0, 3), [0, 0, 1]);
+      assert.ok(last.at.length === 1 && last.at[0][0] > parts[2], 'further on in the same paragraph is further on in the book');
+      assert.deepEqual((await where('w-alpha', 'Straße')).at.map((x) => x[1]), last.at.map((x) => x[1]), 'a letter the index keeps as it is');
+      assert.deepEqual((await where('w-alpha', 'Strasse')).at.map((x) => x[1]), last.at.map((x) => x[1]), 'typed as two letters');
+      assert.deepEqual(either.at.map((x) => x[1]), ['t-alpha-1:1', 't-alpha-2:1'], 'no paragraph has both: each that has one');
+      assert.deepEqual(await where('w-nobody', 'whale'), { at: [], chapters: [] }); assert.deepEqual((await where('w-alpha', '  ')).at, []); assert.deepEqual((await where('w-alpha', 'zeppelin')).at, []);
+    });
+
     await check('GET /api/search finds matches across books, notes, manuscripts, memories, linked notes, agents, and answers', async () => {
       const res = await authFetch(`${base}/api/search?q=${encodeURIComponent('"white whale"')}`);
       assert.equal(res.status, 200);
@@ -626,6 +640,28 @@ async function run() {
         assert.equal(seen.size, 90, `Expected 90 unique hits across offsets 1160..1249, got ${seen.size}`);
       } finally {
         await fs.rm(tmpPag, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('a book found by what it is about, by a note of yours about it, or by who wrote it says those words', async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-search-about-'));
+      try {
+        await ensureArchiveLayout(dir);
+        const book = (id, more) => atomicWriteJson(path.join(dir, 'books', id, 'meta.json'), { id, title: 'Long Quay', short: 'Quay', author: 'Ada Wick', year: 1901, ...more });
+        await book('w-quay', { subjects: ['Sea stories', 'Keeper, Lighthouse (Fictitious character) -- Fiction', 'Harbours in art'], note: 'My aunt gave me this one.\n\nThe binding -- an old one -- is loose.', passages: [{ id: 'p-1', text: 'Every bell has two voices.' }] });
+        await book('w-bare', { title: 'Nothing Said', author: 'Bo Marsh' });
+        const said = async (q) => (await searchArchive(dir, { q })).hits.map((h) => [h.id, h.snippetHtml, h.snippet.filter(([, is]) => is).map(([s]) => s).join('|')]);
+        assert.deepEqual(await said('fictitious'), [['w-quay', 'Keeper, Lighthouse (<mark>Fictitious</mark> character), Fiction', 'Fictitious']]);
+        assert.deepEqual(await said('harbours'), [['w-quay', '<mark>Harbours</mark> in art', 'Harbours']], 'the one that has the word, not the first');
+        assert.deepEqual(await said('sea lighthouse'), [['w-quay', '<mark>Sea</mark> stories', 'Sea']], 'words from two of them');
+        assert.match((await said('aunt'))[0][1], /My <mark>aunt<\/mark> gave me this one/);
+        assert.match((await said('loose'))[0][1], /-- an old one -- is <mark>loose/, 'your words as you wrote them');
+        assert.match((await said('voices'))[0][1], /two <mark>voices<\/mark>/);
+        assert.deepEqual(await said('wick'), [['w-quay', 'Ada <mark>Wick</mark>', 'Wick']]);
+        assert.deepEqual(await said('marsh'), [['w-bare', 'Bo <mark>Marsh</mark>', 'Marsh']]);
+        assert.deepEqual(await said('nothing'), [['w-bare', '<mark>Nothing</mark> Said', 'Nothing']]);
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
       }
     });
   } finally {
