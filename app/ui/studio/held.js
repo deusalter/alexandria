@@ -8,7 +8,7 @@ import { pieces } from './setting.js';
 function runs(text, seen, a, z) {
   const from = text.lastIndexOf('\n', a - 1) + 1, end = text.indexOf('\n', a), line = text.slice(from, end < 0 ? undefined : end), still = quiet(seen.slice(from, from + line.length)), off = new Set(), as = new Map();
   for (const p of pieces(line)) if (p.a) { for (let i = 0; i < p.a; i++) off.add(p.from + i).add(p.to - 1 - i); for (let i = p.from; i < p.to; i++) as.set(i, p.kind); }
-  const out = []; let now = '', kind = ''; const shut = () => { if (now) out.push(kind ? h(kind === 'em' ? 'em' : 'strong', null, now) : now); now = ''; };
+  const out = []; let now = '', kind = ''; const shut = () => { if (now) out.push(kind ? h(kind === 'em' ? 'em' : 'strong', null, kind === 'both' ? h('em', null, now) : now) : now); now = ''; };
   for (let i = a - from; i < Math.min(z - from, line.length); i++) { if (still[i] === '\0' || still[i] === '\u0001' || off.has(i)) continue; const k = as.get(i) || ''; if (k !== kind) { shut(); kind = k; } now += line[i] === '|' ? ' ' : line[i]; }
   shut(); return out;
 }

@@ -11,9 +11,9 @@ const LOOSE = [92, 78, 66, 56, 47, 40], GATHERED = [78, 66, 56, 50, 44, 40], SMA
 const BREAK = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/, DEF = /^\[\^[^\]\s]+\]:/, LEAD = /^\s*(#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)?/;
 const RULED = /^(?=.*\|)(?=.*-)[\s:|-]+$/, FROM_RIGHT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\ud83a]/;   // the line under the head of a table; letters that may run from the right
 const east = (c) => c >= 0x3040 && (c <= 0x30ff || (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff));   // written without spaces, and twice as wide
-const plain = (t) => t.replace(/\[\^[^\]\s]+\]|\*+|\\(?=[^\w\s])/g, ''), gone = (m) => '\u0001'.repeat(m.length);
+const plain = (t) => t.replace(/\\([^\w\s])|\[\^[^\]\s]+\]|\*+/g, '$1'), gone = (m) => '\u0001'.repeat(m.length);
 // Signs that are not read are \u0001 here, and your notes to yourself \0: they take no room, and every letter stays where it is counted from.
-export const quiet = (t) => !/[*[\\]/.test(t) ? t : t.replace(/\[([^[\]]*)\]\([^()\s]*\)/g, (m, said) => said ? '\u0001' + said + gone(m.slice(said.length + 1)) : m).replace(/\[\^[^\]\s]+\]|\*+|\\(?=[^\w\s])/g, gone);
+export const quiet = (t) => !/[*[\\]/.test(t) ? t : t.replace(/\[([^[\]]*)\]\([^()\s]*\)/g, (m, said) => said ? '\u0001' + said + gone(m.slice(said.length + 1)) : m).replace(/\\([^\w\s\u0001])|\[\^[^\]\s]+\]|\*+/g, (m, c) => c ? '\u0001' + c : gone(m));
 export const unsaid = (text) => text.replace(/<!--[\s\S]*?(?:-->|$)/g, (m) => '\0'.repeat(m.length));
 
 // The words of a chapter -> its pages: [{ from: where in the words it begins, lines: [{ in, words: [lengths], at, to: where they stand, kind }] }]
@@ -32,7 +32,7 @@ export function leaves(title, text) {
     let now = fresh(begins, { in: side + (!lead && open && !under ? 3 : 0), item }), x = now.in - side, start = from; over = !lead;
     const turn = (a) => { now.goes = true; now.to = a; put(now, start); now = fresh(a); x = 0; start = a; };
     const word = (n, a, wide) => {
-      while (n > most || (x && x + n > most)) { const part = wide > 1 || n > most ? Math.floor((most - x) / wide) * wide : 0; if (part > 0) { now.words.push(part); n -= part; a += part / wide; } turn(begins + a); }
+      while (n > most || (x && x + n > most)) { const part = wide > 1 || n > most ? Math.floor((most - x) / wide) * wide : 0; if (part > 0) { now.words.push(part); n -= part; for (let k = part / wide; k > 0; a++) if (words.charCodeAt(a) !== 1) k--; } turn(begins + a); }   // signs take no room
       if (n) { now.words.push(n); x += n + 1; }
     };
     const words = quiet(line.slice(lead.length)); let n = 0, a = 0, wide = 1;
@@ -147,7 +147,8 @@ export function laid(o) {
     if (p && closed() && open?.bunch !== p.bunch) { const { clientX, clientY } = e; clearTimeout(rest); rest = setTimeout(() => { if (!over || !el.isConnected) return; unfold(over); over = under({ clientX, clientY }) || over; show(); lift(over); }, 40); } show(); lift(p);   // a hand that only passes opens nothing
   });
   el.addEventListener('pointerleave', (e) => { hand = false; if (e.pointerType === 'touch') return; over = null; shut(); show(); lift(null); });
-  el.addEventListener('pointerdown', () => { hand = true; }); el.addEventListener('focus', () => { if (hand) return; unfold(set?.all[on]); show(); });   // what the hand has opened stays open under it el.addEventListener('blur', () => { fold(); choose(Math.max(0, yours)); lift(null); });
+  el.addEventListener('pointerdown', () => { hand = true; }); el.addEventListener('focus', () => { if (hand) return; unfold(set?.all[on]); show(); });   // what the hand has opened stays open under it
+  el.addEventListener('blur', () => { fold(); choose(Math.max(0, yours)); lift(null); });
   // By touch the first tap opens a gathering, and the next one goes to a page.
   el.addEventListener('click', (e) => { const p = under(e); hand = false; if (!p) return; if (e.pointerType === 'touch' && closed() && p.bunch.n > 1 && open?.bunch !== p.bunch) { over = null; choose(set.all.indexOf(p)); unfold(p); return; } o.open(p.c, p.p.from); });
   // Page after page, or up and down a chapter at a time.
