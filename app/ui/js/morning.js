@@ -5,7 +5,7 @@ import { sentences } from '../desk/sentences.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
-import { longDate } from './mind/daybook.js';
+import { longDate } from './mind/dates.js';
 import { stem, toNote } from './mind/folders.js';
 import { allKept } from './mind/keeping.js';
 import { workOf } from './mind/things.js';

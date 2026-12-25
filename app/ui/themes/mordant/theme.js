@@ -30,14 +30,14 @@ kit.registerTheme({
   id: 'mordant', name: 'Mordant', origin: '04-illuminated',
   tagline: 'Damp paper and a living plant; whose words they are is told by how they were printed.',
   conditions: ['day', 'night'], conditionNames: { day: 'the impression', night: 'the plate' },
-  epithets: { library: 'the bed', 'human-memory': 'the roots', 'agent-memory': 'the baths', discovery: 'the grafts', graph: 'the plant' },
+  epithets: { library: 'the bed', 'human-memory': 'the roots', discovery: 'the grafts', graph: 'the plant' },
   swatch: { ground: '#F3EDDD', leaf: '#F3EDDD', ink: '#24201C', accent: '#A93E19', chips: ['#F3EDDD', '#274764', '#A93E19'] },
   graph: 'cloisonne', outlines: true,
   reading: 'The book is set in type. Your words stand in relief, in earth ink, on the right. An agent’s words are white letters bitten out of its own ground: Prussian and stippled for Claude Code, green-black and ruled for Codex, madder and blotted for Antigravity. A dotted edge is an inference. On the shelf, what grows from a spine is how much you have marked it.',
   slots: {
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     shelf(el, ctx) { shelf(el, ctx); if (!ctx.plate) washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
-    ornament(el, ctx) { if (!['graph', 'agent-memory', 'library'].includes(ctx.surface)) washes(el); },
+    ornament(el, ctx) { if (!['graph', 'library'].includes(ctx.surface)) washes(el); },
     // Page furniture: one vine down the outside of your margin, a leaf at every note that stands in it.
     furniture(el, ctx) {
       const P = ctx.page; if (!P || !P.items || !P.right.offsetWidth) return; // no margin, no vine

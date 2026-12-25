@@ -86,14 +86,14 @@ function agents(host) {
   wide('While you write', writing);
   wide('Discoveries', discoveries);
   const closed = wide('Private', at => mayRead(at, () => readsAgain(own)));
-  wide('Sent', sent);
+  const went = wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
   api('GET', '/api/agents').then(found => {
     const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
     rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; });
     ownWindows(own, rows);
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
-  return closed.stop;
+  return () => { closed.stop(); went.stop(); };
 }
 
 // ---------- archive ----------

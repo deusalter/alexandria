@@ -17,6 +17,8 @@ import { hrefFor, replace } from '../router.js';
 
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
 const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agentName(agent));
+/** Whether it can be kept: a note stands in the margin of a book. */
+const stays = x => x.evidence.some(e => e.textId);
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
 const calls = n => h('span', { class: 'du-calls' }, n === 1 ? '1 call' : n + ' calls');
 const STANCE = { disagree: 'Disagrees', 'cannot-say': 'Cannot say', agree: 'Agrees' };
@@ -150,7 +152,7 @@ function one(page, id, chosenId, note) {
   }
 
   const decide = (p, said, state) => (follows = false, ask('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r), (spoken.textContent = ''), setTimeout(() => (spoken.textContent = DONE[state]), 20), takenAgain()), sorry));
-  const decideOn = state => chosen?.claim.evidence.length && !whole && chosen.claim.state !== state && decide(chosen, false, state);
+  const decideOn = state => chosen && stays(chosen.claim) && !whole && chosen.claim.state !== state && decide(chosen, false, state);
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
   onKey(['ArrowLeft'], () => turn(-1));
@@ -158,12 +160,12 @@ function one(page, id, chosenId, note) {
   onKey(['k', 'K'], () => decideOn('taken'));
   onKey(['x', 'X'], () => decideOn('left'));
 
-  const goOn = body => ask('POST', `/api/two/${id}/go-on`, body).then(r => {
+  // What you took meanwhile may have come first, without your reply in it: it is asked for once more, and only then shown.
+  const goOn = body => ask('POST', `/api/two/${id}/go-on`, body).then(r => ask('GET', '/api/two/' + encodeURIComponent(id)).catch(() => r)).then(r => {
     if (!page.isConnected) return; // you have gone elsewhere: the address is that page's
     askedId = null; chosen = null; follows = true; wholeQuestion = false;
     replace('#two/' + id);
     take(r);
-    fetchIt(); // what you took meanwhile may have come first, without your reply in it
   });
   const again = () => goOn({}).catch(sorry);
 
@@ -191,7 +193,7 @@ function one(page, id, chosenId, note) {
   const word = (p, by, text, bare) =>
     h('button', { type: 'button', class: 'du-say ' + (p === chosen ? 'mk-agent' + (bare ? ' mk-inferred' : '') : 'voice'), 'data-agent': by, 'aria-pressed': String(p === chosen), 'aria-description': agentName(by) + (by !== p.by && p.said ? ', ' + STANCE[p.said.stance] : ''), onclick: () => choose(p, { scroll: false }) }, h('span', null, text));
   /** For the ear: the words it rests on. The eye has the book for that. */
-  const heard = x => (x.evidence.length ? x.evidence.map(e => h('p', { class: 'sr-only' }, `“${e.quote}” ${e.title}`)) : h('p', { class: 'ec-none' }, 'No passage'));
+  const heard = x => x.evidence.map(e => h('p', { class: 'sr-only' }, `“${e.quote}” ${e.title}`));
   const point = p => {
     const isOn = p === chosen,
       other = c.two.find(x => x !== p.by),
@@ -200,12 +202,12 @@ function one(page, id, chosenId, note) {
     return h(
       'article',
       { class: 'du-point' + (isOn ? ' on' : ''), 'data-id': p.id, 'data-stance': p.said?.stance || 'none' },
-      h('div', { class: 'du-side ' + side(p.by), 'data-of': p.by }, word(p, p.by, p.claim.text, !p.claim.evidence.length), h('p', { class: 'du-by' }, name(p.by)), heard(p.claim), isOn && p.claim.evidence.length ? acts(p, p.claim, false) : null),
+      h('div', { class: 'du-side ' + side(p.by), 'data-of': p.by }, word(p, p.by, p.claim.text, !p.claim.evidence.length), h('p', { class: 'du-by' }, name(p.by)), heard(p.claim), isOn && stays(p.claim) ? acts(p, p.claim, false) : null),
       h(
         'div',
         { class: 'du-side said ' + side(other), 'data-of': other },
         p.said
-          ? [h('p', { class: 'du-stance' }, h('span', { class: 'du-by' }, name(other), ' '), STANCE[p.said.stance]), word(p, other, p.said.why, !p.said.evidence.length), heard(p.said), isOn && p.said.evidence.length ? acts(p, p.said, true) : null]
+          ? [h('p', { class: 'du-stance' }, h('span', { class: 'du-by' }, name(other), ' '), STANCE[p.said.stance]), word(p, other, p.said.why, !p.said.evidence.length), heard(p.said), isOn && stays(p.said) ? acts(p, p.said, true) : null]
           : read ? h('p', { class: 'du-stance' }, h('span', { class: 'du-by' }, name(other), ' '), 'Says nothing') : null,
       ),
     );
@@ -247,14 +249,16 @@ function one(page, id, chosenId, note) {
       read = head.querySelector('.du-q')?.scrollTop || 0,
       held = spread.contains(document.activeElement) && { of: document.activeElement.closest('[data-of]')?.dataset.of, id: document.activeElement.closest('.du-point')?.dataset.id, text: document.activeElement.textContent, say: document.activeElement.classList.contains('du-say') };
     const a = c.anchor || {},
+      agreed = round.points.length > 1 && round.points.every(p => p.said?.stance === 'agree'), // then it is said once, not beside every point
       earlier = t => t && h('button', { type: 'button', class: 'du-earlier mk-you', onclick: () => show(t.id) }, t.text);
     const asks = [
       h('div', { class: 'du-ask' }, earlier(round.before),
         h('h1', { class: 'du-q mk-you' + (round.asked.text.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : -1 }, round.asked.text),
         b('Whole question', () => { wholeQuestion = !wholeQuestion; draw(); }, 'du-more', { 'aria-pressed': String(wholeQuestion), hidden: true }),
-        a.quote ? h('a', { class: 'du-about mk-book', href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
+        a.quote ? h('a', { class: 'du-about ' + (/^(?:ms-|note:)/.test(a.ref || '') ? 'mk-you' : 'mk-book'), href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
         earlier(round.after)),
       ...c.two.map((x, i) => h('div', { class: 'du-who ' + 'lr'[i] }, name(x), standing(x, i))),
+      h('p', { class: 'du-all', hidden: !agreed }, 'Both agree'),
     ];
     // While they answer this is drawn many times. The question is not put there anew, or it would be read out each time.
     asks.forEach((part, i) => {
@@ -267,6 +271,7 @@ function one(page, id, chosenId, note) {
     if (wholeQuestion) head.querySelector('.du-q').scrollTop = read;
     fold();
     spread.classList.toggle('whole', whole);
+    spread.classList.toggle('agreed', agreed);
     middle.hidden = whole;
     rows.replaceChildren(
       ...(whole
@@ -278,7 +283,7 @@ function one(page, id, chosenId, note) {
       const p = held.id && [...rows.querySelectorAll('.du-point')].find(x => x.dataset.id === held.id)?.querySelector(`[data-of="${held.of}"]`);
       const same = p && (held.say ? p.querySelector('.du-say') : [...p.querySelectorAll('button')].find(x => x.textContent === held.text) || p.querySelector('.ec-acts button'));
       // What it stood on is gone: it stays with that point, else it goes to the question, never to the same button of another.
-      (same || p?.querySelector('.du-say') || (!held.id && [...head.querySelectorAll('button')].find(x => x.textContent === held.text)) || head.querySelector('h1')).focus({ preventScroll: true });
+      (same || p?.querySelector('.du-say') || (!held.id && [...head.querySelectorAll('button')].find(x => !x.hidden && x.textContent === held.text)) || head.querySelector('h1')).focus({ preventScroll: true });
     }
     const all = chosen ? passagesOf(chosen) : [],
       at = all[passage],
@@ -313,9 +318,16 @@ function one(page, id, chosenId, note) {
         next.classList.add('mid');
         return next;
       }
-      // Neither rests on a passage here: the books both had before them lie closed.
-      const its = [...new Set((round.asked.passages || []).map(p => wholeOf(p.ref)).filter(w => w?.anchorTexts))];
-      return closed({ side: 'l', label: 'What both had before them', things: its.map(spine), href: x => '#reader/' + x });
+      // Neither rests on a passage here. Your draft stays open at the words you asked about, and nothing is lifted out of it.
+      const { ref = '', quote = '' } = c.anchor || {};
+      if (ref.startsWith('ms-') && quote) {
+        const yours = leaf({ ref, quote: quote.split('\n')[0] }, 'l');
+        yours.classList.add('mid', 'rest');
+        return yours;
+      }
+      // The books both had before them lie closed.
+      const its = [...new Set((round.asked.passages || []).map(p => wholeOf(p.ref)).filter(Boolean))], isDraft = x => x.startsWith('ms-');
+      return closed({ side: 'l', label: 'What both had before them', things: its.map(w => (isDraft(w.id) ? { id: w.id, name: w.title } : spine(w))), href: x => (isDraft(x) ? hrefFor(ref.startsWith(x + '/') ? ref : x) : '#reader/' + x) });
     };
     book = lay();
     nth.textContent = `${passage + 1} of ${n}`;
@@ -338,7 +350,7 @@ function one(page, id, chosenId, note) {
   /** Whether there is more of the question than is shown. */
   function fold() {
     const q = head.querySelector('.du-q');
-    head.querySelector('.du-more').hidden = !wholeQuestion && q.scrollHeight <= q.clientHeight + 4;
+    head.querySelector('.du-more').hidden = !wholeQuestion && q.scrollHeight - q.clientHeight < parseFloat(getComputedStyle(q).fontSize) / 2; // in some faces a letter reaches a little past its line
   }
   function settle() {
     if (!spread.isConnected || !book) return;
