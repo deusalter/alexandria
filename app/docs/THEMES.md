@@ -129,6 +129,10 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 - **The graph frame** (`#graph-host`) lives outside the page and is not a theme's to style. What stands over it is: the line at its foot (`.gfoot`) and the card of what you chose (`.gc`), both on `--leaf`.
 - **Reading progress.** Set `ctx.page.onProgress = p => …` in the furniture slot instead of listening to the scroll. In the Studio the whole manuscript runs under the furniture: what you draw at a note goes into `ctx.page.layer`, which runs with the text, from `ctx.page.onNotes = () => …`, called whenever `ctx.page.notes()` have moved.
 
+### How a page comes
+
+Another place, another light and another theme are laid over what you saw in the theme's own manner: Mordant's runs over the paper like a wash, Habitus opens a lens, Fair Sheet is unrolled. It is one rule at the end of `theme.css`, a mask, `--comes` (and `--comes-by`, its `mask-composite`), for `.comes` and for `[data-moves=light]::view-transition-old(root)`, in which `--laid` runs from 0 to 1. At 0 nothing of the new page may be seen, and at 1 all of it. Between the two one edge, or a narrow band, goes over the page: never stripes or a pattern of light and dark over all of it, which hurts some eyes when day turns into night (Proof's dots stand only in the edge). How long it takes is not the theme's to say. `tests/ui-moves.mjs` holds each theme to this.
+
 ## 5. What a theme may not change
 
 - **Where navigation sits.** The bar is at the top: the six places by name, in this order, then Search, Ask and Settings at the right. A theme styles it; it does not move, hide, rename or reorder it.
