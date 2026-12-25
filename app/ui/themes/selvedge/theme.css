@@ -1001,3 +1001,4 @@ html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
 
 /* The names of places, before you type, are read at a glance: not in blackletter. */
 html[data-theme=selvedge] .alone .fi-name { font-family: var(--f-text); }
+html[data-theme=selvedge] .bring-row input { font-family: var(--f-text); }

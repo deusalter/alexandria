@@ -50,12 +50,12 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
   return { el, again: () => draw(), at(next) { here = next; tell(); place(); } };
 }
 
-/** A line in the same hand under what is chosen: a thread, a stem, a rule. It swells under the words of `under`, or where the line ends. size: how large the hand is. */
-export function handLine(el, name, { under = [], size = 2.1 } = {}, plain = false) {
-  const wait = !plain && coming('strand'); if (wait) { wait.then(() => el.isConnected && handLine(el, name, { under, size }), () => handLine(el, name, { under, size }, true)); return; }
+/** A line in the same hand under what is chosen: a thread, a stem, a rule. It swells under the words of `under`, or at the places `at` (parts of its length), or where the line ends. size: how large the hand is. */
+export function handLine(el, name, { under = [], at: places = null, size = 2.1 } = {}, plain = false) {
+  const wait = !plain && coming('strand'); if (wait) { const same = { under, at: places, size }; wait.then(() => el.isConnected && handLine(el, name, same), () => handLine(el, name, same, true)); return; }
   const svg = shape('svg', { 'aria-hidden': 'true' }), g = shape('g'); el.querySelector('svg')?.remove(); el.append(svg); const { left, width: W, height: H } = svg.getBoundingClientRect(); if (!W) return;
   const scale = parseFloat(getComputedStyle(el).getPropertyValue('--ax-scale')) || 1, u = Math.min(size, Math.max(1.1, W / scale / 70)) * scale, at = W - 16 * u, said = under.map(m => m.getBoundingClientRect()).map(r => [r.left - left, r.right - left]).filter(([a, b]) => a >= 0 && b <= W),
-    hits = said.length ? said.flatMap(([a, b]) => { const n = Math.max(1, Math.ceil((b - a) / (5 * u))); return Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n); }).sort((a, b) => a - b) : [at - 7 * u, at, at, at + 5 * u], dens = thickness(hits, 4 * u);
+    hits = places ? places.map(f => f * W) : said.length ? said.flatMap(([a, b]) => { const n = Math.max(1, Math.ceil((b - a) / (5 * u))); return Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n); }).sort((a, b) => a - b) : [at - 7 * u, at, at, at + 5 * u], dens = thickness(hits, 4 * u);
   g.setAttribute('transform', `translate(0 ${H / 2})`); svg.append(g);
   slot('strand', g, { from: 0, to: W, hits, half: x => Math.min(size > 2 ? 5 * u : 3.4 * u, 2.6 * u * Math.pow(dens(x), .62)), seed: seedOf(name), unit: u, kind: 'words', scale: u }, yarn);
 }
