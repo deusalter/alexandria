@@ -1089,3 +1089,6 @@ html[data-theme=tacet] .t-playhead-line::before {
 html[data-theme=tacet] { --f-sc: "Source Serif 4", serif; --rail-r: 10; }
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=tacet] .even { font-variation-settings: "opsz" 13; }
+
+/* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
+html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }

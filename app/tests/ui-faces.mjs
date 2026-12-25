@@ -22,8 +22,8 @@ await Promise.all([
         for (const at of ['.text-title', '.blk-h', '.lib-title', '.wait-name', '.gc-head h2', '.gc-name', '.rt-book']) { const e = box.querySelector(at); got.push({ theme, name, at, words: e.title || e.textContent, black: /Jacquard/.test(getComputedStyle(e).fontFamily) }); }
       }
       wear('selvedge', 'day'); box.innerHTML = '<h2 class="fi-title voice" data-agent="codex">ONE</h2><h2 class="fi-title voice" data-agent="codex" data-capitals>TWO</h2>'; const [one, two] = [...box.children].map((e) => getComputedStyle(e).fontFamily);
-      box.innerHTML = '<span class="rt-q"></span><span class="rt-book"></span><input class="rt-add"><input class="ev-new"><button class="ev-row ev-q"></button><div class="gd-names"><button data-kind="work"></button></div><div class="desk-days"><svg><g class="days-names"></g></svg></div>';
-      const small = ['.rt-q', '.rt-book', '.rt-add', '.ev-new', '.ev-q', '.gd-names button', '.days-names'].filter((at) => /Jacquard/.test(getComputedStyle(box.querySelector(at)).fontFamily));
+      box.innerHTML = '<span class="rt-q"></span><span class="rt-book"></span><input class="rt-add"><input class="ev-new"><button class="ev-row ev-q"></button><div class="gd-names"><button data-kind="work"></button></div><div class="desk-days"><svg><g class="days-names"></g></svg></div><h1 class="mn-day"></h1>';
+      const small = ['.rt-q', '.rt-book', '.rt-add', '.ev-new', '.ev-q', '.gd-names button', '.days-names', '.mn-day'].filter((at) => /Jacquard/.test(getComputedStyle(box.querySelector(at)).fontFamily));
       return { got, small, kept: one === two, wrong: ['AI في الأدب', 'NASA と月', 'A Tale', '1984', ''].filter((n) => capitals(n)['data-capitals'] !== null) };
     });
     equal(got.filter((x) => x.words !== x.name), [], 'the letters themselves are as they were'); equal(got.filter((x) => x.black && !x.name.startsWith('Inferno')).map((x) => [x.theme, x.at, x.name].join(' ')), [], 'capitals in black letter');

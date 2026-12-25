@@ -460,6 +460,42 @@ try {
     must((await find())[0] === '', 'coming back later, an old word stands in Find');
   });
 
+  await runner.check('an agent’s straight quotation marks are set as in a book, and yours stand as you typed them', async () => {
+    const answers = [{ agent: 'claude', text: "It's twelve fathoms." }];
+    items = [make(1, { title: "The bay's \"other\" shore", thesis: "It's a coast.", wrongIf: "If it isn't.", status: 'contested', response: { text: "It isn't." }, answers })];
+    await at('discovery/d-1');
+    await page.waitForSelector('.th-answer');
+    const said = await page.evaluate(() => ['.th-title', '.th-say p', '.th-doubt', '.th-reply', '.th-answer p'].map(s => document.querySelector(s).textContent));
+    const set = ['The bay’s “other” shore', 'It’s a coast.', 'If it isn’t.', "It isn't.", 'It’s twelve fathoms.'];
+    must(said.every((x, i) => x.endsWith(set[i])), `quotation marks: ${JSON.stringify(said)}`);
+  });
+
+  await runner.check('the points a thread ends in can be seen on both sheets, in every theme, by day and by night', async () => {
+    const faint = await page.evaluate(async () => {
+      const { wear, themeOrder } = await import('/ui/js/themes.js'), found = [];
+      const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+      const light = colour => {
+        pen.fillStyle = colour;
+        pen.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map(v => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+      };
+      for (const theme of themeOrder)
+        for (const by of ['day', 'night']) {
+          wear(theme, by);
+          const sheet = light(getComputedStyle(document.querySelector('.leaf.l')).backgroundColor);
+          for (const agent of ['claude', 'codex', 'antigravity']) {
+            document.querySelector('.join').dataset.agent = agent;
+            const point = light(getComputedStyle(document.querySelector('.threads circle')).fill);
+            const apart = Math.max(point, sheet) / Math.min(point, sheet);
+            if (apart < 3) found.push(`${theme} ${by} ${agent} ${apart.toFixed(2)}`);
+          }
+        }
+      return found;
+    });
+    must(!faint.length, faint.join(', '));
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

@@ -2,7 +2,7 @@
    and two agents who disagree are all drawn with it. docs/design/mind.md says why it looks as it does. */
 import { A, agentName } from '../archive.js';
 import { called } from '../byline.js';
-import { h } from '../dom.js';
+import { curly, h } from '../dom.js';
 import { hrefFor } from '../router.js';
 import { isNote, noteAsPage, noteWords, readNotes } from './note-leaf.js';
 
@@ -236,8 +236,8 @@ export const threads = () => svg('svg', { class: 'threads', 'aria-hidden': 'true
 export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const left = leaf(d.nodes[0], 'l'),
     right = leaf(d.nodes[1], 'r');
-  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis));
-  const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, d.wrongIf) : null;
+  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, curly(d.thesis)));
+  const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, curly(d.wrongIf)) : null;
   const sure =
     d.strength == null
       ? null
@@ -263,7 +263,7 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const middle = h(
     'div',
     { class: 'thought', onscroll: () => settle() },
-    d.title ? h('h1', { class: 'th-title' }, d.title) : null,
+    d.title ? h('h1', { class: 'th-title' }, curly(d.title)) : null,
     say,
     h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': d.agent }, agentName(d.agent)), sure),
     doubt,
