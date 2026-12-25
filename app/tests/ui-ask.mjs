@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { getConversation, handleSummon } from '../server/agents.mjs';
+import { addMemoryEntry } from '../server/memory/index.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -267,6 +268,12 @@ try {
     }
     await page.keyboard.press('Alt+n'); // a note of the Reader's
     must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'you were taken from your line');
+    // What agents have changed opens over the question, so the first Esc closes that and gives you your line back.
+    await page.keyboard.press('Alt+h');
+    await page.waitForFunction(() => document.activeElement.closest('#hand:not([hidden])'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('hand').hidden);
+    must((await line.count()) === 1 && (await writing()) && (await line.inputValue()) === 'Not sent yet', 'Esc closed the question under it, or did not give the line back');
     await line.fill('');
   });
 
@@ -618,6 +625,28 @@ try {
     await slip.waitFor({ state: 'detached' });
   });
 
+  await runner.check('an answer that says it forgot something, when nothing was, has it said beneath', async () => {
+    await card();
+    const forgets = id => `It is forgotten.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory: [{ action: 'withdraw', id }] })}\n\`\`\``;
+    next = { text: forgets('cl-h-99') };
+    await ask('Forget that.');
+    await page.locator('.dl-unforgotten', { hasText: 'Nothing was forgotten.' }).waitFor();
+    await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await card();
+    await page.locator('.dl-unforgotten').waitFor(); // and it is so the next time
+    const { by } = kept(asked.at(-1).threadId).turns.at(-1);
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'The harbour freezes in winter.' });
+    next = { text: forgets(id) };
+    await ask('Forget the harbour in winter.');
+    await page.waitForFunction(() => /Forget the harbour/.test(document.querySelector('.dl-said').textContent) && /It is forgotten/.test([...document.querySelectorAll('.dl-a')].at(-1).textContent));
+    await rests();
+    must(!(await page.locator('.dl-unforgotten').count()), 'what was forgotten is said not to be');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
   await runner.check('closed before a word had come, the answer still finds its paragraph', async () => {
     const block = await page.evaluate(() => {
       const last = [...document.querySelectorAll('p[data-block]')].at(-1);
@@ -835,6 +864,35 @@ try {
     await page.waitForSelector('.dl-out', { state: 'detached' });
     await page.keyboard.press('Escape');
     must((await page.locator('.dl-dock, .dlg').count()) === 0, 'something of it is still there');
+  });
+
+  await runner.check('with nothing chosen it is about the paragraph you see: not one that ends just under the top, but a long one you are in the middle of', async () => {
+    here = ['claude'];
+    const long = '# The Lamp Room\n\n' + Array.from({ length: 14 }, (_, i) => `Paragraph ${i + 1} begins. ` + 'The keeper trimmed the wick and wrote down the hour, and the hour before it. '.repeat(7)).join('\n\n');
+    const came = await fetch(srv.baseUrl + '/api/import', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'text/markdown', 'x-filename': 'lamp-room.md' }, body: long });
+    must(came.ok, await came.text());
+    await at('library');
+    const text = await page.waitForFunction(() => window.ALEXANDRIA?.texts.find(t => /lamp-room/.test(t.workId + t.id))?.id).then(x => x.jsonValue());
+    await at('reader/' + text);
+    await page.waitForSelector('.page-run [data-block]');
+    await page.evaluate(() => document.fonts.ready);
+    // The first paragraph of four lines and more with another after it, so far above that `left` of its height is in sight.
+    const about = async left => {
+      const ids = await page.evaluate(left => {
+        const run = document.querySelector('.page-run'), all = [...run.querySelectorAll('[data-block]')], tall = b => b.getBoundingClientRect().height, i = all.findIndex((b, i) => i > 1 && tall(b) > 150 && all[i + 1] && tall(all[i + 1]) > 110), b = all[i];
+        run.scrollTop += b.getBoundingClientRect().bottom - run.getBoundingClientRect().top - (left < 1 ? tall(b) * left : left);
+        return [b.dataset.block, all[i + 1].dataset.block];
+      }, left);
+      await page.waitForTimeout(200);
+      await page.locator('.tool', { hasText: 'Ask' }).click();
+      await page.waitForSelector('.dlg .asked, .page-run .asked');
+      const is = await page.evaluate(() => document.querySelector('.page-run .asked').closest('[data-block]').dataset.block);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      return ids.indexOf(is);
+    };
+    must((await about(68)) === 1, 'it took the one of which only the end is in sight');
+    must((await about(0.8)) === 0, 'it passed over the one you are in');
   });
 
   await runner.check('from a note it is about the note; a private one is opened to agents where you ask, and nothing beside it', async () => {

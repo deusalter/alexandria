@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   getNotesTree,
   listNotes,
@@ -14,6 +15,7 @@ import {
   getBacklinks,
   getOutgoingLinks,
   resolveLink,
+  listRows,
   listTags,
   listTasks,
   searchNotes,
@@ -35,6 +37,7 @@ import {
   registerPendingObsidianImport,
   releasePendingObsidianImport,
   recordObsidianImportFailure,
+  movedChapter,
 } from '../notes/obsidian.mjs';
 import {
   listTemplates,
@@ -66,7 +69,8 @@ export const routes = [
       const folder = query.get('folder') || '';
       const includeAttachments = parseBoolParam(query.get('includeAttachments'), true);
       const sync = parseBoolParam(query.get('sync'), false);
-      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync });
+      const forAgents = parseBoolParam(query.get('forAgents'), false);
+      const result = await getNotesTree(archiveDir, { folder, includeAttachments, sync, forAgents });
       sendJson(res, 200, result);
     },
   },
@@ -273,7 +277,16 @@ export const routes = [
       const from = query.get('from') || '';
       const sync = parseBoolParam(query.get('sync'), false);
       const result = await resolveLink(archiveDir, target, from, { sync });
-      sendJson(res, 200, result);
+      const meant = /^\.\.?\//.test(target) ? path.posix.join(path.posix.dirname(from), target) : target; // from where the link stands
+      const chapter = result.resolvedPath ? null : await movedChapter(archiveDir, meant).catch(() => null);
+      sendJson(res, 200, chapter ? { ...result, chapter } : result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/rows',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      sendJson(res, 200, await listRows(archiveDir, { made: parseBoolParam(query.get('made'), false) }));
     },
   },
   {

@@ -17,9 +17,12 @@ import {
 import { httpError } from '../http.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { asPutBack, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
+import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
+import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { wentTo } from '../written-over.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
 export const DEFAULT_KEEP_DAILY = 30;
@@ -442,12 +445,11 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     if (base.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript', title: `${msId} · order`, openRoute: `#studio/${msId}` };
     }
-    const chM = /^(\d+)/.exec(base);
-    const chKey = chM ? String(parseInt(chM[1], 10)).padStart(2, '0') : null;
+    const n = numberInName(base);
     return {
       domain: 'manuscript',
       title: `${msId} · ${stem}`,
-      openRoute: chKey ? `#studio/${msId}/${chKey}` : `#studio/${msId}`,
+      openRoute: n === null ? `#studio/${msId}` : `#studio/${msId}/${String(n).padStart(2, '0')}`,
     };
   }
   if (top === 'memory' && parts[1] === 'notes' && parts.length >= 3) {
@@ -478,7 +480,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     };
   }
   if (top === 'memory' && parts[1] === 'agents' && parts.length >= 3) {
-    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: `#agent-memory/${encodeURIComponent(parts[2])}` };
+    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: null };
   }
   if (top === 'discoveries') {
     const isDisc = base.toLowerCase().endsWith('.json') && base.toLowerCase() !== 'settings.json';
@@ -775,7 +777,7 @@ function wordPages(files) {
     if (!f || !f.words || f.referenceOnly) continue;
     const base = path.posix.basename(String(f.path || '')).toLowerCase();
     const isPage =
-      ['note', 'memory', 'annotations', 'agent-memory', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
+      ['note', 'memory', 'annotations', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
       (f.domain === 'manuscript' && base.endsWith('.md')) ||
       (f.domain === 'discovery' && /^d-.+\.json$/.test(base));
     if (isPage) pages.set(f.path, f.sha256);
@@ -965,6 +967,12 @@ export async function whatWasForgotten(archiveDir) {
   const then = await names();
   const forgetting = forgettingOf(await readForgotten(archiveDir));
   return { is: (day, p) => forgetting(day, p).length > 0, changed: async () => (await names()) !== then };
+}
+
+/** For those who read the days by themselves: gives a day as it is to be read, without what was forgotten since. */
+export async function dayReader(archiveDir) {
+  const forgetting = forgettingOf(await readForgotten(path.resolve(archiveDir)));
+  return (day) => withoutForgotten(day, forgetting);
 }
 
 /** One day or checkpoint, as `readAllSnapshotManifests` reads them, or null. */
@@ -1194,7 +1202,7 @@ export async function captureArchiveSnapshotUnlocked(
       return;
     }
 
-    if (st.size > MAX_SINGLE_OBJECT_BYTES && !isTextFileName(item.path)) {
+    if (st.size > MAX_SINGLE_OBJECT_BYTES && (!isTextFileName(item.path) || st.size > 32 * 1024 * 1024)) {
       const sha256 = await sha256FileStreaming(item.abs);
       filesHashed += 1;
       bytesRead += st.size;
@@ -1358,29 +1366,31 @@ async function pruneHistoryUnlocked(
   }
 
   const keepSet = new Set();
-  const seenDays = new Set();
+  const seenDays = new Set(); // as many as are kept one by one
+  const seenCopies = new Set(); // whose own copy is kept: a day you saved in the evening does not have what its morning had
   const seenWeeks = new Set();
   const seenMonths = new Set();
 
   for (let i = 0; i < manifests.length; i++) {
     const m = manifests[i];
     const mKey = m._fileName || `${m.id}.json`;
+    const dayKey = `${m.day}|${m.machineTag || ''}`;
     if (i === 0 || !m.auto || m.name) {
       keepSet.add(mKey);
-      seenDays.add(`${m.day}|${m.machineTag || ''}`);
+      if (i === 0 || seenDays.size < keepDaily) seenDays.add(m.day);
+      if (m.auto && !m.name) seenCopies.add(dayKey);
       seenWeeks.add(isoWeekKey(m.day));
       seenMonths.add(m.day.slice(0, 7));
       continue;
     }
-    const dayKey = `${m.day}|${m.machineTag || ''}`;
     const weekKey = isoWeekKey(m.day);
     const monthKey = m.day.slice(0, 7);
 
     // Keep per-computer day snapshots within the daily window; thin by ISO week and month beyond that.
-    const uniqueDayDates = new Set([...seenDays].map((k) => k.split('|')[0]));
-    if (uniqueDayDates.size < keepDaily || uniqueDayDates.has(m.day)) {
-      if (!seenDays.has(dayKey)) {
-        seenDays.add(dayKey);
+    if (seenDays.size < keepDaily || seenDays.has(m.day)) {
+      if (!seenCopies.has(dayKey)) {
+        seenCopies.add(dayKey);
+        seenDays.add(m.day);
         seenWeeks.add(weekKey);
         seenMonths.add(monthKey);
         keepSet.add(mKey);
@@ -1536,6 +1546,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     }
 
     const targetList = [...targets];
+    for (const t of targetList) wentTo(safeResolve(base, ...t.split('/'))); // nor may a copy be made from what is remembered of it
     const daysDir = historyDaysDir(base);
     const manifests = await readAllSnapshotManifests(base);
     await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
@@ -1872,12 +1883,12 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
   if (r.startsWith('ms-') && r.includes('/')) {
     const [msId, chStr] = r.split('/');
     const chNum = parseInt(chStr, 10);
-    const ch = chaptersOf(await manuscriptNow(base, msId, [], false)).find((c) => Number(c.n) === chNum);
+    const meta = await manuscriptNow(base, msId, [], false);
+    const ch = chaptersOf(meta).find((c) => Number(c.n) === chNum);
     if (ch) return chapterPath(msId, ch.file);
-    const msDir = safeResolve(base, 'manuscripts', msId);
-    const entries = await safeReadDir(msDir);
-    const match = entries.find((e) => e.isFile() && new RegExp(`^0*${chNum}(?:-.*)?\\.md$`, 'i').test(e.name));
-    if (match) return normalizePosix(`manuscripts/${msId}/${match.name}`);
+    // A file that you added has the number that the Studio shows, whatever it is called.
+    const yours = (await chapterFilesOf(base, msId, meta)).find((c) => c.n === chNum && c.file);
+    if (yours) return chapterPath(msId, yours.file);
     throw httpError(404, 'Manuscript chapter not found.');
   }
   if (r.startsWith('h-')) {
@@ -2284,8 +2295,7 @@ async function allocateRestoredSibling(dirAbs, baseName, dayTag, { domain = 'oth
   const ext = path.posix.extname(baseName);
   let stem = (ext ? baseName.slice(0, -ext.length) : baseName).normalize('NFC');
   if (domain === 'manuscript') {
-    const stripped = stem.replace(/^\d+[-_\s]*/, '').trim();
-    stem = stripped || 'chapter';
+    stem = stemBesideChapter(stem, 'earlier');
   }
   const tag = dayTag && /^\d{4}-\d{2}-\d{2}$/.test(dayTag) ? dayTag : 'restored';
   for (let n = 1; n <= 999; n++) {
@@ -2349,9 +2359,10 @@ async function assignFreshMemoryFrontmatterId(archiveDir, buf, dayTag) {
  * Bring back a single page from an earlier day/version.
  * NEVER overwrites what is there now without keeping it (in `.trash/`, manuscript versions, and a checkpoint).
  */
-export async function restorePageVersion(archiveDir, opts = {}) {
+export async function restorePageVersion(archiveDir, { noted = true, ...opts } = {}) {
   const done = await withHistoryLock(archiveDir, () => restorePageVersionUnlocked(archiveDir, opts));
-  await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(archiveDir)).catch(() => {});
+  // Whoever holds the turn of the marks notes it afterwards (`noted`): what the check puts back waits for that turn.
+  if (noted) await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(archiveDir)).catch(() => {});
   return done;
 }
 
@@ -2374,6 +2385,15 @@ async function relist(archiveDir, manifests, { relPath, chapter }, versionId) {
     if (same) break;
   }
   return from ? bringChapterBack(archiveDir, chapter.msId, { ...from, names: [...names], file }) : false;
+}
+
+/** In turn with whatever else writes this page. Marks in a book wait before that already (`routes/history.mjs`). */
+function inTurnOf(base, relPath, fn) {
+  const low = relPath.toLowerCase(), second = relPath.split('/')[1]; // the same file in other letters, on most computers
+  if (low.startsWith('manuscripts/') && isManuscriptId(second)) return withManuscriptLock(base, second, fn);
+  if (low.startsWith('memory/yours/')) return enqueueWrite(archiveQueueKey(base, 'memory::yours'), fn);
+  if (low.startsWith('memory/notes/')) return enqueueArchiveOp(base, fn);
+  return fn();
 }
 
 async function restorePageVersionUnlocked(
@@ -2448,7 +2468,16 @@ async function restorePageVersionUnlocked(
   await ensureDir(path.dirname(targetAbs));
   if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
   const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
-  await atomicWriteFile(targetAbs, back);
+  await inTurnOf(base, resolvedPath, async () => {
+    // What was saved while the page as it was then was looked for stays: it is newer than what you looked at.
+    const now = await safeReadBuf(targetAbs);
+    if (now ? !currentBuf?.equals(now) : currentBuf) {
+      const err = httpError(409, 'This page changed while an earlier day of it was brought back.');
+      err.currentRev = now ? contentRevision(now) : null;
+      throw err;
+    }
+    await atomicWriteFile(targetAbs, back);
+  });
   if (page.chapter && !page.chapter.now) {
     try {
       await relist(base, manifests, page, versionId);
@@ -2469,13 +2498,16 @@ async function restorePageVersionUnlocked(
   };
 }
 
-/** Days that have arrived since today's was made give up on the disk too what was forgotten. */
+/**
+ * What was forgotten goes on the disk too, without waiting for tomorrow's day: out of days that have arrived since today's
+ * was made, and kept copies that could not be removed then, because another program had them open.
+ */
 export async function finishForgettingNow(archiveDir) {
   const base = path.resolve(archiveDir);
   if (!(await readForgotten(base)).length) return;
   await withHistoryLock(base, async () => {
-    const manifests = await readAllSnapshotManifests(base);
-    if (manifests.some((m) => m._whole)) await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
+    const manifests = await readAllSnapshotManifests(base), records = await readForgotten(base);
+    if (manifests.some((m) => m._whole) || records.some((r) => r.files.length)) await finishForgetting(base, records, manifests, manifests._unreadable);
   });
 }
 

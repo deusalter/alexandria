@@ -112,6 +112,8 @@ export function dialogue(act) {
     foot.hidden = foot.childElementCount < (sendOff.hidden ? 2 : 1) || (!who.hidden && !!now.turns.length);
   }
   const button = (label, onclick, attrs) => h('button', { type: 'button', class: 'mbt', onclick, ...attrs }, label);
+  const forgets = m => m.action === 'withdraw' || m.action === 'retract';
+  const refusedToForget = t => (t.memoryRefused || []).some(forgets) && !(t.memoryUpdates || []).some(forgets);
   function answer(t) {
     const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
     bodies.set(t, body);
@@ -122,6 +124,8 @@ export function dialogue(act) {
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
       h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(t.by))),
       body,
+      // It may have said that it forgot something, and nothing came of it.
+      refusedToForget(t) ? h('p', { class: 'label dl-unforgotten' }, 'Nothing was forgotten.') : null,
       t.status === 'done' && (t.directives || []).length
         ? h(
             'div',
