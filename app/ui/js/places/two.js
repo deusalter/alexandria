@@ -5,6 +5,7 @@
    in the order it is heard: the claim, who made it, its passage, what the other says. */
 import { A, agentName } from '../archive.js';
 import { on } from '../bus.js';
+import { commandOf, heldKey, keyName } from '../commands.js';
 import { h } from '../dom.js';
 import { takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
@@ -159,12 +160,12 @@ function one(page, id, chosenId, note) {
   onKey(['k', 'K'], () => decideOn('taken'));
   onKey(['x', 'X'], () => decideOn('left'));
 
-  const goOn = body => ask('POST', `/api/two/${id}/go-on`, body).then(r => {
+  // What you took meanwhile may have come first, without your reply in it: it is asked for once more, and only then shown.
+  const goOn = body => ask('POST', `/api/two/${id}/go-on`, body).then(r => ask('GET', '/api/two/' + encodeURIComponent(id)).catch(() => r)).then(r => {
     if (!page.isConnected) return; // you have gone elsewhere: the address is that page's
     askedId = null; chosen = null; follows = true; wholeQuestion = false;
     replace('#two/' + id);
     take(r);
-    fetchIt(); // what you took meanwhile may have come first, without your reply in it
   });
   const again = () => goOn({}).catch(sorry);
 
@@ -223,7 +224,7 @@ function one(page, id, chosenId, note) {
     if (e.isComposing) return;
     if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); reply(); }
     if (e.key === 'Escape') { e.preventDefault(); writing(false); }
-    e.stopPropagation(); // the keys of the page are not for somebody writing
+    if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation(); // the keys of the page are not for somebody writing; Ctrl K and those held with Alt are
   });
   function writing(yes) {
     isWriting = yes;
@@ -282,7 +283,7 @@ function one(page, id, chosenId, note) {
       const p = held.id && [...rows.querySelectorAll('.du-point')].find(x => x.dataset.id === held.id)?.querySelector(`[data-of="${held.of}"]`);
       const same = p && (held.say ? p.querySelector('.du-say') : [...p.querySelectorAll('button')].find(x => x.textContent === held.text) || p.querySelector('.ec-acts button'));
       // What it stood on is gone: it stays with that point, else it goes to the question, never to the same button of another.
-      (same || p?.querySelector('.du-say') || (!held.id && [...head.querySelectorAll('button')].find(x => x.textContent === held.text)) || head.querySelector('h1')).focus({ preventScroll: true });
+      (same || p?.querySelector('.du-say') || (!held.id && [...head.querySelectorAll('button')].find(x => !x.hidden && x.textContent === held.text)) || head.querySelector('h1')).focus({ preventScroll: true });
     }
     const all = chosen ? passagesOf(chosen) : [],
       at = all[passage],

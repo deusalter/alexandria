@@ -545,9 +545,9 @@ export async function decideTwo(archiveDir, rawId, turnId, claimId, { state, sai
     if (state === 'taken') {
       const evidence = it.evidence.filter((e) => e.textId);
       if (!evidence.length) throw httpError(409, 'No passage stands behind this claim.');
-      // What the other holds against a claim goes with it; against an objection stands the claim.
-      const disputed = claim.said?.stance === 'disagree' ? (said ? { agent: turn.by, note: claim.text } : { agent: claim.said.by, note: claim.said.why }) : null;
-      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, disputed);
+      // What the other holds against a claim goes with it, and an objection says what it is against.
+      const with_ = claim.said?.stance !== 'disagree' ? {} : said ? { against: { agent: turn.by, note: claim.text } } : { disputed: { agent: claim.said.by, note: claim.said.why } };
+      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, with_);
     } else await letGoOfClaim(archiveDir, it);
     it.state = state;
     await saveThreadRecord(archiveDir, thread);

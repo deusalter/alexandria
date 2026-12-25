@@ -46,6 +46,7 @@ import {
   updateProject,
   updateResearchNote,
 } from '../scholar/notes.mjs';
+import { listForSearch } from '../scholar/for-search.mjs';
 import { describeLookup, lookupSource } from '../scholar/lookup.mjs';
 import {
   addTableSource,
@@ -460,6 +461,11 @@ export const routes = [
       const { sources, picker } = await listSourcesWithPicker(archiveDir, filter);
       sendJson(res, 200, { sources, picker });
     },
+  },
+  {
+    method: 'GET',
+    path: '/api/scholar/for-search',
+    async handler(_req, res, { archiveDir, sendJson }) { sendJson(res, 200, await listForSearch(archiveDir)); },
   },
   {
     method: 'POST',
