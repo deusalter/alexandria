@@ -1309,7 +1309,6 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
     isSceneBreakStyle,
     endsSection,
     isQuote,
-    quoted: Boolean(listInfo && style?.isQuote),
     listInfo,
     jc: jc || (style ? style.jc : null),
     isAllBold,
@@ -1319,6 +1318,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
     tokens,
     plainText,
     pictures,
+    quoted: Boolean(listInfo && style?.isQuote),
     textBoxNodes: sideEffects.textBoxNodes,
   };
 }
