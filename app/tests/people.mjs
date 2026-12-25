@@ -31,6 +31,10 @@ await check('every place a name stands is counted, whatever slant or ending it h
 await check('a word of every day that is a name too is counted only where it is the name', () => {
   const at = line(cast(STORY), 'Will').at['02'].map((a) => STORY[1].slice(a, a + 9)); equal(at, ['Will said', 'Will was ', 'Will who ', 'Will!” sa', 'Will said'].filter((w) => w !== 'Will!” sa'), 'not “Will he”, not “Will the”');
 });
+await check('a word of every day that ends a name belongs to it, and one that only follows it now and then does not', () => {
+  const c = cast(['The lamp stood on the table by the door, and the bread lay on a plate under the window near the stove. She went into the Glass Room. The room was cold. In the Glass Room nobody spoke, and Ruan left the Glass Room at noon. Ruan’s room was small. A glass stood there.', 'Then Ruan came back to the Glass Room. “Ruan Sailed” was the name of a song, and Ruan sang it. Ruan laughed.']);
+  equal(names(c, 'places'), ['The Glass Room'], 'places'); equal(names(c, 'people'), ['Ruan'], 'people'); equal(line(c, 'The Glass Room').count, 4, 'counted');
+});
 await check('days, nations and any Frenchman are nobody', () => { const all = cast(STORY).lines.flatMap((l) => [l.name, ...l.also]).join(' '); ok(!/Tuesday|English|Frenchman|Where|Then|Nobody/.test(all), all); });
 await check('where the text does not settle whether two are one, it is offered', () => {
   const t = 'Henry said so. Then Henry left, and Clerval said no. “My dear Clerval,” said Henry. It was Henry Clerval who came, and Henry Clerval who went. After that Clerval said it was Clerval.', c = cast([t, t, t]); equal(c.perhaps, [['Henry', 'Clerval']], 'offered'); equal([line(c, 'Henry').also, line(c, 'Clerval').also], [['Henry Clerval'], []], 'not joined');

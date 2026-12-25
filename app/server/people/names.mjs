@@ -81,10 +81,11 @@ const add = (map, key, n = 1) => map.set(key, (map.get(key) || 0) + n), into = (
 // ---- every run of words that is written like a name, and how it is used ----
 function phrases(chapters) {
   const { tongues, places } = theWorld(), words = new Map(); let total = 0, articles = 0, capitals = 0;
-  const of = (key) => { let s = words.get(key); if (!s) words.set(key, s = { mid: 0, begin: 0, low: 0, det: 0, one: 0, adj: 0, said: 0, after: 0, titled: 0, from: null }); return s; };
+  const of = (key) => { let s = words.get(key); if (!s) words.set(key, s = { then: null, mid: 0, begin: 0, low: 0, det: 0, one: 0, adj: 0, said: 0, after: 0, titled: 0, from: null }); return s; };
   for (const { words: t } of chapters) { total += t.length;
     for (let i = 0; i < t.length; i++) {
       const w = t[i], s = of(w.key), p = w.next ? t[i - 1] : null, q = t[i + 1]?.next ? t[i + 1] : null; if (p && !p.cap && A_WORD.has(p.key)) { articles++; if (w.cap) capitals++; } if (w.caps) continue; if (!w.cap) { s.low++; continue; } if (w.begins) s.begin++; else s.mid++;
+      if (q?.cap && !q.caps && !w.own) add(s.then ||= new Map(), q.key);
       if (w.elided) s.det++; if (p) { if (TITLES.has(p.key) && p.cap) s.titled++; if (/^(?:nach|in|aus|von|bis|bei|über)$/.test(p.key)) (s.from ||= new Set()).add(p.key); if (A_WORD.has(p.key)) s.det++; else if (!p.cap && p.next && /(?:e|en|em|er|es)$/.test(p.key) && A_WORD.has(t[i - 2]?.key)) s.after++; if (ONE_OF.has(p.key)) s.one++; }
       if (q && !q.cap && !w.own && !GOES_ON.has(q.key) && !SAID.has(q.key)) s.adj++; if (!w.begins && ((p && SAID.has(p.key)) || (q && !w.own && SAID.has(q.key)))) s.said++;
     } }
@@ -100,12 +101,14 @@ function phrases(chapters) {
     else if (share < .72) is = !nouns && s.mid > 3 && s.said > 1 && s.det / s.mid < .25 ? 'risky' : '';
     known.set(key, is); return is;
   };
+  // The Glass Room: a word of every day that nearly always stands behind this one, with its capital, is the end of the name.
+  const ends = (a, b) => { const s = of(a), n = s.then?.get(b) || 0; return !nouns && n > 2 && n / (s.mid + s.begin) > .8 && b.length > 2 && !NOBODY.has(b) && !tongues.has(b); };
   const found = new Map();
   for (const { words: t } of chapters) for (let i = 0; i < t.length; i++) {
     const w = t[i], n = t[i + 1]; if (!w.cap || w.caps) continue; const goes = !!n?.next && n.cap && !n.caps, titled = goes && TITLES.has(w.key) && !NOBODY.has(n.key) && !(nouns && common(n.key)), before = goes && BEFORE.has(w.key) && !!judge(n.key);
     let is = judge(w.key); if (is === 'risky' && w.begins && !(goes && judge(n.key) === 'yes')) is = ''; if (!is && !titled && !before) continue;
     let j = i + 1; for (;;) {
-      const x = t[j]; if (!x?.next || x.caps) break; if (x.cap) { if (judge(x.key) || PLACE_WORDS.has(x.key) || (titled && j === i + 1)) { j++; continue; } break; }
+      const x = t[j]; if (!x?.next || x.caps) break; if (x.cap) { if (judge(x.key) || PLACE_WORDS.has(x.key) || (titled && j === i + 1) || ends(t[j - 1].key, x.key)) { j++; continue; } break; }
       if (!LINKS.has(x.key) || (x.key === 'of' && !OF_WHAT.has(t[j - 1].key))) break; let y = j + 1; if (t[y]?.next && !t[y].cap && (x.key === 'of' ? t[y].key === 'the' : LINKS.has(t[y].key))) y++; if (!(t[y]?.next && t[y].cap && !t[y].caps && judge(t[y].key))) break; j = y + 1;
     }
     const run = t.slice(i, j); if (run.length === 1 && (!is || BEFORE.has(w.key) || PLAIN.has(w.key))) continue;
