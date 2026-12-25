@@ -1010,6 +1010,36 @@ async function writeForgotten(archiveDir, r) {
   r.written = JSON.stringify(rec);
 }
 
+const ASIDE_RE = /^pre-history-restore-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z-/;
+/**
+ * Removes the forgotten pages among what was put aside when you went back to a whole day (`.trash/pre-history-restore-…/`,
+ * where each lies under its own path). What an interrupted going back may still put back stays until that has ended.
+ */
+async function forgetPutAside(archiveDir, records, done) {
+  const forgetting = forgettingOf(records), trash = safeResolve(archiveDir, '.trash'), there = await safeReadDir(trash);
+  const underway = there.filter((e) => e.isFile() && e.name.startsWith('.history-restore-in-progress-'));
+  const needed = String(await Promise.all(underway.map((e) => fs.readFile(path.join(trash, e.name), 'utf8').catch(() => ''))));
+  for (const e of there) {
+    const [, day, h, m, s, ms = '000'] = (e.isDirectory() && ASIDE_RE.exec(e.name)) || [];
+    if (!day) continue;
+    const dir = path.join(trash, e.name), at = `${day}T${h}:${m}:${s}.${ms}Z`;
+    for (const f of await fs.readdir(dir, { recursive: true, withFileTypes: true }).catch(() => [])) {
+      const abs = path.join(f.parentPath, f.name), page = normalizePosix(path.relative(dir, abs)), its = f.isFile() ? forgetting({ at }, page) : [];
+      if (!its.length) continue;
+      const st = await safeStat(abs);
+      try {
+        if (needed.includes(e.name)) throw new Error('It may still be put back.');
+        await fs.unlink(abs);
+        done.removedCopies += 1;
+        done.freedBytes += st?.size || 0;
+        for (let up = f.parentPath; up !== trash; up = path.dirname(up)) await fs.rmdir(up); // until one is not empty
+      } catch (err) {
+        if (err.code !== 'ENOENT' && await safeStat(abs)) done.stuck.push({ file: `.trash/${e.name}/${page}`, pages: its.flatMap((r) => r.pages) });
+      }
+    }
+  }
+}
+
 /**
  * Takes what was forgotten out of days from before that have it still, or again, and removes kept copies that could not be
  * removed then. manifests: the days that are on the disk now. unreadable: the names of those that cannot be read.
@@ -1075,6 +1105,7 @@ async function finishForgetting(archiveDir, records, manifests, unreadable = [])
     r.files = left;
     await writeForgotten(archiveDir, r);
   }
+  await forgetPutAside(archiveDir, records, done);
   return done;
 }
 
@@ -2569,6 +2600,7 @@ export async function finishForgettingNow(archiveDir) {
   await withHistoryLock(base, async () => {
     const manifests = await readAllSnapshotManifests(base), records = await readForgotten(base);
     if (manifests.some((m) => m._whole) || records.some((r) => r.files.length)) await finishForgetting(base, records, manifests, manifests._unreadable);
+    else await forgetPutAside(base, records, { removedCopies: 0, freedBytes: 0, stuck: [] });
   });
 }
 
