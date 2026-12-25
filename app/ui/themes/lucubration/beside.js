@@ -2,36 +2,38 @@
 // what stands on the page is another. Where there is no room there is none.
 import * as kit from '../../js/theme-kit.js';
 
-const LONG = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5, July: 6, August: 7, September: 8, October: 9, November: 10, December: 11 };
-const DAY = 864e5;
-/** How many days ago a row's date is: '25 December' is of this year, 'December 2025' is a whole month, of which the middle counts. null when it is no date. */
-export function daysAgo(said, now = new Date()) {
-  const [a, b] = said.trim().split(/\s+/), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const at = b in LONG ? new Date(now.getFullYear(), LONG[b], +a) : a in LONG ? new Date(+b, LONG[a], 15) : null;
-  return at && !isNaN(at) ? Math.max(0, Math.round((today - at) / DAY)) : null;
-}
-/** The rows of the page with the days they are old. A row without a date is of the same day as the one above it. */
-export function rowsOf(leaf, which) {
-  let last = null;
-  return [...leaf.querySelectorAll(which)].map((el) => { const said = el.querySelector('.fp-when')?.textContent; if (said) last = daysAgo(said); return { el, days: last }; });
+/** How many days ago a moment was, by your calendar: 0 is today. */
+export function daysAgo(ms, now = new Date()) {
+  const at = new Date(ms), day = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; return Math.max(0, day(now) - day(at));
 }
 
-/** which: the rows that are meant. draw(el, { w, h, u, night, rows }) draws them; it may give a function that is told of the row you point at, or null. */
-export function beside(main, which, draw) {
-  const page = main.querySelector('.nts'), leaf = page?.querySelector('.nt-leaf'), side = page?.querySelector('.nt-side'); if (!side) return;
-  const art = kit.h('div', { class: 'luc-beside', 'aria-hidden': 'true', style: { position: 'absolute', pointerEvents: 'none', overflow: 'clip' } }); let drawn = '', point = null, on = null;
-  const now = () => {
+/** which: the rows that are meant. times(rows): the moment of each in ms, from the archive, since a row says less than that; or null when they are not to be had.
+    draw(el, { w, h, u, night, rows, say }) draws them, { what, days } each, in turns: it yields wherever it may rest. say: what it tells of itself, once it is done. It may
+    give a function that is told the number of the row you point at, or null. */
+export function beside(main, which, times, draw) {
+  const page = main.querySelector('.nts'), leaf = page?.querySelector('.nt-leaf'), side = page?.querySelector('.nt-side'); if (!side || side.querySelector('.luc-beside')) return;
+  const art = kit.h('div', { class: 'luc-beside', 'aria-hidden': 'true', style: { position: 'absolute', pointerEvents: 'none', overflow: 'clip' } }); let drawn = '', point = null, on = null, asked = null, moments = null, turn = 0;
+  const none = () => { turn++; drawn = ''; point = on = null; art.hidden = true; delete art.dataset.stand; art.replaceChildren(); };
+  const now = async () => {
     if (!page.isConnected || !leaf.firstElementChild) return;
-    const u = kit.scale, a = leaf.getBoundingClientRect(), s = side.getBoundingClientRect(), p = page.getBoundingClientRect(), left = a.right + 1, w = Math.round(p.right - left), h = Math.round(p.bottom - a.top + 28 * u), rows = rowsOf(leaf, which), night = kit.state.light === 'night';
-    art.hidden = !s.width || w < 170 * u || h < 340 * u || !rows.length; if (art.hidden) { drawn = ''; point = null; art.replaceChildren(); return; }
+    const all = [...leaf.querySelectorAll(which)], names = all.map((r) => r.getAttribute('href') || r.querySelector('b').textContent), what = names.join('\n'); if (!all.length) return none();
+    if (what !== asked) { asked = what; moments = null; const got = await times(all).catch(() => null); if (asked !== what || !page.isConnected) return; if (!got) return none(); moments = got; }
+    if (!moments) return; // still on their way
+    const u = kit.scale, a = leaf.getBoundingClientRect(), s = side.getBoundingClientRect(), p = page.getBoundingClientRect(), left = a.right + 1, w = Math.round(p.right - left), h = Math.round(p.bottom - a.top + 28 * u), night = kit.state.light === 'night';
+    if (!s.width || w < 170 * u || h < 340 * u) return none();
     Object.assign(art.style, { left: left - s.left + 'px', top: p.bottom - h - s.top + 'px', width: w + 'px', height: h + 'px' });
-    const key = [w, h, u, night, ...rows.map((r) => r.days)].join(); if (key === drawn) return;
-    drawn = key; on = null; art.replaceChildren(); point = draw(art, { w, h, u, night, rows }) || null;
+    const rows = names.map((what, i) => ({ what, days: daysAgo(moments[i]) })), key = [w, h, u, night, what, ...rows.map((r) => r.days)].join(); if (key === drawn) return;
+    drawn = key; art.hidden = false; const mine = ++turn, el = kit.h('div', { style: { position: 'absolute', inset: 0 } }), say = {}, work = draw(el, { w, h, u, night, rows, say });
+    for (;;) { // a few milliseconds at a time, so that what you type or press meanwhile does not wait
+      const from = performance.now(); let step; do step = work.next(); while (!step.done && performance.now() - from < 8);
+      if (step.done) { on = null; point = step.value || null; art.replaceChildren(el); delete art.dataset.at; Object.assign(art.dataset, say); return; }
+      await new Promise((go) => setTimeout(go, 0)); if (mine !== turn || !page.isConnected) return;
+    }
   };
   let soon = 0; const again = () => { if (!soon) soon = requestAnimationFrame(() => { soon = 0; now(); }); };
-  const at = (e) => { const row = e.type === 'pointerleave' || e.type === 'focusout' ? null : e.target.closest?.(which); if (row === on || !point) return; on = row; point(row ? rowsOf(leaf, which).findIndex((r) => r.el === row) : null); };
+  const at = (e) => { const row = e.type === 'pointerleave' || e.type === 'focusout' ? null : e.target.closest?.(which); if (row === on || !point) return; on = row; const i = row ? [...leaf.querySelectorAll(which)].indexOf(row) : -1; point(i < 0 ? null : i); if (i < 0) delete art.dataset.at; else art.dataset.at = i; };
   for (const what of ['pointerover', 'pointerleave', 'focusin', 'focusout']) leaf.addEventListener(what, at);
   // They end with the page, which is all they hold.
-  const size = new ResizeObserver(again); size.observe(page); size.observe(leaf); new MutationObserver(again).observe(leaf, { childList: true, subtree: true });
+  const size = new ResizeObserver(again); size.observe(page); size.observe(leaf); new MutationObserver(() => { asked = null; again(); }).observe(leaf, { childList: true, subtree: true });
   side.append(art); now();
 }

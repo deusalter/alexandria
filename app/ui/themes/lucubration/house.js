@@ -1,7 +1,10 @@
 // A folder: a house with a window for each of its notes, in the order of the list from the top floor down. At night a window is as bright
 // and as warm as the note is new, and one nobody has touched for a year is shuttered. By day its blind is as far down as the note is
 // old. In the window of the note you point at somebody sits and reads.
+import { api } from '../../js/archive.js';
+import { toNote } from '../../js/mind/folders.js';
 import { drift, sheet } from '../../js/nothing.js';
+import * as kit from '../../js/theme-kit.js';
 import { beside } from './beside.js';
 
 const MOST = 600; // of more windows than these nobody finds one
@@ -54,9 +57,8 @@ function glass(pen, { x, sill, W, H }, { night, on, who, u }) {
 }
 const shine = (pen, { x, sill, W, H }, on) => { const R = W * 2.3, y = sill - H * .45, g = pen.createRadialGradient(x, y, W * .3, x, y, R); g.addColorStop(0, `rgba(244,158,76,${.34 * on})`); g.addColorStop(.4, `rgba(214,110,50,${.12 * on})`); g.addColorStop(1, 'rgba(150,70,34,0)'); pen.fillStyle = g; pen.fillRect(x - R, y - R, R * 2, R * 2); };
 
-function draw(el, { w, h, u, night, rows }) {
+function* draw(el, { w, h, u, night, rows, say }) {
   const some = rows.slice(0, MOST), B = build(some.length, { w, h, u }), { at, W, pitch, x0, wide, foot, low, eaves, roof } = B, pen = sheet(el, { w, h }), n = drift(17), on = some.map((r) => lit(r.days)), x1 = x0 + wide;
-  el.dataset.stand = on.map((v) => Math.round(v * 100)).join(',');
   // The town behind it.
   for (const [k, high, col] of night ? [[0, 210, 'rgba(25,25,54,.85)'], [1, 130, '#0e0f22']] : [[0, 210, 'rgba(214,207,192,.75)'], [1, 130, 'rgba(198,190,173,.9)']]) {
     pen.fillStyle = col; pen.beginPath(); pen.moveTo(0, h); for (let x = -40 * u, i = 0; x < w; i++) { const s = (64 + 60 * n(i * 3.7, k + 1)) * u, y = foot - high * u * (.62 + .6 * n(i * 5.3, k + 7)), p = s * .34; pen.lineTo(x, y); if (n(i, k + 11) > .3) { pen.lineTo(x + s * .24, y - p * .5); pen.lineTo(x + s * .24, y - p); pen.lineTo(x + s * .34, y - p); pen.lineTo(x + s * .34, y - p * .7); pen.lineTo(x + s / 2, y - p); } pen.lineTo(x + s, y); x += s; } pen.lineTo(w, h); pen.fill();
@@ -83,16 +85,23 @@ function draw(el, { w, h, u, night, rows }) {
   for (const k of [0, 1]) box(pen, dx - dw * (.72 + .14 * k), foot + k * 4 * u, dw * (1.44 + .28 * k), 4 * u, night ? ['#2a2948', '#211f3b'][k] : ['#efe8d8', '#d5cbb6'][k]);
   // The attic windows stand out of the roof.
   for (const q of at) if (q.top) { const t = q.sill - q.H, d = q.W * .17; box(pen, q.x - q.W / 2 - d, t - d, q.W + d * 2, q.H + d * 2.2, night ? '#262546' : '#ebe4d4'); pen.fillStyle = stone; pen.beginPath(); pen.moveTo(q.x - q.W * .82, t - d); pen.quadraticCurveTo(q.x, t - d - q.W * .78, q.x + q.W * .82, t - d); pen.fill(); pen.strokeStyle = shade; pen.lineWidth = u; pen.stroke(); }
-  if (night) { pen.save(); pen.globalCompositeOperation = 'lighter'; at.forEach((q, i) => on[i] && shine(pen, q, on[i])); pen.restore(); }
-  at.forEach((q, i) => glass(pen, q, { night, on: on[i], u }));
-  if (night) { pen.save(); pen.globalCompositeOperation = 'lighter'; at.forEach((q, i) => on[i] && shine(pen, q, on[i] * .3)); pen.restore(); }
+  if (night) { pen.save(); pen.globalCompositeOperation = 'lighter'; for (const [i, q] of at.entries()) if (on[i]) { shine(pen, q, on[i]); yield; } pen.restore(); }
+  for (const [i, q] of at.entries()) { glass(pen, q, { night, on: on[i], u }); yield; }
+  if (night) { pen.save(); pen.globalCompositeOperation = 'lighter'; for (const [i, q] of at.entries()) if (on[i]) { shine(pen, q, on[i] * .3); yield; } pen.restore(); }
   // The window of the note you point at.
   const hand = sheet(el, { w, h }, 'luc-at'); hand.canvas.style.position = 'absolute'; hand.canvas.style.inset = 0;
+  say.stand = on.map((v) => Math.round(v * 100)).join(',');
   return (i) => {
-    hand.clearRect(0, 0, w, h); const q = at[i]; if (i == null || !q) { delete el.dataset.at; return; }
-    el.dataset.at = i; if (night) { shine(hand, q, 1); shine(hand, q, .8); } glass(hand, q, { night, on: 1, who: true, u });
+    hand.clearRect(0, 0, w, h); const q = at[i]; if (i == null || !q) return;
+    if (night) { shine(hand, q, 1); shine(hand, q, .8); } glass(hand, q, { night, on: 1, who: true, u });
     if (W < 16 * u) { hand.strokeStyle = night ? '#ffd796' : '#b4472f'; hand.lineWidth = Math.max(1.6 * u, W * .05); hand.strokeRect(q.x - W * .57, q.sill - q.H - W * .07, W * 1.14, q.H + W * .1); }
   };
 }
 
-export const house = (main) => beside(main, 'a.fp-row', draw);
+/** When each was last written on, from the list the page itself is made of. */
+async function times(rows) {
+  const at = new Map(), folder = decodeURIComponent(kit.state.route.arg.slice(2)), need = rows.map((r) => r.getAttribute('href'));
+  for (let offset = 0, total = 1; offset < total && need.some((x) => !at.has(x)); offset += 200) { const got = await api('GET', '/api/notes/list?' + new URLSearchParams({ folder, sort: 'updated', limit: 200, offset })); total = got.total; for (const n of got.notes) at.set(toNote(n.path), n.mtimeMs); }
+  return need.every((x) => at.get(x)) ? need.map((x) => at.get(x)) : null;
+}
+export const house = (main) => beside(main, 'a.fp-row', times, draw);

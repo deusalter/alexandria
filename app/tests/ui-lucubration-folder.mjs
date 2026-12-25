@@ -10,9 +10,9 @@ const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex
 const put = (name, ago) => { const f = path.join(at, name + '.md'), t = new Date(Date.now() - ago * 864e5); fs.writeFileSync(f, `Some words on ${name}.\n`); fs.utimesSync(f, t, t); };
 fs.mkdirSync(at, { recursive: true }); AGES.forEach((ago, i) => put('EBDAC'[i] + ' note', ago)); fs.mkdirSync(path.join(dir, 'memory/notes/Empty'));
 const srv = await startRealServer({ archiveDir: dir }), browser = await launchBrowser(), errors = [];
-const open = async (light, width = 1280, folder = 'Harbours') => {
+const open = async (light, { width = 1280, day = null } = {}) => {
   const c = await browser.newContext({ viewport: { width, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
-  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=lucubration&light=${light}&nohint#human-memory/f/${folder}`); return p;
+  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); if (day) await p.clock.setFixedTime(new Date(day + 'T12:00:00')); await p.goto(`${srv.baseUrl}/ui/index.html?theme=lucubration&light=${light}&nohint#human-memory/f/${day || 'Harbours'}`); return p;
 };
 const until = (p, n) => p.waitForFunction((n) => (document.querySelector('.luc-beside')?.dataset.stand || '').split(',').filter(Boolean).length === n, n);
 const house = (p) => p.evaluate(() => ({ rows: [...document.querySelectorAll('a.fp-row b')].map((b) => b.textContent), lit: document.querySelector('.luc-beside').dataset.stand.split(',').map(Number), at: document.querySelector('.luc-beside').dataset.at ?? null }));
@@ -27,6 +27,11 @@ try {
     const lies = await p.evaluate(() => { const a = document.querySelector('.luc-beside'), r = a.getBoundingClientRect(); return [a.getAttribute('aria-hidden'), getComputedStyle(a).pointerEvents, r.left >= document.querySelector('.nt-leaf').getBoundingClientRect().right, r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth]; });
     assert.deepEqual(lies, ['true', 'none', true, true]); await p.context().close();
   })));
+  // On any day of the year: a row of last year says only its month.
+  for (const day of ['2026-12-28', '2027-01-01', '2027-01-02', '2027-03-01']) for (const ago of [0, 2, 5, 30, 400]) { const f = path.join(dir, 'memory/notes', day, `${ago} days.md`), t = new Date(day + 'T11:00:00'); t.setDate(t.getDate() - ago); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'Some words.\n'); fs.utimesSync(f, t, t); }
+  await Promise.all(['2026-12-28', '2027-01-01', '2027-01-02', '2027-03-01'].map((day) => runner.check(`with the clock at ${day} each window is as bright as its note is new`, async () => {
+    const p = await open('night', { day }); await until(p, 5); const { rows, lit } = await house(p); assert.deepEqual(rows, ['0 days', '2 days', '5 days', '30 days', '400 days']); assert.deepEqual(lit, [100, 81, 70, 42, 0]); await p.context().close();
+  })));
   await runner.check('the windows lie apart, inside the room and in the order of the list, for 1 to 600 notes', async () => {
     const p = await open('night'); const bad = await p.evaluate(async () => {
       const { build } = await import('/ui/themes/lucubration/house.js'), out = [];
@@ -37,8 +42,9 @@ try {
     }); assert.deepEqual(bad, []); await p.context().close();
   });
   await runner.check('in a small window there is no house; a note written elsewhere gets its window; an empty folder has none', async () => {
-    const p = await open('night', 700); await p.waitForSelector('a.fp-row'); await p.waitForFunction(() => document.querySelector('.luc-beside')?.hidden); await p.setViewportSize({ width: 1280, height: 800 }); await until(p, 5);
-    put('F note', 1); await until(p, 6); assert.equal((await house(p)).rows[1], 'F note'); await p.evaluate(() => { location.hash = '#human-memory/f/Empty'; }); await p.getByRole('heading', { name: 'Empty', exact: true }).waitFor(); await p.waitForFunction(() => { const a = document.querySelectorAll('.luc-beside'); return a.length === 1 && a[0].hidden; }); await p.context().close();
+    const p = await open('night', { width: 700 }); await p.waitForSelector('a.fp-row'); await p.waitForFunction(() => document.querySelector('.luc-beside')?.hidden); await p.setViewportSize({ width: 1280, height: 800 }); await until(p, 5);
+    put('F note', 1); await until(p, 6); assert.equal((await house(p)).rows[1], 'F note'); // and one that is written on again is bright again, though it keeps its place
+    const before = (await house(p)).lit[1]; put('F note', 0); await p.waitForFunction((was) => +document.querySelector('.luc-beside').dataset.stand.split(',')[document.querySelector('a.fp-row b').textContent === 'F note' ? 0 : 1] > was, before); await p.evaluate(() => { location.hash = '#human-memory/f/Empty'; }); await p.getByRole('heading', { name: 'Empty', exact: true }).waitFor(); await p.waitForFunction(() => { const a = document.querySelectorAll('.luc-beside'); return a.length === 1 && a[0].hidden; }); await p.context().close();
   });
   await runner.check('no page had an error', () => assert.deepEqual(errors, []));
 } finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
