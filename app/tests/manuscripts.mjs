@@ -8,6 +8,7 @@ import { performance } from 'node:perf_hooks';
 import { startServer } from '../server/index.mjs';
 import { loadArchive } from '../server/archive.mjs';
 import { contentRevision } from '../server/fs-atomic.mjs';
+import { wordsIn } from '../ui/studio/count.js';
 import { MAX_DRAFT_BYTES, MAX_JSON_BYTES } from '../server/http.mjs';
 import {
   clearSittingState,
@@ -207,6 +208,16 @@ async function run() {
       assert.equal(cleared.json.manuscript.targetWords, null);
       assert.equal(cleared.json.manuscript.dayTarget, null);
       assert.equal(cleared.json.manuscript.beside, null);
+    });
+
+    await check('a manuscript has as many words in the list, and in its versions, as the Studio says', async () => {
+      const id = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Counted' })).json.manuscript.id, dir = path.join(tmpArchive, 'manuscripts', id);
+      const text = '# Low Water\n\nThe tide — all of it — went out.[^1]\n\n***\n\n<!-- look this up -->\n\n- And in.\n\n[^1]: Twice a day.\n';
+      const save = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${id}/draft`, { base: {}, order: [{ n: 1, title: 'Low Water' }], texts: { '01': text } });
+      assert.equal(wordsIn(text), 14); assert.equal(save.json.words, 14, 'as it is saved');
+      await fs.writeFile(path.join(dir, 'Found.md'), 'One — two.\n\n***\n\nThree.\n');
+      const v = await api(srv.baseUrl, 'POST', `/api/manuscripts/${id}/versions`, { name: 'First' }); assert.equal(v.json.version.words, 17, 'in a version');
+      const listed = (await readArchive()).manuscripts.find((m) => m.id === id); assert.equal(listed.words, 17, 'in the list, with a file of your own'); assert.deepEqual(listed.chapters.map((c) => c.words), [14, 3]);
     });
 
     // 2. Verbatim bytes: CRLF, no final newline, trailing spaces, exact SHA-256 rev

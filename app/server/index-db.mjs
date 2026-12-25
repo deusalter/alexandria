@@ -9,6 +9,7 @@ import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mj
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { bare } from './bare.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
+import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
@@ -4209,7 +4210,7 @@ export class ArchiveIndex extends EventEmitter {
 
       if (matchedFile) usedMdFiles.add(matchedFile);
       const paragraphs = splitParagraphs(rawMarkdown);
-      const words = wordCount(paragraphs);
+      const words = wordsIn(rawMarkdown);
 
       chapters.push({
         id: chId,
@@ -4250,7 +4251,7 @@ export class ArchiveIndex extends EventEmitter {
         n: u.n,
         title: u.title,
         part: msRaw ? null : 1,
-        words: wordCount(paragraphs),
+        words: wordsIn(u.text),
         rev: u.rev,
         status: 'drafting',
         lastEdited: msStarted,
