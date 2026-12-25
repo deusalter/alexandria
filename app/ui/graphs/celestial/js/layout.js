@@ -4,11 +4,10 @@
 //   - it is a figure that its title asks for (engrave.js); its brightest stars stand where the figure has them, the first
 //     in its heart, and every other near the one it is most related to, inside the figure or close beside it.
 // Also derives: magnitudes, Bayer letters and constellation lines (a subset of REAL edges).
-import { layOut, stand, toSky, riverAt, TALL } from './plate.js';
+import { layOut, stand, riverOf, TALL } from './plate.js';
 import { figuresFor, insides, anchors, EXT, ACROSS } from './engrave.js';
 
 export const EPS = 23.44 * Math.PI / 180;
-const DEG = Math.PI / 180;
 export const GREEK = 'αβγδεζηθικλμνξοπρστυφχψω';
 export const TYPES = ['work', 'author', 'passage', 'note', 'memory', 'scene', 'character', 'motif', 'hypothesis', 'discovery'];
 export const KINDS = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
@@ -25,9 +24,7 @@ export function mulberry32(a) {
 
 // ---------------------------------------------------------------- small vector helpers
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 const hash01 = (i) => { let x = Math.imul((i | 0) ^ 0x2545f491, 0x9e3779b1); x ^= x >>> 15; x = Math.imul(x, 0x85ebca6b); x ^= x >>> 13; return (x >>> 0) / 4294967296; };
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 export const eclToEq = (v) => [v[0], v[1] * Math.cos(EPS) - v[2] * Math.sin(EPS), v[1] * Math.sin(EPS) + v[2] * Math.cos(EPS)];
 export const eqToEcl = (v) => [v[0], v[1] * Math.cos(EPS) + v[2] * Math.sin(EPS), -v[1] * Math.sin(EPS) + v[2] * Math.cos(EPS)];
 function expMap(c, e1, e2, u, v) {          // tangent offset (u, v) radians at centre c → unit vector
@@ -39,14 +36,14 @@ function expMap(c, e1, e2, u, v) {          // tangent offset (u, v) radians at 
 }
 
 // ---------------------------------------------------------------- the sky
-/** win: { w, h, us } the window it is laid out for; river: how wide the river of your notes is, or 0; measure: how wide a text
-    is, written one point high; foot: what lies over the lower left corner. */
-export function buildSky(A, N, seed, { win, river = 0, measure, foot }) {
+/** win: { w, h, us } the window it is laid out for; wide(): half the width of the river of your notes, or 0; measure: how wide a
+    text is, written one point high; foot: what lies over the lower left corner. */
+export function buildSky(A, N, seed, { win, wide = () => 0, measure, foot }) {
   const t0 = performance.now();
   const g = A.makeGraph({ nodes: N, seed });
   const T = A.graphToTyped(g);
   const n = g.nodes.length, E = T.edges.length / 2, C = g.clusters.length;
-  const per = win.h / TALL, stream = { half: river / per, at: (t, off = 0) => { const [x, y] = riverAt(t, win.w, win.h), [p, q] = riverAt(t + 0.004, win.w, win.h), l = Math.hypot(p - x, q - y); return toSky(x + ((q - y) / l) * off * river, y - ((p - x) / l) * off * river, per); }, long: win.w * 1.12 / per };
+  const per = win.h / TALL, river = wide(), stream = riverOf(win.w, win.h, river || win.h * 0.05, per);
   if (n === 0 || C === 0) {
     return {
       g, T, n: 0, E: 0, C: 0,

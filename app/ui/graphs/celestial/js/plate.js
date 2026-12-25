@@ -24,6 +24,12 @@ export function stand(dx, dy, per, tilt = 0) {
 
 /** The river: from the lower left to the upper right, a slow S. t from 0 to 1 goes from one edge of the window to the other. */
 export const riverAt = (t, w, h) => { const u = clamp(2 * t - 1, -1.2, 1.2); return [u * w * 0.53, -h * 0.31 * (1.5 * u - 0.5 * u * u * u)]; };
+/** The same on the sphere, for a window of w by h: half its width in radians, how long it is, and the direction at t from one
+    edge of the window to the other, `off` half widths beside its middle. */
+export function riverOf(w, h, wide, per = h / TALL) {
+  const at = (t, off = 0) => { const [x, y] = riverAt(t, w, h), [p, q] = riverAt(t + 0.004, w, h), l = hypot(p - x, q - y); return toSky(x + ((q - y) / l) * off * wide, y - ((p - x) / l) * off * wide, per); };
+  return { half: wide / per, long: (w * 1.13) / per, at };
+}
 const riverY = (x, w, h) => riverAt((x / (w * 0.53) + 1) / 2, w, h)[1];
 
 /** The lines of a name no wider than `wide`: as few as will do, and about as long as each other. A word is never cut. */

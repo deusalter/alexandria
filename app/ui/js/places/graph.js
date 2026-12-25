@@ -32,10 +32,11 @@ export const GRAPHS = {
   pixelfield: graph('pixelfield', 'Pixelfield'),
   planet: graph('planet', 'Planet'),
 };
-// Pixelfield has a plate for the night, and Murmuration an evening. They are opened as it is outside, and turn when they are told.
-for (const id of ['pixelfield', 'murmuration'])
+// Pixelfield and Uranographia have a plate for the day and one for the night, and Murmuration an evening. They are opened as it is
+// outside, and turn when they are told.
+for (const id of ['pixelfield', 'murmuration', 'celestial'])
   Object.assign(GRAPHS[id], {
-    url: () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : ''}`,
+    url: () => `graphs/${id}/index.html?embed=1&hosted=1${isNight() ? '&theme=night' : id === 'celestial' ? '&theme=day' : ''}`,
     told: () => G.post({ type: 'graph.control', op: 'late', on: isNight() }, id),
   });
 

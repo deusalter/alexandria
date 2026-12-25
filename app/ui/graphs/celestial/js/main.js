@@ -68,7 +68,7 @@ const PLATE = { w: window.innerWidth || 1280, h: window.innerHeight || 736 }; PL
 const NAME_FACE = '"IM Fell English SC"', TRACK = 0.13, faceWide = new Map();
 /** How wide a name is, one point high. */
 function nameWide(text) { if (!faceWide.has(text)) { ctx.font = `100px ${NAME_FACE}`; faceWide.set(text, ctx.measureText(text).width / 100 + TRACK * ([...text].length - 1)); } return faceWide.get(text); }
-const sky = buildSky(A, N, SEED, { win: PLATE, measure: nameWide, foot: HOSTED ? { w: 352, h: 34 } : { w: 0, h: 0 }, river: () => (mine.count ? PLATE.h * (0.05 + 0.026 * Math.min(1, mine.count / 240)) : 0) });
+const sky = buildSky(A, N, SEED, { win: PLATE, measure: nameWide, foot: HOSTED ? { w: 352, h: 34 } : { w: 0, h: 0 }, wide: () => (mine.count ? PLATE.h * (0.05 + 0.026 * Math.min(1, mine.count / 240)) : 0) });
 const { g, T, n, E, C, pos, comm } = sky;
 const curYr = new Date().getFullYear();
 const maxYr = Math.max(
@@ -175,6 +175,16 @@ const vE = edgeVAO(listE, stripE), vB = edgeVAO(listB, stripB);
 const vC = edgeVAO(listE.filter((e) => sky.edgeFlags[e] & 1), stripE);   // the lines of the constellations alone
 
 // graticule, equator, ecliptic (with its degree ladder)
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const qMul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const qAxis = (ax, ang) => { const s = Math.sin(ang / 2); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(ang / 2)]; };
+const qConj = (q) => [-q[0], -q[1], -q[2], q[3]];
+const qNorm = (q) => { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; };
+const qRot = (q, v) => { const u = [q[0], q[1], q[2]], t = cross3(u, v).map((x) => 2 * x), c = cross3(u, t); return [v[0] + q[3] * t[0] + c[0], v[1] + q[3] * t[1] + c[1], v[2] + q[3] * t[2] + c[2]]; };
+
+// the net of the sky: its pole stands above the window, and the hours fan out from there
 const lineSegs = [];
 const eq = (ra, dec) => [Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)];
 function addArc(pts, style) { for (let i = 0; i + 1 < pts.length; i++) lineSegs.push(pts[i], pts[i + 1], style); }
@@ -531,14 +541,6 @@ function resize() {
 resize();
 
 // ------------------------------------------------------------------------------------------ camera (quaternion: view → world)
-const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const norm3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-const qMul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
-const qAxis = (ax, ang) => { const s = Math.sin(ang / 2); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(ang / 2)]; };
-const qConj = (q) => [-q[0], -q[1], -q[2], q[3]];
-const qNorm = (q) => { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; };
-const qRot = (q, v) => { const u = [q[0], q[1], q[2]], t = cross3(u, v).map((x) => 2 * x), c = cross3(u, t); return [v[0] + q[3] * t[0] + c[0], v[1] + q[3] * t[1] + c[1], v[2] + q[3] * t[2] + c[2]]; };
 function qFromTo(u, v) {
   const d = dot3(u, v);
   if (d < -0.999999) { let ax = cross3([1, 0, 0], u); if (Math.hypot(...ax) < 1e-6) ax = cross3([0, 1, 0], u); return qAxis(norm3(ax), Math.PI); }
@@ -3901,6 +3903,7 @@ function bringPoints(pts, free, around = 0.25) {
   st.hostOff = [free.x + free.w / 2 - W / 2, H / 2 - (free.y + free.h / 2)];
   turnTo(q1, s1, 1.0, 0, st.hostOff.slice());
 }
+const PEN = { ink: '#1f3f78', halo: 'rgba(236, 226, 204, .9)', wash: true };   // your hand on paper: blue ink
 const joinApp = () => mine.join({
   graph: g, sched, pickLink, ink: () => made && [made.letters.ink, made.letters.halo],
   choose: (i) => { st.sel = i; st.focusCluster = i >= 0 ? comm[i] : -1; setFocus(i); },
@@ -3916,7 +3919,7 @@ const joinApp = () => mine.join({
 });
 basis(); projectAll();
 mine.place(milkyWay({
-  light: () => (made && !made.letters.dark ? made.letters : null),
+  light: () => (made ? (made.letters.dark ? null : made.letters) : st.theme === 1 ? PEN : null),
   sky, project, edge: thetaMax, bring: bringPoints,
   view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, ''].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
 }), { after: canvas, sched });
