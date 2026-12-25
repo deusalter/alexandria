@@ -78,7 +78,7 @@ export function mount(host, route, ctx) {
   // ---- names ----
   const st = () => view.state, now = () => section(st(), indexAt(st(), st().selection.main.head));
   const chapterNo = (i, state) => state.field(places).slice(0, i + 1).filter((e) => e.kind === 'chapter').length;
-  const generic = (i, state) => { const s = section(state, i); return s.kind === 'part' ? 'Part ' + (state.field(places).slice(0, i + 1).filter((e) => e.kind === 'part').length) : essay ? 'Untitled' : 'Chapter ' + chapterNo(i, state); };
+  const generic = (i, state) => { const s = section(state, i); return s.kind === 'part' ? 'Part ' + (state.field(places).slice(0, i + 1).filter((e) => e.kind === 'part').length) : essay ? (sections(state).filter((x) => x.kind === 'chapter').length === 1 && ms.title?.trim()) || 'Untitled' : 'Chapter ' + chapterNo(i, state); };
   const nameOf = (s, state = st()) => shownName(s.title) || generic(s.i, state);
   function over(i, state) { const s = section(state, i); if (essay || !s.title.trim()) return ''; const g = generic(i, state); return s.title.trim().toLowerCase() === g.toLowerCase() ? '' : g; }
 
