@@ -171,7 +171,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
 .read-foot.saying.tall { z-index: 24; } .read-foot.saying.tall .read-status { position: absolute; grid-area: auto; inset: auto 0 100% 0; justify-content: center; text-align: center; white-space: normal; padding: var(--s-1) var(--edge, 52px); background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
-.reading-host.away:not(.scan):not(.ocr-running) .read-foot .acts:not(:focus-within) { opacity: .55; }   /* quiet while you read, never gone: a hand has to know where to go */
+.reading-host.away:not(.scan):not(.ocr-running) .read-foot .acts:not(:focus-within) { opacity: .7; }   /* quiet while you read, never gone: a hand has to know where to go */
 .desk-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
 
 /* Optical recognition of scanned pages: one control in the foot, uncertain words, crop preview, colophon. */
@@ -241,6 +241,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 /* Contents, bookmarks, notes and finding: one list over the left margin. */
 .page-panel { position: absolute; z-index: 24; top: 0; left: 0; bottom: calc(48 * var(--u, 1px)); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border-right: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); --soft: var(--ink-soft); }
 .page-panel[hidden], .type-line[hidden] { display: none; }
+.reading-host:has(> .page-panel:not([hidden])) :is(.margin.left, .tether.agent) { visibility: hidden; }   /* it lies under the panel: neither cut in half, nor a place the keyboard goes to unseen */
 .pp-top { position: relative; margin: var(--s-4) var(--s-4) var(--s-2) var(--edge, 52px); }
 .pp-find { width: 100%; height: var(--control-h, 36px); border: 0; border-bottom: 1px solid var(--rule); background: none; color: var(--ink); font-family: var(--f-text); font-size: var(--t-3); padding: 0 var(--s-1); margin-inline-start: calc(-1 * var(--s-1)); } .pp-find::placeholder { color: var(--ink-soft); opacity: 1; }
 /* A field of a panel says that you are in it by the line under it. Who asks for more contrast has the whole outline. */

@@ -777,18 +777,23 @@ export async function contents(P) {
 }
 
 // ---------- the trash ----------
-let next = -1; // the row the keyboard goes on from, when the one before it was put back
+let lifted = -1; // the row that was put back: the keyboard goes on to the one that takes its place
 /** What it begins with, or nothing: it may have no words, and a single letter says as little. A single sign of Chinese or Japanese is a word. */
 const beginning = s => { const said = s ? opening(s) : ''; return /[\p{L}\p{N}]{2}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(said) ? said : ''; };
 export async function trash(P) {
   const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
-  const on = next; next = -1;
   if (!P.page.isConnected) return;
   const items = [
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
-  if (!items.length) return void P.page.append(nothing('The trash is empty'));
+  const row = lifted;
+  lifted = -1;
+  if (!items.length) {
+    P.page.append(nothing('The trash is empty'));
+    if (row >= 0 && nowhere()) document.getElementById('main').focus({ preventScroll: true });
+    return;
+  }
   let last = '';
   P.leaf.append(
     h(
@@ -816,16 +821,17 @@ export async function trash(P) {
             try {
               const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
               forget();
-              next = i;
+              if (P.page.isConnected) lifted = i;
               redraw();
               if (now && now !== t.name) toast(`“${t.name}” is back as “${now}”.`); // another has its name
+              else announce(`“${t.name}” is back.`);
             } catch (e) {
               failed(e);
             }
-          }),
+          }, '', { 'aria-label': `Put back ${t.name}` }),
         );
       }),
     ),
   );
-  if (on >= 0) [...P.leaf.querySelectorAll('.tr-row > button')].slice(0, on + 1).at(-1)?.focus();
+  if (row >= 0 && nowhere()) P.leaf.querySelectorAll('.tr-row > button')[Math.min(row, items.length - 1)]?.focus({ preventScroll: true });
 }
