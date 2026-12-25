@@ -584,19 +584,39 @@ async function wear(composition) {
   made = look; if (c) Object.assign(R.made, lines);
   applyPalette(); return true;
 }
+// The letters each face has, as far as ui/fonts/fonts.css gives them out (of Departure Mono not the Greek ones). A name with any other is set in one that has them, whole, large enough to be read without greys.
+const HAS = {
+  '"Tiny5"': /^[ -~\u00a0-\u0182\u0218-\u021b\u1e00-\u1e95\u1e9e\u2013\u2014\u2018-\u201a\u201c-\u201e\u2020\u2022\u2026\u2032\u2033\u2039\u203a\u20ac\u2122\u2191\u2193]*$/,
+  '"Departure Mono"': /^[ -~\u00a0-\u017f\u0218-\u021b\u0400-\u045f\u0490\u0491\u1e80-\u1e85\u1e9e\u2010\u2013-\u2015\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030\u2032\u2033\u2039\u203a\u20ac\u2116\u2122\u2190-\u2193]*$/,
+  '"Redaction 35", "Redaction"': /^[ -~\u00a0-\u00ff\u0131\u0152\u0153\u2013\u2014\u2018-\u201a\u201c-\u201e\u2022\u2026\u2039\u203a\u20ac\u2122]*$/,
+};
+const nameOf = (c) => fitName(c.name, 48);   // a name longer than the sheet is wide would find no place on it
+/** In capitals, if a pixel face has them: elsewhere they are not the custom, or cost a word its accents. */
+const caps = (text) => (HAS[LABEL_FONT].test(text) || HAS['"Tiny5"'].test(text) ? text.toUpperCase() : text);
+/** The small capitals of the coarse grains, printed two or three pixels to one; what they lack is printed one to one. */
+function coarse(text, mode, col) {
+  const big = Wc >= 2100 ? 3 : 2, b = makeBitmap(caps(text), '"Tiny5"', 8, mode, col);
+  return { ...b, sc: b.other ? 1 : big };
+}
 function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' */, color, weight = 400) {
   const p = pal();
   const key = `${text}|${font}|${px}|${mode}|${color}|${p.id}|${weight}`;
   let b = bmpCache.get(key); if (b) return b;
+  const other = !HAS[font].test(text = text.normalize('NFC'));
+  if (other) {
+    if (font === TITLE_FONT) font = '"Literata", serif';
+    else { px = font === LABEL_FONT ? Math.round(px * 1.45) : Wc >= 2100 ? 24 : 16; font = 'sans-serif'; }
+  }
   const m = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   m.font = `${weight} ${px}px ${font}`;
-  const w = Math.ceil(m.measureText(text).width) + 6, h = Math.ceil(px * 1.5) + 4;
+  // Departure Mono is drawn for 11 pixels: at the 13 and 15 of a large window its strokes lie between two, and are taken when fainter
+  const dark = other || (font === LABEL_FONT && px !== 11) ? 110 : 170, w = Math.ceil(m.measureText(text).width) + 6, h = Math.ceil(px * (other ? 2 : 1.5)) + 4, base = Math.round(px * (other ? 1.3 : 1.08)) + 1;
   m.canvas.width = w; m.canvas.height = h;
   m.font = `${weight} ${px}px ${font}`; m.fillStyle = '#000'; m.textBaseline = 'alphabetic';
-  m.fillText(text, 3, Math.round(px * 1.08) + 1);
+  m.fillText(text, 3, base);
   const src = m.getImageData(0, 0, w, h).data, mask = new Uint8Array(w * h);
   let minY = h, maxY = 0, minX = w, maxX = 0;
-  for (let i = 0; i < w * h; i++) if (src[4 * i + 3] >= 170) { mask[i] = 1; const yy = (i / w) | 0, xx = i % w; minY = Math.min(minY, yy); maxY = Math.max(maxY, yy); minX = Math.min(minX, xx); maxX = Math.max(maxX, xx); }
+  for (let i = 0; i < w * h; i++) if (src[4 * i + 3] >= dark) { mask[i] = 1; const yy = (i / w) | 0, xx = i % w; minY = Math.min(minY, yy); maxY = Math.max(maxY, yy); minX = Math.min(minX, xx); maxX = Math.max(maxX, xx); }
   if (maxY < minY) { minY = 0; maxY = 0; minX = 0; maxX = 0; }
   const ink = hexRgb(color || p.ink), paper = hexRgb(p.paper);
   if (mode === 'plate') {
@@ -612,13 +632,13 @@ function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' *
       d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255;
     }
     o.putImageData(img, 0, 0);
-    b = { c: out, w: ow, h: oh, baseline: Math.round(px * 1.08) + 1 - minY + padY };
+    b = { c: out, w: ow, h: oh, baseline: base - minY + padY, other };
     bmpCache.set(key, b);
     if (bmpCache.size > 1600) bmpCache.delete(bmpCache.keys().next().value);
     return b;
   }
   const pad = mode === 'tab' || mode === 'halo2' ? 2 : 1;
-  const x0 = Math.max(0, minX - pad), x1 = Math.min(w - 1, maxX + pad), y0 = Math.max(0, (mode === 'tab' ? Math.round(px * 0.1) : minY) - pad), y1 = Math.min(h - 1, (mode === 'tab' ? Math.round(px * 1.12) + 1 : maxY) + pad);
+  const x0 = Math.max(0, minX - pad), x1 = Math.min(w - 1, maxX + pad), y0 = Math.max(0, (mode === 'tab' && !other ? Math.round(px * 0.1) : minY) - pad), y1 = Math.min(h - 1, (mode === 'tab' && !other ? Math.round(px * 1.12) + 1 : maxY) + pad);
   const ow = x1 - x0 + 1, oh = y1 - y0 + 1;
   const out = document.createElement('canvas'); out.width = ow; out.height = oh;
   const o = out.getContext('2d'), img = o.createImageData(ow, oh), d = img.data;
@@ -634,7 +654,7 @@ function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' *
     if (c) { d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255; }
   }
   o.putImageData(img, 0, 0);
-  b = { c: out, w: ow, h: oh, baseline: Math.round(px * 1.08) + 1 - y0 };
+  b = { c: out, w: ow, h: oh, baseline: other ? (oh >> 1) + 4 : base - y0, other };   // what else has no capitals to go by stands in the middle
   bmpCache.set(key, b);
   if (bmpCache.size > 1600) bmpCache.delete(bmpCache.keys().next().value);
   return b;
@@ -818,11 +838,10 @@ function drawOverlay(v, sem, now) {
     const labelPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
     const minorBmp = (c) => {
       if (v.P >= 4) {
-        const sc = Wc >= 2100 ? 3 : 2;
-        const b = makeBitmap(c.name.toUpperCase(), '"Tiny5"', 8, 'tab');
-        return { ...b, k: K, sc, w: Math.ceil((b.w * sc) / K), h: Math.ceil((b.h * sc) / K) };
+        const b = coarse(nameOf(c), 'tab');
+        return { ...b, k: K, w: Math.ceil((b.w * b.sc) / K), h: Math.ceil((b.h * b.sc) / K) };
       }
-      const b = makeBitmap(c.name.toUpperCase(), LABEL_FONT, labelPx, 'tab');
+      const b = makeBitmap(caps(nameOf(c)), LABEL_FONT, labelPx, 'tab');
       return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K) };
     };
     const laid = [];
@@ -838,7 +857,7 @@ function drawOverlay(v, sem, now) {
         const sizes = [...new Set([cssPx, Math.max(22, Math.round(cssPx * 0.9))])];
         for (const px of sizes) {
           options.push(() => {
-            const b = makeBitmap(c.name, TITLE_FONT, px, 'plate', null, 700);
+            const b = makeBitmap(nameOf(c), TITLE_FONT, px, 'plate', null, 700);
             return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K), tag: 'T' + px };
           });
         }
@@ -939,7 +958,7 @@ function drawOverlay(v, sem, now) {
     const ctxC = selected >= 0 ? comm[selected] : nearestCluster(cam.x, cam.y);
     if (ctxC >= 0 && begun(ctxC) > 0.5) {
       const hdrPx = Math.max(22, Math.round(Math.min(Wc, Hc) * 0.028));
-      const b = makeBitmap(CL[ctxC].name, TITLE_FONT, hdrPx, 'plate', null, 700);
+      const b = makeBitmap(nameOf(CL[ctxC]), TITLE_FONT, hdrPx, 'plate', null, 700);
       const cxH = lastFree ? (lastFree.x + lastFree.w / 2) * dpr / v.pd : v.w / 2;
       const hx = Math.round(clamp(cxH - b.w / 2, 10, v.w - b.w - 10));
       const hy = EMBED ? 12 : 30;
@@ -967,9 +986,8 @@ function drawOverlay(v, sem, now) {
       const tX = dx > 0 ? (x1 - fx) / dx : dx < 0 ? (x0 - fx) / dx : Infinity, tY = dy > 0 ? (y1 - fy) / dy : dy < 0 ? (y0 - fy) / dy : Infinity;
       const t = Math.min(tX, tY); if (!isFinite(t) || t <= 0) continue;
       const ex = fx + dx * t, ey = fy + dy * t;
-      const sc = v.P >= 4 ? (Wc >= 2100 ? 3 : 2) : 1;
       const offPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
-      const rawB = v.P >= 4 ? makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, '"Tiny5"', 8, 'tab', pal().ink) : makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, LABEL_FONT, offPx, 'tab', pal().ink);
+      const said = `${nameOf(CL[c])} ${o.n}`, rawB = v.P >= 4 ? coarse(said, 'tab', pal().ink) : makeBitmap(caps(said), LABEL_FONT, offPx, 'tab', pal().ink), sc = rawB.sc || 1;
       const bw = Math.ceil((rawB.w * sc) / K), bh = Math.ceil((rawB.h * sc) / K);
       if (bw > x1 - x0) continue;
       const px = clamp(ex - bw / 2, x0, x1 - bw), py = clamp(ey - bh / 2, y0, y1 - bh), page = own?.map((n) => n * dpr / v.pd);
@@ -2371,9 +2389,8 @@ function agentStroke(ctx, a, x0, y0, x1, y1, avoid = []) {
 const txt = (v, s, col, mode = 'tab') => {
   const K = v.P <= 8 ? v.P : 4;
   if (v.P >= 4) {
-    const sc = Wc >= 2100 ? 3 : 2;
-    const b = makeBitmap(s.toUpperCase(), '"Tiny5"', 8, mode, col);
-    return { ...b, k: K, sc, w: Math.ceil((b.w * sc) / K), h: Math.ceil((b.h * sc) / K) };
+    const b = coarse(s, mode, col);
+    return { ...b, k: K, w: Math.ceil((b.w * b.sc) / K), h: Math.ceil((b.h * b.sc) / K) };
   }
   const px = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
   const b = makeBitmap(s, LABEL_FONT, px, mode, col);
@@ -3191,6 +3208,8 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = toBuf(v, X[f.node], Y[f.node]); return [bufToCss(v, bx), bufToCss(v, by)]; },
+  /** A name as it is written, small and large: how wide, how high, and how much of it is ink. */
+  print: (name) => [coarse(name, 'plate'), makeBitmap(name, LABEL_FONT, 11, 'plate'), makeBitmap(name, LABEL_FONT, 13, 'plate'), makeBitmap(name, TITLE_FONT, 24, 'plate', null, 700)].map((b) => { const d = b.c.getContext('2d').getImageData(0, 0, b.w, b.h).data; let k = 0; const p = hexRgb(pal().ink)[0]; for (let i = 0; i < d.length; i += 4) k += d[i] === p; return { w: b.w, h: b.h, ink: k, other: b.other }; }),
   titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
   shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
@@ -3235,8 +3254,10 @@ mine.place(page({
   bring: (own, free, books, unit) => bringPoints([...own, ...books.map((i) => [X[i], Y[i]])], free, 13 / unit),
 }), { after: canvas, sched });
 
-Promise.race([document.fonts.load('11px "Departure Mono"'), new Promise((r) => setTimeout(r, 1500))])
-  .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"'), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))
+// A face comes in parts, and only for the letters it is asked for: once a name has been set without its own, it would stay so.
+const LETTERS = [...new Set(g.nodes.map((n) => n.label || '').concat(g.clusters.map((c) => c.name || '')).join('') + 'Aa')].flatMap((l) => [l, l.toUpperCase()]).join('');
+Promise.race([document.fonts.load('11px "Departure Mono"', LETTERS), new Promise((r) => setTimeout(r, 1500))])
+  .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"', LETTERS), document.fonts.load('700 24px "Literata"', LETTERS), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))
   .then(() => sched.loop(frame));
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); $('#fail').hidden = false; $('#fail .why').textContent = 'The graphics context was lost. Reload to print the plate again.'; });
 
