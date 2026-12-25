@@ -39,9 +39,9 @@ const print = (p) => p.evaluate(async () => { const all = []; for (const c of do
 
 try {
   srv = await startRealServer({ archiveDir: dir, keepArchive: true }); browser = await launchBrowser();
-  const walk = 'We went along the shore, past the boats and the nets and the men who mended them. Nobody spoke, because the wind had taken the breath out of us. Then the road turned up into the hill.', post = async (at, body) => { const res = await fetch(srv.baseUrl + at, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }); assert.ok(res.ok, await res.clone().text()); return res.json(); };
-  book = (await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'A Long Walk', author: 'Ann Pell', chapters: [{ title: 'The Road', body: [walk, walk, walk] }] }), 'walk.epub')).work; const text = `t-${book.id.slice(2)}-1`;
-  fs.mkdirSync(path.join(dir, 'discoveries'), { recursive: true }); fs.writeFileSync(path.join(dir, 'discoveries/d-001.json'), JSON.stringify({ id: 'd-001', date: '2027-03-01', agent: 'claude', kind: 'resonance', title: 'Twice', thesis: 'The same road, and the same lamp at the end of it.', status: 'new', nodes: [1, 2].map((n) => ({ ref: `${text}:${n}`, quote: walk })), answers: [] }));
+  const walk = 'We went along the shore, past the boats and the nets and the men who mended them. Nobody spoke, because the wind had taken the breath out of us. Then the road turned up into the hill.', back = 'In the evening the wind came round, and the boats that had gone out before noon were still beyond the point. Somebody had lit the lamp.', post = async (at, body) => { const res = await fetch(srv.baseUrl + at, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }); assert.ok(res.ok, await res.clone().text()); return res.json(); };
+  book = (await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'A Long Walk', author: 'Ann Pell', chapters: [{ title: 'The Road', body: [walk, back, walk] }] }), 'walk.epub')).work; const text = `t-${book.id.slice(2)}-1`;
+  fs.mkdirSync(path.join(dir, 'discoveries'), { recursive: true }); fs.writeFileSync(path.join(dir, 'discoveries/d-001.json'), JSON.stringify({ id: 'd-001', date: '2027-03-01', agent: 'claude', kind: 'resonance', title: 'Twice', thesis: 'The same road, and the same lamp at the end of it.', status: 'new', nodes: [1, 2].map((n) => ({ ref: `${text}:${n}`, quote: [walk, back][n - 1] })), answers: [] }));
   // A note of yours on the 3rd, a letter from an agent on the 5th.
   for (const [day, voice, folder] of [['2027-03-03', 'user', 'yours'], ['2027-02-27', 'user', 'yours']]) { const f = path.join(dir, 'memory', folder, `h-${day}.md`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `---\nid: h-${day}\ndate: ${day}\nvoice: ${voice}\nkind: note\ntitle: Lamp\n---\n\nThe lamp was lit.\n`); }
   { const p = await open('2027-03-01', { hash: '#library' }); await p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'); store.set('last.reader', id); }, text); await p.waitForTimeout(600); await p.context().close(); }
@@ -70,7 +70,7 @@ try {
       const p = await open('2027-03-02'), wrong = []; await p.addStyleTag({ content: '.mn-rest { display: none !important }' });
       for (const [theme, light, side] of [...ALL_THEMES.map((t) => [t, 'day', 'l']), ['mordant', 'night', 'r'], ['lucubration', 'night', 'r']]) {
         await wear(p, theme, light, side); const n = await p.evaluate(() => { const at = document.querySelector('.mn-day').getBoundingClientRect(); let n = 0; for (const c of document.querySelectorAll('.mn-month canvas')) { const b = c.getBoundingClientRect(), k = c.width / b.width, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, x0 = Math.max(0, Math.round((at.left + at.width * .2 - b.left) * k)), x1 = Math.min(c.width, Math.round((at.right - at.width * .2 - b.left) * k)); for (let y = 0; y < c.height - 1; y++) for (let x = x0; x < x1; x++) if (Math.abs(d[(y * c.width + x) * 4 + 3] - d[((y + 1) * c.width + x) * 4 + 3]) > 30) n++; } return n; });
-        if (n) wrong.push(`${theme} ${light} ${n}`);
+        const { on } = await look(p); if (n || on.length) wrong.push(`${theme} ${light} ${n} ${on}`);
       }
       assert.deepEqual(wrong, []); await p.context().close();
     }),
