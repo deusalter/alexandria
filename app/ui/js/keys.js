@@ -31,16 +31,19 @@ const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pendin
 
 // A number brought you to a place that puts the caret into your words. Another number pressed next, before anything else,
 // goes on from there as it would from anywhere, and is not written down.
-let since = 9; // how many keys ago that was
+let since = 0; // how many keys ago that was. The app itself may open at such a place
 addEventListener('keydown', () => { since++; }, true);
 addEventListener('pointerdown', () => { since = 9; }, true);
 
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
+  const changes = document.getElementById('hand');
   if (searching()) searchFor(false);
+  else if (changes.contains(document.activeElement)) hand.toggle(false); // opened from a question, it lies over that
   else if (askOpen()) backOutOfAsk();
   else if (closeGraphSelection()) return true;
-  else if (!document.getElementById('hand').hidden) hand.toggle(false);
+  else if (!changes.hidden) hand.toggle(false);
+  else if (state.place?.closeOne?.()) return true; // what is open in the place itself
   else if (state.route.surface === 'settings') back();
   else return false;
   return true;
@@ -55,7 +58,7 @@ document.addEventListener('keydown', e => {
   // The open place sees every key first, unless something lies over it.
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
   const name = keyName(e), held = typing(e) ? heldKey(e) : /^(Ctrl|Alt) /.test(name); // a Mac's Option in a field is writing
-  const number = /^[0-7]$/.test(name), onward = number && since === 1 && typing(e);
+  const number = /^[0-6]$/.test(name), onward = number && since === 1 && typing(e);
   if (typing(e) && !held && !onward) { if (name === 'Esc') { if (arrangeOpen()) closeArrange(); else e.target.blur(); } return; } // the card stands beside what you write, and your caret stays there
   const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
@@ -63,7 +66,7 @@ document.addEventListener('keydown', e => {
   if (name === 'Esc' && closeOne()) return; // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   const c = commandOf(name);
-  if (c) { e.preventDefault(); if (number) since = 0; if (c.slow && !held) later(c.run); else c.run(); return; }
+  if (c) { e.preventDefault(); if (number) since = 0; if (c.id.startsWith('go.') && document.activeElement?.closest('#head')) document.activeElement.blur(); /* the keyboard goes there with you */ if (c.slow && !held) later(c.run); else c.run(); return; }
   if (e.ctrlKey || e.metaKey) return;
   for (const k of placeKeys) if (k.keys.includes(e.key)) {
     const at = document.activeElement;

@@ -160,6 +160,7 @@ curl -X POST http://127.0.0.1:4180/api/scholar/citations/render \
 - `POST /api/scholar/projects/:projectId/notes` — create a `question`, `claim`, or `evidence` note with optional passage `links`, `tags`, `parentId`, `relatedIds`, and Markdown `body` (`201 { note }`).
 - `GET /api/scholar/projects/:projectId/notes/:noteId` — fetch one note (`200 { note }`).
 - `PATCH /api/scholar/projects/:projectId/notes/:noteId` — update only the patched fields while preserving hand-written YAML front matter and untouched body (`200 { note }`).
+- `POST /api/scholar/projects/:projectId/notes/:noteId/move` (`{ projectId }`) — a question goes to another project with everything under it: the same files in the other folder (`200 { ok, id, projectId, moved }`). A number that is taken there is given anew.
 - `DELETE /api/scholar/projects/:projectId/notes/:noteId` — move note to trash (`200 { ok, id, projectId, trashedTo }`).
 
 ### 6. Opt-in DOI & ISBN look-up

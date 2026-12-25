@@ -2,7 +2,7 @@
 import { api } from '../archive.js';
 import { afterYou, emit } from '../bus.js';
 import { h } from '../dom.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
 import { dayAt, iso, toDay } from './daybook.js';
@@ -43,15 +43,8 @@ export async function note(P, at) {
     arrived();
     if (!P.page.isConnected) return;
     if (P.beside && e.status === 404) return P.beside.none();
-    const gone = e.status === 404,
-      said = h(
-        'div',
-        { class: 'mind-empty' },
-        h('p', null, gone ? 'This note is not here any more.' : 'This note could not be read.'),
-        gone
-          ? h('a', { class: 'mbt main big', href: toFolder(P.folder) }, 'Back to the folder')
-          : b('Try again', () => (said.remove(), note(P, at)), 'main big'),
-      );
+    if (e.status === 404) return void P.page.append(nothing('This note is not here any more', h('a', { class: 'primary', href: toFolder(P.folder) }, 'Back to the folder')));
+    const said = h('div', { class: 'mind-empty' }, h('p', null, 'This note could not be read.'), b('Try again', () => (said.remove(), note(P, at)), 'main big'));
     P.leaf.append(said);
     return;
   }
@@ -59,6 +52,8 @@ export async function note(P, at) {
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   if (P.path) wasIn(P.path);
+  // Ask is about it, under the name it has by then.
+  if (!P.beside) state.about = { get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
     back = null,
     busy = null,
@@ -98,7 +93,7 @@ export async function note(P, at) {
             ? null
             : e => {
                 e.preventDefault();
-                follow(target, l);
+                follow(target);
               },
       },
       shown,
@@ -110,14 +105,15 @@ export async function note(P, at) {
     for (const step of way.split('/')) if (step === '..') at.pop(); else if (step && step !== '.') at.push(step);
     return at.join('/');
   };
-  async function follow(target, l, from) {
+  async function follow(target, from) {
     // a link typed a moment ago, or to a note that does not exist yet; from: the note it is written in, when that is shown in this one
     if (!from && target.startsWith('#')) return arrive(target.slice(1));
     await save(); // a new note has its place only now
     try {
-      const x = l ? null : await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
+      const x = await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
       const path = x && x.resolvedPath;
       if (path) return lead(path, undefined, target.split('#').slice(1).join('#'));
+      if (x?.chapter) return go('#studio/' + x.chapter.id); // what you link to is in the Studio now
       const day = dayAt(target);
       if (day) return go(toDay(day));
       const to = target.split('#')[0].replace(/^\/+/, ''),
@@ -529,6 +525,8 @@ export async function note(P, at) {
           type: 'button',
           class: 'nc-more',
           'aria-label': 'This note',
+          'aria-haspopup': 'menu',
+          'aria-expanded': 'false',
           onclick: e => {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {

@@ -105,7 +105,7 @@ export function asTemplateText(content) {
 const writeQueues = new Map();
 
 /** One template write at a time per archive, so a check and the write after it cannot interleave. */
-function withTemplateLock(archiveDir, fn) {
+export function withTemplateLock(archiveDir, fn) {
   const key = path.resolve(archiveDir);
   const run = (writeQueues.get(key) || Promise.resolve()).then(fn);
   writeQueues.set(key, run.catch(() => {}));
@@ -159,6 +159,15 @@ function sanitizeTemplateFileName(name) {
   const some = Array.from(clean).slice(0, 100);
   while (Buffer.byteLength(some.join('')) > 180) some.pop();
   return some.join('').replace(/[. ]+$/, '');
+}
+
+/** A name for the file of a template, from one that was given elsewhere. */
+export function templateFileName(name) {
+  try {
+    return sanitizeTemplateFileName(name);
+  } catch {
+    return 'Template';
+  }
 }
 
 function normalizeKind(kind, fallback = 'note') {
@@ -267,6 +276,13 @@ function formatDatePattern(pattern, parts) {
   return pattern.replace(/\[([^\]]*)\]|YYYY|YY|MMMM|MMM|MM|M|DD|Do|D|dddd|ddd|HH|mm/g, (tok, said) => said ?? tokens[tok] ?? tok);
 }
 
+/** `{{time:h:mm A}}`, written as in Obsidian. */
+function formatTimePattern(pattern, parts, seconds) {
+  const h = parts.hours % 12 || 12, noon = parts.hours < 12 ? 'AM' : 'PM';
+  const tokens = { HH: pad2(parts.hours), H: String(parts.hours), hh: pad2(h), h: String(h), mm: pad2(parts.minutes), m: String(parts.minutes), ss: pad2(seconds), s: String(seconds), A: noon, a: noon.toLowerCase() };
+  return pattern.replace(/\[([^\]]*)\]|HH|H|hh|h|mm|m|ss|s|A|a/g, (tok, said) => said ?? tokens[tok]);
+}
+
 /**
  * Strips the template-only front matter lines (`for` on flat files, `default: true`) while keeping all other user
  * front-matter properties intact, then performs single-pass token substitution and locates optional `{{cursor}}`.
@@ -311,6 +327,10 @@ export function renderTemplateText(rawContent, vars = {}, { now = new Date(), st
     if (low.startsWith('date:')) {
       const fmt = rawKey.slice(5).trim();
       out += fmt ? formatDatePattern(fmt, parts) : parts.iso;
+      continue;
+    }
+    if (low.startsWith('time:')) {
+      out += formatTimePattern(rawKey.slice(5).trim(), parts, now.getSeconds()) || map.time;
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(map, low)) {

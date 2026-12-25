@@ -1542,6 +1542,15 @@ async function run() {
       assert.equal(await fsp.readFile(other, 'utf8'), 'theirs');
       assert.deepEqual((await fsp.readdir(path.dirname(other))).filter((name) => name.endsWith('.tmp')), []);
     });
+
+    const quiet = async () => { await new Promise((r) => setTimeout(r, 500)); await syncNoteIndex(tmpArchive); }; // what was heard of before has been read
+    await check('A file written a moment ago is found while others are still being written', async () => {
+      const at = (name) => path.join(tmpArchive, 'memory', 'notes', name);
+      await quiet();
+      await fsp.writeFile(at('Ledge.png'), 'x');
+      for (let i = 0; i < 8; i++) { await fsp.writeFile(at('Busy.txt'), String(i)); await new Promise((r) => setTimeout(r, 40)); } // the index waits until all is quiet
+      assert.equal((await resolveLink(tmpArchive, 'Ledge.png')).resolvedPath, 'Ledge.png');
+    });
   } finally {
     closeNoteIndex(tmpArchive);
     await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
