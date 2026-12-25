@@ -16,6 +16,7 @@ import {
   resolveRefToArchivePath,
   restorePageVersion,
 } from '../history/engine.mjs';
+import { nameOfPage, withNames } from '../history/page-names.mjs';
 import { keepWritten } from '../check/index.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
@@ -52,7 +53,7 @@ export const routes = [
         q: query.get('q'),
         domain: query.get('domain'),
       });
-      sendJson(res, 200, result);
+      sendJson(res, 200, { ...result, files: await withNames(archiveDir, params.id, result.files) });
     },
   },
   {
@@ -72,7 +73,7 @@ export const routes = [
         relPath: query.get('path'),
         ref: query.get('ref'),
       });
-      sendJson(res, 200, result);
+      sendJson(res, 200, { ...result, ...(await nameOfPage(archiveDir, result.path).catch(() => null)) });
     },
   },
   {

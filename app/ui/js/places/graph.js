@@ -308,7 +308,7 @@ function forwardKeys(win) {
     if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
     if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
-    if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
+    if (!e.altKey && PLACES[e.key - 1]) { stop(e); go('#' + PLACES[e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
@@ -407,32 +407,25 @@ function changed() {
 /** There is nothing in the archive but, perhaps, notes of yours. */
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
-heed('notes:changed', () => { if (onlyNotes()) changed(); });
+heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mended in a note leaves the graph as you left it
 
 const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
 export function mount(main, route, app) {
-  if (onlyNotes() && !written) {
+  const bare = onlyNotes() && !written; // the sky without a bird, the globe without land: it waits for a book
+  if (bare) {
     if (written === null) {
       let left = false;
       api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => false).then(yes => { if (left) return; written = yes; app.again(); }); // what comes after you left is not true of your next visit
       return { late: true, destroy() { left = true; } };
     }
     written = null; // asked again when you come back
-    main.append(
-      h(
-        'div',
-        { class: 'page mind' },
-        h('div', { class: 'mind-empty' }, h('h1', null, 'Graph'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')),
-      ),
-    );
-    return {};
   }
-  if (state.route.arg === 'pictures') {
+  if (state.route.arg === 'pictures' && !bare) {
     G.hide();
     if (pictures) return pictures.picturesPlace(main, { dressed, shown: shownNow, puts, takesOff, fly });
     return late(main, app, picturesHere());
   }
-  const past = state.route.arg === 'days';
+  const past = state.route.arg === 'days' && !bare;
   if (past && !dayByDay) return late(main, app, daysHere());
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
   if (!dayByDay) daysHere().catch(() => {});
@@ -444,7 +437,10 @@ export function mount(main, route, app) {
     made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
     arrow(),
   );
-  const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')),
+  const more = bare
+      ? [h('a', { class: 'mbt main', href: '#library' }, 'Add a book')]
+      : [h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')],
+    foot = h('div', { class: 'gfoot even' }, which, more),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over
   const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
   main.append(page);
@@ -453,14 +449,16 @@ export function mount(main, route, app) {
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),
   });
-  find = graphFind(foot, tell);
+  find = bare ? null : graphFind(foot, tell);
   let tall = 0; // the line is higher in a large window, and in some themes
   const grown = new ResizeObserver(() => foot.offsetHeight !== tall && ((tall = foot.offsetHeight), room()));
   grown.observe(foot);
   onKey(['f', 'F'], () => wide());
   onKey(['l', 'L'], () => readLegend());
-  onKey(['p', 'P'], () => go(PICTURES));
-  onKey(['y', 'Y'], () => go(past ? '#graph' : DAYS));
+  if (!bare) {
+    onKey(['p', 'P'], () => go(PICTURES));
+    onKey(['y', 'Y'], () => go(past ? '#graph' : DAYS));
+  }
   if (past) {
     days = dayByDay.graphDays({ graph: speaks, show: id => tell({ op: 'go', id }), letGo: closeGraphSelection, from: state.route.query.get('d') });
     page.append(days.el);

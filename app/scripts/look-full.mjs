@@ -27,11 +27,6 @@ const MARKS = [
   ['phaedrus', 'this discovery of yours will create forgetfulness', 'Said in writing, which is the joke.'],
 ];
 const THOUGHTS = ['Walked to the reservoir before breakfast. The ice has a grain, like wood, and it rings when a stone goes over it.', 'I keep mistaking tiredness for having nothing to say.', 'Read the pond chapter again, aloud this time. The sentences are longer than I remembered, and calmer.', 'What if the second part begins with the thaw, and the first part never says it was winter?', 'Rain all day. Two pages, one of them good.', 'A lake is a poor listener but it does not interrupt.', 'Asked why I write by hand first. Because the hand cannot delete.', 'The chapter wants to be shorter than I want it to be.'];
-const CLAIMS = [
-  ['claude', 'You slow down where a book describes water.', 0.9, 'understanding'], ['claude', 'You distrust a sentence that ends too well.', 0.72, 'understanding'], ['claude', 'You may be writing about your own winter.', 0.38, 'understanding'],
-  ['codex', 'You read letters before treatises, and footnotes before either.', 0.8, 'understanding'], ['codex', 'You mark a passage twice when you mean to argue with it.', 0.55, 'understanding'],
-  ['antigravity', 'You come back to Walden in December.', 0.85, 'understanding'], ['antigravity', 'Ponds and seas stand for different things in your notes.', 0.45, 'understanding'],
-];
 
 export async function files(dir, app) {
   const put = (file, text) => { const at = path.join(dir, file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, typeof text === 'string' ? text : JSON.stringify(text, null, 2) + '\n'); };
@@ -72,7 +67,6 @@ export async function sent(dir, { base, headers }) {
     await send('/api/annotations', { textId, block: block.id, start, end: start + quote.length, quote, kind: note ? 'note' : 'mark', ...(note && { note }) });
     passages.push({ ref: block.id, quote, workId: 'w-' + book, textId, blockId: block.id, start, end: start + quote.length });
   }
-  for (const [i, [agent, claim, sure, kind]] of CLAIMS.entries()) await send('/api/agent-memory', { agent, claim, sure, kind, evidence: [0, 1, 2].slice(0, 1 + i % 3).map((k) => passages[(i + k * 2) % passages.length]).filter(Boolean).map(({ ref, quote }, k) => ({ ref, quote, for: k !== 2 })) });
   const { project } = await send('/api/scholar/projects', { title: 'The Cost of a Thing', manuscriptId: 'ms-the-cost-of-a-thing' });
   if (project) {
     const note = async (body) => (await send(`/api/scholar/projects/${project.id}/notes`, body)).note;
