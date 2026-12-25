@@ -3293,8 +3293,18 @@ function bringPoints(pts, free, near = z0 * 6.2) {
   }
   flyTo(cx - (fx - Wc / 2) / z, cy - (fy - Hc / 2) / z, z, { ms: 700 });
 }
+/** All that a way between two books stands for, when it lies under the pointer. */
+function between(x, y) {
+  const v = state.view; if (!v || !state.sem?.routes || !state.loaded || arrQuiet()) return [];
+  let best = null, near = 9;
+  for (const o of ((state.original && AGG.base) || AGG).ties) for (let i = 1; o.way && i < (o.verts?.length || 0); i++) {
+    const [a, b] = [o.verts[i - 1], o.verts[i]].map((q) => toBuf(v, ...q).map((c) => bufToCss(v, c))), d = segDist(x, y, ...a, ...b);
+    if (d < near) { near = d; best = o; }
+  }
+  return best ? best.edges : [];
+}
 const joinApp = () => mine.join({
-  graph: g, sched, pickLink, ink: () => made && [made.ink, made.paper],
+  graph: g, sched, pickLink, between, ink: () => made && [made.ink, made.paper],
   choose: (i) => { if (i < 0 && linkEdge < 0) lastFree = null; return i >= 0 ? select(i) : deselect(); },
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),

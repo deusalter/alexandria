@@ -1039,7 +1039,12 @@ function pickLink(x, y) {
   return best;
 }
 const joinApp = () => mine.join({
-  graph: W.g, sched, pickLink, ink: () => R.made && ['#f6f3ea', '#14120f'],
+  graph: W.g, sched, pickLink,
+  between(x, y) {   // a road stands for all that is tied between its two books
+    const r = W.routes[pickAt(x, y).route]; if (!r) return [];
+    const out = []; for (let e = 0; e < W.g.edges.length; e++) { const a = W.cl[W.src[e]], b = W.cl[W.dst[e]]; if ((a === r.a && b === r.b) || (a === r.b && b === r.a)) out.push(e); }
+    return out;
+  }, ink: () => R.made && ['#f6f3ea', '#14120f'],
   choose: (i) => { if (i < 0 && S.link < 0) S.free = null; return i >= 0 ? select(i, false) : deselect(); },
   chooseLink: (e) => { S.link = e; if (e < 0 && S.selected < 0) S.free = null; computeNeigh(); dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
   light: (set) => { S.lit = set; computeNeigh(); dirty = true; },

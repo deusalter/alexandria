@@ -10,12 +10,15 @@
      { type: 'graph.control', op: 'clear', back }    nothing is chosen; back: and the view is the one you had before
      { type: 'graph.control', op: 'room', left, top, right, bottom, night }   how much of each side the app is covering, and whether it is dark
      { type: 'graph.control', op: 'whole' | 'nearer' | 'further' }
+     { type: 'graph.control', op: 'rest', id }       shows what a link stands on, without choosing it; id null: no more
+     { type: 'graph.control', op: 'says', id, says } the answer to graph.rest: one or two of { words, of }, the first of them the source's
      { type: 'graph.control', op: 'legend', on }     the page opens or closes it; here the keyboard goes to it
    To the app:
      { type: 'graph.ready' }                         from here on it answers
      { type: 'graph.select', node }                  what you pressed, with what it is tied to; null: nothing
      { type: 'graph.found', text, total, nodes }     what is called so, the best of it first
      { type: 'graph.link', link }                    a link you pressed, with both ends and why it is there
+     { type: 'graph.rest', link }                    the pointer rests on a link, or the keys have come to it: what does it stand on?
      { type: 'graph.open', id }                      Enter, or a double press
      { type: 'graph.legend', on }                    the legend was opened or closed, however that was done
 
@@ -33,8 +36,10 @@
      zoom(times)                about the middle of the window
      whole()                    all of it
      pickLink(x, y)             the link under the pointer, or -1
+     between(x, y)              the links a line between two books stands for, when that is what is under the pointer; or nothing
      ink()                      [ink, halo] that can be read on what an agent composed, or nothing when it wears nothing */
 import { pictureOf } from './picture.js';
+import { createSaid } from './said.js';
 
 export const HOSTED = new URLSearchParams(location.search).get('hosted') === '1';
 const FOUND = 40;
@@ -52,7 +57,7 @@ const legend = () => {
   const l = document.getElementById('legend');
   return l && !l.hidden && getComputedStyle(l).pointerEvents !== 'none' ? l : null;
 };
-const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan'];
+const OURS = ['light', 'find', 'go', 'link', 'rest', 'says', 'clear', 'room', 'whole', 'nearer', 'further', 'index', 'pan'];
 if (HOSTED) {
   addEventListener('keydown', e => {
     if (!e.isTrusted) return;
@@ -243,6 +248,52 @@ export function hosted(g) {
   }
   const open = i => i >= 0 && say({ type: 'graph.open', id: about(i).id });
 
+  /* What a line stands on. Between two books that is a discovery, or a reason; what stands one after the other in a book
+     says nothing. A line that stands for many shows the strongest of them, a discovery before anything else. */
+  const SAYS = ['bridges', 'echoes', 'inferred', 'cites'];
+  const tells = k => !!edges[k] && (!!edges[k].discovery || (!!edges[k].why && SAYS.includes(edges[k].kind) && nodes[edges[k].source].cluster !== nodes[edges[k].target].cluster));
+  const strongest = list => list.reduce((best, k) => (!tells(k) || (best >= 0 && (Number(!!edges[k].discovery) - Number(!!edges[best].discovery) || (edges[k].weight || 0) - (edges[best].weight || 0)) <= 0) ? best : k), -1);
+  function lineAt(x, y) {
+    const k = g.pickLink(x, y);
+    return k >= 0 ? k : strongest(g.between?.(x, y) || []);
+  }
+  const said = createSaid();
+  let resting = -1, // the link whose words are there or are asked for
+    spot = null, // where on it
+    still = 0;
+  function rest(k, at) {
+    clearTimeout(still);
+    if (k === resting) return;
+    if (resting >= 0) said.hide();
+    resting = k;
+    spot = at;
+    if (k >= 0) say({ type: 'graph.rest', link: { ...aboutLink(k), source: about(edges[k].source), target: about(edges[k].target) } });
+  }
+  const noMore = () => rest(-1);
+  addEventListener('pointermove', e => {
+    clearTimeout(still);
+    if (e.buttons || e.pointerType === 'touch' || chosenLink >= 0) return noMore();
+    if (resting >= 0 && spot && Math.hypot(e.clientX - spot[0], e.clientY - spot[1]) < 5) return;
+    const over = e.target.closest?.('#legend') ? null : [e.clientX, e.clientY];
+    if (resting >= 0 && (!over || lineAt(...over) !== resting)) noMore();
+    if (over)
+      still = setTimeout(() => {
+        const k = lineAt(...over);
+        if (k < 0 || !tells(k)) return;
+        const near = [edges[k].source, edges[k].target].map(i => g.at(i)).some(p => p && Math.hypot(p[0] - over[0], p[1] - over[1]) < 14);
+        if (!near) rest(k, over); // at its end it is the thing that is meant
+      }, 160);
+  }, { passive: true });
+  for (const what of ['pointerdown', 'wheel', 'resize', 'blur']) addEventListener(what, noMore, { passive: true });
+  document.documentElement.addEventListener('pointerleave', noMore);
+  /** In the middle of what can be seen of it. */
+  function middleOf(k) {
+    const f = free(),
+      ends = [edges[k].source, edges[k].target].map(i => g.at(i)).filter(Boolean),
+      at = ends.length ? [0, 1].map(q => ends.reduce((s, p) => s + p[q], 0) / ends.length) : [f.x + f.w / 2, f.y + f.h / 2];
+    return [Math.max(f.x + 40, Math.min(f.x + f.w - 40, at[0])), Math.max(f.y + 40, Math.min(f.y + f.h - 40, at[1]))];
+  }
+
   does = {
     light(m) {
       const lit = Array.isArray(m.ids) ? new Set(m.ids.map(id => where.get(id)).filter(i => i !== undefined)) : null;
@@ -265,6 +316,15 @@ export function hosted(g) {
     link(m) {
       if (!edges[m.id]) return false;
       chooseLink(Number(m.id));
+    },
+    rest(m) {
+      const k = m.id == null ? -1 : Number(m.id);
+      if (k >= 0 && !tells(k)) return noMore(), false;
+      rest(k, k >= 0 ? middleOf(k) : null);
+    },
+    says(m) {
+      if (Number(m.id) !== resting || !m.says?.length) return false;
+      said.show(spot, [edges[resting].source, edges[resting].target].map(i => g.at(i)), m.says, free(), g.ink?.());
     },
     clear: m => void clear({ back: !!m.back, quiet: true }),
     room(m) {
@@ -298,6 +358,7 @@ export function hosted(g) {
   Object.assign((window.graph ??= {}), {
     view: g.view,
     at: g.at,
+    line: (x, y) => (k => (tells(k) ? k : -1))(lineAt(x, y)),
     resting: g.sched.isResting,
     legend: () => !!legend(),
     picture: how => pictureOf(g.sched, how),
@@ -307,8 +368,9 @@ export function hosted(g) {
   return {
     /** The pointer went down and up on node i, or on none: then a link under it, or nothing, which lets go. */
     pressed(i, x, y) {
+      noMore();
       if (i >= 0) return choose(i);
-      const k = g.pickLink(x, y);
+      const k = lineAt(x, y);
       if (k >= 0) chooseLink(k);
       else clear();
     },

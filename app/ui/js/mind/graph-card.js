@@ -4,7 +4,8 @@ import { A, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
 import { go, hrefFor, openTarget } from '../router.js';
-import { join, readFor } from './join.js';
+import { join, readFor, wholeOf } from './join.js';
+import { called } from '../byline.js';
 
 const THING = {
   work: 'book',
@@ -67,6 +68,22 @@ const said = (why, by, kind) =>
         h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': by }, agentName(by))),
       ]
     : h('p', null, why);
+
+/** What a link stands on, as the drawing writes it beside the line: the two sentences of a discovery, the one of its source
+    first, each with its book and chapter; or the reason, with the names of both. { words, of } of each. */
+export function standsOn(l) {
+  const found = l.discovery && (A.discoveries || []).find(d => d.id === l.discovery),
+    two = (found?.nodes || []).filter(n => n.quote).slice(0, 2);
+  if (two.length < 2) return l.why ? [{ words: l.why, of: `${split(l.source)[1]} · ${split(l.target)[1]}` }] : [];
+  const bookOf = id => wholeOf(id)?.id || id,
+    fits = (n, end) => (n.ref === end.id ? 2 : bookOf(n.ref) === bookOf(end.id) ? 1 : 0);
+  if (fits(two[1], l.source) + fits(two[0], l.target) > fits(two[0], l.source) + fits(two[1], l.target)) two.reverse();
+  return two.map(n => {
+    const whole = wholeOf(n.ref), chapter = A.get(String(n.ref).split(/[:#]/)[0]);
+    const names = [whole && called(whole), chapter && chapter !== whole && chapter.title].filter(Boolean);
+    return { words: `“${n.quote}”`, of: (names.length ? names : [n.title || '']).filter((x, i, all) => all.indexOf(x) === i).join(' · ') };
+  });
+}
 
 /** stage: where to stand. tell(message): speaks to the drawing. */
 export function graphCard(stage, tell, opts = {}) {
@@ -169,6 +186,9 @@ export function graphCard(stage, tell, opts = {}) {
         first = w !== last;
       last = w;
       const toShort = short(t.to.title);
+      // where the keys are, or the pointer rests, the drawing shows what the tie stands on
+      const told = inside(t) ? [] : standsOn({ ...t, source: n, target: t.to }),
+        shows = on => () => told.length && tell({ op: 'rest', id: on ? t.id : null });
       return h(
         'li',
         { class: first ? 'first' : null },
@@ -177,10 +197,15 @@ export function graphCard(stage, tell, opts = {}) {
           {
             type: 'button',
             'aria-label': `${w}: ${toShort}`,
-            'aria-description': i === ties.length - 1 ? more : null, // the line below it cannot take the focus
+            // the line below the last cannot take the focus
+            'aria-description': [...told.map(s => [s.words, s.of].join(' ')), i === ties.length - 1 && more].filter(Boolean).join('. ') || null,
             'data-tie-id': t.id,
             'data-to-id': t.to.id,
             'data-inside': inside(t) ? '1' : '',
+            onfocus: shows(true),
+            onblur: shows(false),
+            onmouseenter: shows(true),
+            onmouseleave: shows(false),
             onclick: () => (inside(t) ? visitNode(t.to.id, { key: true }) : visitLink(t.id, { key: true })),
           },
           h('span', { class: 'gc-tie' + (first ? '' : ' same'), 'aria-hidden': 'true' }, w),

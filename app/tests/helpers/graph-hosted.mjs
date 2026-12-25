@@ -122,6 +122,53 @@ async function behaves(name) {
     const ends = await inFree([link.source.id, link.target.id]);
     must(ends[0] && ends[1], `both ends of the link should be in sight: ${ends}`);
 
+    // What a line stands on: beside the tie the keys are at, in the free part of the window, and gone with it.
+    await page.evaluate(() => (heard.length = 0));
+    await ask({ op: 'clear', back: true });
+    await still();
+    const said = () => page.evaluate(() => [...graph().document.querySelectorAll('#said p.on')].map(p => ({ words: p.firstChild.data, of: p.querySelector('span')?.textContent, box: p.getBoundingClientRect().toJSON() })));
+    const telling = await page.evaluate(() => G.edges.findIndex(e => ['bridges', 'echoes'].includes(e.kind) && e.why && G.nodes[e.source].cluster !== G.nodes[e.target].cluster));
+    must(telling >= 0, 'no tie between two books in this archive');
+    const TWO = [{ words: '“The sea has no fixed level.”', of: 'Tide Tables' }, { words: '“A datum is only an agreement.”', of: 'Harbour Datums' }];
+    must(await ask({ op: 'rest', id: telling }), 'rest was refused');
+    await until(k => last('graph.rest')?.link.id === String(k), telling);
+    must(await ask({ op: 'says', id: String(telling), says: TWO }), 'the words were refused');
+    const there = await said();
+    must(there.map(s => s.words + s.of).join() === TWO.map(s => s.words + s.of).join(), `beside the line stands ${JSON.stringify(there)}`);
+    must(there.every(({ box: b }) => b.left >= ROOM.left && b.right <= SIZE.width - ROOM.right && b.top >= ROOM.top && b.bottom <= SIZE.height - ROOM.bottom), `the words are not in the free part: ${JSON.stringify(there.map(s => s.box))}`);
+    const [p, q] = there.map(s => s.box);
+    must(p.right <= q.left || q.right <= p.left || p.bottom <= q.top || q.bottom <= p.top, 'one sentence lies on the other');
+    await ask({ op: 'rest', id: null });
+    must(!(await said()).length, 'the words stayed');
+    must(!(await ask({ op: 'says', id: String(telling), says: TWO })), 'words that came too late were shown');
+    // And where the pointer rests on one that is drawn.
+    const place = await page.evaluate(({ size, room }) => {
+      const frame = graph().frameElement.getBoundingClientRect();
+      for (let y = room.top + 30; y < size.height - room.bottom - 20; y += 5) for (let x = room.left + 20; x < size.width - room.right - 20; x += 5) {
+        const k = graph().graph.line(x, y), at = k >= 0 && [G.edges[k].source, G.edges[k].target].map(i => graph().graph.at(i));
+        if (at && at.every(p => !p || Math.hypot(p[0] - x, p[1] - y) > 24)) return [frame.left + x, frame.top + y, k];
+      }
+      return null;
+    }, { size: SIZE, room: ROOM });
+    if (place) {
+      await page.evaluate(() => (heard.length = 0));
+      await page.mouse.move(place[0] - 60, place[1] - 40);
+      await page.mouse.move(place[0], place[1]);
+      await until(() => last('graph.rest'));
+      const { link } = await page.evaluate(() => last('graph.rest'));
+      must(await ask({ op: 'says', id: link.id, says: [{ words: link.why, of: '' }] }), 'the words of the line under the pointer were refused');
+      must((await said())[0]?.words === link.why, 'the reason is not there');
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-said.png` });
+      await page.mouse.wheel(0, -120);
+      must(!(await said()).length, 'the words stayed while the view moved');
+      await page.mouse.wheel(0, 120);
+      await still();
+    } else must(['celestial', 'murmuration'].includes(name), 'no line between two books is under any place of the window');
+    must(await ask({ op: 'go', id }), 'go was refused');
+    await still();
+    must(await ask({ op: 'link', id: tie.link ?? tie.id }), 'link was refused');
+    await still();
+
     // Coming back: Esc gives back the view you had before you went anywhere.
     await page.evaluate(() => {
       heard.length = 0;

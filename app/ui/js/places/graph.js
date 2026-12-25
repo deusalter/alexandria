@@ -16,7 +16,7 @@ import { onKey } from '../keys.js';
 import { arrow, openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
-import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
+import { addressOf, graphCard, graphFind, standsOn } from '../mind/graph-card.js';
 import { toast } from '../pieces.js';
 import { PLACES, back, go, redraw } from '../router.js';
 import { state } from '../state.js';
@@ -187,6 +187,7 @@ window.addEventListener('message', ev => {
     return;
   }
   if (!G.shown || !card) return;
+  if (m.type === 'graph.rest') tell({ op: 'says', id: m.link.id, says: standsOn(m.link) });
   if (m.type === 'graph.select') {
     if (m.node) card.node(m.node);
     else card.close();

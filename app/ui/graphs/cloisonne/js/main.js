@@ -3175,6 +3175,17 @@ function buildLinkSeam(e) {
   const [style, width] = kindStyle(W.ek[e]), seam = { path: route, from: a, to: b, style, metal: metalOf(W.ep[e]), width: width * 1.45, conf: W.econf[e], studFrom: true, studTo: true, e, smooth: true };
   const [segs, studs] = seamGeometry([seam], SEAM_BASE.lay); R.setSeams('lay', segs, studs); linkSeam = seam;
 }
+/** All that a wire between two books, or two chapters, stands for, when it lies under the pointer. */
+function between(x, y) {
+  const zf = state.zoom / fitZoom, near = zf < 1.5, list = state.selected >= 0 || state.link >= 0 ? [] : near ? bloomSeams : lotSeams, of = near ? W.cl : W.lot;
+  let best = null, bd = 64;
+  for (const s of list) for (let k = 1, p0 = s.pts?.length ? toScreen(...s.pts[0]) : null; p0 && k < s.pts.length; k++) {
+    const p1 = toScreen(...s.pts[k]), vx = p1[0] - p0[0], vy = p1[1] - p0[1], t = Math.max(0, Math.min(1, ((x - p0[0]) * vx + (y - p0[1]) * vy) / (vx * vx + vy * vy || 1e-9))), d2 = (p0[0] + vx * t - x) ** 2 + (p0[1] + vy * t - y) ** 2;
+    if (d2 < bd) { bd = d2; best = s.agg; } p0 = p1;
+  }
+  const out = []; if (best) W.g.edges.forEach((e, k) => { const a = of[e.source], b = of[e.target]; if ((a === best.a && b === best.b) || (a === best.b && b === best.a)) out.push(k); });
+  return out;
+}
 function pickLink(x, y) {
   const list = state.link >= 0 ? (linkSeam ? [linkSeam] : []) : (R.sets.focus && R.sets.focus.alpha > 0.01 ? focusSeams.list : []);
   let best = -1, bd = 49;
@@ -3186,7 +3197,7 @@ function pickLink(x, y) {
   return best;
 }
 const joinApp = () => hosted({
-  graph: W.g, sched, pickLink,
+  graph: W.g, sched, pickLink, between,
   choose: (i) => (i >= 0 ? select(i, false) : deselect()),
   chooseLink: (e) => { state.link = e; buildLinkSeam(e); applyFocus(); updateTip(); },
   light: (set) => { state.lit = set; applyFocus(); updateTip(); },
