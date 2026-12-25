@@ -56,6 +56,7 @@ import {
   whileWritingTrouble,
 } from '../connections/while-writing.mjs';
 import { lookForOne } from '../connections/finding.mjs';
+import { nearYours } from '../connections/near.mjs';
 import { CALLS } from '../connections/reads.mjs';
 
 let testRunner = null;
@@ -277,6 +278,13 @@ export const routes = [
         }
       }
       sendJson(res, 200, { candidates, localOnly, stats: resCand.stats });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/discoveries/near',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, { pairs: await nearYours(archiveDir) });
     },
   },
   {

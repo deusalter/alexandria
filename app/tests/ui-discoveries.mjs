@@ -310,6 +310,7 @@ try {
   });
 
   await runner.check('looking between two books hands you what was found', async () => {
+    await page.evaluate(() => (ALEXANDRIA.works = [...ALEXANDRIA.works, { ...ALEXANDRIA.works[1], id: 'w-third', title: 'A third book', short: 'Third' }])); // between two there is nothing to choose
     await page.goto(page.url().replace(/#.*/, '#discovery/look'));
     await page.waitForSelector('.pick');
     await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();
@@ -399,12 +400,15 @@ try {
   });
 
   await runner.check('a book chosen for a look and then thrown away leaves its side open', async () => {
+    await page.evaluate(() => {
+      window.gone = ALEXANDRIA.works;
+      const more = n => ({ ...gone[1], id: 'w-' + n, title: `A ${n} book`, short: n });
+      ALEXANDRIA.works = [...gone, more('third'), more('fourth')];
+    });
     await page.click('text=Look now');
     await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();
     await page.evaluate(() => {
-      window.gone = ALEXANDRIA.works;
-      const third = { ...gone[1], id: 'w-third', title: 'A third book', short: 'Third' };
-      ALEXANDRIA.works = [gone[1], third];
+      ALEXANDRIA.works = ALEXANDRIA.works.slice(1);
       location.hash = '#library';
     });
     await page.waitForSelector('.finds', { state: 'detached' });

@@ -240,14 +240,15 @@ export function thread(canvas, x1, y1, x2, y2, side, edge = null) {
 }
 export const threads = () => svg('svg', { class: 'threads', 'aria-hidden': 'true' });
 
-/* d: { title, agent, thesis, strength, status, nodes: [left, right], wrongIf? }
+/* d: { title, agent, thesis, strength, status, nodes: [left, right], wrongIf? }. Without an agent nobody claims anything: the title stands there alone.
    talk: what you and the agents have said about it since. It scrolls in its place, so that the thought above it and what
    you can do below it stay in sight. below: what stands under that (the buttons).
    arriving: it is being handed over for the first time. Call settle() once it is in the page. */
 export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const left = leaf(d.nodes[0], 'l'),
     right = leaf(d.nodes[1], 'r');
-  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis));
+  const title = d.title ? h('h1', { class: 'th-title' }, d.title) : null,
+    say = d.agent ? h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis)) : title;
   const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, d.wrongIf) : null;
   const sure =
     d.strength == null
@@ -274,9 +275,9 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const middle = h(
     'div',
     { class: 'thought', onscroll: () => settle() },
-    d.title ? h('h1', { class: 'th-title' }, d.title) : null,
-    say,
-    h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': d.agent }, agentName(d.agent)), sure),
+    title,
+    d.agent && say,
+    d.agent && h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': d.agent }, agentName(d.agent)), sure),
     doubt,
     spoken,
     below,

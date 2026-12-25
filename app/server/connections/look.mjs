@@ -41,7 +41,7 @@ export const startKey = (p) => `${p.ref}@${hashOf(p.text)}`;
 const pairKeyOf = (a, b) => canonicalPairKey(startKey(a), startKey(b));
 
 /** The same words twice, as when a note copies a paragraph out: not two passages that meet. */
-function sameWords(a, b) {
+export function sameWords(a, b) {
   const [few, many] = [a, b].map((t) => new Set(extractContentTokens(t).stems)).sort((x, y) => x.size - y.size);
   return few.size > 0 && [...few].filter((w) => many.has(w)).length / few.size >= 0.8;
 }
@@ -74,7 +74,7 @@ const untilQuoted = (p) => {
 };
 
 /** What you wrote, newest first, a hundred notes at a time. `only`: of these alone. */
-async function* yourWords(archiveDir, idx, cache, maybeYield, only = null) {
+export async function* yourWords(archiveDir, idx, cache, maybeYield, only = null) {
   const when = new Map();
   const bare = new Set();
   for (const r of idx.db.prepare('SELECT id, date, note FROM annotations').all()) { when.set(r.id, r.date); if (!String(r.note || '').trim()) bare.add(r.id); }
@@ -91,7 +91,7 @@ async function* yourWords(archiveDir, idx, cache, maybeYield, only = null) {
 }
 
 /** What you wrote in your drafts, as it was last saved, the chapter you were at last first. */
-async function* yourDrafts(archiveDir, idx, cache, maybeYield, only = null) {
+export async function* yourDrafts(archiveDir, idx, cache, maybeYield, only = null) {
   const when = new Map(idx.db.prepare('SELECT id, last_edited FROM manuscript_chapters').all().map((r) => [r.id, r.last_edited]));
   const docs = [...cache.drafts.values()].filter((d) => !only || only.has(d.entity_id))
     .sort((a, b) => String(when.get(b.entity_id) || '').localeCompare(String(when.get(a.entity_id) || '')) || b.doc_id - a.doc_id);
@@ -99,7 +99,7 @@ async function* yourDrafts(archiveDir, idx, cache, maybeYield, only = null) {
 }
 
 /** The paragraphs you marked in books, newest first. */
-async function* yourMarks(archiveDir, idx, cache, maybeYield, only = null) {
+export async function* yourMarks(archiveDir, idx, cache, maybeYield, only = null) {
   const rows = idx.db.prepare("SELECT target, text_id, MAX(date) AS date FROM annotations WHERE target <> '' GROUP BY target ORDER BY date DESC, target").all().filter((r) => !only || only.has(r.target));
   for (let i = 0; i < rows.length; i += AT_ONCE) {
     const some = rows.slice(i, i + AT_ONCE);

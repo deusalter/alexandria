@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+// UI test: Discoveries in somebody's first hour, with one book, a draft and a few notes, and before any agent was asked.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { nearYours } from '../server/connections/near.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner(), errors = [];
+const EVENING = 'In the evenings the lake lay so still that the far shore stood in it twice. She had never been less lonely than here, where nobody came.';
+const LOON = 'I am no more lonely than the loon in the pond that laughs so loud. What company has that lonely lake, where nobody is, I pray?';
+const TOLL = 'He paid the toll of the ferry with a silver button, and the ferryman bit it.';
+const BUTTON = 'Grandfather kept a jar by the stairs with every silver button that was ever paid for a toll, sorted by the coats they came from.';
+let srv = null, browser = null;
+try {
+  srv = await startRealServer();
+  const dir = srv.archiveDir, put = (f, x) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, typeof x === 'string' ? x : JSON.stringify(x)); };
+  for (const d of ['books', 'manuscripts', 'memory', 'notes', 'discoveries']) fs.rmSync(path.join(dir, d), { recursive: true, force: true });
+  const block = (text, i) => ({ id: `t-pond-1:${i + 1}`, n: i + 1, kind: 'p', text });
+  put('books/w-pond/meta.json', { id: 'w-pond', title: 'The Pond', author: 'A. Writer', year: 1854, textIds: ['t-pond-1'] });
+  put('books/w-pond/text/001.json', { id: 't-pond-1', workId: 'w-pond', n: 1, title: 'Alone', blocks: ['The beans were hoed before the sun was over the trees.', LOON, 'My furniture cost me nothing of which I have not given an account.', 'Many a traveller came out of his way to see me and the inside of my house.'].map(block) });
+  const call = async (method, to, body) => { const r = await fetch(srv.baseUrl + to, { method, headers: { 'X-Alexandria-Token': srv.token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); assert.ok(r.ok, `${method} ${to}: ${r.status}`); return r.json(); };
+  const draft = () => { put('manuscripts/ms-ferry/manuscript.json', { id: 'ms-ferry', title: 'The Ferry House', kind: 'novel', chapters: [{ n: 1, title: 'The house', file: '01.md' }] }); put('manuscripts/ms-ferry/01.md', `${EVENING}\n\n${TOLL}\n`); };
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);
+  const page = await ctx.newPage(), looks = []; page.setDefaultTimeout(8000); page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/api/discoveries/look', (r) => { looks.push(r.request().postDataJSON()); return r.fulfill({ contentType: 'text/event-stream', body: 'event: none\ndata: {"reason":"Nothing worth your time."}\n\n' }); });
+  const open = async (hash = 'discovery') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#${hash}`); await page.waitForSelector('.finds .join, .finds .mind-empty [href]'); }, settings = () => call('GET', '/api/discoveries/settings');
+  const line = page.locator('.fd-ask'), lifted = () => page.locator('.lf-words').allInnerTexts(), no = () => line.getByRole('button', { name: 'No', exact: true });
+
+  await runner.check('one book and nothing written: it lies open, and there is one thing to do', async () => {
+    await open(); assert.equal(await page.locator('.pick, .fd-ask').count(), 0); await page.waitForSelector('.lf-words'); assert.equal(await page.innerText('.mind-empty .mbt'), 'Add another book');
+  });
+
+  await runner.check('two books and nothing written: both lie open, nothing is chosen, and you are asked when you want a look', async () => {
+    const [other, words] = ['w-sea', 'The captain kept his accounts in the ship\'s log, and his doubts in a letter that he never sent.'];
+    put(`books/${other}/meta.json`, { id: other, title: 'The Sea', author: 'B. Writer', year: 1861, textIds: ['t-sea-1'] }); put(`books/${other}/text/001.json`, { id: 't-sea-1', workId: other, n: 1, title: 'Out', blocks: [{ id: 't-sea-1:1', n: 1, kind: 'p', text: words }] });
+    await open(); assert.equal(await page.locator('.pick, .fd-ask').count(), 0); await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].some((w) => w.innerText === x), words); assert.deepEqual((await page.locator('.lf-book').allInnerTexts()).sort(), ['The Pond', 'The Sea']);
+    await page.getByRole('button', { name: 'Look between them' }).click(); await line.waitFor(); assert.ok(!looks.length, 'it was sent before a yes'); await page.keyboard.press('Escape'); await line.waitFor({ state: 'detached' }); assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Look between them');
+    fs.rmSync(path.join(dir, 'books', other), { recursive: true, force: true });
+  });
+
+  await runner.check('your draft stands beside the book from the first minute, by the words both have, and no agent is asked', async () => {
+    draft(); put('memory/notes/To do.md', '- mend the lake door\n- nobody is lonely: check\n- the loon, the pond, the shore\n'); await call('GET', '/api/notes/tree?sync=1'); await open();
+    assert.deepEqual(await lifted(), [EVENING, LOON]); assert.equal((await page.innerText('.th-title')).replace(/\s/g, ' '), 'lake · lonely · nobody'); assert.equal(await page.locator('.th-say, .th-by').count(), 0, 'somebody is said to claim it');
+    assert.ok(!(await nearYours(dir)).some((p) => [p.left, p.right].some((x) => /To do/.test(x.ref))), 'a list of errands is set beside a book');
+    assert.ok((await nearYours(dir)).every((p) => p.left.ref.split(':')[0] !== p.right.ref.split(':')[0]), 'a book beside itself');
+    assert.equal(looks.length, 0); assert.ok(!fs.existsSync(path.join(dir, 'privacy', 'outbound.jsonl')), 'something was sent');
+  });
+
+  await runner.check('the question is one line; No is kept, over a new start too, until you ask yourself', async () => {
+    assert.match(await line.locator('p').innerText(), /^May Claude Code read up to \d+ passages/); const box = await line.locator('p').boundingBox(); assert.ok(box.height < 30, `it is ${box.height} high`); assert.ok(await page.evaluate(() => !document.activeElement.closest('.fd-ask')), 'it takes the keyboard by itself');
+    await no().click(); await line.waitFor({ state: 'detached' }); assert.deepEqual(await lifted(), [EVENING, LOON], 'the page went with it');
+    await page.evaluate(() => { location.hash = '#library'; }); await page.waitForFunction(() => document.documentElement.dataset.surface === 'library'); await page.waitForTimeout(700); // what the app remembers is on the disk
+    await open(); await page.waitForTimeout(150); assert.equal(await line.count(), 0, 'it asks again'); await open('discovery/look'); await page.waitForTimeout(150); assert.equal(await line.count(), 0, 'it asks again in another place');
+    await open(); await page.getByRole('button', { name: 'Ask Claude Code' }).click(); await line.waitFor(); await no().click(); await line.waitFor({ state: 'detached' }); assert.ok((await settings()).asks && !looks.length, 'the second No was not kept');
+  });
+
+  await runner.check('with one book, what you wrote lies on the left and the book on the right', async () => {
+    await open('discovery/look'); const side = (n) => page.locator('.pick').nth(n).getByRole('radio').allInnerTexts();
+    assert.deepEqual([await side(0), await side(1)], [['All you wrote', 'Your notes', 'The Ferry House'], ['Anything', 'The Pond', 'Your notes', 'The Ferry House']]);
+  });
+
+  await runner.check('asked about these two, an agent gets these two', async () => {
+    await open(); await page.getByRole('button', { name: 'Ask Claude Code' }).click(); await line.getByRole('button', { name: 'Yes', exact: true }).click(); await page.waitForSelector('.th-working.ended');
+    assert.deepEqual(looks.map((l) => l.between), [['ms-ferry/01', 't-pond-1:2']]); assert.ok(!(await settings()).asks); await open(); await page.waitForTimeout(150); assert.equal(await line.count(), 0, 'after a yes it asks again');
+  });
+
+  await runner.check('what you keep from agents is found for you, and is not offered to them', async () => {
+    put('memory/notes/Ferry/Toll.md', BUTTON + '\n'); await call('GET', '/api/notes/tree?sync=1'); await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: false }); await open();
+    const pair = (await nearYours(dir)).find((p) => p.closed); assert.ok(pair && [pair.left.quote, pair.right.quote].includes(BUTTON), 'it is not found');
+    for (let i = 0; i < 4 && !(await lifted()).includes(BUTTON); i += 1) { const was = await lifted(); await page.keyboard.press('ArrowRight'); await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].map((w) => w.innerText).join() !== x, was.join()); }
+    assert.ok((await lifted()).includes(BUTTON)); assert.equal(await page.getByRole('button', { name: 'Ask Claude Code' }).count(), 0); assert.equal(await page.innerText('.th-verdict'), 'Private');
+    fs.rmSync(path.join(dir, 'memory/notes/To do.md')); for (const f of ['manuscripts', 'books']) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+  });
+
+  await runner.check('no console errors', async () => assert.deepEqual(errors, []));
+} finally { await browser?.close(); await srv?.stop(); }
+runner.finish();
