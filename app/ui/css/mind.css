@@ -107,7 +107,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 859px) {
   .nts { grid-template-columns: calc(180 * var(--u)) minmax(0, 1fr); gap: 0 var(--s-4); } .nts > .nt-side { display: none; }
   /* the date stands over its day */
-  .nts .db { padding-inline: var(--s-4); } .mind.nts .db-month { margin-left: 0; } .nts .db-day { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-1); }
+  .nts .db { padding-inline: var(--s-4); } .mind.nts :is(.db-month, .db-book) { margin-left: 0; } .nts .db-day { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-1); }
   .nts .db-date { display: flex; align-items: baseline; gap: var(--s-2); padding: 0; text-align: start; } .nts .db-day > :first-child:has(> .db-then:not(.is-day)) { min-height: calc(24 * var(--u)); }
   .mind.nts .db.is-first .db-month, .nts .db.is-first .db-day, .nts .fp > .tp-sheets { margin-inline: 0; }
   .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; }
@@ -158,6 +158,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-list .nc-dir { display: flex; align-items: baseline; gap: var(--s-2); }
 .nc-dir i { flex: 1; border-bottom: 1px dotted var(--ground-soft); opacity: .6; transform: translateY(-.2em); }
 .nc-dir b { font-weight: 400; font-size: var(--t-1); color: var(--ground-soft); font-variant-numeric: tabular-nums; }
+.nc-list .nc-book { padding: var(--s-1) 0 var(--s-1) calc(var(--s-3) + var(--s-3)); font-size: var(--t-2); } .nc-book span { min-width: 0; overflow-wrap: anywhere; } .nc-book + :not(.nc-book) { margin-top: var(--s-3); }
 .nc-up a { font: var(--t-2)/1.3 var(--f-label); color: var(--ground-soft); padding: var(--s-1) 0; }
 .nc-up a { margin-left: calc(-1 * var(--s-3)); padding-left: var(--s-3); }
 .mind .nc-here { font: var(--t-3)/1.35 var(--f-label); margin: 0 0 var(--s-2) var(--s-3); }
@@ -175,6 +176,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-t { font: var(--t-3)/1.35 var(--f-you); }
 .nc-list .nc-hit .nc-say { font-size: var(--t-2); line-height: 1.45; color: var(--ground-soft); }
 .nc-say mark { background: none; color: var(--ground-ink); box-shadow: 0 1px 0 var(--accent); }
+.nc-list .nc-hit .nc-say.mk-book { font-family: var(--f-text); } .nc-list .nc-all { font: var(--t-2)/1.5 var(--f-label); color: var(--ground-soft); padding: var(--s-2) var(--s-3); }
 .nc-in { font: var(--t-1)/1.5 var(--f-label); color: var(--ground-soft); }
 .nt-leaf { position: relative; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); margin: calc(28 * var(--u)) 0 0; min-width: 0; min-height: 0; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 13%, transparent); overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .nt-side { position: relative; min-height: 0; min-width: 0; }
@@ -220,6 +222,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .marks .db-day { margin: 0; contain-intrinsic-size: auto calc(90 * var(--u)); } .marks .db-day + .db-day:has(.db-note > .db-from) { margin-top: var(--s-4); }
 .marks .db-note > .db-from { display: block; margin-bottom: var(--s-2); } .marks .db-quote { margin: 0; } .marks .db-quote q { color: var(--ink); } .marks .db-quote:hover q { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
 .marks .db-note > .mk-you { margin-top: var(--s-1); padding-inline-start: var(--s-4); }
+.mind .db-book { margin: var(--s-5) 0 0 calc(116 * var(--u)); font: var(--title-weight, 400) var(--t-6)/1.15 var(--f-display); font-style: var(--title-style); text-wrap: balance; } .db-book a { color: inherit; text-decoration: none; } .db-book a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .15em; }
+.db::highlight(marks-found) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
 /* its fore-edge */
 .fe { position: absolute; inset: calc(28 * var(--u)) 0 0 0; overflow: clip; overflow-clip-margin: 6px; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; cursor: pointer; touch-action: none; }
 .fe i { height: 1px; flex: none; background: var(--ground-soft); opacity: .5; transition: opacity var(--m-1); }
