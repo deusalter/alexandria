@@ -92,6 +92,17 @@ try {
     await page.waitForFunction(() => location.hash.endsWith('/n/Reading.md'));
     await slip.waitFor();
   });
+  await runner.check('it stands beside the quotation, not beside the same words of yours, with a footnote in it, and when the title grows', async () => {
+    fs.writeFileSync(file, NOTE.replace('First I read.', 'I read that it goes out over the bar while the clerks are still asleep.').replace('over the bar while the clerks are still asleep\n\nThen', 'over the bar[^1] while the clerks are still asleep\n\nThen') + '\n[^1]: Of sand.\n');
+    await page.reload();
+    await slip.waitFor();
+    await waitForCondition(async () => Math.abs(await level()) < 24, 'not beside the quotation');
+    const title = page.locator('textarea.ns-title'), top = () => page.evaluate(() => document.querySelector('.sheet blockquote').getBoundingClientRect().top), was = await top();
+    await title.fill('What I read of the harbour in the long winter after the boats were sold, '.repeat(3));
+    await waitForCondition(async () => (await top()) > was + 20, 'the title did not grow');
+    await waitForCondition(async () => Math.abs(await level()) < 24, 'left behind by a longer title');
+    await title.fill('Reading');
+  });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   await browser?.close();

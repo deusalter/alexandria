@@ -2,7 +2,7 @@
 import { A, api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, b, isNote, opening, stem, toNote } from './folders.js';
+import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
@@ -16,7 +16,8 @@ export function margin(P, n, scroll, body, written = () => null) {
     frame = 0,
     held = false, // the mouse is down here: nothing moves, and nothing is drawn anew
     waits = false,
-    own = 0; // how far it has been turned beyond the end of the page
+    own = 0, // how far it has been turned beyond the end of the page
+    redrawn = false; // the keyboard is being put back after all of it was drawn again
   const later = () => (frame ||= requestAnimationFrame(place));
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
@@ -41,14 +42,14 @@ export function margin(P, n, scroll, body, written = () => null) {
         el = h(
           'a',
           { class: 'mg-to', href },
-          h('span', { class: 'mg-title' }, l.title || stem(path)),
+          h('span', { class: 'mg-title' }, l.title || called(path)),
           l.opening ? h('span', { class: 'mg-say' }, opening(l.opening)) : null,
         ),
         lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
       for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
       out.push({ href, el, ways });
     }
-    for (const p of pages) out.push({ el: bookPage(p), ways: [p.line], begins: p.begins, book: p.textId });
+    pages.forEach((p, i) => out.push({ el: bookPage(p), ways: [p.line], begins: p.begins, apart: p.apart, nth: pages.slice(0, i).filter(x => x.begins === p.begins && x.apart === p.apart).length, book: p.textId }));
     const all = now.backlinks || [];
     into = (all.length > FEW + 1 && !more ? all.slice(0, FEW) : all).map(l => ({
       el: h(
@@ -68,7 +69,6 @@ export function margin(P, n, scroll, body, written = () => null) {
         el: b(`${all.length - FEW} more`, () => {
           more = true;
           say(now);
-          place(); // before it has the focus, so that it is known where it stands
           box.querySelectorAll('.mg-from')[FEW]?.focus();
         }, 'mg-more'),
       });
@@ -89,16 +89,26 @@ export function margin(P, n, scroll, body, written = () => null) {
         el: b(`${named.length - FEW} more`, () => {
           allNamed = true;
           say(last);
-          place();
           box.querySelectorAll('.mg-at')[FEW]?.focus();
         }, 'mg-more'),
       });
-    // Drawn again, the keyboard stays where it was.
-    const at = [...box.querySelectorAll('a, button')].indexOf(document.activeElement);
+    // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
+    const had = document.activeElement,
+      at = [...box.querySelectorAll('a, button')].indexOf(had),
+      was = at < 0 ? null : [whatIs(had), had.textContent];
     box.replaceChildren(lines, ...into.map(x => x.el), ...out.map(x => x.el)); // Tab goes to what leads here first
-    if (at >= 0) box.querySelectorAll('a, button')[at]?.focus({ preventScroll: true });
-    later();
+    // At once, not in the next frame: until then all of it stands at the head of the margin, for whoever asks where it is.
+    if (box.isConnected) place();
+    else later();
+    if (!was) return;
+    const items = [...box.querySelectorAll('a, button')],
+      same = items.filter(x => whatIs(x) === was[0]);
+    const kept = same.find(x => x.textContent === was[1]) || same[0];
+    redrawn = !!kept; // the same thing where you left it: nothing moves for it. Another in its place is brought into sight
+    (kept || items[Math.min(at, items.length - 1)])?.focus({ preventScroll: true });
+    redrawn = false;
   }
+  const whatIs = x => [x.classList[0], x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent].join();
   let pages = [], // where in your books its quotations stand
     more = false,
     allNamed = false,
@@ -166,7 +176,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       field = now?.box.getBoundingClientRect().top,
       drawn = Map.groupBy(body && out.length ? body.querySelectorAll('a.wl') : [], hrefOf);
     let end = 30 * u,
-      before = null;
+      before = {};
     for (const [i, x] of out.entries()) {
       // A link you are changing stays where it was until it is saved, and known again.
       x.at = now && (now.lines[i] || (x.at?.box === now.box ? x.at : null));
@@ -182,9 +192,9 @@ export function margin(P, n, scroll, body, written = () => null) {
       const { line } = x,
         want = line - 14 * u;
       x.el.classList.remove('short');
-      // Two pages of one book after each other: it is named once.
-      x.el.classList.toggle('on-it-goes', !!x.book && before === x.book && !!x.el.querySelector('.mg-say'));
-      before = x.book;
+      // Two pages of one book after each other: it is named once, as long as both are in sight.
+      x.el.classList.toggle('on-it-goes', !!x.book && before.book === x.book && want - end < 260 * u && !!x.el.querySelector('.mg-say'));
+      before = x;
       if (end - want > 90 * u) x.el.classList.add('short'); // a line with many links: their names are enough
       const y = Math.max(want, end);
       x.el.style.top = y + 'px';
@@ -240,7 +250,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     // Writing under it, folding, a typeface that comes late: whatever moves the lines moves what stands beside them.
     const grows = new ResizeObserver(() => (cancelAnimationFrame(frame), place())), // in the same frame, so that nothing is seen to lag behind
       drawn = new MutationObserver(later);
-    for (const el of [P.side, ...body.parentElement.children]) grows.observe(el); // the title above them can grow, and the words not
+    for (const el of [P.side, ...scroll.children, ...body.parentElement.children]) grows.observe(el); // the title above them can grow, and the words not
     drawn.observe(body, { childList: true });
     body.addEventListener('input', later);
     P.stop.push(() => (grows.disconnect(), drawn.disconnect(), cancelAnimationFrame(frame)));
@@ -261,6 +271,7 @@ export function margin(P, n, scroll, body, written = () => null) {
   P.leaf.addEventListener('wheel', e => (e.deltaY > 0 ? left() < 1 : scroll.scrollTop < 1) && turn(e.deltaY), { passive: true });
   // What has the focus is in sight.
   box.addEventListener('focusin', e => {
+    if (redrawn) return;
     const at = e.target.getBoundingClientRect(),
       room = P.side.getBoundingClientRect();
     if (at.bottom > room.bottom - 24) move(at.bottom - room.bottom + 24);
@@ -275,7 +286,7 @@ export function margin(P, n, scroll, body, written = () => null) {
 }
 /** A page of a book beside the words you took from it: which it is, and how the book goes on there. */
 function bookPage(p) {
-  const on = p.after ? (/^\p{Ll}/u.test(p.after) ? '… ' : '') + p.after : p.before && p.before + ' …';
+  const on = p.after ? (/^\p{Ll}/u.test(p.after) ? '… ' : '') + p.after : p.before && p.before + '\u00a0…';
   return h(
     'a',
     {
@@ -295,11 +306,12 @@ function lettersOf(el) {
   const was = rows.get(el);
   if (was?.text === el.textContent) return was;
   const row = { text: el.textContent, s: '', at: [] },
-    walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    // The number of a footnote is none of the words it stands behind.
+    walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, x => (x.parentElement.closest('.md-fn-ref') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
   for (let x = walk.nextNode(); x; x = walk.nextNode()) {
     let i = 0;
     for (const c of x.data) {
-      for (const l of c.normalize('NFKD').toLowerCase()) if (/[\p{L}\p{N}]/u.test(l)) (row.s += l), row.at.push(...Array(l.length).fill([x, i]));
+      for (const l of c.normalize('NFKD').toLowerCase().replace(/ς/g, 'σ')) if (/[\p{L}\p{N}]/u.test(l) && l !== '\u0640') (row.s += l), row.at.push(...Array(l.length).fill([x, i]));
       i += c.length;
     }
   }
@@ -308,16 +320,19 @@ function lettersOf(el) {
 }
 function standing(body, x) {
   if (x.words?.startContainer.isConnected && !x.words.collapsed) return x.words;
+  const all = [];
   for (const el of body.children) {
-    const { s, at } = lettersOf(el),
-      n = s.indexOf(x.begins);
-    if (n < 0 || !at[n][0].isConnected) continue;
-    const r = document.createRange();
-    r.setStart(...at[n]);
-    r.setEnd(at[n][0], at[n][1] + 1);
-    return r;
+    const { s, at } = lettersOf(el);
+    for (let n = s.indexOf(x.begins); n >= 0; n = s.indexOf(x.begins, n + 1)) if (at[n][0].isConnected) all.push(at[n]);
   }
-  return null;
+  // The same words can stand there again, quoted or not: it is the one that is written as this one is.
+  const like = all.filter(([node, i]) => (x.apart ? node.parentElement.closest('blockquote') : /[“„«"]\W{0,3}$/.test(node.data.slice(0, i)))),
+    found = like[x.nth] || like[0] || all[0];
+  if (!found) return null;
+  const r = document.createRange();
+  r.setStart(...found);
+  r.setEnd(found[0], found[1] + 1);
+  return r;
 }
 /** A note that opens with its own name as a heading says it once. */
 export function sameName(body, P) {
@@ -334,7 +349,12 @@ const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', 
 const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
-  if (m) return m[1].split('|').pop().split('/').pop();
+  if (m) {
+    const [to, ...words] = m[1].split('|'),
+      said = words.filter(w => !/^\d+(x\d+)?$/.test(w.trim())).pop(), // the width of a picture is no word
+      [file, view] = to.split('/').pop().split(/#(.*)/s);
+    return said ?? (/\.(canvas|base)$/i.test(file) ? called(file) + (view ? ', ' + view : '') : to.split('/').pop());
+  }
   const t = /^!?\[([^\]]*)\]\(/.exec(s);
   return t ? t[1] : s;
 };

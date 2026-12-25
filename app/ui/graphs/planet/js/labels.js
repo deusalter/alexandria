@@ -1,6 +1,7 @@
 // labels.js (from relief, adapted) — the lettering of the sheet: one occupancy grid for names, spot heights, passes, records, ports and the margin.
 // Every label reads the ground beneath it (a small read-back of the land) and takes ink or light, whichever stands
-// further from that ground; if neither reaches 4.5:1 everywhere under it, it is given a halo of the other.
+// further from that ground; if neither reaches 4.5:1 everywhere under it, it is given a halo, and the colour most of the
+// names around it have.
 const LUM = (r, g, b) => { const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
 const L_INK = LUM(30, 20, 14), L_LIGHT = LUM(250, 244, 230);
 const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -36,6 +37,7 @@ export function createLabels(host, S) {
   };
   let lastAccepted = [];
   let lastMode = null;
+  let stood = null;          // after looking back: id -> place, where each name stood before
   const stats = { n: 0, minRatio: 99, haloed: 0 };
 
   function el(item) {
@@ -178,7 +180,8 @@ export function createLabels(host, S) {
     for (const it of list) if (it.kind === 'massif' && it.alpha > 0.2) { const [sx, sy] = it.sx !== undefined ? [it.sx, it.sy] : toScreen(it.x, it.y, it.e); occ.push(Object.assign([sx - 7, sy - 7, sx + 7, sy + 7], { of: it.id })); }
     for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; let b = e.getBoundingClientRect(); if (e.matches('#legend, #errata')) b = { left: e.offsetLeft, top: e.offsetTop, right: e.offsetLeft + b.width, bottom: e.offsetTop + b.height, width: b.width, height: b.height }; /* a leaf still coming in has its place already */ else if (getComputedStyle(e).opacity === '0') continue; if (b.width && b.height) occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
     for (const it of list) if (((it.kind === 'summit' && it.peak) || it.isSummit) && it.alpha > 0.2) { const [sx, sy] = toScreen(it.x, it.y, it.e); occ.push([sx - 8, sy - 8, sx + 8, sy + 8]); }
-    const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (shown.has(b.id) ? 1.25 : 1)) - (a.pri * (shown.has(a.id) ? 1.25 : 1)));
+    const had = stood || shown;
+    const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (had.has(b.id) ? 1.25 : 1)) - (a.pri * (had.has(a.id) ? 1.25 : 1)));
     const accepted = new Map();
     const ink = (rec, light, best, halo) => {
       if (rec.light !== light || rec.halo !== halo) { rec.el.classList.toggle('light', light); rec.el.classList.toggle('ink', !light); rec.el.classList.toggle('halo', halo); rec.light = light; rec.halo = halo; }
@@ -198,7 +201,8 @@ export function createLabels(host, S) {
       const e = rec ? rec.el : el(it);
       const m = size(it, e);
       const cands = placements(it, m);
-      const prevPlace = rec && rec.place && it.kind !== 'port' && it.sub !== 'sea' ? rec.place : null;
+      const before = stood ? stood.get(it.id) : rec && rec.place;
+      const prevPlace = before && it.kind !== 'port' && it.sub !== 'sea' ? before : null;
       const prevTag = prevPlace ? prevPlace[2] : undefined;
       const rots = it.sub === 'sea' && it.rot ? [it.rot, 0] : [it.rot || 0];
       let ok = null;
@@ -255,15 +259,18 @@ export function createLabels(host, S) {
           halo = cDirect < 5.5;
           best = halo ? (0.775 + 0.05) / (0.00655 + 0.05) : cDirect;
         }
-        rec.g = ok[5]; rec.leans = light;
-        if (!S.oneInk) ink(rec, light, best, halo);
+        rec.g = ok[5]; rec.leans = light; rec.edged = halo && !S.portolanInk;
+        if (!S.oneInk && !rec.edged) ink(rec, light, best, halo);
       }
       accepted.set(it.id, rec);
     }
-    if (S.oneInk) {
-      // on a picture an agent composed all names are light or all are dark, whichever most of them can be read in; the others get a halo
-      const measured = [...accepted.values()].filter((rec) => rec.g), light = 2 * measured.filter((rec) => rec.leans).length >= measured.length;
-      for (const rec of measured) { const best = light ? (L_LIGHT + 0.05) / (rec.g[1] + 0.05) : (rec.g[0] + 0.05) / (L_INK + 0.05); ink(rec, light, best, best < 4.5); }
+    // on a picture an agent composed all names are light or all are dark, whichever most of them can be read in; the others get a halo.
+    // Elsewhere only those that need one anyway go with the rest, or a dark name in a light edge stands among light ones like a label stuck on
+    const measured = [...accepted.values()].filter((rec) => rec.g), rest = S.oneInk ? measured : measured.filter((rec) => rec.edged);
+    if (rest.length) {
+      const plain = S.oneInk ? [] : measured.filter((rec) => !rec.edged), by = plain.length ? plain : measured;
+      const light = 2 * by.filter((rec) => rec.leans).length >= by.length;
+      for (const rec of rest) { const best = light ? (L_LIGHT + 0.05) / (rec.g[1] + 0.05) : (rec.g[0] + 0.05) / (L_INK + 0.05); ink(rec, light, best, best < 4.5); }
     }
     if (moving || modeChanged) { for (const [id, el0] of [...exiting]) { exiting.delete(id); release(el0, true); } }
     for (const [id, rec] of shown) if (!accepted.has(id)) { release(rec.el, moving || modeChanged, id); shown.delete(id); }
@@ -272,6 +279,7 @@ export function createLabels(host, S) {
       if (rec.op !== op) { rec.el.style.opacity = op; rec.op = op; }
     }
     lastAccepted = [...accepted.keys()];
+    if (made < maxNew) stood = null;
   }
   function massifRect(sx, sy, dx, dy, m) {
     if (dx > 0) return [sx + 8, sy + dy - 1, sx + dx + Math.max(m.nw, m.sw) + 2, sy + dy + m.nh + m.shh + 1];
@@ -279,13 +287,15 @@ export function createLabels(host, S) {
     const x0 = Math.min(sx - m.nw / 2, sx - 8) - 2, x1 = Math.max(sx + m.nw / 2, m.sw ? sx + 13 + m.sw : sx + 8) + 2;
     return dy < 0 ? [x0, sy + dy - 1, x1, sy + 10] : [x0, sy - 10, x1, sy + dy + m.nh + 1];
   }
-  function position(toScreen) {
+  /** still: nothing moves, so a name stands on whole pixels, where its letters are sharp. */
+  function position(toScreen, still = false) {
+    const fine = window.devicePixelRatio || 1, px = (v) => (still ? Math.round(v * fine) / fine : v).toFixed(2);
     for (const [, rec] of shown) {
       const it = rec.item; const [sx, sy] = it.sx !== undefined ? [it.sx, it.sy] : toScreen(it.x, it.y, it.e);
       const rot = rec.rot ?? it.rot ?? 0;
       rec.sx = sx; rec.sy = sy;
       const tr = rot ? `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) rotate(${rot.toFixed(3)}rad) translate(${rec.place[0].toFixed(1)}px, ${rec.place[1].toFixed(1)}px)`
-        : `translate3d(${(sx + rec.place[0]).toFixed(1)}px, ${(sy + rec.place[1]).toFixed(1)}px, 0)`;
+        : `translate3d(${px(sx + rec.place[0])}px, ${px(sy + rec.place[1])}px, 0)`;
       if (rec.tr !== tr) { rec.el.style.transform = tr; rec.tr = tr; }
     }
   }
@@ -322,5 +332,8 @@ export function createLabels(host, S) {
     place, position, knockoutBoxes, count: () => shown.size, stats, shown,
     reserve(name, e) { if (e) reserved.set(name, e); else reserved.delete(name); },
     shownIds: () => lastAccepted,
+    /** Where the names stand, to give back later: they then return to exactly these places if they can. */
+    places: () => new Map([...shown].map(([id, rec]) => [id, rec.place])),
+    putBack: (places) => { stood = places; },
   };
 }

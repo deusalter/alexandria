@@ -33,7 +33,7 @@ export function languageOf(said) {
 const readJson = (file) => fs.readFile(file, 'utf8').then((raw) => JSON.parse(raw.replace(/^\uFEFF/, ''))).catch(() => null);
 
 /** The chapter of a book with this id: named by its number as a rule, and looked for if it is not. */
-async function chapterOf(folder, textId) {
+export async function chapterOf(folder, textId) {
   const n = /-(\d+)$/.exec(textId);
   const usual = n && await readJson(safeResolve(folder, `${n[1].padStart(3, '0')}.json`));
   if (usual?.id === textId) return usual;
