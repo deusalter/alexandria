@@ -4,22 +4,22 @@ import { bodyOf, fitting, laid, nameOf, placeIn, stopIn, TALL } from './laid.js'
 import { sheet } from './held.js';
 import { nn } from './text.js';
 
-/** What it is to be. -> { el, now } */
-export function kinds() {
+/** What it is to be. say(id): another one was chosen. */
+export function kinds(say) {
   let kind = 'novel'; const el = h('div', { class: 'begin-kinds', role: 'radiogroup', 'aria-label': 'Kind' }, [['novel', 'Novel'], ['essay', 'Essay']].map(([id, name]) => h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(id === kind), tabindex: id === kind ? '0' : '-1', onclick: () => choose(id), onkeydown: (e) => { if (/^Arrow/.test(e.key)) { e.preventDefault(); e.stopPropagation(); choose(kind === 'novel' ? 'essay' : 'novel'); } } }, name)));
-  function choose(id) { kind = id; for (const b of el.children) { const yes = b.dataset.id === id; b.setAttribute('aria-checked', String(yes)); b.tabIndex = yes ? 0 : -1; if (yes && el.contains(document.activeElement)) b.focus(); } }
-  return { el, get now() { return kind; } };
+  function choose(id) { kind = id; say(id); for (const b of el.children) { const yes = b.dataset.id === id; b.setAttribute('aria-checked', String(yes)); b.tabIndex = yes ? 0 : -1; if (yes && el.contains(document.activeElement)) b.focus(); } }
+  return el;
 }
 // o: { ctx, all }
 export function begin(host, { ctx, all }) {
-  let busy = false; const last = String(ctx.store.get('last.studio', '') || '').split('/')[0], first = (all) => [...all].sort((a, b) => (b.id === last) - (a.id === last));   // the one you were in comes first
+  let kind = 'novel', busy = false; const last = String(ctx.store.get('last.studio', '') || '').split('/')[0], first = (all) => [...all].sort((a, b) => (b.id === last) - (a.id === last));   // the one you were in comes first
   const field = h('input', { type: 'text', class: 'begin-title', placeholder: 'Title', autocomplete: 'off', maxlength: '300' }), said = h('p', { class: 'begin-said', role: 'status' });
-  const pick = kinds();
+  const pick = kinds((id) => { kind = id; });
   async function make(e) {
     e.preventDefault(); const title = field.value.trim(); if (!title) { field.focus(); return; } if (busy) return; busy = true; said.textContent = '';
-    try { const { manuscript } = await ctx.api('POST', '/api/manuscripts', { title, kind: pick.now }); await ctx.made?.(manuscript); ctx.go('#studio/' + manuscript.id); } catch (x) { said.textContent = 'It could not be begun. ' + x.message; busy = false; }
+    try { const { manuscript } = await ctx.api('POST', '/api/manuscripts', { title, kind }); await ctx.made?.(manuscript); ctx.go('#studio/' + manuscript.id); } catch (x) { said.textContent = 'It could not be begun. ' + x.message; busy = false; }
   }
-  const form = h('form', { class: 'begin-new', onsubmit: make }, field, pick.el, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, h('button', { type: 'submit', class: 'begin-go' }, 'Begin'), said);
+  const form = h('form', { class: 'begin-new', onsubmit: make }, field, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, h('button', { type: 'submit', class: 'begin-go' }, 'Begin'), said);
   const words = (m) => m.words ? Number(m.words).toLocaleString('en') : '';
   const open = (m) => (c, from) => { if (from != null) ctx.store.set('place.' + m.id, placeIn(c, from)); ctx.store.set('last.studio', m.id + '/' + nn(c.n)); ctx.go('#studio/' + m.id + '/' + nn(c.n)); };
   // A page you rest on is held up beside the others, large enough to read: always on the other side of the window, so that it covers nothing you point at.

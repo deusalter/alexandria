@@ -25,10 +25,10 @@ export function firstWords(view, ms, store) {
 
 // o: { ctx, open(id): the Studio over this one, table(all): those there are }
 export function blankSheet(host, { ctx, open, table }) {
-  let made = null, going = null, under = null, dead = false, composing = false, before = [], shown = '';
-  const title = h('input', { type: 'text', class: 'blank-title', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '300' }), text = h('textarea', { class: 'blank-text', 'aria-label': 'Text', autocomplete: 'off', rows: '3' }), said = h('p', { class: 'begin-said', role: 'status' }), pick = kinds();
+  let kind = 'novel', made = null, going = null, under = null, dead = false, composing = false, before = [], shown = '';
+  const title = h('input', { type: 'text', class: 'blank-title', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '300' }), text = h('textarea', { class: 'blank-text', 'aria-label': 'Text', autocomplete: 'off', rows: '3' }), said = h('p', { class: 'begin-said', role: 'status' }), pick = kinds((id) => { kind = id; });
   const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }), layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), left = h('div', { class: 'margin left' }), col = h('div', { class: 'column', 'aria-hidden': 'true' }), right = h('div', { class: 'margin right' }), body = h('div', { class: 'reading-body desk-sides' }, layer, left, col, right);
-  const page = h('div', { class: 'page reading studio writing-page even narrow blank-sheet' }, furniture, h('div', { class: 'desk-run' }, h('div', { class: 'cm-scroller' }, h('div', { class: 'cm-content ed' }, h('div', { class: 'cm-line ed-opening' }, title), h('div', { class: 'cm-line' }, text)), body))), beside = h('div', { class: 'begin-new blank-beside' }, pick.el, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, said);
+  const page = h('div', { class: 'page reading studio writing-page even narrow blank-sheet' }, furniture, h('div', { class: 'desk-run' }, h('div', { class: 'cm-scroller' }, h('div', { class: 'cm-content ed' }, h('div', { class: 'cm-line ed-opening' }, title), h('div', { class: 'cm-line' }, text)), body))), beside = h('div', { class: 'begin-new blank-beside' }, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, said);
   const root = h('div', { class: 'reading-host desk-host blank-table' }, h('h1', { class: 'sr-only' }, 'Studio'), page, beside); host.append(root);
   const kept = ctx.store.get(WORDS, null); if (kept) { title.value = kept.title || ''; text.value = kept.text || ''; }
 
@@ -46,7 +46,7 @@ export function blankSheet(host, { ctx, open, table }) {
   async function start() {
     said.textContent = ''; return going ||= (async () => {
       try {
-        made ||= (await ctx.api('POST', '/api/manuscripts', { title: title.value.trim() || NONE, kind: pick.now })).manuscript; await ctx.made?.(made); if (dead) return;
+        made ||= (await ctx.api('POST', '/api/manuscripts', { title: title.value.trim() || NONE, kind })).manuscript; await ctx.made?.(made); if (dead) return;
         root.classList.add('blank-over'); handing = true; under = open(made.id); await under.ready; if (dead) return;
         if (composing) await new Promise((done) => text.addEventListener('compositionend', () => setTimeout(done), { once: true })); if (!dead) handed();
       } catch (e) { handing = false; under?.destroy(); under = null; root.classList.remove('blank-over'); going = null; said.textContent = 'It could not be begun. ' + e.message; }
