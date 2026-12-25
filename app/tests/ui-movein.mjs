@@ -96,7 +96,7 @@ try {
 
   await runner.check('a folder that is not there is said to be missing, and what you typed stays', async () => {
     await at('human-memory');
-    await page.click('text=Move in');
+    await page.click('.nc-list >> text=From Obsidian');
     await page.fill('.mv-where', path.join(vault, 'nothing'));
     await page.click('text=Look inside');
     await page.waitForSelector('.mv-error');

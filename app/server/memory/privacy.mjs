@@ -4,7 +4,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   safeResolve,
-  slugify,
   ensureDir,
   atomicWriteFile,
   atomicWriteJson,
@@ -17,7 +16,7 @@ import { idBeside } from '../note-ids.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import { excerptsOf, foldQuote, isLongEnoughToQuote, locateQuote } from '../agents/quotes.mjs';
-import { parseFrontMatter } from '../front-matter.mjs';
+import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
@@ -164,7 +163,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
           annotationToWork.set(obj.id, {
             workId: obj.workId || fileWorkId,
             textId: obj.textId || null,
-            target: typeof obj.target === 'string' && obj.target.includes(':') ? obj.target : null,
+            target: typeof obj.target === 'string' && /[:#]/.test(obj.target) ? obj.target : null,
           });
         }
       } catch {}
@@ -179,6 +178,16 @@ export async function loadArchiveExclusionMap(archiveDir) {
 
 /** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
 export const chaptersForRules = async (archiveDir, rules) => ([...rules.items, ...rules.allow].some((x) => isChapterRef(x.ref)) ? chaptersOfTwo(archiveDir) : null);
+
+/**
+ * For a map made from the index, which does not say where a footnote stands: [footnote, its paragraph] for each one in the
+ * chapters of which you closed a part. `chapters` gives chapters with their footnotes, by their ids.
+ */
+export async function footnotesBesideRules(rules, chapters) {
+  const ids = [...new Set(rules.items.map((x) => /^(t-[^:#]+)[:#]/.exec(x.ref)?.[1]).filter(Boolean))];
+  const texts = ids.length ? await chapters(ids) : [];
+  return texts.flatMap((t) => (t.footnotes || []).filter((f) => f?.id && f.block).map((f) => [f.id, f.block]));
+}
 
 /**
  * What the entries say about their ids, for the `entries` of a map given to `matchExclusion`; null when no rule is
@@ -316,8 +325,9 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
     if (annInfo.workId) push(annInfo.workId);
   }
 
-  // Manuscript chapter -> manuscript
+  // Paragraph of a manuscript (`ms-…/01:5`) -> chapter -> manuscript
   if (cleanRef.startsWith('ms-') && cleanRef.includes('/')) {
+    push(cleanRef.split(':')[0]);
     push(cleanRef.slice(0, cleanRef.indexOf('/')));
   }
   if (typeof meta?.manuscriptId === 'string' && meta.manuscriptId.trim()) {
@@ -969,16 +979,17 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const excludedWorkIds = items.filter((x) => x.ref.startsWith('w-')).map((x) => x.ref);
 
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
-  // Closing a passage closes the margin note beside it. Opening one passage does not open the note: that
-  // passage is asked only whether it is closed.
+  // Closing a passage closes the margin note beside it, also one on a footnote of that passage. Opening one passage
+  // does not open the note: that passage is asked only whether it is closed.
   const beside = archiveMap?.annotationToWork?.get(chain[0])?.target;
+  const under = beside && archiveMap.footnoteToBlock?.get(beside);
   for (const [at, candidate] of chain.entries()) {
     // Most-specific rule wins; deny wins on tie at the same specificity level.
     const exHit = findExcluded(candidate);
     if (exHit) {
       return exHit;
     }
-    const besideHit = at === 0 && beside && !findAllowed(candidate) ? findExcluded(beside) : null;
+    const besideHit = at === 0 && beside && !findAllowed(candidate) ? findExcluded(beside) || (under && findExcluded(under)) : null;
     if (besideHit) {
       return besideHit;
     }
@@ -1022,9 +1033,7 @@ function readEntry(dir, entry) {
     let read = null;
     try {
       const { fm, body } = parseFrontMatter(readFileSync(path.join(dir, entry.file), 'utf8').replace(/^\uFEFF/, ''));
-      const name = path.basename(entry.file, '.md');
-      const named = /^\d{4}-\d{2}-\d{2}-(.+)$/.exec(name)?.[1] || slugify(name, 'entry'); // as the index names one without a title
-      read = { title: (typeof fm.title === 'string' && fm.title) || named.replace(/-/g, ' '), body, has: excerptsOf(body) };
+      read = { title: entryTitle(fm, path.basename(entry.file, '.md')), body, has: excerptsOf(body) };
     } catch {}
     entriesRead.set(entry, read);
   }
@@ -1167,6 +1176,16 @@ export async function filterOutboundItems(archiveDir, items = []) {
  * Build a dry-run disclosure preview of exactly what passages and memory items
  * would leave the machine before any agent call is made.
  */
+/**
+ * What has to be opened for a question about `ref` that the rule on `hit` holds back: the whole draft and not one chapter
+ * of it, the book, and of notes and days only the one that was asked about, not another it may be a copy of.
+ */
+function toOpen(ref, hit) {
+  if (/^(note|h-)/.test(ref)) return ref;
+  if (!/^all:/.test(hit)) return hit;
+  return ref.startsWith('ms-') ? ref.split(/[/:]/)[0] : ref;
+}
+
 export async function previewOutbound(
   archiveDir,
   {
@@ -1185,6 +1204,7 @@ export async function previewOutbound(
   const excluded = [];
   let allowed = true;
   let blockedReason = null;
+  let blockedRef = null; // what the question is about, when that is private: it can be opened where you asked
 
   if (anchor && typeof anchor === 'object') {
     const anchorRefs = Array.isArray(anchor.refs)
@@ -1210,6 +1230,7 @@ export async function previewOutbound(
           const targetName = anchor.title || anchorHit.label || anchorHit.ref;
           const reason = anchorHit.reason || `Marked never to be sent: ${targetName}. Remove it from private items to ask an agent about it.`;
           if (!blockedReason) blockedReason = reason;
+          blockedRef ||= toOpen(anchorRef, anchorHit.ref);
           excluded.push({
             ref: anchorRef || anchorHit.ref,
             matchedExclusion: anchorHit.ref,
@@ -1297,7 +1318,8 @@ export async function previewOutbound(
       });
       continue;
     }
-    const body = String(mem.claim || mem.text || mem.summary || '');
+    // What you once answered goes with it (agents/prompt.mjs).
+    const body = [mem.claim || mem.text || mem.summary, mem.reply?.text && `Reader reply: ${String(mem.reply.text).replace(/\s*\n\s*/g, ' ')}`].filter(Boolean).join('\n');
     willSend.push({
       ref: mem.id || null,
       workId: null,
@@ -1316,6 +1338,7 @@ export async function previewOutbound(
   return {
     allowed,
     blockedReason,
+    blockedRef,
     agent,
     place: String(place || ''),
     willSend,

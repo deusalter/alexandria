@@ -49,11 +49,13 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   } catch {
     throw httpError(409, 'Your privacy choices cannot be read, so going back could show agents a private page.');
   }
+  const diskOf = (x) => x.diskPath || x.path;
   const allowedByName = new Set(now.allow.map((x) => x.ref.toLowerCase()));
-  const open = comingBack.filter(
-    (x) => isNote(x.path) && !isPrivate(now, x.path) && !allowedByName.has(refOf(x.path).toLowerCase())
-  );
-  const keep = new Set(open.filter((x) => !x.buf).map((x) => x.path));
+  const open = comingBack.filter((x) => {
+    const dp = diskOf(x);
+    return isNote(x.path) && !isPrivate(now, dp) && !allowedByName.has(refOf(dp).toLowerCase());
+  });
+  const keep = new Set(open.filter((x) => !x.buf).map((x) => diskOf(x)));
   if (open.length === keep.size) return [...keep].sort();
 
   // What an earlier restore did by itself is not a choice of yours.
@@ -62,7 +64,7 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   const inRecord = new Set(record.files.map((f) => f?.path));
 
   const tracked = await collectTrackedArchiveFiles(base);
-  const live = tracked.filter((f) => isNote(f.path) && isPrivate(now, f.path));
+  const live = tracked.filter((f) => isNote(f.path) && (isPrivate(now, f.diskPath || f.path) || isPrivate(now, f.path)));
   let then = { items: [], allow: [] };
   let doubt = false;
   const rulesFile = record.files.find((f) => f?.path === 'privacy/exclusions.json');
@@ -97,38 +99,46 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   let answer = null;
   const anyMadePrivate = () => (answer ??= madePrivateSince());
   for (const x of open) {
-    if (!keep.has(x.path) && !x.existedBefore && (isPrivate(then, x.path) || (await anyMadePrivate()))) keep.add(x.path);
+    const dp = diskOf(x);
+    if (!keep.has(dp) && !x.existedBefore && (isPrivate(then, dp) || isPrivate(then, x.path) || (await anyMadePrivate()))) {
+      keep.add(dp);
+    }
   }
-  const read = async (rel) => linesOf(await fs.readFile(safeResolve(base, ...rel.split('/'))).catch(() => Buffer.alloc(0)));
+  const readAbs = async (absPath) => linesOf(await fs.readFile(absPath).catch(() => Buffer.alloc(0)));
+  const read = async (rel) => readAbs(safeResolve(base, ...rel.split('/')));
   const opened = []; // notes that would show agents lines that they do not show them now
   for (const x of open) {
-    if (keep.has(x.path)) continue;
+    const dp = diskOf(x);
+    if (keep.has(dp)) continue;
     const thatDay = [...linesOf(x.buf)];
-    const today = x.existedBefore ? await read(x.path) : new Set();
+    const today = x.existedBefore ? await read(dp) : new Set();
     const lines = thatDay.filter((l) => !today.has(l));
-    if (lines.length > 0) opened.push({ path: x.path, existedBefore: x.existedBefore, thatDay, today: [...today], lines });
+    if (lines.length > 0) opened.push({ path: x.path, diskPath: dp, existedBefore: x.existedBefore, thatDay, today: [...today], lines });
   }
   if (opened.length === 0) return [...keep].sort();
 
   // The private notes as they are now, whatever their kind. The open ones only tell the lines of a template.
   const comparePages = opened.some((x) => x.existedBefore) && (await anyMadePrivate());
-  const isOpenText = (f) => isNote(f.path) && !isPrivate(now, f.path) && /\.(md|markdown|txt)$/i.test(f.path);
+  const isTrackedPrivate = (f) => isPrivate(now, f.diskPath || f.path) || isPrivate(now, f.path);
+  const isOpenText = (f) => isNote(f.path) && !isTrackedPrivate(f) && /\.(md|markdown|txt)$/i.test(f.path);
   const notes = comparePages ? [...live, ...tracked.filter(isOpenText)] : live;
   const standsIn = new Map(); // line -> the notes it stands in
-  const privateNotes = new Map(); // path -> its lines
+  const privateNotes = new Map(); // diskPath -> its lines
   await eachAtOnce(notes, async (f) => {
-    const lines = await read(f.path);
-    if (isPrivate(now, f.path)) privateNotes.set(f.path, lines);
+    const dp = f.diskPath || f.path;
+    const lines = await readAbs(f.abs);
+    if (isTrackedPrivate(f)) privateNotes.set(dp, lines);
     for (const line of lines) {
       if (!standsIn.has(line)) standsIn.set(line, []);
-      standsIn.get(line).push(f.path);
+      standsIn.get(line).push(dp);
     }
   });
   const isLong = (l) => l.length >= LONG;
   for (const x of opened) {
-    const itsOwn = (l) => !isHeading(l) && !(standsIn.get(l) || []).some((p) => p !== x.path);
+    const dp = x.diskPath;
+    const itsOwn = (l) => !isHeading(l) && !(standsIn.get(l) || []).some((p) => p !== dp && p !== x.path);
     if (x.existedBefore && comparePages && !halfShared(x.thatDay.filter(itsOwn), x.today.filter(itsOwn))) {
-      keep.add(x.path);
+      keep.add(dp);
       continue;
     }
     const near = new Set(x.thatDay.flatMap((l) => standsIn.get(l) || []).filter((p) => privateNotes.has(p)));
@@ -141,7 +151,7 @@ export async function notesToKeepPrivate(base, record, comingBack) {
         halfShared(x.thatDay.filter(isLong), [...there].filter(isLong))
       );
     });
-    if (inPrivate) keep.add(x.path);
+    if (inPrivate) keep.add(dp);
   }
   return [...keep].sort();
 }
@@ -151,26 +161,32 @@ export async function notesToKeepPrivate(base, record, comingBack) {
  * them and be shown as chapters of your own. This names the ones that go, for the checkpoint has them: a chapter whose words
  * that day has too, and one you keep from agents that comes back under its own number of then, or that nobody would be shown because
  * its number is another's. One you keep from agents that is shown stays closed. `thatDay` is the `manuscript.json`
- * that comes back, `words` the hashes of what that day has of the draft.
+ * that comes back, `words` what that day has of the draft: of each hash the file. Resolves to a map of the file to the
+ * chapter that it is on that day, `{ path, id, n, numbering }`, or null.
  */
 export async function chaptersLeftOver(base, msId, thatDay, words) {
   let now, then;
   try {
     [now, then] = [await fs.readFile(safeResolve(base, 'manuscripts', msId, 'manuscript.json')), thatDay].map((x) => JSON.parse(x.toString('utf8')));
   } catch {
-    return []; // nobody can say what its chapters are
+    return new Map(); // nobody can say what its chapters are
   }
   const [here, there] = [now, then].map(numberingOf);
-  if (here === there) return [];
+  if (here === there) return new Map();
   const chapters = (meta) => (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((c) => typeof c?.file === 'string' && Number.isInteger(Number(c.n)));
-  const taken = new Set(chapters(then).map((c) => formatChapterKey(Number(c.n))));
+  const byNumber = new Map(chapters(then).map((c) => [formatChapterKey(Number(c.n)), c]));
+  const byFile = new Map(chapters(then).map((c) => [c.file.toLowerCase(), c]));
+  const as = (c) => (c ? { path: `manuscripts/${msId}/${c.file}`, id: c.id || `${msId}/${formatChapterKey(Number(c.n))}`, n: Number(c.n), numbering: there } : null);
   const rules = (await readPrivacyDoc(base)).items.filter(isOfDraft(msId));
-  const go = [], stay = [];
+  const go = new Map(), stay = [];
   for (const c of chapters(now)) {
     const nn = formatChapterKey(Number(c.n)), its = rules.find((x) => numberIn(x, here) === nn), was = its && numberIn(its, there);
-    if (its && was === null && !taken.has(nn)) stay.push(nn);
-    else if (its && was !== undefined) go.push(c.file);
-    else if (!its && words.has(await fs.readFile(safeResolve(base, 'manuscripts', msId, c.file)).then(sha256Buf, () => null))) go.push(c.file);
+    if (its && was === null && !byNumber.has(nn)) stay.push(nn);
+    else if (its && was !== undefined) go.set(c.file, as(byNumber.get(was)));
+    else if (!its) {
+      const same = words.get(await fs.readFile(safeResolve(base, 'manuscripts', msId, c.file)).then(sha256Buf, () => null));
+      if (same) go.set(c.file, as(byFile.get(same.toLowerCase())));
+    }
   }
   if (stay.length) await closedThenToo(base, msId, here, there, stay);
   return go;

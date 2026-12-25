@@ -16,12 +16,13 @@ kit.registerTheme({
   id: 'zwischenraum', name: 'Zwischenraum', origin: '03-atlas',
   tagline: 'Black panels and pinned photographs; what stands next to what is the thought.',
   conditions: ['day', 'night'], conditionNames: { day: 'lamp', night: 'night' },
-  epithets: { library: 'Tafel B', reader: 'Tisch T¹', studio: 'Tisch T²', 'human-memory': 'Tafel C', 'agent-memory': 'the negative file', discovery: 'Tafeln', graph: 'Tafel A' },
+  epithets: { library: 'Tafel B', reader: 'Tisch T¹', studio: 'Tisch T²', 'human-memory': 'Tafel C', discovery: 'Tafeln', graph: 'Tafel A' },
   outlines: true,
   swatch: { ground: '#0e0e0d', leaf: '#ebe5d6', ink: '#1e1c19', accent: '#c9432a', chips: ['#0e0e0d', '#ebe5d6', '#c9432a'] },
   graph: 'murmuration',
   reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose.',
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Tafel B: every run of books is a photograph pinned to the cloth, with a typed caption.
     shelf(el, ctx) {

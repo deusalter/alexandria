@@ -91,8 +91,11 @@ try {
       assert.deepEqual(await a.may(), now, `${name}: and back`);
       assert.deepEqual((await getExclusions(a.own)).items, rules.items, `${name}: the rules are other ones`);
       await a.back(day.id);
-      await a.move();
-      assert.deepEqual(await a.leaks(), [], `${name}: moved in once more from that day`);
+      assert.deepEqual(await a.move(), now, `${name}: moved in once more from that day`);
+      const words = await Promise.all((await a.meta()).chapters.map((c) => fsp.readFile(path.join(path.dirname(a.file), c.file), 'utf8')));
+      assert.deepEqual([words.length, new Set(words).size], [3, 3], `${name}: each chapter once`);
+      await a.back(day.id);
+      assert.deepEqual(await a.may(), THEN, `${name}: that day, once more`);
     }
   });
 

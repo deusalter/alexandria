@@ -453,7 +453,7 @@ async function writeRules(archiveDir, doc, items, allow) {
 /**
  * After a move the chapters of a manuscript may have other numbers, and a rule about one goes along with it. `from` and
  * `to` are the numberings before and after (`manuscripts/chapter-numbers.mjs`), `chapters` those there are now:
- * `[{ ref, was, isNew, label, closed, shared }]`. `was` is the ref it had, `isNew` one that never had any, `closed` one that
+ * `[{ ref, was, isNew, label, closed, shared }]`. `was` is the ref it had, `isNew` one that never had any, `notBefore` one that was not there under `from`, `closed` one that
  * agents may not read, and what was allowed of one that had `shared` its number has to be said again. `lift` is a rule
  * that closed all of it only while this was done, and `allowed` the one it stood in the place of. The rule of a chapter that is gone is no other one's.
  */
@@ -473,7 +473,7 @@ export async function chaptersNumbered(archiveDir, msId, { from = FIRST, to = fr
     const notThen = Object.fromEntries([from, ...own.flatMap((x) => Object.keys(numbersOf(x)))].map((at) => [at, null]));
     for (const c of chapters) {
       if (!c.closed || items.some(is(c))) continue;
-      const numbered = { ...(c.isNew ? notThen : {}), ...(c.was ? { [from]: numberOf(c.was) } : {}), [to]: numberOf(c.ref) };
+      const numbered = { ...(c.isNew ? notThen : c.notBefore ? { [from]: null } : {}), ...(c.was ? { [from]: numberOf(c.was) } : {}), [to]: numberOf(c.ref) };
       items.push({ ref: c.ref, kind: 'chapter', label: c.label || c.ref, added: todayIso(), ...(Object.keys(numbered).some((at) => at !== FIRST) ? { numbered } : {}) });
     }
     const shut = chapters.filter((c) => c.closed || (c.shared && from !== to));
@@ -550,8 +550,8 @@ export function rulesIn(doc, rel, isFolder) {
 }
 
 /** Before something comes out of the trash: what was private when it went there is private where it comes back, whatever
-    has been allowed since to another of its name, or to the folder it was in. was: rulesIn() of then, or null when all of it
-    was open or nobody knows. Under its own name it keeps what was allowed to it then; under another one nothing is allowed yet. */
+    has been allowed since to another of its name, or to the folder it was in. was: rulesIn() of then, or null when
+    nobody knows. Under its own name it keeps what was allowed to it then; under another one nothing is allowed yet. */
 export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
   const known = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []), back = fromRel.toLowerCase() === toRel.toLowerCase();
   if (back && !was) return;

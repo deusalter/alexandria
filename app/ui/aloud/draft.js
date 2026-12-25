@@ -19,7 +19,7 @@ function spoken(st, i) {
   let all = read.get(st.doc); if (!all) read.set(st.doc, all = new Map()); if (all.has(i)) return all.get(i); const s = section(st, i), out = []; if (s.title.trim()) out.push({ pos: s.pos, title: true, name: s.name - s.pos, text: st.doc.lineAt(s.pos).text });
   let inNote = false; if (s.kind === 'chapter' && s.end > s.body) for (const { line, kind, hidden, e } of lines(st, s.body, s.end)) {
     if (e || line.from < s.body || line.from > s.end) continue; let from = 0; if (inNote) { const m = CLOSED.exec(line.text); if (!m) continue; from = m[0].length; inNote = false; } const open = OPEN.exec(line.text); if (open) inNote = true;
-    if (!hidden && !['break', 'blank', 'gap', 'def'].includes(kind) && !PICTURE.test(line.text)) out.push({ pos: line.from, title: kind === 'h', name: from, text: line.text, to: open?.index });
+    if (!hidden && !['break', 'blank', 'gap', 'def', 'props'].includes(kind) && !PICTURE.test(line.text)) out.push({ pos: line.from, title: kind === 'h', name: from, text: line.text, to: open?.index });
   }
   all.set(i, out); return out;
 }

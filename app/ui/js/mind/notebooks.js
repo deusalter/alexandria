@@ -259,7 +259,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
       every.replaceChildren(...[MARKS[whole] && dots(MARKS[whole]), `Agents may read ${READS[whole]}`, arrow()].filter(Boolean));
     }
     const may = asks(b) && h('button', { type: 'button', class: 'nb-may', role: 'checkbox', 'data-key': 'may', 'aria-checked': { none: 'false', some: 'mixed', all: 'true' }[reads], 'aria-label': `Agents may read ${b.title}`, onclick: () => let_(b, reads !== 'all') }, reads === 'some' ? 'Agents may read some of it' : 'Agents may read', h('i', { class: 'md-box', 'aria-hidden': 'true' }));
-    const to = !b.never && h('button', { type: 'button', class: 'nb-to', 'data-key': 'to', 'aria-label': `${b.title} goes to ${TO[b.to]}`, onclick: e => openMenu(e.currentTarget, Object.entries(TO).map(([k, label]) => ({ label, on: k === b.to, act: () => send(b, k, 'to') }))) }, TO[b.to], arrow());
+    const to = !b.never && h('button', { type: 'button', class: 'nb-to', 'data-key': 'to', 'aria-label': `${b.title} goes to ${TO[b.to]}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => openMenu(e.currentTarget, Object.entries(TO).map(([k, label]) => ({ label, on: k === b.to, act: () => send(b, k, 'to') }))) }, TO[b.to], arrow());
     strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, saidOf(b)), b.never ? null : h('div', { class: 'nb-does' }, to, may, b.inside ? h('button', { type: 'button', class: 'word', 'data-key': 'in', onclick: () => ctx.open(b.id) }, 'Look inside') : null)),
       inside(b),
