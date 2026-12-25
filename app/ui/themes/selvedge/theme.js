@@ -260,6 +260,10 @@ function buildKnotGlyph(status, hero) {
   return svg;
 }
 
+// The two books of a discovery are sewn together in the list of them (seam.js).
+let seams = null;
+async function pairs(list) { const { sew } = await (seams ||= import('./seam.js').catch(() => (seams = null, {}))); if (list.isConnected) sew?.(list, tintRgb, kindDye); }
+
 let edges = null;
 async function edge(main, night) {
   const leaf = main.querySelector('.nt-leaf'), arg = kit.state.route?.arg; if (!leaf) return;
@@ -410,6 +414,8 @@ kit.registerTheme({
       bar.innerHTML = '';
       bar.append(buildCatenarySVG(c, agent, isNight));
     });
+
+    const sewn = ctx.surface === 'discovery' && main.querySelector('.ix'); if (sewn) pairs(sewn);
 
     // 3. Discoveries: greyscale-safe knot status glyphs on list rows & title
     if (ctx.surface === 'discovery') {
