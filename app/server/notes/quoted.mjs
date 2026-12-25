@@ -182,6 +182,7 @@ export async function getQuotingNotes(archiveDir, textId) {
     let it = known.get(f.path);
     if (it?.was !== was) {
       const { ok, text } = await fsp.readFile(safeResolve(root, f.path)).then(decodeStrictUtf8, () => ({}));
+      if (ok === undefined) return now.set(f.path, { pieces: [] }); // it could not be read just now: asked again next time
       it = { was, pieces: ok ? quotationsOf(text).map((q) => piecesOf(q.text).map((p) => lettersOf(p).s).filter((s) => s.length >= 18)) : [] };
     }
     now.set(f.path, it);
@@ -203,12 +204,14 @@ export async function getQuotingNotes(archiveDir, textId) {
         const s = pieces.find((p) => begins.has(p.slice(0, 12)) && row.s.includes(p));
         if (!s) continue;
         const n = row.s.indexOf(s),
+          long = s.length,
           at = placed(row, chapter, n, n + s.length - 1),
           key = at.block + ' ' + at.start,
-          one = found.get(key) || { n, ...at, notes: [] };
+          had = found.get(key),
+          one = had && had.long >= long ? had : { n, long, ...at, notes: had?.notes || [] }; // as far as the longest of them goes
         if (!one.notes.some((x) => x.path === f.path)) one.notes.push({ path: f.path, title: f.title });
         found.set(key, one);
       }
-    return { quotations: [...found.values()].sort((a, b) => a.n - b.n).map(({ n, a, b, ...q }) => q) };
+    return { quotations: [...found.values()].sort((a, b) => a.n - b.n).map(({ n, long, a, b, ...q }) => q) };
   });
 }

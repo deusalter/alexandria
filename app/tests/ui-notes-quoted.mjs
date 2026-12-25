@@ -89,6 +89,22 @@ try {
     fs.writeFileSync(path.join(dir, 'memory/notes/Mending.md'), '> What is mended twice is loved\n');
     await beside.nth(1).waitFor();
     must((await beside.nth(1).innerText()).trim() === 'Mending', await beside.nth(1).innerText());
+    // What you do to that paragraph is done, and the name stays beside it.
+    const paragraph = page.locator('[data-block="t-harbour-1:1"]');
+    for (const key of ['m', 'n']) {
+      await paragraph.click({ clickCount: 3 });
+      await page.waitForSelector('.selbar:not([hidden])');
+      await page.keyboard.press(key);
+      if (key === 'm') await page.waitForFunction(() => document.querySelector('[data-block="t-harbour-1:1"] mark') && document.querySelectorAll('.quoting').length === 2);
+      else await page.waitForFunction(() => document.activeElement.classList.contains('nt'));
+    }
+    await page.keyboard.type('Asleep.');
+    await page.keyboard.press('Escape');
+    must(!errors.length, errors.join(' | '));
+    await page.reload();
+    await paragraph.locator('mark').first().waitFor();
+    await page.locator('.nt', { hasText: 'Asleep.' }).waitFor();
+    await beside.first().waitFor();
     await beside.first().locator('a').click();
     await page.waitForFunction(() => location.hash.endsWith('/n/Reading.md'));
     await slip.waitFor();

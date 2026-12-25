@@ -9,19 +9,20 @@ const SETTLED = 700;   // how long you are in a chapter before they are asked fo
 export function makeQuoting(o) {
   const lit = typeof Highlight === 'function' ? new Highlight() : null; if (lit) CSS.highlights.set('page-quoted', lit);
   const pages = new Map();   // chapter → what stands beside it now
-  let timer = 0, dead = false;
+  let timer = 0, dead = false; const asked = new WeakMap();   // chapter → how often it was asked about: the last answer counts
 
   function item(P, q) {
-    const words = () => { const a = P.blocks.get(q.block)?.el, z = q.to && P.blocks.get(q.to)?.el, r = a && rangeOf(a, q.start, z ? a.textContent.length : q.stop); return r || a; };
+    // The words in each paragraph they go through. The name stands at the first of them, also when that paragraph is set again.
+    const parts = () => { const ids = [...P.blocks.keys()], from = ids.indexOf(q.block); return ids.slice(from, q.to ? ids.indexOf(q.to) + 1 : from + 1).map((id, i, all) => { const el = P.blocks.get(id)?.el; return el && rangeOf(el, i ? 0 : q.start, i < all.length - 1 || (q.to && !P.blocks.has(q.to)) ? el.textContent.length : q.stop); }).filter(Boolean); }, words = () => parts()[0] || P.blocks.get(q.block)?.el || null;
     const el = h('div', { class: 'cf quoting', role: 'note', 'aria-label': 'You quote this in ' + q.notes.map((n) => n.title).join(', ') },
       ...q.notes.map((n) => h('a', { class: 'cf-from', href: '#human-memory/n/' + n.path.split('/').map(encodeURIComponent).join('/') }, n.title)));
-    const light = (yes) => { if (!lit) return; lit.clear(); const r = yes && words(); if (r?.startContainer) lit.add(r); };
+    const light = (yes) => { if (!lit) return; lit.clear(); if (yes) for (const r of parts()) lit.add(r); };
     for (const [ev, yes] of [['pointerenter', true], ['pointerleave', false], ['focusin', true], ['focusout', false]]) el.addEventListener(ev, () => light(yes));
-    return { el, get anchor() { return words(); }, block: q.block, kind: 'back', beside: true, order: 2 };
+    return { el, anchor: words(), find: words, block: q.block, kind: 'back', beside: true, order: 2 };
   }
   async function bring(P) {
-    let got; try { got = await o.ctx.api('GET', '/api/notes/quoting?textId=' + encodeURIComponent(P.id)); } catch { return; }
-    if (dead || !P.page.isConnected) return;
+    const mine = (asked.get(P) || 0) + 1; asked.set(P, mine); let got; try { got = await o.ctx.api('GET', '/api/notes/quoting?textId=' + encodeURIComponent(P.id)); } catch { return; }
+    if (dead || mine !== asked.get(P) || !P.page.isConnected) return;
     const was = pages.get(P), says = JSON.stringify(got.quotations); if ((was?.says ?? '[]') === says) return;
     const flow = o.flow(), held = was?.items.some((it) => it.el.contains(document.activeElement));
     flow.stay(() => {
