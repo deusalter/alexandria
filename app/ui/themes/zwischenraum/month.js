@@ -4,9 +4,12 @@
 import { lined } from '../../js/month.js';
 import { dice, drift, sheet } from '../../js/nothing.js';
 
+/** Smooth chance from a table: a picture asks for it at every one of its points. */
+let table = null; const grain = (from) => { if (!table) { const r = dice(5); table = Float32Array.from({ length: 4096 }, r); } const at = (i, j) => table[(i * 1031 + j * 337 + from) & 4095]; return (x, y) => { const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, a = f * f * (3 - 2 * f), b = g * g * (3 - 2 * g), p = at(i, j), q = at(i, j + 1); return (p + (at(i + 1, j) - p) * a) * (1 - b) + (q + (at(i + 1, j + 1) - q) * a) * b; }; };
+
 /** The sea on one day: the film in its hand is always the same, and the horizon. */
 function view(canvas, night, seed, d) {
-  const { width: W, height: H } = canvas, pen = canvas.getContext('2d'), img = pen.createImageData(W, H), px = img.data, r = dice(seed * 40 + d), n = drift(r() * 97), line = Math.round(H * .6), kind = d === 1 ? 0 : Math.floor(r() * 7), sx = .18 + .64 * r(), low = kind === 1 || kind === 5, bright = [.74, .44, .9, .62, .84, .26, .72][kind] + (r() - .5) * .12, cloud = [.12, .3, .05, .5, .1, .12, .36][kind], fog = kind === 2 ? .9 : .12 * r(), sun = kind === 0 || kind === 4 || kind === 5, sy = line * (kind === 4 ? .84 : .24 + .4 * r()), R = H * (kind === 5 ? .075 : kind === 4 ? .13 : .06), calm = r();
+  const { width: W, height: H } = canvas, pen = canvas.getContext('2d'), img = pen.createImageData(W, H), px = img.data, r = dice(seed * 40 + d), n = grain(Math.floor(r() * 4096)), line = Math.round(H * .6), kind = d === 1 ? 0 : Math.floor(r() * 7), sx = .18 + .64 * r(), low = kind === 1 || kind === 5, bright = [.74, .44, .9, .62, .84, .26, .72][kind] + (r() - .5) * .12, cloud = [.12, .3, .05, .5, .1, .12, .36][kind], fog = kind === 2 ? .9 : .12 * r(), sun = kind === 0 || kind === 4 || kind === 5, sy = line * (kind === 4 ? .84 : .24 + .4 * r()), R = H * (kind === 5 ? .075 : kind === 4 ? .13 : .06), calm = r();
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const a = x / W * 1.5, away = Math.hypot(x - sx * W, y - sy); let v;
     if (y < line) { const q = y / line; v = bright * (.55 + .6 * q ** 1.6) + cloud * ((n(a * 3 + q * 2, q * 7) - .5) * 1.1 + (n(a * 9, q * 22) - .5) * .5) * (1 - q * .4); if (sun) v += .42 * Math.exp(-((away / (R * 4.4)) ** 2)) + (away < R ? .6 : 0); if (kind === 3) v -= .16 * (n(a * 40 + q * 8, q * 3) > .62 ? 1 : 0) * q; }
