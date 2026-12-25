@@ -7,7 +7,7 @@ import { altKey, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { looks, quoted } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
-import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
+import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, unseen, wordsIn } from './text.js';
 import { shownName } from './setting.js';
 import { makeEditor } from './editor.js';
 import { enter } from './keys.js';
@@ -104,7 +104,8 @@ export function mount(host, route, ctx) {
   // Without what is never seen of a picture: its caption alone is words. And footnotes, out of sight at the chapter's end, are chosen with their numbers.
   const outOfSight = (text, from, to) => { const { notes } = apart(text), its = notes.length && apart(text.slice(from, to)).shown; return [...hiddenIn(text), ...notes.filter((n) => !its.has(n.id)).map((n) => [n.from, n.to])].sort((x, y) => x[0] - y[0]); };
   const shownIn = (a, b, from, to) => { let out = '', at = from; for (const [x, y] of outOfSight(st().sliceDoc(a, b), from - a, to - a)) if (a + y > at && a + x < to) { out += st().sliceDoc(at, Math.max(at, a + x)); at = a + y; } return at < to ? out + st().sliceDoc(at, to) : out; };
-  const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], [s.body, s.end]].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(shownIn(a, b, Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
+  const read = (s) => { const u = unseen(st(), s); return u ? [[s.body, u.from], [u.to, s.end]] : [[s.body, s.end]]; };   // the words of a chapter without the name said once more that nobody sees
+  const chosen = () => { const { from, to, empty } = st().selection.main; return empty ? 0 : sections(st()).reduce((n, s) => n + (s.end < from || s.name > to ? 0 : [[s.name, s.head], ...read(s)].reduce((k, [a, b]) => k + (Math.min(b, to) > Math.max(a, from) ? wordsIn(shownIn(a, b, Math.max(a, from), Math.min(b, to))) : 0), 0)), 0); };
 
   // ---- the foot ----
   let telling = 0, sayTimer = 0, numbers = [], yields = []; const AND = '  ·  ';
