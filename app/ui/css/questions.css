@@ -49,6 +49,6 @@
 .ev-row.ev-c { padding-left: calc(var(--s-4) + var(--s-4)); font-family: var(--f-text); font-size: var(--t-2); line-height: 1.35; }
 .ev-row:hover, .ev-row:focus-visible { background: var(--wash-1); }
 .ev-row:focus-visible { outline-offset: -2px !important; box-shadow: none !important; }
-.ev-say { margin: 0; padding: var(--s-2) var(--s-4); border-top: 1px solid var(--rule); font-size: var(--t-2); color: var(--accent); }
+.ev-say { margin: 0; padding: var(--s-2) var(--s-4); border-top: 1px solid var(--rule); font-size: var(--t-2); color: var(--accent-ink); }
 .ev-say:empty { display: none; }
 @media print { .ev-pick { display: none; } }

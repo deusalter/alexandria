@@ -79,7 +79,7 @@ test('pixelfield: what is written stands in the middle of the paper, however lit
   for (const names of [['Garden'], ['A long name for a folder'], ['Garden', 'Kitchen']]) {
     const eye = { x: 0, y: 0, z: 1, w: W, h: H, home: 1 }, papers = [], drawn = [], count = names.length;
     const pad = { fillRect: (x, y, w, h) => papers.push([x + w / 2, y + h / 2]), drawImage: (_, x, y, w, h) => drawn.push([x, x + w, y + h / 2]) };
-    const of = () => new Float32Array(count), notes = { count, folders: names.map((name, k) => ({ name, notes: [k] })), title: () => 'Leaf mould', x: of(), y: of(), r: of(), seen: new Uint8Array(count) };
+    const of = () => new Float32Array(count), notes = { count, folders: names.map((name, k) => ({ name, notes: [k] })), title: () => 'Leaf mould', x: of(), y: of(), r: of(), seen: new Uint8Array(count), begun: names.map(() => 1) };
     const letters = () => ({ font: '', measureText(s) { return { width: parseFloat(/([\d.]+)px/.exec(this.font)[1]) * 0.45 * s.length }; }, fillText() {}, strokeText() {}, putImageData() {}, getImageData: () => ({ data: [] }) });
     globalThis.document = { createElement: () => ({ getContext: letters }) };
     const sheet = page({ eye: () => eye, clouds: () => [], ink: () => ({ id: 'x', ink: '', paper: '' }), bring() {} })(notes);
