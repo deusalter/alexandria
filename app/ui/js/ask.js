@@ -21,7 +21,9 @@ import { askServer } from './stream.js';
    (passage()), at where it stands, id and turns the conversation as the archive has it, run what is being waited for,
    from where the keyboard was. */
 let open = null;
-let draft = ''; // words you wrote and did not send
+let draft = ''; // words you wrote and did not send, until a line has them
+const draftFor = () => { const words = draft; draft = ''; return words; };
+const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
 
 // ---------- which agents are installed ----------
 let known = null; // { at, map: { id: { installed, version } } }
@@ -46,14 +48,18 @@ function usualAgent(map) {
 }
 
 // ---------- what the question is about ----------
+/** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
+const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
 /** The words in el as a range, if they lie in one run of text. */
 function rangeOf(el, words) {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  words = written(words || '');
   while (words && walk.nextNode()) {
-    const at = walk.currentNode.data.indexOf(words);
+    const n = walk.currentNode, at = written(n.data).indexOf(words);
     if (at < 0) continue;
+    const place = k => { let i = 0; for (; i < n.length && (k > 0 || n.data[i] === '\u00AD'); i++) if (n.data[i] !== '\u00AD') k--; return i; };
     const r = document.createRange();
-    r.setStart(walk.currentNode, at); r.setEnd(walk.currentNode, at + words.length);
+    r.setStart(n, place(at)); r.setEnd(n, place(at + words.length));
     return r;
   }
   return null;
@@ -94,7 +100,7 @@ function passage() {
     const range = s.getRangeAt(0), from = range.startContainer;
     const el = from.nodeType === 1 ? from : from.parentElement;
     const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && getComputedStyle(number).userSelect !== 'none' && range.intersectsNode(number); // the paragraph's number is not its words, where it can be selected with them
-    const quote = (counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
+    const quote = written(counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
     if (quote && !el.closest('textarea, input')) return { ...about(el, quote, range), chosen: true };
   }
   // An editor says itself what is selected in it: { el, quote, block, textId }. near: nothing is, and it is the sentence you are in.
@@ -159,14 +165,34 @@ function keepInView(o) {
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
   if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
+/** What you asked and nobody took is not said as if it had been: its words are yours again, to be sent. */
+function takeBack(o) {
+  if (o.run) return '';
+  const words = o.turns.filter(t => t.unsent && t.by === 'you').map(t => t.text).join('\n');
+  o.turns = o.turns.filter(t => !t.unsent);
+  return words;
+}
+const keepWords = o => unsaid(takeBack(o));
+/** The server's turns, and among them, where you asked them, your questions that nobody took: they can still be tried again. */
+function amongRefused(o, turns) {
+  const all = [...turns];
+  let after = 0;
+  for (const { asked, answers } of exchanges(o.turns).reverse()) {
+    const mine = [asked, ...answers].filter(Boolean);
+    if (asked?.unsent) all.splice(Math.max(0, all.length - after), 0, ...mine);
+    after += mine.length;
+  }
+  return all;
+}
 /** Takes it off the page. What was answered stays in the margin, in a few words. */
 function leave(o) {
+  keepWords(o);
   if (o.out) o.out.remove();
   o.out = null;
-  document.body.classList.remove('asking');
-  const said = o.turns.some(t => t.by !== 'you' && t.text), { P, item } = o.at;
-  if (!said) o.mark = unmark(o.mark);
-  if (said && P && P.col.isConnected) {
+  if (!open) document.body.classList.remove('asking');
+  const stays = !!o.id, { P, item } = o.at; // the archive has it, also when no word of an answer has come yet, or ever came
+  if (!stays) o.mark = unmark(o.mark);
+  if (stays && P && P.col.isConnected) {
     if (!P.items.left.includes(item)) P.items.left.push(item);
     item.summons = o.id;
     item.answering = () => !!o.run; // what the archive has of it is behind until then
@@ -186,12 +212,14 @@ export function closeAsk() {
   closeArrange();
   if (!open) return;
   const o = open; open = null;
-  draft = o.view.words.trim();
+  unsaid(o.view.words.trim());
   const here = o.view.el.contains(document.activeElement);
   leave(o);
   if (!here) return;
   giveBack((o.own && o.at.item?.el.querySelector('.gloss-toggle')) || o.from);
 }
+/** Closes it when what stands in its line has been sent some other way. */
+const closeSent = o => { o.view.words = ''; closeAsk(); };
 /** Esc, wherever the keyboard is: opened out it goes back beside what it is about, else it closes. */
 export const backOutOfAsk = () => (open?.out ? open.back() : closeAsk());
 let drawing = 0; // which drawing of a place this is
@@ -207,15 +235,14 @@ export function askOnRedraw(stays) {
   open = null;
   document.body.classList.remove('asking');
   // A Reader keeps its page and only moves it: what is let go of has to be taken off it.
-  const letGo = () => { draft = words.trim(); leave(o); };
+  const letGo = () => { unsaid(words.trim()); leave(o); };
   if (o.hash !== whereOf(o.about)) { letGo(); return; }
   if (o.out) o.out.remove();
   o.out = null;
   o.mark = unmark(o.mark);
   if (o.at.item && o.id) o.at.item.summons = o.id;
   requestAnimationFrame(() => {
-    if (open) { leave(o); return; }
-    if (mine !== drawing) { letGo(); return; }
+    if (open || mine !== drawing) { letGo(); return; }
     const P = (o.about.P && state.place.pageOf && state.place.pageOf(o.about.textId)) || marginPage(), block = P && blockOf(P, o.about.blockId, o.about);
     if (o.about.P && !block) { letGo(); return; }
     Object.assign(o.about, { P: o.about.P && P, block });
@@ -297,7 +324,7 @@ async function errand(o, yes) {
   if (!yes) o.named = null;
   if (yes && !heed(o)) return;
   const { about } = o, id = about.textId || about.ref, x = A.get(id), book = x && (A.typeOf(id) === 'work' ? x : A.typeOf(x.workId) === 'work' ? A.get(x.workId) : null);
-  const gone = () => { if (open !== o) return; closeAsk(); draft = ''; };
+  const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words), anchor = about.chosen ? anchorOf(about) : null;
   if (yes && !(book && (book.anchorTexts || []).length)) {
     Object.assign(carried, { question: question(), works: [], agent: o.view.agent, anchor });
@@ -316,7 +343,7 @@ export function openAsk() {
   closeAsk();
   const o = begin(about);
   findWho(o);
-  o.view.focus(draft);
+  o.view.focus(draftFor());
   requestAnimationFrame(() => { if (open === o && !o.out) keepInView(o); }); // asked at the foot of the window
 }
 
@@ -331,13 +358,12 @@ function send(o, words) {
   }
   const have = installed(knownAgents() || {});
   if (have.length && !have.includes(agent)) { draw(o, agentName(agent) + ' is not installed on this computer.'); return false; }
-  draft = '';
   store.set('lastAgent', agent);
   o.view.draw({ agent, notice: '' });
   // In the Graph a request is about the drawing, unless you chose something in it to ask about.
   if (!o.turns.length && shouldArrange(say, o.about.place === 'graph' && (o.about.ref || o.about.refs) ? 'reader' : o.about.place)) {
-    closeAsk(); draft = ''; // it has been sent
-    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => { draft = draft || words.trim(); } });
+    closeSent(o);
+    startArrange({ agent, request: say, place: o.about.place, blockId: o.about.blockId, lost: () => unsaid(words.trim()) });
   } else ask(o, { agent, prompt: say });
   return true;
 }
@@ -349,8 +375,7 @@ async function askTwo(o, prompt) {
   draw(o, '');
   try {
     const { conversation: c } = await api('POST', '/api/two', { agents: o.view.two, prompt, anchor: anchorOf(o.about), place: o.about.place });
-    if (open === o) closeAsk();
-    draft = '';
+    if (open === o) closeSent(o); else draft = draft.replace(prompt, '').trim(); // closed meanwhile
     go('#two/' + c.id);
   } catch (e) {
     o.off = false;
@@ -368,19 +393,21 @@ const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
 const coming = new Set(); // the dialogues, open or closed, in which an answer of this window is on its way
 let letGoBy = 0; // until then an answer you have just stopped may still be ending on the server
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
-const lastQuestion = o => ([...o.turns].reverse().find(t => t.by === 'you') || { text: '' }).text;
 const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
   : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const { about } = o, ctrl = new AbortController();
-  let turn = retry;
+  const refused = retry?.unsent && exchanges(o.turns).find(x => x.answers.includes(retry));
+  if (refused?.asked?.unsent) o.turns = [...o.turns.filter(t => t !== refused.asked && t !== retry), refused.asked, retry]; // it is asked now, after all the others
+  let turn = retry, question = (retry ? o.turns.slice(0, o.turns.indexOf(retry)) : o.turns).findLast(t => t.by === 'you');
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
   if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null });
   else {
-    if (prompt) o.turns.push({ id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done' });
-    o.turns.push((turn = { id: 'theirs-' + o.turns.length, by: agent, text: '', status: 'streaming' }));
+    // unsent: until the server says something, nobody has them but this page
+    if (prompt) o.turns.push((question = { id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done', unsent: true }));
+    o.turns.push((turn = { id: 'theirs-' + o.turns.length, by: agent, text: '', status: 'streaming', unsent: true }));
   }
   o.crux = null;
   const run = o.run = { ctrl, turn };
@@ -400,23 +427,24 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     if (open === o && !lays) announce(status === 'stopped' ? 'Stopped.' : heard());
     remember(o);
     refresh().catch(e => console.error(e)); // it is in the archive now
-    if (open === o) return;
-    if (o.at.P && o.at.P.col.isConnected && turn.text) leave(o);
+    if (open === o) { if (status === 'failed' && o.id && turn.unsent) whole(o); return; } // an answer may be coming in another window
+    if (o.at.P && o.at.P.col.isConnected) leave(o); else keepWords(o);
     if (status === 'done') toast(agentName(agent) + ' answered.');
   };
   const heard = () => { const words = o.view.aloud(turn); return words ? `${agentName(agent)}: ${words}` : `${agentName(agent)} has answered.`; };
   run.stop = () => { ctrl.abort(); letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text, by: letGoBy }); ended('stopped'); };
   const anchor = anchorOf(about);
-  const known = !!(retry && o.id); // the archive has the question already
-  askServer('/api/summon', { agent, prompt: retry && !known ? lastQuestion(o) : prompt, anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) }, {
+  const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
+  askServer('/api/summon', { agent, prompt: question && question.unsent ? question.text : '', anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) }, {
     ctrl, otherwise: 'delta', letGoBy, onFail: message => ended('failed', message),
     unfinished: () => ended(turn.text.trim() ? 'stopped' : 'failed'),
     onEvent(kind, data) {
+      for (const t of [question, turn]) if (t) delete t.unsent;
       if (kind === 'started' && data) { o.id = data.threadId || o.id; turn.id = data.turnId || turn.id; return false; }
       if (kind === 'done') {
         const s = (data && (data.thread || data.summon)) || (data && typeof data === 'object' ? data : {});
         o.id = s.id || o.id;
-        if (Array.isArray(s.turns) && s.turns.length) { o.turns = s.turns; o.crux = s.crux || null; turn = o.turns.find(t => data.turn && t.id === data.turn.id) || o.turns.at(-1); }
+        if (Array.isArray(s.turns) && s.turns.length) { o.turns = amongRefused(o, s.turns); o.crux = s.crux || null; turn = s.turns.find(t => data.turn && t.id === data.turn.id) || s.turns.at(-1); }
         else turn.text = turn.text || answerOf(s);
         const asked = Array.isArray(data && data.do) ? data.do : [];
         if (asked.length) turn.directives = asked;
@@ -507,26 +535,34 @@ function openThread(s, el) {
   const o = live || begin(about, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   o.own = !!el?.contains(o.from); // opened from its few words in the margin: once it is closed they stand there anew
   findWho(o);
-  o.view.focus(draft);
+  o.view.focus(draftFor());
   if (!live && (!saved.turns || saved !== listed)) whole(o); // it may have gone on somewhere else
   return o;
 }
 /** The conversation as it is kept: which answer was broken off, and what divides two of them. */
-async function whole(o) {
+async function whole(o, times = 10) {
+  clearTimeout(o.later);
+  const later = (ms, left) => { o.later = setTimeout(() => { if (open === o && !o.run) whole(o, left); }, ms); };
   const why = t => (t.status === 'failed' && t.error) || '', seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, why(t), t.directives || []]), x.crux || null]), had = seen(o);
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id || seen(o) !== had) return; // you have gone on with it here meanwhile
     // An answer you have just stopped may still be ending there: it is stopped, with the words you saw. One asked for in another window comes by and by.
     const again = isComing(c), mine = letGo.get(c.id);
+    if (!again && o.turns.some(t => t.unsent)) return; // what was refused stands here with its reason, to be tried again
     const mended = mine && performance.now() < mine.by && c.turns.find(t => t.status === 'streaming' && (!mine.id || t.id === mine.id));
     if (mended) Object.assign(mended, { text: mine.text, status: 'stopped' });
     if (seen(c) !== had) { // else it stands as you left it, and its buttons are about these very turns
+      const words = takeBack(o);
       o.turns = c.turns; o.crux = c.crux;
       if (open === o) draw(o);
+      if (words) o.view.words = [words, o.view.words.trim()].filter(Boolean).join('\n');
     }
-    if (again) setTimeout(() => { if (open === o && !o.run) whole(o); }, 700);
-  } catch (e) { console.error(e); } // what the list had of it is there
+    if (again) later(700);
+  } catch (e) { // what the list had of it is there
+    console.error(e);
+    if (e.status !== 404 && (times || isComing(o))) later(2000, Math.max(0, times - 1));
+  }
 }
 
 /** Corpus-shaped summary of a server-saved conversation (no turns, so reopen still checks live state via whole()). */
@@ -545,7 +581,7 @@ function summaryOf(o, s) {
     ...existing,
     id: o.id,
     agent: s.agent || (firstAgent && firstAgent.by) || existing.agent || o.view.agent,
-    date: s.date || existing.date || new Date().toISOString().slice(0, 10),
+    date: s.date || existing.date || new Date().toLocaleDateString('sv'),
     anchor,
     prompt: typeof s.prompt === 'string' ? s.prompt : (firstYou ? firstYou.text : (existing.prompt || '')),
     response,
@@ -558,7 +594,7 @@ function summaryOf(o, s) {
 function remember(o) {
   const last = [...o.turns].reverse().find(t => t.by !== 'you'), { surface, arg, hash } = state.route, { about } = o;
   if (!last || !last.text) return;
-  store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns[0].text, gloss: firstWords(last.text, 28), quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
+  store.set('lastAnswer', { id: o.id, agent: last.by, prompt: o.turns.find(t => !t.unsent).text, gloss: firstWords(last.text, 28), quote: about.quote, target: about.blockId, textId: about.textId, place: about.place,
     hash: about.P ? '#' + about.place + '/' + about.textId : open === o ? hash.split('?')[0] : '#' + about.place });
 }
 /** Opens the last conversation again, beside the words it was about if they can be found. */
