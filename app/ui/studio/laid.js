@@ -58,7 +58,7 @@ function lay(chapters, width, { w, step }, stop) {
   chapters.forEach((c, i) => {
     const pages = pagesOf(c), mine = stop?.c === c && !loose ? stop.k : 0, long = along(pages.length - 1, step, w, mine) + w; let bunch = null; if (x && x + long > width + .5 && long < width * (loose ? .4 : 1)) { x = 0; y += tall + down; }
     pages.forEach((p, k) => {
-      let at = bunch ? bunch.x + along(k - bunch.k, step, w, bunch.stop) : x; if (bunch && at + w > width + .5) { at = 0; y += tall + down; bunch = null; }
+      let at = bunch ? bunch.x + along(k - bunch.k, step, w, bunch.stop) : x; if (at && at + w > width + .5) { at = 0; y += tall + down; bunch = null; }
       if (!bunch) bunches.push(bunch = { first: all.length, n: 0, k, x: at, y, stop: Math.max(0, mine - k) }); bunch.n++; all.push({ c, i, k, of: pages.length, p, x: at, y, bunch, top: !loose && (k === bunch.k || (mine > 0 && k === mine)) }); x = at + w + apart;
     });
   });
