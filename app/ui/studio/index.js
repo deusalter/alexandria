@@ -223,9 +223,9 @@ export function mount(host, route, ctx) {
   // In a panel Tab goes round, as it does in Search: past the end of the window the keyboard would be nowhere. What the foot offers just now, like Undo, belongs to it.
   function round(e) {
     if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return false;
-    const offered = status.querySelector('button'), at = e.target, el = at === offered ? opened() : at.closest?.(PANELS); if (!el) return false; const all = stops(el);
-    const way = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING, inside = at !== offered; if (inside && all.some((x) => at.compareDocumentPosition(x) & way)) return false;   // the window's own way
-    const to = (inside && offered) || (e.shiftKey ? all.at(-1) : all[0]); if (!to) return false; to.focus(); return true;
+    const offers = [...status.querySelectorAll('button')], at = e.target, i = offers.indexOf(at), el = i >= 0 ? opened() : at.closest?.(PANELS); if (!el || (i >= 0 && offers[i + (e.shiftKey ? -1 : 1)])) return false; const all = stops(el);
+    const way = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING, inside = i < 0; if (inside && all.some((x) => at.compareDocumentPosition(x) & way)) return false;   // the window's own way
+    const to = (inside && offers.at(e.shiftKey ? -1 : 0)) || (e.shiftKey ? all.at(-1) : all[0]); if (!to) return false; to.focus(); return true;
   }
   function key(e) {
     if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */
