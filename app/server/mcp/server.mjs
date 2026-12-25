@@ -1152,8 +1152,9 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     return toolResult({ agent: canonicalAgent, entries: visible });
   }
 
+  const ABOUT_THE_PERSON = 'Your memory is for the work: nothing about the reader is kept.';
   async function runAddOwnMemory(args) {
-    if (isAboutThePerson(args)) return toolResult('Your memory is for the work: nothing about the reader is kept.', { isError: true });
+    if (isAboutThePerson(args)) return toolResult(ABOUT_THE_PERSON, { isError: true });
     const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, args || {});
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
@@ -1170,6 +1171,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     if (!id) {
       return toolResult('id is required.', { isError: true });
     }
+    if (args.action !== 'withdraw' && isAboutThePerson(args)) return toolResult(ABOUT_THE_PERSON, { isError: true });
     const existing = await getMemoryEntry(resolvedArchiveDir, id);
     const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes: entryNeedsFullExclusionMap(existing) });
     if (existing && exclusions.items.length > 0) {

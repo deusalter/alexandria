@@ -7,6 +7,7 @@ import {
   addMemoryEntry,
   listAgentMemory,
   goesToAgents,
+  isAboutThePerson,
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -481,17 +482,16 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
           for: ev.for !== false,
         });
       }
-      if (validEvidence.length === 0) continue;
+      if (validEvidence.length === 0 || isAboutThePerson(candidate)) continue;
 
       const sure = typeof candidate.sure === 'number' && Number.isFinite(candidate.sure)
         ? Math.max(0.1, Math.min(0.95, candidate.sure))
         : 0.65;
-      const about = candidate.about === 'you' ? 'you' : 'work';
 
       const saved = await addMemoryEntry(resolvedArchiveDir, agent, {
         claim,
-        about,
-        kind: about === 'you' ? 'understanding' : 'hypothesis',
+        about: 'work',
+        kind: 'hypothesis',
         sure,
         evidence: validEvidence,
       });

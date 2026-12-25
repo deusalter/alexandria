@@ -1294,7 +1294,7 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
     }
 
     try {
-      if (action === 'add' && isAboutThePerson(act)) {
+      if ((action === 'add' || action === 'revise') && isAboutThePerson(act)) {
         refused.push({ action, reason: 'About the reader, not the work.' });
       } else if (action === 'add') {
         const entry = await addMemoryEntry(archiveDir, agent, act);

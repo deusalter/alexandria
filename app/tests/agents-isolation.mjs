@@ -765,8 +765,8 @@ if (agent === 'claude') {
             readMePrompt = prompt;
             return JSON.stringify({
               claims: [{
-                claim: 'You keep seasonal observations in short garden notes.',
-                about: 'you',
+                claim: 'The garden notes are short and go by the seasons.',
+                about: 'work',
                 sure: 0.7,
                 evidence: [{ ref: 'note:Garden/Pears.md', quote: 'The pear tree flowers in April.', for: true }],
               }],

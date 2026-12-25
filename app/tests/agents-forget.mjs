@@ -165,10 +165,11 @@ try {
     const tools = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
     const call = async (name, args) => (await tools.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result;
     try {
-      const { seen, turn, outbound } = await ask(dir, 'When do I write the lamp oil scenes, late at night?', withMemory('I do not know.', [{ action: 'add', claim: 'You sleep badly.', about: 'you' }]));
+      const { seen, turn, outbound } = await ask(dir, 'When do I write the lamp oil scenes, late at night?', withMemory('I do not know.', [{ action: 'add', claim: 'You sleep badly.', about: 'you' }, { action: 'revise', id: lamp.id, claim: 'You sleep badly.', about: 'you' }]));
       assert.ok(kept(seen).includes(lamp.id) && !seen.includes(old.claim) && !outbound.items.some((x) => x.ref === old.id));
       assert.equal(turn.memoryUpdates, undefined);
-      assert.equal(turn.memoryRefused?.length, 1);
+      assert.equal(turn.memoryRefused?.length, 2);
+      assert.ok((await call('revise_own_memory', { id: lamp.id, claim: 'You sleep badly.', about: 'you' })).isError);
       assert.ok((await call('add_own_memory', { claim: 'You sleep badly.', about: 'you' })).isError);
       const { text } = (await call('list_own_memory', {})).content[0];
       assert.ok(text.includes(LAMP) && !text.includes(old.claim));
