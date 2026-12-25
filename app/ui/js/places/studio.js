@@ -4,7 +4,7 @@ import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
 import { askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
-import { announce } from '../pieces.js';
+import { announce, below } from '../pieces.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
@@ -15,6 +15,7 @@ import { state } from '../state.js';
 import { coming, slot } from '../themes.js';
 import { store } from '../store.js';
 import { voice } from '../aloud.js';
+import { drawn } from '../live.js';
 import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { bodyOf, nn, sections } from '../../studio/text.js';
@@ -29,26 +30,34 @@ let deskNow = null;
 let wrote = false;
 let syncedDoc = null, syncedTitle = null;
 
+/** What you wrote last is in a manuscript, and no longer in a note (mind/folders.js). */
+const here = () => { if (store.get('last.note', null)) store.set('last.note', null); };
+/** The manuscript as it stands in the Studio now, or null. */
+const standing = () => (now?.studio.view && now.studio.id ? { id: now.studio.id, st: now.studio.view.state, title: now.studio.draft?.meta?.title } : null);
+let left = null; // the one you have just left, until the archive was read with its last words
 function syncLive(force = false) {
-  const view = now?.studio.view, id = now?.studio.id;
-  if (!view || !id) return;
+  const it = standing();
+  if (!it || (!force && syncedDoc === it.st.doc && syncedTitle === it.title)) return;
+  syncedDoc = it.st.doc; syncedTitle = it.title;
+  put(it);
+}
+function put({ id, st, title }) {
   const x = A.manuscripts.find(y => y.id === id);
   if (!x) return;
-  const st = view.state, title = now.studio.draft?.meta?.title || x.title;
-  if (!force && syncedDoc === st.doc && syncedTitle === title) return;
-  syncedDoc = st.doc; syncedTitle = title;
+  title ||= x.title;
   const byN = new Map((x.chapters || []).map(c => [c.n, c]));
   x.title = title;
   x.chapters = sections(st).filter(s => s.kind === 'chapter').map(s => {
     const old = byN.get(s.n) || {}, body = bodyOf(st, s);
-    return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
+    return { ...old, id: `${id}/${nn(s.n)}`, manuscriptId: id, n: s.n, title: s.title || '', rawText: body, text: body ? body.split(/\n\n+/).filter(Boolean) : [] };
   });
   emit('manuscripts:changed', { id });
 }
 on('search:open', () => syncLive());
 on('studio:only', () => now?.studio.only?.());
 on('ask:beside', ({ P }) => { if (P && P === now?.page) now.studio.clear?.(); });
-on('archive:changed', () => { syncedDoc = null; syncedTitle = null; });
+// A reading may have begun before your last words were saved, and bring the older ones: what stands here, or stood here a moment ago, is newer.
+on('archive:changed', () => { if (left) put(left); syncLive(true); });
 // Its words changed elsewhere: what you have not touched follows, and what you are writing meets it when it is saved.
 on('elsewhere', ({ changes, own }) => {
   const id = now?.studio.id;
@@ -65,7 +74,7 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const context = shell => ({
   A, store, local: window.localStorage, api, voice, remarks, go, announce,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
+  reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, slot, coming, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
   scale: () => scale * textZoom(), slot, coming,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
@@ -88,7 +97,7 @@ const context = shell => ({
   over: e => searching() || isShown('hand') || (askOpen() && (e.key === 'Escape' || (e.key === 'Enter' && !!e.target.closest?.('.dlg')))),
   made: () => refresh(),
   unsaved,
-  kept(m) { wrote = true; const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
+  kept(m) { wrote = true; if (now) here(); const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); syncLive(true); },
 });
 
 export function mount(main, route, shell) {
@@ -101,8 +110,9 @@ export function mount(main, route, shell) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
     main.append(it.host);
-    const from = document.activeElement;
+    const from = shell.from || document.activeElement;
     it.studio = openStudio(it.host, route, context(shell));
+    if (it.studio.beginning && !A.manuscripts.length) below(it.host.querySelector('.begin-in'), 'Studio', true);
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => e && e !== from && !e.contains(it.host);
     settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
@@ -114,6 +124,7 @@ export function mount(main, route, shell) {
     get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     // An answer that came from elsewhere stands beside its words, and a mark in the book beside the manuscript.
     follow() {
+      if (it.studio.beginning) { it.studio.follow(A.manuscripts); return; }
       it.studio.book?.reader?.follow?.();
       const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
@@ -122,13 +133,16 @@ export function mount(main, route, shell) {
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
-    destroy() { document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
+    destroy() { it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },
   };
 }
 function close() {
   deskNow = null;
+  const id = now.studio.id;
+  const it = left = standing(), over = () => { if (left === it) left = null; };
   clearTimeout(now.leaving); syncLive(); const saved = now.studio.destroy(), last = parting = Promise.resolve(saved).finally(() => { if (parting === last) parting = null; }); now.host.remove(); now = null; syncedDoc = null; syncedTitle = null;
-  const after = () => { if (wrote) { wrote = false; return refresh(); } }; // a new title may still be on its way
+  const named = () => A.manuscripts.find(m => m.id === id)?.title, was = named();
+  const after = async () => { if (!wrote) return over(); wrote = false; await refresh([], { unless: () => { over(); return false; } }).finally(over); if (now?.studio.id === id) now.studio.draft?.check(true); if (named() !== was) drawn(); }; // a new title may still be on its way, and may not be taken
   Promise.resolve(saved).then(after, after).catch(e => console.error(e));
 }
 

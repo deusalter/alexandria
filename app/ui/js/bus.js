@@ -6,8 +6,11 @@
                       anything is read again. changes: null when some were missed.
                       own: this window wrote it, though another may have in the same moment  { changes: [{ kind, action, id, relPath }], own? }
      archive:named    a chapter only its id was known of is here now                   { id }
+     notes:changed    this window wrote, moved or threw away a note                    { words? } words: neither its name nor its links
      errands          the list of errands was read                                     (errands:changed: one of them changed)
-     taken            what you took from an errand has changed
+     proposed         the notes agents proposed were read                              (proposed:changed: one of them changed)
+     taken            what you took from an agent has changed
+     menu:shut        the menu that was open is closed                                 {}
      selection        you selected words on a page, or let them go                     { page, quote }
      check            the archive's check has something that needs you                 {}
      highlights:wait  highlights came in that wait for their book                      {} */
@@ -27,7 +30,30 @@ export function emit(name, detail = {}) {
   }
 }
 
-const DOING = ['pointerup', 'keyup', 'focusin', 'focusout', 'selectionchange'];
+/** Calls fn a moment after something else wrote files of this kind (`TOLD_OF` in server/index-db.mjs), with this id when one
+    is given, or when some news was missed. Returns a function that stops it. */
+export function onFiles(kind, fn, id = null) {
+  let timer = null; // one saving often touches several files
+  const off = on('elsewhere', ({ changes, own }) => {
+    if (own || (changes && !changes.some(c => c.kind === kind && (id === null || !c.id || c.id === id)))) return;
+    clearTimeout(timer);
+    timer = setTimeout(fn, 200);
+  });
+  return () => { clearTimeout(timer); off(); };
+}
+
+// A press that is not over. The browser's own :active may stay behind when something was dragged, or a menu came up.
+let pressed = null;
+const OVER = ['pointerup', 'pointercancel', 'dragend', 'contextmenu'];
+if (typeof document !== 'undefined') {
+  addEventListener('pointerdown', e => { pressed = e.button ? null : e.target; }, true);
+  for (const what of OVER) addEventListener(what, () => { pressed = null; }, true);
+  addEventListener('blur', () => { pressed = null; }); // the window's own
+}
+/** Whether you are pressing something there: drawn again now, it would lose the press. */
+export const pressing = where => !!pressed?.closest?.(where);
+
+const DOING = [...OVER, 'blur', 'keyup', 'focusin', 'focusout', 'selectionchange'];
 /** Calls fn once, when you have done something, or gone somewhere, and then nothing for so many ms. For what must wait until
     you are done with something: looking again every second whether you are would keep the computer busy while you do nothing. */
 export function afterYou(ms, fn) {

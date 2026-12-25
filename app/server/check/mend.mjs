@@ -1,7 +1,7 @@
 // Bringing a file back must never take away what can still be read. A file of one record to a line (marks, say) keeps
 // every whole line as it is; only a broken line gives way, to the same record as it was in the earlier copy.
 const readable = (line) => {
-  try { JSON.parse(line.replace(/^\uFEFF/, '')); return true; } catch { return false; }
+  try { const v = JSON.parse(line.replace(/^\uFEFF/, '')); return Boolean(v) && typeof v === 'object' && !Array.isArray(v); } catch { return false; }
 };
 const idOf = (line) => /"id"\s*:\s*"([^"\\]+)"/.exec(line)?.[1];
 
@@ -16,9 +16,10 @@ function split(line) {
 
 /**
  * `current` with its broken lines made good from `earlier`, as far as that can be done: { text, whole, mended, left }.
- * `whole` is how many records could be read before, `left` how many broken lines stay as they were.
+ * `whole` is how many records could be read before, `left` how many broken lines stay as they were. The records with
+ * these `ids`, which are missing without having been removed, are written after the rest.
  */
-export function mend(current, earlier) {
+export function mend(current, earlier, ids = []) {
   const lines = current.toString('utf8').split('\n');
   const old = earlier.toString('utf8').split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim() && readable(l));
   const have = new Set(lines.filter((l) => l.trim() && readable(l)).map(idOf).filter(Boolean));
@@ -39,6 +40,8 @@ export function mend(current, earlier) {
     else { out.push(tail ? torn : line); left++; } // left exactly as it was
     if (tail) { out.push(tail); have.add(idOf(tail)); whole++; mended++; }
   }
+  while (ids.length && out.length && !out.at(-1).trim()) out.pop();
+  for (const line of old) if (ids.includes(idOf(line)) && !have.has(idOf(line))) { out.push(line); have.add(idOf(line)); mended++; }
   let text = out.join('\n');
   if (text && !text.endsWith('\n')) text += '\n';
   return { text: Buffer.from(text), whole, mended, left };

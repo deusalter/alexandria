@@ -15,6 +15,7 @@ const book = (id, language, text) => {
 };
 book('w-latin', 'Latin', 'Arma virumque cano, Troiae qui primus ab oris.');
 book('w-german', 'German', 'Er war zu einem ungeheueren Ungeziefer verwandelt.');
+book('w-brewer', 'English', 'Of hops and yeast, and of zymurgy in all its parts.');
 fs.mkdirSync(path.join(t.dir, 'dictionaries', 'la'), { recursive: true });
 fs.writeFileSync(path.join(t.dir, 'dictionaries', 'la', 'small.tsv'), 'uir\ta man, a husband\n');
 
@@ -82,6 +83,49 @@ try {
     equal(await p.locator(panel).count(), 0);
     ok(text.length > 0 && !(await p.evaluate(() => window.AX.state.page.id)).endsWith('moby-dick-1'), 'another chapter is open');
     await p.waitForFunction(() => [...(CSS.highlights.get('page-find') || [])].some((r) => /^whales?$/i.test(r.toString())));
+  });
+
+  const lights = (p, name = 'page-find') => p.evaluate((n) => [...(CSS.highlights.get(n) || [])].map((r) => r.toString()), name);
+  const goTo = async (p, word) => {   // looked up, and the first of its places gone to
+    await p.keyboard.press('w');
+    await p.keyboard.type(word);
+    await p.keyboard.press('Enter');
+    await p.locator(`${panel} .pp-row`).first().click();
+    await p.waitForFunction(() => [...(CSS.highlights.get('page-find') || [])].length > 0);
+  };
+
+  await check('when you go to a place, the next key is the page’s: none is left to the panel that has gone', async () => {
+    const p = await t.page('#reader/t-moby-dick-1');
+    await p.keyboard.press('w'); await p.keyboard.type('whale'); await p.keyboard.press('Enter'); await p.locator(`${panel} .pp-row`).first().waitFor();
+    // Asked in the page before it is drawn again: until then a browser leaves the keyboard on what was just hidden, and a busy one takes keys meanwhile.
+    equal(await p.evaluate(() => { const row = document.querySelector('.word-panel .pp-row'); row.focus(); row.click(); return !!document.activeElement.closest('.word-panel'); }), false);
+  });
+
+  await check('the word lit where you went goes out with Escape and with the next chapter, and leaves a later search alone', async () => {
+    const p = await t.page('#reader/t-moby-dick-1');
+    await goTo(p, 'whale');
+    await p.keyboard.press('Escape');
+    equal(await lights(p), []);
+    await goTo(p, 'ship');
+    const chapter = await p.evaluate(() => window.AX.state.page.id);
+    await p.keyboard.press(']');
+    await p.waitForFunction((was) => window.AX.state.page.id !== was, chapter);
+    equal(await lights(p), []);
+    await goTo(p, 'whale');
+    await p.keyboard.press('f');
+    await p.keyboard.type('the');
+    await p.waitForFunction(() => [...CSS.highlights.get('page-find')].some((r) => /^the$/i.test(r.toString())));
+    await p.locator('.column').first().dispatchEvent('pointerdown');
+    ok((await lights(p)).length > 0, 'the words the search lit are still lit');
+  });
+
+  await check('a place in another book opens with the word lit there', async () => {
+    const p = await t.page('#reader/t-moby-dick-1');
+    await p.keyboard.press('w');
+    await p.keyboard.type('zymurgy');
+    await p.keyboard.press('Enter');
+    await p.locator(`${panel} .pp-row`).first().click();
+    await p.waitForFunction(() => [...(CSS.highlights.get('page-came') || [])].some((r) => r.toString() === 'zymurgy'));
   });
 
   await check('a Latin word is answered from your Latin dictionary, under the word it is a form of', async () => {

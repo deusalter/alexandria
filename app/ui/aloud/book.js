@@ -18,6 +18,8 @@ export function bookText(book, store) {
     const sum = (l) => l.reduce((a, c) => a + size(c), 0); return Math.round((sum(chapters.slice(0, n)) + size(chapters[n]) * (all ? Math.min(1, here / all) : 0)) / sum(chapters) * 1e4) / 1e4;
   }
   return {
+    /** The book has more words than before: they are read again when they are wanted. */
+    anew() { held.clear(); open.clear(); },
     key: work.id, title: work.title, lang: work.lang || work.language,
     href: (p) => `#reader/${p.textId}${p.block ? '?at=' + encodeURIComponent(p.block) : ''}`,
     async get(p) {
@@ -31,7 +33,7 @@ export function bookText(book, store) {
     /** Where the voice is. went: it has read on while no page showed this book; then that is your reading place too, and the book
         opens there. left: the chapter you left, for whoever goes Back to it. An open page keeps its own place. */
     kept(p, at, went) {
-      store.set('aloud.' + work.id, { ...p, at }); if (!went) return; const was = store.get('place.' + work.id, null), left = was?.left || was?.textId;
+      store.set('aloud.' + work.id, { ...p, at }); if (!went) return; const was = store.get('place.' + work.id, null), away = store.get('visiting', null), visit = away?.work === work.id && away, left = visit?.textId || was?.left || was?.textId; if (visit) store.set('visiting', null);
       store.set('place.' + work.id, { textId: p.textId, block: p.block, at, book: part(p, at), ...(left && { left }) }); store.set('last.' + work.id, p.textId);
       if (index(store.get('last.reader', null)) >= 0) store.set('last.reader', p.textId);
     },

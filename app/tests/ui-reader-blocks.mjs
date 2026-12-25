@@ -36,6 +36,10 @@ try {
     const missing = await page.evaluate(() => ['h3.blk-h', '.sc', '.blk strong', '.blk em', '.fnref[data-note="fn1"]', '.stanza .line + .line[style*="--in"]',
       'blockquote .attribution', '.blk.letter', '.blk.table th', '.blk.table td', '.blk.break[role=separator]', '.blk[dir=rtl][lang=he]', '.blk.plate figcaption'].filter(s => !document.querySelector('.column ' + s)));
     if (missing.length) throw new Error('Not drawn: ' + missing.join(', '));
+    const out = await page.evaluate(() => [...document.querySelectorAll('.column .fnref')].filter(x => ['fnref', 'fnref snug', 'fnref also'].some(c => { const was = x.className; x.className = c; const how = getComputedStyle(x).display; x.className = was; return how !== 'inline'; })).map(x => x.textContent));
+    if (out.length) throw new Error('A note’s number does not stand in its line: ' + out.join(', '));
+    const room = await page.evaluate(() => { const v = document.querySelector('.column .stanza'), r = (e) => e.getBoundingClientRect(), last = r(v.lastElementChild).bottom, z = v.currentCSSZoom || 1; return [r(v).top - r(v.previousElementSibling).bottom, parseFloat(getComputedStyle(v).marginBottom) * z, last - r(v).bottom].map(Math.round); });
+    if (room[0] < 20 || Math.abs(room[0] - room[1]) > 1) throw new Error('As much room over verse in prose as under it: ' + room);
   });
 
   await runner.check('a picture of the book is brought', () => page.waitForFunction(() => document.querySelector('.blk.plate img').naturalWidth > 0, null, { timeout: 5000 }));
@@ -61,6 +65,24 @@ try {
     fs.writeFileSync(file, JSON.stringify(text)); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#settings/look`); await page.waitForSelector('.look[aria-checked=true] .look-words > span');
     const lefts = await page.evaluate(() => [...document.querySelectorAll('.look[aria-checked=true] .look-words > span')].map(l => { const r = document.createRange(); r.selectNodeContents(l); return [...new Set([...r.getClientRects()].map(x => Math.round(x.left)))]; }));
     if (lefts.length !== 3 || lefts[0].length !== 1 || lefts[2][0] !== lefts[0][0] || lefts[1].length !== 2 || lefts[1][0] !== lefts[0][0] || lefts[1][1] <= lefts[0][0]) throw new Error('its lines begin at ' + JSON.stringify(lefts));
+  });
+  await runner.check('the words in Settings stand as they stand in the book: a gap between two stanzas, verse from the right, prose in one edge', async () => {
+    const shown = async (block) => {
+      text.blocks = [{ id: id(1), ...block }]; fs.writeFileSync(file, JSON.stringify(text)); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#settings/look`); await page.waitForSelector('.look[aria-checked=true] .look-words > span');
+      return page.evaluate(() => { const all = [...document.querySelectorAll('.look[aria-checked=true] .look-words > span')], edge = all[0].parentNode.getBoundingClientRect(); return all.map(l => { const r = document.createRange(); r.selectNodeContents(l); const row = [...r.getClientRects()].filter(x => x.width > 1); return { tall: Math.round(l.getBoundingClientRect().height), left: row.map(x => Math.round(x.left - edge.left)), right: row.map(x => Math.round(edge.right - x.right)) }; }); });
+    };
+    const said = (what, got) => { throw new Error(what + ' ' + JSON.stringify(got)); };
+    const two = await shown({ kind: 'verse', lines: [{ text: 'Out of the dark' }, { text: '' }, { text: 'the lamp again' }] });
+    if (two.length !== 3 || !(two[1].tall >= 6 && two[1].tall < two[0].tall)) said('two stanzas', two);
+    const right = await shown({ kind: 'verse', lines: [{ text: 'في الليل' }, { text: 'المصباح ثم المصباح وبعد المصباح خط الساحل الطويل المنخفض الذي لم يبحث عنه أحد من قبل ولا من بعد حتى جاء الصباح ومعه السفن' }] });
+    if (right[0].right[0] !== 0 || right[1].right.length < 2 || right[1].right[0] !== 0 || right[1].right[1] <= 0) said('from the right', right);
+    const prose = await shown({ kind: 'p', text: 'The lamp was lit before the boats were in, and nobody asked who had lit it.\nIt burned all night, and in the morning it was still burning, though the sun stood on the water and every boat but one was home, and the children had been sent to school.' });
+    if (prose.length !== 2 || prose.some(l => l.left.some(x => x !== 0))) said('prose', prose);
+  });
+  await runner.check('after the book you read last is gone, the themes in Settings still have words', async () => {
+    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#settings/look`); await page.waitForSelector('.look[aria-checked=true] .look-words > span');
+    await page.route('**/api/texts/**', r => r.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"Chapter not found."}' }));
+    await page.reload(); await page.waitForFunction(() => /^Midway upon/.test(document.querySelector('.look[aria-checked=true] .look-words')?.textContent)); await page.unrouteAll();
   });
 
   await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });

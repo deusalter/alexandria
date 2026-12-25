@@ -18,6 +18,7 @@ import {
   readPrivacyDoc,
   evaluateAgentAccess,
 } from '../notes/privacy.mjs';
+import { filesOf } from '../notes/moved-outside.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
 import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
@@ -220,20 +221,22 @@ async function scrubCanvasContent(
   lookupCtx = null
 ) {
   const sharedLookup = lookupCtx || { lookup: null };
+  const names = await namesFor(archiveDir, sharedLookup);
+  /** A text of its own, as it may leave: by name first, for what a definition in it says. */
+  const sent = (text) => scrubLinksInText(archiveDir, withoutNames(names, text, { whole: true }), sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
   const hasBom = rawContent.startsWith('\uFEFF');
   const clean = hasBom ? rawContent.slice(1) : rawContent;
   let parsed;
   try {
     parsed = JSON.parse(clean);
   } catch {
-    return scrubLinksInText(archiveDir, rawContent, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
+    return sent(rawContent);
   }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.nodes)) {
-    return scrubLinksInText(archiveDir, rawContent, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
+    return sent(rawContent);
   }
 
   // A canvas names a file from the root of its vault, which may lie deeper here, or by its name alone.
-  const names = await namesFor(archiveDir, sharedLookup);
   const closed = (file) => {
     if (!names) return false;
     // A page that is there, counted from here or from any folder above, decides it. Only then the name alone does.
@@ -278,14 +281,9 @@ async function scrubCanvasContent(
       const { background: _hidden, ...rest } = node;
       nextNode = rest;
     }
-    if (node.type === 'text' && typeof node.text === 'string' && node.text.includes('[')) {
-      const safeText = await scrubLinksInText(archiveDir, node.text, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
-      nextNode = { ...nextNode, text: safeText };
-    }
-    if (typeof nextNode.label === 'string' && nextNode.label.includes('[')) {
-      const safeLabel = await scrubLinksInText(archiveDir, nextNode.label, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
-      nextNode = { ...nextNode, label: safeLabel };
-    }
+    if (typeof node.url === 'string' && names && namesClosed(names, node.url)) nextNode = { ...nextNode, url: '…' };
+    if (node.type === 'text' && typeof node.text === 'string') nextNode = { ...nextNode, text: await sent(node.text) };
+    if (typeof nextNode.label === 'string') nextNode = { ...nextNode, label: await sent(nextNode.label) };
     safeNodes.push(nextNode);
   }
 
@@ -294,12 +292,7 @@ async function scrubCanvasContent(
     const safeEdges = [];
     for (const edge of parsed.edges) {
       if (edge && (droppedIds.has(edge.fromNode) || droppedIds.has(edge.toNode))) continue;
-      if (edge && typeof edge.label === 'string' && edge.label.includes('[')) {
-        const safeLabel = await scrubLinksInText(archiveDir, edge.label, sourcePath, [], exclusions, privacyDoc, archiveMap, sharedLookup);
-        safeEdges.push({ ...edge, label: safeLabel });
-      } else {
-        safeEdges.push(edge);
-      }
+      safeEdges.push(edge && typeof edge.label === 'string' ? { ...edge, label: await sent(edge.label) } : edge);
     }
     next.edges = safeEdges;
   }
@@ -351,6 +344,8 @@ export async function listAllowedLinkedNotes(
     limit: 5000,
   });
 
+  // The index may still have a note under the name it had a moment ago, and the rule for it has gone along to the new one.
+  const there = new Set((await filesOf(archiveDir)).names);
   const allowed = [];
   const excluded = [];
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
@@ -358,6 +353,7 @@ export async function listAllowedLinkedNotes(
 
   for (const n of res.notes || []) {
     if (textOnly && !TEXT_NOTE_KINDS.has(n.kind)) continue;
+    if (!there.has(n.path)) continue;
     const exHit = checkNoteExcluded(exclusions, privacyDoc, archiveMap, n.path, { isFolder: false });
     if (exHit || n.allowAgents === false) {
       excluded.push({
@@ -370,13 +366,15 @@ export async function listAllowedLinkedNotes(
     if (allowed.length < cap) {
       let safeTitle = n.title || n.name;
       let safeOpening = n.opening || '';
+      let safeTags = Array.isArray(n.tags) ? n.tags : [];
       // The index cuts an opening short, also in the middle of a name.
-      if (mayName(safeTitle) || mayName(safeOpening) || n.kind === 'canvas') {
+      if (mayName(safeTitle) || mayName(safeOpening) || safeTags.some((tag) => mayName(String(tag))) || n.kind === 'canvas') {
         const full = await readAllowedLinkedNote(archiveDir, n.path, exclusions, archiveMap, { lookupCtx });
         if (full.excluded) continue;
         if (full.note) {
           safeTitle = full.note.title;
           safeOpening = full.note.opening;
+          safeTags = full.note.tags;
         }
       }
       allowed.push({
@@ -390,7 +388,7 @@ export async function listAllowedLinkedNotes(
         opening: safeOpening,
         words: n.words || 0,
         updated: n.updated || null,
-        tags: Array.isArray(n.tags) ? n.tags : [],
+        tags: safeTags,
       });
     }
   }
@@ -477,6 +475,8 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     }));
 
   const sharedLookup = lookupCtx || { lookup: null };
+  // By name first: a definition says there what its label is called, and where it is used.
+  const names = await namesFor(archiveDir, sharedLookup);
   let safeContent;
   if (loaded.kind === 'canvas') {
     safeContent = await scrubCanvasContent(
@@ -489,7 +489,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       sharedLookup
     );
   } else if (loaded.kind === 'markdown') {
-    safeContent = scrubExcludedLinksInText(loaded.content, allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
+    safeContent = scrubExcludedLinksInText(withoutNames(names, loaded.content, { whole: true }), allOutgoing, exclusions, privacyDoc, archiveMap, loaded.path);
     // Also scrub any wrapped multi-line wiki/Markdown links in the body (parseMarkdown only matches single-line links).
     if (safeContent.includes('](') && /[\r\n]/.test(safeContent)) {
       safeContent = await scrubLinksInText(
@@ -523,7 +523,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     // `.txt`, `.csv`, `.tsv`
     safeContent = await scrubLinksInText(
       archiveDir,
-      loaded.content,
+      withoutNames(names, loaded.content, { whole: true }),
       loaded.path,
       allOutgoing,
       exclusions,
@@ -534,23 +534,23 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
   }
 
   // The gate hides what is left of a closed name when the answer leaves. Hidden here already, a search does not find it.
-  const names = await namesFor(archiveDir, sharedLookup);
-  safeContent = withoutNames(names, safeContent);
+  safeContent = withoutNames(names, safeContent, { whole: true });
 
   // Derive opening AFTER scrubbing links from the full content so a link cut off at 140 chars can never leak.
   const safeOpening = loaded.kind === 'markdown'
     ? (parseMarkdown(safeContent).opening || '')
     : safeContent.replace(/\s+/g, ' ').trim().slice(0, 140);
+  const safeTags = (Array.isArray(loaded.tags) ? loaded.tags : []).map((tag) => withoutNames(names, tag, { beside: loaded.content, whole: true }));
   const safeTitle = withoutNames(names, await scrubLinksInText(
     archiveDir,
-    loaded.title || loaded.name,
+    withoutNames(names, loaded.title || loaded.name, { beside: loaded.content, whole: true }),
     loaded.path,
     allOutgoing,
     exclusions,
     privacyDoc,
     archiveMap,
     sharedLookup
-  ));
+  ), { whole: true });
 
   const displayTitle = loaded.folder
     ? `${loaded.folder} · ${safeTitle}`
@@ -570,7 +570,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       displayTitle,
       opening: safeOpening,
       updated: loaded.updated || null,
-      tags: Array.isArray(loaded.tags) ? loaded.tags : [],
+      tags: safeTags,
       content: safeContent,
       outgoingLinks: safeOutgoing,
       backlinks: safeBacklinks,

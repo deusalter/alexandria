@@ -5,8 +5,8 @@ const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 const TAU = Math.PI * 2, FRONT = -Math.PI / 2;
 const turnBetween = (from, to) => { let d = (to - from) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
 
-export const ring = ({ S, C, reduced }) => (notes) => {
-  const { count, folders, weight, x, y, r, seen } = notes;
+export const ring = ({ S, C, reduced, names = () => null }) => (notes) => {   // names: the boxes the names of the land stand in
+  const { count, folders, weight, x, y, r, seen, begun } = notes;
   const lanes = Math.max(4, Math.min(9, Math.round(2.6 + Math.sqrt(count) / 7)));
   const laneR = (l) => INNER + (OUTER - INNER) * (l + 0.5) / lanes;
   // a stretch for each folder: the small ones get more than their share, or nobody could read their names
@@ -37,6 +37,9 @@ export const ring = ({ S, C, reduced }) => (notes) => {
     return out;
   };
   const p = [0, 0, 1, 1], size = Math.max(0.9, Math.min(3.1, 13 / Math.pow(count, 0.36)));
+  // where the names stand now, in whole pixels, four numbers each
+  const taken = () => { const b = names(), out = []; for (let k = 0; b && k < b.n * 4; k++) out.push(Math.round(b.arr[k])); return out; };
+  const behind = (k, b) => { for (let i = 0; i < b.length; i += 4) if (x[k] > b[i] - r[k] && x[k] < b[i + 2] + r[k] && y[k] > b[i + 1] - r[k] && y[k] < b[i + 3] + r[k]) return true; return false; };
   const back = (a) => Math.sin(a + turn + drift) > 0;
   // the turn that has the most of these notes in the free part of the window, nearest to its middle
   function aim({ list, free }) {
@@ -67,7 +70,7 @@ export const ring = ({ S, C, reduced }) => (notes) => {
       if (Math.abs(goal - turn) > 1e-3 && !reduced) turn += (goal - turn) * (1 - Math.exp(-dt / 0.28)); else turn = goal;
       if (!reduced) drift += dt * wind * 0.006;
       shown = (1 - ss(0.5, 1.15, C.rel)) * (1 - Math.min(1, S.morph * 3));
-      const now = [cx.toFixed(4), cy.toFixed(4), cz.toFixed(4), C.fpx, S.vcx, S.vcy, shown.toFixed(3), (turn + drift).toFixed(5)].join();
+      const now = [cx.toFixed(4), cy.toFixed(4), cz.toFixed(4), C.fpx, S.vcx, S.vcy, shown.toFixed(3), (turn + drift).toFixed(5), ...taken()].join();
       if (now === last) return false;
       last = now;
       for (let k = 0; k < count; k++) { place(angle[k], laneR(lane[k]), p); x[k] = p[0]; y[k] = p[1]; r[k] = size * (0.72 + 0.75 * Math.sqrt(weight[k])) * p[2]; seen[k] = p[3] * shown; }
@@ -76,21 +79,27 @@ export const ring = ({ S, C, reduced }) => (notes) => {
     under(pen, dim) {
       if (shown <= 0) return;
       pen.strokeStyle = '#f3ead2'; pen.lineWidth = 0.7;
-      for (let l = 0; l < lanes; l++) { pen.globalAlpha = shown * (0.3 - 0.16 * dim); pen.beginPath(); for (const a of arcs) line(pen, laneR(l), a.from, a.from + a.span); pen.stroke(); }
+      // a folder's stretch is ruled when its first note comes, from its middle to both ends
+      const to = (pen, R) => arcs.forEach((a, f) => { if (begun[f] > 0) line(pen, R, a.mid - a.span * begun[f] / 2, a.mid + a.span * begun[f] / 2); });
+      for (let l = 0; l < lanes; l++) { pen.globalAlpha = shown * (0.3 - 0.16 * dim); pen.beginPath(); to(pen, laneR(l)); pen.stroke(); }
       pen.globalAlpha = shown * (0.62 - 0.3 * dim); pen.lineWidth = 1;
-      pen.beginPath(); for (const a of arcs) { line(pen, INNER - 0.012, a.from, a.from + a.span); line(pen, OUTER + 0.012, a.from, a.from + a.span); } pen.stroke();
+      pen.beginPath(); to(pen, INNER - 0.012); to(pen, OUTER + 0.012); pen.stroke();
       pen.globalAlpha = 1;
+      // the lines stop at a name, as the routes on the land do
+      const b = taken(); for (let k = 0; k < b.length; k += 4) pen.clearRect(b[k], b[k + 1], b[k + 2] - b[k], b[k + 3] - b[k + 1]);
     },
     dots(pen, shade) {
-      pen.fillStyle = '#fffaf0';
+      // the ring turns, and a note goes by behind a name; but one that stands out is always in sight
+      const b = angle.some((_, k) => shade(k) < 1) ? [] : taken(); pen.fillStyle = '#fffaf0';
       for (let k = 0; k < count; k++) {
         if (seen[k] <= 0.01) continue;
-        const s = shade(k); pen.globalAlpha = seen[k] * s * (back(angle[k]) ? 0.75 : 1);
+        const s = shade(k); pen.globalAlpha = seen[k] * s * (behind(k, b) ? 0.15 : back(angle[k]) ? 0.75 : 1);
         pen.beginPath(); pen.arc(x[k], y[k], r[k], 0, TAU); pen.fill();
       }
       pen.globalAlpha = 1;
     },
     names(pen, shade) {
+      S.ringed = []; // where these stand in the window: the names on the land keep clear of them (labels.js)
       if (shown <= 0) return;
       const px = Math.round(21 * S.uiScale); pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
       arcs.forEach((a, f) => {
@@ -108,6 +117,7 @@ export const ring = ({ S, C, reduced }) => (notes) => {
         }
         if (!whole) return;
         const drop = above ? 0 : px * 0.72;
+        if (shown > 0.3) for (const [, gx, gy, rot, w] of glyphs) { const cx = gx - Math.sin(rot) * drop, cy = gy + Math.cos(rot) * drop; S.ringed.push([cx - w / 2 - 5, cy - px * 0.8, cx + w / 2 + 5, cy + px * 0.4]); }
         for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shown * shade(f);
           if (pass) { pen.fillStyle = '#fff4d8'; pen.fillText(c, -w / 2, drop); } else { pen.strokeStyle = 'rgba(12, 10, 18, .7)'; pen.lineWidth = 4; pen.strokeText(c, -w / 2, drop); }

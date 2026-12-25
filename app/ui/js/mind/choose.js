@@ -1,5 +1,6 @@
 /* Choosing on the page of a note as in one text: from the paragraph you write in on into the next, by keyboard or with
    the mouse, or all of it. The page stays drawn; what you take out, cut, copy or write over is its Markdown, to the letter. */
+import { linksByName } from './markdown.js';
 import { lettersIn, lettersOf } from './places.js';
 
 const LEAD = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?|#{1,6}\s+|(?:>\s?)+)?/,
@@ -10,7 +11,8 @@ export function chooser(page) {
   const { el } = page,
     known = new WeakMap(); // the letters of a block, while it reads the same
   /* What stands above the page (its properties) is not chosen with the words. */
-  const first = () => (page.blocks[0]?.kind === 'front' ? 1 : 0);
+  const first = () => (page.blocks[0]?.kind === 'front' ? 1 : 0),
+    top = () => Math.min(first(), page.blocks.length - 1); // a note can be nothing but properties
   let writing = false; // you came here from writing, so letters are written and are not keys
 
   function maps(i) {
@@ -19,7 +21,7 @@ export function chooser(page) {
     if (!known.get(d)?.D.runs.every(r => d.contains(r.node))) {
       // or a diagram, an embedded note has been drawn in it since
       const src = page.src.slice(page.moved(b.start), page.moved(b.start) + b.end - b.start),
-        L = lettersOf({ ...b, start: 0, end: src.length }, src),
+        L = lettersOf({ ...b, start: 0, end: src.length }, src, linksByName(page.src)),
         D = lettersIn(d);
       known.set(d, { L: L && L.text === D.text ? L : null, D });
     }
@@ -108,8 +110,8 @@ export function chooser(page) {
   function ends(r) {
     let a = placeOf(r.startContainer, r.startOffset);
     let z = placeOf(r.endContainer, r.endOffset, true);
-    if (z.i > a.i && z.first && (a.first || a.next || !a.L)) z = placeOf(el, z.i, true); // up to the beginning of the next one
     if (z.i > a.i && a.i < first()) a = { ...placeOf(el, first()), moved: true };
+    if (z.i > a.i && z.first && (a.first || a.next || !a.L)) z = placeOf(el, z.i, true); // up to the beginning of the next one
     const across = z.i > a.i;
     return { a, z, across, whole: p => !p.L || (p.L.shut && across) };
   }
@@ -135,7 +137,10 @@ export function chooser(page) {
       return { from: start(a), to: end(a), words: start(a), bare: end(a), a: a.i, z: a.i, all: true, cut: [], into: [], next: [] };
     }
     let from = whole(a) ? start(a) : a.from,
-      to = whole(z) || z.last ? end(z) : z.to;
+      to = whole(z) || (z.last && (across || !a.last)) ? end(z) : z.to; // behind the last word stands only space, and what is not seen stays
+    // What is left of a heading keeps the line under it.
+    const under = z.last && !(a.last && !across) && z.L?.under;
+    if (under && z.L.to.at(-1) <= under.to && from > start(z) + z.L.from.find(x => x >= under.from)) to = start(z) + under.to;
     if (!across && a.L.shut) {
       // Words of a program: all of it goes with its fence, a part of it stays between.
       if (a.first && z.last) from = start(a);
@@ -150,6 +155,9 @@ export function chooser(page) {
         if (f !== from || t !== to) (from = f), (to = t), (again = true);
       }
     }
+    // All of a heading takes the line under it along, also when more of its quotation follows.
+    const gone = z.L?.heads.find(k => from <= z.at + k.from && to >= z.at + k.last && to < z.at + k.end);
+    if (gone) to = z.at + gone.end;
     if (from >= to) return null;
     const words = from,
       line = Math.max(start(a), page.src.lastIndexOf('\n', from - 1) + 1),
@@ -162,7 +170,12 @@ export function chooser(page) {
       next = marks.filter(m => m.from === to),
       cut = marks.filter(m => m.from < from && from < m.to && to >= m.to),
       into = marks.filter(m => m.from < to && to < m.to && from <= m.from);
-    return { from, to, words, bare: z.first || z.next ? Math.max(from, page.src.lastIndexOf('\n', to - 1) + 1) : to, a: a.i, z: z.i, all: from === start(a) && to === end(z), cut, into, next, pair };
+    // A heading of which words are left keeps what stands behind them: a remark, its name, and the line under it.
+    const head = whole(a) ? null : a.L.heads.find(k => a.at + a.L.to[a.L.from.indexOf(k.from)] <= from && from <= a.at + k.end && to > a.at + k.end),
+      behind = head && Math.max(...marks.filter(m => m.from < a.at + head.last && m.to > a.at + head.last).map(m => m.to), a.at + head.last),
+      keeps = head ? page.src.slice(Math.max(behind, from), a.at + head.end).replace(/^[^\S\n]+(?=\n)/, '') : '',
+      below = z.L?.heads.find(k => to >= z.at + k.from && to < z.at + k.end);
+    return { from, to, words, bare: z.first || z.next ? Math.max(from, page.src.lastIndexOf('\n', to - 1) + 1) : to, a: a.i, z: z.i, all: from === start(a) && to === end(z), skip: head && (from >= behind || page.blocks[a.i].kind === 'quote') ? [Math.max(from, behind), a.at + head.end] : null, keeps, under: below && from <= page.src.lastIndexOf('\n', z.at + below.from - 1) ? z.at + below.end : 0, cut, into, next, pair };
   }
   /** What stands around the place where a stretch went: the signs that were cut are closed, or go on on the other side.
       → [the words before it again from `a`, the words after it again up to `b`, a, b] */
@@ -190,26 +203,45 @@ export function chooser(page) {
     if (into.length) while (spaced(b)) b++;
     const begun = [...into, ...c.next],
       left = (words || src.slice(Math.max(0, a - 300), a)) + shut,
-      lost = begun.length && b === c.to && begun.every(m => m.open !== '[') && (left.at(-1) === begun[0].open[0] || /https?:\/\/\S+$/.test(left)) ? begun : [], // two signs in a row would be read as another, and an address would take them in
+      lost = begun.length && b === c.to && begun.every(m => m.open !== '[' && m.open[0] !== '<') && (left.at(-1) === begun[0].open[0] || /https?:\/\/\S+$/.test(left)) ? begun : [], // two signs in a row would be read as another, and an address would take them in
       end = Math.max(b, ...lost.map(m => m.to));
     let after = '';
     for (let i = b; i < end; i++) if (!lost.some(m => (i >= m.b && i < m.to) || (i >= m.from && i < m.a))) after += src[i];
     // The other lines of a quotation stay one, and do not go on in what they are joined to.
     const [x, y] = [blocks[c.a], blocks[c.z]],
-      line = (src.indexOf('\n', end) + 1 || src.length + 1) - 1;
+      line = (src.indexOf('\n', end) + 1 || src.length + 1) - 1,
+      kept = words.includes('\n') ? '' : c.keeps, // else it went behind the first line of them
+      name = /\s+\^[\w-]+$/,
+      behind = s => {
+        const own = name.exec(s.trimEnd())?.[0]; // the name of a paragraph stands last, and it has one: of two, the later stays, as elsewhere
+        if (!own || !kept) return s + kept;
+        const [remark, ...under] = kept.split('\n');
+        return [s.trimEnd().slice(0, -own.length) + remark.trimEnd().replace(name, '') + own, ...under].join('\n');
+      };
     const part = x !== y && (x.kind === 'quote') !== (y.kind === 'quote') && line < y.end;
-    return [shut + (words ? '' : src.slice(a, c.from)), src.slice(c.to, b) + (lost.length ? '' : again) + after + (part ? src.slice(end, line) + '\n' : ''), a, part ? line : end, shut.length];
+    // The last words of a heading go on in what they are joined to, without the line that stood under them.
+    const first = c.keeps && words.includes('\n') ? shut : '', // its signs close with the first line, which is the heading
+      before = (first ? '' : shut) + (words ? '' : src.slice(a, c.from)),
+      rest = src.slice(c.to, b) + (lost.length ? '' : again) + after;
+    if (x !== y && y.kind === 'head' && line < y.end) return [before, behind(rest + src.slice(end, line)), a, y.end, first];
+    if (c.keeps || c.under) {
+      const z = Math.max(line, c.under);
+      return [before, behind(rest + src.slice(end, line)) + (part && z < y.end ? '\n' : ''), a, z, first];
+    }
+    return [before, rest + (part ? src.slice(end, line) + '\n' : ''), a, part ? line : end];
   }
 
   // ---------- what you do with it ----------
   function copy(c) {
-    const all = page.src.slice(c.from, c.bare),
+    const [p, q] = c.skip || [c.from, c.from], // from behind a heading on, the line under it stays with it, and one of a quotation is none without its sign
+      all = page.src.slice(c.from, p).trimEnd() + page.src.slice(q, c.bare),
       [, up, words, down] = /^([^\S\n]*)([\s\S]*?)([^\S\n]*)$/.exec(all);
     return (c.cut.length ? up : '') + c.cut.map(m => m.open).join('') + (c.cut.length ? '' : up) + words + (c.into.length ? '' : down) + c.into.toReversed().map(m => m.close).join('') + (c.into.length ? down : '');
   }
   function over(c, words) {
     if (c.all) return page.replace(c.from, c.to, words, c.from + words.length);
-    const [before, after, a, b] = mended(c, words);
+    const [before, after, a, b, first] = mended(c, words);
+    if (c.keeps) words = words.replace('\n', () => first + c.keeps + '\n');
     page.replace(a, b, words + before + after, a + words.length);
   }
   function take(c) {
@@ -217,10 +249,11 @@ export function chooser(page) {
       { from, to } = c;
     if (c.all) {
       // Whole paragraphs leave their place, for others or for none.
-      const [above, below] = [src.slice(0, from), src.slice(to)],
+      const sign = src.startsWith('\uFEFF') ? '\uFEFF' : '', // it stands before the first words, and is none of them
+        [above, below] = [src.slice(sign.length, from), src.slice(to)],
         [up, down] = [/\n*$/.exec(above)[0], /^\n*/.exec(below)[0]],
         [a, b] = [above.slice(0, above.length - up.length), below.slice(down.length)];
-      return page.replace(from, to, '', from, a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : /^---\s*$/m.test(b.split('\n', 1)[0]) ? '\n' + b : b); // a line across the page, now the first, begins no properties
+      return page.replace(from, to, '', from, sign + (a && b ? a + (up.length > down.length ? up : down) + b : a ? a + (b ? '' : down) : /^---\s*$/m.test(b.split('\n', 1)[0]) ? '\n' + b : b)); // a line across the page, now the first, begins no properties
     }
     const first = blocks[c.a].start,
       last = blocks[c.z].end,
@@ -301,7 +334,7 @@ export function chooser(page) {
       whole = e.ctrlKey || e.metaKey || e.altKey,
       [node, offset] = [s.focusNode, s.focusOffset];
     if (/^(Home|End)$/.test(e.key) && whole) {
-      s.extend(el, e.key === 'Home' ? first() : page.blocks.length);
+      s.extend(el, e.key === 'Home' ? top() : page.blocks.length);
       return show();
     }
     const by = /^Page/.test(e.key) ? 'line' : /^(Home|End)$/.test(e.key) ? 'lineboundary' : /^Arrow(Up|Down)$/.test(e.key) ? (whole ? 'paragraph' : 'line') : whole ? 'word' : 'character';
@@ -309,10 +342,10 @@ export function chooser(page) {
     const end = el.children[page.blocks.length];
     if (!el.contains(s.focusNode) || (end && end.contains(s.focusNode))) {
       const back = STEPS[e.key] === 'backward' || (s.focusNode && el.compareDocumentPosition(s.focusNode) & 2);
-      s.extend(...(back ? spot(page.blocks[first()].start) : spot(page.blocks.at(-1).end)));
+      s.extend(...(back ? spot(page.blocks[top()].start) : spot(page.blocks.at(-1).end)));
     }
-    if (first() && el.children[0].contains(s.focusNode)) s.extend(el, 1);
-    if (s.focusNode === node && s.focusOffset === offset && /^Arrow(Up|Down)$/.test(e.key)) s.extend(...(e.key === 'ArrowUp' ? spot(page.blocks[first()].start) : spot(page.blocks.at(-1).end)));
+    if (first() && top() && el.children[0].contains(s.focusNode)) s.extend(el, 1);
+    if (s.focusNode === node && s.focusOffset === offset && /^Arrow(Up|Down)$/.test(e.key)) s.extend(...(e.key === 'ArrowUp' ? spot(page.blocks[top()].start) : spot(page.blocks.at(-1).end)));
     snap(STEPS[e.key] === 'backward' || STEPS[e.key] === 'left');
     show();
   }

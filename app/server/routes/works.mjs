@@ -1,4 +1,7 @@
 import { notifyArchiveChanged } from '../archive.mjs';
+import { invalidateFallbackSourcesCache } from '../export/scholar-citations.mjs';
+import { bringLeftOut } from '../check/index.mjs';
+import { askAgain, leaveOut, takeLeftOut } from '../import/left-out.mjs';
 import {
   updateWorkMeta,
   listCollectionsAndTags,
@@ -6,6 +9,7 @@ import {
   listTrash,
   restoreWork,
 } from '../import/works.mjs';
+import { marksBack, placeMarksIn } from '../import/place-marks.mjs';
 
 export const routes = [
   {
@@ -15,6 +19,7 @@ export const routes = [
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
       const result = await updateWorkMeta(archiveDir, params.id, body);
+      invalidateFallbackSourcesCache(archiveDir, params.id);
       await notifyArchiveChanged(archiveDir, [`books/${params.id}/meta.json`]).catch(() => {});
       sendJson(res, 200, result);
     },
@@ -25,8 +30,46 @@ export const routes = [
     paramLabels: { id: 'work id' },
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const result = await trashWork(archiveDir, params.id);
-      await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
+      invalidateFallbackSourcesCache(archiveDir);
+      await notifyArchiveChanged(archiveDir, [`books/${result.workId}`]).catch(() => {});
       sendJson(res, 200, result);
+    },
+  },
+  {
+    // Your marks that went to their words when the book was read in again: one Step back, and on once more.
+    method: 'POST',
+    path: '/api/works/:id/marks',
+    paramLabels: { id: 'work id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson, httpError }) {
+      const { go } = (await readJsonBody(req)) || {}; if (go !== 'back' && go !== 'on') throw httpError(400, 'go must be "back" or "on".');
+      const result = go === 'back' ? { moved: await marksBack(archiveDir, params.id) } : await placeMarksIn(archiveDir, params.id, { again: true });
+      await notifyArchiveChanged(archiveDir, ['notes']).catch(() => {});
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/works/:id/added',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await takeLeftOut(archiveDir, params.id);
+      await notifyArchiveChanged(archiveDir, [`books/${params.id}`]).catch(() => {});
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/added',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
+      await askAgain(archiveDir, params.id);
+      const [given] = await bringLeftOut(archiveDir, { dirs: [`books/${params.id}`] });
+      if (!given) {
+        await leaveOut(archiveDir, params.id);
+        await notifyArchiveChanged(archiveDir, [`books/${params.id}/meta.json`]).catch(() => {});
+        throw httpError(409, 'It could not be brought back.');
+      }
+      sendJson(res, 200, { ok: true });
     },
   },
   {
@@ -51,6 +94,7 @@ export const routes = [
     paramLabels: { id: 'trash id' },
     async handler(_req, res, { archiveDir, params, sendJson }) {
       const result = await restoreWork(archiveDir, params.id);
+      invalidateFallbackSourcesCache(archiveDir);
       await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
       sendJson(res, 200, result);
     },

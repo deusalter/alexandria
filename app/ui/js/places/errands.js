@@ -1,18 +1,19 @@
 /* Errands: what agents were sent to read while you went on.
      #errands            all of them: running, waiting, back
      #errands/new        a question, and the books to read for it
-     #errands/<id>       one: how far it is, then what it brought, each claim beside its passage */
+     #errands/<id>       one: how far it is, then what it brought, each claim beside its passage;
+                         ?claim=<id> opens it at that claim, ?note=<id> at the one a note in a margin was taken from */
 import { A, AGENTS, agentName, api, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
+import { aboutWords, carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
 import { onKey } from '../keys.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
 import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
 import { newest } from '../newest.js';
-import { count, toast } from '../pieces.js';
+import { count, nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { store } from '../store.js';
 
@@ -21,13 +22,14 @@ const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agent
 const busy = e => e.state === 'running' || e.state === 'waiting';
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
 
+const DONE = { taken: 'Taken.', left: 'Left.', open: 'Undone.' };
 let leave = [];
 export function mount(main, r) {
   const page = h('div', { class: 'page mind errands even' });
   main.append(page);
   leave = [];
   if (r.arg === 'new') compose(page);
-  else if (r.arg) one(page, r.arg, r.query.get('claim'));
+  else if (r.arg) one(page, r.arg, r.query.get('claim'), r.query.get('note'));
   else all(page);
   return {
     destroy() {
@@ -37,7 +39,7 @@ export function mount(main, r) {
   };
 }
 const failed = (page, again) =>
-  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'Your errands could not be read.'), b('Try again', again, 'main big')));
+  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, 'Your errands could not be read.'), b('Try again', again, 'main big')));
 
 /** "Walden, chapters 3 and 7; Emerson, Essays, chapter 2": what a claim rests on, for who cannot see its strokes. */
 function restsOn(evidence) {
@@ -53,17 +55,17 @@ function restsOn(evidence) {
 function edges(e, { lit = new Set() } = {}) {
   return h(
     'div',
-    { class: e.books.length > 6 ? 'eg long' : 'eg', 'data-agent': e.agent },
+    { class: e.books.length > 6 ? 'lvs long' : 'lvs', 'data-agent': e.agent },
     e.books.map(book => {
       const states = e.chapters.find(c => c.workId === book.id)?.chapters || [];
       const now = e.reading?.workId === book.id ? e.reading.chapter : 0;
       return h(
         'div',
-        { class: 'eg-book', style: { '--n': states.length } },
-        h('span', { class: 'eg-name', 'aria-hidden': 'true' }, nameOf(book)),
+        { class: 'lvs-book', style: { '--n': states.length } },
+        h('span', { class: 'lvs-name', 'aria-hidden': 'true' }, nameOf(book)),
         h(
           'span',
-          { class: 'eg-leaves', role: 'img', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
+          { class: 'lvs-all', role: 'img', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
           states.map((s, i) => h('i', { class: [s, i + 1 === now && 'now', lit.has(book.id + '/' + (i + 1)) && 'lit'].filter(Boolean).join(' ') })),
         ),
       );
@@ -84,7 +86,7 @@ function all(page) {
     if (now === was) return;
     was = now;
     if (!errands.list.length) {
-      page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#errands/new' }, 'Send an agent off')));
+      page.replaceChildren(nothing('Errands', h('a', { class: 'primary', href: '#errands/new' }, 'Send an agent off')));
       return;
     }
     const held = document.activeElement?.closest?.('.ea-row')?.dataset.id,
@@ -116,13 +118,13 @@ function all(page) {
 }
 
 // ---------- one ----------
-function one(page, id, chosenId) {
+function one(page, id, chosenId, note) {
   let e = null,
     items = [],
     chosen = null,
     passage = 0,
     more = /^f/.test(chosenId || ''),
-    follows = !chosenId, // while it reads, the page shows what came last until you choose
+    follows = !chosenId && !note, // while it reads, the page shows what came last until you choose
     book = null; // the leaf on the right
   const ask = newest('errand');
   const canvas = threads(),
@@ -139,10 +141,11 @@ function one(page, id, chosenId) {
       r => page.isConnected && take(r),
       err => {
         if (!page.isConnected) return;
-        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'That errand is not here.'), h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
+        if (err.status === 404) page.replaceChildren(nothing(err.message.replace(/\.$/, ''), err.data?.removed ? h('button', { type: 'button', class: 'primary', onclick: bringBack }, 'Bring it back') : h('a', { class: 'primary', href: '#errands' }, 'Errands')));
         else if (!e) failed(page, fetchIt);
       },
     );
+  const bringBack = () => api('POST', '/api/errands/restore', { id }).then(() => (loadErrands(), fetchIt()), sorry);
   /** The newest first while it reads; then the claims, and below them, if you ask, what else it noted. */
   function inOrder() {
     if (!e.answer) return busy(e) ? [...e.findings].reverse() : e.findings;
@@ -156,7 +159,10 @@ function one(page, id, chosenId) {
     return e.findings.filter(x => !used.has(x.id));
   };
   function take(next) {
+    const read = e && busy(e) && !busy(next); // it has just come back
     e = next;
+    if (!chosenId && note) follows = !(chosenId = e.answer?.claims.find(x => x.proposalId === note)?.id);
+    note = null;
     items = inOrder();
     const had = chosen && items.find(x => x.id === chosen.id);
     chosen = had && !(follows && busy(e)) ? had : (chosenId && items.find(x => x.id === chosenId)) || items.find(x => x.evidence.length) || items[0] || null;
@@ -166,7 +172,11 @@ function one(page, id, chosenId) {
       keepSettled(spread, settle);
       draw();
       if (chosenId) left.querySelector('.ec.on')?.scrollIntoView({ block: 'center' });
-    } else draw();
+    } else {
+      draw();
+      if (read) left.querySelector('.ec.on')?.scrollIntoView({ block: 'nearest' });
+    }
+    if (read) spoken.textContent = e.state === 'done' ? agentName(e.agent) + ' answered.' : whereItIs(e);
     if (e.isNew) api('POST', `/api/errands/${e.id}/seen`).then(loadErrands, () => {});
   }
 
@@ -193,7 +203,7 @@ function one(page, id, chosenId) {
   const whichPassage = () => `Passage ${passage + 1} of ${chosen.evidence.length}, ${chosen.evidence[passage].title}`;
   const decide = state => {
     if (!chosen?.state || chosen.state === state || (state === 'taken' && !chosen.supported)) return;
-    ask('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r), takenAgain()), sorry);
+    ask('PUT', `/api/errands/${id}/claims/${chosen.id}`, { state, passage }).then(r => (take(r), (spoken.textContent = DONE[state]), takenAgain()), sorry);
   };
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -213,14 +223,14 @@ function one(page, id, chosenId) {
         { type: 'button', class: 'ec-say ' + (isOn ? 'mk-agent' + (n ? '' : ' mk-inferred') : 'voice'), 'data-agent': e.agent, 'aria-pressed': String(isOn), 'aria-describedby': n ? 'on-' + x.id : null, onclick: () => choose(x, { scroll: false }) },
         h('span', null, x.text),
       ),
-      n ? h('span', { id: 'on-' + x.id, hidden: true }, `Rests on ${restsOn(x.evidence)}. ${isOn ? whichPassage() + '.' : ''}`) : h('p', { class: 'ec-none' }, 'No passage'),
+      n ? h('span', { id: 'on-' + x.id, hidden: true }, `Rests on ${restsOn(x.evidence)}. ${isOn ? whichPassage() + '.' : ''}`) : null,
       isOn && x.state
         ? h(
             'div',
             { class: 'ec-acts' },
             x.state === 'open'
               ? [n ? b('Take', () => decide('taken'), 'main') : null, b('Leave', () => decide('left'))]
-              : [h('span', { class: 'th-verdict', role: 'status' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide('open'))],
+              : [h('span', { class: 'th-verdict' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide('open'))],
           )
         : null,
     );
@@ -243,12 +253,12 @@ function one(page, id, chosenId) {
       out ? h('p', null, `The answer holds ${e.findings.length - out} of its ${e.findings.length} notes.`) : null,
       e.problem ? h('p', null, e.problem) : null,
       open.length ? h('p', null, 'Not read: ', few(open.map(stretch), 4)) : null,
-      never.length ? h('p', null, 'Kept from it or gone: ', few(never.map(stretch), 4)) : null,
+      never.length ? h('p', null, 'Not sent, or gone: ', few(never.map(stretch), 4)) : null,
       calls
         ? h(
             'div',
             { class: 'eo-on' },
-            b(e.state === 'done' ? 'Read the rest' : 'Go on', () => ask('POST', `/api/errands/${id}/go-on`, { ceiling: Math.min(1000, Math.max(e.calls.ceiling, e.calls.made + calls)) }).then(r => ((follows = true), take(r), loadErrands()), sorry), 'main'),
+            b(e.state === 'done' ? 'Read the rest' : 'Go on', () => ask('POST', `/api/errands/${id}/go-on`, { ceiling: Math.min(1000, Math.max(e.calls.ceiling, e.calls.made + calls)) }).then(r => ((follows = true), (left.scrollTop = 0), take(r), loadErrands()), sorry), 'main'),
             h('span', null, `${count(calls, 'more call')} to ${agentName(e.agent)}`),
           )
         : null,
@@ -267,6 +277,7 @@ function one(page, id, chosenId) {
     left.replaceChildren(
       ...[
         h('h1', { class: 'eo-q mk-you' + (e.question.length > 110 ? ' long' : '') }, e.question),
+        e.about ? aboutWords(e.about) : null,
         h('p', { class: 'eo-by' }, name(e.agent), h('span', { role: 'status' }, e.state === 'done' ? date(e.endedAt) : whereItIs(e)), busy(e) && !e.elsewhere ? b('Stop', () => ask('POST', `/api/errands/${id}/stop`).then(r => (take(r), loadErrands()), sorry)) : null),
         edges(e, { lit }),
         verdict() ? h('p', { class: 'eo-nothing voice', 'data-agent': e.agent }, verdict().text) : null,
@@ -350,7 +361,7 @@ function compose(page) {
   const books = A.works.filter(w => (w.anchorTexts || []).length),
     sets = shelves();
   if (!books.length) {
-    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')));
+    page.append(nothing('Errands', h('a', { class: 'primary', href: '#library' }, 'Add a book')));
     return;
   }
   carried.works = carried.works.filter(id => books.some(w => w.id === id));
@@ -380,9 +391,11 @@ function compose(page) {
   const q = h('textarea', { class: 'en-q mk-you', rows: 1, maxlength: 2000, placeholder: 'Your question', 'aria-label': 'Your question' });
   q.value = carried.question;
   const grow = () => {
+    q.classList.toggle('long', q.value.length > 110);
     q.style.height = 'auto';
-    q.style.height = q.scrollHeight + 'px';
+    q.style.height = q.scrollHeight + 1 + 'px'; // and the line under it
   };
+  q.addEventListener('scroll', () => q.classList.toggle('cut', q.scrollTop > 4));
   q.addEventListener('input', () => {
     carried.question = q.value;
     grow();
@@ -390,7 +403,7 @@ function compose(page) {
     tie();
   });
   const send = b('Send off', off, 'main big'),
-    line = terms({ ask: () => ({ agent: carried.agent, works: carried.works }), ready: p => ((plan = p), ready(), tie()) });
+    line = terms({ ask: () => ({ agent: carried.agent, works: carried.works, anchor: carried.anchor }), ready: p => ((plan = p), ready(), tie()) });
   const ready = () => {
     send.disabled = !plan || !q.value.trim();
   };
@@ -409,15 +422,17 @@ function compose(page) {
     send.disabled = true;
     try {
       const errand = await sendOff({ ...plan, question: q.value.trim() });
-      Object.assign(carried, { question: '', works: [] });
+      Object.assign(carried, { question: '', works: [], anchor: null });
       go('#errands/' + errand.id, { replace: true });
     } catch (e) {
       sorry(e);
       ready();
     }
   }
+  const about = h('p', { class: 'en-about' });
+  if (carried.anchor) about.append(aboutWords(carried.anchor), b('×', () => ((carried.anchor = null), about.replaceChildren(), line.look(), q.focus(), tie()), '', { 'aria-label': 'Without these words' }));
   drawWho();
-  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, stack, h('div', { class: 'en-ask' }, q, line, h('div', { class: 'en-acts' }, send, who)), canvas);
+  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, h('h1', { class: 'sr-only' }, 'New errand'), stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
   page.append(spread);
   function tie() {
     canvas.replaceChildren();

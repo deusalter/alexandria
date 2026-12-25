@@ -10,17 +10,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { getWorkById, getWorkTexts } from '../archive.mjs';
+import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import {
   deleteProposedNote,
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
+  previewOutbound,
   proposeNote,
   recordOutbound,
   updateProposedNoteStatus,
@@ -28,11 +30,12 @@ import {
 import { withArchiveLock } from '../memory/lock.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './cli.mjs';
 import { isLongEnoughToQuote, locateQuote } from './quotes.mjs';
+import { normalizeAnchorInput } from './threads.mjs';
 
 const MAX_QUESTION_CHARS = 2_000;
+const MAX_ABOUT_CHARS = 600; // of the words it is asked about
 const DEFAULT_CEILING = 40;
 const MAX_CEILING = 1_000;
-const CALL_TIMEOUT_MS = 300_000;
 const MAX_FINDINGS_PER_PART = 8;
 const MAX_CLAIMS = 24;
 const MAX_NEAREST = 3; // beside the word that the books do not answer it, the nearest they come
@@ -40,7 +43,7 @@ const MAX_NEAREST = 3; // beside the word that the books do not answer it, the n
 const ELSEWHERE_MS = 10 * 60_000;
 
 // Antigravity takes its prompt on the command line, which Windows ends at 32,767 characters. What stands
-// around a part (the rules, the longest question, a title) comes to 6,000 at the very most.
+// around a part (the rules, the longest question and what it is about, a title) comes to 6,000 at the very most.
 const DEFAULT_PART_CHARS = { claude: 60_000, codex: 60_000, antigravity: 24_000 };
 let partCharsForTests = null;
 export function setErrandPartChars(n) {
@@ -95,17 +98,6 @@ async function change(archiveDir, id, fn, { inRequest = false } = {}) {
   }
 }
 
-async function nextId(archiveDir) {
-  let max = 0;
-  for (const dir of [safeResolve(archiveDir, 'errands'), safeResolve(archiveDir, 'trash', 'errands')]) {
-    for (const name of await fs.readdir(dir).catch(() => [])) {
-      const m = /(?:^|-)e-(\d+)\.json$/.exec(name);
-      if (m) max = Math.max(max, Number(m[1]));
-    }
-  }
-  return `e-${String(max + 1).padStart(3, '0')}`;
-}
-
 // ---------- the passages ----------
 
 export function blockText(block) {
@@ -149,6 +141,27 @@ export async function privacyOf(archiveDir) {
   const map = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   return (ref, meta) => (map ? matchExclusion(exclusions, ref, meta, map) : null);
 }
+
+/** The words that were chosen before the question was asked, and where they stand. They go along with every call. */
+async function aboutOf(archiveDir, raw) {
+  const anchor = normalizeAnchorInput(raw);
+  const words = oneLine(anchor?.quote?.replace(/\u00ad/g, ''));
+  if (!words) return null;
+  const quote = words.length > MAX_ABOUT_CHARS ? words.slice(0, words.lastIndexOf(' ', MAX_ABOUT_CHARS) + 1 || MAX_ABOUT_CHARS).trimEnd() + ' …' : words;
+  const text = anchor.textId ? await getTextById(archiveDir, anchor.textId).catch(() => null) : null;
+  const about = { ref: anchor.ref || anchor.textId || anchor.refs?.[0] || null, ...(anchor.refs ? { refs: anchor.refs } : {}), ...(anchor.textId ? { textId: anchor.textId } : {}), workId: anchor.workId || text?.workId || null, title: text?.title || null, quote };
+  await mayGo(archiveDir, about);
+  return about;
+}
+/** They may have become private since: asked before every call. */
+async function mayGo(archiveDir, about) {
+  if (!about) return;
+  const { allowed, blockedReason } = await previewOutbound(archiveDir, { place: 'errand', anchor: { ...about, workId: about.workId || undefined, title: about.title || undefined } });
+  if (!allowed) throw httpError(403, blockedReason || 'The words you chose are marked never to be sent to agents.');
+}
+// They are somebody's words, maybe a book's: they stand with the material, and are no more an instruction than that is.
+const askedAbout = (rec) => (rec.about ? ['It is asked about the words that stand first in the material.'] : []);
+const withAbout = (rec, body) => (rec.about ? `== The words it is asked about ==\n"${rec.about.quote}"\n\n${body}` : body);
 
 const isPrivateWork = (hidden, id) => hidden(id, { workId: id, kind: 'work' });
 
@@ -285,6 +298,7 @@ function readingPrompt(rec, work, passages) {
     `You are ${AGENT_DISPLAY_NAME[rec.agent]}, reading for somebody who asked a question. This is one part of what you read; other parts come separately.`,
     '',
     `The question: ${rec.question}`,
+    ...askedAbout(rec),
     '',
     'Note what in this part bears on the question, for it or against it. Rules:',
     `- At most ${MAX_FINDINGS_PER_PART} findings, the most telling first. A finding helps to answer this very question. What only shares a word or a subject with it is none.`,
@@ -294,7 +308,7 @@ function readingPrompt(rec, work, passages) {
     '- Say only what the passage says. Nothing from your own knowledge of the book.',
     `- ${DATA_RULE(nonce)}`,
     '',
-    fence(nonce, `${[work.title, work.author].filter(Boolean).join(', ').slice(0, 300)}\n${body}`),
+    fence(nonce, withAbout(rec, `${[work.title, work.author].filter(Boolean).join(', ').slice(0, 300)}\n${body}`)),
     '',
     'Reply with JSON only: {"findings":[{"text":"...","evidence":[{"ref":"...","quote":"..."}]}]}',
   ].join('\n');
@@ -315,6 +329,7 @@ function answerPrompt(rec, findings, decided = []) {
     `You are ${AGENT_DISPLAY_NAME[rec.agent]}. Somebody asked a question, and you read for it. Below are your findings, each with the passages it rests on.`,
     '',
     `The question: ${rec.question}`,
+    ...askedAbout(rec),
     '',
     'Answer it as a list of claims, in the order somebody would want to read them. Rules:',
     `- At most ${MAX_CLAIMS} claims. Each is one or two plain sentences that can stand alone.`,
@@ -326,7 +341,7 @@ function answerPrompt(rec, findings, decided = []) {
     '- Speak of the books and of what they say, never of findings, notes or yourself.',
     `- ${DATA_RULE(nonce)}`,
     '',
-    fence(nonce, body),
+    fence(nonce, withAbout(rec, body)),
     '',
     'Reply with JSON only: {"answered":"yes","claims":[{"text":"...","findings":["f1"]}]}',
   ].join('\n');
@@ -444,6 +459,7 @@ class NotJson extends Error {}
 
 /** One call. It is counted before it is made, so a crash can never make an errand cost more than it said. */
 async function ask(archiveDir, id, controller, { prompt, items, excluded, key }) {
+  await mayGo(archiveDir, (await readErrand(archiveDir, id))?.about);
   const rec = await change(archiveDir, id, (r) => { r.calls.made += 1; });
   if (!rec || controller.signal.aborted) throw Object.assign(new Error('Stopped.'), { aborted: true });
   const sent = await recordOutbound(archiveDir, {
@@ -451,7 +467,8 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
     purpose: 'errand',
     place: 'errand',
     threadId: id,
-    items: [{ ref: `${id}:question`, kind: 'errand-question', title: 'Your question', text: rec.question }, ...items],
+    items: [{ ref: `${id}:question`, kind: 'errand-question', title: 'Your question', text: rec.question },
+      ...(rec.about ? [{ ref: rec.about.ref, workId: rec.about.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: rec.about.quote }] : []), ...items],
     excluded: (excluded || []).slice(0, 30),
   });
   const raw = await streamAgentReply({
@@ -462,7 +479,6 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
     outboundId: sent.id,
     signal: controller.signal,
     useMcp: false,
-    timeoutMs: CALL_TIMEOUT_MS,
   });
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o[key]));
   if (!parsed.ok) throw new NotJson();
@@ -760,6 +776,7 @@ async function fullOf(archiveDir, rec) {
   const summary = await summaryOf(archiveDir, rec);
   return {
     ...summary,
+    about: rec.about || null,
     findings: rec.findings,
     answer: rec.answer || null,
     earlier: rec.earlier || [],
@@ -794,6 +811,7 @@ export async function planErrand(archiveDir, body) {
   let blockedReason = null;
   try {
     await assertAgentAllowedOnArchive(archiveDir, agent);
+    await aboutOf(archiveDir, body.anchor);
   } catch (err) {
     blockedReason = err.message;
   }
@@ -809,6 +827,7 @@ export async function sendErrand(archiveDir, body) {
   if (!question) throw httpError(400, 'An errand needs a question.');
   if (question.length > MAX_QUESTION_CHARS) throw httpError(400, `A question holds at most ${MAX_QUESTION_CHARS.toLocaleString('en-US')} characters.`);
   await assertAgentAllowedOnArchive(archiveDir, agent);
+  const about = await aboutOf(archiveDir, body.anchor);
   const rt = runtimeOf(archiveDir);
   const { books, parts, skipped, cut } = await planParts(archiveDir, agent, works);
   if (parts.length === 0) throw httpError(400, 'There is nothing in these books that may be read.');
@@ -816,9 +835,10 @@ export async function sendErrand(archiveDir, body) {
   const rec = await withArchiveLock(archiveDir, 'errands', async () => {
     const now = new Date().toISOString();
     const fresh = {
-      id: await nextId(archiveDir),
+      id: await newId(archiveDir, 'e', 'errands'),
       agent,
       question,
+      ...(about ? { about } : {}),
       asked: now,
       at: now,
       state: 'waiting',
@@ -891,10 +911,13 @@ export async function seenErrand(archiveDir, id) {
   return getErrand(archiveDir, id);
 }
 
+/** An errand you removed lies in the trash and can be brought back. */
+export const isRemoved = async (archiveDir, id) => ID_RE.test(id) && (await readJsonIfExists(safeResolve(archiveDir, 'trash', 'errands', `${id}.json`), null).catch(() => null))?.id === id;
+
 /** A claim that is taken is kept as a proposed note in the agent's name; the person's notes are not touched.
-    disputed: { agent, note } is what another agent holds against it. */
-export async function keepClaim(archiveDir, agent, { text, evidence: [first] }, reason, disputed = null) {
-  const note = await proposeNote(archiveDir, agent, { target: first.ref, textId: first.textId, workId: first.workId, quote: first.quote, note: text, reason }, { disputed });
+    said: { disputed: { agent, note } }, what another agent holds against it, or { against }, what it was said against. */
+export async function keepClaim(archiveDir, agent, { text, evidence: [first] }, reason, said = {}) {
+  const note = await proposeNote(archiveDir, agent, { target: first.ref, textId: first.textId, workId: first.workId, quote: first.quote, note: text, reason }, said);
   await updateProposedNoteStatus(archiveDir, note.id, 'accepted');
   return note.id;
 }

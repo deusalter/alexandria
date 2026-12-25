@@ -23,7 +23,7 @@ try {
   const listening = () => page.waitForFunction(() => performance.getEntriesByType('resource').length && window.__heard, null, { timeout: 10000 });
   await page.addInitScript(() => {
     const Plain = window.EventSource;
-    window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.__heard = (window.__heard || 0) + 1; }); this.addEventListener('change', () => { window.__told = (window.__told || 0) + 1; }); } };
+    window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.__heard = (window.__heard || 0) + 1; }); this.addEventListener('change', e => { window.__told = (window.__told || 0) + 1; (window.__news ||= []).push(...JSON.parse(e.data).changes.map(c => [c.kind, c.action, c.id].join(' '))); }); } };
   });
   const start = async hash => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + hash); await listening(); read = 0; };
   const onPage = text => page.waitForFunction(t => document.getElementById('main').innerText.toLowerCase().includes(t.toLowerCase()), text, { timeout: 10000 });
@@ -57,6 +57,25 @@ try {
     equal(await order.getAttribute('aria-expanded'), 'true', 'The menu');
     await page.keyboard.press('Escape');
     await onPage('Low Water');
+  });
+
+  await check('the book you are pressing when another one comes is the one you get', async () => {
+    const book1 = page.locator('.shelf [role=option][aria-selected=false]').first(), id = await book1.getAttribute('id'), b = await book1.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
+    await elsewhere(() => importEpubApi(srv.baseUrl, book('Spring Tide'), 'spring.epub'));
+    await page.mouse.up();
+    await page.waitForFunction(id => document.getElementById(id)?.getAttribute('aria-selected') === 'true', id);
+    await onPage('Spring Tide');
+  });
+
+  await check('a book that came while you pressed one is there when the press ends in something else, a drag or a menu', async () => {
+    const b = await page.locator('.shelf [role=option][aria-selected=false]').first().boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
+    await elsewhere(() => importEpubApi(srv.baseUrl, book('Neap Tide'), 'neap.epub'));
+    equal(await page.getByText('Neap Tide').count(), 0, 'The book on the shelf while you press');
+    await page.evaluate(() => document.querySelector('.shelf').dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })));
+    await onPage('Neap Tide');
+    await page.mouse.up();
   });
 
   await check('the classic you chose stays chosen, with the keyboard on the shelf, when another is added elsewhere', async () => {
@@ -198,54 +217,49 @@ try {
   });
 
   await check('what an agent says about the chapter you read comes into the margin, changes there and goes, and what you opened stays open', async () => {
-    const mind = path.join(srv.archiveDir, 'memory', 'agents', 'claude'), talks = path.join(srv.archiveDir, 'summons'), long = 'The lead counts what the eye cannot. '.repeat(9).trim();
-    const reading = (n, text, at = n) => ({ id: 'cl-i-' + n, agent: 'claude', kind: 'interpretation', date: '2026-01-02', target: `${one}:${at}`, title: 'Reading ' + n, text });
-    const says = async (...all) => { fs.mkdirSync(mind, { recursive: true }); fs.writeFileSync(path.join(mind, 'interpretations.jsonl'), all.map(x => JSON.stringify(x) + '\n').join('')); };
+    const talks = path.join(srv.archiveDir, 'summons'), taken = path.join(srv.archiveDir, 'proposals'), long = 'The lead counts what the eye cannot. '.repeat(9).trim();
     const glosses = page.locator('.page.reader .margin.left .gloss, .page.reader .gloss.under'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
+    // Answers you had, written elsewhere: by number, about the paragraph with that number unless it is told another.
+    const file = n => path.join(talks, `s-910${n}.json`), gone = n => fs.rmSync(file(n), { force: true });
+    const talk = (n, answer, at = n) => { fs.mkdirSync(talks, { recursive: true }); fs.writeFileSync(file(n), JSON.stringify({ id: 's-910' + n, agent: 'claude', date: `2026-01-02T03:04:0${n}.000Z`, prompt: 'How deep is it?', response: [answer], anchor: { textId: one, block: `${one}:${at}`, quote: '' } })); };
+    // A claim you took. A long one opens where it stands.
+    const take = async (...claims) => {
+      fs.mkdirSync(taken, { recursive: true });
+      fs.writeFileSync(path.join(taken, 'notes.jsonl'), claims.map(note => JSON.stringify({ id: 'pn-9100', status: 'accepted', by: 'claude', agent: 'claude', target: `${one}:2`, note, reason: 'e-9100: a claim', date: '2026-01-02' }) + '\n').join(''));
+      await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
+    };
     await start('#reader/' + one);
     await page.waitForSelector('.page.reader [data-block]');
     await page.evaluate(() => { document.querySelector('.page-run').scrollTop = 300; document.querySelector('.page.reader [data-block]').kept = true; });
-    await says(reading(2, long));
-    await has('Reading 2');
-    const first = glosses.filter({ hasText: 'Reading 2' });
-    await first.getByRole('button', { name: 'Read the rest' }).click();
+    await take(long);
+    await has('The lead counts');
+    const first = glosses.filter({ hasText: 'The lead counts' });
+    await first.getByRole('button', { name: 'Read the rest' }).click({ scroll: 'none' });   // Playwright scrolls the page itself when it has to try a click again
     await first.evaluate(e => { e.yours = true; });
-    await says(reading(2, long), reading(4, 'Fathoms are arms held out.'));
+    const asLeft = async what => equal(await first.evaluate(e => [e.yours === true, e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle')]), [true, 'true', true], what);
+    talk(4, 'Fathoms are arms held out.');
     await has('arms held out');
-    equal(await first.evaluate(e => [e.yours === true, e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle')]), [true, 'true', true], 'What you opened stays open, with the keyboard on it');
-    // A word changed far down, past what stands there before you open it.
-    await says(reading(2, long), reading(5, 'A second one about the same paragraph.', 2));
+    await asLeft('What you opened stays open, with the keyboard on it');
+    talk(5, 'A second one about the same paragraph.', 2);
     await has('A second one');
-    await says(reading(2, long.replace(/cannot\.$/, 'could never count.')), reading(5, 'A second one about the same paragraph.', 2));
-    await has('could never count.');
-    equal(await first.evaluate(e => [e.querySelector('.gloss-toggle').getAttribute('aria-expanded'), document.activeElement === e.querySelector('.gloss-toggle'), e.getBoundingClientRect().top < [...document.querySelectorAll('.page.reader .gloss')].find(x => x.textContent.includes('A second one')).getBoundingClientRect().top]), ['true', true, true], 'It changed where it stood: open, with the keyboard on it, above the second one');
-    fs.mkdirSync(talks, { recursive: true });
-    const talk = answer => fs.writeFileSync(path.join(talks, 's-9100.json'), JSON.stringify({ id: 's-9100', agent: 'claude', date: '2026-01-02T03:04:05.000Z', prompt: 'How deep is it?', response: [answer], anchor: { textId: one, block: `${one}:3`, quote: 'twelve fathoms' } }));
-    talk('Twelve fathoms, at low water.');
-    await has('at low water');
-    talk('Fourteen, when the tide is in.');
-    await has('when the tide is in'); await has('at low water', 0);
-    await says(reading(2, long), reading(4, 'Fathoms are ropes let down.'));
+    await asLeft('and when another comes beside the same paragraph');
+    talk(4, 'Fathoms are ropes let down.');
     await has('ropes let down'); await has('arms held out', 0);
-    await says(reading(2, long));
-    await has('Reading 4', 0); await has('Reading 2');
-    equal(await page.evaluate(() => [document.querySelector('.page.reader [data-block]').kept === true, Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30]), [true, true], 'The page was not set again and did not move');
-    // A claim you took stands there once, however often something comes after it.
-    const taken = path.join(srv.archiveDir, 'proposals'), claim = { id: 'pn-9100', status: 'accepted', by: 'claude', agent: 'claude', target: `${one}:3`, note: 'The keeper counts in fathoms.', reason: 'e-9100: a claim', date: '2026-01-02' };
-    fs.mkdirSync(taken, { recursive: true });
-    fs.writeFileSync(path.join(taken, 'notes.jsonl'), JSON.stringify(claim) + '\n');
-    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
-    await has('counts in fathoms');
+    gone(5);
+    await has('A second one', 0);
+    // The claim stands there once, however often something comes after it.
     for (const n of [6, 7]) {
-      await says(reading(2, long), reading(n, 'One more, number ' + n + '.'));
+      talk(n, `One more, number ${n}.`, 3);
       await has('One more, number ' + n);
-      await has('counts in fathoms');
+      await has('The lead counts');
     }
+    await asLeft('to the end');
+    equal(await page.evaluate(() => [document.querySelector('.page.reader [data-block]').kept === true, Math.abs(document.querySelector('.page-run').scrollTop - 300) <= 30]), [true, true], 'The page was not set again and did not move');
     fs.rmSync(path.join(taken, 'notes.jsonl'));
     await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('errands'));
-    await has('counts in fathoms', 0);
-    await says(); fs.rmSync(path.join(talks, 's-9100.json'));
-    await has('Reading 2', 0); await has('when the tide is in', 0);
+    await has('The lead counts', 0);
+    for (const n of [4, 6, 7]) gone(n);
+    await has('ropes let down', 0); await has('One more', 0);
   });
 
   await check('a conversation that went on in another window while its card was open here goes on here too once you close it, and one taken away goes', async () => {
@@ -256,6 +270,9 @@ try {
     const glosses = page.locator('.page.reader .margin.left .gloss'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
     await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
     await page.route('**/api/summon', r => { keep(); return r.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' }, body: `event: done\ndata: ${JSON.stringify({ summon: talk() })}\n\n` }); });
+    // Here the check writes what the server writes when an agent answers. A file that is gone before the server has looked was never
+    // there for it, and nobody is told: so the next thing is done to it only when this window was told of the last.
+    const told = what => page.waitForFunction(w => window.__news?.includes('summons ' + w + ' s-9200'), what);
     const ask = async () => {
       await start('#reader/' + one);
       await page.waitForSelector(third);
@@ -264,17 +281,18 @@ try {
       await page.locator('.margin.left .dl-line').fill('How deep is it?');
       await page.locator('.margin.left .dl-line').press('Enter');
       await page.waitForFunction(() => document.querySelector('.margin.left .dlg .ans-body')?.innerText.includes('at low water'));
+      await told('added');
     };
     const words = await (async () => { await start('#reader/' + one); return page.locator(third).innerText(); })();
     try {
       await ask();
-      await elsewhere(async () => keep({ who: 'you', text: 'And at high water?' }, { who: 'claude', text: 'Fourteen, when the tide is in.' }));
+      await elsewhere(async () => { keep({ who: 'you', text: 'And at high water?' }, { who: 'claude', text: 'Fourteen, when the tide is in.' }); await told('updated'); });
       await page.keyboard.press('Escape');
       await has('when the tide is in'); await has('at low water', 0);
       fs.rmSync(file);
       await has('when the tide is in', 0);
       await ask();
-      await elsewhere(async () => fs.rmSync(file));
+      await elsewhere(async () => { fs.rmSync(file); await told('removed'); });
       await page.keyboard.press('Escape');
       await has('at low water', 0);
       equal(await page.evaluate(s => [document.querySelectorAll('.page.reader .asked').length, document.querySelector(s).innerText], third), [0, words], 'The words it was about are not marked any more, and whole');
@@ -619,26 +637,14 @@ try {
 
   await check('an objection you are writing in Discoveries stays, and what became of the others is there after it', async () => {
     const node = n => ({ ref: `${one}:${n}`, quote: 'twelve fathoms' });
-    for (const n of [1, 2]) await saveDiscovery(srv.archiveDir, { agent: 'claude', kind: 'resonance', title: 'Thought ' + n, thesis: 'What joins them.', explanation: 'Because.', wrongIf: 'If not.', strength: n / 10, nodes: [node(n), node(n + 5)] });
-    await start('#discovery/d-001');
+    const ids = []; for (const n of [1, 2]) ids.push((await saveDiscovery(srv.archiveDir, { agent: 'claude', kind: 'resonance', title: 'Thought ' + n, thesis: 'What joins them.', explanation: 'Because.', wrongIf: 'If not.', strength: n / 10, nodes: [node(n), node(n + 5)] })).id);
+    await start('#discovery/' + ids[0]);
     await page.getByRole('button', { name: 'Contest', exact: true }).click();
     await page.locator('.th-slip textarea').fill('Neither was written near the sea');
-    await elsewhere(() => send('POST', '/api/discoveries/d-002/verdict', { verdict: 'kept' }));
+    await elsewhere(() => send('POST', `/api/discoveries/${ids[1]}/verdict`, { verdict: 'kept' }));
     equal(await page.locator('.th-slip textarea').inputValue(), 'Neither was written near the sea', 'The objection');
     await page.locator('.th-slip').getByRole('button', { name: 'Cancel' }).click();
     await page.locator('.fd-kinds a', { hasText: 'Kept' }).waitFor();
-  });
-
-  await check('a question you are writing over Agents\u2019 memory stays, and what an agent wrote down is there after it', async () => {
-    await page.route('**/api/agents', r => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } })); // so that there is one to ask, on any computer; nothing is sent
-    await start('#agent-memory');
-    await page.waitForSelector('#main .page');
-    await page.keyboard.press('@');
-    await page.locator('.dl-line').fill('What do you make of me');
-    await elsewhere(() => send('POST', '/api/agent-memory', { agent: 'claude', kind: 'hypothesis', title: 'Low water', body: 'You read the tide tables first.', claim: 'You read the tide tables first.', confidence: 0.6 }));
-    equal(await page.locator('.dl-line').inputValue(), 'What do you make of me', 'The question is still there');
-    await page.keyboard.press('Escape');
-    await onPage('tide tables');
   });
 
   await check('what this window writes is not read again', async () => {
@@ -670,6 +676,21 @@ try {
     await authenticateContext(page.context(), srv); // the new link was opened in another window
     await page.waitForFunction(n => window.__heard > n, heard, { timeout: 20000 });
     await onPage('While it was away');
+  });
+
+  await check('Settings follows what is closed to agents elsewhere, and what you look for there stays', async () => {
+    await start('#settings/agents');
+    const row = name => page.locator('.see-row').filter({ hasText: name }), find = page.locator('.see-find');
+    await find.waitFor();
+    equal(await row('The Northern Soundings').count(), 0, 'At first');
+    const { id: work } = await page.evaluate(() => ({ id: window.ALEXANDRIA.works.find(w => w.title === 'The Northern Soundings').id }));
+    await send('POST', '/api/privacy/exclusions', { ref: work });
+    await row('The Northern Soundings').waitFor();
+    equal(await row('The Northern Soundings').locator('[aria-checked=true]').textContent(), 'Private', 'Closed elsewhere');
+    await find.fill('north'); await row('The Northern Soundings').waitFor();
+    await elsewhere(() => send('DELETE', '/api/privacy/exclusions?ref=' + work));
+    equal(await row('The Northern Soundings').locator('[aria-checked=true]').textContent(), 'Agents may read', 'Opened elsewhere');
+    equal([await find.inputValue(), await page.evaluate(() => document.activeElement?.className)], ['north', 'see-find'], 'What you look for');
   });
 
   await check('no script failed', () => equal(errors.join(' | '), '', 'Errors'));

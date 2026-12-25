@@ -3,20 +3,18 @@ import path from 'node:path';
 import {
   safeResolve,
   atomicWriteJson,
-  readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
-import { withArchiveLock } from '../memory/lock.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
+import { readRules, withRules } from '../sync/rules.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 /** The rules for every linked note there is, and every one to come. */
 const SCOPES = ['all:linked-notes', 'all:notes', 'all:memory'];
 
 /** One at a time with everything else that writes the rules (`memory/privacy.mjs`), so that none is lost. */
-const enqueuePrivacy = (archiveDir, fn) => withArchiveLock(archiveDir, 'privacy', fn);
 
 /**
  * Normalize a relative folder path inside `memory/notes/`.
@@ -87,8 +85,7 @@ export function ancestorFolders(relPath, isFolder = false) {
  * the agents area (`items` for exclusions, `allow` for explicit overrides).
  */
 export async function readPrivacyDoc(archiveDir) {
-  const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-  const raw = await readJsonIfExists(filePath, null);
+  const raw = await readRules(archiveDir);
   const items = Array.isArray(raw?.items)
     ? raw.items.filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
     : [];
@@ -180,6 +177,43 @@ export function agentAccess(privacyDoc) {
   };
 }
 
+/**
+ * The rules without the permissions that change nothing, because what stands over the folder or note is open as well:
+ * Settings does not show them, and one would stay behind when that is closed. Nobody may read more or less without them.
+ */
+export function withoutHidden(rules) {
+  const isNote = (x) => x.ref.startsWith('note:');
+  const isFolder = (x) => x.ref.startsWith('note-folder:');
+  if (!rules.allow.some((x) => isNote(x) || isFolder(x))) return rules;
+  const access = agentAccess({ items: rules.items, allow: rules.allow.filter((x) => !isNote(x)) });
+  const counts = (x) => {
+    try {
+      if (isNote(x)) return !access(x.ref.slice('note:'.length)).allowed;
+      if (!isFolder(x)) return true;
+      const folder = normalizeFolderPath(x.ref.slice('note-folder:'.length));
+      return folder ? !access(parentOf(folder), { isFolder: true }).allowed : rules.items.some((y) => SCOPES.includes(y.ref));
+    } catch {
+      return true; // not a path: it is about nothing here
+    }
+  };
+  const allow = rules.allow.filter(counts);
+  return allow.length === rules.allow.length ? rules : { ...rules, allow };
+}
+
+const parentOf = (rel) => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
+
+/** What came to `toRel` from another folder is private when that place is: no permission for it, or for what is in it, is left. */
+export function closedWhereItIs(rules, fromRel, toRel) {
+  const to = toRel.toLowerCase();
+  if (parentOf(fromRel).toLowerCase() === parentOf(to)) return rules; // only another name
+  if (agentAccess(rules)(parentOf(toRel), { isFolder: true }).allowed) return rules;
+  const its = (x) => {
+    const path = /^note(?:-folder)?:(.*)$/s.exec(x.ref.toLowerCase())?.[1];
+    return path === to || path?.startsWith(`${to}/`);
+  };
+  return rules.allow.some(its) ? { ...rules, allow: rules.allow.filter((x) => !its(x)) } : rules;
+}
+
 export async function isNoteAllowedForAgents(archiveDir, relPath) {
   const doc = await readPrivacyDoc(archiveDir);
   return evaluateAgentAccess(doc, relPath, { isFolder: false }).allowed;
@@ -245,10 +279,10 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
   const normalized = (Array.isArray(entries) ? entries : []).map((e) => ({
     folder: normalizeFolderPath(e.folder),
     allowAgents: Boolean(e.allowAgents),
-  })).sort((a, b) => ancestorFolders(a.folder, true).length - ancestorFolders(b.folder, true).length); // what is inside is asked last
+  }));
 
-  return enqueuePrivacy(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir);
+  return withRules(archiveDir, async () => {
+    const doc = withoutHidden(await readPrivacyDoc(archiveDir));
     const itemsMap = new Map(doc.items.map((x) => [x.ref.toLowerCase(), x]));
     const allowMap = new Map(doc.allow.map((x) => [x.ref.toLowerCase(), x]));
     const today = todayIso();
@@ -263,18 +297,12 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
       if (!allowAgents) {
         itemsMap.set(refLower, { ref, kind: 'note-folder', label, added: today });
       } else {
-        // Opened by name only when what stands over it is private. One that is open with its folder has no rule of its
-        // own: it would stay open when the folder is closed, or when it is moved into a private one.
-        const above = ancestorFolders(folder, true).slice(1).map((anc) => folderRef(anc).toLowerCase());
-        const nearest = [...above, ...SCOPES].find((over) => itemsMap.has(over) || allowMap.has(over));
-        if (nearest && itemsMap.has(nearest)) {
-          allowMap.set(refLower, { ref, kind: 'note-folder', label, added: today });
-        }
+        allowMap.set(refLower, { ref, kind: 'note-folder', label, added: today });
       }
     }
 
-    const items = [...itemsMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));
-    const allow = [...allowMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));
+    const { items, allow } = withoutHidden({ items: [...itemsMap.values()], allow: [...allowMap.values()] });
+    for (const list of [items, allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
 
     const next = {
       ...doc,
@@ -298,8 +326,8 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
  * everything (`note-folder:.`), that is what is opened by name in its place.
  */
 export async function closeNotesToCome(archiveDir, rels) {
-  return enqueuePrivacy(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir);
+  return withRules(archiveDir, async () => {
+    const doc = withoutHidden(await readPrivacyDoc(archiveDir));
     const everything = folderRef('');
     const closed = doc.items.some((x) => x.ref === everything || SCOPES.includes(x.ref));
     if (closed && !doc.allow.some((x) => x.ref === everything)) return;
@@ -350,8 +378,8 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
   if (list.length === 0) return readPrivacyDoc(archiveDir);
 
-  return enqueuePrivacy(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir);
+  return withRules(archiveDir, async () => {
+    const doc = withoutHidden(await readPrivacyDoc(archiveDir));
     const itemsMap = new Map(doc.items.map((x) => [x.ref.toLowerCase(), x]));
     const allowMap = new Map(doc.allow.map((x) => [x.ref.toLowerCase(), x]));
     const today = todayIso();
@@ -392,8 +420,8 @@ export async function setEntityAgentAccess(archiveDir, entries) {
 
     if (!changed) return doc;
 
-    const items = [...itemsMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));
-    const allow = [...allowMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));
+    const { items, allow } = withoutHidden({ items: [...itemsMap.values()], allow: [...allowMap.values()] });
+    for (const list of [items, allow]) list.sort((a, b) => a.ref.localeCompare(b.ref));
 
     const next = {
       ...doc,
@@ -438,14 +466,48 @@ export function copiesLeft({ items, allow }, from, rels) {
     .map((rel) => ({ ref: `note:${rel}`, kind: 'linked-note', label: rel, added: todayIso() }));
 }
 
+const isWithin = (rel, isFolder) => {
+  const own = (isFolder ? folderRef(rel) : noteRef(rel)).toLowerCase(), inside = [`note:${rel}/`, `note-folder:${rel}/`].map((x) => x.toLowerCase());
+  return (ref) => ref.toLowerCase() === own || (isFolder && inside.some((x) => ref.toLowerCase().startsWith(x)));
+};
+
+/** What agents may see of a note or a folder. closed: not the thing itself, by whatever rule; items and allow: the refs of the rules for it and for what is in it. */
+export function rulesIn(doc, rel, isFolder) {
+  const refs = (list) => list.map((x) => x.ref).filter(isWithin(rel, isFolder));
+  return { closed: !evaluateAgentAccess(doc, rel, { isFolder }).allowed, items: refs(doc.items), allow: refs(doc.allow) };
+}
+
+/** Before something comes out of the trash: what was private when it went there is private where it comes back, whatever
+    has been allowed since to another of its name, or to the folder it was in. was: rulesIn() of then, or null when
+    nobody knows. Under its own name it keeps what was allowed to it then; under another one nothing is allowed yet. */
+export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
+  const known = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []), back = fromRel.toLowerCase() === toRel.toLowerCase();
+  if (back && !was) return;
+  return withRules(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir), about = isWithin(toRel, isFolder), now = rulesIn(doc, fromRel, isFolder);
+    const then = new Set(back ? known(was.allow).map((x) => x.toLowerCase()) : []), allow = doc.allow.filter((x) => !about(x.ref) || then.has(x.ref.toLowerCase())), items = [...doc.items];
+    const close = (ref) => {
+      if (!items.some((x) => x.ref.toLowerCase() === ref.toLowerCase())) items.push({ ref, kind: ref.startsWith('note-folder:') ? 'note-folder' : 'linked-note', label: ref.slice(ref.indexOf(':') + 1), added: todayIso() });
+    };
+    movedRules({ items: [...known(was?.items), ...now.items].map((ref) => ({ ref })), allow: [] }, fromRel, toRel, isFolder).items.map((x) => x.ref).filter(about).forEach(close);
+    if ((was?.closed || now.closed) && evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) close(isFolder ? folderRef(toRel) : noteRef(toRel));
+    if (items.length === doc.items.length && allow.length === doc.allow.length) return;
+    const next = { ...doc, version: 1, updated: new Date().toISOString(), items: items.sort((a, b) => a.ref.localeCompare(b.ref)), allow };
+    if (!allow.length) delete next.allow;
+    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+    rulesChanged.emit('change', archiveDir);
+  });
+}
+
 /**
  * Update explicit privacy rules when a note or folder is renamed/moved so
- * exclusions stay attached to the moved content.
+ * exclusions stay attached to the moved content. A permission goes along with
+ * another name, and ends when it is moved into a folder that is private.
  */
 export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder) {
-  return enqueuePrivacy(archiveDir, async () => {
+  return withRules(archiveDir, async () => {
     const doc = await readPrivacyDoc(archiveDir);
-    const moved = movedRules(doc, fromRel, toRel, isFolder);
+    const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder), fromRel, toRel));
     let changed = moved.items !== doc.items || moved.allow !== doc.allow;
     const items = [...moved.items];
     const allow = [...moved.allow];

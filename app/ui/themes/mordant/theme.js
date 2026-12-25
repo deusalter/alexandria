@@ -30,14 +30,16 @@ kit.registerTheme({
   id: 'mordant', name: 'Mordant', origin: '04-illuminated',
   tagline: 'Damp paper and a living plant; whose words they are is told by how they were printed.',
   conditions: ['day', 'night'], conditionNames: { day: 'the impression', night: 'the plate' },
-  epithets: { library: 'the bed', 'human-memory': 'the roots', 'agent-memory': 'the baths', discovery: 'the grafts', graph: 'the plant' },
+  epithets: { library: 'the bed', 'human-memory': 'the roots', discovery: 'the grafts', graph: 'the plant' },
   swatch: { ground: '#F3EDDD', leaf: '#F3EDDD', ink: '#24201C', accent: '#A93E19', chips: ['#F3EDDD', '#274764', '#A93E19'] },
   graph: 'cloisonne', outlines: true,
   reading: 'The book is set in type. Your words stand in relief, in earth ink, on the right. An agent’s words are white letters bitten out of its own ground: Prussian and stippled for Claude Code, green-black and ruled for Codex, madder and blotted for Antigravity. A dotted edge is an inference. On the shelf, what grows from a spine is how much you have marked it.',
   slots: {
+    strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     shelf(el, ctx) { shelf(el, ctx); if (!ctx.plate) washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
-    ornament(el, ctx) { if (!['graph', 'agent-memory', 'library'].includes(ctx.surface)) washes(el); },
-    // Page furniture: one vine down the outside of your margin, a leaf at every note you wrote.
+    ornament(el, ctx) { if (!['graph', 'library'].includes(ctx.surface)) washes(el); },
+    // Page furniture: one vine down the outside of your margin, a leaf at every note that stands in it.
     furniture(el, ctx) {
       const P = ctx.page; if (!P || !P.items || !P.right.offsetWidth) return; // no margin, no vine
       const pageR = P.page.getBoundingClientRect(), bodyR = P.body.getBoundingClientRect(), rightR = P.right.getBoundingClientRect();
@@ -51,15 +53,16 @@ kit.registerTheme({
       const x0 = Math.min(marginRight + padIn, pageR.width - padOut);
       const sway = Math.min(8 * z, Math.max(2, Math.min(x0 - marginRight - 10 * z, pageR.width - x0 - 8 * z)));
       const top = bodyR.top - pageR.top, H = P.body.offsetHeight * z;
-      const g = svg('svg', { class: 'm-vine', width: pageR.width, height: top + H + 40 });
+      // It ends with its chapter: the next one has a flower of its own at its head.
+      const end = top + H + (P.page.classList.contains('scrolled') ? 0 : 40), g = svg('svg', { class: 'm-vine', width: pageR.width, height: end });
       const R = rnd(42);
       // in a book it grows down from its flower, which stands at the head of each chapter
-      const head = top + (ctx.surface === 'reader' ? 66 * z : 0), step = 140 * z; let d = `M${x0},${head}`;
-      for (let y = head; y < top + H; y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
+      const head = top + (ctx.surface === 'reader' ? 66 * z : 0), bends = Math.max(1, Math.round((end - head) / (140 * z))), step = (end - head) / bends; let d = `M${x0},${head}`;
+      for (let i = 0, y = head; i < bends; i++, y += step) d += ` S${x0 + (R() - .5) * 2 * sway},${y + step * .5} ${x0 + (R() - .5) * sway},${y + step}`;
       const night = ctx.light === 'night';
       g.append(svg('path', { d, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1.6 * z, fill: 'none', opacity: .8 }));
-      const vine = x0, leaves = (into, notes, x0, top) => notes.forEach((it, i) => {
-        if (it._top == null) return; const y = top + (it._top + 10) * z;
+      const vine = x0, foot = P.right.classList.contains('brim') ? rightR.bottom - pageR.top - 24 * z : Infinity, leaves = (into, notes, x0, top) => notes.forEach((it, i) => {
+        if (it._top == null) return; const y = top + (it._top + 10) * z; if (y > foot) return;   // the margin scrolls: that one is not in sight
         const reach = Math.min(14 * z, Math.max(6 * z, vine - marginRight - 6 * z));
         into.append(svg('path', { d: `M${x0},${y + 18 * z} Q${x0 - reach * .3},${y + 4 * z} ${x0 - reach},${y}`, stroke: night ? '#cdb48e' : '#3B2416', 'stroke-width': 1 * z, fill: 'none' }));
         if (pageR.width - vine >= 12 * z) {
@@ -69,7 +72,7 @@ kit.registerTheme({
       if (P.layer) { // the text runs under the vine: the leaves go with it, and each keeps its colour
         const s = svg('svg', { class: 'm-leaves' }); P.layer.append(s); let n = 0;
         P.onNotes = () => { const l = P.notes(); for (const it of l) it.leaf ??= n++; s.replaceChildren(); leaves(s, l, vine - (bodyR.left - pageR.left), 0); };
-      } else leaves(g, P.items.right || [], vine, top);
+      } else leaves(g, (P.items.right || []).filter((it) => it.el.parentNode === P.right), vine, top);
       // the crown at the head of the reading: one flower per reading of this book, kept clear of the window edge
       const n = 5;
       const cMax = pageR.width - 24 * z;

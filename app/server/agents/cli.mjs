@@ -108,7 +108,10 @@ const INSTALL_HINT = {
 
 const PROBE_TIMEOUT_MS = 5_000;
 const PROBE_CACHE_TTL_MS = 30_000;
-const DEFAULT_TIMEOUT_MS = 120_000;
+/* A long answer is no broken one. So what is counted is how long nothing comes at all; a caller who cannot wait that long
+   says how long it waits for the whole. */
+const QUIET_MS = 300_000;
+const LONGEST_MS = 1_800_000;
 
 let probeCache = null;
 let probeCacheAt = 0;
@@ -407,11 +410,24 @@ export async function listAgents(archiveDir = null) {
   });
 }
 
+/** When an agent that has reached its limit is there again, if it says so: " It is back at 8pm." */
+function backWhen(said) {
+  const stamp = /\blimit[^|\n]*\|(\d{10})\b/i.exec(said);
+  if (stamp) return ` It is back at ${new Date(Number(stamp[1]) * 1000).toLocaleString('en', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`;
+  const [, how = '', when = ''] = /\b(?:resets?|(?:try|available) again)\b:?\s+(at |in |on |after )?([\w][\w:, ]{0,40})/i.exec(said) || [];
+  if (!/\d/.test(when)) return '';
+  const word = how.trim().toLowerCase() || (/^\d+(?::\d\d)?\s*(?:[ap]m\b|$)/i.test(when) ? 'at' : /^[a-z]/i.test(when) ? 'on' : 'in');
+  return ` It is back ${word} ${when.trim().replace(/[\s,:]+$/, '').replace(/^(?:(\d+)h)?(\d+)m(?:\d+s)?$/, (_, h, m) => (h ? `${h} h ${m} min` : `${m} min`))}.`;
+}
+
+/** Whether what a program says of its own failure can be shown as it is: words, and no path, code or place in a script. */
+const isPlain = (line) => line.length <= 200 && /\s/.test(line) && !/[{}\\<>]|\w\/\w|https?:|^\s*at\s|\b\w*(?:Error|Exception):|^\[|::|\bthrow\b/.test(line);
+
 /**
  * Turn raw CLI failures into clear, plain-English errors with actionable next steps
  * for missing CLI, signed out, out of quota, offline, timeout, or stop.
  */
-export function classifyCliError(agentId, { installed = true, code = null, cliError = '', stderr = '', timedOut = false, aborted = false } = {}) {
+export function classifyCliError(agentId, { installed = true, code = null, cliError = '', stderr = '', timedOut = false, aborted = false, brokeOff = false } = {}) {
   const name = AGENT_DISPLAY_NAME[agentId] || agentId;
 
   if (aborted) {
@@ -426,7 +442,7 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
   if (timedOut) {
     return {
       code: 'timeout',
-      message: `${name} timed out before finishing. Try again or ask a shorter question.`,
+      message: `${name} timed out: it took too long to answer. Try again.`,
     };
   }
 
@@ -446,14 +462,22 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     };
   }
 
-  if (/(quota|rate[\s_-]?limit|\b429\b|too many requests|insufficient[_\s]quota|credit|billing|usage limit|limit reached|out of capacity|overloaded|exhausted)/i.test(combined)) {
+  if (/(overloaded|out of capacity|\b(?:http|status|code|error):?\s*5\d\d\b|service unavailable|internal server error|bad gateway)/i.test(combined)) {
     return {
-      code: 'quota',
-      message: `${name} is out of quota or rate-limited. Wait a moment, check your account plan, or ask another agent.`,
+      code: 'busy',
+      message: `${name} has too much to do at the moment. Try again in a few minutes, or ask another agent.`,
     };
   }
 
-  if (/(enotfound|econnrefused|econnreset|etimedout|fetch failed|network error|offline|dns|socket hang up|getaddrinfo)/i.test(combined)) {
+  if (/(quota|rate[\s_-]?limit|\b429\b|too many requests|credit|billing|usage limit|limit reached|hit your [\w -]{0,20}limit|exhausted)/i.test(combined)) {
+    const back = backWhen(combined);
+    return {
+      code: 'quota',
+      message: `${name} has reached the limit of your plan.${back} ${back ? 'Try again then' : 'Try again later'}, or ask another agent.`,
+    };
+  }
+
+  if (/(enotfound|econnrefused|econnreset|etimedout|fetch failed|network error|offline|dns|socket hang up|getaddrinfo|stream disconnected|error sending request|reconnecting|connection (?:refused|reset|closed|error)|unable to connect)/i.test(combined)) {
     return {
       code: 'offline',
       message: `Could not reach ${name}. Check your internet connection and try again.`,
@@ -467,12 +491,17 @@ export function classifyCliError(agentId, { installed = true, code = null, cliEr
     };
   }
 
-  const cleanLine = (cliError && String(cliError).trim()) ||
+  if (brokeOff) {
+    return { code: 'broke_off', message: `${name} broke off before it had finished. Try again.` };
+  }
+
+  const said = String(cliError || '').trim();
+  const cleanLine = (said && isPlain(said) && said) ||
     String(stderr || '')
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .find((l) => l && !l.toLowerCase().startsWith('warning:') && !l.startsWith('at ')) ||
-    (code && code !== 0 ? `${name} stopped with an error (exit code ${code}). Try again.` : `${name} returned an empty reply. Try again.`);
+      .find((l) => l && !l.toLowerCase().startsWith('warning:') && isPlain(l)) ||
+    (said || (code && code !== 0) ? `${name} stopped with an error. Try again, or ask another agent.` : `${name} returned an empty reply. Try again.`);
 
   return {
     code: 'cli_error',
@@ -485,6 +514,7 @@ const STRIPPED_ENV_KEYS = new Set([
   'ALEXANDRIA_ARCHIVE',
   'ALEX_ARCHIVE_DIR',
   'ALEXANDRIA_ARCHIVE_DIR',
+  'CODEX_EXEC_SERVER_URL',
 ]);
 
 /**
@@ -544,14 +574,22 @@ export const CODEX_DISABLED_FEATURES = [
   'computer_use',
   'browser_use',
   'image_generation',
+  // What only waits: nobody is there to end it.
+  'sleep_tool',
+  'goals',
 ];
+
+/* Codex is given no place to work in, and so none of its own tools has files, not even those that no switch above turns off:
+   none to read, to change or to look for. It then starts no servers either, so the archive's tools come over HTTP
+   (bridgeMcp). Tried with Codex 0.179.0. */
+const CODEX_WITHOUT_FILES = { CODEX_EXEC_SERVER_URL: 'none' };
 
 export function buildAgentInvocation(
   agentId,
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = [], model = null, picture = null } = {}
+  { useMcp = true, mcpArgs = [], model = null, picture = null, quick = false } = {}
 ) {
 
   if (agentId === 'claude') {
@@ -604,12 +642,17 @@ export function buildAgentInvocation(
       '-c', 'approval_policy="never"',
       // Codex searches the web unless told not to, with words it takes from what it was sent.
       '-c', 'web_search="disabled"',
+      // A question to the person would reach nobody.
+      '-c', 'tools.experimental_request_user_input.enabled=false',
+      // It cannot open them, and their names are the person's own.
+      '-c', 'skills.include_instructions=false',
       ...mcpArgs,
-      '-C', workDir,
+      // Before another flag: it takes every word that follows for a picture.
       ...(picture ? ['-i', picture.path] : []),
+      '-C', workDir,
       '-',
     ];
-    return { executable: bin.executable, args, stdinText: fullPrompt };
+    return { executable: bin.executable, args, stdinText: fullPrompt, env: CODEX_WITHOUT_FILES };
   }
 
   if (agentId === 'antigravity') {
@@ -620,6 +663,7 @@ export function buildAgentInvocation(
       '--sandbox',
       '--disable-slash-commands',
       '--output-format', 'stream-json',
+      ...(quick ? ['--effort', 'low'] : []),
       ...mcpArgs,
       `-p=${picture ? `The picture is the file ${path.basename(picture.path)} in this folder: look at it first, and open nothing else.\n` : ''}${fullPrompt}`,
     ];
@@ -632,6 +676,7 @@ export function buildAgentInvocation(
 export function createStreamParser(agentId, onDelta, onCliError) {
   let sawDelta = false;
   let emittedText = '';
+  let end = null; // what the program itself says of its end: 'whole' or 'failed'
   const streamedItemIds = new Set();
 
   function emit(text) {
@@ -665,6 +710,7 @@ export function createStreamParser(agentId, onDelta, onCliError) {
           emit(ev.delta.text);
         }
       } else if (obj.type === 'result') {
+        end = obj.is_error ? 'failed' : 'whole';
         if (obj.is_error) {
           const msg =
             (typeof obj.result === 'string' && obj.result.trim()) ||
@@ -693,7 +739,10 @@ export function createStreamParser(agentId, onDelta, onCliError) {
             emit(obj.item.text);
           }
         }
+      } else if (obj.type === 'turn.completed') {
+        end = 'whole';
       } else if (obj.type === 'error' || obj.type === 'turn.failed') {
+        if (obj.type === 'turn.failed') end = 'failed';
         const msg =
           (typeof obj.message === 'string' && obj.message.trim()) ||
           (typeof obj.error?.message === 'string' && obj.error.message.trim()) ||
@@ -711,6 +760,7 @@ export function createStreamParser(agentId, onDelta, onCliError) {
         }
       } else if (obj.event === 'result' && obj.result && typeof obj.result === 'object') {
         const r = obj.result;
+        end = r.status && r.status !== 'SUCCESS' ? 'failed' : 'whole';
         if (r.status && r.status !== 'SUCCESS') {
           const msg =
             (typeof r.error === 'string' && r.error.trim()) ||
@@ -733,6 +783,7 @@ export function createStreamParser(agentId, onDelta, onCliError) {
   return {
     handleLine,
     getText: () => emittedText,
+    end: () => end,
   };
 }
 
@@ -743,6 +794,10 @@ export function createStreamParser(agentId, onDelta, onCliError) {
  * - Always runs inside a fresh empty temporary directory outside the archive, removed afterwards.
  * - Never passes the archive's path in cwd, CLI arguments, environment variables, or MCP flags.
  * - Disables all built-in filesystem/shell tools on Claude Code and Codex.
+ * - quick: somebody is writing and an answer after a minute is none. Antigravity, which would think for most of that
+ *   minute, is told to think less; the others are quick enough as they are.
+ * - It waits as long as something comes; after five minutes of nothing it ends. timeoutMs: how long the whole may take
+ *   instead, for what nobody waits for.
  * - image: a JPEG (Buffer) the agent is shown with the prompt. It lies in that temporary directory and goes with it.
  */
 export async function streamAgentReply(asked) {
@@ -763,12 +818,14 @@ async function reply({
   signal,
   onDelta,
   useMcp = true,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs = null,
+  quietMs = QUIET_MS,
   runner = null,
   bin = null,
   model = null,
   image = null,
   typed = '',
+  quick = false,
 }, run) {
   if (archiveDir) {
     await assertAgentAllowedOnArchive(archiveDir, agent);
@@ -796,6 +853,7 @@ async function reply({
         onDelta: emit,
         useMcp,
         ...(image ? { image } : {}),
+        ...(quick ? { quick } : {}),
       });
       if (signal?.aborted) {
         const err = new Error('Stopped before the reply finished.');
@@ -866,6 +924,7 @@ async function reply({
     ? path.resolve(archiveDir)
     : null;
   const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-'));
+  const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
   let mcpSession = null;
   let invocation = null;
   let home = null;
@@ -879,6 +938,7 @@ async function reply({
           workDir: emptyWorkDir,
           useMcp: Boolean(useMcp && resolvedArchiveDir),
           mayRead: picture?.path || null,
+          env: childEnv,
         });
       }
 
@@ -887,6 +947,7 @@ async function reply({
         mcpArgs: mcpSession?.args || [],
         model,
         picture,
+        quick,
       });
 
       // Defensive invariant: the archive's path must NEVER appear in cwd or CLI arguments.
@@ -910,7 +971,7 @@ async function reply({
     };
     await prepare();
 
-    const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
+    Object.assign(childEnv, invocation.env, mcpSession?.env);
     if (isElectronExecPath(invocation.executable)) {
       childEnv.ELECTRON_RUN_AS_NODE = '1';
     }
@@ -945,7 +1006,6 @@ async function reply({
       run.started = child.pid !== undefined;
 
       let settled = false;
-      let timedOut = false;
       let cliError = '';
       let stderrBuf = '';
       let lineBuf = '';
@@ -958,7 +1018,8 @@ async function reply({
           if (typeof onDelta === 'function') onDelta(deltaText);
         },
         (errMsg) => {
-          if (!cliError) cliError = errMsg;
+          // The last says why: before it may stand that it tried again.
+          if (!cliError || !/^reconnecting/i.test(errMsg)) cliError = errMsg;
         }
       );
 
@@ -971,6 +1032,7 @@ async function reply({
 
       const cleanup = () => {
         clearTimeout(timer);
+        clearTimeout(quiet);
         if (signal) signal.removeEventListener('abort', onAbort);
       };
 
@@ -999,16 +1061,24 @@ async function reply({
       };
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
-      const timer = setTimeout(() => {
+      const tooLong = () => {
         if (settled) return;
-        timedOut = true;
         killProcessTree(child);
         detachChild();
-      }, timeoutMs);
+        const info = classifyCliError(agent, { timedOut: true });
+        const err = new Error(info.message);
+        err.errorCode = info.code;
+        err.partialText = parser.getText();
+        finishReject(err);
+      };
+      const timer = setTimeout(tooLong, timeoutMs ?? LONGEST_MS);
       timer.unref();
+      const quiet = timeoutMs ? null : setTimeout(tooLong, quietMs);
+      quiet?.unref();
 
       child.stdout.on('data', (chunk) => {
         if (settled) return;
+        quiet?.refresh();
         lineBuf += stdoutDecoder.write(chunk);
         let nlIdx;
         while ((nlIdx = lineBuf.indexOf('\n')) !== -1) {
@@ -1047,18 +1117,11 @@ async function reply({
           lineBuf = '';
         }
 
-        if (timedOut) {
-          const info = classifyCliError(agent, { timedOut: true });
-          const err = new Error(info.message);
-          err.errorCode = info.code;
-          err.partialText = parser.getText();
-          finishReject(err);
-          return;
-        }
-
         const fullText = parser.getText();
-        if (!fullText.trim() || (code && code !== 0 && cliError)) {
-          const info = classifyCliError(agent, { code, cliError, stderr: stderrBuf });
+        // It says itself whether it came to its end. When it ends without a word of that, half an answer is not a whole one.
+        const brokeOff = parser.end() === 'failed' || (code !== 0 && parser.end() !== 'whole');
+        if (!fullText.trim() || brokeOff) {
+          const info = classifyCliError(agent, { code, cliError, stderr: fullText.trim() ? '' : stderrBuf, brokeOff: Boolean(fullText.trim()) });
           const err = new Error(info.message);
           err.errorCode = info.code;
           err.partialText = fullText;

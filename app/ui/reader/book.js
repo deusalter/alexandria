@@ -1,5 +1,5 @@
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
-const FOLD = { "'": "['’‘ʼ]", '’': "['’‘ʼ]", '"': '["“”„]', '“': '["“”„]', '”': '["“”„]', '-': '[-‐‑–—]', '…': '(?:…|\\.\\.\\.)' };
+const FOLD = { "'": "['’‘ʼ]", '’': "['’‘ʼ]", '‘': "['’‘ʼ]", '"': '["“”„]', '“': '["“”„]', '”': '["“”„]', '-': '[-‐‑–—]', '–': '[-‐‑–—]', '…': '(?:…|\\.\\.\\.)' };
 const VOWELS = { a: 'aàáâãäåāăą', c: 'cçćč', e: 'eèéêëēęě', i: 'iìíîïīį', n: 'nñńň', o: 'oòóôõöøōő', s: 'sśšş', u: 'uùúûüūůű', y: 'yýÿ', z: 'zźżž' };
 
 // Words typed plainly find the same words with curly quotes, accents, long dashes or a line break between them.
@@ -49,7 +49,7 @@ export function openBook(ctx, id) {
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
   // The chapters whose name has these words. "Chapter 4" finds the one that is printed "CHAPTER IV", though only that is shown.
-  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ').toLowerCase()])), named = (q) => chapters.filter((c) => names.get(c.id).includes(q.toLowerCase()));
+  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ')])), named = (q) => { const re = pattern(q); return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0); };
 
   function shapeChapter(textId, t) {
     const blocks = t.blocks || [], notes = t.footnotes || [];
@@ -143,7 +143,7 @@ export function openBook(ctx, id) {
     } }); }
     return out;
   }
-  return { work, chapters, first: hit.workId ? hit.id : null, load, marks, named, find, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
+  return { work, lang: written(work.lang || lang(work.language)), chapters, first: hit.workId ? hit.id : null, load, marks, named, find, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
 // AR, ar and iw_IL, he-IL are the same languages.
 const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).replaceAll('_', '-'))[0]; } catch { return code; } };

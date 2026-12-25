@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { wrote } from '../writers.mjs';
+import { placeMarksIn } from './place-marks.mjs';
 import {
   inspectAndSanitizeImage,
   extractDominantSpineColor,
@@ -962,7 +963,7 @@ export async function restoreWork(archiveDir, trashId) {
         : null;
       return mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trashMetaForMerge, destDir, originalId);
     });
-    if (mergedResult) return mergedResult;
+    if (mergedResult) { await placeMarksIn(archiveDir, originalId).catch(() => {}); return mergedResult; } // its chapters may be those from before it was read in again
 
     if (await pathExists(destDir)) {
       renamed = true;
@@ -1005,8 +1006,9 @@ export async function restoreWork(archiveDir, trashId) {
       await atomicWriteJson(filePath, updated);
       updatedTextIds.push(updated.id);
     }
+    const { moved: _of, ...about } = restoredMeta; // where the paragraphs of the other went: here all have new names
     restoredMeta = {
-      ...restoredMeta,
+      ...about,
       id: targetWorkId,
       textIds: updatedTextIds,
       ...(typeof restoredMeta.startTextId === 'string' && textIdMap.has(restoredMeta.startTextId)
@@ -1014,9 +1016,11 @@ export async function restoreWork(archiveDir, trashId) {
         : {}),
       ...(Array.isArray(restoredMeta.toc) ? { toc: rewriteTocTree(restoredMeta.toc, textIdMap) } : {}),
       ...(Array.isArray(restoredMeta.anchorTexts) ? { anchorTexts: updatedTextIds } : {}),
+      ...(Array.isArray(restoredMeta.addedLater?.texts) ? { addedLater: { ...restoredMeta.addedLater, texts: restoredMeta.addedLater.texts.map((t) => ({ ...t, id: textIdMap.get(t.id) || t.id })) } } : {}),
     };
     await atomicWriteJson(destMetaPath, restoredMeta);
   }
 
+  if (!renamed) await placeMarksIn(archiveDir, targetWorkId).catch(() => {});
   return { ok: true, work: restoredMeta };
 }

@@ -3,7 +3,7 @@
 // window but not twice on the zoomed reading page, and every face of every theme is drawn at the same height.
 import fs from 'node:fs';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, REPO_ROOT } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, REPO_ROOT, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner();
 const doc = fs.readFileSync(path.join(REPO_ROOT, 'app', 'docs', 'design', 'frame.md'), 'utf8');
@@ -69,10 +69,11 @@ try {
       return (end - top + 1) / 8; }, png);
   };
   const page = await open(300, 200, 8);
+  await dressAll(page);
   // The theme's own face comes after those of other scripts (faces.js), which hold no x and are measured on their own below.
   const faces = await page.evaluate(async (list) => { const seen = {}, { wear } = await import('/ui/js/themes.js');
     for (const t of list) { wear(t, 'day'); const cs = getComputedStyle(document.documentElement);
-      for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',').find((x) => !/^\s*"the /.test(x)).trim()] ||= `${t} ${r}`); } }
+      for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',').find((x) => !/^\s*"(the |[^"]* signs")/.test(x)).trim()] ||= `${t} ${r}`); } }
     return Object.entries(seen); }, themes);
   const sameHeight = runner.check(`${faces.length} faces are drawn at the same height`, async () => {
     const wrong = [];
@@ -104,6 +105,7 @@ try {
   });
 
   const plain = await open(1600, 300, 2); // twice as sharp: at one pixel to a pixel, hairlines fade and look like gaps
+  await dressAll(plain);
   // One call per theme: how a label and a field come out, and the title face to try below.
   const inThemes = await plain.evaluate(async (list) => { const { wear } = await import('/ui/js/themes.js'); return list.map((t) => { wear(t, 'day');
     const d = document.createElement('div'); d.className = 'even'; d.innerHTML = '<b class="t2 caps">Books</b><input class="t2"><textarea class="t2"></textarea><select class="t2"></select><button class="t2">x</button>'; document.body.append(d);

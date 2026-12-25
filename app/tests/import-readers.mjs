@@ -231,11 +231,35 @@ await check('a file that is damaged is said to be, and nothing is written', asyn
   const bytes = await fs.readFile(torn);
   await assert.rejects(importHighlightsBuffer(dir, bytes.subarray(0, 5000), 'AEAnnotation.sqlite'), { statusCode: 400 });
   assert.deepEqual(await marks(dir, id), []);
-  const damaged = { statusCode: 400, message: 'Could not read this file. Check that it is not damaged.' };
+  const damaged = { statusCode: 400, message: /^Could not read this (?:KOReader )?file\. Check that it is not damaged\.$/ };
   for (const [name, body] of [['broken.calibre_highlights', '{"version":1,"type":"calibre_highlights","highlights":[{'], ['metadata.epub.lua', '-- comment\nreturn {\n["percent_finished"] = 0.5'], ['mine.json', JSON.stringify(KOREADER_JSON).slice(0, -20)]]) {
     await assert.rejects(importBuffer(dir, Buffer.from(body), name), damaged, name);
   }
   await assert.rejects(importBuffer(dir, Buffer.from('{"name":'), 'package.json'), /Unsupported/);
+});
+
+await check('a file named after its book, numbers KOReader writes as 0/0, and a file of its own with no marks in it', async () => {
+  const { dir, id } = await shelf();
+  const short = { version: 1, type: 'calibre_highlights', highlights: [{ type: 'highlight', uuid: 'u-short', highlighted_text: 'the corner', timestamp: '2024-03-05T12:00:00Z' }] };
+  assert.equal((await importHighlightsBuffer(dir, Buffer.from(JSON.stringify(short)), 'Harbour Light.calibre_highlights')).placed, 1);
+  await importHighlightsBuffer(dir, Buffer.from(JSON.stringify(short)), 'Another Shore.calibre_highlights');
+  assert.deepEqual((await listWaitingHighlights(dir)).books.map((b) => b.title), ['Another Shore']);
+  assert.equal((await importHighlightsBuffer(dir, Buffer.from(KOREADER.replace('0.51', '0/0').replace('= -3', '= -1/0')), 'metadata.epub.lua')).placed, 2);
+  assert.equal((await marks(dir, id)).length, 3);
+  const none = await importBuffer(dir, Buffer.from('return { ["percent_finished"] = 0.25, ["stats"] = { ["title"] = "Harbour Light" } }'), 'metadata.epub.lua');
+  assert.deepEqual([none.kind, none.total], ['highlights', 0]);
+});
+
+await check('the kept names of Apple Books can be damaged, and the marks come all the same', async () => {
+  const { dir } = await shelf();
+  await fs.mkdir(path.join(dir, 'highlights'), { recursive: true });
+  const db = path.join(root, 'after-null.sqlite');
+  apple(db);
+  for (const kept of ['null', '[]', '7', '{']) {
+    await fs.writeFile(path.join(dir, 'highlights', 'apple-books.json'), kept);
+    const res = await importHighlightsBuffer(dir, await fs.readFile(db), 'AEAnnotation.sqlite');
+    assert.equal(res.placed + res.waiting + res.duplicates, 3, kept);
+  }
 });
 
 await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});

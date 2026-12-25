@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { PARTS } from '../ui/graphs/composed.js';
 import { dayOf } from './manuscripts/days.mjs';
 import {
   safeResolve,
@@ -34,7 +35,7 @@ import {
 } from './memory/index.mjs';
 import { stateForAgents } from './graph-private.mjs';
 import { untilGone } from './http.mjs';
-import { morningBrief } from './morning.mjs';
+import { morningBrief, unreadIn } from './morning.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -53,6 +54,8 @@ const SHELL_VERBS = new Set([
   'morning.compose',
   'draft.aim',
   'graph.direct',
+  'graph.compose',
+  'graph.wear',
   'view.keep',
   'view.revert',
 ]);
@@ -308,6 +311,8 @@ const ARCHIVE_REF_VERBS = new Set([
   'morning.compose',
   'draft.aim',
 ]);
+/** Verbs that are only offered to an agent when the page that asks says it can carry them out. */
+const WHEN_SUPPORTED = new Set([...ARCHIVE_REF_VERBS, 'graph.compose', 'graph.wear']);
 
 const ARCHIVE_VERB_CLAUSES = {
   'passages.gather': 'gather passages side by side',
@@ -317,6 +322,7 @@ const ARCHIVE_VERB_CLAUSES = {
   'desk.set': 'set reference material beside a chapter',
   'morning.compose': 'compose the morning page',
   'draft.aim': 'show a target for a manuscript',
+  'graph.compose': 'paint the graph as they see fit',
 };
 
 function filterShellVocabForClient(vocab, state) {
@@ -327,22 +333,23 @@ function filterShellVocabForClient(vocab, state) {
   const filteredVerbs = {};
   const enabledArchiveClauses = [];
   for (const [vn, vs] of Object.entries(vocab.verbs || {})) {
-    if (ARCHIVE_REF_VERBS.has(vn)) {
+    if (WHEN_SUPPORTED.has(vn)) {
       if (!(supported && supported.has(vn))) continue;
+      if (vn === 'graph.wear' && !state.pictures?.length) continue; // none is kept
       if (ARCHIVE_VERB_CLAUSES[vn]) enabledArchiveClauses.push(ARCHIVE_VERB_CLAUSES[vn]);
     }
     filteredVerbs[vn] = vs;
   }
   const filteredExamples = Array.isArray(vocab.examples)
     ? vocab.examples.filter((ex) =>
-        Array.isArray(ex?.do) && ex.do.every((d) => !ARCHIVE_REF_VERBS.has(d?.verb) || (supported && supported.has(d.verb)))
+        Array.isArray(ex?.do) && ex.do.every((d) => !WHEN_SUPPORTED.has(d?.verb) || (supported && supported.has(d.verb)))
       )
     : undefined;
   const archivePart = enabledArchiveClauses.length > 0 ? ', ' + enabledArchiveClauses.join(', ') : '';
   const description =
     'Presentation-only directive vocabulary for the Alexandria shell (window.alexandria.direct). Agents may switch themes, tune reading typography and colour tokens within contrast limits, arrange allowed regions, order or pull forward Library works' +
     archivePart +
-    ", arrange Notes, Agents' memory, and Discoveries lists, forward validated directives to arrangeable standalone graphs, and keep or revert views.";
+    ", arrange the lists of Notes and Discoveries, forward validated directives to arrangeable standalone graphs, and keep or revert views.";
   return {
     ...vocab,
     description,
@@ -436,13 +443,24 @@ function safeJsonStringify(value) {
   }
 }
 
-function summarizeShellSwitchNote(shellVocab) {
+function summarizeShellSwitchNote(shellVocab, state = null) {
   const lines = [
     'If the reader is asking to switch to another graph, change the shell theme/light, or revert the view instead of directing the current graph, emit ONLY shell verbs (do NOT mix graph verbs and shell verbs in the same "do" array):',
     '- `layout.arrange` with target `{ "region": "graph" }` and params `{ "graph": "<id>" }`. Arrangeable graphs: ' + GRAPH_IDS.join(', ') + '.',
     '- `theme.switch` with target `{}` and params `{ "theme": "<id>", "light": "day"|"night" }`.',
     '- `view.revert` with target `{}` and params `{ "to": "last"|"all" }`.',
   ];
+  const can = new Set(Array.isArray(state?.supportedVerbs) ? state.supportedVerbs : []);
+  if (can.has('graph.compose')) {
+    lines.push(
+      '- `graph.compose` with target `{}` and params `{ "graph": "' + Object.keys(PARTS).join('"|"') + '", "wish": "<what the reader asked for, in their own words>"' + (state?.pictures?.some?.(p => p?.on) ? ', "change": true|false' : '') + ' }`: you paint the whole graph with colours, light, form and movement of your own. Send it alone. You are shown the graph next, and everything you may use.' + (state?.pictures?.some?.(p => p?.on) ? ' `change` is true when they want the painting it has on now (State, pictures, on) changed, and false when they want another.' : '')
+    );
+  }
+  if (can.has('graph.wear') && Array.isArray(state?.pictures) && state.pictures.length) {
+    lines.push(
+      '- `graph.wear` with target `{}` and params `{ "id": "<id>" }`: puts on one of the paintings that are kept (State, pictures), or `{ "id": "none" }` takes it off.'
+    );
+  }
 
   if (shellVocab && typeof shellVocab === 'object') {
     if (shellVocab.themes && typeof shellVocab.themes === 'object') {
@@ -533,7 +551,7 @@ export function buildArrangePrompt({
   if (hasVerb('thread.follow')) shellHints.push('trace turning chapters or lay out material on a topic in order -> thread.follow');
   if (hasVerb('page.fold')) shellHints.push('fold a chapter to its argument -> page.fold');
   if (hasVerb('morning.compose')) shellHints.push('what the morning page begins with and holds -> morning.compose');
-  shellHints.push("sort/filter Notes, Agents' memory, or Discoveries -> list.arrange");
+  shellHints.push("sort/filter Notes or Discoveries -> list.arrange");
   shellHints.push(
     hasVerb('library.group')
       ? 'order/pull/group Library shelves -> library.order / library.pull / library.group'
@@ -542,7 +560,10 @@ export function buildArrangePrompt({
   shellHints.push('look/mood/readability -> theme.switch / tokens.tune / layout.arrange');
 
   const verbGuide = isGraphPlace
-    ? '- To show only what touches a book or essay, foreground the relevant motif(s)/record(s) with promote/gather/frame/mask and fold/dim unrelated ones (never hide labels or real relations). For weather/sky/mood looks, tune light, atmosphere, weather, ink, or plate.'
+    ? '- To show only what touches a book or essay, foreground the relevant motif(s)/record(s) with promote/gather/frame/mask and fold/dim unrelated ones (never hide labels or real relations). ' +
+      (hasVerb('graph.compose') && PARTS[resolvedGraph]
+        ? 'When they want the graph as a whole to look some way (a mood, a place, a season, a picture, more beautiful, as you see fit), answer with graph.compose alone (Shell Verbs below); the light, weather, ink and plate of this graph are for when they ask for exactly those.'
+        : 'For weather/sky/mood looks, tune light, atmosphere, weather, ink, or plate.')
     : '- Match intent to the few unified verbs: ' + shellHints.join('; ') + '.';
 
   sections.push(
@@ -587,7 +608,7 @@ export function buildArrangePrompt({
       graphVocabBlock.push(safeJsonStringify(compactVocabForPrompt(vocab, state)));
     }
     sections.push(graphVocabBlock.join('\n'));
-    sections.push(`--- Shell Verbs (Optional Switch / Theme / Revert) ---\n${summarizeShellSwitchNote(shellVocab)}`);
+    sections.push(`--- Shell Verbs (Optional Switch / Theme / Revert) ---\n${summarizeShellSwitchNote(shellVocab, state)}`);
   } else {
     const activeShellVocab = shellVocab || vocab;
     const shellBlock = ['--- Shell Vocabulary ---'];
@@ -861,6 +882,7 @@ function sanitizeStateForPrivacy(state, exclusions, archiveMap) {
     return { cleanState: state, excludedRefs: [] };
   }
   const cleanState = { ...state };
+  delete cleanState.pictures; // a painting can have its title from something that is private now
   const excludedRefs = [];
   const checkExcl = (ref, meta) => {
     if (!ref) return false;
@@ -1097,8 +1119,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   sendSse('progress', { stage: 'thinking', message: 'Thinking…' });
 
-  const executeAttempt = async (attempt, retryError) => {
-    const prompt = attempt === 1 && !retryError
+  const executeAttempt = async (attempt, retryError, otherPrompt = null) => {
+    const prompt = otherPrompt || (attempt === 1 && !retryError
       ? firstPrompt
       : buildArrangePrompt({
           agent,
@@ -1111,7 +1133,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           shellVocab,
           retryError,
           useMcp: useMcpForArrange,
-        });
+        }));
 
     if (injectedRunner) {
       const out = await injectedRunner({
@@ -1131,7 +1153,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       prompt,
       typed: rawRequest.trim(),
       archiveDir: resolvedArchiveDir,
-      outboundId: attempt === 1 ? sent.id : null, // asked again, the first has left
+      outboundId: attempt === 1 && !otherPrompt ? sent.id : null, // asked again, the first has left
       signal,
       onProgress,
       useMcp: useMcpForArrange,
@@ -1151,7 +1173,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
         activeScope === 'shell' &&
         d &&
         typeof d.verb === 'string' &&
-        ARCHIVE_REF_VERBS.has(d.verb.trim()) &&
+        WHEN_SUPPORTED.has(d.verb.trim()) &&
         !(supportedSet && supportedSet.has(d.verb.trim()))
       ) {
         unsupportedRefused.push({
@@ -1171,12 +1193,22 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           agent,
           state: cleanState, // what it refuses names the groups there are, and goes back to the agent
           archiveIndex,
+          unread: await unreadIn(resolvedArchiveDir, allowedList),
+          beside: morning?.beside, // the words a question on the morning page is about
         })
       : { valid: [], refused: [] };
-    return {
+    const all = {
       valid: Array.isArray(validation?.valid) ? validation.valid : [],
       refused: [...unsupportedRefused, ...(Array.isArray(validation?.refused) ? validation.refused : [])],
     };
+    // A question on the morning page is held against its words a second time before anybody sees it.
+    for (const d of all.valid.filter((x) => x.verb === 'morning.compose' && x.params.question)) {
+      const wrong = await morning.look(d, (prompt) => executeAttempt(1, null, prompt));
+      if (!wrong) continue;
+      all.valid = all.valid.filter((x) => x !== d);
+      all.refused.push({ index: allowedList.findIndex((x) => x?.verb === d.verb), verb: d.verb, param: 'question', value: d.params.question.text, reason: `The question cannot be used: ${wrong}` });
+    }
+    return all;
   };
 
   try {

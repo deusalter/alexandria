@@ -22,7 +22,7 @@ function kelvin(k) {
   return [r, g, b].map(v => clamp(v, 0, 255));
 }
 function afterglow(iso, day) {
-  const today = (kit.A.meta && kit.A.meta.today) || new Date().toISOString().slice(0, 10);
+  const today = (kit.A.meta && kit.A.meta.today) || new Date().toLocaleDateString('sv');
   const yrs = iso ? (Date.parse(today) - Date.parse(iso)) / 3.15576e10 : 8;
   const y = clamp(isNaN(yrs) ? 0.5 : yrs / 16, 0, 1);
   const [r, g, b] = kelvin(4200 - y * 2900);
@@ -88,7 +88,6 @@ kit.registerTheme({
     reader: 'Desk',
     studio: 'Desk',
     'human-memory': 'Exposure',
-    'agent-memory': 'Borrowed',
     discovery: 'Rays',
     graph: 'Night',
   },
@@ -97,6 +96,7 @@ kit.registerTheme({
   graph: 'celestial',
   reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, your notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under each book spine, the hairline’s ember colour marks how long since you last opened it.',
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. The Lamplit Stacks: the lamp follows your hand, else it stands before the chosen book ---------- */
     shelf(el, ctx) {
@@ -225,7 +225,7 @@ kit.registerTheme({
     },
   },
 
-  /* Presentation-only pass: blackbody date temperatures & agent-memory plate hue */
+  /* Presentation-only pass: blackbody date temperatures */
   decorate(main, ctx) {
     const isDay = ctx.light === 'day';
     if (ctx.surface === 'reader') {

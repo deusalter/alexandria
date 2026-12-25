@@ -12,11 +12,13 @@ import { getTextById, getWorkById, getWorkTexts } from '../archive.mjs';
 import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
+import { todayIso } from '../fs-atomic.mjs';
 import { markUnsent, previewOutbound, recordOutbound } from '../memory/index.mjs';
 import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { findPassages } from '../search.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './cli.mjs';
+import { draftNear } from './draft-near.mjs';
 import { DATA_RULE, blockText, evidenceIn, fence, keepClaim, letGoOfClaim, oneLine, privacyOf, roomOf } from './errands.mjs';
 import {
   activeRuns, filterPriorTurnsForPrivacy, getConversation, loadAnchorContextBlocks, makeGloss, nextThreadId,
@@ -26,10 +28,10 @@ import {
 const CALLS = 4;
 const MAX_QUESTION_CHARS = 2_000;
 const MAX_CLAIMS = 8;
-const CALL_TIMEOUT_MS = 240_000;
 // Antigravity takes its prompt on the command line, which Windows ends at 32,767 characters: all of these
 // together with the rules stay below it, and both agents are given the same.
 const PASSAGE_ROOM = 13_000;
+const DRAFT_ROOM = 6_000; // of these, for the draft that is asked about: the rest is for what your books say
 const EARLIER_ROOM = 9_000;
 const EARLIER_QUESTION = 1_000; // of an earlier question of yours, when it is longer, its beginning
 const MAX_PASSAGES = 24;
@@ -112,11 +114,15 @@ async function readPlaces(archiveDir, places, hidden) {
   return out;
 }
 
+const headOf = (p) => p.ref.length + roomOf(p.title) + 8, costOf = (p) => roomOf(p.whole) + headOf(p);
+
 /** What the question is about, and what else in the books answers it: as much as fits. places: what was chosen before. */
 async function gather(archiveDir, { prompt, anchor, places = null }) {
   const hidden = await privacyOf(archiveDir);
   const about = await loadAnchorContextBlocks(archiveDir, anchor);
   const own = about.blocks.filter((b) => b.kind === 'linked-note').map((b) => ({ ref: b.ref, workId: null, textId: null, n: 0, title: b.title, whole: b.text, asked: true }));
+  let draftLeft = DRAFT_ROOM;
+  own.push(...(await draftNear(archiveDir, anchor, hidden, (p) => (draftLeft -= costOf(p)) >= 0)).map((p) => ({ ...p, workId: null, textId: null, n: 0, draft: true })));
   if (!places) {
     // The place it is asked about comes first, then its neighbours, then what the rest of the books say.
     const near = about.blocks.filter((b) => b.kind !== 'linked-note').sort((a, b) => Number(Boolean(b.isAnchored)) - Number(Boolean(a.isAnchored))).slice(0, 7)
@@ -131,14 +137,14 @@ async function gather(archiveDir, { prompt, anchor, places = null }) {
   const passages = [];
   let left = PASSAGE_ROOM;
   for (const p of [...own, ...await readPlaces(archiveDir, places, hidden)]) {
-    const room = left - p.ref.length - roomOf(p.title) - 8;
+    const room = left - headOf(p);
     if (room < 200) break;
     let words = p.whole;
     if (roomOf(words) > room) {
       if (passages.length) continue;
       words = words.slice(0, Math.floor(room * 0.9)); // a long note, asked about: its beginning
     }
-    left -= roomOf(words) + p.ref.length + roomOf(p.title) + 8;
+    left -= roomOf(words) + headOf(p);
     passages.push({ ...p, whole: words });
   }
   return passages;
@@ -150,11 +156,14 @@ const placeOf = (p) => (p.from || p.to < p.long ? { ref: p.ref, from: p.from, to
 /** Passages of one chapter stand together, in the order of the book. */
 function asRead(passages) {
   const chapters = new Map();
-  for (const p of passages) chapters.set(p.title, [...(chapters.get(p.title) || []), p]);
+  for (const p of passages) { const title = (p.draft ? 'Their draft: ' : '') + p.title; chapters.set(title, [...(chapters.get(title) || []), p]); }
   return [...chapters].map(([title, all]) => [`== ${title} ==`, ...all.sort((a, b) => a.ref.localeCompare(b.ref, 'en', { numeric: true })).map((p) => `[${p.ref}] ${p.from ? '… ' : ''}${p.whole}${p.to < p.long ? ' …' : ''}`)].join('\n')).join('\n\n');
 }
 
 // ---------- what they are asked ----------
+
+/** Said only when a draft is among them. */
+const ofDraft = (passages) => (passages.some((p) => p.draft) ? ['- "Their draft" is what this person is writing now, and the question is about it. Speak of it as the draft, say what is there, and do not write any of it for them.'] : []);
 
 const shown = (turn) => turn.by === 'you' ? `The person: ${turn.text}` : [
   `${AGENT_DISPLAY_NAME[turn.by] || turn.by}: ${turn.text}`,
@@ -202,6 +211,7 @@ function answerPrompt({ agent, question, quote, passages, earlier }) {
     '- When the question asks for a judgment, begin with yours and what in the books speaks for it most. Where they pull two ways, say which way weighs more.',
     '- Say only what the passages bear out. If they do not settle the question, say that in a claim, without a quotation if there is none.',
     '- Speak of the books and of what they say, never of passages, references or yourself.',
+    ...ofDraft(passages),
     `- ${DATA_RULE(nonce)}`,
     '',
     fence(nonce, [asRead(passages), ...(earlier ? ['== What was said before ==', earlier] : [])].join('\n\n')),
@@ -224,6 +234,7 @@ function readPrompt({ agent, question, quote, passages, claims }) {
     '- Why, in one or two plain sentences that can stand alone: what in the books decides it, not the claim in other words.',
     '- With "agree" and "disagree" at least one quotation, copied character for character from one passage, at least three words and at most forty, with the reference that stands in brackets before that passage.',
     '- Speak of the books and of what they say, never of passages, references or yourself.',
+    ...ofDraft(passages),
     `- ${DATA_RULE(nonce)}`,
     '',
     fence(nonce, [asRead(passages), '== The claims ==', claims.map((c) => `[${c.id}] ${c.text}`).join('\n')].join('\n\n')),
@@ -274,7 +285,7 @@ async function call(archiveDir, { agent, prompt, question, items, excluded, thre
   const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
   if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
+  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false });
   unlessStopped(signal);
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
   if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
@@ -284,7 +295,7 @@ async function call(archiveDir, { agent, prompt, question, items, excluded, thre
 const itemsOf = (thread, question, passages) => [
   ...(thread.anchor?.quote ? [{ ref: thread.anchor.ref, workId: thread.anchor.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: thread.anchor.quote }] : []),
   { ref: `${thread.id}:${question.id}`, kind: 'conversation-question', title: 'Your question', text: question.text },
-  ...passages.map((p) => ({ ref: p.ref, workId: p.workId || undefined, kind: p.textId ? 'block' : 'linked-note', title: p.title, text: p.whole })),
+  ...passages.map((p) => ({ ref: p.ref, workId: p.workId || undefined, kind: p.textId ? 'block' : p.draft ? 'chapter' : 'linked-note', title: p.title, text: p.whole })),
 ];
 
 /** One agent answers alone. */
@@ -439,7 +450,7 @@ export async function askTwo(archiveDir, body = {}) {
   const thread = await withArchiveLock(archiveDir, 'summons', async () => {
     const at = new Date().toISOString();
     return saveThreadRecord(archiveDir, {
-      id: await nextThreadId(archiveDir), date: at.slice(0, 10), createdAt: at, updatedAt: at,
+      id: await nextThreadId(archiveDir), date: todayIso(), createdAt: at, updatedAt: at,
       surface: normalizeSurface(place), place, agent: agents[0], participants: agents, two: agents,
       anchor: anchor || { ref: place, quote: '' }, prompt, response: [],
       turns: [{ id: 'turn-1', by: 'you', text: prompt, at, status: 'done', passages: passages.map(placeOf) }, waitingTurn(2, agents[0]), waitingTurn(3, agents[1])],
@@ -533,9 +544,9 @@ export async function decideTwo(archiveDir, rawId, turnId, claimId, { state, sai
     if (state === 'taken') {
       const evidence = it.evidence.filter((e) => e.textId);
       if (!evidence.length) throw httpError(409, 'No passage stands behind this claim.');
-      // What the other holds against a claim goes with it; against an objection stands the claim.
-      const disputed = claim.said?.stance === 'disagree' ? (said ? { agent: turn.by, note: claim.text } : { agent: claim.said.by, note: claim.said.why }) : null;
-      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, disputed);
+      // What the other holds against a claim goes with it, and an objection says what it is against.
+      const with_ = claim.said?.stance !== 'disagree' ? {} : said ? { against: { agent: turn.by, note: claim.text } } : { disputed: { agent: claim.said.by, note: claim.said.why } };
+      it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, with_);
     } else await letGoOfClaim(archiveDir, it);
     it.state = state;
     await saveThreadRecord(archiveDir, thread);

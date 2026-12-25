@@ -5,11 +5,13 @@ import { blockIn, buildCard, cameFrom, cardButton, giveBack, marginPage, settleC
 import { h, md } from './dom.js';
 import { AGENT_KEY } from './graph-looks.js';
 import { hand } from './hand.js';
+import { known } from './mind/compositions.js';
 import { LAID_VERBS } from './mind/laid.js';
 import { travel } from './mind/travel.js';
 import { dayOf, standing } from './morning.js';
+import { isOrder } from './orders.js';
 import { toast } from './pieces.js';
-import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
+import { GRAPHS, currentGraph, dressed, graphHost } from './places/graph.js';
 import { lastText } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -19,96 +21,11 @@ import { themeOrder, themes } from './themes.js';
 let active = null;       // the arrangement being asked for or shown
 let applying = false;    // its changes are being carried out: the redraw they cause must not close its card
 
-const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull', 'list.arrange', 'graph.direct', 'view.keep', 'view.revert', ...LAID_VERBS]);
+const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull', 'list.arrange', 'graph.direct', 'graph.compose', 'view.keep', 'view.revert', ...LAID_VERBS]);
 export const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
 
-// ---------- is it about how things are shown, or a question about the words? ----------
-// Strong interface-arrangement commands that always route to /api/arrange even if phrased as a question.
-const STRONG_ARRANGE_RE = new RegExp(
-  [
-    '\\bwhat\\s+bears\\s+on\\b',
-    '\\bbears\\s+on\\b',
-    '\\bpull\\s+forward\\b',
-    '\\bmost\\s+marked\\b',
-    '\\bby\\s+author\\b',
-    '\\bby\\s+confidence\\b',
-    '\\bkept\\s+only\\b',
-    '\\bstrongest\\s+first\\b',
-    '\\bnewest\\s+first\\b',
-    '\\boldest\\s+first\\b',
-    '\\bchronological\\b',
-    '\\bstep\\s+back\\b',
-    '\\bundo\\b',
-    '\\brevert\\b',
-    '\\bkeep\\s+this\\s+view\\b',
-    '\\bsave\\s+this\\s+view\\b',
-    '\\bswitch\\s+to\\b',
-    '\\brearrange\\b',
-    '\\bset\\s+(?:this|the)\\s+page\\b',
-    '\\bfor\\s+drafting\\b',
-    '\\blate\\s+at\\s+night\\b',
-    '\\bfor\\s+night\\b',
-    '\\bfor\\s+day\\b',
-    '\\beasier\\s+on\\s+(?:my|the)\\s+eyes\\b',
-    '\\bshow\\s+me\\s+what\\s+matters\\b',
-    '\\btext\\s+size\\b',
-    '\\bfont\\s+size\\b',
-    '\\bline\\s+spacing\\b',
-    '\\bnotes\\s+beside\\b',
-    '\\bnotes\\s+inline\\b',
-    '\\bmy\\s+notes\\b',
-    '\\broom\\s+for\\b',
-    '\\b(?:fold|unfold|collapse|expand|hide)\\s+(?:the\\s+|my\\s+|your\\s+|agent\\s+)?(?:chrome|navigation|nav|chapters?|glosses?|provenance|marks?)\\b',
-    '\\b(?:quiet|quieter|calm|calmer)\\s+(?:chrome|navigation|nav|page)\\b',
-    '\\bmake\\s+(?:this|it)\\s+(?:easier|warmer|cooler|darker|lighter|quieter|calmer|cleaner|bigger|larger|smaller|wider|narrower|better|night|day|dark|light|warm|cool|quiet|calm|clean)\\b',
-    '\\b(?:sort|order|group|filter)\\s+(?:this|the|my|your|books?|library|list|notes?|entries|memory|discoveries|by)\\b',
-  ].join('|'),
-  'i'
-);
-
-// Clear literary / factual / passage questions that belong to /api/summon, not /api/arrange.
-const LITERARY_QUESTION_RE = new RegExp(
-  [
-    '^(?:why|who|when|where|how\\s+(?:does|did|do|is|are|was|were)|what\\s+(?:is|are|was|were|does|did|do|happens?|means?|signifies?)|explain|summari[sz]e|define|translate|interpret|analy[sz]e|in\\s+one\\s+(?:short\\s+)?sentence|are\\s+we\\s+online)\\b',
-    '\\b(?:in\\s+this\\s+passage|this\\s+passage|this\\s+paragraph|this\\s+sentence|this\\s+quote|this\\s+line|this\\s+benchmark|cut\\s+into\\s+stone)\\b',
-  ].join('|'),
-  'i'
-);
-
-// Broad appearance, lighting, typography, layout, list, and view terms.
-const GENERAL_ARRANGE_RE = new RegExp(
-  [
-    // Reading / lighting / mood / theme / look
-    '\\b(?:night|tonight|day|daylight|dark|darker|light|lighter|warm|warmer|cool|cooler|contrast|glare|eyes|theme|colou?r|palette|look|atmosphere|winter|dusk|dawn|candle|candlelit|vellum|quiet|quieter|calm|calmer|clutter|clean|focus|drafting|reading)\\b',
-    // Typography / layout / regions
-    '\\b(?:font|type|bigger|larger|smaller|leading|measure|column|wider|narrower|margin|inline|fold|unfold|collapse|expand|hide|chrome|navigation|nav|chapters|glosses)\\b',
-    // Library / lists / graph / views
-    '\\b(?:sort|order|group|filter|newest|oldest|strongest|arrange|style|make\\s+(?:this|it)|quieten|highlight|emphasi[sz]e)\\b',
-  ].join('|'),
-  'i'
-);
-
-// Place-specific short commands on non-reading surfaces (library, memory, discovery).
-const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
-// On the morning page: what leads it, and what stands on it. A question is answered in words, unless it only asks politely.
-const MORNING_RE = /\b(?:page|leads?|(?:begin|start)s?\s+(?:with|from)|compose|another\s+(?:one|question)|instead|without|leave\s+out|put\b.*\b(?:first|last|top|away|aside|lead|before|after|beside))\b/i;
-const QUESTION_RE = /^(?!(?:can|could|would|will)\s+you\b)(?:.*[?？؟]\s*$|(?:tell|explain|define|translate|is|are|was|were|am|do|does|did|have|has|had|should|which|what|whose|how)\b)/is;
-
-// A target for a manuscript: "ninety thousand words by March", "500 words a day".
-const AIM_RE = /\b(?:target|goal)\b.*\bwords\b|\bwords\b.*\b(?:target|goal|(?:a|per|every|each) day|daily|by (?:the |next |new |end|\d|jan|feb|mar|apr|may|june|july|aug|sep|oct|nov|dec|spring|summer|autumn|fall|winter|christmas|easter))/i;
-const ASKS_RE = /^(?:how|what|which|who|when|where|why|did|do|does|have|has|is|are|am|was|were|will|can i|should)\b/i;
-
-/** True when a request is about how things are shown, not a question for an answer in words. */
-export function shouldArrange(request, place) {
-  const line = withoutHandle(request);
-  if (!line) return false;
-  if (place === 'graph') return true;
-  if (STRONG_ARRANGE_RE.test(line)) return true;
-  if (LITERARY_QUESTION_RE.test(line)) return false;
-  if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line) && !QUESTION_RE.test(line))) return true;
-  if (place === 'studio' && AIM_RE.test(line) && !ASKS_RE.test(line)) return true;
-  return place !== 'reader' && place !== 'studio' && LIST_SURFACE_RE.test(line);
-}
+/** True when a request is an order to show things otherwise, not something to be answered in words. */
+export const shouldArrange = (request, place) => isOrder(withoutHandle(request), place, themeOrder.flatMap(id => [id, themes[id].name.toLowerCase()]));
 
 // ---------- what the agent is told ----------
 function extractMotifNames(list) {
@@ -199,6 +116,8 @@ export function arrangeState(place) {
   if (text) now.openText = text;
   const recent = lastOpenContext(place);
   if (recent) now.lastOpen = recent;
+  const kept = known().slice(0, 40).map(({ id, title, graph: of }) => ({ id, title, graph: of, ...(dressed()?.id === id ? { on: true } : {}) }));
+  if (kept.length) now.pictures = kept;
   if (graph) {
     Object.assign(now, { graphName: GRAPHS[graph].name, arrangeable: !!GRAPHS[graph].embed, graphReady: graphHost.ready, motifs: graphMotifs() });
     const said = graphDescription();
@@ -303,6 +222,11 @@ async function carryOut(S, done) {
     orders = list.map(d => ({ agent, verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || say || S.request }));
   }
 
+  if (orders.some(d => d.verb === 'graph.compose')) { // you see it being painted: the card has done its work
+    const why = direct(orders).find(r => r.status === 'refused')?.why;
+    if (!why) { closeArrange(); return null; }
+    return { ...out, refused: 1, say: why };
+  }
   const reply = S.graph && orders.some(d => d.verb === 'graph.direct') ? graphReply(S.graph, S) : null;
   const results = await travel(() => direct(orders));
   let sent = 0;
@@ -334,15 +258,15 @@ function composeAnew(agent, request, lost) {
   const ctrl = coming = new AbortController(), here = () => state.route.surface === 'morning', name = agentName(agent);
   const none = (what = ' made no page.') => { lost?.(); toast(name + what); }, fail = () => { if (coming === ctrl) { coming = null; none(); } };
   toast('Asked ' + name + '.');
-  const now = arrangeState('morning');
+  const now = arrangeState('morning'), worn = () => state.theme + ' ' + state.light, was = worn();
   if (standing) now.state.morningPage = standing;
   askServer('/api/arrange', { agent, request, ...now }, {
     ctrl, otherwise: 'progress', onFail: fail, unfinished: fail,
     onEvent(kind, data) {
       if (kind !== 'done') return false;
       if (coming !== ctrl) return true;
-      const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose', look = d => d.verb === 'theme.switch';
-      const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : look(d) || here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
+      const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose', chose = worn() !== was; // you put on another theme or light yourself since: it stays
+      const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : d.verb === 'theme.switch' ? !chose : here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
       const lay = () => (list.length ? hand.direct(list, { stay: true }) : []);
       coming = null;
       Promise.resolve(here() ? travel(lay) : lay()).then(did => {

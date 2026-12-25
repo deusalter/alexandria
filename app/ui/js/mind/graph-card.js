@@ -41,24 +41,24 @@ export function addressOf(id) {
   if (!type || !A.get(id)) return null;
   return ['work', 'character'].includes(type) ? openTarget(id) : hrefFor(id);
 }
-/* The colour of the binding it is in. A chapter not read yet goes by an id made from its book's. */
-const cloth = id => {
-  if (id.startsWith('note:')) return 'var(--p-you)';
-  const book = () => A.works.find(w => id.startsWith('t-' + w.id.slice(2) + '-'));
-  for (let x = A.get(id) || book(), hops = 0; x && hops < 4; hops++) {
-    if (x.spineColor) return x.spineColor;
-    x = A.get(x.workId || x.textId || x.manuscriptId);
-  }
-  return null;
+/* It, what it stands in, and the book of that. A chapter not read yet goes by an id made from its book's. */
+const within = id => {
+  const all = [];
+  for (let x = A.get(id) || A.works.find(w => id.startsWith('t-' + w.id.slice(2) + '-')); x && all.length < 4; x = A.get(x.workId || x.textId || x.manuscriptId)) all.push(x);
+  return all;
 };
+/* The colour of the binding it is in. */
+const cloth = id => (id.startsWith('note:') ? 'var(--p-you)' : within(id).find(x => x.spineColor)?.spineColor || null);
+/* Its year as the book says it, "c. 370 BC", else in figures. */
+const yearOf = n => within(n.id).find(x => x.yearLabel && x.year === n.year)?.yearLabel || (n.year < 0 ? `${-n.year} BC` : n.year);
 /* A chapter goes by "Its book · Its name": the book is said small, above. */
 const split = n => {
   const at = n.title.indexOf(' · ');
   return at > 0 && A.typeOf(n.id) !== 'work' ? [n.title.slice(0, at), n.title.slice(at + 3)] : [null, n.title];
 };
 const kindOf = n =>
-  [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), n.year].filter(Boolean).join(' · ');
-const above = n => (split(n)[0] ? [split(n)[0], n.year].filter(Boolean).join(' · ') : kindOf(n));
+  [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), yearOf(n)].filter(Boolean).join(' · ');
+const above = n => (split(n)[0] ? [split(n)[0], yearOf(n)].filter(Boolean).join(' · ') : kindOf(n));
 /* Why two things are tied. An agent's words look like that agent's and carry its name, as in Discoveries. */
 const said = (why, by, kind) =>
   AGENTS.includes(by)
@@ -73,6 +73,16 @@ export function graphCard(stage, tell, opts = {}) {
   const card = h('div', { class: 'gc even', hidden: true });
   stage.append(card);
   new ResizeObserver(() => over && over.settle()).observe(stage);
+  // A title is as large as its longest word lets it be: measured as it is drawn, and again when its face has come.
+  const fit = () => {
+    for (const t of card.querySelectorAll('.gc-head h2, .gc-name'))
+      for (const size of ['', 'long', 'longer']) {
+        t.dataset.size = size;
+        if (t.scrollWidth <= t.clientWidth) break;
+      }
+    if (document.fonts.status === 'loading') document.fonts.ready.then(fit);
+  };
+  new ResizeObserver(fit).observe(card);
   let over = null,
     from = null, // the thing you came to a link from: it stands on top
     cur = null,  // { type: 'node', id, node } | { type: 'link', link, from } | null
@@ -122,6 +132,7 @@ export function graphCard(stage, tell, opts = {}) {
     card.replaceChildren(h('div', { class: 'gc-in', role: 'group', 'aria-label': words }, parts));
     card.hidden = false;
     card.scrollTop = 0;
+    fit();
     if (!here) return void announce(whole);
     const el = card.querySelector(next) || focusables()[0];
     if (!first) return void el?.focus({ preventScroll: true });
@@ -388,7 +399,8 @@ export function graphFind(foot, tell) {
     focus: () => box.focus(),
     found(m) {
       if (m.text !== q || !q) return;
-      const had = rows.length || list.hidden;
+      const had = rows.length || list.hidden,
+        at = rows[[...list.querySelectorAll('button')].indexOf(document.activeElement)]; // the keyboard is on it already
       rows = m.nodes;
       const shown = rows.slice(0, 9);
       if (had && !shown.length) announce('Nothing by that name');
@@ -409,6 +421,7 @@ export function graphFind(foot, tell) {
           : [h('li', { class: 'gc-kind' }, 'Nothing by that name')]),
       );
       list.hidden = false;
+      if (at) (list.querySelectorAll('button')[shown.findIndex(n => n.id === at.id)] || box).focus();
     },
     /** Puts the drawing back as it was. True if there was anything to put back. */
     close() {

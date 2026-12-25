@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { MAX_JSON_BYTES, MAX_UPLOAD_BYTES, untilGone } from '../http.mjs';
+import { chapterFilesOf } from '../manuscripts/paths.mjs';
 import {
   createSource,
   deleteSource,
@@ -25,7 +26,7 @@ import {
   renderManuscriptCitationsForArchive,
 } from '../scholar/citations.mjs';
 import { createCslProcessor } from '../scholar/csl-engine.mjs';
-import { CaseInsensitiveSourceMap, loadFallbackSourcesMap } from '../export/scholar-citations.mjs';
+import { CaseInsensitiveSourceMap, getCachedFallbackSourcesMap } from '../export/scholar-citations.mjs';
 import {
   copyQuotationFromReader,
   deleteQuotation,
@@ -45,6 +46,7 @@ import {
   updateProject,
   updateResearchNote,
 } from '../scholar/notes.mjs';
+import { listForSearch } from '../scholar/for-search.mjs';
 import { describeLookup, lookupSource } from '../scholar/lookup.mjs';
 import {
   addTableSource,
@@ -141,52 +143,39 @@ function formatInlineAuthorForNote(source) {
   return [person['non-dropping-particle'], person.family].filter(Boolean).join(' ') || person.given || '';
 }
 
-async function resolveManuscriptChapters(msDir, meta) {
-  let dirEntries = [];
-  try {
-    dirEntries = await fs.readdir(msDir, { withFileTypes: true });
-  } catch (err) {
-    if (err && err.code !== 'ENOENT') throw err;
-  }
-  const mdFiles = dirEntries
-    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-    .map((d) => d.name)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+const MERGED_SOURCES_CACHE = new Map();
+const MAX_MERGED_SOURCES_CACHES = 16;
 
-  const byNum = new Map();
-  for (const f of mdFiles) {
-    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(f);
-    if (m) {
-      const n = parseInt(m[1], 10);
-      if (!byNum.has(n)) byNum.set(n, f);
-    }
+function getMergedSourcesForManuscript(archiveDir, scholarSourceMap, sourcesVersion, fallbackSourceMap, fallbackVersion) {
+  const key = process.platform === 'win32'
+    ? path.resolve(archiveDir).toLowerCase()
+    : path.resolve(archiveDir);
+  const existing = MERGED_SOURCES_CACHE.get(key);
+  if (
+    existing &&
+    existing.sourcesVersion === sourcesVersion &&
+    existing.fallbackVersion === fallbackVersion
+  ) {
+    MERGED_SOURCES_CACHE.delete(key);
+    MERGED_SOURCES_CACHE.set(key, existing);
+    return existing;
   }
 
-  const chapters = [];
-  const used = new Set();
-  for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
-    if (!ch || typeof ch !== 'object') continue;
-    const file = (ch.file && mdFiles.includes(ch.file))
-      ? ch.file
-      : (ch.n != null ? byNum.get(Number(ch.n)) : null);
-    if (file) used.add(file);
-    chapters.push({
-      id: ch.id || null,
-      n: ch.n != null ? Number(ch.n) : null,
-      file: file || null,
-    });
+  const sourceMap = new CaseInsensitiveSourceMap(fallbackSourceMap);
+  for (const [k, v] of scholarSourceMap.entries()) {
+    const isPrimary = Boolean(v && typeof v.id === 'string' && v.id === k);
+    sourceMap.setWithPrecedence(k, v, { tier: 3, primary: isPrimary, overwrite: isPrimary });
   }
-  for (const f of mdFiles) {
-    if (used.has(f)) continue;
-    const m = /^(\d+)/.exec(f);
-    const n = m ? parseInt(m[1], 10) : null;
-    chapters.push({
-      id: `${path.basename(msDir)}/${n != null ? String(n).padStart(2, '0') : f}`,
-      n,
-      file: f,
-    });
+  const effectiveSourcesVersion = fallbackSourceMap.size > 0
+    ? `${sourcesVersion}:fb:${fallbackVersion}`
+    : sourcesVersion;
+  const entry = { sourcesVersion, fallbackVersion, sourceMap, effectiveSourcesVersion };
+
+  if (MERGED_SOURCES_CACHE.size >= MAX_MERGED_SOURCES_CACHES) {
+    MERGED_SOURCES_CACHE.delete(MERGED_SOURCES_CACHE.keys().next().value);
   }
-  return chapters;
+  MERGED_SOURCES_CACHE.set(key, entry);
+  return entry;
 }
 
 async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, httpError) {
@@ -205,18 +194,21 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
   const styleId = String(body.style || body.styleId || meta.style || 'chicago-note-bibliography').trim();
   const t0 = performance.now();
 
-  const [cachedSources, fallbackSources, styleRecord, chapterSpecs] = await Promise.all([
+  const [cachedSources, cachedFallback, styleRecord, chapterSpecs] = await Promise.all([
     getCachedSourcesMap(archiveDir),
-    loadFallbackSourcesMap(archiveDir),
+    getCachedFallbackSourcesMap(archiveDir),
     getStyleXml(archiveDir, styleId),
-    resolveManuscriptChapters(msDir, meta),
+    chapterFilesOf(archiveDir, manuscriptId, meta),
   ]);
   const { sourceMap: scholarSourceMap, version: sourcesVersion } = cachedSources;
-  const sourceMap = new CaseInsensitiveSourceMap(fallbackSources);
-  for (const [k, v] of scholarSourceMap.entries()) sourceMap.set(k, v);
-  const effectiveSourcesVersion = fallbackSources.size > 0
-    ? `${sourcesVersion}:fb:${crypto.createHash('sha1').update(JSON.stringify([...fallbackSources.entries()])).digest('hex').slice(0, 12)}`
-    : sourcesVersion;
+  const { sourceMap: fallbackSources, version: fallbackVersion } = cachedFallback;
+  const { sourceMap, effectiveSourcesVersion } = getMergedSourcesForManuscript(
+    archiveDir,
+    scholarSourceMap,
+    sourcesVersion,
+    fallbackSources,
+    fallbackVersion
+  );
   const styleXml = styleRecord.xml;
 
   const reqKeys = textsInput ? Object.keys(textsInput) : null;
@@ -469,6 +461,11 @@ export const routes = [
       const { sources, picker } = await listSourcesWithPicker(archiveDir, filter);
       sendJson(res, 200, { sources, picker });
     },
+  },
+  {
+    method: 'GET',
+    path: '/api/scholar/for-search',
+    async handler(_req, res, { archiveDir, sendJson }) { sendJson(res, 200, await listForSearch(archiveDir)); },
   },
   {
     method: 'POST',

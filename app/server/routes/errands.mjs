@@ -1,6 +1,7 @@
 import {
   decideClaim,
   getErrand,
+  isRemoved,
   listErrands,
   planErrand,
   removeErrand,
@@ -47,7 +48,12 @@ export const routes = [
     path: '/api/errands/:id',
     paramLabels,
     async handler(_req, res, { archiveDir, params, sendJson }) {
-      sendJson(res, 200, { errand: await getErrand(archiveDir, params.id) });
+      try {
+        sendJson(res, 200, { errand: await getErrand(archiveDir, params.id) });
+      } catch (err) {
+        if (err.statusCode !== 404 || !(await isRemoved(archiveDir, params.id))) throw err;
+        sendJson(res, 404, { error: 'You removed this errand.', removed: true });
+      }
     },
   },
   {

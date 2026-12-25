@@ -6,26 +6,26 @@ import path from 'node:path';
 
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 import { takeFromBackup } from './backups.mjs';
-import { chapterIds, chapterPlaces, coverFile, hashOf, isChapter, readChapter, tocOf } from './books.mjs';
-import { isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
+import { addedTo, chapterIds, chapterPlaces, coverFile, hashOf, isChapter, readChapter, tocOf } from './books.mjs';
+import { isFull, isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
 const MOST_BYTES = 1024 * 1024 * 1024;
 const SAMPLE = 8;
 // A saved web page is not among them: its pictures would have to be fetched again.
-const FORMATS = new Set(['epub', 'pdf', 'docx', 'md', 'html', 'txt']);
+const FORMATS = new Set(['epub', 'mobi', 'azw3', 'pdf', 'docx', 'md', 'html', 'txt']);
 
 const words = (data) => JSON.stringify(data.blocks.map((b) => [b.id, b.text]));
 
 /**
- * What the book's own file gives for it: a map from the paths in the archive to their bytes. Null when there is no such
- * file, it is not the one the book was made from, or it no longer gives the same book.
+ * A book read from its own file as it would come in today, beside its details as they stand: { folder, meta, ids, built }.
+ * Null when there is no such file, or it is not the one the book was made from. `only`: of these kinds.
  */
-export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } = {}) {
+export async function readOwnFile(base, dir, { inCloud = isSyncedFolder(base), only = FORMATS } = {}) {
   const folder = path.join(base, ...dir.split('/'));
   const meta = JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8'));
   const format = String(meta.sourceFormat || '').toLowerCase();
   const ids = chapterIds(meta);
-  if (!FORMATS.has(format) || !ids.length) return null;
+  if (!only.has(format) || !ids.length) return null;
   // The words of a scanned book were read from its pages by a machine; its file has only the pages.
   if (meta.machineReading || meta.ocrProgress || await statOrNull(path.join(folder, 'ocr-state.json'))) return null;
   const names = await fs.readdir(folder);
@@ -43,6 +43,17 @@ export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } 
   const ext = path.extname(kept[0]).toLowerCase();
   const name = String(meta.sourceFilename || '').toLowerCase().endsWith(ext) ? meta.sourceFilename : kept[0];
   const built = await importBuffer(base, buffer, name, { builtOnly: true, workIdOverride: typeof meta.id === 'string' && meta.id ? meta.id : path.basename(folder) });
+  return { folder, meta, ids, built };
+}
+
+/**
+ * What the book's own file gives for it: a map from the paths in the archive to their bytes. Null when the file cannot be
+ * read as above, or no longer gives the same book.
+ */
+export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } = {}) {
+  const own = await readOwnFile(base, dir, { inCloud });
+  if (!own) return null;
+  const { folder, meta, ids, built } = own;
   const made = new Map((built?.builtTexts || []).map((t) => [t.data.id, t.data]));
   if (made.size !== ids.length || !ids.every((id) => made.has(id))) return null;
 
@@ -66,7 +77,7 @@ export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } 
   if (others > same) return null;
 
   const toc = tocOf(meta);
-  const place = chapterPlaces(ids, here);
+  const place = chapterPlaces(ids, here, addedTo(meta));
   const out = new Map();
   for (const [id, data] of made) {
     const letters = toc.get(id)?.chars || [];
@@ -92,7 +103,8 @@ export async function ownFileStamp(base, dir) {
 async function chaptersIn(base, dir) {
   const folder = path.join(base, ...dir.split('/'));
   const inCloud = isSyncedFolder(base);
-  const ids = chapterIds(JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8')));
+  const meta = JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8'));
+  const ids = chapterIds(meta);
   const here = new Map();
   const standing = new Map();
   for (const name of await fs.readdir(path.join(folder, 'text')).catch(() => [])) {
@@ -104,7 +116,7 @@ async function chaptersIn(base, dir) {
     here.set(name, id);
     if (ids.includes(id)) standing.set(rel, { id, bytes, words: crypto.createHash('sha256').update(bytes).digest('hex') });
   }
-  const place = chapterPlaces(ids, here);
+  const place = chapterPlaces(ids, here, addedTo(meta));
   return { standing, placeOf: new Map(ids.map((id) => [id, `${dir}/text/${place.get(id)}`])) };
 }
 
@@ -168,27 +180,36 @@ export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
 
 /**
  * Everything asked for, ready to be put in place, one book after the other: from its own file, from the backups named
- * in `from`, or its whole folder from the backup `whole`, but for what cannot be read there. A book that fails gives
- * nothing.
+ * in `from`, or its whole folder from the backup `whole`, but for what cannot be read there, and with the
+ * `details` the history has, when those are newer. A book that fails gives
+ * nothing, or `{ full: true }` when there was no room for it.
  */
 export async function rebuildBooks(archiveDir, books) {
   const out = [];
   const stage = () => path.join(stagingDir(path.resolve(archiveDir)), crypto.randomBytes(6).toString('hex'));
-  for (const { dir, rels = [], from = {}, whole, without } of books) {
+  for (const { dir, rels = [], from = {}, whole, without, details } of books) {
     const made = [];
     try {
       if (whole) {
         const folder = stage();
-        out.push({ folder, files: await takeFromBackup(folder, whole, dir, null, { without }) });
+        const files = await takeFromBackup(folder, whole, dir, null, { without });
+        const newest = details && await (await import('../history/engine.mjs')).readHistoryObject(path.resolve(archiveDir), details.obj, details.sha).catch(() => null);
+        if (newest) {
+          await atomicWriteFile(path.join(folder, 'meta.json'), newest);
+          files.find((f) => f.rel === `${dir}/meta.json`).put = crypto.createHash('sha256').update(newest).digest('hex');
+        }
+        out.push({ folder, files });
         continue;
       }
       const own = rels.filter((rel) => !from[rel]);
       if (own.length) made.push(...await rebuildParts(archiveDir, { dir, rels: own, write: true }));
-      for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file), { base: path.resolve(archiveDir) }).catch(() => []));
+      for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file), { base: path.resolve(archiveDir) }).catch((err) => { if (isFull(err)) throw err; return []; }));
       const good = new Set(await sparedIn(path.resolve(archiveDir), dir, made.map((m) => m.rel)));
       out.push(made.filter((m) => good.has(m.rel) && m === (made.find((o) => o.rel === m.rel && !o.lost) || made.find((o) => o.rel === m.rel))));
       continue;
-    } catch { /* it changed, or the backup is no longer there */ }
+    } catch (err) { // full, or it changed, or the backup is no longer there
+      if (isFull(err)) { out.push({ full: true }); continue; }
+    }
     out.push([]);
   }
   return out;

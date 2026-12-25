@@ -205,6 +205,21 @@ async function run() {
       assert.equal((await find('μυθος')).length, 0);
     });
 
+    await check('a note whose letters are in pieces is found by the whole word, and a whole one by its pieces', async () => {
+      const pieces = (s) => s.normalize('NFD');
+      for (const [title, said] of [['Gulls', 'Старая чайка вернулась.'], ['Port', '夜が明けた。'], ['Tide', '한국의 바다.'], ['Road', '\u0938\u095c\u0915 बंद है।']]) {
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Pieces', title, content: pieces(said) });
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Pieces', title: title + ' whole', content: said });
+      }
+      const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Pieces&q=${encodeURIComponent(q)}`)).json.notes;
+      for (const [word, title] of [['чайка', 'Gulls'], ['夜が', 'Port'], ['한국', 'Tide'], ['\u0938\u095c\u0915', 'Road']]) for (const typed of [word, pieces(word)]) {
+        const got = await find(typed);
+        assert.deepEqual(got.map((n) => n.title).sort(), [title, title + ' whole'], `${word}, typed in ${typed.length} signs`);
+        for (const n of got) assert.equal(n.match.text.slice(n.match.start, n.match.end), n.title === title ? pieces(word) : word, 'as it was written');
+      }
+      assert.equal((await find('чаика')).length, 0, 'another letter is another word');
+    });
+
     await check('notes that say it as typed come before the others, and are quoted where they say it', async () => {
       const filler = 'A lamp, and a bridge far from it: café, “signs” – and more of them. '.repeat(30);
       for (const [title, content] of [['One', `lamp ${filler}`.repeat(3)], ['Two', `${filler}The lamp on the bridge was out. ${filler}`], ['Three', `${filler.replaceAll('lamp', 'light')}Here is a lamp. ${'x '.repeat(80)} on and on. ${'x '.repeat(80)} the lamp, on that bridge.`]])
@@ -227,6 +242,25 @@ async function run() {
       assert.match((await find('the whale'))[0].match.text, /the white whale/, 'a word that is everywhere does not hide the other');
       assert.equal(quoted((await find('harbour'))[0]), 'harbour', 'after two long runs without a space');
       assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
+    });
+
+    await check('what a note says is quoted from the note, and its front matter only where the words stand nowhere else', async () => {
+      const front = '---\ncreated: 2025-01-04\ntags: [january, water]\nsource: https://example.org/pond\n---\n';
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Fronted', title: 'Pond', content: front + 'The pond froze in January.\n' });
+      await apiJson(base, 'POST', '/api/notes/file', { folder: 'Fronted', title: 'Étang', content: front + 'L’étang a gelé en January.\n' });
+      for (const [q, title, text, said] of [
+        ['january', 'Pond', 'The pond froze in January.', 'January'],
+        ['froze', 'Pond', 'The pond froze in January.', 'froze'],
+        ['gele', 'Étang', 'L’étang a gelé en January.', 'gelé'],
+        ['example.org', 'Pond', 'source: https://example.org/pond', 'example.org'],
+      ]) {
+        const { notes } = (await apiJson(base, 'GET', `/api/notes/list?folder=Fronted&q=${encodeURIComponent(q)}`)).json;
+        const { match } = notes.find((n) => n.title === title);
+        assert.equal(match.text.trim(), text, q);
+        assert.equal(match.text.slice(match.start, match.end), said, q);
+        const { results } = (await apiJson(base, 'GET', `/api/notes/search?folder=Fronted&q=${encodeURIComponent(q)}`)).json;
+        assert.equal(results.find((n) => n.title === title).snippet.trim(), text.replace(said, `[[${said}]]`), q);
+      }
     });
 
     await check('in a long note the words are found as quickly as in a short one, also where two pieces of it meet', async () => {
@@ -315,6 +349,118 @@ async function run() {
       assert.equal(rest.status, 200);
       const back = await apiJson(base, 'GET', '/api/notes/file?path=' + encodeURIComponent('Work/Sea Charts.md'));
       assert.equal(back.status, 200);
+
+      // Another note has the name by now: the old one comes back beside it, as private as it was, and nothing is lost.
+      const notesDir = path.join(tmpArchive, 'memory', 'notes');
+      const has = (rel) => fs.readFileSync(path.join(notesDir, ...rel.split('/')), 'utf8');
+      const open = async (rel) => (await apiJson(base, 'GET', '/api/notes/file?path=' + encodeURIComponent(rel))).json.note.allowAgents;
+      const write = async (rel, content) => assert.equal((await apiJson(base, 'POST', '/api/notes/file', { path: rel, content })).status, 201);
+      const drop = async (rel) => (await apiJson(base, 'POST', '/api/notes/trash', { path: rel })).json.trashed.id;
+      const putBack = (id) => apiJson(base, 'POST', '/api/notes/trash/restore', { id });
+      await write('Plans/Ideas.md', 'The first ideas.\n');
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:Plans/Ideas.md', excluded: true });
+      const first = await drop('Plans/Ideas.md');
+      await write('Plans/Ideas.md', 'Other ideas.\n');
+      const beside = await putBack(first);
+      assert.deepEqual([beside.status, beside.json.restored?.path], [200, 'Plans/Ideas 2.md']);
+      assert.deepEqual([has('Plans/Ideas.md'), has('Plans/Ideas 2.md')], ['Other ideas.\n', 'The first ideas.\n']);
+      assert.equal(await open('Plans/Ideas 2.md'), false, 'a private note came back open to agents');
+      // The same words twice are not wanted.
+      const second = await drop('Plans/Ideas 2.md');
+      await write('Plans/Ideas 2.md', 'The first ideas.\n');
+      const same = await putBack(second);
+      assert.equal(same.status, 409);
+      assert.match(same.json.error, /“Ideas 2” is there already, word for word\./);
+      // A folder, with what is private in it.
+      await write('Barn 1.0/Shut/Key.md', 'Under the stone.\n');
+      await write('Barn 1.0/Tools.md', 'Spade.\n');
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note-folder:Barn 1.0/Shut', excluded: true });
+      const barn = await drop('Barn 1.0');
+      await write('Barn 1.0/New.md', 'Rake.\n');
+      assert.equal((await putBack(barn)).json.restored?.path, 'Barn 1.0 2');
+      assert.equal(has('Barn 1.0 2/Shut/Key.md'), 'Under the stone.\n');
+      assert.deepEqual([await open('Barn 1.0 2/Tools.md'), await open('Barn 1.0 2/Shut/Key.md')], [true, false]);
+      // A permission left by something that had the new name before is not for what comes back under it.
+      const access = async (folder, allowAgents) => assert.equal((await apiJson(base, 'PUT', '/api/notes/privacy', { folder, allowAgents })).status, 200);
+      const allowed = async () => (await apiJson(base, 'GET', '/api/notes/privacy')).json.allow || [];
+      await write('Shed 2/Shut/Old.md', 'Anybody may read this.\n');
+      await access('Shed 2', false);
+      await access('Shed 2/Shut', true);
+      await drop('Shed 2');
+      await write('Shed/Shut/Secret.md', 'Nobody else.\n');
+      await access('Shed', false);
+      const shed = await drop('Shed');
+      await write('Shed/Other.md', 'Another shed.\n');
+      assert.equal((await putBack(shed)).json.restored?.path, 'Shed 2');
+      assert.equal(await open('Shed 2/Shut/Secret.md'), false, 'an old permission opened a private note that came back');
+      assert.ok(!JSON.stringify(await allowed()).includes('Shed 2'), JSON.stringify(await allowed()));
+      // Nor is what you allow to the one that has its name now.
+      await write('Loft/Diary.md', 'Mine.\n');
+      await write('Loft/Box/Letters.md', 'Mine too.\n');
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:Loft/Diary.md', excluded: true });
+      await access('Loft/Box', false);
+      const diary = await drop('Loft/Diary.md');
+      await write('Loft/Diary.md', 'For everybody.\n');
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:Loft/Diary.md', excluded: false });
+      assert.equal(await open('Loft/Diary.md'), true);
+      assert.equal((await putBack(diary)).json.restored?.path, 'Loft/Diary 2.md');
+      assert.deepEqual([await open('Loft/Diary.md'), await open('Loft/Diary 2.md')], [true, false], 'the old diary is as open as the new one');
+      const loft = await drop('Loft');
+      await write('Loft/Box/New.md', 'A new box.\n');
+      await access('Loft/Box', true);
+      assert.equal((await putBack(loft)).json.restored?.path, 'Loft 2');
+      assert.deepEqual([await open('Loft/Box/New.md'), await open('Loft 2/Box/Letters.md'), await open('Loft 2/Diary 2.md'), await open('Loft 2/Diary.md')], [true, false, false, true]);
+      // The same when its own name is free again by then.
+      const comes = async (id, to) => assert.equal((await putBack(id)).json.restored?.path, to), only = (rel, excluded) => apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:' + rel, excluded });
+      await write('Mill/Diary.md', 'Mine.\n');
+      await only('Mill/Diary.md', true);
+      const mine = await drop('Mill/Diary.md');
+      await write('Mill/Diary.md', 'For everybody.\n');
+      await only('Mill/Diary.md', false);
+      await drop('Mill/Diary.md');
+      await comes(mine, 'Mill/Diary.md');
+      assert.equal(await open('Mill/Diary.md'), false, 'what was allowed to another of its name opened it');
+      await write('Keep/Shut/Secret.md', 'Nobody else.\n');
+      await write('Keep/Shown.md', 'Anybody.\n');
+      await access('Keep', false);
+      await apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:Keep/Shown.md', allow: true });
+      assert.equal(await open('Keep/Shown.md'), true);
+      const keep = await drop('Keep');
+      await write('Keep/Shut/Public.md', 'Anybody.\n');
+      await access('Keep/Shut', true);
+      await drop('Keep');
+      await comes(keep, 'Keep');
+      assert.deepEqual([await open('Keep/Shut/Secret.md'), await open('Keep/Shown.md')], [false, true], 'a folder does not come back as it was');
+      // And when the folder it was in has been opened, or it is put elsewhere.
+      const secret = await drop('Keep/Shut/Secret.md');
+      await access('Keep', true);
+      await comes(secret, 'Keep/Shut/Secret.md');
+      assert.equal(await open('Keep/Shut/Secret.md'), false, 'its folder was opened while it was away');
+      const again = await drop('Keep/Shut/Secret.md');
+      assert.equal((await apiJson(base, 'POST', '/api/notes/trash/restore', { id: again, targetPath: 'Mill/Secret.md' })).json.restored?.path, 'Mill/Secret.md');
+      assert.equal(await open('Mill/Secret.md'), false, 'put elsewhere, it is open');
+      // Agents could read it, and then its folder became private: what is allowed to the next of its name is for that one alone.
+      await write('Yard/Plan.md', 'Mine.\n');
+      await write('Yard/Shown.md', 'Anybody.\n');
+      const plan = await drop('Yard/Plan.md'), allow = (rel) => apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:' + rel, allow: true });
+      await access('Yard', false);
+      await write('Yard/Plan.md', 'Another.\n');
+      await allow('Yard/Plan.md');
+      await allow('Yard/Shown.md');
+      const shown = await drop('Yard/Shown.md');
+      await drop('Yard/Plan.md');
+      await comes(plan, 'Yard/Plan.md');
+      await comes(shown, 'Yard/Shown.md');
+      assert.deepEqual([await open('Yard/Plan.md'), await open('Yard/Shown.md')], [false, true], 'a rule went to another note of the same name');
+      // Private by its own rule and by its folder's: opening the folder opens neither of the two.
+      await write('Nook/Diary.md', 'Mine.\n');
+      await only('Nook/Diary.md', true);
+      await access('Nook', false);
+      const nook = await drop('Nook/Diary.md');
+      await write('Nook/Diary.md', 'Another.\n');
+      await comes(nook, 'Nook/Diary 2.md');
+      await access('Nook', true);
+      assert.deepEqual([await open('Nook/Diary.md'), await open('Nook/Diary 2.md')], [false, false]);
 
       // Traversal & wrong HTTP method
       const trav = await apiJson(base, 'GET', '/api/notes/file?path=..%2F..%2Fstate.json');
