@@ -117,8 +117,8 @@ function unitOf(text) {
   const word = m[1].toLowerCase();
   const unit = UNITS.find((u) => word === u || word === `${u}s` || (u.length > 5 && Math.abs(word.length - u.length) <= 1 && word[0] === u[0] && likeness(word, u) >= 0.6));
   if (!unit) return null;
-  // "CHAPTER I. Of the Bridge" and "Chapter I — Of the Bridge" say the title in the same line.
-  const said = /^([\p{L}\p{N}|!-]{1,12})\s*(?:[.:]\s+|\s?[—–]\s*|\s-\s*)(\p{Lu}.{2,})$/u.exec(m[2]), titled = said && (isNumbered(said[1]) || /^\p{Lu}{1,2}$/u.test(said[1]));
+  // "CHAPTER I. Of the Bridge", "CHAPTER I. — OF THE BRIDGE", and 'CHAPTER III: "THE WINTER"' say the title in the same line.
+  const said = /^([\p{L}\p{N}|!-]{1,12})\s*(?:[.:]\s*[—–-]\s*|[.:]\s+|\s?[—–]\s*|\s-\s*)(["'“‘]?\p{Lu}.{2,})$/u.exec(m[2]), titled = said && (isNumbered(said[1]) || /^\p{Lu}{1,2}$/u.test(said[1]));
   if (!titled && m[2].length > 40) return null;
   return { unit: unit[0].toUpperCase() + unit.slice(1), many: word.endsWith('s') && word !== unit, number: titled ? said[1] : m[2], title: titled ? said[2] : '' };
 }
@@ -299,18 +299,27 @@ export function readScan(pages, pdfLabels) {
       title = [label ? f.u?.title : f.u?.title && f.row.text, ...under.map((x) => x.text)].filter(Boolean).join(' ').replace(/(\p{L})- (?=\p{Ll})/gu, '$1');
     } else title = f.row.text;
     for (const row of taken) mark(row, depth + 1, taken);   // "CHAPTER V." and its title are one heading
-    title = title.replace(/^[^\p{L}\p{N}("'‘“]+|[\s.,:;*^'"]+$/gu, '').slice(0, 160);
+    title = title
+      .replace(/^[^\p{L}\p{N}("'‘“]+|[\s.,:;*^]+$/gu, '')
+      .replace(/^([“"‘'])(.+?)[”"’']$/u, '$2')
+      .replace(/^[^\p{L}\p{N}("'‘“]+|[\s.,:;*^'"]+$/gu, '')
+      .slice(0, 160);
     openings.push({ page: pages[f.i].page, line: f.row.lines[0], label, title: title || label || f.row.text, depth, rows: taken, chapter: !f.known });
   }
-  const noWord = (w, i) => { const bare = w.replace(/[^\p{L}\p{N}]+/gu, ''); return !/\p{L}{2}/u.test(bare) || /^[[(]|\d/.test(w) || isLabel(bare, i) || Boolean(isRoman(bare)); };
+  const noWord = (w, i, keepFirst = '') => {
+    const bare = w.replace(/[^\p{L}\p{N}]+/gu, '');
+    if (keepFirst && bare.toLowerCase() === keepFirst) return false;
+    return !/\p{L}{2}/u.test(bare) || /^[[(]|\d/.test(w) || isLabel(bare, i) || Boolean(isRoman(bare));
+  };
   openings.forEach((o, k) => {
     // The title was read once, over the chapter, and once more on every other page of it: what most of them say is right.
     // Unless the contents say it as it stands: a head can be misread the same way every time.
     const said = new Map(), own = lettersOf(o.title);
+    const leadWord = /^\p{L}(?=\s)/u.exec(o.title)?.[0]?.toLowerCase() || '';
     const borneOut = rows.slice(0, openings.find((x) => x.chapter)?.page - 1 || 0).some((r) => r.some((row) => row.letters === own && !o.rows.has(row)));
     for (let i = o.page; i < (openings[k + 1]?.page ?? pages.length + 1) - 1; i++) {
       const words = (rows[i].head?.text || '').split(' ');
-      while (words.length && noWord(words[0], i)) words.shift();
+      while (words.length && noWord(words[0], i, leadWord)) words.shift();
       while (words.length && noWord(words.at(-1), i)) words.pop();
       const text = words.join(' ').replace(/[\s.,:;*^'"]+$/, ''), letters = lettersOf(text);
       if (letters && (likeness(letters, own) >= 0.7 || oneOff(letters, own)) && Math.abs(letters.length - own.length) <= Math.max(1, own.length * 0.1)) said.set(letters, { text, n: (said.get(letters)?.n || 0) + 1 });
