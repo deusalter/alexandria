@@ -521,7 +521,7 @@ function setFocusNode(i) { if (hasAlone() || i !== focusNode) syncFocus(); }
 
 // ------------------------------------------------------------------ dust (decoration)
 const noise = createNoise3D(mulberry(SEED * 7919));
-const DUSTN = Math.round(clamp(Wc * Hc / 2200, 500, 1600));
+const DUSTN = Math.round(clamp(Wc * Hc / 2200, 500, 1600)) * (N ? 1 : 6);   // with no book yet it is all there is, and lies in clouds
 const dust = new Float32Array(DUSTN * 3), drand = mulberry(4242);
 // dust gathers in slow clouds (a low-frequency noise mask) so the sea has weather, not dirt
 function respawn(k, t = 0) {
@@ -530,7 +530,7 @@ function respawn(k, t = 0) {
   for (let tries = 0; tries < 12; tries++) {
     x = cam.x + (drand() * 2 - 1) * hw; y = cam.y + (drand() * 2 - 1) * hh;
     const m = noise(x / 520, y / 520, 50 + t * 0.006) * 0.75 + noise(x / 170, y / 170, 90) * 0.25;
-    if (m > 0.18 + drand() * 0.35) break;
+    if (m > (N ? 0.18 : 0.44) + drand() * (N ? 0.35 : 0.16)) break;
   }
   dust[3 * k] = x; dust[3 * k + 1] = y; dust[3 * k + 2] = drand();
 }
@@ -2115,7 +2115,7 @@ function frame(now, dt, wind) {
     for (const ni of mNodes) { const s = sizeOf(ni, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[ni], Y[ni]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
   const flowGF = flowGain();
-  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
+  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
@@ -3315,7 +3315,7 @@ function isBusy() {
 
 const sched = createRest({
   busy: isBusy,
-  hasDecor: () => state.deco && !REDUCED && N > 0,
+  hasDecor: () => state.deco && !REDUCED,
   keepWind: () => state.ambient,
   onResize: handleResize,
   onShow: () => { labelPlan = []; lastDeclutter = 0; },
