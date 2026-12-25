@@ -299,6 +299,7 @@ export function mount(host, route, ctx) {
     const a = e.target.closest?.('.fnref'); if (!a) return; e.preventDefault();
     const P = flow.active, it = P?.items.right.find((x) => x.kind === 'book' && x.id === a.dataset.note), el = it?.el || P?.notes.get(a.dataset.note); if (!el) return;
     if (it) { it.open = true; flow.settle(P); } else el.scrollIntoView({ block: 'nearest' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    ctx.announce?.('Note ' + ([...el.querySelectorAll('.fpara')].map((p) => p.textContent).join(' ') || el.textContent));   // the flash says nothing to who does not see it
   });
 
   // ---- what stays while you read ----
@@ -349,6 +350,7 @@ export function mount(host, route, ctx) {
     if (mv && !e.altKey) { if (e.shiftKey && k !== ' ') return; done(); away(true); if (flow.type.turned) passage.letGo(); return turned(flow.rtl && /^Arrow(Left|Right)$/.test(k) ? -mv : mv); }
     if (!flow.type.turned && !e.shiftKey && !e.altKey && (k === 'ArrowDown' || k === 'ArrowUp')) { done(); away(true); scroller.scrollBy({ top: (k === 'ArrowDown' ? 2 : -2) * flow.geo.line }); return; }
     if ((k === 'Home' || k === 'End') && !e.shiftKey) { done(); if (flow.type.turned) passage.letGo(); flow.edge(k === 'End'); return; }
+    if (e.shiftKey && (low === 'j' || low === 'k')) { done(); passage.choose(low === 'j' ? 1 : -1, true); return; }
     if (letters[low] && !e.shiftKey) { done(); if (!e.repeat || low === 'j' || low === 'k') letters[low](); }   // a key held down goes through sentences, and marks one once
   }
   let rolled = 0, rolledAt = 0;
