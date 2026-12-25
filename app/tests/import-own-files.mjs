@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { getBackupSettings, updateBackupSettings } from '../server/export/backup.mjs';
 import { closeImportQueue, getImportQueue } from '../server/import/queue.mjs';
-import { listTrash, restoreTrash } from '../server/notes/store.mjs';
+import { createNote, listTrash, restoreTrash, trashPath } from '../server/notes/store.mjs';
 import { createRunner } from './ui-harness.mjs';
 
 const { check, finish } = createRunner();
@@ -80,6 +80,37 @@ try {
     assert.deepEqual((await listTrash(dir)).items, []);
     await assert.rejects(restoreTrash(dir, 'tr-1'), (e) => e.statusCode === 404);
     assert.ok(await there(page) && await there(beside));
+  });
+
+  await check('nor a link further in; and every line of the list stays when a note is thrown away', async () => {
+    const away = path.join(root, 'loft'), dir = path.join(root, 'nine'), at = (...p) => path.join(dir, 'trash', 'notes', ...p), list = at('manifest.jsonl');
+    const page = await put(path.join(away, 'a.md'), book('Loft'));
+    for (const id of ['tr-1', 'tr-2']) await fs.mkdir(at(id), { recursive: true });
+    await fs.symlink(away, at('tr-1', 'sub'), 'junction');
+    await fs.symlink(away, at('tr-2', 'Folder'), 'junction');
+    await put(list, [{ id: 'tr-1', originalPath: 'a.md', trashRelPath: 'tr-1/sub/a.md', isDir: false }, { id: 'tr-2', originalPath: 'Folder', trashRelPath: 'tr-2/Folder', isDir: true }].map((l) => JSON.stringify(l) + '\n').join(''));
+    await createNote(dir, { path: 'Own.md', content: 'Mine.\n' });
+    await trashPath(dir, 'Own.md');
+    assert.deepEqual((await listTrash(dir)).items.map((i) => i.originalPath), ['Own.md']);
+    for (const id of ['tr-1', 'tr-2']) await assert.rejects(restoreTrash(dir, id), (e) => e.statusCode === 404);
+    assert.equal((await fs.readFile(list, 'utf8')).trim().split('\n').length, 3);
+    assert.ok(await there(page));
+  });
+
+  await check('a trash and a queue that you keep on another disk work as before', async () => {
+    const disk = path.join(root, 'disk'), dir = path.join(root, 'ten');
+    await put(path.join(disk, 'app', 'import-staging', 'imp-1.md'), book('Quay'));
+    await fs.mkdir(path.join(disk, 'trash'), { recursive: true });
+    await fs.mkdir(dir, { recursive: true });
+    await fs.symlink(path.join(disk, 'app'), path.join(dir, '.alexandria'), 'junction');
+    await fs.symlink(path.join(disk, 'trash'), path.join(dir, 'trash'), 'junction');
+    const { books } = await opened('ten', () => [{ id: 'imp-1', filename: 'quay.md', stagedPath: '.alexandria/import-staging/imp-1.md' }]);
+    assert.deepEqual(books, ['w-quay']);
+    for (const n of ['One', 'Two']) { await createNote(dir, { path: `${n}.md`, content: `${n}.\n` }); await trashPath(dir, `${n}.md`); }
+    const { items } = await listTrash(dir);
+    assert.deepEqual(items.map((i) => i.originalPath), ['Two.md', 'One.md']);
+    await restoreTrash(dir, items[1].id);
+    assert.match(await fs.readFile(path.join(dir, 'memory', 'notes', 'One.md'), 'utf8'), /One/);
   });
 
   await check('a book that came before the app was closed is not called missing', async () => {
