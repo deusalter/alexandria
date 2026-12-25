@@ -799,6 +799,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         unlistedChapters,
         name: null,
         auto: true,
+        once: !isNewSitting,
         now,
       });
     }
@@ -1077,7 +1078,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       revs,
       words: totalWords,
       orderRev: orderRevOf(updatedMeta),
-      ...(createdVersion ? { version: createdVersion } : {}),
+      ...(createdVersion && !createdVersion.there ? { version: createdVersion } : {}),
     };
   });
 }

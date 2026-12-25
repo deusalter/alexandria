@@ -582,6 +582,20 @@ async function run() {
       const verse = Array.from({ length: 300 }, (_, i) => String.fromCodePoint(0x4e00 + i * 7)).join('');
       await kept('02', verse, undefined, 'a letter is no reason for a version');
       await kept('02', '月', verse, 'a short chapter in Chinese typed over was not kept');
+      // A longer text has every sign of the one it takes the place of.
+      const other = [...verse].filter((_, i) => i % 2).join(''),
+        signs = [...other].reverse().join('');
+      await kept('02', other, undefined, 'a sign is no reason for a version');
+      await kept('02', signs + signs, other, 'the same signs in another order are another text');
+      const versions = async () => (await api(srv.baseUrl, 'GET', `${place}/versions`)).json.length;
+      const poem = 'The tide went out at four,\nand left the lamp, the net, the door,\nand one white shell upon the shore.';
+      await save('02', poem);
+      await kept('02', 'Tomorrow, then.', poem, 'four lines written over were not kept');
+      // Undo and Redo.
+      await save('02', poem);
+      const before = await versions();
+      for (let i = 0; i < 3; i++) await save('02', 'Tomorrow, then.'), await save('02', poem);
+      assert.equal(await versions(), before, 'the same texts are kept again and again');
     });
 
     // 6. Automatic versions (sitting, 30-min idle, >200 word drop), deduplication, named versions, restore
