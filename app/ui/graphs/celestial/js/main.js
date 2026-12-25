@@ -1277,7 +1277,7 @@ canvas.addEventListener('wheel', (e) => {
   targetLogS = Math.max(wheelGesture.startLogS - maxGesture, Math.min(wheelGesture.startLogS + maxGesture, targetLogS));
   cam.logST = targetLogS;
   let ax = e.clientX, ay = e.clientY;
-  if (dy < 0 && zl > 0.8 && !nearStar(e.clientX, e.clientY, 70)) {
+  if (dy < 0 && zl > 0.8 && !nearStar(e.clientX, e.clientY, 70) && !river.near(e.clientX, e.clientY, 120)) {
     // over empty sky, lean the zoom towards the nearest bright stars so it never dives into a void
     let best = -1, bd = Infinity; const tm = thetaMax() - 0.08;
     for (let i = 0; i < n; i++) { if (rankOf[i] > 700 || sth[i] > tm || !epochVis(i)) continue; const d = (sx[i] - ax) ** 2 + (sy[i] - ay) ** 2; if (d < bd) { bd = d; best = i; } }
@@ -1288,9 +1288,10 @@ canvas.addEventListener('wheel', (e) => {
     const top10 = new Float64Array(10);
     let cnt = 0, minIdx = 0, minVal = Infinity;
     const tm = thetaMax() - 0.05, m = 24, cx = e.clientX, cy = e.clientY;
-    for (let i = 0; i < n; i++) {
-      if (sth[i] > tm || !epochVis(i)) continue;
-      const dx = sx[i] - ax, dy_ = sy[i] - ay;
+    for (let i = 0, all = n + river.count; i < all; i++) {   // your notes are stars as well
+      const own = i - n;
+      if (own < 0 ? sth[i] > tm || !epochVis(i) : !river.seen[own]) continue;
+      const dx = (own < 0 ? sx[i] : river.x[own]) - ax, dy_ = (own < 0 ? sy[i] : river.y[own]) - ay;
       const fx = dx > 0 ? (W - m - cx) / dx : dx < 0 ? (m - cx) / dx : 1e9;
       const fy = dy_ > 0 ? (H - m - cy) / dy_ : dy_ < 0 ? (m - cy) / dy_ : 1e9;
       const f = fx < fy ? fx : fy;
@@ -1310,6 +1311,8 @@ canvas.addEventListener('wheel', (e) => {
   }
   cam.anchor = { sx: e.clientX, sy: e.clientY, w: unproject(ax, ay) };
 }, { passive: false });
+// Your notes as they stand in the window (yours.js).
+const river = { count: 0, x: [], y: [], seen: [], near(x, y, far) { for (let k = 0; k < this.count; k++) if (this.seen[k] && (this.x[k] - x) ** 2 + (this.y[k] - y) ** 2 < far * far) return true; return false; } };
 let hoverTimer = 0, hoverCand = -1;
 let pointer = { x: -1, y: -1, near: false };
 function hoverAt(x, y) {
@@ -1629,7 +1632,7 @@ function getCharSprite(ch, canonFont, canonFs, fgFull, haloFull, haloW) {
   const key = `${canonFont}|${fgFull}|${haloFull || ''}|${haloW}|${ch}`;
   let sp = charSpriteCache.get(key);
   if (sp) return sp;
-  if (charSpriteCache.size > 900) charSpriteCache.clear();
+  if (charSpriteCache.size > 2400) charSpriteCache.clear();
   const w = measure(canonFont, ch);
   const pad = Math.ceil(haloW + 3);
   const asc = Math.ceil(canonFs * 1.05) + pad;
@@ -1750,17 +1753,19 @@ function arcGlyphBoxes(L, fs, pad = 3, bridge = true) {
 }
 // Draw an arc of text using pre-rendered canonical-size glyph sprites (zero per-frame DirectWrite rasterization)
 const CLEAR = 'rgba(0,0,0,0)';
+// A letter is kept near the size it is shown at: one made much larger is ragged once it is small.
+const SHEETS = [11, 14, 18, 23, 28], sheetFor = (fs) => SHEETS.find((s) => s >= fs) || 28;
 /** On a composed sky that would not let a name be read: a firm halo behind all of its letters first, then the letters. */
 function firmly(draw, L, halo, ink, alpha) { if (!halo || !made?.letters.firm) return false; draw(L, made.col.halo + '1)', CLEAR, alpha, 6); draw(L, null, ink, alpha); return true; }
 function arcDraw(L, haloFull = null, fgFull = null, alpha = 1, wide = 0) {
   if (alpha < 0.015 || (!wide && firmly(arcDraw, L, haloFull, fgFull || ctx.fillStyle, alpha))) return;
   const isItalic = L.font.startsWith('italic');
-  const canonFs = isItalic ? 18 : 28;
+  const canonFs = sheetFor(L.fs);
   const family = L.font.slice(L.font.indexOf('px ') + 3);
   const canonFont = `${isItalic ? 'italic ' : ''}${canonFs}px ${family}`;
   const sc = L.fs / canonFs;
   const fg = fgFull || ctx.fillStyle;
-  const haloW = wide ? Math.round(wide / sc) : isItalic ? 3.2 : 4.2;
+  const haloW = wide ? Math.round(wide / sc) : Math.max(2.2 / sc, canonFs * (isItalic ? 0.18 : 0.15));
   ctx.globalAlpha = Math.min(1, alpha);
   for (const [ch, x, y, rot, w] of L.out) {
     if (ch === ' ') continue;
@@ -1821,6 +1826,15 @@ const COL_LOOK = {
   vellum: { name: 'rgba(148,34,20,', star: COL[1].star, greek: 'rgba(148,34,20,', grid: 'rgba(92,58,32,', ecl: 'rgba(152,52,24,', halo: 'rgba(242,229,198,' },
   boreal: { name: 'rgba(226,244,236,', star: COL[0].star, greek: 'rgba(196,236,230,', grid: 'rgba(136,206,204,', ecl: 'rgba(194,218,164,', halo: 'rgba(8,36,46,' },
 };
+// The name of a constellation has something of the colour of its figure, so that one can be told by the other.
+const NAME_INKS = PAL.map((p, day) => p.wash.map((w) => {
+  const light = day ? w.map((d) => Math.exp(-3.4 * d)) : w, most = Math.max(...light), name = COL[day].name.match(/\d+/g).map(Number);
+  let ink = light.map((v, k) => name[k] * (day ? 0.5 : 0.42) + (day ? 118 * v / most * 0.5 : 255 * (0.35 + 0.65 * v / most) * 0.58));
+  const shines = ink[0] * 0.3 + ink[1] * 0.59 + ink[2] * 0.11;   // a dark hue is lifted, or its name could not be read at night
+  if (!day && shines < 196) ink = ink.map((v) => v + (255 - v) * (196 - shines) / (255 - shines));
+  return `rgba(${ink.map(Math.round).join(',')},`;
+}));
+const nameInk = (cl, c) => (cl === COL[st.theme] ? NAME_INKS[st.theme][c % 8] : cl.name);
 function overlayColors() {
   if (made) return made.col;
   const tn = arrNow().ink && arrNow().ink.tint;
@@ -1847,6 +1861,7 @@ function figAt(c, w, useBase = false) {
 // across idle rotation, panel resizes, reduced motion, stepBack, revert, and Hold U).
 // Where an agent has painted the figures they are no lines but colour, and a name across one cannot be read: it looks further round, and
 // one that finds no quiet ground waits for the opera glass.
+const OTHERS_MAX = 0.2;      // and the part that may lie on the figure of another: it would be taken for that one's name
 const ACROSS_MAX = 0.08;     // the part of its letters that may touch a painted figure
 function nameTrack(text, fs, isPole = false) {
   if (text.length > 18) return fs * 0.14;
@@ -1968,7 +1983,7 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
         if (L.span > spanMax) continue;
         const gbs = arcGlyphBoxes(L, fs, padBox, true);
         if (hitsPlaced(gbs)) continue;
-        let cost = 0, across = 0;
+        let cost = 0, across = 0, others = 0;
         for (const [, x, y, rot] of L.out) {
           const gx = x + Math.sin(rot) * fs * 0.35;
           const gy = y - Math.cos(rot) * fs * 0.35;
@@ -1977,10 +1992,11 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
           const eclZ = Math.abs(eqToEcl(w)[2]);
           const eclLim = 0.048;
           if (eclZ < eclLim) cost += 10.0 * (1 - eclZ / eclLim);
-          let on = 0; for (const k of near(w)) { const f = figAt(k, w, canonical); on = Math.max(on, f); if (f > 0.2) cost += (k === c ? 8 : 12) * Math.min(1, (f - 0.2) * 3); }
+          let on = 0, other = 0; for (const k of near(w)) { const f = figAt(k, w, canonical); on = Math.max(on, f); if (k !== c) other = Math.max(other, f); if (f > 0.2) cost += (k === c ? 8 : 12) * Math.min(1, (f - 0.2) * 3); }
           if (on > 0.2) across++;
+          if (other > 0.2) others++;
         }
-        if (made && across > L.out.length * ACROSS_MAX) continue;
+        if (made && across > L.out.length * ACROSS_MAX || others > L.out.length * OTHERS_MAX) continue;
         cost = cost / L.out.length + Math.abs(kr - 1.0) * 0.6 + Math.abs(da) * 1.8 + (side < 0 ? 0.18 : 0);
         if (!best || cost < best.cost) best = { cost, side, kr, Rl, da, flip: curFlip, gbs };
       }
@@ -2039,10 +2055,10 @@ function ptSegD2(px, py, x0, y0, x1, y1) {
   const dx = px - (x0 + vx * t), dy = py - (y0 + vy * t);
   return dx * dx + dy * dy;
 }
-const bookNames = [];   // where the names of the books stand, letter by letter: your folders are named beside them
+const titles = { boxes: [], turn: 0, said: '' };   // where the names of the books stand, letter by letter: your folders are named beside them
 let folderNames = [];
 function drawOverlay() {
-  yearLabs.length = 0; bookNames.length = 0;
+  yearLabs.length = 0; titles.boxes.length = 0;
   agentFigSegs.clear();
   agentSealBoxes.length = 0;
   const cl = overlayColors();
@@ -2254,7 +2270,7 @@ function drawOverlay() {
     arcClaim(rimInfo.rimBoxes);
     occClaim(rimInfo.sealBox[0], rimInfo.sealBox[1], rimInfo.sealBox[2], rimInfo.sealBox[3]);
     titleClaim(rimInfo.rimBoxes);
-    titleRects.push(rimInfo.sealBox);
+    titleRects.push(rimInfo.sealBox); titles.boxes.push(...rimInfo.rimBoxes, rimInfo.sealBox);
     for (const b of rimInfo.rimBoxes) rimExclBoxes.push(b);
     rimExclBoxes.push(rimInfo.sealBox);
   }
@@ -2405,10 +2421,10 @@ function drawOverlay() {
       }
     }
     if (!L) continue;
-    arcClaim(gBoxes); bookNames.push(...gBoxes);
+    arcClaim(gBoxes); titles.boxes.push(...gBoxes);
     if (tBoxes) titleClaim(tBoxes);
     const haloN = cl.halo + (alongParallels && !arN ? '0.82)' : '0.88)');
-    const fgN = arN ? agentCss(arN.agent, 1) : cl.name + '1)';
+    const fgN = arN ? agentCss(arN.agent, 1) : nameInk(cl, c) + '1)';
     arcDraw(L, haloN, fgN, arN ? Math.min(1, alpha * 1.1) : alpha);
     // Subtitle first (so the rename seal never crowds it)
     if (zl > 1.0 && zl < 4.5 && !alongParallels && bestRr > 0) {
@@ -2422,9 +2438,9 @@ function drawOverlay() {
         const subL = arcLayout(sub, p.x, p.y, subR, bestMid, f2, 0.55, bestFlip);
         const subB = arcGlyphBoxes(subL, subFs, 4, true);
         if (arcFree(subB)) {
-          arcDraw(subL, cl.halo + '0.90)', arN ? agentCss(arN.agent, 1) : cl.name + '1)', alpha * (arN ? 0.85 : 0.76));
+          arcDraw(subL, cl.halo + '0.90)', arN ? agentCss(arN.agent, 1) : nameInk(cl, c) + '1)', alpha * (arN ? 0.85 : 0.76));
           arcClaim(subB);
-          titleClaim(subB);
+          titleClaim(subB); titles.boxes.push(...subB);
         }
       }
     }
@@ -2440,6 +2456,8 @@ function drawOverlay() {
       }
     }
   }
+
+  { const now = titles.boxes.map((b) => [b[0] >> 2, b[1] >> 2]).join(); if (now !== titles.said) { titles.said = now; titles.turn++; } }
 
   // ---- bundles: between constellations, one engraved band per pair (geometry first; counts checked against occ)
   const bundA = al ? 0 : grow * smooth(0.7, 1.5, zl) * (1 - smooth(3.0, 4.0, zl)) * (st.focusOn > 0.5 ? 0.35 : 1);
@@ -2595,6 +2613,7 @@ function drawOverlay() {
   const greekCanonFont = '16px "GFS Didot"', greekSc = greekFs / 16;
   const greekFg = cl.greek + '1)', greekHalo = cl.halo + '0.78)';
   for (let c = 0; c < C; c++) {
+    if (sky.rho[c] * scale() < 40 * us && c !== st.focusCluster) continue;   // on so small a figure they are specks
     const list = sky.brightest[c];
     for (let b = 0; b < Math.min(greekMax, list.length); b++) {
       const i = list[b]; if (!inView(i)) continue;
@@ -2671,7 +2690,7 @@ function drawOverlay() {
   if (yearLabs.length && !arrNow().order && orderBy === null) {
     const yFs = Math.round(12 * us), fY = `italic ${yFs}px "Old Standard TT"`;
     const yAl = 0.85 * grow * (1 - 0.6 * wNear);
-    for (const [s, x, y, bx] of yearLabs) if (occFree(bx[0], bx[1], bx[2], bx[3]) && !discHits(bx[0], bx[1], bx[2], bx[3])) { drawLabelSprite(s, x, y, fY, yFs, cl.ecl + '1)', made && cl.halo + '0.88)', yAl, made ? 3.2 : 0); occClaim(bx[0], bx[1], bx[2], bx[3]); }
+    for (const [s, x, y, bx] of yearLabs) if (occFree(bx[0], bx[1], bx[2], bx[3]) && !discHits(bx[0], bx[1], bx[2], bx[3])) { drawLabelSprite(s, x, y, fY, yFs, cl.ecl + '1)', cl.halo + '0.88)', yAl, 3.2); occClaim(bx[0], bx[1], bx[2], bx[3]); }
   }
   const gridA = (0.55 + 0.3 * wFar) * grow * (1 - 0.6 * wNear);
   if (gridA > 0.02) {
@@ -3317,7 +3336,7 @@ function drawAsterismLabels(cl, tm, a, occ) {
       }
     }
   }
-  const visible = asterHullCache.filter((item) => item.ar || item.gr.head === focusHead || item.gr.head === hoverHead);
+  const visible = asterHullCache.filter((item) => item.ar || !HOSTED && ( item.gr.head === focusHead || item.gr.head === hoverHead));
   if (!visible.length) return;
   const ordered = visible.sort((x, y) => {
     const px = (x.ar ? 1e6 : 0) + (x.c === st.focusCluster ? 1e5 : 0) + x.gr.members.length;
@@ -4061,7 +4080,7 @@ if (Q.get('arrange')) {
   const steps = Q.get('arrange').split(',').map((x) => x.split(':'));
   setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); if (sched) sched.wake(); }, reduceMotion ? 50 : 2600);
 }
-window.__atlas = { named: () => ({ books: bookNames, folders: folderNames }), names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
+window.__atlas = { named: () => ({ books: titles.boxes, folders: folderNames }), names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
 let lastErr = 0, lastCm = 0, lastZoomedCls = null, lastErrataCls = null;
 let lastScopeT = 0, lastOffT0 = 0, lastOffT1 = 0, lastFT = 0, lastFcT = 0;
 function frame(now, dt, wind) {
@@ -4157,6 +4176,7 @@ function frame(now, dt, wind) {
   updateFocus(dt);
   basis();
   projectAll();
+  if (afterwards && !cam.fly) { const free = afterwards; afterwards = null; freed(free); }
   render();
   drawOverlay();
   mine.frame(dt, wind);
@@ -4187,6 +4207,7 @@ function isBusy() {
   if (Math.abs(cam.logST - cam.logS) > 1e-4) return true;
   if (Math.abs((st.dome ? 1 : 0) - cam.k) > 1e-4) return true;
   if (Math.abs(lastScopeT - cam.scope) > 1e-3) return true;
+  if (HOSTED && (afterwards || Math.abs(st.hostOff[0] - lastOffT0) > 0.2 || Math.abs(st.hostOff[1] - lastOffT1) > 0.2)) return true;
   if (Math.abs(lastOffT0 - cam.off[0]) > 0.2 || Math.abs(lastOffT1 - cam.off[1]) > 0.2) return true;
   if (Math.abs(lastFT - st.focusOn) > 0.003 || Math.abs(lastFcT - st.focusClusterOn) > 0.003) return true;
   if (focusDirty || hoverCand !== st.hover || labelsFading) return true;
@@ -4273,14 +4294,27 @@ function bringPoints(pts, free, around = 0.25) {
   st.hostOff = [free.x + free.w / 2 - W / 2, H / 2 - (free.y + free.h / 2)];
   turnTo(q1, s1, 1.0, 0, st.hostOff.slice());
 }
+// What you have chosen does not stay under the card that tells of it: the sky moves aside, and back when you let go of it.
+let aside = null, afterwards = null;   // afterwards: while the view still travels, this waits
+function freed(free) {
+  hostFree = free;
+  const at = (st.link >= 0 ? [sky.src[st.link], sky.dst[st.link]] : [st.sel]).filter((i) => i >= 0 && sth[i] < thetaMax() - 0.05); if (cam.fly) { afterwards = free; return; } if (!at.length) return;
+  const [ox, oy] = st.hostOff, room = 46, xs = at.map((i) => sx[i] - cam.off[0] + ox), ys = at.map((i) => sy[i] + cam.off[1] - oy);
+  const by = (vs, from, to) => (Math.min(...vs) < from ? from - Math.min(...vs) : Math.max(...vs) > to ? to - Math.max(...vs) : 0);
+  if (xs.some((x) => x < 0 || x > W) || ys.some((y) => y < 0 || y > H)) return;   // you have moved it out of sight yourself
+  const dx = by(xs, free.x + room, free.x + free.w - room), dy = by(ys, free.y + room, free.y + free.h - room); if (!dx && !dy) return;
+  aside = { from: aside && aside.to === st.hostOff ? aside.from : st.hostOff, to: [ox + dx, oy - dy] }; st.hostOff = aside.to;
+}
+function letBack() { if (aside && aside.to === st.hostOff) st.hostOff = aside.from; aside = null; }
 const joinApp = () => mine.join({
   graph: g, sched, pickLink, ink: () => made && [made.letters.ink, made.letters.halo],
-  choose: (i) => { st.sel = i; st.focusCluster = i >= 0 ? comm[i] : -1; setFocus(i); },
-  chooseLink: (e) => { st.link = e; st.focusCluster = -1; setFocus(-1); },
+  freed,
+  choose: (i) => { if (i < 0) letBack(); st.sel = i; st.focusCluster = i >= 0 ? comm[i] : -1; setFocus(i); },
+  chooseLink: (e) => { if (e < 0) letBack(); st.link = e; st.focusCluster = -1; setFocus(-1); },
   light: (set) => { st.lit = set; setFocus(-1); },
   bring: (list, free) => bringPoints(list.map((i) => [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]), free, sky.rho[comm[list[0]]]),
   at(i) { if (i < 0 || i >= n || !epochVis(i)) return null; basis(); const p = project(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], {}); return p.th < thetaMax() - 0.05 && p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H ? [p.x, p.y] : null; },
-  view: () => { if (cam.fly && cam.fly.turn) { const q = cam.fly.q1; return { F: qRot(q, [0, 0, 1]), U: qRot(q, [0, 1, 0]), s: Math.exp(cam.fly.l1), k: cam.fly.k1 ?? cam.k, off: (cam.fly.off1 || cam.off).slice() }; } basis(); return { F: B.F.slice(), U: B.U.slice(), s: scale(), k: cam.k, off: cam.off.slice() }; },
+  view: () => { if (cam.fly && cam.fly.turn) { const q = cam.fly.q1; return { F: qRot(q, [0, 0, 1]), U: qRot(q, [0, 1, 0]), s: Math.exp(cam.fly.l1), k: cam.fly.k1 ?? cam.k, off: (cam.fly.off1 || cam.off).slice() }; } basis(); return { F: B.F.slice(), U: B.U.slice(), s: scale(), k: cam.k, off: (aside && aside.to === st.hostOff ? aside.from : st.hostOff).slice() }; },
   giveBack: (v) => { hostFree = null; st.dome = v.k > 0.5; st.hostOff = v.off ? v.off.slice() : [0, 0]; turnTo(lookUpQ(v.F, v.U), v.s, 1.0, v.k, st.hostOff.slice()); },
   move(dx, dy) { cam.fly = null; cam.anchor = null; basis(); const cx = W / 2 + cam.off[0], cy = H / 2 - cam.off[1]; pin(unproject(cx, cy), cx - dx * W, cy - dy * H); },
   zoom: (times) => zoomBy(Math.log(times)),
@@ -4288,9 +4322,9 @@ const joinApp = () => mine.join({
 });
 basis(); projectAll();
 mine.place(milkyWay({
-  light: () => (made && !made.letters.dark ? made.letters : null), taken: () => bookNames, stand: (names) => { folderNames = names; },
-  sky, project, edge: thetaMax, bring: bringPoints,
-  view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, Math.round(bookNames.reduce((sum, b, i) => sum + b[0] * (i % 7 + 1) + b[1], 0))].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
+  light: () => (made && !made.letters.dark ? made.letters : null),
+  sky, project, edge: thetaMax, bring: bringPoints, taken: () => titles.boxes, stand: (names) => { folderNames = names; }, river,
+  view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, titles.turn].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
 }), { after: canvas, sched });
 if (HOSTED) app = joinApp();
 sched.loop(frame);
