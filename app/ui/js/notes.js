@@ -4,6 +4,7 @@ import { h } from './dom.js';
 import { sayUndo } from './mind/undo.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
+import { dropEntry, keepEntry } from '../reader/unsaved.js';
 
 const url = id => '/api/annotations/' + encodeURIComponent(id);
 const put = res => { const a = res.annotation || res; putNote(a.id, a); return a; };
@@ -106,13 +107,19 @@ export function noteForm({ value = '', label, placeholder = '', rows = 3, cls = 
 }
 
 let keep = null, sends = Promise.resolve();
-const keeper = () => import('../reader/keep.js').then(m => (keep ||= m.makeKeep({ A, api, local: window.localStorage, unsaved: () => dispatchEvent(new Event('ax:unsaved')) })));
+const local = window.localStorage, me = 'left-' + Math.random().toString(36).slice(2), told = () => dispatchEvent(new Event('ax:unsaved'));
+const keeper = () => import('../reader/keep.js').then(m => (keep ||= m.makeKeep({ A, api, local, unsaved: told })));
 const has = (a, fields) => { Object.assign(a, fields); if (A.get(a.id)) putNote(a.id, fields); };
 /** Words you left in a form go into the archive. Until they are there this window keeps them, and unsent.js sends them again. */
 function sendLeft(a, note) {
-  if (!keep) return keeper().then(() => sendLeft(a, note), e => toast(e.message));
+  const words = { textId: a.textId, block: a.target ?? a.block, start: a.start, end: a.end, quote: a.quote, note, ...(a.rev ? { rev: a.rev } : {}) };
+  if (!keep) {
+    // What keeps them has not come yet, and the window may close before it does: they wait as those of a window that is gone.
+    const key = me + ' ' + a.id, stays = keepEntry(local, key, { ...words, id: a.id, from: me, at: Date.now() });
+    return keeper().then(() => { sendLeft(a, note); dropEntry(local, key); }, e => (stays ? told() : toast(e.message)));
+  }
   const was = { note: a.note || '', kind: a.kind }, kind = a.note ? {} : { kind: 'note' }; // a mark becomes a note
-  keep.put(a.id, { textId: a.textId, block: a.target ?? a.block, start: a.start, end: a.end, quote: a.quote, note, ...(a.rev ? { rev: a.rev } : {}) });
+  keep.put(a.id, words);
   has(a, { note, ...kind }); // what is drawn meanwhile shows it
   sends = keep.during(sends.then(async () => {
     try {
@@ -122,7 +129,7 @@ function sendLeft(a, note) {
       has(a, a.note === note ? saved : { rev: saved.rev }); // you may have written more meanwhile
     } catch {
       if (a.note === note) has(a, was); // as the archive has it: by that it is known that yours are still to be sent
-      dispatchEvent(new Event('ax:unsaved'));
+      told();
     }
   }));
 }

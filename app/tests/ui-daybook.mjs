@@ -386,6 +386,23 @@ try {
     await page.waitForFunction(() => document.getElementById('unsent').hidden && !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved-notes')));
     await at('/notes');
     must((await row.locator('.mk-you').textContent()) === 'Compare them again.', 'the list shows older words');
+    // You are quicker than the part of the app that keeps them, and the window closes before it comes.
+    const slow = () => {}, kept = words => page.evaluate(w => Object.entries(localStorage).some(([k, v]) => k.startsWith('alexandria.unsaved-notes') && v.includes(w)), words);
+    for (const [words, leave] of [
+      ['Compare them at once.', () => page.mouse.click(1270, 790)],
+      ['Compare them today.', () => page.evaluate(() => { dispatchEvent(new Event('pagehide')); })],
+    ]) {
+      const before = await note();
+      await page.route('**/reader/keep.js', slow);
+      await write(words);
+      await leave();
+      must(await kept(words), `nothing keeps ${words}`);
+      must((await note()) === before, 'it was there already');
+      await page.unroute('**/reader/keep.js', slow);
+      await at('/notes');
+      await saved(words);
+      await page.waitForFunction(() => !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved-notes')));
+    }
   });
 
   await runner.check('every place you marked stands under Marks, with a note or without one', async () => {
