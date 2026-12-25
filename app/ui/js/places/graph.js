@@ -97,15 +97,19 @@ function load(gid) {
   G.gid = gid;
   const g = GRAPHS[gid];
   host.dataset.graph = gid;
-  veiled(gid);
+  const seen = veiled(gid);
   let rec = G.frames[gid];
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
     while (kept.length >= KEEP) { const id = kept.shift(); G.frames[id].frame.remove(); delete G.frames[id]; hand.graphLeft(id); }
-    const f = h('iframe', { class: 'graph-frame', src: g.url(), title: g.name, tabindex: '-1', 'aria-hidden': 'true' });
+    const f = h('iframe', { class: 'graph-frame', title: g.name, tabindex: '-1', 'aria-hidden': 'true' });
     rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, at: Date.now(), index: [] };
     host.append(f);
     f.addEventListener('load', () => wire(f));
+    // The graph keeps this window busy while it begins, so what you see until then comes first.
+    const begin = () => (f.src = rec.url = g.url());
+    if (seen) seen.then(begin);
+    else begin();
   }
   rec.frame.hidden = false;
   G.frame = rec.frame; G.ready = rec.ready;
@@ -208,10 +212,14 @@ window.addEventListener('message', ev => {
 // ---------- until it is drawn ----------
 /** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
 const firstSight = () => import('../mind/first-sight.js');
+const SOON = 2000; // however slow that is, the graph waits no longer
+const painted = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+/** Settles once that can be seen. */
+const soon = there => Promise.race([there.then(painted, () => {}), new Promise(done => setTimeout(done, SOON))]);
 function atFirst(gid) {
   const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
   const byName = () => waits() && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
-  firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: `last-${gid}` }, src))).then(there => there || byName(), byName);
+  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: `last-${gid}` }, src))).then(there => there || byName(), byName);
 }
 /** Keeps what it looks like now that it is drawn, if it is as it always opens. */
 function keepLook(gid, rec) {
@@ -240,15 +248,16 @@ async function putOn(rec, c) {
     takesOff();
   }
 }
-/** Until the graph stands there, a picture of it does: the one it wears, the last there was, or a sketch in pencil. */
+/** Until the graph stands there, a picture of it does: the one it wears, the last there was, or a sketch in pencil.
+    What there is to wait for until that can be seen, or null. */
 let shown = null; // the one the veil has
 function veiled(gid) {
   const flown = !due(gid) && shown === `plain-${gid}`; // you chose it from its picture, and that is there still
   veil.querySelector('.gv-name').textContent = '';
   veil.querySelector('.gv-sketch')?.remove();
-  if (flown) return;
-  shows(due(gid));
-  if (!due(gid) && !G.frames[gid]?.ready) atFirst(gid);
+  if (flown) return null;
+  const pic = shows(due(gid));
+  return G.frames[gid]?.ready ? null : soon(pic ? pic.decode() : atFirst(gid));
 }
 function shows(c, src) {
   const old = veil.querySelector('.gv-pic'), id = c && (c.plain ? c.id : pictureOf(c));

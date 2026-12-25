@@ -24,14 +24,22 @@ async function open(graph, { light = 'day', still = false, held = true } = {}) {
   page.on('pageerror', e => errors.push(e.message));
   let letIt = () => {};
   const wait = held ? new Promise(done => (letIt = done)) : null;
-  await page.route(/\/graphs\/\w+\/index\.html/, async route => (await wait, route.continue().catch(() => {})));
+  let there = null; // whether something was to be seen when the graph's page was asked for
+  await page.route(/\/graphs\/\w+\/index\.html/, async route => {
+    there ??= page.evaluate(() => !!document.querySelector('.gv-sketch, .gv-pic')).catch(() => false);
+    await wait;
+    route.continue().catch(() => {});
+  });
   await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&light=${light}`);
   await page.evaluate(async g => {
     (await import('/ui/js/store.js')).store.set('graph.mordant', g);
     (await import('/ui/js/router.js')).go('#graph');
   }, graph);
-  return { page, errors, let: letIt, close: () => (letIt(), context.close()) };
+  return { page, errors, let: letIt, first: async () => (await until(() => there), there), close: () => (letIt(), context.close()) };
 }
+const until = async is => {
+  for (let i = 0; i < 300 && !is(); i++) await new Promise(done => setTimeout(done, 50));
+};
 const kept = (graph, light = 'day') => path.join(srv.archiveDir, '.alexandria', 'graph', `${graph}-${light}.jpg`);
 const seen = page => page.evaluate(() => ({ state: document.getElementById('graph-host').dataset.state, name: document.querySelector('.gv-name').textContent, books: [...document.querySelectorAll('.gv-sketch g[data-id] text')].map(t => [...t.children].map(l => l.textContent).join(' ')), picture: !!document.querySelector('.gv-pic') }));
 
@@ -54,6 +62,7 @@ try {
         return inside && (a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top);
       });
       must(apart, `${graph}: the two lie on each other, or outside`);
+      must(await o.first(), `${graph}: its own page, which keeps the window busy, came before the pencil`);
       must(!o.errors.length, o.errors.join('; '));
       await o.close();
     }
