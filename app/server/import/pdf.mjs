@@ -1903,9 +1903,10 @@ const NOTES_HEADING_RE = /^(?:end ?|foot ?)?notes(?: and references)?\.?$/i;
 /**
  * Notes gathered at the end of a chapter or of the book: a row of lines that begin with 1, 2, 3 and so on, for which the
  * text before them has the raised numbers. They are taken out of the text and stand at the word that calls for them. A
- * numbered list has no such numbers, and stays. Where the numbers begin anew in each chapter, each row goes with its own.
+ * numbered list has no such numbers, and is neither in small print nor under "Notes": it stays. So does any row of which it
+ * is not sure whose notes it has. Where the numbers begin anew in each chapter, each row goes with its own.
  */
-function takeEndnotes(pages, documentHyphenWords) {
+function takeEndnotes(pages, bodyFontSize, documentHyphenWords) {
   const lines = pages.flatMap((pg) => pg.lines.map((line) => ({ line, page: pg })));
   const calls = [];
   lines.forEach(({ line, page }, at) => {
@@ -1928,8 +1929,11 @@ function takeEndnotes(pages, documentHyphenWords) {
   };
   const rows = [];
   for (let i = 0; i < lines.length; i++) {
-    if (!beginsAs(lines[i].line, 1)) continue;
+    if (i <= calls[0].at || !beginsAs(lines[i].line, 1)) continue;
     const size = lines[i].line.height;
+    // "Notes" stands over the first row; the next ones may have a chapter's name between them and the row before.
+    const headed = lines.slice(Math.max(0, i - 3), i).some(({ line }) => NOTES_HEADING_RE.test(line.text)) || (rows.length > 0 && rows.at(-1).headed && i - rows.at(-1).end <= 3);
+    if (size > bodyFontSize * 0.93 && !headed) continue;
     const same = (l) => Math.abs(l.height - size) <= size * 0.12;
     const row = [{ n: 1, from: i, own: [i] }];
     let k = i + 1;
@@ -1938,14 +1942,19 @@ function takeEndnotes(pages, documentHyphenWords) {
       const { line } = lines[k];
       const last = lines[k - 1].line;
       if (!same(line)) break;
+      const ended = /[.!?…]["'”’)\]»]*$/.test(last.text);
+      if (line.page !== last.page && ended && !beginsAs(line, row.length + 1)) break; // a page that begins anew
       const close = line.page !== last.page || line.col !== last.col || line.y - last.y < Math.max(step, size * 1.3) * 1.7;
       if (beginsAs(line, row.length + 1)) row.push({ n: row.length + 1, from: k, own: [k] });
       else if (close && !beginsAs(line, 1)) row.at(-1).own.push(k);
       else break;
       if (line.page === last.page && line.y > last.y) step = Math.min(step, line.y - last.y);
     }
+    // The name of the next chapter, right over its row, is not the end of the last note.
+    const own = row.at(-1).own;
+    if (k < lines.length && beginsAs(lines[k].line, 1) && own.length > 1 && /[.!?…]["'”’)\]»]*$/.test(lines[own.at(-2)].line.text) && !/[.!?…]["'”’)\]»]*$/.test(lines[own.at(-1)].line.text)) own.pop();
     if (row.length > 1) {
-      rows.push(row);
+      rows.push(Object.assign(row, { headed, end: k }));
       i = k - 1;
     }
   }
@@ -1953,12 +1962,15 @@ function takeEndnotes(pages, documentHyphenWords) {
   // A row and a chapter belong together when the text calls for nearly all of the row, and it stands before it.
   const fits = (row, own) => own && own[0].at < row[0].from && row.filter(({ n }) => own.some((c) => c.n === n && c.at < row[0].from)).length >= row.length * 0.8 && own.at(-1).n <= row.length + 1;
   const inTurn = rows.length === chapters.length;
-  const free = new Set(chapters);
   const taken = [];
   const gone = new Set();
   rows.forEach((row, i) => {
-    const own = inTurn ? chapters[i] : [...free].filter((c) => fits(row, c)).at(rows.length < chapters.length && rows.length > 1 ? 0 : -1);
-    if (!fits(row, own) || !free.delete(own)) return;
+    // Else a row goes with the one chapter it can belong to, or with the one it stands right after.
+    const could = chapters.filter((c) => fits(row, c));
+    const next = chapters[chapters.indexOf(could.at(-1)) + 1];
+    const alone = could.length === 1 || (next && next[0].at > row[0].from && !rows.some((o) => o !== row && o[0].from > could.at(-1)[0].at && o[0].from < next[0].at));
+    const own = inTurn ? chapters[i] : alone ? could.at(-1) : null;
+    if (!fits(row, own)) return;
     for (const { n, from, own: at } of row) {
       const call = own.find((c) => c.n === n) || own.findLast((c) => c.n < n) || own[0];
       const { line, page } = lines[from];
@@ -3008,7 +3020,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           prevPageLastFn = null;
         }
       }
-      for (const { calledOn, ...note } of takeEndnotes(pages, documentHyphenWords)) {
+      for (const { calledOn, ...note } of takeEndnotes(pages, bodyFontSize, documentHyphenWords)) {
         if (!footnotesByPage.has(calledOn)) footnotesByPage.set(calledOn, []);
         footnotesByPage.get(calledOn).push(note);
       }

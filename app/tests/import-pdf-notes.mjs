@@ -77,6 +77,27 @@ try {
     assert.deepEqual([notes.length, list.every((l) => blocks.some((b) => b.text === l))], [0, true]);
   });
 
+  await runner.check('a numbered contents page and a list in a chapter are no notes, and take none from their chapters', async () => {
+    const list = ['1. The rope is to be dry.', '2. The lamp is to be lit.', '3. The bell is to be heard.'];
+    const contents = [['Contents', LEFT, 60, 16], ...lines(['1. The River', '2. The Bridge', '3. The Island'], 90)];
+    const second = [...chapter('The Bridge', [1, 2, 3]), ...lines(list, 260), ...lines(['The rules were kept for a year.'], 330)];
+    const notes = [['Notes', LEFT, 60, 16], ...small(['River'], 150), ...row(165), ...small(['Bridge'], 225), ...row(240), ...small(['Island'], 300), ...row(315)];
+    const { texts, blocks } = await read(archive, typed([contents, chapter('The River', [1, 2, 3]), second, chapter('The Island', [1, 2, 3]), notes]));
+    for (const name of ['The River', 'The Bridge', 'The Island']) {
+      const text = texts.find((t) => t.title === name);
+      assert.deepEqual([text.footnotes.map((n) => n.paragraphs[0]), at(text)], [whole, words], name);
+    }
+    for (const said of [...list, 'The rules were kept for a year.', 'Bridge', 'Island']) assert.ok(blocks.some((b) => b.text.includes(said)), said);
+  });
+
+  await runner.check('the last note ends before the chapter that comes after it', async () => {
+    const notes = lines([`1. ${ends[0]}`, `2. ${ends[1]}`, 'down in a book of his own.', `3. ${ends[2]}`], 300);
+    const pages = [[...chapter('The River', [1, 2, 3]), ['Notes', LEFT, 280, 12], ...notes], lines(['The Bridge', ...PROSE, 'and thawed.'], 60), lines([...PROSE, 'and thawed.'], 60)];
+    const { notes: got, blocks } = await read(archive, typed(pages));
+    assert.deepEqual(got.map((n) => n.paragraphs[0]), whole);
+    assert.ok(blocks.some((b) => b.text.includes('The Bridge')));
+  });
+
   await runner.check('a note goes to the part that calls for it, where two parts share the page', async () => {
     const head = (t, y) => [[t, LEFT, y, 16]];
     const pages = [
