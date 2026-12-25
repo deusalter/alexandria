@@ -154,6 +154,7 @@ try {
       await is(['jasper', 'onyx', 'opal'], 'Short ones');
       const [a, b] = [await fs.readFile(at('Shut/Two.md')), await fs.readFile(at('Two.md'))];
       await fs.writeFile(at('Two.md'), a); await fs.writeFile(at('Shut/Two.md'), b);
+      for (const rel of ['Two.md', 'Shut/Two.md']) await fs.utimes(at(rel), new Date('2026-03-01'), new Date('2026-03-01')); // with a time of long ago
       await is(['onyx', 'opal'], 'Written anew');
       await swap('Shut/Three.md', 'Shut/May.md');
       await is(['opal'], 'With one you had opened');
@@ -161,8 +162,11 @@ try {
   }
   await check('a note that holds what another held stays as it is when that one is written in', () => made('twins', { 'Shut/New.md': long('agate'), 'New.md': long('agate'), 'Shut/May.md': long('onyx'), 'Shut/Twin.md': long('onyx') }, { items: ['note-folder:Shut'], allow: ['note:Shut/May.md'] }, async ({ at, is }) => {
     await is(['agate', 'onyx'], 'At first');
-    await new Promise((next) => setTimeout(next, 2100)); // it is not of the same moment
+    await fs.utimes(at('Shut/New.md'), new Date('2026-03-01'), new Date('2026-03-01')); // they are not of the same moment
+    await is(['agate', 'onyx'], 'Touched');
     await fs.writeFile(at('Shut/Twin.md'), long('garnet'));
+    await fs.writeFile(at('Shut/New.md'), long('garnet'));
+    await new Promise((next) => setTimeout(next, 600));
     await is(['agate', 'onyx'], 'Written in');
   }));
   for (const way of Object.keys(ways)) {

@@ -48,7 +48,7 @@ export async function notesNow(archiveDir) {
   const rules = await readPrivacyDoc(archiveDir);
   if (!isAbout(rules)) return null;
   const all = await filesOf(archiveDir), access = agentAccess(rules);
-  const its = await each(all.names.filter((rel) => !access(rel).allowed), (rel) => stampOf(archiveDir, rel));
+  const its = await each(all.names.filter((rel) => !access(rel).allowed), async (rel) => { const now = await stampOf(archiveDir, rel); return now && [now.size, now.time]; });
   return hash(JSON.stringify([rules.items, rules.allow, all, its]));
 }
 
@@ -62,8 +62,8 @@ async function readPrints(archiveDir) {
   return is(raw) && is(raw.files) && is(raw.open) && Array.isArray(raw.seen) && Array.isArray(raw.folders) ? raw : null;
 }
 
-/** The size of a note and when it was last written, or null when it is gone. */
-const stampOf = (archiveDir, rel) => fs.stat(safeResolve(archiveDir, 'memory', 'notes', rel)).then((st) => ({ size: st.size, time: st.mtimeMs }), () => null);
+/** The size of a note, when it was last written, and since when it is there as it is (which no program can say otherwise), or null when it is gone. */
+const stampOf = (archiveDir, rel) => fs.stat(safeResolve(archiveDir, 'memory', 'notes', rel)).then((st) => ({ size: st.size, time: st.mtimeMs, since: st.ctimeMs }), () => null);
 const asItWas = (stamp, print) => stamp?.size === print.size && stamp.time === print.time;
 
 /** What a note holds. One that has the size and the time it had is not read again. */
@@ -190,7 +190,7 @@ function followed(rules, come, { names, folders }, prints, left) {
     mark(rel, like.length === 1 ? went[0] : null, !isNew);
   }
   const under = (list, folder) => list.filter((rel) => sameName(rel).startsWith(`${sameName(folder)}/`));
-  for (const x of rules.items.filter((x) => x.ref.startsWith(FOLDER) && dirs.has(sameName(x.ref.slice(FOLDER.length))))) {
+  for (const x of !wasAt.size ? [] : rules.items.filter((x) => x.ref.startsWith(FOLDER) && dirs.has(sameName(x.ref.slice(FOLDER.length))))) {
     const folder = x.ref.slice(FOLDER.length);
     if (!under(names, folder).length || !under(shut, folder).every((rel) => left.has(rel))) continue;
     const placesOf = (rel) => (wasAt.get(rel) || []).filter((from) => under([from], folder).length).map((from) => folderNow(folder, from, rel)).filter(Boolean);
@@ -313,8 +313,8 @@ export async function learnNoteRules(archiveDir) {
           const stamp = await stampOf(archiveDir, rel);
           its = bySize.get(stamp?.size) || [];
           if (!its.length) return null;
-          // Many short notes hold the same: one that stayed where it was has the words of another only if it was written since, or has its time.
-          its = its.filter((x) => stamp.time === x.print.time || (x.print.size >= SHORT && (x.isGone || stamp.time > lastAt || Math.abs(stamp.time - x.print.time) < 2000)));
+          // Notes can hold the same from the start. The words came here from another only if this one was touched since, or has the time that one had.
+          its = its.filter((x) => stamp.time === x.print.time || stamp.since >= lastAt || (x.isGone && x.print.size >= SHORT));
           if (!its.length) return null;
         }
         const print = await printOf(archiveDir, rel);
