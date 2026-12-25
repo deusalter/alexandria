@@ -36,7 +36,7 @@ const queues = new Map(), unsent = new Map(), refused = new Set(), tries = new M
 export async function makeQuestions(o) {
   const base = '/api/scholar/projects'; let scopeId = o.ms?.id || o.projectId || 'research';
   const placeOf = (p) => p.manuscriptId || p.id;
-  let project = null, others = [], notes = [], sources = null, open = memory.get(scopeId) || {}, gone = null, dead = false, drawing = false, lost;
+  let project = null, others = [], loose = [], notes = [], sources = null, open = memory.get(scopeId) || {}, gone = null, dead = false, drawing = false, lost;
   // Opened by its piece or by itself, these are the same questions: where you were in them, and what still waits, is one thing.
   // Words that wait belong to the project they were written in: another one can have a note of the same number.
   const unsentOf = (scope, id) => { const k = scope + ' ' + id; if (!unsent.has(k)) unsent.set(k, new Map()); return unsent.get(k); };
@@ -87,7 +87,7 @@ export async function makeQuestions(o) {
   }
   async function undo(back) {
     if (back.busy || back.done) return; gone ||= back; /* leaving a line to press it may have taken away something else */ back.busy = true; let failed = '';
-    try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } if (back.sent) { await send(back.sent.to, back.sent.id, back.sent.from); [project, others, notes] = await found(); } if (back.move) { const { id, ...where } = back.move, now = (await o.api('PATCH', url(id), where)).note; notes = notes.map((x) => x.id === id ? now : x); } while (back.all?.length) { notes.push(await post(whole(back.all[0]))); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
+    try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } if (back.sent) { const { renumbered: anew } = await send(back.sent.to, back.sent.id, back.sent.from), went = back.sent.renumbered, now = (id) => { const at = went[id] || id; return anew[at] || at; }; back.was = { q: now(back.was.q), c: now(back.was.c) }; for (let b = back.before; b; b = b.before) b.all = b.all?.map((n) => ({ ...n, parentId: now(n.parentId), links: n.links?.map((l) => ({ ...l, ref: now(l.ref) })) })); [project, others, notes] = await found(); } if (back.move) { const { id, ...where } = back.move, now = (await o.api('PATCH', url(id), where)).note; notes = notes.map((x) => x.id === id ? now : x); } while (back.all?.length) { notes.push(await post(whole(back.all[0]))); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
     back.busy = false; if (dead) return; if (failed) { gone = back; draw(); offer(failed); return; } back.done = true; if (gone === back) gone = behind(back); tell(); open = back.was; draw(); if (document.activeElement === document.body) (back.note ? root.querySelector(`[data-key="evidence:${CSS.escape(back.note.id)}"]`) : back.move ? root.querySelector(`[data-one="${CSS.escape(back.move.id)}"] .ask-move`) : list.querySelector('.on'))?.focus();
   }
 
@@ -106,15 +106,17 @@ export async function makeQuestions(o) {
     } }, 'Move'); return button;
   }
   // A question goes to another piece, or to questions of no piece, and what stands under it goes along.
-  const elsewhere = () => [...(o.pieces?.() || []).filter((x) => x.id !== o.ms?.id && x.id !== project?.manuscriptId).map((x) => ({ ms: x.id, title: x.title })), ...others.filter((p) => !p.manuscriptId).map((p) => ({ id: p.id, title: p.title }))];
+  const elsewhere = () => [...(o.pieces?.() || []).filter((x) => x.id !== o.ms?.id && x.id !== project?.manuscriptId).map((x) => ({ ms: x.id, title: x.title })), ...loose.map((p) => ({ id: p.id, title: p.title }))];
+  // What you wrote in it and could not be kept does not stay behind: it is kept first.
+  const unkept = (q) => { const ids = new Set([q.id, ...under(q.id).map((n) => n.id)]); return [...lost.keys(), ...[...root.querySelectorAll('textarea[data-key]')].filter((t) => !t.readOnly && t.value.trim() && t.value !== t.defaultValue).map((t) => t.dataset.key)].some((k) => k.split(':').some((x) => ids.has(x))); };
   const send = (from, id, to) => o.api('POST', `${base}/${encodeURIComponent(from)}/notes/${encodeURIComponent(id)}/move`, { projectId: to });
   async function away(q, to) {
     const was = { ...open }, before = gone; let sent; try {
       await run(async () => {
-        const at = (await o.api('GET', base)).projects.find((p) => to.ms ? p.manuscriptId === to.ms : p.id === to.id) || (await o.api('POST', base, { title: to.title, ...(to.ms ? { manuscriptId: to.ms } : {}) })).project;
-        sent = { from: project.id, to: at.id, id: (await send(project.id, q.id, at.id)).id }; memory.set(placeOf(at), { q: sent.id, c: null }); [project, others, notes] = await found();
+        await new Promise((r) => setTimeout(r)); /* what was kept just now says so on its line first */ if (unkept(q)) return; const at = (await o.api('GET', base)).projects.find((p) => to.ms ? p.manuscriptId === to.ms : p.id === to.id) || (await o.api('POST', base, { title: to.title, ...(to.ms ? { manuscriptId: to.ms } : {}) })).project;
+        sent = { ...await send(project.id, q.id, at.id), from: project.id, to: at.id }; memory.set(placeOf(at), { q: sent.id, c: null }); [project, others, notes] = await found();
       });
-    } catch { return; } if (down) await down; if (dead) return; gone = { sent, was, before }; draw(); offer('');
+    } catch { return; } if (down) await down; if (dead) return; if (!sent) { tell('It could not be kept.'); return; } gone = { sent, was, before }; draw(); offer('');
   }
   function sending(q) {
     if (!elsewhere().length) return null; const button = h('button', { type: 'button', class: 'ask-off ask-send', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: async () => { const { openMenu } = await import('../js/menu.js'); if (button.isConnected) openMenu(button, elsewhere().map((to) => ({ label: to.title, act: () => away(q, to) })), { within: root }); } }, 'Move'); return button;
@@ -258,7 +260,7 @@ export async function makeQuestions(o) {
     const p = o.ms
       ? all.find((x) => x.manuscriptId === o.ms.id) || null
       : (o.projectId ? all.find((x) => x.id === o.projectId) : null) || (project && all.find((x) => x.id === project.id)) || all.find((x) => !x.manuscriptId) || all[0] || null;
-    return [p, all.filter((x) => x.id !== p?.id && x.noteCount > 0), p ? (await o.api('GET', `${base}/${encodeURIComponent(p.id)}/notes`)).notes : []];
+    loose = all.filter((x) => x.id !== p?.id && !x.manuscriptId); return [p, all.filter((x) => x.id !== p?.id && x.noteCount > 0), p ? (await o.api('GET', `${base}/${encodeURIComponent(p.id)}/notes`)).notes : []];
   }
   try {
     await queues.get(scopeId); let now = await found();
