@@ -9,7 +9,7 @@ const texts = path.join(t.dir, 'books', 'w-frankenstein', 'text'), third = path.
 text.blocks.unshift({ id: 't-frankenstein-3:900', kind: 'image', src: 'assets/none.png', alt: 'A ship in the ice' }); fs.writeFileSync(third, JSON.stringify(text));
 const SING = 't-frankenstein-7', sings = path.join(texts, fs.readdirSync(texts).find((f) => JSON.parse(fs.readFileSync(path.join(texts, f), 'utf8')).id === SING)), list = JSON.parse(fs.readFileSync(sings, 'utf8')); Object.assign(list, { title: 'INSCRIPTIONS — One’s-Self I Sing', label: '' });
 list.blocks.unshift(...['Abstraction', 'not source of ideas, 122.', 'Academic', 'philosophy, 34.', 'Action', 'and philosophy, 128.'].map((text, i) => ({ id: SING + ':' + (900 + i), kind: 'quote', text }))); fs.writeFileSync(sings, JSON.stringify(list));
-const FAR = 't-frankenstein-12', far = path.join(texts, fs.readdirSync(texts).find((f) => JSON.parse(fs.readFileSync(path.join(texts, f), 'utf8')).id === FAR)), poem = JSON.parse(fs.readFileSync(far, 'utf8'));
+const FAR = 't-frankenstein-18', far = path.join(texts, fs.readdirSync(texts).find((f) => JSON.parse(fs.readFileSync(path.join(texts, f), 'utf8')).id === FAR)), poem = JSON.parse(fs.readFileSync(far, 'utf8'));
 poem.blocks.unshift({ id: FAR + ':900', kind: 'verse', lines: Array.from({ length: 24 }, (_, i) => `The ice was here, the ice was there, ${i + 1}`) }); fs.writeFileSync(far, JSON.stringify(poem));
 const head = (p, id) => p.evaluate((id) => [...document.querySelectorAll(`.book[data-text="${id}"] .text-head > :not(.opens)`)].map((e) => e.textContent), id), drawn = (p) => p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-1"] .opens')?.children.length);
 
