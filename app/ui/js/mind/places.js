@@ -65,8 +65,12 @@ function block(b, text, out) {
   if (b.kind === 'text') letters({ s, at }, out);
   else if (b.kind === 'head') {
     const m = headOf({ start: 0, end: s.length }, s);
+    const n = out.text.length;
     letters(cut(s, m.at, m.at + m.words.length, at), out);
-    if (m.words && !s.startsWith('#')) out.under = { from: at[m.at], to: at[m.at + m.words.length - 1] + 1 };
+    if (m.words && !s.startsWith('#')) {
+      out.under = { from: at[m.at], to: at[m.at + m.words.length - 1] + 1 };
+      if (out.text.length > n) out.heads.push({ from: out.from[n], last: out.to.at(-1), end: at[s.length - 1] + 1 });
+    }
   } else if (b.kind === 'code') {
     const lines = s.split('\n'),
       closed = lines.length > 1 && /^ {0,3}(`{3,}|~{3,})/.test(lines.at(-1)),
@@ -122,9 +126,10 @@ function block(b, text, out) {
 }
 
 /** The letters of a block as it is drawn, or null when it can only be taken as a whole. links: those by a name, which
-    the note has elsewhere. under: the words of a heading that has a line under them. */
+    the note has elsewhere. under: the words of a heading that has a line under them; heads: all of those in the block,
+    each from its first letter to the end of its last one, and to the end of that line. */
 export function lettersOf(b, src, links = linksByName(src)) {
-  const out = { text: '', from: [], to: [], marks: [], shut: false, links };
+  const out = { text: '', from: [], to: [], marks: [], heads: [], shut: false, links };
   if (src.slice(b.start, b.end).includes('\r')) return null;
   return block(b, { s: src, at: null }, out) && out.text ? out : null;
 }

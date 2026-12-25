@@ -8,8 +8,9 @@ import { buildSiblingLookup, isStructuredArchiveDir, numberInName, originalNameO
 
 const HEAD_BYTES = 16 * 1024;
 
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }); // made once: a folder of a vault has thousands of names
 export function naturalSort(a, b) {
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+  return byName.compare(String(a), String(b));
 }
 
 /**

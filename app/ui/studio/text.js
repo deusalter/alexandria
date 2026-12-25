@@ -235,8 +235,11 @@ export const kin = (l, k) => l.map((x, i) => (x.up === l[k]?.up && x.level === l
 /** One heading, with all that is under it, d places on among those. */
 export function moveHeading(state, s, k, d) { const l = headings(state, s), near = kin(l, k), i = near.indexOf(k); return i < 0 ? null : reorder(state, near.map((x) => l[x]), i, i + d); }
 export const moveScene = (state, s, i, to) => reorder(state, scenes(state, s), i, to);
+// goes(pos): where a place in one of them is afterwards.
 function reorder(state, l, i, to) {
   if (!l[i] || to < 0 || to >= l.length || to === i) return null; const order = l.map((_, k) => k); order.splice(to, 0, order.splice(i, 1)[0]);
-  const changes = order.flatMap((k, at) => k === at ? [] : [{ from: l[at].from, to: l[at].to, insert: state.doc.slice(l[k].from, l[k].to) }]); let anchor = l[0].from;
-  for (let at = 0; at < to; at++) anchor = anchor + (l[order[at]].to - l[order[at]].from) + (l[at + 1].from - l[at].to); return change(state, changes, { selection: { anchor }, scrollIntoView: true });
+  const changes = order.flatMap((k, at) => k === at ? [] : [{ from: l[at].from, to: l[at].to, insert: state.doc.slice(l[k].from, l[k].to) }]);
+  const start = (place) => { let p = l[0].from; for (let at = 0; at < place; at++) p += (l[order[at]].to - l[order[at]].from) + (l[at + 1].from - l[at].to); return p; };
+  const goes = (pos) => { const k = l.findIndex((x) => pos >= x.from && pos <= x.to); return k < 0 ? null : start(order.indexOf(k)) + pos - l[k].from; };
+  return { ...change(state, changes, { selection: { anchor: start(to) }, scrollIntoView: true }), goes };
 }

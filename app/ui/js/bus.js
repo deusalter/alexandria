@@ -6,6 +6,7 @@
                       anything is read again. changes: null when some were missed.
                       own: this window wrote it, though another may have in the same moment  { changes: [{ kind, action, id, relPath }], own? }
      archive:named    a chapter only its id was known of is here now                   { id }
+     notes:changed    this window wrote, moved or threw away a note                    { words? } words: neither its name nor its links
      errands          the list of errands was read                                     (errands:changed: one of them changed)
      proposed         the notes agents proposed were read                              (proposed:changed: one of them changed)
      taken            what you took from an agent has changed

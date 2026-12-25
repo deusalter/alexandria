@@ -17,12 +17,6 @@ import { naturalSort } from './index-db.mjs';
 import { readManifest } from './notes/obsidian-scan.mjs';
 
 // Never `updated`: a reply or a change makes that today.
-const AGENT_BUCKET_DATES = {
-  understanding: ['created', 'date'],
-  interpretations: ['created', 'date'],
-  hypotheses: ['created', 'date'],
-  research: ['created', 'date'],
-};
 const READ_AT_ONCE = 16;
 
 const perIndex = new WeakMap(); // ArchiveIndex -> { rawDates: Map(rel -> { mtimeMs, size, value }), history: { key, first } }
@@ -227,22 +221,6 @@ async function loadKnownDays(archiveDir, idx) {
       // Nothing in a draft says when a chapter was begun, only when it was last written: go by the copies.
       set(c.id, null, c.file_name ? `manuscripts/${r.dir_name}/${c.file_name}` : rel);
     }
-  }
-
-  const agentRows = db.prepare('SELECT agent_id, file_name, bucket, id FROM agent_memory').all();
-  const agentRel = (r) => `memory/agents/${r.agent_id}/${r.file_name}`;
-  const agentDates = await readDates(archiveDir, idx, memo, [...new Set(agentRows.map(agentRel))], (text) => {
-    const byId = {};
-    for (const line of text.split('\n')) {
-      const e = line.trim() ? parse(line) : null;
-      if (e && typeof e.id === 'string') byId[e.id.trim()] = { date: e.date, created: e.created };
-    }
-    return byId;
-  });
-  for (const r of agentRows) {
-    own.add(r.id);
-    const raw = (agentDates.get(agentRel(r)) || {})[r.id] || {};
-    set(r.id, firstDay(...(AGENT_BUCKET_DATES[r.bucket] || ['date']).map((k) => raw[k])));
   }
 
   const summonRows = db.prepare('SELECT id, file_name, data_json FROM summons').all();
