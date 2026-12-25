@@ -719,6 +719,7 @@ export async function closedNames(archiveDir) {
     // What a private note was called before, unless an open page is called so now. One may have gone this moment.
     for (const rel of last) if (!pages.has(fold(rel)) && closedAt(rel)) addPath(rel, names, true, open);
     const shutFolders = exclusions.items.filter((x) => x.ref.startsWith('note-folder:') && x.ref !== 'note-folder:.').map((x) => fold(x.ref.slice('note-folder:'.length)));
+    const asked = new Set();
     for (const { was, now } of former) {
       for (const rel of [was, ...now.filter(closedAt)]) addPath(rel, names, true, open);
       past.add(bare(fold(was)));
@@ -726,8 +727,9 @@ export async function closedNames(archiveDir) {
         // Its folder had another name then, if all below that folder is the same.
         const folder = shutFolders.find((one) => rel.startsWith(`${one}/`) && fold(was).endsWith(rel.slice(one.length)));
         const before = folder && fold(was).slice(0, folder.length - rel.length);
-        if (!before || before === folder || [...pages.keys()].some((page) => page.startsWith(`${before}/`))) continue;
-        if (pastFolders.has(before)) continue;
+        if (!before || before === folder || asked.has(before)) continue;
+        asked.add(before);
+        if ([...pages.keys()].some((page) => page.startsWith(`${before}/`))) continue;
         pastFolders.add(before);
         addPath(before, names, false, open);
         const parts = before.split('/');
