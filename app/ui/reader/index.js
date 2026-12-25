@@ -408,7 +408,7 @@ export function mount(host, route, ctx) {
   async function itsWords(p, words) {
     try {
       const { passage: x } = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/passage`, { block: p.block, start: p.start, quote: words });
-      if (!x || !book.chapter(x.textId)) { delete p.end; delete p.to; delete p.until; p.start = 0; return true; }
+      if (!x || !book.chapter(x.textId)) { delete p.end; delete p.to; delete p.until; p.start = 0; p.flash = null; return true; }
       delete p.to; delete p.until; delete p.end; Object.assign(p, { textId: x.textId, block: x.block, start: x.start, ...(x.to ? { to: x.to, until: x.until } : { end: x.end }), flash: x.block, sought: [x.block, x.to || x.block] });
     } catch { /* it opens where the address says */ }
     return false;
