@@ -27,8 +27,9 @@ export async function firstBook(host, otherwise) {
   function draw() {
     const b = books[at], held = sheet.contains(document.activeElement); last = b.name;
     [...list.children].forEach((row, i) => { row.setAttribute('aria-selected', String(i === at)); row.querySelector('i').replaceChildren(); }); list.setAttribute('aria-activedescendant', 'first-' + at); list.children[at].scrollIntoView({ block: 'nearest' });
-    sheet.replaceChildren(h('p', { class: 'first-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h1', { class: 'first-title' + (b.title.length > 18 ? ' long' : '') }, b.title), h('i', { class: 'first-line', 'aria-hidden': 'true' }),
-      h('p', { class: 'first-words' + (/\n/.test(b.opens.words) ? ' verse' : '') }, b.opens.words), h('button', { type: 'button', class: 'primary', 'aria-label': 'Read ' + b.title, onclick: read }, 'Read'));
+    const [name, second] = b.title.split(/(?<=;) /); // as a title page has it: Moby-Dick; and smaller, or, The Whale
+    sheet.replaceChildren(h('h1', { class: 'first-title' + (name.length > 18 ? ' long' : '') }, name, second ? [' ', h('small', null, second)] : null), h('p', { class: 'first-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('i', { class: 'first-line', 'aria-hidden': 'true' }),
+      h('p', { class: 'first-words' + (/\n/.test(b.opens.words) ? ' verse' : '') + (b.opens.words.length < 130 ? ' few' : '') }, b.opens.words), h('button', { type: 'button', class: 'primary', 'aria-label': 'Read ' + b.title, onclick: read }, 'Read'));
     if (held) sheet.querySelector('.primary').focus(); lines();
   }
   const to = i => { if (busy || i === at || !books[i]) return; at = i; draw(); };
