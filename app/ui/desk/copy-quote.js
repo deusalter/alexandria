@@ -68,7 +68,7 @@ export function readerCopyCitationAction({ api, store, A, style }) {
     label: 'Copy cited',
     async run({ sel, page, hide, say }) {
       const rawQuote = sel.other ? getSelection().toString() : sel.quote;
-      const quote = String(rawQuote || '').replaceAll('\u00AD', '').trim();
+      const quote = String(rawQuote || '').replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim();
       const part = sel.parts?.[0];
       const textId = page?.id || undefined;
       const workId = page?.chapter?.workId || A?.get?.(textId)?.workId || undefined;

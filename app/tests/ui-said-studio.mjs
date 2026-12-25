@@ -31,7 +31,9 @@ try {
     await press('Control+f'); await page.keyboard.type('mark'); const found = await ear.said({ quiet: 400 }); ok(found.filter((l) => l.startsWith('¶')).length <= 4 && found.at(-1) === '¶ 61 found' && !twice(found).length, JSON.stringify(found));
     await press('Control+h'); await page.keyboard.type('sign', { delay: 20 }); const typed = await ear.said({ quiet: 300 }); ok(!typed.some((l) => /61/.test(l)), 'the number again: ' + JSON.stringify(typed));
     await press('ArrowDown'); once(await press('ArrowDown'), /^mark becomes sign: Paragraph \d+\. Surveyors cut a mark into stone\., option, chosen/, 'a change');
-    for (const i of [3, 4]) { await page.locator('#find-list .pp-leave').nth(i).click(); same(await page.locator('#find-list [aria-selected=true]').count(), 1, 'one is chosen'); } await press('Escape');
+    for (const i of [3, 4]) { await page.locator('#find-list .pp-leave').nth(i).click(); same(await page.locator('#find-list [aria-selected=true]').count(), 1, 'one is chosen'); }
+    same(await page.evaluate(() => { const on = document.querySelector('#find-list [aria-selected=true]'), into = document.querySelector('.pp-second .pp-find'); return [into.getAttribute('aria-activedescendant') === on.id, on.ariaChecked, on.ariaLabel]; }), [true, 'false', null], 'the row left out is the one pointed at, and becomes nothing');
+    await press('Escape');
   });
   await runner.check('A version says when it is from and what has changed since', async () => {
     const DAY = '\\d+ [A-Z][a-z]+ \\d{4}, \\d\\d:\\d\\d', open = async () => { const first = await press('Alt+v'); await page.waitForSelector('.vs-in'); return [...first, ...await ear.said({ quiet: 400 })]; };
@@ -59,7 +61,7 @@ try {
     // A scene moved within its chapter is said where it stands now; moved into another chapter, that one is said too.
     await page.keyboard.type('\n\n***\n\nAt dusk.'); await ear.said({ quiet: 400 }); await press('Alt+c'); await press('ArrowDown'); once(await press('ArrowDown'), /^Scene 2: At dusk\., option, chosen$/, 'the second scene');
     once(await press('Alt+ArrowUp'), /^Scene 1: At dusk\., option, chosen$/, 'before the other'); const over = await press('Alt+ArrowUp'); ok(over.length === 2 && over.includes('¶ Low Water') && over.some((l) => /^Scene 2: At dusk\., option, chosen$/.test(l)), 'into the chapter before: ' + JSON.stringify(over)); await press('Escape');
-    await page.evaluate((x) => window.AX.go('#studio/' + x), id2); await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === 'Neap'); const heard = await ear.said({ quiet: 600 }); ok(heard.at(-1) === '¶ Its name', 'an essay: ' + JSON.stringify(heard));
+    await page.evaluate((x) => window.AX.go('#studio/' + x), id2); await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === 'Neap'); const heard = await ear.said({ quiet: 600 }); ok(!heard.some((l) => /name/i.test(l)), 'you begin in the text: ' + JSON.stringify(heard)); once(await press('ArrowUp'), /^¶ Its name$/, 'the name of an essay');
   });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));
 } finally { await browser.close(); await srv.stop(true); }

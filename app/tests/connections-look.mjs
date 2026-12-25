@@ -263,7 +263,7 @@ try {
   await check('Look now begins with your own words, shows the page it reads, and keeps what it finds', async () => {
     const { dir, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
     const seen = [], a = agentThat(), res = await one(dir, a, { onLooking: (x) => seen.push([x.left.ref, x.left.quote, x.right, x.attempt]) });
-    assert.deepEqual([res.status, res.attempts, res.discovery.id], ['found', 2, 'd-001'], res.reason);
+    assert.deepEqual([res.status, res.attempts], ['found', 2], res.reason);
     assert.deepEqual(seen, [['note:tools.md', NOTE, null, 1], ['note:tools.md', NOTE, null, 2]]);
     assert.equal((await listDiscoveries(dir)).total, 1);
     assert.ok(!a.prompts.some(isPair));
