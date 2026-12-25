@@ -3,6 +3,7 @@ import path from 'node:path';
 import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { joinShared } from './shared-numbers.mjs';
 import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
@@ -51,15 +52,18 @@ export function lastNumberIn(meta) {
 
 /**
  * The bytes of a file as they go back in the place of `now`. An older `manuscript.json` knows nothing of the chapters that
- * came after it, so its `nextN` stays where it is now, and no new chapter gets the number of one of them.
+ * came after it, so its `nextN` stays where it is now, and no new chapter gets the number of one of them. Nor does it know
+ * which numbers were shared since, and what is closed to agents by that stays closed.
  */
 export function asPutBack(relPath, older, now) {
   if (!now || !/^manuscripts\/[^/]+\/manuscript\.json$/i.test(relPath)) return older;
   try {
     const meta = JSON.parse(older.toString('utf8'));
-    const last = lastNumberIn(JSON.parse(now.toString('utf8')));
-    if (!meta || typeof meta !== 'object' || last <= lastNumberIn(meta)) return older;
-    return Buffer.from(`${JSON.stringify({ ...meta, nextN: last + 1 }, null, 2)}\n`, 'utf8');
+    const current = JSON.parse(now.toString('utf8'));
+    if (!meta || typeof meta !== 'object') return older;
+    const last = Math.max(lastNumberIn(current), lastNumberIn(meta)), shared = joinShared(meta.shared, current?.shared);
+    if (last === lastNumberIn(meta) && JSON.stringify(shared) === JSON.stringify(joinShared(meta.shared))) return older;
+    return Buffer.from(`${JSON.stringify({ ...meta, nextN: last + 1, ...(Object.keys(shared).length ? { shared } : {}) }, null, 2)}\n`, 'utf8');
   } catch {
     return older;
   }
@@ -530,7 +534,7 @@ export async function trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile
 }
 
 /**
- * The chapters of a draft as the Studio shows them, in the order of the book: `[{ id, n, file }]`. First those that
+ * The chapters of a draft as the Studio shows them, in the order of the book: `[{ id, n, title, file }]`. First those that
  * `manuscript.json` names (`file` is null when it is missing), then the files that you put there yourself.
  */
 export async function chapterFilesOf(archiveDir, msId, meta) {
@@ -544,8 +548,9 @@ export async function chapterFilesOf(archiveDir, msId, meta) {
     if (!ch || typeof ch !== 'object') continue;
     const found = await findChapterFileOnDisk(msDir, ch, entries);
     if (found) used.add(found.file);
-    chapters.push({ id: ch.id || null, n: ch.n != null ? Number(ch.n) : null, file: found?.file || null });
+    const n = Number(ch.n) >= 1 ? Number(ch.n) : null;
+    chapters.push({ id: ch.id || (Number.isInteger(n) ? formatChapterId(msId, n) : null), n, title: ch.title || '', file: found?.file || null });
   }
   const own = await discoverUnlistedChapters(archiveDir, msId, msDir, chapters, used, mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1);
-  return [...chapters, ...own.map(({ id, n, file }) => ({ id, n, file }))];
+  return [...chapters, ...own.map(({ id, n, title, file }) => ({ id, n, title, file }))];
 }
