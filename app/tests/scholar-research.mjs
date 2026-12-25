@@ -168,7 +168,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
     assert.equal(checkBlock.exact, 1);
 
     // A citation that names a chapter in quotation marks is not the quotation, on the same line or on the one before
-    for (const gap of [' ', '\n']) assert.equal(parseQuotationMarkers(`He writes “Some text” [@plato, “Introduction”].${gap}<!-- ax-quote work="w-phaedrus" text="t-phaedrus-1" block="t-phaedrus-1:2" -->`)[0].extractedQuote, 'Some text');
+    for (const gap of [' ', '\n', ', he says.', ' [@plato, “Part 2”]']) assert.equal(parseQuotationMarkers(`He writes “Some text” [@plato, “Introduction”].${gap}<!-- ax-quote work="w-phaedrus" text="t-phaedrus-1" block="t-phaedrus-1:2" -->`)[0].extractedQuote, 'Some text');
 
     // Missing source block reports source_missing
     const missingMarker = '“Some text” <!-- ax-quote work="w-phaedrus" text="t-phaedrus-1" block="t-phaedrus-1:99" page="300" -->';
