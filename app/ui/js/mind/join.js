@@ -106,6 +106,7 @@ function inThree(text, start, end, say) {
   if (goesOn > to) cut(to, goesOn);
   const words = cut(from, to);
   if (from > ends) cut(ends, from);
+  for (let bare; (bare = all.querySelector(':empty:not(br, img, input)')); ) bare.remove(); // a mark the words were taken out of
   return [[...all.childNodes], words, after];
 }
 /** A stop or a closing quotation mark belongs to the line it ends, not to the next one. */
