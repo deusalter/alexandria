@@ -7,6 +7,7 @@ import path from 'node:path';
 import { parseFrontMatter } from '../server/front-matter.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { dryRunObsidianVault } from '../server/notes/obsidian-scan.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 
 let failed = 0;
@@ -69,6 +70,8 @@ try {
     }
     fs.writeFileSync(record, JSON.stringify(doc));
     fs.appendFileSync(fileOf('2026-11-20'), 'And beans.\n');
+    const { totals } = await dryRunObsidianVault(archive, { vaultPath: vault });
+    assert.deepEqual([totals.changed, totals.same], [1, 5], 'the page offers the copy');
     const yours = read('2026-11-20'), report = await move();
     assert.deepEqual([report.updated, report.unchanged, report.conflicts, report.errors], [1, 5, [], []]);
     assert.equal(read('2026-11-19'), before['2026-11-19']);

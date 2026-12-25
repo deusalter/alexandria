@@ -61,6 +61,7 @@ import {
   manuscriptTitles,
   orderManuscriptChapters,
   classifyFileAgainstArchive,
+  cameWithoutProperties,
   pickConflictSiblingPath,
   pickConflictFolderPath,
   toArchiveRelPosix,
@@ -682,7 +683,7 @@ function propertiesOfDay(text, parsed, said) {
   const kept = [];
   let dropped = false; // what is set in under a line that is left out goes with it
   for (const line of lines) {
-    if (dropped && /^[ \t]/.test(line)) continue;
+    if (dropped && /^(?:[ \t]|-[ \t])/.test(line)) continue;
     const name = HEAD_OF_AN_ENTRY.exec(line)?.[2];
     dropped = Boolean(name) && name in said && String(data[name] ?? '').trim() === said[name];
     if (!dropped) kept.push(name ? line.replace(HEAD_OF_AN_ENTRY, 'obsidian-$2') : line);
@@ -1308,10 +1309,6 @@ export async function importObsidianVault(
       const yourDir = safeResolve(archiveDir, 'memory', 'yours');
       await ensureDir(yourDir);
       const { existingIds, existingFiles } = await scanExistingMemories(archiveDir);
-      // Earlier versions left the properties of a day behind. They come with the next move, where you have changed nothing since.
-      const cameWithoutProperties = async (file, cls, parsed) =>
-        cls.status === 'same' && cls.prev?.destRelPath && cls.prev.destSha256 && !cls.prev.properties && Boolean(parsed?.frontMatter?.hasFrontMatter) &&
-        (await hashFileIfExists(safeResolve(archiveDir, ...cls.prev.destRelPath.split('/')))) === cls.prev.destSha256;
 
       for (let offset = 0; offset < daybookBucket.length; offset += PRIVACY_BATCH_SIZE) {
         if (isStopping()) break;
@@ -1337,7 +1334,7 @@ export async function importObsidianVault(
               : null;
 
             let cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'daybook');
-            const lacksProperties = await cameWithoutProperties(file, cls, parsed);
+            const lacksProperties = await cameWithoutProperties(archiveDir, cls, parsed?.frontMatter?.hasFrontMatter);
             if (lacksProperties) cls = { ...cls, status: 'changed' };
             if (cls.status === 'same') {
               sameItems.push({
@@ -1363,7 +1360,7 @@ export async function importObsidianVault(
             const fmDate = parsed
               ? parseIsoDateCandidate(parsed.frontMatter?.data?.date ?? parsed.frontMatter?.data?.created)
               : null;
-            const entryDate = nameDate || fmDate || mtimeToIsoDate(file.mtimeMs);
+            const entryDate = nameDate || fmDate || (lacksProperties && cls.prev.dateFromFile) || mtimeToIsoDate(file.mtimeMs);
             // Kept in the import's record, so nothing later takes the file's time for a date you wrote.
             const dateFromFile = nameDate || fmDate ? null : entryDate;
 
@@ -1565,7 +1562,7 @@ export async function importObsidianVault(
                 item.srcHash,
                 'daybook'
               );
-              if (liveCls.status === 'same' && !(item.lacksProperties && (await cameWithoutProperties(item.file, liveCls, item.parsed)))) {
+              if (liveCls.status === 'same' && !(item.lacksProperties && (await cameWithoutProperties(archiveDir, liveCls, true)))) {
                 collectNotUnderstood(item.file, item.buf, item.decoded, item.parsed, notUnderstood);
                 unchanged += 1;
                 if (item.privItems.length) entityPrivacyEntries.push(...item.privItems);
