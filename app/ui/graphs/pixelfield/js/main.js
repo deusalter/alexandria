@@ -847,7 +847,7 @@ function drawOverlay(v, sem, now) {
       options.push(() => ({ ...minorBmp(c), tag: 'm' }));
       let placed = null;
       const tryOne = (b, ci, relax = false) => {
-        const list = cands(rr, b.w, b.h);
+        const list = (b.places ||= cands(rr, b.w, b.h));
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];

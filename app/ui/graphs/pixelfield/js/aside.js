@@ -53,13 +53,14 @@ export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { sid
     const much = of[d * row + c] - of[b * row + c] - of[d * row + a] + of[b * row + a];
     return part ? much / ((c - a) * (d - b)) : much;
   };
-  // from every place on, the next to the right (or below) and to the left (or above) where a box so wide touches other cells
-  const leaps = (cells, wide) => {
-    const n = cells.length - wide, on = new Int32Array(n), back = new Int32Array(n);
-    for (let i = n - 1, to = n; i >= 0; i--) { on[i] = to; if (i && (cells[i] !== cells[i - 1] || cells[i + wide] !== cells[i + wide - 1])) to = i; }
-    for (let i = 0, to = -1; i < n; i++) { back[i] = to; if (i + 1 < n && (cells[i] !== cells[i + 1] || cells[i + wide] !== cells[i + wide + 1])) to = i; }
+  // from every pixel, the next one and the one before it that lie in another cell
+  const leaps = (cells) => {
+    const n = cells.length, on = new Int32Array(n), back = new Int32Array(n);
+    for (let i = n - 1, to = n; i >= 0; i--) { on[i] = to; if (i && cells[i] !== cells[i - 1]) to = i; }
+    for (let i = 0, to = -1; i < n; i++) { back[i] = to; if (i + 1 < n && cells[i] !== cells[i + 1]) to = i; }
     return [on, back];
   };
+  const [right, left] = leaps(cellX), [down, up] = leaps(cellY);
   return titles.map(({ of, q, x: bx, y: by }) => {
     const w = q[2] - q[0], h = q[3] - q[1];
     const landAt = (x, y) => under(sum, x, y, x + w, y + h, false);
@@ -68,6 +69,7 @@ export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { sid
     const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, most = crossed(red, q, pad), far = ashore ? Math.max(wide, high) : h * 5;
     const others = taken.filter((o) => o !== q), all = [...others.map((o) => [o[0] - 3, o[1] - 2, o[2] + 3, o[3] + 2]), ...cores].filter((o) => o[0] < wide && o[1] < high && o[2] > 0 && o[3] > 0);
     const inside = (x, y) => x >= 2 && y >= 2 && x + w <= wide - 2 && y + h <= high - 2;
+    const beyond = (x, y, ux, uy) => (x < 2 && ux <= 0) || (y < 2 && uy <= 0) || (x + w > wide - 2 && ux >= 0) || (y + h > high - 2 && uy >= 0);   // and no step farther brings it back
     let last = 0;   // what was in the way of the place before is mostly in the way of this one too
     const open = (x, y) => {
       const x1 = x + w, y1 = y + h, n = all.length;
@@ -98,14 +100,19 @@ export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { sid
     // The nearest free place on some ways, going outward as far as the sheet goes: the first that keeps off the roads and crosses no
     // more traces than before, the first that only does the latter, and the first of all. One walk finds the three.
     const off = (step, ways, atX, atY) => {
-      let passing = null, any = null;
-      for (let s = step; s <= far; s += step) for (const [ux, uy] of ways) {
-        const x = atX(ux, s), y = atY(uy, s);
-        if (!free(x, y)) continue;
-        any ||= [x, y];
-        if (crossed(red, [x, y, x + w, y + h], pad) > most) continue;
-        passing ||= [x, y];
-        if (!covers(x, y)) return { bare: [x, y] };
+      let passing = null, any = null, left = ways;
+      for (let s = step; s <= far && left.length; s += step) {
+        let gone = false;
+        for (const way of left) {
+          const [ux, uy] = way, x = atX(ux, s), y = atY(uy, s);
+          if (!inside(x, y)) { gone ||= beyond(x, y, ux, uy); continue; }
+          if (!free(x, y)) continue;
+          any ||= [x, y];
+          if (crossed(red, [x, y, x + w, y + h], pad) > most) continue;
+          passing ||= [x, y];
+          if (!covers(x, y)) return { bare: [x, y] };
+        }
+        if (gone) left = left.filter(([ux, uy]) => !beyond(atX(ux, s), atY(uy, s), ux, uy));
       }
       return { passing, any };
     };
@@ -114,22 +121,24 @@ export function stepAside(titles, { sheet: { wide, high, atX, atY }, land: { sid
     // Without any, the first place that covers little of a road. Each half of a side is walked outward from its middle, over land
     // from one cell to the next; of what the eight find, the first from the middle counts.
     const between = () => {
-      const [right, left] = leaps(cellX, w), [down, up] = leaps(cellY, h);
       const at = (i, d, s) => (i === 0 ? [x0 + s, y0 + d] : i === 1 ? [x0 - s, y0 + d] : i === 2 ? [x0 + d, y0 + s] : [x0 + d, y0 - s]);
       let little = null, end = far, met = false, last = [0, 0];
       loose = true;
       for (let s = 2; s <= end; s += 2) {
         let on = false, bare = Infinity, some = Infinity, to = null, or = null;
-        for (let i = 0; i < 4; i++) for (let way = 1; way > -2; way -= 2) for (let d = way > 0 ? 0 : 2; d <= s; d += 2) {
-          const rank = (d && way > 0 ? d - 1 : d) * 4 + i; if (rank > bare) break;
-          const x = i === 0 ? x0 + s : i === 1 ? x0 - s : x0 + d * way, y = i === 2 ? y0 + s : i === 3 ? y0 - s : y0 + d * way;
-          if (landAt(x, y)) {
-            const next = i < 2 ? (way > 0 ? down : up)[y + out] - out - y0 : (way > 0 ? right : left)[x + out] - out - x0;
-            d = Math.ceil((next * way) / 2) * 2 - 2;
-          } else if ((!met || inside(x, y)) && nearest(x, y)) {
-            on = met = true;
-            const much = free(x, y) ? covers(x, y) : 2;
-            if (much === 0) { bare = rank; to = [x, y]; } else if (much === 1 && rank < some) { some = rank; or = [x, y]; }
+        for (let half = 0; half < 8; half++) {
+          const i = half >> 1, way = half & 1 ? -1 : 1, leap = i < 2 ? (way > 0 ? down : up) : way > 0 ? right : left, long = i < 2 ? h : w, from = (i < 2 ? y0 : x0) + out;
+          for (let d = way > 0 ? 0 : 2; d <= s; d += 2) {
+            const rank = (d && way > 0 ? d - 1 : d) * 4 + i; if (rank > bare) break;
+            const x = i === 0 ? x0 + s : i === 1 ? x0 - s : x0 + d * way, y = i === 2 ? y0 + s : i === 3 ? y0 - s : y0 + d * way;
+            if (landAt(x, y)) {
+              const p = from + d * way, next = way > 0 ? Math.min(leap[p], leap[p + long] - long) : Math.max(leap[p], leap[p + long] - long);
+              d = Math.ceil(((next - from) * way) / 2) * 2 - 2;
+            } else if ((!met || inside(x, y)) && nearest(x, y)) {
+              on = met = true;
+              const much = free(x, y) ? covers(x, y) : 2;
+              if (much === 0) { bare = rank; to = [x, y]; } else if (much === 1 && rank < some) { some = rank; or = [x, y]; }
+            }
           }
         }
         if (to) return to;
