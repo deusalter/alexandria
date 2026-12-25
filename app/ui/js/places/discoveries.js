@@ -7,7 +7,7 @@ import { A, AGENTS, agentName, api } from '../archive.js';
 import { modeNow, question as mayRead, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { errandsLink } from '../errands.js';
+import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
@@ -74,12 +74,12 @@ function load() {
 }
 /** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
 async function readFolders() {
-  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false').catch(() => null);
+  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false&forAgents=1').catch(() => null);
   if (!tree) return false;
   const was = JSON.stringify([known.notes, known.folders]),
     may = x => x.allowAgents !== false;
-  const open = (tree.folders || []).filter(f => f.notes && may(f));
-  known.notes = open.reduce((n, f) => n + f.notes, (tree.files || []).filter(may).length);
+  const open = (tree.folders || []).filter(f => f.open && may(f));
+  known.notes = open.reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
   known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
   if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
   return was !== JSON.stringify([known.notes, known.folders]);
@@ -126,9 +126,16 @@ on('archive:changed', () => {
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
 
+/** Why you contest them, as far as you have written it, until the archive has it. refused: it was sent, and not kept. */
+const whys = new Map(); // id → { words, refused }
+const newest = new Map(); // id → what you said to it last
+
 async function answer(d, verdict, reason) {
   d = current(d);
-  const was = { status: d.status, response: d.response };
+  const was = { status: d.status, response: d.response },
+    mine = {},
+    last = () => newest.get(d.id) === mine;
+  newest.set(d.id, mine);
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   // The button you pressed is gone: the keyboard goes to what stands in its place.
@@ -144,7 +151,7 @@ async function answer(d, verdict, reason) {
     redraw();
     if (!at || !nowhere()) return;
     const same = [...document.querySelectorAll('.page :is(a, button)')].find(x => x.localName === at.localName && said(x) === name);
-    (same || document.querySelector('.thought .th-acts button'))?.focus({ preventScroll: true });
+    (same || [...document.querySelectorAll('.thought .th-acts button')].find(x => x.checkVisibility()))?.focus({ preventScroll: true });
   };
   drawn();
   announce(KINDS[verdict]);
@@ -153,18 +160,21 @@ async function answer(d, verdict, reason) {
   saving = saving.then(() => req).catch(() => {});
   try {
     const saved = await req;
+    if (last()) whys.delete(d.id);
     if (saved && saved.discovery) {
       Object.assign(d, saved.discovery);
       const cur = current(d);
       if (cur !== d) Object.assign(cur, saved.discovery);
     }
   } catch (e) {
+    if (reason) whys.set(d.id, { words: reason, refused: last() }); // they stand in the field again
+    if (!last()) return; // you have said something else to it since
     Object.assign(d, was);
     const cur = current(d);
     if (cur !== d) Object.assign(cur, was);
     toast('Could not save that. Try again.');
   }
-  if (here()) drawn();
+  if (here() && !writingHere()) drawn(); // you may be writing about another one by now
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
 let answering = null; // { id, agent, text, ctrl }
@@ -348,7 +358,7 @@ const failed = () =>
   h(
     'div',
     { class: 'mind-empty', 'data-empty': 'true' },
-    h('p', null, 'Your discoveries could not be read.'),
+    h('p', { role: 'heading', 'aria-level': '1' }, 'Your discoveries could not be read.'),
     b('Try again', () => redraw(), 'main big'),
   );
 
@@ -411,6 +421,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      proposedLink(),
       errandsLink(),
       mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
@@ -434,20 +445,29 @@ function one(page, d) {
   let acts;
   if (d.status === 'new') {
     const why = h('textarea', { class: 'mk-you', rows: 3, placeholder: 'Why not?', 'data-unsent': '' });
+    const kept = whys.get(d.id),
+      refused = Boolean(kept?.refused);
+    why.value = kept?.words || '';
+    why.addEventListener('input', () => whys.set(d.id, { words: why.value }));
     const contest = () => why.value.trim() && answer(d, 'contested', why.value.trim());
     why.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         contest();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        swap(false);
       }
     });
     const slip = h(
       'div',
-      { class: 'th-slip', hidden: true },
+      {
+        class: 'th-slip',
+        hidden: !refused,
+        onkeydown: e => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          swap(false);
+        },
+      },
       why,
       h(
         'div',
@@ -458,12 +478,13 @@ function one(page, d) {
     );
     const row = h(
       'div',
-      { class: 'th-acts' },
+      { class: 'th-acts', hidden: refused },
       b('Keep', () => answer(d, 'kept'), 'main'),
       b('Contest', () => swap(true)),
       b('Dismiss', () => answer(d, 'dismissed')),
     );
     const swap = on => {
+      if (!on && whys.has(d.id)) whys.set(d.id, { words: why.value });
       slip.hidden = !on;
       row.hidden = on;
       el.settle();
@@ -688,7 +709,7 @@ function index(page, kind) {
       find.dispatchEvent(new Event('input'));
     }
   });
-  page.append(h('div', { class: 'ix' }, find, view), foot(kind));
+  page.append(h('div', { class: 'ix' }, h('h1', { class: 'sr-only' }, KINDS[kind]), find, view), foot(kind));
   measure();
   if (was?.caret) {
     find.focus({ preventScroll: true });

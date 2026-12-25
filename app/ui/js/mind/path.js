@@ -39,7 +39,7 @@ document.addEventListener(
 /** Whether a stop is on the page you are on. */
 const near = stop => !!stop && whole(hrefFor(stop.ref)) === whole(state.route.hash);
 // Reading on, you may come into the chapter of another stop: then you are there.
-on('address', () => { if (step && !near(path.stops[at]) && path.stops.some(near)) walk(path); });
+on('address', () => { if (step && path && !near(path.stops[at]) && path.stops.some(near)) walk(path); });
 
 const same = (a, b) => !!a && !!b && JSON.stringify([a.title, a.stops]) === JSON.stringify([b.title, b.stops]);
 // The page above ends where the path begins, however many lines the reason takes.

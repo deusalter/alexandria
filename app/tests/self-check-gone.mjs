@@ -78,7 +78,7 @@ await check('whatever is gone is named as you know it, and comes back as it was'
   assert.deepEqual(items.map((i) => i.file).sort(), lost.filter((rel) => !rel.endsWith('empty.md')).sort());
   assert.ok(items.every((i) => i.code === 'gone' && i.problem === 'It is gone.' && i.fix.kind === 'restore' && i.leave && !i.href));
   const called = Object.fromEntries(items.map((i) => [i.file, i.name]));
-  assert.equal(called['books/w-sea/meta.json'], 'The Sea');
+  assert.equal(called['books/w-sea/meta.json'], 'The details of The Sea');
   assert.equal(called['summons/s-1.json'], '“What is water?”');
   assert.equal(called['notes/w-sea.jsonl'], 'Marks in The Sea');
   assert.equal(called['manuscripts/ms-door/manuscript.json'], 'The chapters of The Door');
@@ -152,6 +152,18 @@ await check('a chapter named by its day is gone, though another of that year cam
   const { items } = await getCheck(dir);
   assert.deepEqual(items.filter((i) => i.file?.includes('2025-')).map((i) => i.file), ['manuscripts/ms-door/2025-03-02-first.md']);
   assert.doesNotMatch(JSON.stringify(items), /Chapter 2025/);
+});
+
+await check('nor is one whose name begins with a word or with noughts taken for a chapter by its number', async () => {
+  const files = { 'manuscripts/ms-door/1st-march.md': 'What I saw on the first of March.\n', 'manuscripts/ms-door/00-intro.md': 'Before you begin.\n', 'manuscripts/ms-door/02-another.md': 'It has a number that is taken.\n' };
+  const dir = await archive('fronts', files);
+  for (const rel of Object.keys(files)) await lose(dir, rel);
+  await put(dir, 'manuscripts/ms-door/1-start.md', 'Something else.\n');
+  await put(dir, 'manuscripts/ms-door/00-outro.md', 'Something else again.\n');
+  const { items } = await look(dir);
+  const called = Object.fromEntries(items.map((i) => [path.posix.basename(i.file), i.name]));
+  assert.deepEqual(Object.keys(called).sort(), ['00-intro.md', '02-another.md', '1st-march.md']);
+  assert.doesNotMatch(JSON.stringify(Object.values(called)), /One|Two|Chapter/);
 });
 
 await check('something else in the trash, or something from before, does not hide that a file is gone', async () => {

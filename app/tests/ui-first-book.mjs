@@ -30,6 +30,13 @@ try {
       const { page, bring } = await empty(); await held(page, '**/api/import/events');
       await bring('Northern Soundings'); await onShelf(page, 'Northern Soundings');
     }],
+    ['the ten that step aside are found again: by name in Search, and under Add from', async () => {
+      const { page, bring } = await empty(); await bring('Northern Soundings'); await onShelf(page, 'Northern Soundings');
+      await page.keyboard.press('/'); await page.locator('#finder input').fill('moby'); const row = page.locator('#finder .fi-hit', { hasText: 'Ten classics' }); await row.first().waitFor(); ok(/^Moby-Dick/.test((await row.first().innerText()).trim()), 'found as ' + await row.first().innerText());
+      await page.keyboard.press('Enter'); await page.waitForFunction(() => /^Moby-Dick/.test(document.querySelector('.lib-title')?.textContent || '')); ok((await stands(page)).ten, 'where it can be added'); await page.locator('.lib-act').click(); await page.waitForFunction(() => ALEXANDRIA.works.some((w) => /^Moby-Dick/.test(w.title)));
+      await page.evaluate(() => { location.hash = '#library'; }); await page.waitForFunction(() => document.querySelector('.lib-lead h1')?.textContent !== 'Ten classics'); await page.locator('.lib-from').click(); await page.getByRole('menuitem', { name: 'Ten classics' }).click(); await waitForCondition(async () => (await stands(page)).ten, 'the ten are not back');
+      await page.keyboard.press('/'); await page.locator('#finder input').fill('moby'); await page.waitForTimeout(500); ok(await page.locator('#finder .fi-hit', { hasText: 'Ten classics' }).count() === 0, 'it is one of your books now'); await page.locator('#finder input').fill('help'); await page.locator('#finder .fi-hit', { hasText: 'The guide' }).first().waitFor();
+    }],
     ['it is there when the ten are answered after it, under a menu that is open', async () => {
       const { page, bring } = await empty(), told = await held(page, '**/api/import/events'), ten = await held(page, '**/api/starters');
       await bring('Northern Soundings'); await ten.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]'); const from = () => page.evaluate(() => Math.round(document.querySelector('.lib-from').getBoundingClientRect().left)), stood = await from();

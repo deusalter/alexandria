@@ -38,6 +38,7 @@ html[data-theme=selvedge] {
   --sv-paper: #F5EAD4;
   --sv-paper-edge: #D2C5BB;
   --sv-warp-w: 44px;
+  --foot-start: max(var(--s-4), calc(var(--sv-warp-w) + var(--s-3)));   /* where the foot has little room it begins beside the band */
 
   /* Four-voice typography (all non-condensed; blackletter strictly for titles) */
   --f-text: "Crimson Pro", Georgia, serif;
@@ -139,19 +140,12 @@ html[data-theme=selvedge] .k {
   font-family: var(--f-label);
   font-weight: 700;
   font-size: .92em;
-  color: var(--accent-ink);
   border-bottom: 1.5px dashed currentColor;
   padding-bottom: 1px;
 }
 
 /* ── Top navigation: woven selvedge header band (never moved or reordered) ─ */
-/* Head & panel contrast: keep disabled Back, labels, menu subtext, and accent text >= 4.5:1 day & night */
-html[data-theme=selvedge] .fnref,
-html[data-theme=selvedge] .fnmark,
-html[data-theme=selvedge] .he .hw,
-html[data-theme=selvedge] .err {
-  color: var(--accent-ink);
-}
+/* Head & panel contrast: keep disabled Back, labels and menu subtext >= 4.5:1 day & night */
 html[data-theme=selvedge] .he.st-stepped-back,
 html[data-theme=selvedge] .he.st-superseded,
 html[data-theme=selvedge] .he.st-silent,
@@ -643,6 +637,7 @@ html[data-theme=selvedge] .st-group { margin-top: calc(-4 * var(--u)); }
 /* ── Ornament slot: left chapter warp strip + silent right selvedge edge ── */
 .sv-orn-selvedge {
   position: fixed;
+  will-change: transform; /* its own layer: without one, Chromium draws parts of the page twice when what scrolls under it stops scrolling */
   right: 0;
   top: 0;
   bottom: 0;
