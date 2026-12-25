@@ -310,6 +310,36 @@ try {
     must(read('Garden/Beds/Sunny wall.md') === 'Another wall.\n', 'the other was written over');
   });
 
+  await runner.check('in the trash each says what it begins with and the day it went, and the keyboard goes on to the next when one is put back', async () => {
+    const post = async (to, body) => must((await fetch(srv.baseUrl + to, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })).ok, to);
+    for (const [name, words] of [['Stones', 'Flat ones, by the gate.'], ['Moss', 'Under the **north** wall.'], ['Reed', 'x'], ['Ivy', 'Nobody planted it.']]) { await post('/api/notes/file', { path: `Gate/${name}.md`, content: words + '\n' }); await post('/api/notes/trash', { path: `Gate/${name}.md` }); }
+    await at('/trash'); await page.waitForSelector('.tr-row');
+    const rows = await page.locator('.tr-row').evaluateAll(all => all.slice(0, 4).map(r => ['.fp-when', 'b', '.fp-opening', '.fp-in > span'].map(s => r.querySelector(s)?.textContent)));
+    const today = await page.evaluate(() => new Date().getDate()); must(rows.map(r => r.slice(1).join()).join('; ') === 'Ivy,Nobody planted it.,Gate; Reed,,Gate; Moss,Under the north wall.,Gate; Stones,Flat ones, by the gate.,Gate', JSON.stringify(rows)); must(parseInt(rows[0][0], 10) === today && !rows[1][0], 'the day is not said, or said twice: ' + rows.map(r => r[0]));
+    await page.locator('.tr-row', { hasText: 'Ivy' }).getByRole('button', { name: 'Put back' }).press('Enter'); await waitForCondition(() => has('Gate/Ivy.md'), 'not back');
+    await page.waitForFunction(() => !/Ivy/.test(document.querySelector('.tr')?.textContent) && document.activeElement?.closest('.tr-row')?.textContent.includes('Reed')); await page.keyboard.press('Enter'); await waitForCondition(() => has('Gate/Reed.md'), 'the next is not one key away');
+    // Whatever lies there, the page is there: a note without a word, one that is only a heading, a picture, a list in another kind of file. A single letter is not said, a single sign that is a word is.
+    fs.mkdirSync(path.join(root, 'Shed'), { recursive: true }); const lies = { 'Bare.md': '', 'Head.md': '# Only a heading\n', 'Link.md': '[a](https://example.com)\n', 'Alef.md': 'ا\n', 'Water.md': '水\n', 'List.txt': 'Rope and pegs.\n', 'Map.png': 'x' };
+    for (const [name, words] of Object.entries(lies)) { fs.writeFileSync(path.join(root, 'Shed', name), words); await waitForCondition(async () => (await fetch(srv.baseUrl + '/api/notes/trash', { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ path: 'Shed/' + name }) })).ok, name + ' is not thrown away'); }
+    await at('/trash'); await page.waitForSelector('.tr-row:has-text("Shed")'); const shed = await page.locator('.tr-row', { hasText: 'Shed' }).evaluateAll((all) => all.map((r) => [r.querySelector('b').textContent.replace(/\..*/, ''), r.querySelector('.fp-opening')?.textContent || '']).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map((r) => r.join(': ')));
+    must(shed.join('; ') === 'Alef: ; Bare: ; Head: ; Link: ; List: Rope and pegs.; Map: ; Water: 水', shed.join('; '));
+    // In a window of any width a name keeps clear of the words beside it.
+    await post('/api/notes/file', { path: 'Gate/Herbarium of the marshes.md', content: 'Bog myrtle.\n' }); await post('/api/notes/trash', { path: 'Gate/Herbarium of the marshes.md' }); const was = page.viewportSize();
+    for (const width of [1280, 900, 700]) {
+      await page.setViewportSize({ width, height: 800 }); await at('/trash'); await page.waitForSelector('.tr-row:has-text("Herbarium")');
+      const close = await page.evaluate(async () => {
+        const { themeOrder, wear } = await import('/ui/js/themes.js'), { theme, light } = document.documentElement.dataset, out = [];
+        for (const id of themeOrder) {
+          wear(id, light); const all = [...document.querySelectorAll('.tr-row')], face = getComputedStyle(all[0].querySelector('b')); await document.fonts.load(`${face.fontStyle} ${face.fontSize} ${face.fontFamily}`, 'Herbarium');
+          for (const row of all) { const words = document.createRange(); words.selectNodeContents(row.querySelector('b')); const name = words.getBoundingClientRect(), back = [...row.children].at(-1).getBoundingClientRect(); if (name.right > back.left - 4 || name.width < 90 && /Herbarium/.test(row.textContent)) out.push([id, row.querySelector('b').textContent, Math.round(name.right), Math.round(back.left)].join(' ')); }
+        }
+        wear(theme, light); return out;
+      });
+      must(!close.length, `${width}: ${close.join('; ')}`);
+    }
+    await page.setViewportSize(was);
+  });
+
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
     await dressAll(page);
     const narrow = '.nts:has(.is-canvas)', stands = () => page.evaluate(async () => {
