@@ -70,6 +70,16 @@ try {
   await runner.check('what an agent remembers is not found: it is for the agent', async () => {
     const r = await type('binnacle'); ok(!r.some((x) => /You return|How you read the sea/.test(x)), r.join(' / '));
   });
+  await runner.check('a book that is about what you type says so, once, and opens', async () => {
+    const meta = path.join(srv.archiveDir, 'books', work, 'meta.json');
+    fs.writeFileSync(meta, JSON.stringify({ ...JSON.parse(fs.readFileSync(meta, 'utf8')), subjects: ['Harbours in art', 'Lighthouses -- Fiction', 'Sea stories'] }));
+    let r = []; for (const end = Date.now() + 8000; Date.now() < end && !r.length;) { await type(''); r = (await type('lighthouses')).filter((x) => !/^All /.test(x)); }
+    ok(r.length === 1 && r[0] === 'Lighthouses, Fiction Long Quay, Ada Wick', r.join(' / ') || 'nothing');
+    ok(await page.locator('.fi-hit mark').first().innerText() === 'Lighthouses', 'your word is not marked');
+    ok(/^Ada Wick\s+Long Quay\s+Open\s+Lighthouses, Fiction$/.test((await page.locator('.fi-see').innerText()).trim()), 'beside it: ' + await page.locator('.fi-see').innerText());
+    await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); ok(await at() === '#library/' + work, 'it leads to ' + await at());
+    await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
+  });
   await runner.check('a phrase in curly quotes is a phrase in your notes too', async () => {
     ok((await type('“carries the boats”')).some((r) => /Ebb/.test(r)), 'it is not found'); const r = await type('“boats the carries”'); ok(!r.some((x) => /Ebb/.test(x)), 'any words are a phrase: ' + r.join(' / '));
   });

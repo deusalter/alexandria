@@ -779,7 +779,20 @@ async function readChaptersParallel(idx, textIds) {
   return map;
 }
 
-function hydrateHit(row, parsed, chapterMap) {
+/** What a book says of itself, piece by piece: your note about it, what it is about, passages of it, and who wrote it. */
+function wordsAbout(idx, row) {
+  let work = null;
+  try {
+    work = JSON.parse(idx.db.prepare('SELECT meta_json FROM works WHERE id = ? LIMIT 1').get(row.entity_id)?.meta_json || 'null');
+  } catch {
+    // Its name is still there.
+  }
+  const words = (list) => list.filter((s) => typeof s === 'string' && s.trim());
+  const subjects = words(work?.subjects || []).map((s) => s.replace(/\s+--\s+/g, ', ')); // a library writes “Whales -- Fiction”
+  return [...words([work?.note]), ...subjects, ...words([...(work?.passages || []).map((p) => p?.text), row.author])];
+}
+
+function hydrateHit(row, parsed, chapterMap, idx) {
   const publicKind = DB_TO_PUBLIC_KIND[row.kind] || 'passage';
   const hit = {
     kind: publicKind,
@@ -827,6 +840,13 @@ function hydrateHit(row, parsed, chapterMap) {
           }
         }
       }
+    }
+  } else if (row.kind === 'book') {
+    let best = 0;
+    matchText = row.title || '';
+    for (const text of [...wordsAbout(idx, row), matchText]) {
+      const met = new Set(), found = findMatchRangesInText(text || '', parsed, met), score = found.length ? weigh(found, met) : 0;
+      if (score > best) [best, matchText, ranges] = [score, text, found];
     }
   } else if (row.kind === 'manuscript' && row.text_id) {
     const paragraphs = splitParagraphs(row.content || '');
@@ -1417,7 +1437,7 @@ export async function searchArchive(archiveDir, opts = {}) {
     const chapterMap = await readChaptersParallel(idx, bookTextIds);
 
     const scattered = { ...parsed, asTyped: null }, growing = { ...parsed, asTyped: { ...typed, grown: true } };
-    const hits = pageRows.map((row) => hydrateHit(row, whole.has(row.doc_id) ? parsed : asTyped.has(row.doc_id) ? growing : scattered, chapterMap));
+    const hits = pageRows.map((row) => hydrateHit(row, whole.has(row.doc_id) ? parsed : asTyped.has(row.doc_id) ? growing : scattered, chapterMap, idx));
 
     return {
       query: parsed.raw,
