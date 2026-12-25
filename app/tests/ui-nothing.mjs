@@ -39,7 +39,7 @@ const look = (p) => p.evaluate(() => {
 try {
   srv = await startRealServer({ archiveDir: dir, keepArchive: true }); browser = await launchBrowser();
   await Promise.all([
-    ...[['#days', [1280, 800], ['day', 'night']], ['#bring-in', [1920, 1080], ['day']], ['#sources', [900, 700], ['day']], ['#human-memory/trash', [1280, 800], ['day']]].map(([hash, size, lights]) => runner.check(`${hash} at ${size.join(' by ')}: every theme draws, large, and no word stands on it`, async () => {
+    ...[['#days', [1280, 800], ['day', 'night']], ['#sources', [1920, 1080], ['day']], ['#sources', [900, 700], ['day']], ['#human-memory/trash', [1280, 800], ['day']]].map(([hash, size, lights]) => runner.check(`${hash} at ${size.join(' by ')}: every theme draws, large, and no word stands on it`, async () => {
       const p = await open(hash, size), wrong = [];
       for (const theme of ALL_THEMES) for (const light of lights) { await wear(p, theme, light); const s = await look(p); if (s.wide < .33 || s.high < .5 || s.on.length || s.over > 0) wrong.push(`${theme} by ${light}: ${JSON.stringify(s)}`); }
       assert.deepEqual(wrong, []); await p.context().close();

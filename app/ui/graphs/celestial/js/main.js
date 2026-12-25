@@ -2019,8 +2019,10 @@ function ptSegD2(px, py, x0, y0, x1, y1) {
   const dx = px - (x0 + vx * t), dy = py - (y0 + vy * t);
   return dx * dx + dy * dy;
 }
+const bookNames = [];   // where the names of the books stand, letter by letter: your folders are named beside them
+let folderNames = [];
 function drawOverlay() {
-  yearLabs.length = 0;
+  yearLabs.length = 0; bookNames.length = 0;
   agentFigSegs.clear();
   agentSealBoxes.length = 0;
   const cl = overlayColors();
@@ -2383,7 +2385,7 @@ function drawOverlay() {
       }
     }
     if (!L) continue;
-    arcClaim(gBoxes);
+    arcClaim(gBoxes); bookNames.push(...gBoxes);
     if (tBoxes) titleClaim(tBoxes);
     const haloN = cl.halo + (alongParallels && !arN ? '0.82)' : '0.88)');
     const fgN = arN ? agentCss(arN.agent, 1) : cl.name + '1)';
@@ -4040,7 +4042,7 @@ if (Q.get('arrange')) {
   const steps = Q.get('arrange').split(',').map((x) => x.split(':'));
   setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); if (sched) sched.wake(); }, reduceMotion ? 50 : 2600);
 }
-window.__atlas = { names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
+window.__atlas = { named: () => ({ books: bookNames, folders: folderNames }), names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
 let lastErr = 0, lastCm = 0, lastZoomedCls = null, lastErrataCls = null;
 let lastScopeT = 0, lastOffT0 = 0, lastOffT1 = 0, lastFT = 0, lastFcT = 0;
 function frame(now, dt, wind) {
@@ -4266,9 +4268,9 @@ const joinApp = () => mine.join({
 });
 basis(); projectAll();
 mine.place(milkyWay({
-  light: () => (made && !made.letters.dark ? made.letters : null),
+  light: () => (made && !made.letters.dark ? made.letters : null), taken: () => bookNames, stand: (names) => { folderNames = names; },
   sky, project, edge: thetaMax, bring: bringPoints,
-  view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, ''].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
+  view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, Math.round(bookNames.reduce((sum, b, i) => sum + b[0] * (i % 7 + 1) + b[1], 0))].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
 }), { after: canvas, sched });
 if (HOSTED) app = joinApp();
 sched.loop(frame);

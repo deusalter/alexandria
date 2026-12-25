@@ -4,7 +4,7 @@
 // and the sea is where nothing has been written. Three agents survey it; they may arrange, never move or raise.
 import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { buildWorld, KIND, KIND_NAMES, PROV_NAMES, TYPE_NAMES } from './layout.js';
-import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, Y0 as SY0 } from './sphere.js';
+import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, reachOf, Y0 as SY0 } from './sphere.js';
 import { createRenderer, RES } from './gl.js';
 import { createCamera, D_ORBIT } from './camera.js';
 import { createLabels } from './labels.js';
@@ -60,7 +60,7 @@ const S = {
   tau: { light: 0.4, morph: 0.5, exag: 0.4, fold: 0.3, grat: 0.3, mood: 0.45 },
   vl: 0, vt: 0, vr: 1, vb: 1, vcx: 0, vcy: 0, vw: 1, vh: 1, uiScale: 1, ownerProjection: null,
   strataCols: new Float32Array(STRATA_HEX.flatMap((h, k) => hexRGB(h).map((v) => v * (k % 2 ? 1.035 : 0.975)))),
-  mc: new Float32Array(48 * 4), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit', free: null,
+  mc: new Float32Array(48 * 4), mr: new Float32Array(48), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit', free: null,
 };
 let W, R, L, C, AG, lastT = performance.now(), dirty = true;
 let resolveReady;
@@ -163,7 +163,7 @@ async function boot() {
   buildRoutes(W);
   t0 = performance.now(); findSeas(W); W.timings.seas = +(performance.now() - t0).toFixed(1);
   prepareYears();
-  for (let c = 0; c < W.C && c < 48; c++) { const d = W.M[c]; S.mc.set([d[0], d[1], d[2], W.rho[c] * 1.15], c * 4); }
+  for (let c = 0; c < W.C && c < 48; c++) { const d = W.M[c]; S.mc.set([d[0], d[1], d[2], W.rho[c] * 1.15], c * 4); S.mr[c] = reachOf(W.rho[c] * 1.15); }
   { const { ndir, NN } = W.cgrid; let land = 0; for (let q = 0; q < NN; q++) if (eFast(W, [ndir[3 * q], ndir[3 * q + 1], ndir[3 * q + 2]]) >= W.seaLevel) land++; W.landShare = land / NN; }
   C = createCamera(S, W);
   resize();
