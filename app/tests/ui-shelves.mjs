@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 
-// All of them together take longer than a suite may: two are looked at here, the others in ui-shelves-b to -e.mjs. Mordant's has a test of its own.
-const PARTS = [['zwischenraum', 'proof'], ['habitus', 'engine'], ['legenda', 'glossa'], ['fairsheet', 'selvedge'], ['tacet', 'lucubration']];
+// All of them together take longer than a suite may: two are looked at here, the others in ui-shelves-b to -f.mjs. Mordant's has a test of its own.
+const PARTS = [['habitus', 'proof'], ['engine', 'glossa'], ['fairsheet', 'legenda'], ['selvedge', 'zwischenraum'], ['tacet'], ['lucubration']];
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
 await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
