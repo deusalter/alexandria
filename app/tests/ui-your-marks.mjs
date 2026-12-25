@@ -34,8 +34,8 @@ await check('you go to a mark and come back: what you looked for and where you w
 });
 await check('elsewhere in Notes, Find has your marks too, and leads to all of them when there are many', async () => {
   const p = await t.page('#human-memory', { ready: '.nc-find' }), M1 = await name(p, MOBY); await find(p, 'steers asleep'); await p.waitForSelector('.nc-mark'); equal(await p.locator('.nc-mark').evaluateAll((all) => all.map((a) => [...a.children].map((x) => x.textContent))), [[M1, 'He steers asleep']], 'your note');
-  await find(p, 'river'); await p.waitForFunction(() => /river/.test(document.querySelector('.nc-mark')?.textContent)); ok(!/^…|…$/.test(await p.textContent('.nc-mark .nc-say')), 'a whole note has no dots');
   await p.click('.nc-mark'); await p.waitForFunction((id) => location.hash.startsWith('#reader/' + id), M + 96); await p.evaluate(() => history.back()); await p.waitForSelector('.nc-mark');
+  equal(await p.evaluate(async () => { const { pieces } = await import('/ui/js/mind/marks.js'), far = 'so many words '.repeat(20), cut = (t) => { const x = pieces(t, 'river').map((y) => y[0]); return [x[0].startsWith('…'), x.at(-1).endsWith('…')]; }; return [cut('the river'), cut(far + 'the river'), cut('the river ' + far)]; }), [[false, false], [true, false], [false, true]], 'dots where a passage is cut, and nowhere else');
   await find(p, 'moby dick'); await p.waitForSelector('.nc-all'); equal([await p.locator('.nc-mark').count(), await p.textContent('.nc-all')], [8, 'All 13 marks'], 'the last eight'); await p.click('.nc-all'); await many(p, 13); equal(await p.inputValue('.nc-find'), 'moby dick', 'and the words stay'); await p.close();
 });
 await check('in the book, Find has your notes, the list of them opens at where you are, and one press leads to their page', async () => {
