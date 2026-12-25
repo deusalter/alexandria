@@ -8,12 +8,14 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { bare } from './bare.mjs';
-import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
+import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
-import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
+import { sourceFileChanged } from './scholar/sources.mjs';
+import { madeOf } from './sync/made.mjs';
 import { watchTree } from './watch-tree.mjs';
 
 export const SCHEMA_VERSION = 6;
@@ -685,7 +687,7 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
   const title = (typeof fm.title === 'string' && fm.title.trim())
     || (headings.length > 0 && headings[0].level === 1 ? headings[0].text : stem);
 
-  const isoFromMtime = new Date(mtimeMs || Date.now()).toISOString().slice(0, 10);
+  const isoFromMtime = todayIso(new Date(mtimeMs || Date.now()));
   const created = (typeof fm.created === 'string' && fm.created) || (typeof fm.date === 'string' && fm.date) || isoFromMtime;
   const updated = (typeof fm.updated === 'string' && fm.updated) || isoFromMtime;
   const words = wordCount(body);
@@ -826,6 +828,7 @@ function toPosixRel(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
 }
 
+const SOURCES = 'scholar/sources/';
 // What the index itself does not hold, and a window that shows it wants to be told of: the kind of news, by its place.
 const TOLD_OF = [
   ['rules', /^privacy\/exclusions\.json$/],
@@ -835,9 +838,13 @@ const TOLD_OF = [
   ['composition', /^compositions\/([^/]+)\.json$/],
   ['morning', /^mornings\/([^/]+)\.json$/],
   ['template', /^templates\/.+\.md$/],
-  ['research', /^scholar\/.+\.(?:json|md)$/],
+  ['research', /^scholar\/(?:.+\.(?:json|md|csl)|projects\/[^/.]+)$/],
   ['people', /^manuscripts\/([^/]+)\/people\.json$/],
 ];
+// The same of what lies among your notes and is none: the news says where it lies there.
+const CANVAS_RE = /^memory\/notes\/.+\.(?:canvas|csv|tsv|base)$/i;
+/** Whether no table holds it, and it is told of all the same. */
+const isUntabled = (rel) => Boolean(toldOf(rel)) || CANVAS_RE.test(rel);
 /** `{ kind, id }` of such a file, or null. */
 function toldOf(rel) {
   for (const [kind, place] of TOLD_OF) {
@@ -845,6 +852,16 @@ function toldOf(rel) {
     if (its) return { kind, id: its[1] || '' };
   }
   return null;
+}
+
+/** Whether a sync program may have given this name to a second version of a file, or to one that has not come yet. */
+function maybeSecond(rel) {
+  const base = path.posix.basename(rel);
+  return (
+    /^privacy\/exclusions.+\.json$/i.test(rel) ||
+    /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
+    / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
+  );
 }
 
 function isIgnoredWatchPath(relPosix) {
@@ -1388,10 +1405,11 @@ export class ArchiveIndex extends EventEmitter {
       getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
       setMeta: db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)'),
       allFiles: db.prepare('SELECT rel_path, kind, entity_id, mtime_ms, size FROM files'),
-      fileByPath: db.prepare('SELECT mtime_ms, size FROM files WHERE rel_path = ?'),
-      filesOfBook: db.prepare(
+      fileByPath: db.prepare('SELECT rel_path, kind, entity_id, mtime_ms, size FROM files WHERE rel_path = ?'),
+      filesUnder: db.prepare(
         'SELECT rel_path, kind, entity_id, mtime_ms, size FROM files WHERE rel_path >= ? AND rel_path < ?'
       ),
+      foldersOfBooks: db.prepare("SELECT DISTINCT substr(rel_path, 7, instr(substr(rel_path, 7), '/') - 1) AS dir FROM files WHERE rel_path >= 'books/' AND rel_path < 'books0' AND instr(substr(rel_path, 7), '/') > 1"),
       upsertFile: db.prepare(
         'INSERT OR REPLACE INTO files (rel_path, kind, entity_id, mtime_ms, size) VALUES (?, ?, ?, ?, ?)'
       ),
@@ -1523,7 +1541,7 @@ export class ArchiveIndex extends EventEmitter {
     this._stmts.deleteFile = { run: (rel) => { this._found(rel, null); return deleteFile.run(rel); } };
     this._stmts.deleteFilesByPrefix = {
       run: (folder) => {
-        for (const row of this._stmts.filesOfBook.all(folder, `${folder.slice(0, -1)}0`)) this._found(row.rel_path, null);
+        for (const row of this._stmts.filesUnder.all(folder, `${folder.slice(0, -1)}0`)) this._found(row.rel_path, null);
         return deleteFilesByPrefix.run(folder, folder);
       },
     };
@@ -2298,10 +2316,26 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   _rowsOfBook(dirName) {
+    return this._rowsUnder(`books/${dirName}`);
+  }
+
+  _rowsUnder(folder) {
     if (this.closed || !this.db) return new Map();
-    // '0' is the character after '/', so this is every file of the book and of no other.
-    const rows = this._stmts.filesOfBook.all(`books/${dirName}/`, `books/${dirName}0`);
+    // '0' is the character after '/', so this is every file in the folder and in no other.
+    const rows = this._stmts.filesUnder.all(`${folder}/`, `${folder}0`);
     return new Map(rows.map((row) => [row.rel_path, row]));
+  }
+
+  /**
+   * What is known of every file, for a change of a few. One is looked up by itself, for in a big library all of them take
+   * longer to read than what you save takes to write. They are read when somebody goes through them.
+   */
+  _knownFiles() {
+    let all = null;
+    const open = () => !this.closed && this.db; // it may be closed while a change is still being read from the disk
+    const every = () => (all ||= new Map(open() ? this._stmts.allFiles.all().map((row) => [row.rel_path, row]) : []));
+    const get = (rel) => (all ? all.get(rel) : open() ? this._stmts.fileByPath.get(rel) : undefined);
+    return { get, has: (rel) => Boolean(get(rel)), keys: () => every().keys(), [Symbol.iterator]: () => every()[Symbol.iterator]() };
   }
 
   getRevision() {
@@ -2445,7 +2479,7 @@ export class ArchiveIndex extends EventEmitter {
       }
       // Sync ONLY this mutation's own scope, so that unrelated hand edits in _watchDirtyPaths are never merged into it.
       try {
-        others = clearedPaths.filter(toldOf);
+        others = clearedPaths.filter((rel) => isUntabled(rel) || maybeSecond(rel));
         result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
       } catch (err) {
         for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
@@ -2457,8 +2491,8 @@ export class ArchiveIndex extends EventEmitter {
       this._watchDirtyPaths.clear();
       this._watchNeedsFullScan = false;
       try {
-        others = clearedPaths.filter(toldOf);
-        result = await this.sync({ force: true, clientId: clientId || null });
+        others = clearedPaths.filter((rel) => isUntabled(rel) || maybeSecond(rel));
+        result = await this.sync({ force: true, clientId: clientId || null, missed: hadFullScan });
       } catch (err) {
         for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
         if (hadFullScan) this._watchNeedsFullScan = true;
@@ -2523,7 +2557,10 @@ export class ArchiveIndex extends EventEmitter {
 
     const clientId = opts.clientId || null;
 
+    let missed = Boolean(opts.missed);
+    let second = missed; // whether to look for second versions, though the files are not known
     let dirtySet = null;
+    let untold = []; // what was found and no table holds: reading the whole archive says nothing of it
     if (opts.dirtyPaths && opts.dirtyPaths.size > 0 && !opts.force && this._hasSyncedOnce) {
       dirtySet = new Set(opts.dirtyPaths);
     } else if (
@@ -2536,6 +2573,9 @@ export class ArchiveIndex extends EventEmitter {
       dirtySet = new Set([...this._watchDirtyPaths, ...this._pendingMutationScopes.keys()]);
       this._watchDirtyPaths.clear();
     } else {
+      missed ||= this._watchNeedsFullScan;
+      second = missed || [...this._watchDirtyPaths].some(maybeSecond);
+      if (!missed) untold = [...new Set([...this._watchDirtyPaths, ...[...(opts.dirtyPaths || [])].map(toPosixRel)])].filter(isUntabled);
       this._watchDirtyPaths.clear();
       this._watchNeedsFullScan = false;
     }
@@ -2562,19 +2602,59 @@ export class ArchiveIndex extends EventEmitter {
     if (this._coldIndexing.active && !opts.force) {
       // While the cold-index worker owns `books/`, never walk `books/` a second time on the main thread.
       return this._doTargetedSync(
-        new Set(['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json']),
+        new Set(['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json', ...untold]),
         t0,
         clientId
       );
     }
-    return this._doFullStatSync(t0);
+    // Nobody can say which files the watcher missed: a window reads again what it shows of these.
+    if (missed) await sourceFileChanged(this.archiveDir);
+    const news = missed ? [...TOLD_OF.map(([kind]) => kind), 'note-file'].map((kind) => ({ kind, action: 'updated', id: '' })) : await this._newsBeside(untold);
+    if (second) {
+      news.push(...(await this._secondVersions([], true)).changes);
+      this._foundBy.add(null); // nobody knows whose they are
+    }
+    return this._doFullStatSync(t0, news);
+  }
+
+  /**
+   * What is new of second versions, when one of these paths is a sync program's copy, a placeholder, or has git's
+   * conflict markers in it; `sure`: look in any case. Ordinary edits are not kept waiting by it.
+   */
+  async _secondVersions(paths, sure = false) {
+    const changes = [];
+    invalidateSyncCache(this.archiveDir);
+    let look = sure;
+    for (const rawRel of paths) {
+      if (look) break;
+      const rel = toPosixRel(rawRel);
+      const lower = rel.toLowerCase();
+      look = maybeSecond(rel);
+      if (!look && (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || lower === 'privacy/exclusions.json' || madeOf(rel))) {
+        try {
+          const abs = path.join(this.archiveDir, ...rel.split('/'));
+          const st = await safeStat(abs);
+          look = Boolean(st && st.isFile() && st.size > 0 && st.size <= 4 * 1024 * 1024) && (await fsp.readFile(abs, 'utf8')).includes('<<<<<<<');
+        } catch {}
+      }
+    }
+    if (!look) return { changes, merged: [] };
+    try {
+      const { status, conflicts } = await reconcileSyncArchive(this.archiveDir, { autoMerge: true, cleanCache: false });
+      if (status.autoMerged > 0) changes.push({ kind: 'sync', action: 'merged', count: status.autoMerged });
+      for (const c of conflicts) {
+        changes.push({ kind: 'sync', action: 'conflict', id: c.id, relPath: c.relPath, otherRelPath: c.otherRelPath, conflictsCount: conflicts.length });
+      }
+      // The last second version is gone: say so too, or an open window goes on showing it.
+      if (!conflicts.length) changes.push({ kind: 'sync', action: 'resolved' });
+      return { changes, merged: status.mergedRelPaths || [] };
+    } catch {
+      return { changes, merged: [] }; // the index goes on without it
+    }
   }
 
   async _doTargetedSync(dirtySet, t0, clientId = null) {
-    const existingFiles = new Map();
-    for (const row of this._stmts.allFiles.all()) {
-      existingFiles.set(row.rel_path, row);
-    }
+    const existingFiles = this._knownFiles();
 
     const touchedBookDirs = new Set();
     const touchedBookMetaDirs = new Set();
@@ -2600,61 +2680,11 @@ export class ArchiveIndex extends EventEmitter {
     const dirtyPaths = new Set(dirtySet);
     const syncChanges = [];
 
-    // When external files arrive via a sync program (no clientId), check if any touched file
-    // is a sync conflict copy, cloud placeholder, or contains git conflict markers, and run
-    // reconciliation only when needed so ordinary external edits index immediately.
+    // Files that a sync program may have brought (no clientId).
     if (!clientId) {
-      invalidateSyncCache(this.archiveDir);
-      let maybeSyncArtifact = false;
-      for (const rawRel of dirtyPaths) {
-        const rel = toPosixRel(rawRel);
-        const base = path.posix.basename(rel);
-        const lower = base.toLowerCase();
-        if (
-          /^privacy\/exclusions.+\.json$/i.test(rel) ||
-          /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
-          / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)-/i.test(base)
-        ) {
-          maybeSyncArtifact = true;
-          break;
-        }
-        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || rel === 'privacy/exclusions.json') {
-          try {
-            const abs = path.join(this.archiveDir, ...rel.split('/'));
-            const st = await safeStat(abs);
-            if (st && st.isFile() && st.size > 0 && st.size <= 4 * 1024 * 1024) {
-              const raw = await fsp.readFile(abs, 'utf8');
-              if (raw.includes('<<<<<<<')) {
-                maybeSyncArtifact = true;
-                break;
-              }
-            }
-          } catch {}
-        }
-      }
-      if (maybeSyncArtifact) {
-        try {
-          const syncRes = await reconcileSyncArchive(this.archiveDir, { autoMerge: true, cleanCache: false });
-          if (syncRes.status.autoMerged > 0) {
-            for (const mr of syncRes.status.mergedRelPaths || []) dirtyPaths.add(mr);
-            syncChanges.push({ kind: 'sync', action: 'merged', count: syncRes.status.autoMerged });
-          }
-          for (const c of syncRes.conflicts) {
-            syncChanges.push({
-              kind: 'sync',
-              action: 'conflict',
-              id: c.id,
-              relPath: c.relPath,
-              otherRelPath: c.otherRelPath,
-              conflictsCount: syncRes.conflicts.length,
-            });
-          }
-          // The last second version is gone: say so too, or an open window goes on showing it.
-          if (!syncRes.conflicts.length) syncChanges.push({ kind: 'sync', action: 'resolved' });
-        } catch {
-          // Non-fatal: continue normal indexing
-        }
-      }
+      const { changes: found, merged } = await this._secondVersions(dirtyPaths);
+      syncChanges.push(...found);
+      for (const rel of merged) dirtyPaths.add(rel);
     }
 
     for (const rawRel of dirtyPaths) {
@@ -2714,7 +2744,7 @@ export class ArchiveIndex extends EventEmitter {
             const ext = path.posix.extname(rel).toLowerCase();
             if (LINKED_NOTE_EXTS.has(ext)) {
               touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
-            } else if (ext === '.canvas') {
+            } else if (/^\.(?:canvas|csv|tsv|base)$/.test(ext)) {
               touchedCanvases.add(rel);
             } else {
               scanAllLinkedNotes = true;
@@ -2735,29 +2765,18 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (needsFallbackFull) {
-      return this._doFullStatSync(t0);
+      return this._doFullStatSync(t0, [...syncChanges, ...(await this._newsBeside([...dirtyPaths].map(toPosixRel)))]);
     }
 
     const changes = [...syncChanges];
-    // A canvas is in no table here, but one that is open follows its file. Windows also tells of a file that was only
+    // A canvas, a base or a list of values is in no table here, but one that is shown follows its file. Windows also tells of a file that was only
     // read: it is told of again only when it is another than the last time.
     for (const rel of touchedCanvases) {
-      const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
-      if (st?.isDirectory()) { scanAllLinkedNotes = true; continue; }
-      const now = st ? `${st.mtimeMs}:${st.size}` : null;
-      if (this._told.get(rel) === now) continue;
-      this._told.set(rel, now);
-      changes.push({ kind: 'note-file', action: st ? 'updated' : 'removed', id: '', relPath: rel.slice('memory/notes/'.length) });
+      const { folder, news } = await this._newsOfCanvas(rel);
+      if (folder) scanAllLinkedNotes = true;
+      changes.push(...news);
     }
-    for (const [rel, { kind, id }] of touchedOthers) {
-      const file = path.join(this.archiveDir, ...rel.split('/'));
-      const st = await safeStat(file);
-      const now = st ? stateOf(st.mtimeMs, st.size) : null;
-      if (this._told.has(rel) && this._told.get(rel) === now) continue;
-      this._told.set(rel, now);
-      this._foundBy.add(takeWriter(file, now ?? undefined));
-      changes.push({ kind, action: st ? 'updated' : 'removed', id, relPath: rel });
-    }
+    changes.push(...(await this._newsOf(touchedOthers)));
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;
@@ -2783,17 +2802,7 @@ export class ArchiveIndex extends EventEmitter {
           touchedBookDirs.add(row.dir_name);
         }
       }
-      for (const relPath of existingFiles.keys()) {
-        if (relPath.startsWith('books/')) {
-          const slash2 = relPath.indexOf('/', 6);
-          if (slash2 > 6) {
-            const cachedDir = relPath.slice(6, slash2);
-            if (!diskBookSet.has(cachedDir)) {
-              touchedBookDirs.add(cachedDir);
-            }
-          }
-        }
-      }
+      for (const { dir } of this._stmts.foldersOfBooks.all()) if (dir && !diskBookSet.has(dir)) touchedBookDirs.add(dir);
 
       const metaChecks = await mapConcurrent(diskBookDirs, STAT_CONCURRENCY, async (dirName) => {
         const metaRel = `books/${dirName}/meta.json`;
@@ -2945,7 +2954,7 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     const diskNoteSet = new Set(diskNoteFiles);
     const indexedNoteFiles = new Set();
-    for (const [rel, row] of existingFiles) {
+    for (const [rel, row] of this._rowsUnder('notes')) {
       if (row.kind === 'notes') indexedNoteFiles.add(rel.slice('notes/'.length));
     }
     let scanned = 0; let updated = 0; let removed = 0;
@@ -2972,7 +2981,7 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     const diskMsSet = new Set(diskMsDirs);
     const indexedMsDirs = new Set();
-    for (const [rel, row] of existingFiles) {
+    for (const [rel, row] of this._rowsUnder('manuscripts')) {
       if (row.kind === 'ms_meta' || row.kind === 'ms_md') {
         const parts = rel.split('/');
         if (parts.length >= 2) indexedMsDirs.add(parts[1]);
@@ -3009,8 +3018,8 @@ export class ArchiveIndex extends EventEmitter {
     }
     const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
-    for (const [rel, row] of existingFiles) {
-      if (row.kind === 'memory') indexedMemRels.add(rel);
+    for (const memRelDir of MEMORY_DIRS) {
+      for (const [rel, row] of this._rowsUnder(memRelDir)) if (row.kind === 'memory') indexedMemRels.add(rel);
     }
     let scanned = 0; let updated = 0; let removed = 0;
     const changes = [];
@@ -3035,7 +3044,7 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     const diskSummonSet = new Set(diskSummonFiles);
     const indexedSummonFiles = new Set();
-    for (const [rel, row] of existingFiles) {
+    for (const [rel, row] of this._rowsUnder('summons')) {
       if (row.kind === 'summons') indexedSummonFiles.add(rel.slice('summons/'.length));
     }
     let scanned = 0; let updated = 0; let removed = 0;
@@ -3053,13 +3062,48 @@ export class ArchiveIndex extends EventEmitter {
     return { scanned, updated, removed, changes };
   }
 
-  async _doFullStatSync(t0) {
+  /** What is new of a canvas, a base or a list of values; `folder` when it is one of that name. */
+  async _newsOfCanvas(rel) {
+    const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
+    if (st?.isDirectory()) return { folder: true, news: [] };
+    const now = st ? `${st.mtimeMs}:${st.size}` : null;
+    if (this._told.get(rel) === now) return { news: [] };
+    this._told.set(rel, now);
+    this._foundBy.add(null); // every window redraws it
+    return { news: [{ kind: 'note-file', action: st ? 'updated' : 'removed', id: '', relPath: rel.slice('memory/notes/'.length) }] };
+  }
+
+  /** What is new of those among these files that no table holds. */
+  async _newsBeside(rels) {
+    const news = await this._newsOf(rels.map((rel) => [rel, toldOf(rel)]).filter(([, other]) => other));
+    for (const rel of rels) if (CANVAS_RE.test(rel)) news.push(...(await this._newsOfCanvas(rel)).news);
+    return news;
+  }
+
+  /** What is new of the files no table holds: `touched` is path -> { kind, id }. */
+  async _newsOf(touched) {
+    const news = [];
+    for (const [rel, { kind, id }] of touched) {
+      const file = path.join(this.archiveDir, ...rel.split('/'));
+      const st = await safeStat(file);
+      // Of a folder only that it came or went: what changes in it is told of by itself.
+      const now = st?.isDirectory() ? 'folder' : st ? stateOf(st.mtimeMs, st.size) : null;
+      if (this._told.get(rel) === now) continue;
+      this._told.set(rel, now);
+      this._foundBy.add(takeWriter(file, now ?? undefined));
+      if (rel.startsWith(SOURCES)) await sourceFileChanged(this.archiveDir, rel.slice(SOURCES.length)).catch(() => {});
+      news.push({ kind, action: st ? 'updated' : 'removed', id, relPath: rel });
+    }
+    return news;
+  }
+
+  async _doFullStatSync(t0, news = []) {
     const existingFiles = new Map();
     for (const row of this._stmts.allFiles.all()) {
       existingFiles.set(row.rel_path, row);
     }
 
-    const changes = [];
+    const changes = [...news];
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;
@@ -4082,11 +4126,7 @@ export class ArchiveIndex extends EventEmitter {
       if (st && st.isFile()) mdStats.push({ fileName: fn, rel: `manuscripts/${dirName}/${fn}`, st });
     }
 
-    const prefix = `manuscripts/${dirName}/`;
-    const prevRels = [];
-    for (const rel of existingFiles.keys()) {
-      if (rel.startsWith(prefix)) prevRels.push(rel);
-    }
+    const prevRels = [...this._rowsUnder(`manuscripts/${dirName}`).keys()];
 
     if ((!metaStat || !metaStat.isFile()) && mdStats.length === 0) {
       if (prevRels.length === 0 && !this._stmts.getManuscriptByDir.get(dirName)) {
@@ -4124,22 +4164,20 @@ export class ArchiveIndex extends EventEmitter {
     const msId = typeof ms.id === 'string' && ms.id ? ms.id : dirName;
     const msStarted = typeof ms.started === 'string' && ms.started ? ms.started : todayIso();
 
+    const declaredChapters = Array.isArray(ms.chapters) ? ms.chapters : [];
+    const owners = fileOwners(declaredChapters);
     const mdByName = new Map();
-    const mdByNfc = new Map();
+    const mdByKey = new Map();
     const mdByNum = new Map();
     for (const m of mdStats) {
       const content = (await safeReadText(path.join(msDir, m.fileName))) || '';
       mdByName.set(m.fileName, content);
-      mdByNfc.set(m.fileName.normalize('NFC'), { fileName: m.fileName, content });
-      const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(m.fileName);
-      if (numMatch) {
-        const num = parseInt(numMatch[1], 10);
-        if (!mdByNum.has(num)) mdByNum.set(num, { fileName: m.fileName, slug: numMatch[2] || '', content });
-      }
+      mdByKey.set(fileNameKey(m.fileName), { fileName: m.fileName, content });
+      const num = numberInName(m.fileName);
+      if (num !== null && !mdByNum.has(num) && !isKeptFromObsidian(m.fileName) && !owners.anothers(m.fileName, num)) mdByNum.set(num, { fileName: m.fileName, content });
     }
 
     const usedMdFiles = new Set();
-    const declaredChapters = Array.isArray(ms.chapters) ? ms.chapters : [];
     const chapters = [];
 
     for (let i = 0; i < declaredChapters.length; i++) {
@@ -4154,8 +4192,8 @@ export class ArchiveIndex extends EventEmitter {
       if (typeof ch.file === 'string' && mdByName.has(ch.file)) {
         matchedFile = ch.file;
         rawMarkdown = mdByName.get(ch.file);
-      } else if (typeof ch.file === 'string' && mdByNfc.has(ch.file.normalize('NFC'))) {
-        const hit = mdByNfc.get(ch.file.normalize('NFC'));
+      } else if (typeof ch.file === 'string' && mdByKey.has(fileNameKey(ch.file))) {
+        const hit = mdByKey.get(fileNameKey(ch.file));
         matchedFile = hit.fileName;
         rawMarkdown = hit.content;
       } else if (mdByNum.has(n)) {
@@ -4513,11 +4551,7 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
-    const prefix = `memory/agents/${agentId}/`;
-    const prevRels = [];
-    for (const rel of existingFiles.keys()) {
-      if (rel.startsWith(prefix)) prevRels.push(rel);
-    }
+    const prevRels = [...this._rowsUnder(`memory/agents/${agentId}`).keys()];
 
     let anyChanged = prevRels.length !== fileStats.length;
     if (!anyChanged) {
@@ -4871,7 +4905,7 @@ export class ArchiveIndex extends EventEmitter {
 
     if (isFullScan) {
       const diskSet = new Set(statted.filter((s) => s.st && s.st.isFile()).map((s) => s.fileRel));
-      for (const [rel, row] of existingFiles) {
+      for (const [rel, row] of this._rowsUnder('memory/notes')) {
         if (row.kind === 'linked_note' && !diskSet.has(rel)) {
           const noteRel = rel.slice('memory/notes/'.length);
           toRemove.push({ rel: noteRel, fileRel: rel });

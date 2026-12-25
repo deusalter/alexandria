@@ -7,9 +7,11 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
-import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
-import { copyOfChapter } from '../sync/pages.mjs';
+import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
+import { originalNameOf } from '../sync/names.mjs';
+import { besideWhichKept, copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
@@ -43,10 +45,11 @@ import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
+const WHEN_SUPPORTED = new Set([...ARCHIVE_REF_VERBS, 'graph.compose', 'graph.wear']); // as in ../arrange.mjs
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
   'library.group', 'list.arrange', 'passages.gather', 'thread.follow', 'page.fold',
-  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'view.keep', 'view.revert',
+  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'graph.compose', 'graph.wear', 'view.keep', 'view.revert',
 ]);
 const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
@@ -228,35 +231,7 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
   return { workId: anchor.workId || null, title: null, blocks: [] };
 }
 
-export async function nextThreadId(archiveDir) {
-  const summonsDir = safeResolve(archiveDir, 'summons');
-  await ensureDir(summonsDir);
-  const counterPath = safeResolve(summonsDir, '.counters.json');
-  const counters = (await readJsonIfExists(counterPath, {})) || {};
-  let maxNum = Number.isInteger(counters.summons) ? counters.summons : 0;
-
-  const files = await fs.readdir(summonsDir).catch(() => []);
-  for (const f of files) {
-    const m = /^s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const trashDir = safeResolve(archiveDir, 'trash', 'summons');
-  const trashFiles = await fs.readdir(trashDir).catch(() => []);
-  for (const f of trashFiles) {
-    const m = /-s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const next = maxNum + 1;
-  counters.summons = next;
-  await atomicWriteJson(counterPath, counters);
-  return `s-${String(next).padStart(2, '0')}`;
-}
+export const nextThreadId = (archiveDir) => newId(archiveDir, 's', 'summons');
 
 export async function saveThreadRecord(archiveDir, thread) {
   const dest = safeResolve(archiveDir, 'summons', `${thread.id}.json`);
@@ -673,8 +648,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
 
     const addTarget = (filePath, chNum) => {
       const resolved = path.resolve(filePath);
-      if (seenPaths.has(resolved)) return;
-      seenPaths.add(resolved);
+      if (seenPaths.has(`${resolved}\n${chNum}`)) return;
+      seenPaths.add(`${resolved}\n${chNum}`);
       targets.push({ filePath: resolved, chNum });
     };
 
@@ -683,26 +658,58 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     const mdFiles = top.filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md')).map((d) => d.name)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     const numberOf = new Map(); // file name -> number
+    const called = new Map(); // a name that a chapter's file has or had -> { name, numbers } of all that had it
+    const namesOf = new Map(); // number -> the names that its file has or had
+    const calls = (name, chNum) => {
+      const key = name.normalize('NFC').toLowerCase();
+      if (!called.has(key)) called.set(key, { name, numbers: new Set() });
+      called.get(key).numbers.add(chNum);
+      namesOf.set(chNum, [...(namesOf.get(chNum) || []), name]);
+    };
+    const nnOf = (ch) => (ch.n && Number.isInteger(Number(ch.n)) && Number(ch.n) >= 1 ? String(ch.n).padStart(2, '0') : null);
     const declared = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((ch) => ch && typeof ch === 'object');
     for (const ch of declared) {
-      const found = await findChapterFileOnDisk(msDir, ch, top).catch(() => null);
+      for (const name of [ch.file, ...(Array.isArray(ch.formerFiles) ? ch.formerFiles : [])]) {
+        if (typeof name === 'string' && name && nnOf(ch)) calls(name, nnOf(ch));
+      }
+      const found = await findChapterFileOnDisk(msDir, ch, top, declared).catch(() => null);
       if (!found) continue;
-      numberOf.set(found.file, Number.isFinite(Number(ch.n)) ? String(ch.n).padStart(2, '0') : found.file.replace(/\.md$/i, ''));
+      numberOf.set(found.file, nnOf(ch) || found.file.replace(/\.md$/i, ''));
+      calls(found.file, numberOf.get(found.file));
       addTarget(found.fullPath, numberOf.get(found.file));
     }
     for (const u of await discoverUnlistedChapters(archiveDir, msId, msDir, declared, new Set(numberOf.keys()), mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1).catch(() => [])) {
       numberOf.set(u.file, u.nn);
+      calls(u.file, u.nn);
       addTarget(u.fullPath, u.nn);
     }
 
-    // The rest is no chapter, but may hold the words of one: another version of it, what a rename left, and the files in an old chapters/.
+    // A copy belongs to every chapter that has or had the name it was made from, whether that file is still there or not,
+    // and the one of a copy to those of that copy. What was kept from Obsidian goes by its number too. When a copy has become
+    // a chapter, only the names that its file had before say so.
+    const names = [...new Set([...mdFiles, ...[...called.values()].map((c) => c.name)])];
+    const numbersOfCopy = (name, seen = new Set()) => {
+      if (seen.has(name)) return [];
+      seen.add(name);
+      const kept = isKeptFromObsidian(name);
+      const from = [originalNameOf(name), kept && besideWhichKept(name), copyOfChapter(name, names)?.originalName].filter((f) => f && f !== name);
+      const n = kept && numberInName(besideWhichKept(name));
+      const before = numbersOfName(name).flatMap((nn) => namesOf.get(nn) || []);
+      return [...(n ? [String(n).padStart(2, '0')] : []), ...from.flatMap((f) => [...numbersOfName(f), ...numbersOfCopy(f, seen)]), ...before.flatMap((f) => numbersOfCopy(f, seen))];
+    };
+    const numbersOfName = (name) => [...(called.get(name.normalize('NFC').toLowerCase())?.numbers || [])];
+
+    // The rest is no chapter, but may hold the words of one: another version of it, what a rename left, and the files in an old
+    // chapters/. A copy that is shown as a chapter, because the first has another name by now, is its own and that one's.
     for (const dir of [msDir, safeResolve(msDir, 'chapters')]) {
       const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const ent of entries) {
         if (!ent.isFile() || !ent.name.toLowerCase().endsWith('.md') || /^readme\.md$/i.test(ent.name)) continue;
-        const its = dir === msDir ? numberOf.get(copyOfChapter(ent.name, mdFiles)?.matchedSibling) : null;
+        const shown = dir === msDir && numberOf.has(ent.name);
+        const its = dir === msDir ? [...(shown ? [] : numbersOfName(ent.name)), ...numbersOfCopy(ent.name)] : [];
         const numMatch = /^(\d+)/.exec(ent.name);
-        addTarget(path.join(dir, ent.name), its || (numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, '')));
+        if (!its.length && !shown) its.push(numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, ''));
+        for (const chNum of its) addTarget(path.join(dir, ent.name), chNum);
       }
     }
 
@@ -1442,6 +1449,7 @@ export async function runConversationTurn(
     if (exclusionsForState.items.length > 0) {
       const exclMap = await loadArchiveExclusionMap(resolvedArchiveDir);
       const nextState = { ...state };
+      delete nextState.pictures; // a painting can have its title from something that is private now
       if (nextState.openText?.id && matchExclusion(exclusionsForState, nextState.openText.id, { textId: nextState.openText.id, workId: nextState.openText.workId, kind: 'text' }, exclMap)) {
         delete nextState.openText;
       }
@@ -1729,7 +1737,7 @@ export async function runConversationTurn(
           scope === 'shell' &&
           d &&
           typeof d.verb === 'string' &&
-          ARCHIVE_REF_VERBS.has(d.verb.trim()) &&
+          WHEN_SUPPORTED.has(d.verb.trim()) &&
           !(supportedSet && supportedSet.has(d.verb.trim()))
         ) {
           unsupportedRefused.push({
