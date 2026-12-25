@@ -220,6 +220,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       from = here;
     }
   }
+  scroll.classList.toggle('is-first', writing && at.length === 1); // your first day is a page of its own
   if (!writing && !days.length)
     scroll.append(
       h(
@@ -345,7 +346,7 @@ async function follow(target) {
   else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
-/** [them](../People/Ines%20M.md) is the note [[People/Ines M]]. */
+/** [them](../People/Ana%20M.md) is the note [[People/Ana M]]. */
 const written = u => {
   try {
     u = decodeURIComponent(u);

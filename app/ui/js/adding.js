@@ -58,7 +58,7 @@ const queue = new Map();  // id → { id, filename, state, same, error }, as the
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 const heard = new Set();  // ids of all that were ever heard of
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
-let added = [], stops = 0, events = null, closing = 0, fresh = 0, told = Promise.resolve(), drawing = Promise.resolve();
+let added = [], stops = 0, events = null, closing = 0, fresh = 0, spoken = Promise.resolve(), drawing = Promise.resolve();
 const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, names: 0, named: 0, noted: 0, removed: 0, works: new Set() });
 let hlSummary = noHighlights();
 let hlDirty = false;
@@ -68,6 +68,7 @@ const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.
 const toSend = () => (onWay && !active().some(x => x.filename === onWay.file.name) ? [onWay, ...sending] : sending);
 const waiting = () => active().length + toSend().length;
 const asked = () => [...queue.values()].filter(x => x.state === 'same' || x.state === 'failed');
+let told = new Set();     // those you were told of, or found here when the app was opened: the line above the shelf has them, and nobody says it again
 const tell = () => { if (line) line(); };
 const allAway = () => away.reduce((sum, x) => sum + x.count, 0);
 /** The name of a folder, short enough to stand in a line: of a long one, how it begins and how it ends. */
@@ -180,13 +181,14 @@ function settle() {
     if (waiting()) return;
     if (events) { events.abort(); events = null; }
     // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
-    const before = told, drawn = show(), n = added.length, heard = hlSummary, marks = again;
-    let said; told = new Promise(done => (said = done));
+    const before = spoken, drawn = show(), n = added.length, heard = hlSummary, marks = again;
+    let said; spoken = new Promise(done => (said = done));
     added = []; shown = 0; again = { moved: 0, waiting: 0, works: [] };
     hlSummary = noHighlights();
     await Promise.all([before, drawn]); // one batch is spoken of after the other, however long its shelf takes
     said();
-    const elsewhere = !line, left = asked().length; // you may have left before the books were drawn
+    const elsewhere = !line, rest = asked(), left = rest.filter(x => !told.has(x.id)).length; // you may have left before the books were drawn
+    told = new Set(rest.map(x => x.id));
     const hlNote = highlightsLine(heard), wait = heard.waiting || marks.waiting;
     const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, marksLine(marks), (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : marks.moved ? { label: 'Step back', run: () => marksGo(marks.works, 'back') } : null);
@@ -235,6 +237,7 @@ export async function addUrl(rawUrl) {
 }
 function stop() { stops += 1; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
+  told.delete(item.id); // tried once more, it is said once more
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server
   if (item.url) { queue.delete(item.id); if (action === 'retry') addUrl(item.url); tell(); return; }
   try {
@@ -248,7 +251,7 @@ async function act(item, action) {
   }
 }
 /** What was left when the window closed goes on, or is still asked. */
-export async function goOnAdding() { try { const { items, away: gone } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); hearAway(gone); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
+export async function goOnAdding() { try { const { items, away: gone } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); told = new Set(asked().map(x => x.id)); hearAway(gone); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
 
 // ---------- choosing files ----------
 const asks = (folder, kinds = KINDS) => {
@@ -270,7 +273,9 @@ export const SOURCES = [
 /** A word with a menu of them. "A web page" stands after the others: onUrl(word) opens its line. */
 export function addFrom(onUrl) {
   const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
-  const open = () => openMenu(word, [...SOURCES, null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
+  // Where the shelf is before you, the ten that come with Alexandria stand among them.
+  const ten = () => (state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
+  const open = () => openMenu(word, [...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
   word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;

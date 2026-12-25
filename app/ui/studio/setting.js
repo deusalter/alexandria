@@ -3,7 +3,7 @@
 import { Facet, RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { directionOf, EAST, languageOf } from '../js/script.js';
-import { places, indexAt } from './text.js';
+import { again, places, indexAt, section } from './text.js';
 import { captioned, pictureIn } from './picture.js';
 
 // ---- what each line is ----
@@ -16,15 +16,18 @@ const UNDER = /^(?: {2,4}|\t)\S/;                  // a line that goes on with t
 // broken it off, and your next letter makes it a line like any other.
 //   picture (its caption stands in the line)
 //   part  opening  p (a paragraph)  line (goes on after a single break)  h  q  li  break  blank (an empty paragraph)  gap  def
+//   again (the name of the chapter once more, as a heading)
 export function lines(state, from, to, own = state.selection.main.empty ? state.selection.main.head : -1) {
   const doc = state.doc, at = state.field(places), out = [], isOpening = (l) => { const e = at[indexAt(state, l.from)]; return e && e.pos === l.from ? e : null; };
   let line = doc.lineAt(from), full = false, most = 60;   // back to where a paragraph begins, for what a line is hangs on those above it
   while (line.number > 1 && !isOpening(line)) { const above = doc.line(line.number - 1); if (full && (--most < 0 || !(above.text.trim() || /^\s/.test(line.text)))) break; line = above; full = !!line.text.trim() && !DEF.test(line.text); }
+  const twice = (l) => again(state, section(state, indexAt(state, l.from)))?.from ?? -1; let named = twice(line);
   let run = 0, prev = null;                          // empty lines since the last full one; the last line that shows
   const more = (n) => { for (let l; n <= doc.lines && !isOpening(l = doc.line(n)); n++) if (l.text.trim() && !DEF.test(l.text)) return true; return false; };   // words after this, in the same chapter
   for (;; line = doc.line(line.number + 1)) {
     const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
-    if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; }
+    if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; named = twice(line); }
+    else if (line.from === named && !(own >= line.from && own <= line.to)) { kind = 'again'; hidden = true; }
     else if (!t.trim()) {
       const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || (!DEF.test(doc.line(line.number - 1).text) && !more(line.number + 1))); run++;
       hidden = run % 2 === 1 && !begins; kind = hidden ? 'gap' : 'blank'; if (begins) run = 0;
