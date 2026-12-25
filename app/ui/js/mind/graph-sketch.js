@@ -78,11 +78,12 @@ export function laid(books, { x, y, w, h }) {
 }
 
 const pencil = (d, attrs) => el('path', { d, ...attrs });
-/* frame(w, h): what is always there, and the space the books have in it. book(o, roll): the marks of one. */
+/* The lines are lighter, not see-through as a group: a browser without a graphics card tears a large group apart.
+   frame(w, h): what is always there, and the space the books have in it. book(o, roll): the marks of one. */
 const FORMS = {
   celestial: {
     frame(w, h) {
-      const x = w / 2, y = h / 2, R = Math.min(w, h) * 0.46, g = el('g', { opacity: 0.6 });
+      const x = w / 2, y = h / 2, R = Math.min(w, h) * 0.46, g = el('g', { 'stroke-opacity': 0.6 });
       for (const [r, wide] of [[1, 1.6], [0.965, 0.6], [0.72, 0.4], [0.48, 0.4], [0.24, 0.4]]) g.append(el('circle', { cx: x, cy: y, r: R * r, 'stroke-width': wide }));
       for (let i = 0; i < 24; i++) {
         const a = (i / 24) * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a), from = i % 6 ? 0.24 : 0;
@@ -96,7 +97,7 @@ const FORMS = {
     },
   },
   cloisonne: {
-    frame: (w, h) => ({ marks: el('rect', { x: w * 0.03, y: h * 0.035, width: w * 0.94, height: h * 0.93, 'stroke-width': 1.4, opacity: 0.6 }), x: w / 2, y: h / 2, w: w * 0.84, h: h * 0.86 }),
+    frame: (w, h) => ({ marks: el('rect', { x: w * 0.03, y: h * 0.035, width: w * 0.94, height: h * 0.93, 'stroke-width': 1.4, 'stroke-opacity': 0.6 }), x: w / 2, y: h / 2, w: w * 0.84, h: h * 0.86 }),
     book({ x, y, r }, roll) {
       const n = Math.max(6, Math.round(r / 9)), rim = around(x, y, r, n, () => 0.9 + roll() * 0.16), out = [pencil(line(rim, true), { 'stroke-width': 2 })];
       // panes, ring within ring, each corner of one led to the next
@@ -110,7 +111,7 @@ const FORMS = {
   },
   murmuration: {
     frame(w, h) {
-      const at = h * 0.79, g = el('g', { opacity: 0.6 }, pencil(line([[0, at], [w, at]]), { 'stroke-width': 1.2 }));
+      const at = h * 0.79, g = el('g', { 'stroke-opacity': 0.6 }, pencil(line([[0, at], [w, at]]), { 'stroke-width': 1.2 }));
       for (let i = 1; i < 7; i++) g.append(pencil(line([[w * (0.5 - 0.09 * i), at + i * i * h * 0.004 + 6], [w * (0.5 + 0.075 * i), at + i * i * h * 0.004 + 6]]), { 'stroke-width': 0.5 }));
       return { marks: g, x: w / 2, y: h * 0.41, w: w * 0.84, h: h * 0.66 };
     },
@@ -121,7 +122,7 @@ const FORMS = {
         const a = x + (t * c - (wide + bow) * s) * r * 1.1, b = y + (t * s + (wide + bow) * c) * r * 1.1;
         dots.push(`M${round(a)},${round(b)}l${round(1 + roll() * 2)},${round(roll() * 1.6 - 0.8)}`);
       }
-      return [pencil(dots.join(''), { 'stroke-width': 1.1, opacity: 0.85 })];
+      return [pencil(dots.join(''), { 'stroke-width': 1.1, 'stroke-opacity': 0.85 })];
     },
   },
   pixelfield: {
@@ -135,7 +136,7 @@ const FORMS = {
   },
   planet: {
     frame(w, h) {
-      const x = w / 2, y = h * 0.505, R = Math.min(w, h) * 0.415, g = el('g', { opacity: 0.6 }, el('circle', { cx: x, cy: y, r: R, 'stroke-width': 1.6 }));
+      const x = w / 2, y = h * 0.505, R = Math.min(w, h) * 0.415, g = el('g', { 'stroke-opacity': 0.6 }, el('circle', { cx: x, cy: y, r: R, 'stroke-width': 1.6 }));
       for (const t of [0.34, 0.72]) g.append(el('ellipse', { cx: x, cy: y, rx: R * t, ry: R, 'stroke-width': 0.4 }), ...[-1, 1].map(s => pencil(`M${round(x - R * Math.sqrt(1 - t * t))},${round(y + s * R * t)}Q${x},${round(y + s * R * t + R * 0.14)} ${round(x + R * Math.sqrt(1 - t * t))},${round(y + s * R * t)}`, { 'stroke-width': 0.4 })));
       return { marks: g, x, y, w: R * 1.5, h: R * 1.6 };
     },
