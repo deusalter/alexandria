@@ -102,7 +102,7 @@ try {
   await runner.check('the last note ends before the chapter that comes after it', async () => {
     for (const size of [8, 9.1, 10]) {
       const notes = lines([`1. ${ends[0]}`, `2. ${ends[1]}`, 'down in a book of his own.', `3. ${ends[2]}`], 300, { size });
-      const pages = [[...chapter('The River', [1, 2, 3]), ['Notes', LEFT, 280, 12], ...notes], lines(['The Bridge', ...PROSE, 'and thawed.'], 60), lines([...PROSE, 'and thawed.'], 60)];
+      const pages = [chapter('The River', [1, 2, 3]), [['Notes', LEFT, 280, 12], ...notes], lines(['The Bridge', ...PROSE, 'and thawed.'], 60), lines([...PROSE, 'and thawed.'], 60)];
       const { notes: got, blocks } = await read(archive, typed(pages));
       assert.deepEqual(got.map((n) => n.paragraphs[0]), whole, `in size ${size}`);
       assert.ok(blocks.some((b) => b.text.includes('The Bridge')) && blocks.filter((b) => b.text.includes('and thawed.')).length > 0, `in size ${size}`);
