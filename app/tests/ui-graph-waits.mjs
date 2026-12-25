@@ -5,8 +5,8 @@
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
 
 const SIZE = { width: 420, height: 280 };
-const PICTURES = 40; // of 19 ms each: three quarters of a second of a journey
-const MOST = { murmuration: 1, planet: 4 };
+const PICTURES = 60; // of 19 ms each: a good second of a journey
+const MOST = { murmuration: 1, planet: 3 };
 const runner = createRunner();
 const must = (ok, what) => {
   if (!ok) throw new Error(what);

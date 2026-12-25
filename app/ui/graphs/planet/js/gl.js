@@ -1052,9 +1052,9 @@ export async function createRenderer() {
   // the ground under the lettering, read back at a quarter size WITHOUT stalling: the pixels go into a PBO, a fence
   // is set, and the next call collects them only once the GPU says they are ready (STREAM_COPY avoids Chromium's
   // spurious READ-usage shadow-copy warning while keeping async non-stalling readback)
-  // The page stands still until the card hands them over, longer the slower the card is. While the camera travels it asks the
-  // less often for that, and the names keep to the ground they had last.
-  R.probe = function (S, C, travels = false) {
+  // The page stands still until the card hands them over, longer the slower the card is. While the camera travels (travels: the
+  // time of the picture) it asks the less often for that, and the names keep to the ground they had last.
+  R.probe = function (S, C, travels = 0) {
     const k = 0.25, w = Math.max(16, Math.round(S.W * k)), h = Math.max(16, Math.round(S.H * k));
     if (!R.pr || R.pr.w !== w || R.pr.h !== h) {
       if (R.pr) { if (R.pr.fence) gl.deleteSync(R.pr.fence); gl.deleteFramebuffer(R.pr.f); gl.deleteTexture(R.pr.t); gl.deleteRenderbuffer(R.pr.d); gl.deleteBuffer(R.pr.pbo); }
@@ -1069,11 +1069,11 @@ export async function createRenderer() {
       if (gl.getSyncParameter(pr.fence, gl.SYNC_STATUS) !== gl.SIGNALED) return pr.ready ? pr : null;
       const asked = performance.now();
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pr.pbo); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pr.px); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      const now = performance.now(); pr.next = now + Math.min(1000, (now - asked) * 16);
+      if (travels) pr.next = travels + Math.min(1000, (performance.now() - asked) * 16);
       gl.deleteSync(pr.fence); pr.fence = null; pr.ready = true; pr.key = pr.pendKey;
       return pr;
     }
-    if (travels && performance.now() < pr.next) return pr;
+    if (travels && travels < pr.next) return pr;
     let foldSum = 0; for (let i = 0; i < 48; i++) foldSum += S.mf[i];
     const key = `${R.made ? R.made.n + ':' + Math.floor((S.decoTime || 0) / 2) : 0}|${C.T[0].toFixed(3)},${C.T[1].toFixed(3)},${C.T[2].toFixed(3)}|${C.N[0].toFixed(2)},${C.N[1].toFixed(2)}|${C.D.toFixed(4)}|${S.morph.toFixed(2)}|${S.exag.toFixed(2)}|${S.yearShown.toFixed(2)},${R.at.toFixed(3)}|${S.sun[0].toFixed(2)},${S.sun[1].toFixed(2)},${S.sun[2].toFixed(2)}|${S.decor ? 1 : 0}|${S.dim.toFixed(2)}|${foldSum.toFixed(1)}|${S.mood[0].toFixed(2)},${S.mood[1].toFixed(2)},${S.mood[2].toFixed(2)},${S.mood[3].toFixed(2)}|${S.mood2[0].toFixed(2)},${S.mood2[1].toFixed(2)},${S.mood2[2].toFixed(2)}`;
     if (pr.ready && pr.key === key) return pr;
