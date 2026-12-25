@@ -624,6 +624,11 @@ function putBack(list, at) {
   requestAnimationFrame(() => row.isConnected && requestAnimationFrame(() => row.isConnected && put())); // the rows round it have their height now
   return true;
 }
+/** A day as it stands beside a note: this year's without the year, an older one without the day. */
+function when(ms) {
+  const [d, m, y] = longDate(iso(new Date(ms))).split(' ');
+  return y === String(new Date().getFullYear()) ? `${d} ${m}` : `${m} ${y}`;
+}
 /** The folder on the page: its notes, the last one written on first. */
 export async function contents(P) {
   P.redrawFolder = async () => {
@@ -658,11 +663,6 @@ export async function contents(P) {
     P.page.append(nothing('This folder is not here any more', h('a', { class: 'primary', href: HOME }, 'Notes')));
     return;
   }
-  const year = String(new Date().getFullYear()),
-    when = n => {
-      const [d, m, y] = longDate(iso(new Date(n.mtimeMs))).split(' ');
-      return y === year ? `${d} ${m}` : `${m} ${y}`;
-    };
   /* The rows of some notes, and a way to the rest. */
   let last = '',
     asked = 0;
@@ -674,7 +674,7 @@ export async function contents(P) {
       ...notes
         .filter(n => isNote(n.path))
         .map(n => {
-          const now = n.mtimeMs ? when(n) : '',
+          const now = n.mtimeMs ? when(n.mtimeMs) : '',
             say = now === last ? '' : now,
             begins = opening(n.opening || '').trim(); // nothing, when it was only marks
           last = now;
@@ -747,38 +747,55 @@ export async function contents(P) {
 }
 
 // ---------- the trash ----------
+let next = -1; // the row the keyboard goes on from, when the one before it was put back
+/** What it begins with, or nothing: it may have no words, and a single letter says as little. A single sign of Chinese or Japanese is a word. */
+const beginning = s => { const said = s ? opening(s) : ''; return /[\p{L}\p{N}]{2}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(said) ? said : ''; };
 export async function trash(P) {
   const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
+  const on = next; next = -1;
   if (!P.page.isConnected) return;
   const items = [
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
   if (!items.length) return void P.page.append(nothing('The trash is empty'));
+  let last = '';
   P.leaf.append(
     h(
       'div',
-      { class: 'ns scroller' },
-      h('h1', { class: 'ns-title tr-title' }, 'Trash'),
-      items.map(t =>
-        h(
+      { class: 'fp tr scroller' },
+      h('h1', { class: 'ns-title' }, 'Trash'),
+      items.map((t, i) => {
+        const day = t.at ? when(t.at) : '',
+          say = day === last ? '' : day,
+          words = t.isDir ? (t.holds || []).join(', ') : beginning(t.opening),
+          days = t.originalPath && !t.isDir && isNote(t.originalPath) && h('a', { class: 'word', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days');
+        last = day;
+        return h(
           'div',
-          { class: 'tr-row' },
-          h('span', null, t.name),
-          h('i', null, t.from),
-          !t.originalPath || t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
+          { class: 'fp-row tr-row' },
+          h('span', { class: 'fp-when' }, say),
+          h(
+            'span',
+            null,
+            h('b', null, t.title || t.name),
+            words ? h('span', { class: 'fp-opening' }, words) : null,
+            t.from || days ? h('span', { class: 'fp-in' }, t.from ? h('span', null, t.from.split('/').join(' › ')) : null, days || null) : null,
+          ),
           b('Put back', async () => {
             try {
               const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
               forget();
+              next = i;
               redraw();
               if (now && now !== t.name) toast(`“${t.name}” is back as “${now}”.`); // another has its name
             } catch (e) {
               failed(e);
             }
           }),
-        ),
-      ),
+        );
+      }),
     ),
   );
+  if (on >= 0) [...P.leaf.querySelectorAll('.tr-row > button')].slice(0, on + 1).at(-1)?.focus();
 }
