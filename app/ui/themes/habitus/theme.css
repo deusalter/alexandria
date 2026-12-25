@@ -420,10 +420,6 @@ html[data-theme=habitus] mark.hl.lit {
   text-decoration-thickness: 2.2px;
   background: var(--hb-carmine-wash);
 }
-html[data-theme=habitus] .flash {
-  outline: 0;
-  box-shadow: -12px 0 0 -10px var(--p-you);
-}
 
 /* Your notes (RIGHT margin — never swapped!): Special Elite directly on the leaf */
 html[data-theme=habitus] .note {
@@ -595,8 +591,8 @@ html[data-theme=habitus] .turn.mk-agent::before,
 html[data-theme=habitus] .turn.mk-agent::after,
 html[data-theme=habitus] .node blockquote.mk-agent::before,
 html[data-theme=habitus] .node blockquote.mk-agent::after,
-html[data-theme=habitus] :is(.dk, .pa-why).mk-agent::before,
-html[data-theme=habitus] :is(.dk, .pa-why).mk-agent::after {
+html[data-theme=habitus] :is(.dk, .pa-why, .ec-say).mk-agent::before,
+html[data-theme=habitus] :is(.dk, .pa-why, .ec-say).mk-agent::after {
   content: "";
   position: absolute;
   inset: 0;

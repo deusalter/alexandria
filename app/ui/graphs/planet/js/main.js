@@ -1317,7 +1317,7 @@ function updateChrome() {
   }
   // the cartouche of a published sheet
   const ct = $('#cartouche');
-  if (a.sheet && !S.untouched) { const sg = agentOf(a.sheet.agent); const styleNote = a.plate === 'vellum' ? 'Swiss vellum plate' : a.plate === 'portolan' ? 'Florentine portolan folio' : a.plate === 'copperplate' ? 'Smoked copperplate orrery' : (a.atmo && a.atmo !== 'clear' ? a.atmo : (a.projection === 'sheet' ? 'Lambert azimuthal equal-area' : 'Orthographic globe')); ct.innerHTML = `<div class="sn">Sheet ${AG.roman(a.sheet.n)}</div><div class="tt">${esc(a.sheet.title)}</div><div class="by" style="color:${sg.col}"><span class="lz" style="--ac:${sg.col}">${sg.sig}</span> surveyed by ${sg.name} · ${esc(a.sheet.date || new Date().toISOString().slice(0, 10))}</div><div class="tech">${styleNote} · heights ×${a.exag} · sun ${Math.round(a.light.alt)}° from the ${AG.compass(a.light.az)} · ${fmt(W.N)} records</div>`; ct.hidden = false; ct.style.setProperty('--ac', sg.col); }
+  if (a.sheet && !S.untouched) { const sg = agentOf(a.sheet.agent); const styleNote = a.plate === 'vellum' ? 'Swiss vellum plate' : a.plate === 'portolan' ? 'Florentine portolan folio' : a.plate === 'copperplate' ? 'Smoked copperplate orrery' : (a.atmo && a.atmo !== 'clear' ? a.atmo : (a.projection === 'sheet' ? 'Lambert azimuthal equal-area' : 'Orthographic globe')); ct.innerHTML = `<div class="sn">Sheet ${AG.roman(a.sheet.n)}</div><div class="tt">${esc(a.sheet.title)}</div><div class="by" style="color:${sg.col}"><span class="lz" style="--ac:${sg.col}">${sg.sig}</span> surveyed by ${sg.name} · ${esc(a.sheet.date || new Date().toLocaleDateString('sv'))}</div><div class="tech">${styleNote} · heights ×${a.exag} · sun ${Math.round(a.light.alt)}° from the ${AG.compass(a.light.az)} · ${fmt(W.N)} records</div>`; ct.hidden = false; ct.style.setProperty('--ac', sg.col); }
   else ct.hidden = true;
   if (S.legend) buildLegend();
 }
@@ -1843,8 +1843,9 @@ function frame(now, dt, wind, real = dt) {
   if (Math.abs(dimT - S.dim) < 1e-3 || REDUCED) S.dim = dimT;
   else S.dim += (dimT - S.dim) * (1 - Math.exp(-dtWall / 0.25));
   const camMoving = !!(S.fly || S.drag || S.spin || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.005 || (S.ambient && S.amb && S.amb.walking));
-  if (dirty || camMoving || easeBusy) labelSettled = false;
+  if (dirty || camMoving || easeBusy || mine.busy()) labelSettled = false;
   if (dirty || S.ambient) { buildScene(); dirty = false; }
+  mine.frame(dtWall, wind);   // before the names, which keep clear of it
   // lettering: which (and in ink or light) at ~8 Hz at rest, ~20 Hz while camera moves (reusing last PBO probe) so zooming never lets labels converge
   labelT += dtWall;
   const forceL = (S.forceLabel || 0) > 0;
@@ -1860,7 +1861,6 @@ function frame(now, dt, wind, real = dt) {
   const mk = L.knockoutBoxes();
   R.setLabelMasks(mk.arr, mk.n);
   R.draw(S, C);
-  mine.frame(dtWall, wind);
   updateScrub();
   if (briefEl.classList.contains('on') && (briefT += dt) > 0.5) { briefT = 0; $('#brief pre').textContent = AG.brief(); }
   if (S.hud && (hudT += dt) > 0.25) { hudT = 0; hud(); }

@@ -413,10 +413,8 @@ html[data-theme=fairsheet] mark.hl.k-crossref {
 html[data-theme=fairsheet] mark.hl.k-question {
   text-decoration-thickness: 1.4px;
 }
-html[data-theme=fairsheet] mark.hl.lit,
-html[data-theme=fairsheet] .flash {
-  outline: 1.5px solid var(--ink);
-  outline-offset: 2px;
+html[data-theme=fairsheet] mark.hl.lit {
+  text-decoration-thickness: 2.2px;
 }
 
 html[data-theme=fairsheet] .note {

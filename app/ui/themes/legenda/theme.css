@@ -360,10 +360,14 @@ html[data-theme=legenda] mark.hl.k-question {
   text-decoration: underline dotted 1.6px var(--p-you);
   text-underline-offset: 3px;
 }
-html[data-theme=legenda] mark.hl.lit,
-html[data-theme=legenda] .flash {
-  outline: 1.5px dotted var(--p-you);
-  outline-offset: 2px;
+html[data-theme=legenda] mark.hl.lit {
+  text-decoration-thickness: 2.4px;
+}
+
+html[data-theme=legenda] mark.hl.lit:is(.k-note, .k-crossref) {
+  text-decoration: none;
+  border-bottom-color: var(--p-you);
+  box-shadow: 0 1.2px 0 var(--p-you);
 }
 
 /* ------------------------------------------------------------------ RIGHT margin: Your notes (wet Admiralty blue ink) */
@@ -533,7 +537,7 @@ html[data-theme=legenda] .gloss:not([data-agent]) .gt {
 }
 html[data-theme=legenda] .gloss .gf { margin-top: 6px; }
 html[data-theme=legenda] .gloss .gf a,
-html[data-theme=legenda] .mk-agent a {
+html[data-theme=legenda] .mk-agent a:not(.lf-head) {
   font: italic 400 13px/1.35 var(--f-display);
   letter-spacing: 0;
   text-transform: none;
@@ -542,7 +546,7 @@ html[data-theme=legenda] .mk-agent a {
   border-bottom: 1px solid color-mix(in srgb, var(--ink-soft) 45%, transparent);
 }
 html[data-theme=legenda] .gloss .gf a:hover,
-html[data-theme=legenda] .mk-agent a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+html[data-theme=legenda] .mk-agent a:not(.lf-head):hover { color: var(--accent); border-bottom-color: var(--accent); }
 html[data-theme=legenda] .tether.agent {
   stroke-dasharray: 1.4 4;
   stroke-linecap: round;

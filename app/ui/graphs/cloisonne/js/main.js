@@ -906,6 +906,24 @@ function textW(s, font) {
   return w;
 }
 
+// A title inside the glass is measured in the letters it is set in (.ins .tt in index.html), or its last letter falls to a line of its own.
+function titleW(i, s, px) {
+  const weight = W.real[i] ? 500 : 400;
+  if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond"`) + s.length * px * 0.92 * 0.03;
+  return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond"`);
+}
+/** The lines a title takes with every word whole; Infinity when one of them is wider than the room. */
+function titleLines(i, title, px, room) {
+  let lines = 1, line = '';
+  for (const word of title.split(/\s+/)) {
+    if (titleW(i, word, px) > room) return Infinity;
+    const longer = line ? line + ' ' + word : word;
+    if (titleW(i, longer, px) <= room) line = longer; else { lines++; line = word; }
+  }
+  return lines;
+}
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); if (sched) sched.nudge(); });
+
 // bloom nameplates at far zoom: engraved pewter tablets soldered into the leading, never colliding or clipping
 const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [];
 let nameFontsReady = false, namesFading = false;
@@ -1102,15 +1120,11 @@ function placeInscriptions(nameAlpha, panels = []) {
     const maxHFrac = mayQuote ? 0.58 : 0.86;
     const baseTfs = Math.max(12.5 * vps, Math.min((rpx > 110 * vps ? 19.5 : 17) * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
+    const roomW = Math.min(availW, boxW - (mayQuote ? 20 : 14)) - 1; // inside the card's own edges
     let tfs = baseTfs, lines = 99, fitsTitle = false;
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
-      const font = `${tfs}px "EB Garamond"`;
-      let maxWordW = 0;
-      for (const wd of title.split(/\s+/)) { const ww = textW(wd, font); if (ww > maxWordW) maxWordW = ww; }
-      if (maxWordW > availW) { if (tfs <= minTfs + 0.05) break; continue; }
-      const tw = textW(title, font);
-      lines = Math.ceil(tw / (availW * 0.96));
+      lines = titleLines(i, title, tfs, roomW);
       const maxLines = Math.min(3, Math.max(1, Math.floor((boxH - 8) * maxHFrac / (tfs * 1.18))));
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
