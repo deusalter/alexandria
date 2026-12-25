@@ -42,7 +42,7 @@ function inOrder(a, b) {
 
 /** parts: [{ id, textId, words }] in the order they are read, and then the printed notes. */
 export function wordsOfBook(parts) {
-  const at = new Map(), starts = []; let all = '';
+  const at = new Map(), starts = []; let all = '', bareAll = null;
   for (const p of parts) { const f = fold(p.words), x = { ...p, f, i: all.length }; at.set(p.id, x); starts.push(x); all += f.text + END; }
   const read = starts.find((x) => isNote(x.id))?.i ?? all.length; // where the printed notes begin, behind what is read
   const partAt = (i) => { let lo = 0, hi = starts.length; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (starts[m].i <= i) lo = m; else hi = m; } return starts[lo]; };
@@ -61,10 +61,20 @@ export function wordsOfBook(parts) {
     },
     /** The first of several places that say the same. */
     first(quote) { const q = plainOf(quote), i = all.indexOf(q), x = partAt(i); return real(x, i - x.i, q.length); },
-    /** Words that begin in one paragraph and end in another, if they do so in one place only. */
-    apart(quote) {
-      const q = plainOf(quote), text = all.replaceAll(END, ' '), i = text.indexOf(q); if (!q || i < 0 || text.indexOf(q, i + 1) >= 0) return null;
-      const x = partAt(i); return { ...real(x, i - x.i, x.f.text.length - (i - x.i)), quote, apart: true };
+    /**
+     * Words that begin in one paragraph and end in another, known by their letters alone: in `here`, or in the first place that has
+     * them. What stands between the first line and the last may be a table, which has no words of this kind.
+     */
+    apart(quote, here) {
+      const letters = (t) => { const at = []; let said = ''; for (let i = 0; i < t.length; i++) if (isWord(t[i])) { said += t[i]; at.push(i); } return { said, at }; };
+      bareAll ||= letters(all.slice(0, read)); const q = letters(plainOf(quote)).said, home = at.get(here); if (!q) return null;
+      const spot = (words, lo = 0, hi = Infinity) => { for (let i = bareAll.said.indexOf(words); i >= 0; i = bareAll.said.indexOf(words, i + 1)) { const k = bareAll.at[i]; if (k >= hi) return null; if (k >= lo) return [k, bareAll.at[i + words.length - 1]]; } return null; };
+      const lines = quote.split(/\n+/).map((l) => letters(plainOf(l)).said).filter(Boolean), end = home && home.i + home.f.text.length;
+      let two = (home && spot(q, home.i, end)) || spot(q);
+      if (!two && home && lines.length > 1) { const first = spot(lines[0], home.i, end), last = first && spot(lines.at(-1), end, end + 20000); if (last && partAt(last[0]).textId === home.textId) two = [first[0], last[1]]; }
+      if (!two) return null; const x = partAt(two[0]), z = partAt(two[1]), signs = /^[^\p{L}\p{N}\s]*/u.exec(quote.trimStart())[0], tail = /[^\p{L}\p{N}\s]*$/u.exec(quote.trimEnd())[0];
+      const from = x.f.from[two[0] - x.i], to = z.f.to[two[1] - z.i], start = signs && x.words.slice(0, from).endsWith(signs) ? from - signs.length : from, until = tail && z.words.startsWith(tail, to) ? to + tail.length : to;
+      return { textId: x.textId, target: x.id, start, end: x.words.length, quote, apart: true, to: z.id, until };
     },
     /**
      * Where these words stand. here: the paragraph that they stood in. beside: around() of where they stood, if that is known.
@@ -127,7 +137,7 @@ function mendedIn(words, quote, near) {
  * Where a passage stands that was written down as { block, start, quote }, in a book that may have been read in again since.
  * blocks: a map of what its paragraphs say. moved: where they went. all: gives wordsOfBook() of the whole book.
  * { textId, target, start, end, quote }, with `mended` where the book says it in other words now, and `apart` where it goes on
- * in the next paragraph; null where it is no more.
+ * in the next paragraph, up to `until` in `to`; null where it is no more.
  */
 export function passageNow({ block, start, quote }, { blocks, moved = {}, all }) {
   const at = blocks.has(block) ? block : moved[block], here = blocks.get(at), of = (p) => ({ textId: here.textId, target: at, ...p });
@@ -137,7 +147,7 @@ export function passageNow({ block, start, quote }, { blocks, moved = {}, all })
     if (best >= 0) return of({ start: best, end: best + quote.length, quote });
   }
   const p = all().find(quote, at), n = wordsIn(plainOf(quote)).length; if (!p.why && (p.target === at || n > 4)) return p;
-  const cut = p.why && n > 2 && all().apart(quote); if (cut) return cut;
+  const cut = p.why && n > 2 && all().apart(quote, at); if (cut && cut.to !== cut.target) return cut;
   const now = here && mendedIn(here.words, quote, start); if (now) return of({ ...now, mended: true });
   return n > 2 && (p.why === 'twice' ? all().first(quote) : !p.why && p) || null; // a word or two that stand somewhere else are others
 }
