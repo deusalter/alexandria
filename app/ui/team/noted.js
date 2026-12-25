@@ -63,8 +63,9 @@ export function makeNoted(room) {
     it.name = h('button', { type: 'button', class: 'thr-name', onclick: () => (full(it.r) ? (opened.delete(it.r.id), draw()) : open()) }); it.body = h('div', { class: 'thr-body' }); it.el = h('section', { class: 'thr even', 'data-work': novel.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }), h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body);
     it.short = () => h('div', { class: 'thr-acts' }, h('b', { class: 'mk-name', 'data-agent': it.r.agent }, name(it.r)), it.r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(it.r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, it.r.state === 'done' ? counted(it.r) || 'Answered' : it.r.state === 'back' ? 'Taken back' : 'Stopped')); return it;
   }
+  let was = room.path(); function renamed() { const now = room.path(); if (was && now && now !== was) for (const [id, path] of opened) if (path === was) opened.set(id, now); was = now || was; }       // what is open here stays so under the note's new name
   function draw() {
-    if (dead) return; const want = asking ? [] : list.filter(shown), whole = asking || want.find(full); for (const [id, it] of out) if (!want.some((r) => r.id === id)) { it.el.remove(); out.delete(id); }
+    if (dead) return; renamed(); const want = asking ? [] : list.filter(shown), whole = asking || want.find(full); for (const [id, it] of out) if (!want.some((r) => r.id === id)) { it.el.remove(); out.delete(id); }
     room.col.classList.toggle('working', !!whole); place.hidden = !whole && !want.length;
     for (const r of want) {
       let it = out.get(r.id); if (!it) { out.set(r.id, it = make(r)); place.append(it.el); } it.r = r; const all = full(r), w = Math.round(width()), text = called(r, title), key = JSON.stringify([r, all, w, text, document.documentElement.dataset.theme]); it.el.hidden = !!whole && !all; if (it.key === key) continue; it.key = key;
