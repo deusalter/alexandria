@@ -7,14 +7,18 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
-import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
-import { copyOfChapter } from '../sync/pages.mjs';
+import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
+import { originalNameOf } from '../sync/names.mjs';
+import { besideWhichKept, copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
   reviseMemoryEntry,
   retractMemoryEntry,
+  listAgentMemory,
+  isAboutThePerson,
   selectRelevantMemory,
   previewOutbound,
   recordOutbound,
@@ -229,35 +233,7 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
   return { workId: anchor.workId || null, title: null, blocks: [] };
 }
 
-export async function nextThreadId(archiveDir) {
-  const summonsDir = safeResolve(archiveDir, 'summons');
-  await ensureDir(summonsDir);
-  const counterPath = safeResolve(summonsDir, '.counters.json');
-  const counters = (await readJsonIfExists(counterPath, {})) || {};
-  let maxNum = Number.isInteger(counters.summons) ? counters.summons : 0;
-
-  const files = await fs.readdir(summonsDir).catch(() => []);
-  for (const f of files) {
-    const m = /^s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const trashDir = safeResolve(archiveDir, 'trash', 'summons');
-  const trashFiles = await fs.readdir(trashDir).catch(() => []);
-  for (const f of trashFiles) {
-    const m = /-s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const next = maxNum + 1;
-  counters.summons = next;
-  await atomicWriteJson(counterPath, counters);
-  return `s-${String(next).padStart(2, '0')}`;
-}
+export const nextThreadId = (archiveDir) => newId(archiveDir, 's', 'summons');
 
 export async function saveThreadRecord(archiveDir, thread) {
   const dest = safeResolve(archiveDir, 'summons', `${thread.id}.json`);
@@ -674,8 +650,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
 
     const addTarget = (filePath, chNum) => {
       const resolved = path.resolve(filePath);
-      if (seenPaths.has(resolved)) return;
-      seenPaths.add(resolved);
+      if (seenPaths.has(`${resolved}\n${chNum}`)) return;
+      seenPaths.add(`${resolved}\n${chNum}`);
       targets.push({ filePath: resolved, chNum });
     };
 
@@ -684,26 +660,58 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     const mdFiles = top.filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md')).map((d) => d.name)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     const numberOf = new Map(); // file name -> number
+    const called = new Map(); // a name that a chapter's file has or had -> { name, numbers } of all that had it
+    const namesOf = new Map(); // number -> the names that its file has or had
+    const calls = (name, chNum) => {
+      const key = name.normalize('NFC').toLowerCase();
+      if (!called.has(key)) called.set(key, { name, numbers: new Set() });
+      called.get(key).numbers.add(chNum);
+      namesOf.set(chNum, [...(namesOf.get(chNum) || []), name]);
+    };
+    const nnOf = (ch) => (ch.n && Number.isInteger(Number(ch.n)) && Number(ch.n) >= 1 ? String(ch.n).padStart(2, '0') : null);
     const declared = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((ch) => ch && typeof ch === 'object');
     for (const ch of declared) {
-      const found = await findChapterFileOnDisk(msDir, ch, top).catch(() => null);
+      for (const name of [ch.file, ...(Array.isArray(ch.formerFiles) ? ch.formerFiles : [])]) {
+        if (typeof name === 'string' && name && nnOf(ch)) calls(name, nnOf(ch));
+      }
+      const found = await findChapterFileOnDisk(msDir, ch, top, declared).catch(() => null);
       if (!found) continue;
-      numberOf.set(found.file, Number.isFinite(Number(ch.n)) ? String(ch.n).padStart(2, '0') : found.file.replace(/\.md$/i, ''));
+      numberOf.set(found.file, nnOf(ch) || found.file.replace(/\.md$/i, ''));
+      calls(found.file, numberOf.get(found.file));
       addTarget(found.fullPath, numberOf.get(found.file));
     }
     for (const u of await discoverUnlistedChapters(archiveDir, msId, msDir, declared, new Set(numberOf.keys()), mdFiles, typeof meta?.nextN === 'number' ? meta.nextN : 1).catch(() => [])) {
       numberOf.set(u.file, u.nn);
+      calls(u.file, u.nn);
       addTarget(u.fullPath, u.nn);
     }
 
-    // The rest is no chapter, but may hold the words of one: another version of it, what a rename left, and the files in an old chapters/.
+    // A copy belongs to every chapter that has or had the name it was made from, whether that file is still there or not,
+    // and the one of a copy to those of that copy. What was kept from Obsidian goes by its number too. When a copy has become
+    // a chapter, only the names that its file had before say so.
+    const names = [...new Set([...mdFiles, ...[...called.values()].map((c) => c.name)])];
+    const numbersOfCopy = (name, seen = new Set()) => {
+      if (seen.has(name)) return [];
+      seen.add(name);
+      const kept = isKeptFromObsidian(name);
+      const from = [originalNameOf(name), kept && besideWhichKept(name), copyOfChapter(name, names)?.originalName].filter((f) => f && f !== name);
+      const n = kept && numberInName(besideWhichKept(name));
+      const before = numbersOfName(name).flatMap((nn) => namesOf.get(nn) || []);
+      return [...(n ? [String(n).padStart(2, '0')] : []), ...from.flatMap((f) => [...numbersOfName(f), ...numbersOfCopy(f, seen)]), ...before.flatMap((f) => numbersOfCopy(f, seen))];
+    };
+    const numbersOfName = (name) => [...(called.get(name.normalize('NFC').toLowerCase())?.numbers || [])];
+
+    // The rest is no chapter, but may hold the words of one: another version of it, what a rename left, and the files in an old
+    // chapters/. A copy that is shown as a chapter, because the first has another name by now, is its own and that one's.
     for (const dir of [msDir, safeResolve(msDir, 'chapters')]) {
       const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const ent of entries) {
         if (!ent.isFile() || !ent.name.toLowerCase().endsWith('.md') || /^readme\.md$/i.test(ent.name)) continue;
-        const its = dir === msDir ? numberOf.get(copyOfChapter(ent.name, mdFiles)?.matchedSibling) : null;
+        const shown = dir === msDir && numberOf.has(ent.name);
+        const its = dir === msDir ? [...(shown ? [] : numbersOfName(ent.name)), ...numbersOfCopy(ent.name)] : [];
         const numMatch = /^(\d+)/.exec(ent.name);
-        addTarget(path.join(dir, ent.name), its || (numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, '')));
+        if (!its.length && !shown) its.push(numMatch ? numMatch[1].padStart(2, '0') : ent.name.replace(/\.md$/i, ''));
+        for (const chNum of its) addTarget(path.join(dir, ent.name), chNum);
       }
     }
 
@@ -1168,6 +1176,19 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
   return { crux: cruxObj, thread: updated };
 }
 
+/** What an agent has of its own memory with a question: what bears on it, and what the last two questions and answers were about. */
+function memoryForQuestion(archiveDir, agent, { prompt, anchor, ctx, thread }) {
+  const lately = (thread?.turns || []).slice(-4);
+  return selectRelevantMemory(archiveDir, agent, {
+    prompt,
+    anchorRef: anchor?.ref || null,
+    anchorWorkId: ctx.workId || anchor?.workId || null,
+    targetRefs: anchor?.refs || [],
+    lately: lately.map((t) => t.text || '').join('\n'),
+    changed: lately.filter((t) => t.by === agent).flatMap((t) => (t.memoryUpdates || []).map((m) => m?.id)),
+  });
+}
+
 /**
  * Preview exactly what passages and memory entries would leave the machine before
  * invoking any agent CLI.
@@ -1180,12 +1201,7 @@ export async function previewConversationOutbound(
   const existing = threadId ? await getConversation(archiveDir, threadId) : null;
   const resolvedAnchor = normalizeAnchorInput(anchor) || existing?.anchor || null;
   const ctx = await loadAnchorContextBlocks(archiveDir, resolvedAnchor);
-  const memoryEntries = await selectRelevantMemory(archiveDir, canonicalAgent, {
-    prompt,
-    anchorRef: resolvedAnchor?.ref || null,
-    anchorWorkId: ctx.workId || resolvedAnchor?.workId || null,
-    targetRefs: resolvedAnchor?.refs || [],
-  });
+  const memoryEntries = await memoryForQuestion(archiveDir, canonicalAgent, { prompt, anchor: resolvedAnchor, ctx, thread: existing });
 
   const anchorForPreview = resolvedAnchor
     ? { ...resolvedAnchor, workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
@@ -1226,6 +1242,35 @@ export async function previewConversationOutbound(
   return preview;
 }
 
+const plainWords = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** The entry an agent withdraws: by its id, or by its very words when it had no id for them. */
+async function entryToWithdraw(archiveDir, agent, { id, claim }) {
+  const own = await listAgentMemory(archiveDir, { agent });
+  const known = own.find((e) => e.id === id);
+  if (known) return known;
+  const words = plainWords(claim);
+  const said = words ? own.filter((e) => e.status !== 'withdrawn' && plainWords(e.claim) === words) : [];
+  return said.length === 1 ? said[0] : null;
+}
+
+/** What the agent changed in its memory with the archive tools while it answered: the record of what it was sent has it. */
+async function memoryChangedByTools(archiveDir, agent, outboundId) {
+  const records = await listOutbound(archiveDir, { agent, limit: 1000 });
+  const during = records.slice(0, Math.max(0, records.findIndex((r) => r.id === outboundId))).reverse()
+    .filter((r) => r.source === 'in-app-mcp' && (r.tool === 'add_own_memory' || r.tool === 'revise_own_memory') && r.items?.[0]?.ref);
+  if (during.length === 0) return [];
+  const own = new Map((await listAgentMemory(archiveDir, { agent })).map((e) => [e.id, e]));
+  const changes = new Map();
+  for (const r of during) {
+    const entry = own.get(r.items[0].ref);
+    if (!entry) continue;
+    const action = r.tool === 'add_own_memory' ? 'add' : entry.status === 'withdrawn' ? 'withdraw' : 'revise';
+    changes.set(`${action} ${entry.id}`, { action, entry });
+  }
+  return [...changes.values()];
+}
+
 async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusions, archiveMap) {
   const applied = [];
   const refused = [];
@@ -1233,9 +1278,16 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
     return { applied, refused };
   }
 
-  for (const act of memoryActions.slice(0, 5)) {
+  // Few notes at once, but all that you want forgotten.
+  let changes = 0;
+  for (const act of memoryActions.slice(0, 100)) {
     if (!act || typeof act !== 'object') continue;
     const action = typeof act.action === 'string' ? act.action.trim().toLowerCase() : 'add';
+    const withdraws = action === 'withdraw' || action === 'retract';
+    if (!withdraws && (changes += 1) > 5) {
+      refused.push({ action, reason: 'Too many notes at once.' });
+      continue;
+    }
 
     // Refuse saving memory whose evidence cites an excluded book/memory.
     const evList = Array.isArray(act.evidence) ? act.evidence : [];
@@ -1249,14 +1301,18 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
     }
 
     try {
-      if (action === 'add') {
+      if (action === 'add' && isAboutThePerson(act)) {
+        refused.push({ action, reason: 'About the reader, not the work.' });
+      } else if (action === 'add') {
         const entry = await addMemoryEntry(archiveDir, agent, act);
         applied.push({ action: 'add', entry });
       } else if (action === 'revise' && act.id) {
         const entry = await reviseMemoryEntry(archiveDir, agent, act.id, act);
         applied.push({ action: 'revise', entry });
-      } else if ((action === 'withdraw' || action === 'retract') && act.id) {
-        const entry = await retractMemoryEntry(archiveDir, agent, act.id, act.reason || act.note || '');
+      } else if (withdraws && (act.id || act.claim)) {
+        const meant = await entryToWithdraw(archiveDir, agent, act);
+        if (meant?.status === 'withdrawn') continue; // it was done with a tool, or before
+        const entry = await retractMemoryEntry(archiveDir, agent, meant?.id || act.id, act.reason || act.note || '');
         applied.push({ action: 'withdraw', entry });
       } else {
         refused.push({ action, reason: 'Unknown or incomplete memory action.' });
@@ -1405,12 +1461,7 @@ export async function runConversationTurn(
 
   // Load anchor context and relevant agent memory, then enforce privacy exclusions BEFORE any CLI starts.
   const ctx = await loadAnchorContextBlocks(resolvedArchiveDir, resolvedAnchor);
-  const relevantMemory = await selectRelevantMemory(resolvedArchiveDir, agent, {
-    prompt: effectivePrompt,
-    anchorRef: resolvedAnchor?.ref || null,
-    anchorWorkId: ctx.workId || resolvedAnchor?.workId || null,
-    targetRefs: resolvedAnchor?.refs || [],
-  });
+  const relevantMemory = await memoryForQuestion(resolvedArchiveDir, agent, { prompt: effectivePrompt, anchor: resolvedAnchor, ctx, thread: existingThread });
 
   const anchorForPreview = resolvedAnchor
     ? { ...resolvedAnchor, workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
@@ -1795,7 +1846,10 @@ export async function runConversationTurn(
       const exclusions = await getExclusions(resolvedArchiveDir);
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
       memoryResult = await applyAgentMemoryActions(resolvedArchiveDir, agent, parsed.memory, exclusions, archiveMap);
+    } else if (parsed.parseError && /"memory"\s*:\s*\[\s*\{/.test(parsed.raw)) {
+      memoryResult.refused.push({ action: /"action"\s*:\s*"(?:withdraw|retract)"/i.test(parsed.raw) ? 'withdraw' : null, reason: 'What the agent wrote could not be read.' });
     }
+    if (useMcp) memoryResult.applied.unshift(...await memoryChangedByTools(resolvedArchiveDir, agent, outboundRecord.id));
 
     const doneAt = new Date().toISOString();
     const savedThread = await withArchiveLock(resolvedArchiveDir, 'summons', async () => {
@@ -1813,6 +1867,8 @@ export async function runConversationTurn(
         ...(memoryResult.applied.length > 0
           ? { memoryUpdates: memoryResult.applied.map((x) => ({ action: x.action, id: x.entry.id })) }
           : {}),
+        // Its words may say that it was done.
+        ...(memoryResult.refused.length > 0 ? { memoryRefused: memoryResult.refused } : {}),
       };
       if (idx !== -1) latest.turns[idx] = completedTurn;
       else latest.turns.push(completedTurn);

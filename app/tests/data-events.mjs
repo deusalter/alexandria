@@ -420,6 +420,35 @@ async function run() {
       await sse1.waitFor((e) => said('e-710')(e) && e.data.changes.some((c) => c.relPath === 'errands/e-710.json'), 10_000, from);
     });
 
+    await check('a source or a whole project taken away in a window is told of by its name, and a project that comes back is told of', async () => {
+      const call = async (method, url, body) => { const res = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', 'X-Alexandria-Client': 'win-away' }, body: body && JSON.stringify(body) }); assert.ok(res.ok, `${method} ${url} answered ${res.status}`); return res.json(); };
+      const news = (rel, action, start) => sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'research' && c.relPath === rel && c.action === action), 10_000, start);
+      await call('POST', '/api/scholar/sources', { id: 'away', type: 'book', title: 'Away' });
+      const { project: { id } } = await call('POST', '/api/scholar/projects', { title: 'Away' });
+      let start = sse1.events.length;
+      await call('DELETE', '/api/scholar/sources/away');
+      assert.equal((await news('scholar/sources/away.json', 'removed', start)).data.clientId, 'win-away');
+      const { trashedTo } = await call('DELETE', `/api/scholar/projects/${id}`);
+      assert.equal((await news(`scholar/projects/${id}`, 'removed', start)).data.clientId, 'win-away');
+      start = sse1.events.length;
+      await fs.rename(path.join(tmpArchive, trashedTo), path.join(tmpArchive, 'scholar', 'projects', id));
+      await news(`scholar/projects/${id}`, 'updated', start);
+    });
+
+    await check('when the watcher missed something, or the whole archive is read, these are told of as well', async () => {
+      const index = getActiveArchiveIndex(tmpArchive);
+      const kinds = ['rules', 'discovery', 'errand', 'composition', 'morning', 'template', 'research', 'people'];
+      let start = sse1.events.length;
+      index._watchNeedsFullScan = true;
+      await index.sync();
+      const { data } = await sse1.waitFor((e) => e.event === 'change' && kinds.every((kind) => e.data.changes.some((c) => c.kind === kind)), 5_000, start);
+      assert.equal(data.clientId, undefined);
+      await fs.writeFile(path.join(tmpArchive, 'errands', 'e-701.json'), '{}');
+      start = sse1.events.length;
+      const { changes } = await index.sync({ dirtyPaths: new Set(['books', 'errands/e-701.json']), clientId: null });
+      if (!changes.some((c) => c.id === 'e-701')) await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.id === 'e-701'), 5_000, 0);
+    });
+
     await check('what somebody else writes at the same moment does not bear the name of a window, in whatever folder', async () => {
       const toldOf = async (id, start) => (await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.id === id), 5_000, start)).data.clientId;
       let start = sse1.events.length;
@@ -454,7 +483,71 @@ async function run() {
         await titled('Sea Ledger, a Sixth Book');
         await notifyArchiveChanged(tmpArchive, ['books']);
       });
-      assert.equal(await toldOf('w-sea', start), undefined, 'one file, written by a window and then by the server');
+      // Looked at between the two, the first is rightly told of as the window's own; what the server wrote after it is not.
+      await sse1.waitFor((e) => e.event === 'change' && !e.data.clientId && e.data.changes.some((c) => c.id === 'w-sea'), 5_000, start);
+    });
+
+    await check('what no table holds is told of also when it comes while something else is being read, or was missed', async () => {
+      const index = getActiveArchiveIndex(tmpArchive), rels = ['scholar/sources/s-702.json', 'templates/Meanwhile.md', 'memory/notes/Meanwhile.canvas', 'memory/notes/Meanwhile.png'];
+      const file = (rel) => path.join(tmpArchive, ...rel.split('/')), its = (rel, action) => (e) => e.event === 'change' && e.data.changes.some((c) => c.action === action && (c.kind === 'note-file' ? `memory/notes/${c.relPath}` : c.relPath) === rel);
+      const meanwhile = {
+        'a window saves while a program that gives no name is writing': async () => { index.beginMutation(null); await flushArchiveWatchChanges(tmpArchive); await index.finishMutation(null); }, // every request that writes flushes first
+        'a request that says no files': async () => { index.beginMutation(null); await index.finishMutation(null, { clientId: 'win-one' }); },
+        'a request in the same folders': async () => { const where = ['scholar', 'templates', 'memory/notes']; index.beginMutation(where); await index.finishMutation(where, { clientId: 'win-one' }); },
+        'the whole archive is read': () => notifyArchiveChanged(tmpArchive, null, { clientId: 'win-one' }),
+        'the folder of the books is read': () => { index._watchDirtyPaths.add('books'); return index.sync(); },
+      };
+      for (const [name, doing] of Object.entries(meanwhile)) for (const action of ['updated', 'removed']) {
+        const start = sse1.events.length, own = index._scheduleWatchSync;
+        index._scheduleWatchSync = () => {}; // the watcher has heard of it, and has not looked yet
+        try {
+          for (const rel of rels) if (action === 'removed') await fs.rm(file(rel)); else { await fs.mkdir(path.dirname(file(rel)), { recursive: true }); await fs.writeFile(file(rel), JSON.stringify({ name })); }
+          const until = Date.now() + 5_000;
+          while (!rels.every((rel) => index._watchDirtyPaths.has(rel)) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 5));
+          await doing();
+        } finally { index._scheduleWatchSync = own; }
+        for (const rel of rels) {
+          const { data } = await sse1.waitFor(its(rel, action), 3_000, start).catch(() => assert.fail(`not told of: ${rel} ${action}, ${name}`));
+          assert.equal(data.clientId, undefined, `${rel}: ${name}`);
+          assert.equal(sse1.events.slice(start).filter(its(rel, action)).length, 1, `${rel} ${action} once: ${name}`);
+        }
+      }
+      const start = sse1.events.length;
+      index._watchNeedsFullScan = true;
+      await index.sync();
+      await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'note-file' && !c.relPath), 5_000, start).catch(() => assert.fail('when some were missed, an open canvas is not told'));
+    });
+
+    await check('a second version is told of also when it comes while something else is being read, or was missed', async () => {
+      const index = getActiveArchiveIndex(tmpArchive), folder = path.join(tmpArchive, 'memory', 'notes', 'Second');
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(path.join(folder, 'Compass.md'), 'North.\n');
+      const told = (start) => sse1.waitFor((e) => e.event === 'change' && !e.data.clientId && e.data.changes.some((c) => c.kind === 'sync' && c.action === 'conflict' && c.relPath === 'memory/notes/Second/Compass.md'), 5_000, start);
+      const copy = path.join(folder, 'Compass.sync-conflict-20261222-150000-MAC02.md');
+      for (const meanwhile of ['a request that says no files', 'a request in the same folder', 'missed']) {
+        const own = index._scheduleWatchSync;
+        index._scheduleWatchSync = () => {}; // the watcher has heard of it, and has not looked yet
+        const start = sse1.events.length;
+        try {
+          await fs.writeFile(copy, `West, ${meanwhile}.\n`);
+          const until = Date.now() + 5_000;
+          while (![...index._watchDirtyPaths].some((rel) => rel.includes('sync-conflict')) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20));
+          assert.ok([...index._watchDirtyPaths].some((rel) => rel.includes('sync-conflict')), 'the watcher heard of it');
+        } finally {
+          index._scheduleWatchSync = own;
+        }
+        if (meanwhile === 'missed') {
+          index._watchDirtyPaths.clear();
+          index._watchNeedsFullScan = true;
+          index._scheduleWatchSync();
+        } else {
+          const where = meanwhile.endsWith('folder') ? ['memory/notes'] : null;
+          index.beginMutation(where);
+          await index.finishMutation(where, { clientId: 'win-one' });
+        }
+        await told(start).catch(() => assert.fail(`not told of: ${meanwhile}`));
+      }
+      await fs.rm(copy);
     });
 
     // 4. Last-Event-ID replays missed events across reconnects

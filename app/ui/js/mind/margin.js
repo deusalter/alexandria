@@ -2,7 +2,7 @@
 import { api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, b, isNote, opening, stem, toNote } from './folders.js';
+import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
@@ -16,7 +16,8 @@ export function margin(P, n, scroll, body, written = () => null) {
     frame = 0,
     held = false, // the mouse is down here: nothing moves, and nothing is drawn anew
     waits = false,
-    own = 0; // how far it has been turned beyond the end of the page
+    own = 0, // how far it has been turned beyond the end of the page
+    redrawn = false; // the keyboard is being put back after all of it was drawn again
   const later = () => (frame ||= requestAnimationFrame(place));
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
@@ -41,7 +42,7 @@ export function margin(P, n, scroll, body, written = () => null) {
         el = h(
           'a',
           { class: 'mg-to', href },
-          h('span', { class: 'mg-title' }, l.title || stem(path)),
+          h('span', { class: 'mg-title' }, l.title || called(path)),
           l.opening ? h('span', { class: 'mg-say' }, opening(l.opening)) : null,
         ),
         lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
@@ -67,7 +68,6 @@ export function margin(P, n, scroll, body, written = () => null) {
         el: b(`${all.length - FEW} more`, () => {
           more = true;
           say(now);
-          place(); // before it has the focus, so that it is known where it stands
           box.querySelectorAll('.mg-from')[FEW]?.focus();
         }, 'mg-more'),
       });
@@ -88,16 +88,26 @@ export function margin(P, n, scroll, body, written = () => null) {
         el: b(`${named.length - FEW} more`, () => {
           allNamed = true;
           say(last);
-          place();
           box.querySelectorAll('.mg-at')[FEW]?.focus();
         }, 'mg-more'),
       });
-    // Drawn again, the keyboard stays where it was.
-    const at = [...box.querySelectorAll('a, button')].indexOf(document.activeElement);
+    // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
+    const had = document.activeElement,
+      at = [...box.querySelectorAll('a, button')].indexOf(had),
+      was = at < 0 ? null : [called(had), had.textContent];
     box.replaceChildren(lines, ...into.map(x => x.el), ...out.map(x => x.el)); // Tab goes to what leads here first
-    if (at >= 0) box.querySelectorAll('a, button')[at]?.focus({ preventScroll: true });
-    later();
+    // At once, not in the next frame: until then all of it stands at the head of the margin, for whoever asks where it is.
+    if (box.isConnected) place();
+    else later();
+    if (!was) return;
+    const items = [...box.querySelectorAll('a, button')],
+      same = items.filter(x => called(x) === was[0]);
+    const kept = same.find(x => x.textContent === was[1]) || same[0];
+    redrawn = !!kept; // the same thing where you left it: nothing moves for it. Another in its place is brought into sight
+    (kept || items[Math.min(at, items.length - 1)])?.focus({ preventScroll: true });
+    redrawn = false;
   }
+  const called = x => [x.classList[0], x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent].join();
   let more = false,
     allNamed = false,
     named = [], // where its name is written in other notes without a link
@@ -246,6 +256,7 @@ export function margin(P, n, scroll, body, written = () => null) {
   P.leaf.addEventListener('wheel', e => (e.deltaY > 0 ? left() < 1 : scroll.scrollTop < 1) && turn(e.deltaY), { passive: true });
   // What has the focus is in sight.
   box.addEventListener('focusin', e => {
+    if (redrawn) return;
     const at = e.target.getBoundingClientRect(),
       room = P.side.getBoundingClientRect();
     if (at.bottom > room.bottom - 24) move(at.bottom - room.bottom + 24);
@@ -268,7 +279,12 @@ const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', 
 const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
-  if (m) return m[1].split('|').pop().split('/').pop();
+  if (m) {
+    const [to, ...words] = m[1].split('|'),
+      said = words.filter(w => !/^\d+(x\d+)?$/.test(w.trim())).pop(), // the width of a picture is no word
+      [file, view] = to.split('/').pop().split(/#(.*)/s);
+    return said ?? (/\.(canvas|base)$/i.test(file) ? called(file) + (view ? ', ' + view : '') : to.split('/').pop());
+  }
   const t = /^!?\[([^\]]*)\]\(/.exec(s);
   return t ? t[1] : s;
 };
