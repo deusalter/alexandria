@@ -8,7 +8,7 @@ import { openReader, equal, ok, select } from './helpers/reader.mjs';
 const small = async (chapters) => {
   const texts = chapters.map((c, i) => ({ id: `t${i + 1}`, workId: 'w', title: `Day ${i + 1}`, blocks: c.map((text, j) => ({ id: `t${i + 1}:${j + 1}`, kind: 'p', text })) })), work = { id: 'w', language: 'English', anchorTexts: texts.map((t) => t.id) };
   const by = new Map([['w', work], ...texts.map((t) => [t.id, t])]), book = openBook({ A: { get: (id) => by.get(id), isWorkTextsLoaded: () => true, texts, annotationsOn: () => [] }, api: async () => ({ texts }) }, 'w');
-  await book.words(); return (name, textId, n, start) => book.met(name, { textId, block: n && `${textId}:${n}`, start });
+  await book.words(); return Object.assign((name, textId, n, start) => book.met(name, { textId, block: n && `${textId}:${n}`, start }), { further: book.further });
 };
 const line = (x) => x.snippet.map(([s, on]) => (on ? `*${s}*` : s)).join('');
 
@@ -30,6 +30,7 @@ try {
     ok(at.few.some((x) => line(x) === 'Then *Rowan*, a baker from the hill, came in with the bread.'), 'who it is, is among the few: ' + at.few.map(line));
     ok(!JSON.stringify(at).includes('drowned') && !JSON.stringify(at).includes('uncle'), 'something of what comes later is told');
     equal(met('Rowan', 't2', 2).here, true); equal(met('rowan', 't1', 1).before, []); equal(met('Rowan', 't3', null).before.length, 5, 'of a chapter with only its name in view nothing is told');
+    const here = { textId: 't2', block: 't2:1' }, on = { textId: 't2', block: 't2:2' }, before = { textId: 't1', block: 't1:4' }; equal([met.further(here, on), met.further(on, here), met.further(before, here), met.further(here, before), met.further(here, null), met.further(here, { textId: 'gone', block: 'gone:1' }), met.further({ textId: 't2', block: null }, here)], [on, on, here, here, here, here, here]);
     equal([met('gate', 't3', 1), met('We', 't3', 1), met('Nobody', 't3', 1), met('Marigold', 't3', 1), met('R', 't3', 1), met('  ', 't3', 1)], [null, null, null, null, null, null]);
   });
   await check('a name with a small word before it, one in a long sentence, and one in letters without capitals', async () => {
@@ -57,6 +58,8 @@ try {
     const p = await t.page('#reader/t-moby-dick-112'); await lookUp(p, 't-moby-dick-112:1', 'Perth'); equal(await p.locator(`${panel} .lw-none`).textContent(), 'First met here.'); equal(await p.locator(`${panel} .lw-all`).count(), 0);
     await p.waitForFunction(() => /First met here\.$/.test(document.getElementById('say').textContent)); await p.keyboard.press('Escape');   // Perth is a city too: the meaning first
     const q = await t.page('#reader/t-moby-dick-1'); await type(q, 'queequeg'); equal(await q.locator(far).textContent(), 'Not met yet.'); ok(!(await q.locator(panel).textContent()).includes('Chapter'), 'and something of him is told: ' + await q.locator(panel).textContent());
+    // Looking back at a passage from further on, you have met whom you met.
+    const r = await t.page('#reader/t-moby-dick-61'); await r.evaluate(() => { location.hash = '#reader/t-moby-dick-3?at=t-moby-dick-3:1'; }); await r.waitForFunction(() => window.AX.state.page.id === 't-moby-dick-3' && document.querySelector('.way-back')); await type(r, 'starbuck'); ok((await rows(r)).some(([, s]) => /^The chief mate/.test(s)), await r.locator(panel).textContent());
   });
 
   await check('a word is looked up as before: its meaning, and its places in the whole book', async () => {

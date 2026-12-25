@@ -155,6 +155,12 @@ export function openBook(ctx, id) {
     return { name, before, few: before.filter((x, i) => !i || x === last || between.includes(x)), here };
   }
 
+  /** Of two places in the book the one further on; the second may be none. */
+  function further(a, b) {
+    const rank = (p) => { const i = texts.findIndex((t) => t.id === p?.textId); return [i, i < 0 || !p.block ? -1 : (whole?.get(p.textId) || []).findIndex((x) => x.id === p.block)]; };
+    const [i, j] = rank(a), [k, l] = rank(b); return k > i || (k === i && l > j) ? b : a;
+  }
+
   // ---- a place by its share of the book, and by its printed page ----
   const some = (text, at) => { const t = text.slice(at, at + 120).replace(/\s+/g, ' ').trim(); return at + 120 < text.length ? t.replace(/\s+\S*$/, '') + '\u00a0…' : t; };   // the dots never stand on a line alone
   // The words from there on. A picture has none: then it is its caption, or the words after it.
@@ -183,7 +189,7 @@ export function openBook(ctx, id) {
     } }); }
     return out;
   }
-  return { work, lang: written(work.lang || lang(work.language)), chapters, first: hit.workId ? hit.id : null, load, marks, named, find, met, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
+  return { work, lang: written(work.lang || lang(work.language)), chapters, first: hit.workId ? hit.id : null, load, marks, named, find, met, further, share, page, words, chapter: (tid) => chapters.find((c) => c.id === tid) };
 }
 // AR, ar and iw_IL, he-IL are the same languages.
 const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).replaceAll('_', '-'))[0]; } catch { return code; } };

@@ -271,9 +271,12 @@ export function mount(host, route, ctx) {
   };
   // What you looked up, and found, is kept with its place, unless you want none of it kept (Settings).
   let lookedUp = null, lookedAt = null; const keepWord = () => { if (lookedUp && store.get('words.keep', true)) ctx.api('POST', '/api/words', lookedUp).then(({ word }) => { if (word) ctx.A.meta.words = true; }).catch((e) => console.error(e)); };
-  // A name is told up to the words you chose, or up to the last paragraph you see.
+  // A name is told up to the words you chose, or up to the last paragraph you see; and where you only look back at a passage, up to where you had read.
   const lastSeen = () => { const s = scroller.getBoundingClientRect(); let on = null; for (const { el } of flow.active.blocks.values()) { if ([...el.getClientRects()].some((r) => r.right > s.left + 1 && r.left < s.right - 1 && r.bottom > s.top + 1 && r.top < s.bottom - 1)) on = el; else if (on) break; } return { textId: flow.active.id, block: on?.dataset.block }; };
-  const met = async (word, chosen) => { const at = chosen && lookedAt ? lookedAt : lastSeen(); if (chosen && !/\p{Lu}/u.test(word)) return null; await book.words(); return book.met(word, at); };
+  const met = async (word, chosen) => {
+    if (chosen && !/\p{Lu}/u.test(word)) return null; const spot = chosen && lookedAt && flow.pageOf(lookedAt.textId)?.blocks.has(lookedAt.block) ? lookedAt : lastSeen();   // words of a printed note stand in no paragraph
+    await book.words(); return book.met(word, book.further(spot, store.get(KEY.place, null)));
+  };
   const look = ctx.api && makeWord({ host: root, api: ctx.api, width: sideWidth, light: lit, met, found: keepWord, yours: () => !!ctx.A.meta.words,
     go: async (hit, met) => {
       // In another book the address says which words to light.
