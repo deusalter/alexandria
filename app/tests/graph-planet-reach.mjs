@@ -32,5 +32,14 @@ test('the shader asks this before it works out how far a massif is', () => {
   const loop = land.slice(land.indexOf('float tw = 0.0, fold = 0.0;'), land.indexOf('float itw = 1.0 / max(tw'));
   assert.ok(loop.indexOf('continue') > 0 && loop.indexOf('continue') < loop.indexOf('acos('), loop);
 });
+// A small graphics card keeps such an array outside its registers: the land of the Planet took two and a half times as long with four of them.
+test('no graph is drawn with an array of its own that a loop reads', () => {
+  const graphs = new URL('../ui/graphs/', import.meta.url);
+  const files = fs.readdirSync(graphs, { recursive: true }).filter(name => name.endsWith('.js'));
+  assert.ok(files.length > 20, `only ${files.length} files were read`);
+  for (const name of files)
+    for (const [i, line] of fs.readFileSync(new URL(name.replaceAll('\\', '/'), graphs), 'utf8').split('\n').entries())
+      if (!/\b(const|uniform)\b/.test(line)) assert.doesNotMatch(line, /\b(float|u?int|bool|[iub]?vec[234]|mat[234]) +\w+\[\w+\]/, `${name}:${i + 1}`);
+});
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
