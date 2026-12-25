@@ -29,6 +29,7 @@ import {
   withHistoryLock,
 } from './engine.mjs';
 import { forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { keepPrivateBack } from '../memory/privacy.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { asPutBack } from '../manuscripts/paths.mjs';
 
@@ -579,8 +580,11 @@ export async function restoreArchiveToDay(
           if (curBuf) await atomicWriteFile(safeResolve(base, ...item.backupRel.split('/')), curBuf);
         });
 
-        // No note is written before the rule that keeps it private.
+        // No note is written before the rule that keeps it private, and no mark in a book.
         await keepNotesPrivate(base, madePrivate);
+        for (const x of toRestore.filter((f) => /^notes\/[^/]+\.jsonl$/i.test(f.path))) {
+          await keepPrivateBack(base, String((await safeReadBuf(safeResolve(base, ...x.path.split('/')))) || ''), String(x.buf));
+        }
         await bringingBack(base);
 
         journal.phase = 'swapping';

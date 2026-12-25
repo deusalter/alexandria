@@ -5,7 +5,6 @@ import * as morning from './morning.js';
 import * as reader from './reader.js';
 import * as studio from './studio.js';
 import * as yourMemory from './your-memory.js';
-import * as agentsMemory from './agents-memory.js';
 import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
 import * as gathered from './gathered.js';
@@ -31,7 +30,6 @@ export const places = {
   reader,
   studio,
   'human-memory': yourMemory,
-  'agent-memory': agentsMemory,
   discovery: discoveries,
   graph,
   gathered, // what an agent laid side by side: no place of its own in the bar
