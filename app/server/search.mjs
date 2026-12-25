@@ -2,7 +2,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { COMMON } from '../ui/js/match.js';
-import { bare } from './bare.mjs';
+import { apart, bare, forIndex } from './bare.mjs';
+import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
 import { closed, NOTES, struck } from '../ui/desk/withheld.js';
 
@@ -61,7 +62,7 @@ function normalizeCharLower(cluster) {
   // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
   // Arabic, Hebrew and ё, composing the rest of the NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が) to NFC lowercase.
   if (LATIN_CHAR_RE.test(cluster)) {
-    return cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return apart(cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
   }
   return bare(cluster.normalize('NFC')).toLowerCase();
 }
@@ -238,6 +239,7 @@ export function parseSearchQuery(rawQuery) {
   }
 
   // Last unquoted word (or last piece of a trailing hyphenated compound like `well-kno`) matches as a prefix when length >= 2.
+  // After an apostrophe (`O'Bri`) from the third letter on: what stands there in `we're` and `you'll` is shorter, and is a whole word.
   if (lastUnquotedKind === 'term' && terms.length > 0) {
     const last = terms[terms.length - 1];
     if (last.word.length >= 2) {
@@ -245,7 +247,7 @@ export function parseSearchQuery(rawQuery) {
     }
   } else if (lastUnquotedKind === 'compound' && phrases.length > 0) {
     const lastPh = phrases[phrases.length - 1];
-    if (lastPh.hyphen && lastPh.words[lastPh.words.length - 1].length >= 2 && !lastPh.prefix) {
+    if (lastPh.words[lastPh.words.length - 1].length >= (lastPh.hyphen ? 2 : 3) && !lastPh.prefix) {
       lastPh.prefix = true;
       lastPh.re = new RegExp(`(?<![\\p{L}\\p{N}])(${lastPh.reSrc}[\\p{L}\\p{N}]*)`, 'gu');
     }
@@ -253,10 +255,10 @@ export function parseSearchQuery(rawQuery) {
 
   const ftsParts = [];
   for (const ph of phrases) {
-    ftsParts.push(ph.prefix ? `"${ph.words.join(' ')}"*` : `"${ph.words.join(' ')}"`);
+    ftsParts.push(forIndex(ph.words.join(' '), ph.prefix));
   }
   for (const t of terms) {
-    ftsParts.push(t.prefix ? `"${t.word}"*` : `"${t.word}"`);
+    ftsParts.push(forIndex(t.word, t.prefix));
   }
 
   if (ftsParts.length === 0) {
@@ -265,7 +267,7 @@ export function parseSearchQuery(rawQuery) {
 
   return {
     raw: clipped,
-    ftsMatch: ftsParts.join(' '),
+    ftsMatch: ftsParts.join(' AND '),
     phrases,
     terms,
     asTyped: wordsAsTyped(clipped, phrases, terms, lastUnquotedKind),
@@ -280,7 +282,7 @@ function wordsAsTyped(clipped, phrases, terms, lastKind) {
   const last = lastKind === 'term' ? terms[terms.length - 1] : lastKind === 'compound' ? phrases[phrases.length - 1] : null;
   const grows = Boolean(last && last.prefix);
   return {
-    fts: `"${words.join(' ')}"${grows ? '*' : ''}`,
+    fts: forIndex(words.join(' '), grows),
     re: new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}${grows ? '[\\p{L}\\p{N}]*' : '(?![\\p{L}\\p{N}])'}`, 'gu'),
     first: words[0],
   };
@@ -604,7 +606,7 @@ function buildOpenRoute(hit) {
       if (hit.subkind === 'note-doc') return `#human-memory/n/${String(hit.relPath || '').split('/').map(encodeURIComponent).join('/')}`;
       return `#human-memory/${hit.id}`;
     case 'agent':
-      return `#agent-memory/${hit.agent || 'claude'}/${hit.id}`;
+      return null; // what agents keep for themselves has no page
     case 'answer':
       if (hit.block) return `#reader/${hit.textId || hit.block.split(':')[0]}?at=${hit.block}`;
       return '#human-memory';
@@ -1065,7 +1067,7 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
 /** The chapters whose book's title or author has a typed word, while neither their own words nor a title of their
     own has any that tells. A title page, called as the book is, has no title of its own. */
 function namedOnly(idx, parsed) {
-  const token = (p, words) => `"${words}"${p.prefix ? '*' : ''}`;
+  const token = (p, words) => forIndex(words, p.prefix);
   const all = [...parsed.phrases.map((p) => ({ said: token(p, p.words.join(' ')), common: p.words.length === 1 && COMMON.has(p.words[0]), one: { phrases: [p], terms: [] } })), ...parsed.terms.map((t) => ({ said: token(t, t.word), common: COMMON.has(t.word), one: { phrases: [], terms: [t] } }))];
   // "of" or "the" in a chapter says nothing about it, unless nothing else was typed.
   const telling = all.some((w) => !w.common) ? all.filter((w) => !w.common) : all;
@@ -1479,12 +1481,12 @@ export async function rowsAsSeen(words, { most, look = most * 5, rowsFor, read }
 /**
  * Passages for an agent, which asks in sentences: any of the words is enough, the rarer ones count for
  * more, and a chapter gives as many of its passages as answer. `mayRead(row)` is asked for every chapter
- * and entry before anything of it is read, and what you wrote is searched as `asSent(text)` gives it: what
- * is hidden from the agent finds nothing either. `isPrivate(id)` says it of a paragraph or a footnote of a chapter
+ * and entry before anything of it is read, and it is searched as `asSent(text, { beside, cut })` gives it: what
+ * is hidden from the agent finds nothing either. It is left out when nothing is hidden. `isPrivate(id)` says it of a paragraph or a footnote of a chapter
  * that may be read; it is left out when there are none. `keptBack(id)` is told of one that would have answered.
  * Returns the best first.
  */
-export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = (text) => text, snippetChars = 260 }) {
+export async function findPassages(archiveDir, { q, kinds, workId = null, limit = 25, mayRead = () => true, isPrivate = null, keptBack = () => {}, asSent = null, snippetChars = 260 }) {
   const raw = String(q || '').slice(0, MAX_QUERY_CHARS);
   const words = wordsAskedFor(raw);
   if (words.length === 0) return [];
@@ -1506,7 +1508,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     const rankedFor = (some) => {
       const ranked = idx.db
         .prepare('SELECT rowid AS id, bm25(search_fts, 4.0, 2.0, 1.0) AS rank FROM search_fts WHERE search_fts MATCH ? ORDER BY rank ASC, rowid ASC')
-        .all(some.map(({ stem, prefix }) => `"${stem}"${prefix ? '*' : ''}`).join(' OR '))
+        .all(some.map(({ stem, prefix }) => forIndex(stem, prefix)).join(' OR '))
         .map((r) => r.id);
       if (some.some(({ stem }) => CJK_RE.test(stem))) {
         // No spaces stand between these words, so the index does not know them one by one.
@@ -1535,8 +1537,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
     const partsOf = (body) => [
       ...(body?.blocks || []).map((b) => ({ id: b.id, text: blockPlainText(b) })),
       ...(body?.footnotes || []).map((f) => ({ id: f.id, text: Array.isArray(f.paragraphs) ? f.paragraphs.join('\n') : f.text || '', under: typeof f.block === 'string' ? f.block : null })),
-    ].map((part) => ({ ...part, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
-    const bodies = new Map();
+    ].map((part) => ({ ...part, raw: part.text, shut: Boolean(isPrivate && (isPrivate(part.id) || (part.under && isPrivate(part.under)))) }));
+    const read = new Map(); // the parts of a chapter that was looked into, as they leave
     const chapters = (await rowsAsSeen(asked, {
       most: mostChapters,
       rowsFor: rowsOf(true),
@@ -1544,12 +1546,19 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
         if (!rows.has(id)) {
           const r = row.get(id);
           let text = r?.text_id && mayRead(r) ? { key: id, row: r, same: true } : null;
-          if (text && isPrivate) {
-            const body = (await readChaptersParallel(idx, [r.text_id])).get(r.text_id);
-            bodies.set(r.text_id, body);
-            const parts = partsOf(body);
-            const all = (some) => [r.title, r.subtitle, r.author, ...some.map((p) => p.text)].join(' ');
-            if (parts.some((p) => p.shut)) text = { key: id, row: r, raw: all(parts), sent: all(parts.filter((p) => !p.shut)) };
+          if (text && (isPrivate || asSent)) {
+            const parts = partsOf((await readChaptersParallel(idx, [r.text_id])).get(r.text_id));
+            read.set(r.text_id, parts);
+            let sent = r;
+            if (asSent) {
+              const defined = definitionsIn(parts.map((p) => p.raw).join('\n\n')); // they hold in all its paragraphs
+              for (const p of parts) p.text = asSent(p.raw, { beside: defined });
+              sent = { ...r, title: asSent(r.title || '', { beside: defined }), subtitle: asSent(r.subtitle || '', { beside: defined }) };
+            }
+            const all = (x, some) => [x.title, x.subtitle, x.author, ...some].join(' ');
+            const raw = all(r, parts.map((p) => p.raw));
+            const seen = all(sent, parts.filter((p) => !p.shut).map((p) => p.text));
+            if (seen !== raw) text = { key: id, row: sent, raw, sent: seen };
           }
           rows.set(id, text);
         }
@@ -1560,14 +1569,16 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       most: limit * 4,
       look: 1000, // they are all in the index, so it takes no time
       rowsFor: rowsOf(false),
-      read(id) {
+      async read(id) {
         if (!rows.has(id)) {
           const r = row.get(id);
           if (!r || !mayRead(r)) rows.set(id, null);
           else {
+            // What a [label] in a quotation points at stands in its chapter.
+            const beside = asSent && r.kind === 'note' && r.text_id && /\[/.test(`${r.title} ${r.content}`) ? definitionsIn(partsOf((await readChaptersParallel(idx, [r.text_id])).get(r.text_id)).map((p) => p.raw).join('\n\n')) : '';
             // Agents ask here: a note to yourself in a draft is not among what they find, nor does it find the draft.
             const text = r.kind === 'manuscript' ? closed(struck(r.content || '', NOTES)) : r.content || '';
-            const sent = { ...r, title: asSent(r.title || ''), subtitle: asSent(r.subtitle || ''), content: asSent(text) };
+            const sent = asSent ? { ...r, title: asSent(r.title || '', { beside: `${text}\n${beside}` }), subtitle: asSent(r.subtitle || '', { beside: `${text}\n${beside}` }), content: asSent(text, { beside, cut: r.kind === 'note' }) } : { ...r, content: text };
             const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
             rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
           }
@@ -1576,7 +1587,7 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       },
     })).map((id) => rows.get(id).entry);
 
-    if (!isPrivate) for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id))) bodies.set(id, body);
+    for (const [id, body] of await readChaptersParallel(idx, chapters.map((r) => r.text_id).filter((id) => !read.has(id)))) read.set(id, partsOf(body));
     const pieces = [];
     const names = new Map();
     const add = (r, ref, text, more = {}) => {
@@ -1590,9 +1601,8 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       return names.get(r);
     };
     for (const r of chapters) {
-      const body = bodies.get(r.text_id);
       const from = pieces.length;
-      const all = partsOf(body);
+      const all = read.get(r.text_id) || [];
       for (const p of all) if (p.shut && patterns.some((pattern) => pattern.test(normalizeSimple(p.text)))) keptBack(p.id);
       const parts = all.filter((p) => !p.shut);
       for (const p of parts) add(r, p.id, p.text, { under: p.under || null });

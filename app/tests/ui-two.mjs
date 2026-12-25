@@ -11,6 +11,7 @@ import { startServer } from '../server/index.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { setTwoFreeMemory } from '../server/agents/two.mjs';
 import { byline } from '../ui/js/byline.js';
+import { marksOnWords } from './helpers/marks.mjs';
 import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
@@ -54,7 +55,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   let here = ['claude', 'codex'];
   await page.route('**/api/agents', r => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map(id => ({ id, installed: here.includes(id), version: '1' })) }));
-  const open = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForSelector('#main .page'); };
+  const open = async (hash, theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`); await page.waitForSelector('#main .page'); };
   const ask = async () => { await open('#reader/t-harbour-1?at=t-harbour-1:2'); await page.locator('[data-block="t-harbour-1:2"]').waitFor(); await page.evaluate(() => { const at = document.querySelector('[data-block="t-harbour-1:2"]'); getSelection().selectAllChildren(at); }); await page.keyboard.press('a'); if (!(await page.locator('.dl-line').count())) await page.getByRole('button', { name: 'Ask', exact: true }).first().click(); await page.locator('.dl-line').fill('Who put the lamp out?'); await page.locator('.dl-who button').first().waitFor({ state: 'attached' }); };
   const text = async sel => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
   const names = () => page.locator('.dl-who button').allInnerTexts();
@@ -154,6 +155,13 @@ try {
     await key('[');
     equal(await text('.du-point.on .du-side:not(.said) .du-say'), 'The keeper put the lamp out.', 'The point before');
     ok((await page.evaluate(() => location.hash)).endsWith('?claim=turn-2/c2'), 'The address says which');
+  });
+
+  await check('in every theme the marks before the chosen claim keep clear of its words', async () => {
+    const marks = await marksOnWords(theme => open('#two/' + id, theme), page, '.du-point.on .du-say.mk-agent');
+    await open('#two/' + id);
+    await settled();
+    equal(marks, [], 'Marks that reach the words');
   });
 
   await check('both whole answers are one press away, as they were given', async () => {

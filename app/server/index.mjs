@@ -10,6 +10,7 @@ import {
   beginArchiveMutation,
   flushArchiveWatchChanges,
   endArchiveMutation,
+  tellOfFiles,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
@@ -45,6 +46,7 @@ import {
 } from './history/engine.mjs';
 import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
 import { recoverInterruptedReplaces } from './import/common.mjs';
+import { finishAllRenames } from './manuscripts/draft.mjs';
 import { noted } from './manuscripts/days.mjs';
 import {
   ensureDiscoveryScheduler,
@@ -85,6 +87,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
   if (pathname === '/api/dictionary/folder') return [];
+  if (pathname === '/api/words' || pathname.startsWith('/api/words/')) return []; // the index does not have them
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
@@ -250,8 +253,11 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const tell = () => endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
-            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : answer());
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote }).catch(() => {});
+            // These are in no index, but the other windows want to hear of them.
+            const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
+            const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});
+            await (tracksIndexMutation ? answerFor(clientId, answer, tell) : isTold ? answerFor(clientId, answer, tellOnly) : answer());
           } finally {
             if (isMutation) {
               mutationPool.delete(mutationToken);
@@ -327,6 +333,7 @@ export async function startServer({
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
+  await finishAllRenames(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -395,6 +402,8 @@ export async function startServer({
       server.listen(port, bindHost);
     });
   } catch (err) {
+    // Another Alexandria may have this archive open at that port: what its check found is not written over.
+    await stopCheckScheduler(resolvedArchiveDir, { keep: false }).catch(() => {});
     releaseIndexOnce();
     throw err;
   }
