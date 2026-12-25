@@ -22,12 +22,12 @@ try {
     const page = await open(width, height, 'library'); await page.waitForSelector('.st-book[aria-selected=true]'); await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
     const [rows, broken, touching] = await page.evaluate(() => {
       const box = (el) => el.getBoundingClientRect(), rows = new Map(), broken = [], touching = [], pen = document.createElement('canvas').getContext('2d');
-      const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size; };
+      const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); let n = 0, last = -99; for (const y of [...r.getClientRects()].map((q) => q.top).sort((a, b) => a - b)) { if (y > last + 5) n++; last = y; } return n; }; // two faces on one line begin a little apart
       for (const b of document.querySelectorAll('.st-book')) {
         const title = b.querySelector('.gl-ti'), name = title.firstElementChild || title, foot = document.createElement('i'); foot.style.cssText = 'display:inline-block;width:0;height:0'; name.append(foot); const base = box(foot).bottom; foot.remove();
         const css = getComputedStyle(name); pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
         if (lines(name) === 1 && base - pen.measureText(name.textContent).actualBoundingBoxAscent < box(b).top + 1) touching.push(name.textContent);
-        for (const el of b.querySelectorAll('.gl-au > *')) if (lines(el) > 1 && el.textContent) broken.push(el.textContent);
+        for (const el of b.querySelectorAll('.gl-au, .gl-au > i')) if (lines(el) > 1 && el.textContent) broken.push(el.textContent);
         const at = Math.round(box(b).top), row = rows.get(at) || rows.set(at, { titles: new Set(), authors: new Set() }).get(at); row.titles.add(Math.round(base)); row.authors.add(Math.round(box(b.querySelector('.gl-au')).top));
       }
       return [[...rows.values()].map((r) => [Math.max(...r.titles) - Math.min(...r.titles) <= 1, Math.max(...r.authors) - Math.min(...r.authors) <= 1]), broken, touching];
