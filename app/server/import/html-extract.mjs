@@ -747,7 +747,9 @@ function joinLoneInitial(block, next, cssHints, times, twoWords) {
   // of a word only when the paragraph goes on in the middle of one (lowercase or ALL-CAPS), not a Title-Case label/section.
   if ((!named || looseText) && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(!looseText && /^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
   // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
-  if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
+  // Where the printed letter stands in an element of its own, hidden under the drawn one, that one takes its place.
+  const again = rest[0].toLowerCase() === said.at(-1).toLowerCase();
+  if (again && !(named && image && firstPiece(next) === said && !next.children.some((c) => c.type === 'text' && c.data.trim() === said))) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
   for (let first = next; first?.children?.length; first = first.children[0]) {
     const c = first.children[0];
@@ -755,8 +757,9 @@ function joinLoneInitial(block, next, cssHints, times, twoWords) {
   }
   // Away from its block it must still be known for the first letter, or a picture saying “É” would be only a picture.
   if (!isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
+  if (again) (function cut(n) { for (const c of n.children || []) if (c.type === 'text' ? c.data.trim() : cut(c)) { if (c.type === 'text') c.data = c.data.trimStart().slice(1); return true; } return false; })(next);
   // "A" and "LARGE" are two words, "A" and "LICE" are one.
-  if (twoWords(said.at(-1), /^[\p{L}’']+/u.exec(rest)?.[0] || '')) { letter.apart = true; next.children.unshift({ type: 'text', data: ' ', parent: next }); }
+  if (again ? /^\s/.test(extractPlainTextSimple(next)) : twoWords(said.at(-1), /^[\p{L}’']+/u.exec(rest)?.[0] || '')) { letter.apart = true; next.children.unshift({ type: 'text', data: ' ', parent: next }); }
   next.children.unshift(letter); letter.parent = next;
   return true;
 }
