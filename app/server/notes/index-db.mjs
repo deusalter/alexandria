@@ -11,7 +11,7 @@ import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
