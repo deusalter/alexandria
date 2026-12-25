@@ -972,12 +972,12 @@ function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted
   }
 
   // A line that is pushed in with spaces that hold, or as it was typed, stands further in than the others by about as much.
-  // Where nothing was typed, the ordinary spaces before a line only lay out the file, and several between two that hold are one.
-  const before = (line) => { const by = /^\s*/.exec(line)[0]; return isPreformatted ? by : by.replace(/^[ \t\n\f\r]+/, '').replace(/[ \t\n\f\r]+/g, ' '); };
+  // Where nothing was typed, the ordinary spaces before a line only lay out the file, and several between two that hold are one. What the book's style pushes in comes on top.
+  const before = (line) => { const by = /^\s*/.exec(line)[0]; return isPreformatted ? by : by.replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, '').replace(/[ \t\n\f\r]+/g, ' '); };
   const pushed = rawLines.map((rl) => { const by = before(rl.segs.map((s) => s.text || '').join('')); return by.length < 2 && !/[\u00A0\u2002\u2003]/.test(by) ? 0 : by.length + 3 * by.split('\u2003').length + by.split('\u2002').length - 4; });
   const said = rawLines.map((rl) => rl.segs.some((s) => /\S/.test(s.text || ''))), least = Math.min(...pushed.filter((_, i) => said[i]));
   rawLines.forEach((rl, i) => {
-    if (!said[i] || !pushed[i]) return; if (pushed[i] > least) rl.indent = Math.max(rl.indent || 0, Math.min(8, Math.max(1, Math.round((pushed[i] - least) / 3))));
+    if (!said[i] || !pushed[i]) return; if (pushed[i] > least) rl.indent = Math.min(8, (rl.indent || 0) + Math.max(1, Math.round((pushed[i] - least) / 3)));
     rl.segs = rl.segs.map((s, k) => (rl.segs.slice(0, k).some((x) => /\S/.test(x.text || '')) ? s : { ...s, ...(s.text ? { text: s.text.trimStart() } : {}) }));
   });
 

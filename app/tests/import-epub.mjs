@@ -439,6 +439,9 @@ async function run() {
         assert.deepEqual(steps(`<p>${poem.join(`<br/>${gap}`)}</p>`), flat);
         assert.deepEqual(steps(`<div class="poem"><p>${gap}${poem.map((l) => `<span class="line">${gap}<i>${gap}${l}</i></span>`).join(gap)}</p></div>`), flat);
         assert.deepEqual(steps(`<p>${poem[0]}<br/>${gap}${n(3)}${gap}${poem[1]}<br/>${gap}${poem[2]}<br/>${gap}${n(6)}${poem[3]}</p>`).map(([k]) => k), [0, 1, 0, 2]);
+        assert.deepEqual(steps(`<p>${n(4)}${poem[0]}<br/>${n(4)}${gap}${poem[1]}<br/>${n(4)}${poem[2]}</p>`).map(([k]) => k), [0, 0, 0]);
+        // A poem the book's style pushes in as a whole keeps its steps as well.
+        assert.deepEqual(steps(`<style>p.poem { margin-left: 10% }</style><p class="poem">${poem[0]}<br/>${gap}${n(4)}${poem[1]}<br/>${gap}${poem[2]}<br/>${gap}${n(4)}${poem[3]}</p>`).map(([k]) => k), [1, 2, 1, 2]);
       }
     });
 
