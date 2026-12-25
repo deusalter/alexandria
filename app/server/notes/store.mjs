@@ -48,6 +48,9 @@ import {
 } from './privacy.mjs';
 import { movedInApp } from './moved-outside.mjs';
 import { fieldsIn } from './fields.mjs';
+import { openingOf } from './opening.mjs';
+import { getMachineHistoryTag } from '../history/engine.mjs';
+import { wasRenamed } from '../history/renamed.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 // OS-illegal characters (always refused)
@@ -1611,6 +1614,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       await moveFileOrDirAtomic(srcAbs, destAbs);
     }
     wentTo(srcAbs, destAbs);
+    // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
+    await getMachineHistoryTag(archiveDir).then((tag) => wasRenamed(archiveDir, tag, `memory/notes/${fromPath}`, `memory/notes/${toPath}`)).catch(() => {});
 
     // Keep privacy exclusions attached to the moved note/folder
     await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
@@ -1905,9 +1910,17 @@ export async function trashPath(archiveDir, relPath) {
   });
 }
 
+/** What is in the trash, the last thrown away first: a note with its first words, a folder with the first of the notes in it. */
 export async function listTrash(archiveDir) {
-  const entries = await readTrashEntries(archiveDir);
-  return { items: [...entries].reverse() };
+  const note = /\.(?:md|markdown|txt)$/i;
+  const items = (await readTrashEntries(archiveDir)).reverse(), at = (e) => path.join(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
+  for (let i = 0; i < items.length; i += 24) {
+    await Promise.all(items.slice(i, i + 24).map(async (e) => {
+      if (e.isDir) e.holds = (await fsp.readdir(at(e)).catch(() => [])).filter((f) => note.test(f)).sort((a, b) => a.localeCompare(b)).slice(0, 8).map((f) => f.replace(note, ''));
+      else if (note.test(e.trashRelPath)) Object.assign(e, await openingOf(at(e), archiveDir));
+    }));
+  }
+  return { items };
 }
 
 /**

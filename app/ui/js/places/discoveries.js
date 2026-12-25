@@ -7,7 +7,7 @@
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { inShort, modeNow, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
-import { h } from '../dom.js';
+import { curly, h } from '../dom.js';
 import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
@@ -92,15 +92,19 @@ function load() {
     });
   return known.loading;
 }
+const may = x => x.allowAgents !== false;
+const notesIn = folder => api('GET', `/api/notes/tree?sync=0&includeAttachments=false&forAgents=1&folder=${encodeURIComponent(folder)}`);
+/** The folders with notes an agent may read; of one that is private, those in it that are not. */
+const openIn = async tree => (await Promise.all((tree.folders || []).filter(f => f.open).map(async f => (may(f) ? [f] : openIn(await notesIn(f.path)))))).flat();
 /** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
 async function readFolders() {
-  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false&forAgents=1').catch(() => null);
-  if (!tree) return false;
-  const was = JSON.stringify([known.notes, known.folders]),
-    may = x => x.allowAgents !== false;
-  const open = (tree.folders || []).filter(f => f.open && may(f));
-  known.notes = open.reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
-  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
+  const tree = await notesIn('').catch(() => null),
+    open = tree && (await openIn(tree).catch(() => null));
+  if (!open) return false;
+  const was = JSON.stringify([known.notes, known.folders]);
+  known.notes = (tree.folders || []).reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
+  // Two of one name say where they are.
+  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: open.some(o => o !== f && o.name === f.name) ? f.path.split('/').join(' / ') : f.name }));
   if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
   return was !== JSON.stringify([known.notes, known.folders]);
 }
@@ -236,7 +240,7 @@ async function hear(d) {
               if (onThis()) {
                 const live = document.querySelector('.th-answer-live');
                 if (live) {
-                  live.textContent = run.text;
+                  live.textContent = curly(run.text);
                   const box = live.closest('.th-talk');
                   if (box) {
                     box.style.setProperty('--all', box.scrollHeight + 'px');
@@ -562,14 +566,14 @@ function one(page, d) {
             h(
               'div',
               { class: 'th-answer mk-agent', 'data-agent': a.agent },
-              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
+              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', curly(a.text)),
             ),
           ),
           answering?.id === d.id && answering.text
             ? h(
                 'div',
                 { class: 'th-answer mk-agent', 'data-agent': d.agent, 'aria-live': 'polite' },
-                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, answering.text)),
+                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, curly(answering.text))),
               )
             : null,
         ]
@@ -756,7 +760,7 @@ function index(page, kind) {
       { class: 'ix-row', href: '#discovery/' + d.id, 'data-id': d.id, style: { top: i * height + 'px', height: height + 'px' } },
       h('span', { class: 'ix-book l' }, about.get(d)[0]),
       words(d.nodes[0], 'l'),
-      h('span', { class: 'ix-title', 'data-agent': d.agent }, d.title),
+      h('span', { class: 'ix-title', 'data-agent': d.agent }, curly(d.title)),
       words(d.nodes[1], 'r'),
       h('span', { class: 'ix-book' }, about.get(d)[1]),
     );
