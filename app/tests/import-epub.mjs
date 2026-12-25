@@ -435,6 +435,32 @@ async function run() {
       assert.deepEqual(steps('<pre>  A line that is set\n      as it was typed\n  and one more</pre>'), [[0, 'A line that is set'], [1, 'as it was typed'], [0, 'and one more']]);
     });
 
+    await check('a table that was typed with its parts side by side comes in part after part', async () => {
+      const { extractHtmlDocument } = await import('../server/import/html-extract.mjs');
+      const parts = (pre) => extractHtmlDocument(`<html><body><h1>One</h1><p>So it stands:</p><pre>${pre}</pre><p>And so on.</p></body></html>`, { sourcePath: 'a.xhtml' }).items.filter((x) => x.kind === 'verse');
+      const four = parts(`
+                     THE WINDS
+
+                        1
+                 <i>Of the north</i>
+                     Boreas
+
+              2                         3
+        <i>Of the east               Of the west</i>
+        Eurus, who brings         Zephyrus
+        warm rain
+                        4
+                 <i>Of the south</i>
+             Notus<a href="#n1" id="r1"><sup>[1]</sup></a>
+`);
+      assert.deepEqual(four.map((x) => x.text), ['THE WINDS', '1\nOf the north\nBoreas', '2\nOf the east\nEurus, who brings\nwarm rain', '3\nOf the west\nZephyrus', '4\nOf the south\nNotus[1]']);
+      assert.deepEqual(four.map((x) => (x.em || []).map(([s, e]) => x.text.slice(s, e))), [[], ['Of the north'], ['Of the east'], ['Of the west'], ['Of the south']]);
+      assert.equal(four.at(-1).fnHrefs.length, 1, 'its note stays where it was');
+      // Rows that belong together, and numbers that head nothing beside each other, stay as they were typed.
+      assert.deepEqual(parts('Monday      4\nTuesday     5').map((x) => x.lines.map((l) => l.text)), [['Monday 4', 'Tuesday 5']]);
+      assert.deepEqual(parts('  1          2\n a line that goes across\n  3          4').map((x) => x.lines.map((l) => l.text)), [['1 2', 'a line that goes across', '3 4']]);
+    });
+
     // 2. EPUB 2 RTL Arabic fixture with nested NCX TOC and non-Latin slug
     await check('EPUB 2 RTL Arabic book preserves dir=rtl, NCX nested TOC, cover, and unique non-Latin slug', async () => {
       const res = await importEpubBuffer(tmpArchive, buildRtlEpub2(), 'arabic-voyage.epub');
