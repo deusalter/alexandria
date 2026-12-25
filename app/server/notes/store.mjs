@@ -1858,7 +1858,7 @@ export async function trashPath(archiveDir, relPath) {
       trashRelPath,
       isDir,
       trashedAt: new Date().toISOString(),
-      ...(was.closed || was.items.length ? { rules: was } : {}),
+      rules: was, // also when agents could read it: what is allowed to another of its name is not allowed to it
     };
 
     const entries = await readTrashEntries(archiveDir);
