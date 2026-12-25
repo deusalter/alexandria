@@ -2,14 +2,14 @@
    What leads has the room the rest leaves, and its words are set as large as that room allows
    (--fit, from the script; --fit-most and --fit-least are its limits). docs/design/morning.md says why. */
 .page.morning { container: morning / inline-size; height: 100%; color: var(--ground-ink); font-family: var(--f-label); }
-.mn-sheet { position: relative; display: grid; grid-template: auto minmax(calc(250 * var(--u)), 1fr) auto / minmax(0, 54fr) minmax(0, 46fr); box-sizing: border-box; height: 100%; padding: var(--s-5) var(--edge); overflow-y: auto; }
+.mn-sheet { position: relative; display: grid; grid-template: auto minmax(calc(200 * var(--u)), 1fr) auto / minmax(0, 54fr) minmax(0, 46fr); box-sizing: border-box; height: 100%; padding: var(--s-5) var(--edge); overflow-y: auto; }
 .mn-sheet > * { grid-column: 1; position: relative; } [data-side=r] .mn-sheet { grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); } [data-side=r] .mn-sheet > * { grid-column: 2; }
 /* It lies under the words, from the bar to the foot, and moves with them where the page is scrolled. The theme's ornament rests meanwhile. */
-.mn-sheet > .mn-month { grid-area: auto; position: absolute; inset: 0 0 auto; pointer-events: none; } .mn-month canvas, .mn-month svg { position: absolute; display: block; } html:has(.morning) #ornament { visibility: hidden; }
+.mn-sheet > .mn-month { grid-area: auto; position: absolute; inset: 0 0 auto; overflow: clip; pointer-events: none; } .mn-month canvas, .mn-month svg { position: absolute; display: block; } html:has(.morning) #ornament { visibility: hidden; }
 @media (prefers-reduced-motion: no-preference) { .mn-month.is-new .is-today { animation: mn-today 1.6s .5s ease-out backwards; } @keyframes mn-today { from { opacity: 0; } } }
 .morning:not(.is-set) .mn-sheet > :not(.mn-day) { visibility: hidden; } .is-set .mn-sheet > :not(.mn-day) { animation: mn-in var(--m-3) ease-out; } @keyframes mn-in { from { opacity: 0; } }
-/* The date grows with the month. */
-.mn-day { margin: 0; font: var(--title-style) var(--title-weight) calc(var(--t-5) + (1.35 * var(--t-6) - var(--t-5)) * var(--grown, 0))/1.2 var(--f-display); }
+/* The date grows with the month, on one line. */
+.mn-day { margin: 0; font: var(--title-style) var(--title-weight) min(calc(var(--t-5) + (1.35 * var(--t-6) - var(--t-5)) * var(--grown, 0)), 4.4cqi)/1.2 var(--f-display); }
 .mn-it { display: block; position: relative; color: inherit; text-decoration: none; }
 :where(.mn-it, .mn-end, .mn-thought) > span, .mn-p { display: block; }
 /* Everything stands on the bare ground here, so it is all in the ground's ink; the face says whose it is. */
@@ -44,7 +44,7 @@
 
 /* ---------- the rest, under the line that the month draws ---------- */
 .mn-rest { position: relative; display: flex; gap: var(--s-6); padding: var(--s-5) 0 var(--s-6); font-size: var(--t-3); line-height: 1.5; }
-.mn-rest > * { flex: 1 1 0; min-width: 0; } .mn-rest > [hidden] { display: none; } .mn-rest > .mn-found { flex-grow: 1.7; }
+.mn-rest > * { flex: 1 1 0; min-width: 0; } .mn-rest > [hidden], .mn-rest:not(:has(> :not([hidden]))) { display: none; } .mn-rest > .mn-found { flex-grow: 1.7; }
 .mn-rest .mn-question .mn-words, .mn-rest .mn-writing .mn-words { font-size: var(--t-4); line-height: 1.36; }
 .mn-rest .mn-writing .mn-before { margin-bottom: var(--s-1); }
 .mn-rest .mn-thought { margin: var(--s-3) 0; padding-left: var(--s-5); }

@@ -154,7 +154,7 @@ export function mount(main, route, ctx) {
     });
     const [lead, ...rest] = things, first = made.things[0], under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     Object.assign(page.dataset, { lead: formOf(first), side: made.side, rest: rest.length });
-    const paint = month(page, sheet, now, made.side);
+    const drawing = month(page, sheet, now, made.side);
     sheet.append(lead, under);
     // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the line under it: a passage that leads or was found
     // ends sooner, a mark and its note too, and of a long sentence of yours the end is shown.
@@ -189,12 +189,12 @@ export function mount(main, route, ctx) {
       return least;
     };
     const settle = () => {
-      const last = rest.at(-1); for (const el of rest) el.hidden = false;
+      const last = rest.findLast(el => !el.matches('.mn-question[data-agent]')) || rest.at(-1); for (const el of rest) el.hidden = false; // the question is what an agent made the page for
       if (getComputedStyle(sheet).getPropertyValue('--below').trim()) over(STEPS[0]); // it is scrolled anyway: nothing is left out
-      else if (nearest() && rest.length > 1 && !last.contains(document.activeElement)) { last.hidden = true; nearest(); } // one thing fewer is better than a page that is cut
+      else if (nearest() && last && !last.contains(document.activeElement)) { last.hidden = true; nearest(); } // one thing fewer is better than a page that is cut
       sheet.classList.toggle('is-grown', full());
     };
-    placed = () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); paint(); };
+    placed = () => { drawing.flatten(); settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); drawing.draw(); };
     keepSettled(sheet, placed); seen(made.things.filter((t, i) => !things[i].hidden));
     page.classList.add('is-set'); if (back) { back = false; page.querySelector('.mn-it')?.focus(); }
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });

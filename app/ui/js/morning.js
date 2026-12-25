@@ -207,9 +207,9 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
 }
 /** The end of what comes before a place, for so many words at most: all of it, or from a line of verse or a semicolon on, or nothing. */
 const since = (s, room) => { const at = [0, ...[...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + m[0].length)].find(i => count(s.slice(i)) <= room); return at === undefined ? '' : s.slice(at); };
-/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a semicolon, at a clause, or at a word. Nothing is put in the place of the rest. */
 /** The first of what an agent thought, in whole sentences: so many words, and one sentence at least. */
 export const firstOf = (s, most) => { const ends = said(s).map(([, b]) => s.slice(0, b).trimEnd()); return ends.findLast(x => count(x) <= most) || ends[0] || s; };
+/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a semicolon, at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
   if (count(s) <= most * 1.3) return s;
   const whole = said(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
