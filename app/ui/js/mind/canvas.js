@@ -334,7 +334,13 @@ export function makeReadOnlyCtx(P, currentPath, picture) {
     embed: (target, alt) => {
       const it = parseEmbedTarget(target, alt), file = plain(it.filePart), name = it.alt || plain(it.targetPart);
       if (web(it.targetPart) || !PICTURE.test(file)) return ctx.address(it.targetPart, [name]);
-      return awaits(ctx.link(file, name), file, currentPath, x => picture(x.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height }));
+      const waits = now => awaits(ctx.link(file, name), file, currentPath, shown, now),
+        shown = x => {
+          const pic = picture(x.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height });
+          pic.addEventListener('error', () => !pic.src && pic.replaceWith(waits(false)), { once: true }); // it has just been taken away
+          return pic;
+        };
+      return waits(true);
     },
     tick: () => {},
   };

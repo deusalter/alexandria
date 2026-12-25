@@ -42,11 +42,12 @@ export function margin(P, n, scroll, body, written = () => null) {
       const ways = [l.raw];
       seen.set(path, ways);
       const href = toNote(path),
+        said = opening(l.opening || '').trim(),
         el = h(
           'a',
           { class: 'mg-to', href },
           h('span', { class: 'mg-title' }, l.title || called(path)),
-          l.opening ? h('span', { class: 'mg-say' }, opening(l.opening)) : null,
+          said ? h('span', { class: 'mg-say' }, said) : null,
         ),
         lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
       for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
