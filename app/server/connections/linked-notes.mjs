@@ -18,6 +18,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { atomicWriteFile, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { nameOfNote, parseFrontMatter } from '../notes/markdown.mjs';
+import { safePath } from '../notes/safe-names.mjs';
 import { noteIndexDbPath, notesRootDir } from '../notes/index-db.mjs';
 import { normalizeNotePath } from '../notes/privacy.mjs';
 import {
@@ -1187,6 +1188,11 @@ function buildLinkLookup(records) {
 }
 
 function resolveRawLink(lookup, rawTarget, sourcePath) {
+  const raw = String(rawTarget || ''), safe = safePath(raw);
+  return findRawLink(lookup, raw, sourcePath) || (safe !== raw ? findRawLink(lookup, safe, sourcePath) : null);
+}
+
+function findRawLink(lookup, rawTarget, sourcePath) {
   const clean = String(rawTarget || '').replace(/\\/g, '/').trim();
   if (!clean) return null;
 

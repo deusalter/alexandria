@@ -9,6 +9,7 @@ import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mj
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare } from './bare.mjs';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
+import { safePath } from './notes/safe-names.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
@@ -4934,12 +4935,14 @@ export class ArchiveIndex extends EventEmitter {
       }
       const { ids, targets } = this._stmts.noteLinkTargets.get();
       const idList = JSON.parse(ids), wanted = new Set();
-      JSON.parse(targets).forEach((target, i) => { if (names.has(lastName(target))) wanted.add(idList[i]); });
+      JSON.parse(targets).forEach((target, i) => { if (names.has(lastName(target)) || names.has(lastName(safePath(String(target || ''))))) wanted.add(idList[i]); });
       for (const { id } of changed) for (const l of this._stmts.noteLinkIdsBySrc.all(id)) wanted.add(l.id);
       links = [...wanted].map((id) => this._stmts.noteLinkById.get(id));
     } else links = this._stmts.allNonExternalNoteLinks.all();
     for (const lnk of links) {
-      const res = resolveTarget(lnk.src_id, lnk.target_raw, lnk.kind);
+      let res = resolveTarget(lnk.src_id, lnk.target_raw, lnk.kind);
+      const safe = res.status === 'unresolved' ? safePath(lnk.target_raw || '') : '';
+      if (safe && safe !== lnk.target_raw) res = resolveTarget(lnk.src_id, safe, lnk.kind); // [[What is time?]] is called What is time here
       if (res.targetId !== lnk.target_id || res.status !== lnk.status) {
         this._stmts.updateNoteLinkResolution.run(res.targetId, res.status, lnk.id);
       }
