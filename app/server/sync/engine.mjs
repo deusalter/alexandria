@@ -17,7 +17,7 @@ import {
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { createVersionSnapshot } from '../manuscripts/versions.mjs';
-import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { manuscriptMetaPath, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import {
   canonicalPathKey,
@@ -1149,8 +1149,7 @@ async function allocateNonConflictSibling(dirAbs, baseName, requestedName = null
   // For manuscript chapters, strip leading chapter number (e.g. `01-opening` -> `opening`) so
   // `discoverUnlistedChapters` treats the kept sibling as a new chapter rather than an interrupted-rename leftover.
   if (domain === 'manuscript') {
-    const stripped = stem.replace(/^\d+[-_\s]*/, '').trim();
-    stem = stripped || 'chapter';
+    stem = stemBesideChapter(stem, 'chapter');
   }
   for (let n = 1; n <= 999; n++) {
     const suffix = n === 1 ? '-other' : `-other-${n}`;
