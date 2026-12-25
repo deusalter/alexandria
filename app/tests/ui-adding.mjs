@@ -69,7 +69,7 @@ await inLanes(runner.check, [/^(a page you are reading|files dropped|the keyboar
     await waitForCondition(async () => !await line.isVisible() && (await queue()).length === 0, 'it goes on', 20000); const n = (await works()).length; await page.waitForTimeout(500); ok((await works()).length === n && n < before + 40, `${n - before} of 40 were added`);
   });
   // Files of another window that take their time: what comes after them waits.
-  const send = (title) => fetch(srv.baseUrl + '/api/import/queue?name=' + encodeURIComponent(title + '.md'), { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/octet-stream' }, body: words(title) + Array.from({ length: 24000 }, (_, i) => `Line ${i} of ${title}, which takes its time.\n`).join('\n') });
+  const send = (title) => fetch(srv.baseUrl + '/api/import/queue?name=' + encodeURIComponent(title + '.md'), { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/octet-stream' }, body: words(title) + Array.from({ length: 60000 }, (_, i) => `Line ${i} of ${title}, which takes its time.\n`).join('\n') });
   // Afterwards they go from the shelf again: with many books it leaves out what later checks look for.
   const without = async (rx) => { for (const w of (await works()).filter((w) => rx.test(w.title))) await fetch(srv.baseUrl + '/api/works/' + w.id, { method: 'DELETE', headers: srv.headers }); await waitForCondition(async () => !(await page.locator('.shelf [role=option]').allInnerTexts()).some((t) => /Large/.test(t)) && !(await works()).some((w) => rx.test(w.title)), 'they are still there', 15000); };
   await check('Stop stops, also when the server has let a file go before it answers that it has it', async () => {
