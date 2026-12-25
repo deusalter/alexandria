@@ -117,3 +117,72 @@ export function marked(text, terms, most = Infinity, ahead = 0) {
   if (x < to) out.push([text.slice(x, to), false]);
   return out;
 }
+
+// ---------- what nearly says it ----------
+/** Words that say how a question is put, not what it is about. */
+export const ASKING = new Set(('a about after all also am an and any are as ask asked asks at be been before being but by can could did do does find for from ' +
+  'he her him his she ' +
+  'had has have here how i if in into is it its just like me more most my no not of on one or other our out over ' +
+  'passage passages quote quotes say said says show so some such tell text than that the their them then there these they ' +
+  'think thinks this those thought through to up us was we were what when where which who whom whose why will with would you your').split(' '));
+/** An English word without its ending, so that what it finds has any: clothes and clothing, quarrel and quarrelled. */
+function root(w) {
+  if (!/^[a-z]{4,}$/.test(w)) return w;
+  const cut = w.replace(/^(.{4,})ies$/, '$1y').replace(/^(.{4,}?)(?:ing|ed)$/, '$1').replace(/([^aeiouls])\1$/, '$1').replace(/([^s])s$/, '$1');
+  return cut.length > 5 ? cut.replace(/[ey]$/, '') : cut;
+}
+/** Verbs that change in the middle: who types one form may have written, or read, another. */
+const FORMS = new Map('begin began begun|bring brought|build built|buy bought|catch caught|choose chose|die died dying|draw drew|drink drank|drive drove|eat ate|fall fell|feel felt|fight fought|find found|fly flew|forget forgot|give gave|go goes going went gone|grow grew|hear heard|hide hid|hold held|keep kept|know knew|leave left|lose lost|make made making|meet met|pay paid|ring rang|rise rose|run ran|see saw|sell sold|sing sang|sleep slept|speak spoke|stand stood|steal stole|swim swam|take took|teach taught|tell told|throw threw|wake woke|wear wore|win won|write wrote'
+  .split('|').flatMap(all => { const some = all.split(' '); return some.map(w => [w, some]); }));
+/** What was typed as a question: the words it is about, [{ s, forms, rx }], any of which may be missing from what answers it. Null where every
+    word is meant as it stands: in quotes, one alone, or in a script that has no spaces. */
+export function loosely(typed) {
+  const terms = termsOf(typed), last = terms.at(-1), out = new Map();
+  if (terms.length < 2 || /["“”„]/.test(typed) || CJK.test(typed) || /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(typed)) return null;
+  for (const t of terms) {
+    if (ASKING.has(t.s) || SMALL.has(t.s)) continue;
+    for (const w of t.s.split(BETWEEN)) {
+      const grows = t === last && !t.whole, r = root(w), forms = FORMS.get(w) || FORMS.get(r) || [r], s = forms[0]; if (r.length < 2 || out.has(s) || out.size > 7) continue;
+      const short = x => x.length < 4 && (forms.length > 1 || x === w); // it is found as it is, and not in every word that begins so
+      const spelt = x => (x.length > 3 && x.length < 9 ? [...x].join('-?') : x) + (grows && x === r ? '' : short(x) ? `(?![${WORD}])` : x.length < 4 ? `(?:[${x.at(-1)}]?(?:ed|ing|er|ers)|e?s)?(?![${WORD}])` : `[${WORD}]{0,5}(?![${WORD}])`); // wi-fi for wifi; and only an ending may follow, or "end" is in "endeavouring"
+      out.set(s, { s, forms: forms.map(x => ({ s: x, whole: short(x) && !(grows && x === r) })), rx: new RegExp(`(?<![${WORD}])(?:${forms.map(spelt).join('|')})`, 'gu') });
+    }
+  }
+  return out.size ? [...out.values()] : null;
+}
+/** How much each of those words tells, where `counts` says how many of `all` things have it: the rarer the more. One that nothing has
+    tells nothing, and then the others must be rare to answer without it. Null when nothing can. */
+export function telltale(words, counts, all) {
+  const weight = counts.map(n => (n ? Math.log(1 + all / n) : 0)), total = weight.reduce((a, b) => a + b, 0), most = Math.max(5, all / 100);
+  if (!total || (counts.includes(0) && !counts.some(n => n && n <= most))) return null;
+  return { words, weight, total, rare: counts.includes(0) ? counts.map(n => n > 0 && n <= most) : null };
+}
+/** Whether so many of the words are enough to be an answer: half of them, and most of what they tell. */
+export const enough = ({ weight, total, rare }, has) => {
+  let n = 0, w = 0, one = !rare; has.forEach((is, i) => { if (is) { n++; w += weight[i]; one ||= rare[i]; } });
+  return one && n * 2 >= has.length && w >= total * .55;
+};
+const inIt = (rx, text) => { rx.lastIndex = 0; return rx.test(text); };
+/** How well a thing answers: { at, score }, at the paragraph that says it best, or -1 when only its name does; or null. name: what it is called,
+    and by whom. title: when all that tells in it was typed, it is what was meant. All of them folded. */
+export function nearly(tale, name, paragraphs, title = '') {
+  const { words, weight } = tale, named = words.map(w => inIt(w.rx, name)), own = title.split(BETWEEN).filter(w => w && !ASKING.has(w) && !SMALL.has(w));
+  const called = own.length > 0 && own.every(w => words.some(x => inIt(x.rx, w)));
+  let best = null, before = words.map(() => false), here = null, after = paragraphs.length ? words.map(w => inIt(w.rx, paragraphs[0])) : null;
+  for (let i = 0; i < paragraphs.length; i++) {
+    here = after; after = i + 1 < paragraphs.length ? words.map(w => inIt(w.rx, paragraphs[i + 1])) : words.map(() => false);
+    if (here.includes(true) && (called || enough(tale, words.map((_, k) => here[k] || named[k] || before[k] || after[k])))) {
+      const p = paragraphs[i]; let score = 0, last = null;
+      words.forEach((w, k) => {
+        if (!here[k]) { score += weight[k] * (named[k] ? .5 : before[k] || after[k] ? .3 : 0); last = null; return; }
+        const at = []; w.rx.lastIndex = 0; for (let m; at.length < 6 && (m = w.rx.exec(p));) at.push(m.index);
+        score += weight[k] * (1 + .12 * (at.length - 1) + (last?.some(a => at.some(b => b > a && b - a < 24)) ? .5 : 0)); last = at;
+      });
+      score -= Math.min(1, p.length / 4000) * .3;
+      if (!best || score > best.score) best = { at: i, score };
+    }
+    before = here;
+  }
+  const byName = called || enough(tale, named) ? words.reduce((n, _, k) => n + (named[k] ? weight[k] * 1.5 : 0), 0) + (called ? tale.total : 0) : 0;
+  return best ? { ...best, score: best.score + byName } : byName ? { at: -1, score: byName } : null;
+}
