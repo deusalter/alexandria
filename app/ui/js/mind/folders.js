@@ -199,7 +199,7 @@ export function column(P) {
       );
   const here = (state.route.arg || '').split('/')[0],
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
-  P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('movein', 'Move in'), foot('templates', 'Templates'), foot('trash', 'Trash')));
+  P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
   if (moving) top.querySelector('button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
   const entry = n =>
     h(
@@ -250,7 +250,7 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|words|new|templates)/.test(day) ? ' on' : ''),
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|words|new|templates|movein)/.test(day) ? ' on' : ''),
               href: HOME,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
@@ -290,6 +290,7 @@ export function column(P) {
           ),
         ),
         P.folder || moving ? null : b('New folder', () => newFolder(P), 'nc-make'),
+        P.folder || moving ? null : h('a', { class: 'mbt nc-make', href: HOME + '/movein', 'aria-current': day === 'movein' ? 'page' : null }, 'From Obsidian'),
         at.folders.length && at.notes.length ? h('hr') : null,
         ...at.notes.map(entry),
         P.folder || moving ? null : h('div', { class: 'nc-recent' }),
@@ -573,10 +574,15 @@ export const opening = s => {
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s =>
   s
+    .replace(/%%[^%]*(?:%%|$)|\[\^[^\]\s]+\]:?/g, '') // a comment, the number of a footnote
+    .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
     .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
-    .replace(/,?\s*!?\[\[?[^\]]*$/, '') // a link the opening was cut off in
-    .replace(/(^|\s)(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?/g, '$1')
-    .replace(/[*_=~]{2}|`/g, '');
+    .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
+    .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
+    .replace(/(^|\s)(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX/-]\]\s+|\[![\w-]+\][+-]?\s*)?/g, '$1')
+    .replace(/[*_=~]{2}|`/g, '')
+    .replace(/(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu, '$1$3')
+    .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '));
 const PART = 200, // so many notes of a folder at a time
   come = new Map(); // folder → how many of them you had come to
 let back = 0; // where you were in the page that Back has brought you to
@@ -720,11 +726,12 @@ export async function trash(P) {
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
+  if (!items.length) return P.leaf.append(h('div', { class: 'mind-empty' }, h('h1', null, 'The trash is empty')));
   P.leaf.append(
     h(
       'div',
       { class: 'ns scroller' },
-      h('h1', { class: 'ns-title tr-title' }, items.length ? 'Trash' : 'The trash is empty'),
+      h('h1', { class: 'ns-title tr-title' }, 'Trash'),
       items.map(t =>
         h(
           'div',

@@ -14,7 +14,7 @@
 .wd { padding-left: var(--s-4); margin-bottom: var(--s-4); font-size: var(--t-3); line-height: var(--l-prose); }
 .mind .wd h3 { display: inline; margin: 0; font: inherit; }
 .wd-word { display: inline; margin-left: calc(-1 * var(--s-4)); padding: 0; border: 0; background: none; color: var(--ink); font: 700 1.12em/1 var(--f-text); text-align: start; cursor: pointer; overflow-wrap: anywhere; }
-.wd-word:hover, .wd-word[aria-expanded=true] { color: var(--accent); }
+.wd-word:hover, .wd-word[aria-expanded=true] { color: var(--accent-ink); }
 .wd .wd-said { display: inline; margin: 0 0 0 .6em; overflow-wrap: anywhere; } .wd-said b { font-weight: inherit; font-style: italic; } .wd-line { color: var(--ink-soft); }
 .wd.open .wd-said { display: block; margin: var(--s-1) 0 0; break-inside: avoid; }
 /* The book is the last line of the same paragraph, so that the lines left at the end of a column are counted with it: three at least before the turn, and after it two of the sentence and the book. */
