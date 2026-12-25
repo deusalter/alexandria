@@ -968,7 +968,7 @@ function chaptersInPlainLines(docs, leadsTo) {
   const items = docs.flatMap((d) => d.docData.items), from = docs.flatMap(({ spineItem, docData }) => docData.items.map((_, i) => [spineItem.fullPath.toLowerCase(), i])); let lines = [];
   if (items.some((it) => it.kind === 'h' && parseExplicitChapterInfo(it.text))) return false;
   items.forEach((it, i) => {
-    const line = it.kind === 'p' && /^(?:chapter|letter|book|part|canto|stave)\s+(?:\d{1,3}|[ivxlc]+)\.?$/i.test(it.text.trim()) ? parseExplicitChapterInfo(it.text) : null;
+    const line = it.kind === 'p' && /^(?:chapter|letter|book|part|canto|stave)\s+(?:\d{1,3}|[ivxlc]+|[a-z]{3,9}(?:[- ][a-z]{3,5})?)\.?$/i.test(it.text.trim()) ? parseExplicitChapterInfo(it.text) : null;
     if (line) lines.push({ ...line, it, i, words: 0 }); else if (lines.length) lines.at(-1).words += countTextWords(it.text);
   });
   lines = lines.filter((l) => l.words >= 100); lines = lines.slice(Math.max(0, lines.findIndex((l) => l.number === 1)));
@@ -980,6 +980,24 @@ function chaptersInPlainLines(docs, leadsTo) {
   if (names.every(Boolean)) {
     for (const it of names) Object.assign(it, { kind: 'h', tag: 'h3', level: 3, em: [], begins: false });
     if (between.length) for (const { docData } of docs) docData.items = docData.items.filter((it) => !between.includes(it));
+  }
+  return true;
+}
+
+/**
+ * A book without one heading, whose own contents name less than three places: where most of its files begin with a short
+ * line all in bold, those lines are the titles of its chapters, and a second one under the first is its subtitle.
+ */
+function chaptersInBoldLines(docs, named) {
+  if (named >= 3 || docs.some(({ docData }) => docData.items.some((it) => it.kind === 'h' && it.text))) return false;
+  const bold = (it) => it?.kind === 'p' && it.text.length <= 90 && !it.isLinkOnly && (it.strong || []).some(([a, b]) => a === 0 && b >= it.text.replace(/\W+$/, '').length);
+  const long = docs.filter(({ docData }) => docData.items.reduce((sum, it) => sum + (it.kind === 'h' ? 0 : countTextWords(it.text || '')), 0) >= 100);
+  const first = (d) => d.docData.items.filter((it) => !/^(?:break|image|fn-inline|chapter-marker|list)$/.test(it.kind)), found = long.filter((d) => bold(first(d)[0]) && !first(d).slice(0, 4).every(bold));
+  if (found.length < 3 || found.length * 5 < long.length * 3) return false;
+  for (const d of found) {
+    const [title, under] = first(d);
+    Object.assign(title, { kind: 'h', tag: 'h2', level: 2, em: [], strong: [] });
+    if (bold(under)) Object.assign(under, { kind: 'h', tag: 'h3', level: 3, em: [], strong: [] });
   }
   return true;
 }
@@ -1566,9 +1584,22 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   // What a heading says without the caption of the picture in it: the contents of the file have both in one line.
   const ownWords = new Map();
   for (const { spineItem, docData } of extractedDocs) for (const it of docData.items) if (it.captioned) for (const id of it.ids || []) ownWords.set(`${spineItem.fullPath.toLowerCase()}#${id}`, it.text);
+  // The mark of a note in a title is no part of the title, here or in the contents; the note stands by the first words below.
+  for (const { spineItem, docData } of extractedDocs) for (let i = docData.items.length - 1; i >= 0; i--) {
+    const it = docData.items[i], file = spineItem.fullPath.toLowerCase();
+    if (it.kind !== 'h' || !it.fnHrefs?.length) continue;
+    const marks = it.fnHrefs.map((ref) => ({ ...ref, entry: globalFnByFileFrag.get(`${(ref.targetPath || file).toLowerCase()}#${ref.frag}`) }))
+      .filter((r) => r.entry && (r.canStripMarker || (r.entry.called && r.mark === r.entry.mark)) && r.markerEnd > r.markerStart).sort((a, b) => b.markerStart - a.markerStart);
+    if (!marks.length) continue;
+    for (const r of marks) it.text = cutMarker(it.text, r).text;
+    for (const id of it.ids || []) ownWords.set(`${file}#${id}`, it.text);
+    let at = i + 1; while (docData.items[at]?.kind === 'h') at++;
+    const away = marks.map((r) => r.entry).filter((e) => !docData.items.some((x) => x.kind === 'fn-inline' && x.fnEntry === e));
+    docData.items.splice(at, 0, ...away.reverse().map((fnEntry) => ({ kind: 'fn-inline', fnEntry })));
+  }
   captionsUnderPictures(extractedDocs.map((d) => d.docData));
   const ledTo = new Map([...tocByFile].map(([file, entries]) => [file, new Set(entries.map((e) => e.fragment || ''))]));
-  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file));
+  const plainLines = chaptersInPlainLines(extractedDocs, (file) => ledTo.get(file)) || chaptersInBoldLines(extractedDocs, chosenToc.flat.length);
 
   // 4. Split documents into sections, merging spine-chunk continuations
   const rawSections = [];

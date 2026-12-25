@@ -1065,6 +1065,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
     if (
       classes.includes('pagenum') ||
       classes.includes('pagebreak') ||
+      classes.includes('tei-pb') ||
       classes.includes('x-ebookmaker-pageno') ||
       epubTypes.includes('pagebreak') ||
       role === 'doc-pagebreak'
@@ -1648,6 +1649,84 @@ function anchorLedTo(node) {
   return '';
 }
 
+// ---------- Files that name nothing ----------
+
+function adopt(parent, kids) {
+  kids.forEach((k, i) => { k.parent = parent; k.prev = kids[i - 1] || null; k.next = kids[i + 1] || null; });
+  parent.children = kids;
+}
+function made(like, name, kids, attribs = {}) {
+  const el = { ...like, name, attribs, children: [] };
+  adopt(el, kids);
+  return el;
+}
+const isBlank = (n) => (n.type === 'text' ? !/[^\s\u00a0]/.test(n.data || '') : n.type === 'comment');
+const pushedIn = (n) => n.type === 'text' && /^\s*\u00a0[\s\u00a0]+[^\s\u00a0]/.test(n.data || '');   // it begins with hard spaces, as with a tab
+
+/** What stands in a heap of text, parted where a line is left empty: [{ nodes }] or, for an element that is a block itself, [{ block }]. */
+function heaps(kids, indents) {
+  const out = []; let run = [], breaks = [];
+  const flush = () => { if (run.length) out.push({ nodes: run }); run = []; breaks = []; };
+  for (const k of kids) {
+    const tag = isElement(k) ? tagName(k) : '';
+    if (tag === 'br' || (breaks.length && isBlank(k))) { breaks.push(k); continue; }
+    if (tag && BLOCK_DESCENDANT_TAGS.has(tag)) { flush(); out.push({ block: k }); continue; }
+    const lines = breaks.filter((b) => isElement(b)).length;
+    if (lines > 1 || (lines && indents && pushedIn(k))) flush(); else run.push(...breaks);
+    breaks = [];
+    const inner = tag && !hasBlockDescendant(k) && /^(?:span|font|b|i|em|strong|big|small|a)$/.test(tag) ? heaps(k.children || [], indents) : [];
+    if (inner.length < 2) { run.push(k); continue; }
+    inner.forEach(({ nodes }, i) => { const { id, ...rest } = k.attribs || {}; if (i) flush(); run.push(made(k, k.name, nodes, i ? rest : k.attribs)); });
+  }
+  flush();
+  return out;
+}
+/** Where a file parts its paragraphs with empty lines, or pushes them in with hard spaces, in one heap of text, each is a
+ *  paragraph. The lines of a poem stay together, and a note stays one. */
+function partHeaps(node, cssHints) {
+  if (isVerseElement(node) || isFootnoteContainerNode(node) || isFootnotesWrapperNode(node)) return;
+  if (/^(?:p|div|section|article|center|blockquote|body)$/.test(tagName(node)) && countElements(node, (el) => tagName(el) === 'br')) {
+    const own = (node.children || []).some((k) => isElement(k) && BLOCK_DESCENDANT_TAGS.has(tagName(k))), verse = !own && looksLikeVerseParagraph(node, cssHints);
+    const parts = heaps(node.children || [], !verse), runs = parts.filter((p) => p.nodes);
+    const stanzas = verse && runs.some(({ nodes }) => nodes.some((n) => isElement(n) && (tagName(n) === 'br' || countElements(n, (el) => tagName(el) === 'br'))));
+    if (runs.length > 1 && !stanzas) {
+      const { id, ...like } = node.attribs || {};
+      adopt(node, parts.map((p) => p.block || made(node, 'p', p.nodes, tagName(node) === 'p' ? like : {})));
+      if (tagName(node) === 'p') node.name = 'div';
+    }
+  }
+  for (const k of node.children || []) if (isElement(k) && !FORBIDDEN_TAGS.has(tagName(k))) partHeaps(k, cssHints);
+}
+
+const NOTE_TERM_RE = /^[[(]?\s*(\d{1,5}[a-z]?|[*†‡§]{1,5}|[a-z])\s*[\])]?[.:]?$/i;
+/** Notes that stand in a list of terms, their mark as the term and their words as what it means, are a list of notes. */
+function notesAmongTerms(node, isCalled, within = false) {
+  for (const el of node.children || []) {
+    if (!isElement(el) || FORBIDDEN_TAGS.has(tagName(el))) continue;
+    const here = within || isFootnotesWrapperNode(el);
+    if (tagName(el) !== 'dl') { notesAmongTerms(el, isCalled, here); continue; }
+    const kids = (el.children || []).filter(isElement), terms = kids.filter((k) => tagName(k) === 'dt');
+    if (!terms.length || kids[0] !== terms[0] || kids.some((k, i) => !/^d[td]$/.test(tagName(k)) || (tagName(k) === 'dt' && (!NOTE_TERM_RE.test(extractPlainTextSimple(k).trim()) || !kids[i + 1] || tagName(kids[i + 1]) !== 'dd')))) continue;
+    if (!here && !terms.some((k) => [...collectAnchorIds(k)].some(isCalled))) continue;
+    const notes = [];
+    for (const k of kids) {
+      if (tagName(k) === 'dt') { notes.push(made(k, 'li', [], { ...k.attribs })); notes.at(-1).term = k; continue; }
+      const li = notes.at(-1), first = !li.children.length;
+      if (first) {   // the mark goes before the first word, and the names it had stay with the note
+        let into = k;
+        for (let b; (b = (into.children || []).find((c) => !isBlank(c))) && isElement(b) && BLOCK_DESCENDANT_TAGS.has(tagName(b));) into = b;
+        const mark = extractPlainTextSimple(li.term).trim().replace(/[.:]$/, '');
+        adopt(into, [{ type: 'text', data: (/^\d/.test(mark) ? mark + '.' : mark) + ' ' }, ...(into.children || [])]);
+      }
+      const names = first ? [...collectAnchorIds(li.term)].filter((id) => id !== getAttr(li, 'id').trim()).map((id) => made(li.term, 'a', [], { id })) : [];
+      adopt(li, [...li.children, ...names, made(k, 'div', k.children || [], k.attribs)]);
+    }
+    for (const li of notes) { delete li.term; }
+    adopt(el, notes);
+    el.name = 'ol';
+  }
+}
+
 // ---------- Main HTML/XHTML Document Extractor ----------
 
 export function extractHtmlDocument(html, {
@@ -1707,6 +1786,9 @@ export function extractHtmlDocument(html, {
   // "A" before "LARGE" is a word of its own: the book has "large" elsewhere, and there is no "alarge", in it or in the
   // language. Where both could be, "ALONG" and "A LONG", nothing is changed.
   const twoWords = (letter, word) => /^[AIOÀY]$/u.test(letter) && times(word) > 1 && !times(letter + word) && !isWord((letter + word).toLowerCase());
+
+  notesAmongTerms({ children: [body] }, (id) => noteCalls.has(`${sourcePath.toLowerCase()}#${id}`));
+  partHeaps(body, mergedCss);
 
   // Step 1: Collect all footnote nodes (carrying preceding empty anchor IDs like `<p><a id="linknote-1"/></p>`!)
   const footnoteNodeSet = new Set();
