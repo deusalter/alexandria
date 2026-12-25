@@ -9,6 +9,8 @@ const texts = path.join(t.dir, 'books', 'w-frankenstein', 'text'), third = path.
 text.blocks.unshift({ id: 't-frankenstein-3:900', kind: 'image', src: 'assets/none.png', alt: 'A ship in the ice' }); fs.writeFileSync(third, JSON.stringify(text));
 const SING = 't-frankenstein-7', sings = path.join(texts, fs.readdirSync(texts).find((f) => JSON.parse(fs.readFileSync(path.join(texts, f), 'utf8')).id === SING)), list = JSON.parse(fs.readFileSync(sings, 'utf8')); Object.assign(list, { title: 'INSCRIPTIONS — One’s-Self I Sing', label: '' });
 list.blocks.unshift(...['Abstraction', 'not source of ideas, 122.', 'Academic', 'philosophy, 34.', 'Action', 'and philosophy, 128.'].map((text, i) => ({ id: SING + ':' + (900 + i), kind: 'quote', text }))); fs.writeFileSync(sings, JSON.stringify(list));
+const FAR = 't-frankenstein-12', far = path.join(texts, fs.readdirSync(texts).find((f) => JSON.parse(fs.readFileSync(path.join(texts, f), 'utf8')).id === FAR)), poem = JSON.parse(fs.readFileSync(far, 'utf8'));
+poem.blocks.unshift({ id: FAR + ':900', kind: 'verse', lines: Array.from({ length: 24 }, (_, i) => `The ice was here, the ice was there, ${i + 1}`) }); fs.writeFileSync(far, JSON.stringify(poem));
 const head = (p, id) => p.evaluate((id) => [...document.querySelectorAll(`.book[data-text="${id}"] .text-head > :not(.opens)`)].map((e) => e.textContent), id), drawn = (p) => p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-1"] .opens')?.children.length);
 
 await t.together([
@@ -42,6 +44,20 @@ await t.together([
       equal(got.drawn, got.lines, theme + ' draws the lines that stand there'); ok(got.lines.every((l) => !/^[—–]|-$/.test(l)), theme + ': ' + got.lines.join(' / ')); ok(got.low < 8, theme + ' reaches ' + got.low + ' lines into the words'); ok(got.over <= 1, theme + ': the title is wider than the page by ' + got.over);
     }
     await p.close();
+  }),
+  () => check('the large first letter is seen in every theme, also where it stands on another page than the title', async () => {
+    const p = await t.page('#reader/' + FAR, { ready: `.book[data-text="${FAR}"] p.drop` }), wrong = [];
+    for (const theme of THEMES) for (const turned of [false, true]) {
+      await p.evaluate(async ([theme, turned, id]) => { AX.userSetTheme(theme); AX.state.page.flow.setType({ turned }); await AX.state.page.flow.go(id); }, [theme, turned, FAR]);
+      const [apart, own, colour] = await p.evaluate(async ([id, theme, turned]) => {
+        const b = document.querySelector(`.book[data-text="${id}"]`), h = b.querySelector('.text-head'), o = h.querySelector('.opens'), first = b.querySelector('p.drop'), left = (e) => e.getClientRects()[0].left, until = performance.now() + 15000;
+        const done = () => { const c = o._theme === theme && o.children.length && JSON.parse(o._key)[1]; return c && c.turned === turned && !!c.initial === (Math.abs(left(first) - left(h)) < 9); };
+        while (!done() && performance.now() < until) await new Promise(requestAnimationFrame);
+        return [Math.abs(left(first) - left(h)) > 9, h.classList.contains('own-letter'), getComputedStyle(first, '::first-letter').color];
+      }, [FAR, theme, turned]);
+      if (apart !== turned || (colour === 'rgba(0, 0, 0, 0)') !== own || (apart && own)) wrong.push([theme, turned, apart, own, colour]);
+    }
+    equal(wrong, []); await p.close();
   }),
   ...[false, true].map((turned) => () => check(`in every theme the opening is drawn behind the words and moves none of them${turned ? ', on turned pages too' : ''}`, async () => {
     const p = await t.page('#reader/t-moby-dick-1'), wrong = []; if (turned) await p.evaluate(() => AX.state.page.flow.setType({ turned: true }));

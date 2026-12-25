@@ -972,4 +972,4 @@ html[data-theme=selvedge] { --stitch: url("data:image/svg+xml,<svg xmlns='http:/
 html[data-theme=selvedge] .writing-page .cm-content .ed-opening:not([data-capitals]) { font-size-adjust: none; letter-spacing: 0; font-kerning: none; font-variant-ligatures: none; color: transparent; background: var(--stitch) 0 0 / 1em 1em content-box content-box; background-clip: text; -webkit-background-clip: text; }
 html[data-theme=selvedge] .writing-page .cm-content .ed-opening[data-label]:not([data-capitals]) { background-position-y: calc(var(--l-2) + var(--s-2)); }
 html[data-theme=selvedge] .book .stitched :is(.book-title, .text-title:not(.book-title ~ *)) { color: transparent; }
-html[data-theme=selvedge] .book .stitched ~ p.drop::first-letter { color: transparent; }
+html[data-theme=selvedge] .book .own-letter ~ p.drop::first-letter { color: transparent; }
