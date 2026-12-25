@@ -59,7 +59,7 @@ async function dragged(srv) {
         for (const [i, a] of was.names.entries()) {
           const b = now.names[i];
           if (!a || !b || !inside(a) || !inside(b)) continue; // at the edge of the window a name stays in it
-          must(far(a.by, b.by) < 6, `${a.name} hops by ${far(a.by, b.by).toFixed(1)} px while it is dragged`);
+          must(far(a.by, b.by) < 6, `${a.name} hops by ${far(a.by, b.by).toFixed(1)} px while it is dragged, from ${a.box.map(Math.round)} to ${b.box.map(Math.round)}`);
         }
         must(now.ways.length === was.ways.length && now.ways.every((w, k) => w.length === was.ways[k].length && w.every((p, q) => far(p, was.ways[k][q]) < 5)), 'a way lies otherwise than before');
         was = now;
