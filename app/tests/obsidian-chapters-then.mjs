@@ -210,6 +210,22 @@ try {
     assert.equal((await a.may()).Old, 'closed');
   });
 
+  await check('a chapter that you close while the list of its manuscript cannot be read', async () => {
+    const a = await begin('unread', ['Novel/02 Public.md', 'Novel/03 Yours.md']);
+    const close = async (nn, half) => {
+      const list = await fsp.readFile(a.file, 'utf8');
+      await fsp.writeFile(a.file, half);
+      await setExclusion(a.own, `${ID}/${nn}`, true, { label: 'Yours' });
+      await fsp.writeFile(a.file, list);
+      return a.may();
+    };
+    assert.deepEqual(await close('02', '{ "id": '), { Public: 'open', Yours: 'closed' }, 'with the numbers it began with');
+    await setExclusion(a.own, `${ID}/02`, false);
+    await a.add('Novel/01 New.md');
+    await a.move();
+    assert.deepEqual(await close('03', `{ "id": "${ID}", "numbering": "`), { New: 'closed', Public: 'closed', Yours: 'closed' }, 'numbered anew');
+  });
+
   await check('two computers that say something else of one number: all of it is closed', async () => {
     const rule = (more) => ({ items: [{ ref: `${ID}/03`, kind: 'chapter', label: '', added: '2026-12-24', ...more }], allow: [] });
     const one = rule({ numbered: { first: '02', k: '03' } });

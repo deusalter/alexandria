@@ -433,14 +433,14 @@ function mustBeSure({ unsure }) {
 /** The same for a chapter: another one may have had its number, and is private with it until you say something of that one. */
 async function rulesBesideChapter(archiveDir, current, ref, marking) {
   const chapters = await chaptersOfTwo(archiveDir), had = [...current.items, ...current.allow].find((x) => x.ref === ref);
-  const numbered = had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref);
+  const numbered = had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref, [...current.items, ...current.allow]);
   const others = (rules) => rules.filter((x) => x.ref !== ref);
   const items = others(current.items);
   const its = chapters.get(ref);
   if (!marking && items.length < current.items.length) {
     for (const [id, chapter] of chapters) {
       const said = items.some((x) => x.ref === id) || current.allow.some((x) => x.ref === id && isOpenedAs(x, chapter));
-      if (id !== ref && chapter.from.includes(ref) && !said) items.push({ ref: id, kind: 'chapter', label: '', added: todayIso(), ...(await numberedNow(archiveDir, id)) });
+      if (id !== ref && chapter.from.includes(ref) && !said) items.push({ ref: id, kind: 'chapter', label: '', added: todayIso(), ...(await numberedNow(archiveDir, id, [...current.items, ...current.allow])) });
     }
   }
   return {

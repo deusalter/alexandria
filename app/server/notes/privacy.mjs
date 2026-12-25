@@ -413,7 +413,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
             label: nextLabel,
             added: prevItem?.added || today,
             ...(prevItem?.files ? { files: prevItem.files } : {}),
-            ...(had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref)),
+            ...(had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref, [...doc.items, ...doc.allow])),
           });
           changed = true;
         }

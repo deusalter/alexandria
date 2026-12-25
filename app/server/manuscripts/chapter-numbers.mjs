@@ -33,20 +33,22 @@ export function under(rule, numbering) {
 /** What two computers know of one chapter: only what both say. */
 export const numbersOfTwo = (a, b) => Object.fromEntries(Object.entries(numbersOf(a)).filter(([at, nn]) => numberIn(b, at) === nn));
 
-/** Which numbering a draft has now, `{ numbering, title }`: null when its lists disagree or cannot be read, and nothing when there is no draft. */
+/** Which numbering a draft has now, `{ numbering, title }`: null when its lists disagree or cannot be read, and nothing when there is no draft. `anew`: one of them says that it was numbered anew. */
 export async function numberingNow(archiveDir, msId) {
   if (!isDraft(msId)) return null;
   const { lists, unread } = await listsOf(safeResolve(archiveDir, 'manuscripts', msId));
   if (!lists.length && !unread.length) return null;
   const all = [...new Set(lists.map(numberingOf))];
-  return { numbering: all.length === 1 && !unread.length ? all[0] : null, title: lists[0]?.title, unread: unread.length > 0 };
+  const anew = all.some((x) => x !== FIRST) || unread.some((text) => text.includes('"numbering"'));
+  return { numbering: all.length === 1 && !unread.length ? all[0] : null, title: lists[0]?.title, unread: unread.length > 0, anew };
 }
 
-/** What a new rule for the chapter `ref` says of its numbers: nothing while its draft has those it began with. */
-export async function numberedNow(archiveDir, ref) {
+/** What a new rule for the chapter `ref` says of its numbers: nothing while its draft has those it began with, or cannot be read and nothing says that it was numbered anew, also none of the `rules` there are. */
+export async function numberedNow(archiveDir, ref, rules = []) {
   if (!isChapterRef(ref) || ref.includes('@')) return {};
   const now = await numberingNow(archiveDir, partsOf(ref)[1]);
-  return !now || now.numbering === FIRST ? {} : { numbered: now.numbering ? { [now.numbering]: numberOf(ref) } : {} };
+  const first = !now || now.numbering === FIRST || (now.unread && !now.anew && !rules.some((x) => x.numbered && isOfDraft(partsOf(ref)[1])(x)));
+  return first ? {} : { numbered: now.numbering ? { [now.numbering]: numberOf(ref) } : {} };
 }
 
 /** The rules as they are written, under the numbers that the chapters have now. The same object when nothing is to be said. */
