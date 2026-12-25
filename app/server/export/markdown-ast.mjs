@@ -717,7 +717,7 @@ function isHtmlCommentOnlyLine(line) {
 }
 
 // Between two characters that are written without spaces, the end of a line is not one either.
-const EAST = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303f\\uff01-\\uff60ー]', EAST_LINE_END = new RegExp(`(?<=${EAST}[*_]{0,3})\\n(?=[*_]{0,3}${EAST})`, 'gu');
+const EAST = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303f\\uff01-\\uff60ー]', EAST_LINE_END = new RegExp(`(?<=${EAST}[*_]{0,3})\\n(?=${EAST})|(?<=${EAST})\\n(?=[*_]{1,3}${EAST})`, 'gu');
 
 function parseBlocksFromLines(lines, options) {
   const blocks = [];

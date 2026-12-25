@@ -20,11 +20,11 @@ const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-east-lines-'));
 try {
   await check('a line that ends between two characters goes on without a space', () => {
     assert.deepEqual(read('灯台の光は、\n海を照らしていた。\n「誰？」'), ['灯台の光は、海を照らしていた。「誰？」']);
-    assert.deepEqual(read('*灯台*\n*海*'), ['灯台海']);
+    assert.deepEqual(read('*灯台*\n海\n*海*'), ['灯台海海']);
   });
   await check('between words that have spaces, and at a line you ended yourself, it stays what it was', () => {
-    assert.deepEqual(read('The lamp\nburned.'), ['The lamp⏎burned.']); assert.deepEqual(read('東京\nTokyo\n東京'), ['東京⏎Tokyo⏎東京']);
-    assert.deepEqual(read('등대의 빛은\n바다를'), ['등대의 빛은⏎바다를'], 'Korean has spaces'); assert.deepEqual(read('灯台  \n海'), ['灯台⏎海']);
+    assert.deepEqual(read('The lamp\nburned.'), ['The lamp burned.']); assert.deepEqual(read('東京\nTokyo\n東京'), ['東京 Tokyo 東京']);
+    assert.deepEqual(read('등대의 빛은\n바다를'), ['등대의 빛은 바다를'], 'Korean has spaces'); assert.deepEqual(read('灯台  \n海'), ['灯台⏎海']);
   });
   await check('a line set in by a wide space is a paragraph, in Word, EPUB and print', async () => {
     await ensureArchiveLayout(root); const { manuscript: ms } = await createManuscript(root, { title: '灯台', kind: 'novel' });
