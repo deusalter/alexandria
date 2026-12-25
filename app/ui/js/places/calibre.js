@@ -3,7 +3,7 @@
 import { addingLine, goOnAdding } from '../adding.js';
 import { A, api } from '../archive.js';
 import { h } from '../dom.js';
-import { announce, count, pick, toast } from '../pieces.js';
+import { announce, count, nowhere, pick, toast } from '../pieces.js';
 import { behind, back, go, openTarget, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -36,7 +36,7 @@ async function look() {
       ...(b.state === 'here' ? { workId: b.workId, fresh: b.newHighlights || 0 } : { cover: b.cover ? { width: 2, height: 3, src: `/api/import/calibre/cover?folder=${encodeURIComponent(got.folder)}&id=${b.id}` } : null }),
     }));
     store.set('calibre.folder', got.folder);
-    Object.assign(mine, { folder: got.folder, books, out: new Set(), show: SHOWS.find(([, , is]) => books.some(is))[0], sort: 'author' });
+    Object.assign(mine, { folder: got.folder, books, out: new Set(), show: SHOWS.find(([, , is]) => books.some(is))[0], sort: 'author', came: true });
     await Promise.race([dye(mine, 120), new Promise(on => setTimeout(on, 1500))]); // the first of them come in their colours
   } catch (e) { mine.error = e.message; }
   mine.busy = false;
@@ -62,6 +62,7 @@ function where(page, close) {
   page.append(h('form', { class: 'cal-ask', onsubmit: e => { e.preventDefault(); open(box.value.trim().replace(/^"|"$/g, '')); } },
     h('h1', null, 'A Calibre library'), box, S?.error ? h('p', { role: 'alert' }, S.error) : null,
     S?.busy ? h('p', { role: 'status' }, 'Looking…') : h('div', null, h('button', { type: 'button', class: 'word', onclick: close }, 'Close'), chooser ? h('button', { type: 'button', class: 'word', onclick: async () => { const at = await chooser(box.value); if (at) open(at); } }, 'Choose') : null, h('button', { type: 'submit', class: 'primary' }, 'Look inside'))));
+  if (!S?.busy && nowhere()) box.focus();
   box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   return { focus: () => box };
 }
@@ -132,5 +133,7 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
   }
   const shelved = shelve(page, shelf, app, ctx, held, 'The books in this Calibre library', b => [b.state === 'here' ? 'in your books' : b.state === 'coming' ? 'on its way' : odd(b) ? why(b) : S.out.has(b.n) ? 'left out' : '', b.series, b.yearLabel].filter(Boolean).join(', ')), draw = shelved.draw;
   app.onKey([' ', 'Delete'], () => { const b = inHand(); if (b.state === 'ready') leave([b], !S.out.has(b.n)); });
+  if (S.came && nowhere()) shelf.focus({ preventScroll: true }); // you waited for them
+  S.came = false;
   return { destroy: () => { clearTimeout(shown); if (S) S.dyed = null; shelved.leave(); line.leave(); }, focus: () => strip.querySelector('.primary') };
 }
