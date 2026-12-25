@@ -343,6 +343,7 @@ async function follow(target) {
     day = dayAt(target),
     place = target.split('#').slice(1).join('#');
   if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/') + (place ? '?at=' + encodeURIComponent(place) : ''));
+  else if (at?.chapter) go('#studio/' + at.chapter.id);
   else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
