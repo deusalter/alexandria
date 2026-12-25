@@ -64,12 +64,26 @@ export const bodyOf = (state, s, ending = '\n') => { const t = unguard(state.doc
 // The heading at the head of a chapter that says its name once more, as in a file from Obsidian: its line, or null. It stays in the
 // file and is not shown, as it is not exported. One you write yourself shows for as long as the caret is in it.
 const plainly = (t) => t.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+// line: (i) -> the i-th line of the chapter, or null after its last. -> which one it is, or -1.
+function twice(line, title) {
+  let i = 0, t = line(0); if (!title.trim()) return -1; const down = () => { t = line(++i); };
+  if (t === '---') { do { if (i > 80) return -1; down(); } while (t != null && !/^---\s*$/.test(t)); down(); }   // its properties
+  while (t != null && !t.trim()) down();
+  const m = t == null ? null : /^#\s+(\S.*?)\s*#*\s*$/.exec(t); return m && line(i + 1) != null && plainly(m[1]) === plainly(title) ? i : -1;
+}
 export function again(state, s) {
-  const doc = state.doc; if (!s || s.kind !== 'chapter' || !s.title.trim() || s.end <= s.body) return null; let l = doc.lineAt(s.body);
-  const down = () => (l.to < s.end && l.number < doc.lines ? (l = doc.line(l.number + 1)) : null);
-  if (l.text === '---') { let most = 80; do { if (!down() || !most--) return null; } while (!/^---\s*$/.test(l.text)); if (!down()) return null; }   // its properties
-  while (!l.text.trim()) if (!down()) return null;
-  const m = /^#\s+(\S.*?)\s*#*\s*$/.exec(l.text); return m && l.to < s.end && plainly(m[1]) === plainly(s.title) ? l : null;
+  const doc = state.doc; if (!s || s.kind !== 'chapter' || s.end <= s.body) return null; const n = doc.lineAt(s.body).number, last = doc.lineAt(s.end).number;
+  const i = twice((k) => (n + k > last ? null : doc.line(n + k).text), s.title); return i < 0 ? null : doc.line(n + i);
+}
+// Where the words of a chapter begin in its file: after that heading, if there is one.
+export function onset(state, s) {
+  let l = again(state, s); if (!l) return s.body;
+  do l = state.doc.line(l.number + 1); while (!l.text.trim() && l.to < s.end); return l.from;
+}
+// The words of a chapter by themselves, without that heading and the empty lines after it.
+export function unheaded(text, title) {
+  const l = text.split(/\r?\n/), i = twice((k) => l[k] ?? null, title); if (i < 0) return text;
+  let k = i + 1; while (k < l.length - 1 && !l[k].trim()) k++; return [...l.slice(0, i), ...l.slice(k)].join('\n');
 }
 // The structure as the archive takes it. more: what is known about a chapter besides its name.
 export const structure = (state, more = new Map()) => sections(state).map((s) => s.kind === 'part' ? { part: s.n, title: s.title } : { ...more.get(s.n), n: s.n, title: s.title });
@@ -128,7 +142,7 @@ const tidy = EditorState.transactionFilter.of((tr) => {
       const before = named && st.doc.sliceString(e.name, at).trim(), behind = named && st.doc.sliceString(Math.min(Math.max(at, to), e.head), e.head).trim();
       const home = named && ins.lines > 1 && (e.kind === 'chapter' ? e : section(st, e.i + 1)), has = home?.kind === 'chapter', two = named && ins.lines > 1 && (!has || home.body > home.head) && parted(was, !before && !behind);
       const now = two ? two[0] : named ? oneLine(was.replace(before ? /^$/ : /^\s*\n\s*/, '').replace(behind ? /^$/ : /\s*\n\s*$/, '')) : unmarked(was);
-      if (two && has) { const gap = tr.newDoc.sliceString(tr.changes.mapPos(home.body, -1), tr.changes.mapPos(home.end, 1)).trim() ? '\n\n' : ''; into = { pos: home.body, gap: gap.length }; specs.push({ from: home.body, insert: st.toText(two[1] + gap) }); }
+      if (two && has) { const gap = tr.newDoc.sliceString(tr.changes.mapPos(home.body, -1), tr.changes.mapPos(home.end, 1)).trim() ? '\n\n' : ''; const pos = onset(st, home); into = { pos, gap: gap.length }; specs.push({ from: pos, insert: st.toText(two[1] + gap) }); }
       odd ||= now !== was || at !== from; specs.push({ from: at, to: Math.max(at, to), insert: st.toText(now) });
       if (two && !has) { into = { pos: e.end, gap: 0 }; specs.push({ from: e.end, insert: st.toText('\n' + markOf('chapter', newChapter(st)) + '\n' + two[1]) }); }
     });

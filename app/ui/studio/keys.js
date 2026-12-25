@@ -12,8 +12,8 @@ const signOf = (x) => { const m = LEAD[x.kind]?.exec(x.line.text); return !m || 
 const caret = (pos) => ({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' });
 // The line the caret is in, the one that shows before it, and whether footnotes are hidden between the two.
 function around(st, pos) {
-  const all = lines(st, pos, pos), here = all.at(-1); let i = all.length - 2, notes = false; for (; i >= 0 && all[i].hidden; i--) if (all[i].kind === 'def') notes = true;
-  return { here, before: all[i] || null, notes, lead: signOf(here) };
+  const all = lines(st, pos, pos), here = all.at(-1); let i = all.length - 2, notes = false, unseen = false; for (; i >= 0 && all[i].hidden; i--) if (all[i].kind === 'def') notes = true; else if (all[i].kind === 'again') unseen = true;
+  return { here, before: all[i] || null, notes, unseen, lead: signOf(here) };
 }
 const start = (x) => x.line.from + (x.e?.len || 0);
 
@@ -74,19 +74,19 @@ function sign({ state: st, dispatch }, side) {
   const p = pieces(l.text, l.from).find((x) => (x.kind === 'ref' || (x.kind === 'note' && !x.text.startsWith('ax-'))) && x[side] === head); if (!p) return false;
   dispatch(st.update({ selection: side === 'to' ? { anchor: p.from, head: p.to } : { anchor: p.to, head: p.from }, userEvent: 'select' })); return true;
 }
-// Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, or a footnote.
+// Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, a footnote, or a heading that is not shown.
 function back({ state: st, dispatch }) {
-  if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, lead } = around(st, r.head), l = here.line;
+  if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, unseen, lead } = around(st, r.head), l = here.line;
   if (r.head > start(here) + lead) return false;
   if (lead) { dispatch(st.update({ changes: { from: l.from, to: l.from + lead }, userEvent: 'delete.backward', scrollIntoView: true })); return true; }
-  if (!before || here.e || before.e) return true;
+  if (!before || here.e || before.e || unseen) return true;
   if (notes) { dispatch(st.update(caret(before.line.to))); return true; }
   dispatch(st.update({ changes: { from: before.kind === 'break' ? before.line.from : before.line.to, to: l.from }, userEvent: 'delete.backward', scrollIntoView: true })); return true;
 }
 function ahead({ state: st, dispatch }) {
   if (sign({ state: st, dispatch }, 'from')) return true; const r = st.selection.main; if (!r.empty) return false; const l = st.doc.lineAt(r.head); if (r.head < l.to) return false;
   let n = l.number + 1, notes = false, next = null;
-  for (; n <= st.doc.lines; n++) { const x = lines(st, st.doc.line(n).from, st.doc.line(n).from).at(-1); if (!x.hidden) { next = x; break; } notes ||= x.kind === 'def'; }
+  for (; n <= st.doc.lines; n++) { const x = lines(st, st.doc.line(n).from, st.doc.line(n).from).at(-1); if (!x.hidden) { next = x; break; } notes ||= x.kind === 'def' || x.kind === 'again'; }
   if (!next || next.e || notes || around(st, r.head).here.e) return true;
   const lead = signOf(next);
   dispatch(st.update({ changes: { from: r.head, to: next.kind === 'break' ? next.line.to : next.line.from + lead }, userEvent: 'delete.forward', scrollIntoView: true })); return true;

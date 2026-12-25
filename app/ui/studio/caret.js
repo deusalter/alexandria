@@ -1,7 +1,7 @@
 // Where the caret may stand: never in a line nobody sees, which is an empty one between two paragraphs or after the last,
 // or the words of a footnote. What you typed there would break the footnote, or stand somewhere you did not see.
 import { EditorState, Facet } from '../vendor/codemirror/state.js';
-import { again, indexAt, section, structural } from './text.js';
+import { again, indexAt, onset, section, structural } from './text.js';
 import { DEF, lines } from './setting.js';
 
 const first = (x) => x.line.from + (x.p?.a || 0), last = (x) => x.line.from + (x.p ? x.p.b : x.line.length);
@@ -33,8 +33,8 @@ export const standing = EditorState.transactionFilter.of((tr) => {
 // A name you change is another one: the heading that said the old one below it goes with the first letter, in the same step.
 export const renamed = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || !(tr.isUserEvent('input') || tr.isUserEvent('delete')) || tr.annotation(structural)) return tr;
-  const st = tr.startState; let from = Infinity, to = -1; tr.changes.iterChangedRanges((a, b) => { from = Math.min(from, a); to = Math.max(to, b); });
-  const s = section(st, indexAt(st, from)), l = s && from >= s.name && to <= s.head ? again(st, s) : null; if (!l) return tr;
-  let next = st.doc.line(l.number + 1); while (!next.text.trim() && next.to < s.end) next = st.doc.line(next.number + 1);
-  return [tr, { changes: { from: l.from, to: next.from } }];
+  const st = tr.startState, gone = new Map(); tr.changes.iterChangedRanges((from, to) => {
+    const s = section(st, indexAt(st, from)), l = s && !gone.has(s.i) && from >= s.name && to <= s.head ? again(st, s) : null; if (l) gone.set(s.i, { from: l.from, to: onset(st, s) });
+  }, true);
+  return gone.size ? [tr, { changes: [...gone.values()] }] : tr;
 });

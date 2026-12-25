@@ -132,6 +132,9 @@ async function run() {
       const called = (folders, vault) => [...manuscriptTitles(folders, vault).values()];
       assert.deepEqual(called(['The Drowned Bell/Chapters', 'Salt/02 Manuscript/Draft 3', 'Essays on Fog'], 'Undercroft'), ['The Drowned Bell', 'Salt', 'Essays on Fog']);
       assert.deepEqual(called(['Bell/Draft 1', 'Bell/Draft 2'], 'Undercroft'), ['Bell, Draft 1', 'Bell, Draft 2'], 'two out of one folder');
+      assert.deepEqual(called(['Bell/Draft 1/Chapters', 'Bell/Draft 2/Chapters', 'Salt/Chapters'], 'Undercroft'), ['Bell, Draft 1', 'Bell, Draft 2', 'Salt'], 'the folder in which they differ');
+      assert.deepEqual(called(['Bell/Draft 1/Chapters', 'Bell/Draft 1/Scenes', 'Bell/Draft 2/Chapters'], 'Undercroft'), ['Bell, Draft 1, Chapters', 'Bell, Draft 1, Scenes', 'Bell, Draft 2'], 'no more folders than it takes');
+      assert.deepEqual(called(['Old/Bell/Chapters', 'New/Bell/Chapters', 'Chapters', 'Drafts'], 'Undercroft'), ['Bell, Old', 'Bell, New', 'Undercroft, Chapters', 'Undercroft, Drafts'], 'or the one round it');
       assert.deepEqual([called(['Chapters'], 'The Drowned Bell'), called(['Chapters'], 'Obsidian Vault'), called([''], 'The Drowned Bell')].flat(), ['The Drowned Bell', 'Chapters', 'The Drowned Bell'], 'the vault itself');
       const vault = path.join(tmpRoot, 'novel-vault'), archive = path.join(tmpRoot, 'novel-archive'), was = '# Low Water\n\nThe tide went out.\n'; await fsp.mkdir(archive, { recursive: true });
       for (const n of ['01 Low Water', '02 Slack', '03 Flood']) await writeFixture(vault, `The Drowned Bell/Chapters/${n}.md`, n.startsWith('01') ? was : 'Words.\n');
