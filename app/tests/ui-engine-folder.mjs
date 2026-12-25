@@ -21,6 +21,7 @@ try {
   for (let i = 1; i <= 205; i++) put(`Long/L${i}.md`, i < 205 ? `To [[L${i + 1}]].` : 'The last.');
   // Each a thousand letters, and one, three, two and two bytes for each of them.
   for (const [name, c] of [['Latin', 'a'], ['日本', '水'], ['Море', 'м'], ['بحر', 'ب']]) put(`Scripts/${name}.md`, c.repeat(1000));
+  for (const c of 'abc') put(`Long names/${c}, a name that somebody gave to it on a long evening without asking who would have to read it again.md`, 'Words.');
   for (let i = 1; i <= 420; i++) put(`Crowd/C${i}.md`, i < 420 ? `To [[C${i + 1}]].` : 'To [[Fourth]].');
   browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
@@ -51,11 +52,24 @@ try {
   });
   await runner.check('one note has the whole rim, and two hundred have one each, more when you ask for them', async () => {
     await open('One'); let s = await seen(); same(s.cuts.length, 1, 'cuts'); must(Math.abs(s.cuts[0].wide - 166) < .02 && !s.ties.length && !s.out.length, 'one alone');
-    await open('Long'); s = await seen(); same(s.cuts.length, 200, 'cuts'); same(s.ties.length, 199, 'threads'); same(s.out.length, 1, 'to what is not in the list yet');
+    await open('Long'); s = await seen(); same(s.cuts.length, 200, 'cuts'); same(s.ties.length, 199, 'threads'); same(s.out.length, 0, 'threads to other folders, while one of this folder is not in the list yet');
     await page.getByRole('button', { name: '5 more' }).click(); await page.waitForFunction(() => document.querySelectorAll('.f-cut').length === 205); s = await seen(); same([s.ties.length, s.out.length], [204, 0], 'threads'); same(await page.locator('.pe-folder').count(), 1, 'wheels');
   });
   await runner.check('a note is as long as its letters, in every script', async () => {
     await open('Scripts'); const wide = (await seen()).cuts.map((c) => c.wide); same(wide.length, 4, 'cuts'); must(Math.max(...wide) - Math.min(...wide) < .6, 'widths ' + wide);
+  });
+  await runner.check('the cut you point at says its name, also when its row is out of sight, whole and inside the wheel, however many notes there are', async () => {
+    const names = async (folder, places) => {
+      for (const part of places) {
+        const [x, y] = await page.evaluate((part) => { const b = [...document.querySelectorAll('.pe-folder')].at(-1).getBoundingClientRect(), R = Math.min(b.width, b.height / 2), a = part * 83 * Math.PI / 180; for (let q = .95; q > .6; q -= .01) { const x = b.left + Math.cos(a) * R * q, y = b.top + b.height / 2 + Math.sin(a) * R * q; if (document.elementFromPoint(x, y)?.matches('.f-room')) return [x, y]; } }, part);
+        await page.mouse.move(2, 2); await page.mouse.move(x, y); await page.waitForTimeout(60);
+        const s = await page.evaluate(() => { const tag = document.querySelector('.pe-name'), b = tag?.getBoundingClientRect(), w = [...document.querySelectorAll('.pe-folder')].at(-1).getBoundingClientRect(), R = Math.min(w.width, w.height / 2), cy = w.top + w.height / 2, row = document.querySelector('a.fp-row.pe-at b')?.textContent; return { row, says: tag?.checkVisibility() ? tag.textContent : null, inside: !!b && b.left >= w.left && [b.top, b.bottom].every((y) => Math.hypot(b.right - w.left, y - cy) < R * .82), cut: !!tag && tag.scrollWidth > tag.clientWidth + 1 }; });
+        must(s.row, `no row for ${part} in ${folder}`); same(s, { row: s.row, says: s.row, inside: true, cut: false }, `${folder}, ${part}`);
+      }
+      await page.mouse.move(2, 2); await page.waitForTimeout(60); same(await page.locator('.pe-name').isVisible(), false, 'a name when you point at nothing');
+    };
+    await open('Long names'); await names('Long names', [-.95, 0, .95]); await open('Long'); await names('Long', [-.98, .1, .98]);
+    await open('Crowd'); for (const n of [220, 20]) { await page.getByRole('button', { name: n + ' more' }).click(); await page.getByRole('button', { name: n + ' more' }).waitFor({ state: 'detached' }); } await page.waitForSelector('.pe-over'); await names('Crowd', [-.98, .1, .98]);
   });
   await runner.check('of very many notes each is still found: by its row, and by its place on the rim', async () => {
     await open('Crowd'); for (const n of [220, 20]) { await page.getByRole('button', { name: n + ' more' }).click(); await page.getByRole('button', { name: n + ' more' }).waitFor({ state: 'detached' }); }

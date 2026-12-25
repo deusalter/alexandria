@@ -8,14 +8,15 @@ const HOME = '#human-memory/n/', NS = 'http://www.w3.org/2000/svg', SPAN = 166, 
 const paths = new WeakMap(), pathOf = (row) => { if (!paths.has(row)) paths.set(row, row.getAttribute('href').slice(HOME.length).split('/').map(decodeURIComponent).join('/')); return paths.get(row); }, folderOf = (path) => path.split('/').slice(0, -1).join('/');
 const svg = (tag, attrs, ...kids) => { const n = document.createElementNS(NS, tag); for (const k in attrs) if (attrs[k] != null) n.setAttribute(k, attrs[k]); n.append(...kids.filter(Boolean)); return n; };
 
-/** Who is tied to whom. paths: the notes of the list; rows: every note there is. Gives { size, ties: [[a, b]], out: [[note, folder]] }. */
-export function tied(paths, rows) {
+/** Who is tied to whom. paths: the notes of the list; rows: every note there is; folder: the one on the page. What is in it and not in
+    the list yet has its threads when it is. Gives { size, ties: [[a, b]], out: [[note, folder]] }. */
+export function tied(paths, rows, folder) {
   const here = new Set(paths), size = new Map(rows.map((r) => [r.path, r.size])), ties = new Map(), out = new Map();
   for (const r of rows) for (const to of new Set([...r.links, ...r.embeds])) {
     if (to === r.path || !size.has(to)) continue; // to itself, or to nothing
     const a = here.has(r.path), b = here.has(to);
     if (a && b) { const pair = [r.path, to].sort(); ties.set(pair.join('\n'), pair); }
-    else if (a || b) { const pair = a ? [r.path, folderOf(to)] : [to, folderOf(r.path)]; out.set(pair.join('\n'), pair); }
+    else if ((a || b) && !(a ? to : r.path).startsWith(folder + '/')) { const pair = a ? [r.path, folderOf(to)] : [to, folderOf(r.path)]; out.set(pair.join('\n'), pair); }
   }
   return { size, ties: [...ties.values()], out: [...out.values()] };
 }
@@ -53,11 +54,11 @@ function draw({ w, h, u, list, all, open }) {
   let pins = ''; const q = f(4 * u); for (const y of pinAt.values()) pins += `M0 ${f(y - q)}A${q} ${q} 0 0 1 0 ${f(y + q)}Z`;
 
   const sector = (a0, a1) => `${arc(band, a0, a1)}L${pt(inner, a1)}A${f(inner)} ${f(inner)} 0 0 0 ${pt(inner, a0)}Z`;
-  const shapes = mass ? [] : list.map(({ path, title }, i) => {
+  const shapes = mass ? [] : list.map(({ path }, i) => {
     const [a0, a1] = at[i], gap = many ? 0 : Math.min(.35, (a1 - a0) / 8); let lines = '';
     // One is ruled round, the next across, so that neighbours are told apart.
     if (!many || a1 - a0 > 1) if (i % 2) for (let a = a0 + gap, d = 3 * u / band / D; a < a1 - gap; a += d) lines += cut(inner, band, a); else for (let r = inner + 3 * u; r < band; r += 3 * u) lines += arc(r, a0 + gap, a1 - gap);
-    return svg('g', { class: 'f-cut', 'data-path': path, 'data-from': f(a0), 'data-to': f(a1) }, svg('title', null, title), svg('path', { class: 'f-room', d: sector(a0, a1) }), svg('path', { class: 'w-hair', d: lines }), svg('path', { class: many ? 'w-hair' : 'w-ln', d: cut(inner, band, a0) + cut(inner, band, a1) }));
+    return svg('g', { class: 'f-cut', 'data-path': path, 'data-from': f(a0), 'data-to': f(a1) }, svg('path', { class: 'f-room', d: sector(a0, a1) }), svg('path', { class: 'w-hair', d: lines }), svg('path', { class: many ? 'w-hair' : 'w-ln', d: cut(inner, band, a0) + cut(inner, band, a1) }));
   });
   const over = svg('g', { class: 'f-over' });
   if (mass) {
@@ -84,10 +85,17 @@ function draw({ w, h, u, list, all, open }) {
     if (!mass) return e.target.closest('.f-cut')?.dataset.path; if (!e.target.closest('.f-room')) return;
     const box = top.getBoundingClientRect(), a = Math.atan2(e.clientY - box.top - cy, e.clientX - box.left) / D; let lo = 0, hi = at.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (at[m][1] < a) lo = m + 1; else hi = m; } return list[lo].path;
   };
-  top.addEventListener(mass ? 'pointermove' : 'pointerover', (e) => { const path = under(e); if (path && path !== top.dataset.over) open.at(top.dataset.over = path); });
-  top.addEventListener('pointerleave', () => { delete top.dataset.over; open.at(null); });
+  // Its name stands beside the cut you point at, within the ring: its row may be out of sight.
+  const tag = kit.h('div', { class: 'pe-name', hidden: true, style: { maxWidth: Math.min(220 * u, inner - 24 * u) + 'px' } });
+  const name = (path) => {
+    tag.hidden = !path; if (!path) return; const i = where.get(path), [x, y] = pt(inner - 9 * u, (at[i][0] + at[i][1]) / 2); tag.textContent = list[i].title;
+    const w = tag.offsetWidth, h = tag.offsetHeight, left = Math.max(8 * u, x - w), high = Math.max(0, Math.sqrt(Math.max(0, (inner - 5 * u) ** 2 - (left + w) ** 2)) - h / 2);
+    tag.style.left = left + 'px'; tag.style.top = cy + Math.max(-high, Math.min(high, y - cy)) - h / 2 + 'px';
+  };
+  top.addEventListener(mass ? 'pointermove' : 'pointerover', (e) => { const path = under(e); if (path && path !== top.dataset.over) { open.at(top.dataset.over = path); name(path); } });
+  top.addEventListener('pointerleave', () => { delete top.dataset.over; open.at(null); name(null); });
   top.addEventListener('click', (e) => { const path = under(e); if (path) open.go(path); });
-  return { els: mass ? [el, top] : [el], point };
+  return { els: mass ? [el, top, tag] : [el, tag], point };
 }
 
 export function folder(main) {
@@ -104,7 +112,7 @@ export function folder(main) {
     const w = innerWidth - 24 * u - L.right, h = L.height, key = [w, h, u].map(Math.round).join() + rows.map((r) => r.getAttribute('href')).join('\n'); if (key === now) return;
     now = key; host.style.left = L.right - S.left + 'px'; host.style.top = L.top - S.top + 'px';
     const some = rows.map((r) => ({ path: pathOf(r), title: r.querySelector('b').textContent, sample: r.querySelector('.fp-opening')?.textContent || r.querySelector('b').textContent }));
-    wheel = draw({ w, h, u, list: some, all: tied(some.map((x) => x.path), every), open }); host.replaceChildren(...wheel.els); wheel.point(rowOf(at) ? at : at = some[0].path);
+    wheel = draw({ w, h, u, list: some, all: tied(some.map((x) => x.path), every, kit.state.route.arg.slice(2).split('/').map(decodeURIComponent).join('/')), open }); host.replaceChildren(...wheel.els); wheel.point(rowOf(at) ? at : at = some[0].path);
   }
   async function look() {
     if (!here()) { watch.disconnect(); sized.disconnect(); host.remove(); return; }
