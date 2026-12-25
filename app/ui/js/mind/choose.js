@@ -136,9 +136,9 @@ export function chooser(page) {
       return { from: start(a), to: end(a), words: start(a), bare: end(a), a: a.i, z: a.i, all: true, cut: [], into: [], next: [] };
     }
     let from = whole(a) ? start(a) : a.from,
-      to = whole(z) || z.last ? end(z) : z.to;
+      to = whole(z) || (z.last && (across || !a.last)) ? end(z) : z.to; // behind the last word stands only space, and what is not seen stays
     // What is left of a heading keeps the line under it.
-    const under = z.last && z.L?.under;
+    const under = z.last && !(a.last && !across) && z.L?.under;
     if (under && z.L.to.at(-1) <= under.to && from > start(z) + z.L.from.find(x => x >= under.from)) to = start(z) + under.to;
     if (!across && a.L.shut) {
       // Words of a program: all of it goes with its fence, a part of it stays between.
@@ -154,6 +154,9 @@ export function chooser(page) {
         if (f !== from || t !== to) (from = f), (to = t), (again = true);
       }
     }
+    // All of a heading takes the line under it along, also when more of its quotation follows.
+    const gone = z.L?.heads.find(k => from <= z.at + k.from && to >= z.at + k.last && to < z.at + k.end);
+    if (gone) to = z.at + gone.end;
     if (from >= to) return null;
     const words = from,
       line = Math.max(start(a), page.src.lastIndexOf('\n', from - 1) + 1),
