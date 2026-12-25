@@ -1,5 +1,6 @@
 // Legenda's morning: the day in coloured pencil, gone over twice, the paper's tooth showing.
-import { figure, shaded, state, wander } from '../../js/theme-kit.js';
+import { figure, shaded } from '../../js/figure.js';
+import { state, wander } from '../../js/theme-kit.js';
 
 const PENCILS = [['#2438C8', '#F2B705'], ['#1E7A5A', '#F2B705'], ['#C8322B', '#F08A24'], ['#2438C8', '#5FB3D9'], ['#7A3A9A', '#E0567C'], ['#1E7A5A', '#5FB3D9'], ['#C8322B', '#F2B705']], hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 export function day(el, { number, weekday, seed, tall, unit: u }) {

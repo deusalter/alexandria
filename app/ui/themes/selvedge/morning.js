@@ -1,6 +1,6 @@
 // Selvedge's morning: the day is worked in cross stitch, the blackletter's own squares counted out on the cloth.
-import { figure, h, inked, state } from '../../js/theme-kit.js';
-import { tintRgb } from './dyes.js';
+import { figure, inked } from '../../js/figure.js';
+import { h, state } from '../../js/theme-kit.js';
 
 const DAYS = ['sun', 'lapis', 'scarlet', 'leaf', 'violet', 'azur', 'rose']; // Sunday first
 /** The side of one square of a face that is made of squares, in the pixels of a figure 480 high. */
@@ -12,7 +12,7 @@ function pitch(px) {
   for (let p = 12; p < 90; p += .25) { let off = 0; for (const x of edges) { const q = (x - from) / p; off += Math.abs(q - Math.round(q)); } if (off / edges.length < .045) best = p; }
   return best;
 }
-export function day(el, { number, weekday, seed, tall, unit: u }) {
+export const day = tintRgb => function (el, { number, weekday, seed, tall, unit: u }) {
   const face = (px) => `${px}px "Jacquard 24"`, big = figure(number, face, 480), side = pitch(inked(big)), f = figure(number, face, tall, tall * 1.06), night = state.light === 'night';
   const square = side ? side * f.h / 480 : f.h / 14, each = Math.max(1, Math.round(square / (5.2 * u))), s = square / each, px = inked(f, 1), cols = Math.round(f.w / s), rows = Math.round(f.h / s), pad = Math.ceil(18 * u);
   const dpr = Math.min(2, devicePixelRatio || 1), c = h('canvas', { width: Math.round((f.w + 2 * pad) * dpr), height: Math.round((f.h + 2 * pad) * dpr), style: { left: -pad + 'px', top: -pad + 'px', width: f.w + 2 * pad + 'px', height: f.h + 2 * pad + 'px' } }), g = c.getContext('2d');

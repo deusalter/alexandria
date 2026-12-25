@@ -1,7 +1,7 @@
 /* What a theme draws on the morning page beside the books: the line from one book to another, the ground the page stands on, and the day.
    Two optional slots, tie(el, ctx) and day(el, ctx). Without a tie the theme's strand (or the plain yarn) is laid along the way. docs/THEMES.md says what they are given. */
 import { yarn } from '../../studio/strand.js';
-import { h, shape, wander } from '../dom.js';
+import { shape, wander } from '../dom.js';
 import { state } from '../state.js';
 import { currentTheme, slot } from '../themes.js';
 
@@ -64,15 +64,10 @@ export function line(el, d, { kind, seed, u, small = false }) {
   slot('tie', el, ctx, strung);
 }
 
-const part = (d, how) => new Intl.DateTimeFormat('en-GB', how).format(d);
-/** The day, as a heading: its number is drawn by the theme, and its words are what they were. */
-export function dayOn(now) {
-  const num = h('span', { class: 'mn-num' }, h('b', null, part(now, { day: 'numeric' }))), el = h('h1', { class: 'mn-day' }, h('span', { class: 'mn-weekday' }, part(now, { weekday: 'long' })), ' ', num, ' ', h('span', { class: 'mn-month' }, part(now, { month: 'long' })));
-  el._draw = u => {
-    const tall = parseFloat(getComputedStyle(num).getPropertyValue('--tall')) * u, key = [state.theme, state.light, tall].join(' ');
-    if (num._key === key || !tall) return;
-    num._key = key; num.querySelectorAll(':scope > :not(b)').forEach(x => x.remove()); num.style.width = num.style.height = '';
-    num.classList.toggle('is-drawn', !!currentTheme().slots?.day && slot('day', num, { number: num.textContent, weekday: now.getDay(), month: now.getMonth(), seed: now.getDate() * 7 + now.getMonth(), tall, unit: u }, el => el.querySelectorAll(':scope > :not(b)').forEach(x => x.remove())));
-  };
-  return el;
+/** The number of the day, in the heading it stands in: the theme draws it, and its words are what they were. */
+export function drawDay(el, now, u) {
+  const num = el.querySelector('.mn-num'), tall = parseFloat(getComputedStyle(num).getPropertyValue('--tall')) * u, key = [state.theme, state.light, tall].join(' ');
+  if (num._key === key || !tall) return;
+  num._key = key; num.querySelectorAll(':scope > :not(b)').forEach(x => x.remove()); num.style.width = num.style.height = '';
+  num.classList.toggle('is-drawn', !!currentTheme().slots?.day && slot('day', num, { number: num.textContent, weekday: now.getDay(), month: now.getMonth(), seed: now.getDate() * 7 + now.getMonth(), tall, unit: u }, el => el.querySelectorAll(':scope > :not(b)').forEach(x => x.remove())));
 }

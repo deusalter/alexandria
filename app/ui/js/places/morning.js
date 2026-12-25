@@ -12,9 +12,12 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { coming, currentTheme, slot } from '../themes.js';
 import { plainBook } from './details.js';
-import { dayOn, line } from './morning-lines.js';
 
 const of = (name, part) => h('span', { class: 'mn-of' }, h('b', null, name), part ? h('span', null, part) : null);
+/** The day, as a heading. Its number is drawn once what draws it is here. */
+const part = (d, how) => new Intl.DateTimeFormat('en-GB', how).format(d);
+const dayOn = now => h('h1', { class: 'mn-day' }, h('span', { class: 'mn-weekday' }, part(now, { weekday: 'long' })), ' ', h('span', { class: 'mn-num' }, h('b', null, part(now, { day: 'numeric' }))), ' ', h('span', { class: 'mn-month' }, part(now, { month: 'long' })));
+let line, drawDay; // morning-lines.js, fetched with the first of these pages
 const caret = () => h('i', { class: 'mn-caret', 'aria-hidden': 'true' });
 
 /** Where a drawing is, without the empty paper round it. */
@@ -194,7 +197,7 @@ export function mount(main, route, ctx) {
     if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
   };
   const laid = () => { const by = hand.layout.laid.morning; return by?.day === dayOf(now) ? by : null; }; // yesterday’s is over, also in a window that was not closed
-  const ready = Promise.all(['day', 'tie', 'strand'].map(x => coming(x)?.catch(() => { /* then the plain one */ })));
+  const ready = Promise.all([import('./morning-lines.js').then(m => { ({ line, drawDay } = m); }), ...['day', 'tie', 'strand'].map(x => coming(x)?.catch(() => { /* then the plain one */ }))]);
   lay().then(() => (gone ? null : today(now, laid()))).then(async made => { await ready; return made; }).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
@@ -258,7 +261,7 @@ export function mount(main, route, ctx) {
     };
     placed = () => {
       const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
-      name._draw(u); settle(); level(lead);
+      drawDay(name, now, u); settle(); level(lead);
       // A book on the line is as large as on the shelf, as far as the day above it leaves room.
       const stage = lead.getBoundingClientRect(), day = name.getBoundingClientRect();
       sheet.style.setProperty('--book', Math.max(120 * u, Math.min(340 * u, stage.bottom - day.bottom - 14 * u)) + 'px');

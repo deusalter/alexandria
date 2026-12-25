@@ -1,5 +1,6 @@
 // Lucubration's morning: the day burns, hottest at its foot, and lights the dark round it.
-import { figure, shaded, state, wander } from '../../js/theme-kit.js';
+import { figure, shaded } from '../../js/figure.js';
+import { state, wander } from '../../js/theme-kit.js';
 
 export function day(el, { number, seed, tall, unit: u }) {
   const night = state.light === 'night', f = figure(number, (px) => `600 ${px}px "Cormorant Garamond"`, tall, tall * 1.06), pad = 46 * u, r = wander(seed), s = wander(seed + 5), grain = (x, y) => { const q = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return q - Math.floor(q); };

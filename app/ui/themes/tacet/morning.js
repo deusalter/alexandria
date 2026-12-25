@@ -1,5 +1,6 @@
 // Tacet's morning: the day is set as a time signature, on a staff that runs through it and is bare where the number stands.
-import { figure, h, written } from '../../js/theme-kit.js';
+import { figure, written } from '../../js/figure.js';
+import { h } from '../../js/theme-kit.js';
 
 export function day(el, { number, tall, unit: u }) {
   const f = figure(number, (px) => `800 ${px}px "Bodoni Moda"`, tall, tall * .96, 2.6 * u), from = -18 * u, to = f.w + 16 * u, step = f.h / 6;

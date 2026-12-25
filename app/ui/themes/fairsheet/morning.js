@@ -1,5 +1,6 @@
 // Fairsheet's morning: the day is an island, its shore surveyed, the water shoaling round it.
-import { figure, shaded, state, wander } from '../../js/theme-kit.js';
+import { figure, shaded } from '../../js/figure.js';
+import { state, wander } from '../../js/theme-kit.js';
 
 const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 export function day(el, { number, seed, tall, unit: u }) {

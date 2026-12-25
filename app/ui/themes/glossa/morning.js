@@ -1,5 +1,6 @@
 // Glossa's morning: the day is a rubricator's initial, vermilion, with a second pen's lines round it in blue.
-import { figure, shaded, state, wander } from '../../js/theme-kit.js';
+import { figure, shaded } from '../../js/figure.js';
+import { state, wander } from '../../js/theme-kit.js';
 
 export function day(el, { number, seed, tall, unit: u }) {
   const night = state.light === 'night', red = night ? [232, 115, 90] : [176, 40, 18], blue = night ? [128, 156, 222] : [38, 66, 138], f = figure(number, (px) => `700 ${px}px "Newsreader"`, tall, tall * 1.06), pad = 24 * u, r = wander(seed);

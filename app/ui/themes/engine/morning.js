@@ -1,5 +1,6 @@
 // Engine's morning: the day as a medal is engraved, by one set of ruled lines that rise over it.
-import { figure, shaded, state } from '../../js/theme-kit.js';
+import { figure, shaded } from '../../js/figure.js';
+import { state } from '../../js/theme-kit.js';
 
 export function day(el, { number, seed, tall, unit: u }) {
   const night = state.light === 'night', ink = night ? [214, 206, 190] : [30, 27, 24], red = night ? [227, 106, 82] : [179, 42, 28], f = figure(number, (px) => `700 ${px}px "Junicode"`, tall, tall * 1.06), pad = 26 * u, gap = 3.9 * u;

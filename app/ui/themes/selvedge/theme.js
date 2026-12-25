@@ -1,7 +1,6 @@
 /* Selvedge — theme manifest, slots (hanging silk hanks, warp ornament, shuttle furniture)
    and presentation decorator. Ported from design/directions/09-wildcard. */
 import * as kit from '../../js/theme-kit.js';
-import { tintRgb } from './dyes.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -16,6 +15,37 @@ const mkRnd = s => () => {
   s = (Math.imul(1664525, s) + 1013904223) >>> 0;
   return s / 4294967296;
 };
+
+// Authentic 5-stop natural-dyed silk ramps (ported from 09-wildcard/silk.js)
+const DYES = {
+  lapis:   ['#10174d', '#1023a9', '#2d4fe6', '#7d93fd', '#d4e2ff'],
+  violet:  ['#2b0c43', '#5f1893', '#9a4dea', '#c395fc', '#efd6ff'],
+  ink:     ['#0a0a21', '#1a1940', '#282865', '#7473a7', '#bdcaff'],
+  sun:     ['#984114', '#e88800', '#ffbe0a', '#ffdf5a', '#fff5c1'],
+  leaf:    ['#002728', '#00664e', '#00a46c', '#70d6a7', '#d6ffce'],
+  azur:    ['#00254b', '#0066c2', '#249df3', '#69e2f5', '#e5ffff'],
+  scarlet: ['#6c100b', '#d92116', '#fc4d23', '#ff9153', '#ffd59b'],
+  rose:    ['#530d34', '#ae064b', '#ea1c62', '#ff6290', '#ffbed0'],
+  lime:    ['#474508', '#969e06', '#d1da0a', '#edfa6a', '#f5ffbe'],
+};
+
+// Pre-parsed RGB tuples for fast tint interpolation along silk filaments
+const DYE_RGB = {};
+for (const k in DYES) {
+  DYE_RGB[k] = DYES[k].map(hex => {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  });
+}
+
+function tintRgb(col, l) {
+  const stops = DYE_RGB[col] || DYE_RGB.lapis;
+  const v = Math.max(0, Math.min(l * 4, 3.999));
+  const i = v | 0;
+  const f = v - i;
+  const a = stops[i], b = stops[i + 1];
+  return `rgb(${(a[0] + (b[0] - a[0]) * f) | 0},${(a[1] + (b[1] - a[1]) * f) | 0},${(a[2] + (b[2] - a[2]) * f) | 0})`;
+}
 
 // Eight dye families: what kind of work each skein is (consistent with 09-wildcard)
 const KIND_DYE = {
@@ -250,7 +280,7 @@ kit.registerTheme({
   graph: 'cloisonne',
   reading: 'The book is set in Crimson Pro on calm cloth. Your words stand on the right in Vollkorn with a raspberry crossing stitch. Agents speak on the left, each with its own typeface and stitched edge: IBM Plex Sans with a green loop for Claude Code, IBM Plex Mono with a blue step for Codex, and Archivo with a lilac zig-zag for Antigravity. A slack dashed catenary marks weak inference; a taut continuous thread marks strong confidence. On the shelf, dye colour names the kind of work: lapis blue for novels and plays, violet for poetry and scripture, indigo ink for philosophy and theology, saffron gold for essays, letters, journals and criticism, leaf green for natural history and science, azure for travel and charts, scarlet for memory arts, archives and reference, and rose crimson for your manuscripts. Length is pages; fullness is how many notes you have made in it. Each dark ink tie at the head is one complete reading; a gold marigold tie sits where you stopped in a book you are reading or a manuscript you are drafting. A hank slips lower on its cord the longer it has gone unopened; a tightly twisted hank is kept for reference; a cut, frayed bottom was abandoned.',
   slots: {
-    day: kit.later(() => morning().then((m) => m.day)),
+    day: kit.later(() => morning().then((m) => m.day(tintRgb))),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
     shelf(el, ctx) {

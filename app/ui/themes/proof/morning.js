@@ -1,5 +1,6 @@
 // Proof's morning: the day in two spot inks, each through its own screen, the second a little out of register.
-import { figure, shaded, state } from '../../js/theme-kit.js';
+import { figure, shaded } from '../../js/figure.js';
+import { state } from '../../js/theme-kit.js';
 
 export function day(el, { number, weekday, tall, unit: u }) {
   const night = state.light === 'night', f = figure(number, (px) => `700 ${px}px "Newsreader"`, tall, tall * 1.06), pad = 16 * u, warm = night ? [255, 122, 92] : [235, 78, 48], cold = night ? [120, 140, 255] : [43, 59, 217], [one, two] = weekday % 2 ? [cold, warm] : [warm, cold];

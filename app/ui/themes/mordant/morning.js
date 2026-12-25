@@ -1,6 +1,7 @@
 // Mordant's morning: the day is an inhabited initial, a vine cut out of its number and growing on beside it; and what was found
 // between two books is a vine that grows from the one to the other. grow.js is the pen, wash.js the colour.
-import { figure, h, inked, state } from '../../js/theme-kit.js';
+import { figure, inked } from '../../js/figure.js';
+import { h, state } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 

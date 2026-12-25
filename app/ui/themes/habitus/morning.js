@@ -1,5 +1,6 @@
 // Habitus's morning: the day drawn as a specimen, in stipple, dark where it turns from the light.
-import { figure, inked, h, shaded, state } from '../../js/theme-kit.js';
+import { figure, inked, shaded } from '../../js/figure.js';
+import { h, state } from '../../js/theme-kit.js';
 
 export function day(el, { number, seed, tall, unit: u }) {
   const night = state.light === 'night', f = figure(number, (px) => `700 ${px}px "Bodoni Moda"`, tall, tall * 1.06, 2.8 * u), pad = 12 * u, W = Math.ceil(f.w + 2 * pad) + 2, far = [], ink = getComputedStyle(el).color.match(/[\d.]+/g).slice(0, 3).map(Number); Object.assign(el.style, { width: f.w + 'px', height: f.h + 'px' });

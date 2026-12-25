@@ -1,5 +1,6 @@
 // Zwischenraum's morning: the day is a photograph of its number, pinned to the cloth under the lamp.
-import { figure, h, state } from '../../js/theme-kit.js';
+import { figure } from '../../js/figure.js';
+import { h, state } from '../../js/theme-kit.js';
 
 export function day(el, { number, seed, tall, unit: u }) {
   const night = state.light === 'night', rim = 7 * u, f = figure(number, (px) => `${px}px "Instrument Serif"`, tall - 2 * rim - 34 * u, tall), W = f.w + 2 * rim + 52 * u, H = tall, dpr = Math.min(2, devicePixelRatio || 1);
