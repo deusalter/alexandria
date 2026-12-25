@@ -269,15 +269,13 @@ export function column(P) {
                   ),
             )
           : null,
-        ...at.folders.map(f =>
-          h(
-            'a',
-            { class: 'nc-dir', href: toFolder(f.path), 'data-id': f.path },
-            h('span', null, f.name),
-            h('i'),
-            h('b', null, f.notes || ''),
-          ),
-        ),
+        // One that holds only pictures and other files stands after those with notes.
+        ...[...at.folders]
+          .sort((a, b) => (!a.notes && a.attachments > 0) - (!b.notes && b.attachments > 0))
+          .map(f => {
+            const holds = f.notes || f.attachments;
+            return h('a', { class: 'nc-dir', href: toFolder(f.path), 'data-id': f.path }, h('span', null, f.name), holds ? [h('i'), h('b', null, holds)] : null);
+          }),
         P.folder || moving ? null : b('New folder', () => newFolder(P), 'nc-make'),
         at.folders.length && at.notes.length ? h('hr') : null,
         ...at.notes.map(entry),
