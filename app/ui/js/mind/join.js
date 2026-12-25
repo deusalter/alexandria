@@ -72,11 +72,13 @@ function pageOf(n) {
   }
   const found = own && start >= 0 && end > start;
   const name = (work && called(work)) || n.title || '';
+  // The Studio opens a draft at the words themselves, as they are written there.
+  const written = at >= 0 && chapter.manuscriptId ? chapter.text[at] : '', there = written && placeOfWords(written, n.quote);
   return {
     name,
     chapter: chapter && chapter.title !== name ? chapter.title || '' : '',
     cloth: work && work.spineColor,
-    href: chapter ? hrefFor(at < 0 ? textId : n.ref) || '#reader/' + textId : null,
+    href: there ? `${hrefFor(textId)}?at=${encodeURIComponent(written.slice(there.start, there.end))}` : chapter ? hrefFor(at < 0 ? textId : n.ref) || '#reader/' + textId : null,
     text: found ? own : n.quote,
     start: found ? start : 0,
     end: found ? end : n.quote.length,
@@ -85,6 +87,32 @@ function pageOf(n) {
     yours: !!(n.yours || (chapter && chapter.manuscriptId)),
     draws: chapter && chapter.manuscriptId ? noteWords : null, // its marks are drawn, not shown
   };
+}
+
+/** A paragraph as it is drawn, in three: what stands before the words from start to end, they, and what comes after. A mark that begins in one of them and ends in another holds in both. */
+function inThree(text, start, end, say) {
+  const all = h('span', null, say(text)), drawn = all.textContent,
+    at = placeOfWords(drawn, text.slice(start, end), text.slice(0, start));
+  if (!at) return null;
+  const [from, to] = wholly(drawn, at.start, at.end);
+  const spot = (i, ends) => {
+    const texts = document.createTreeWalker(all, NodeFilter.SHOW_TEXT);
+    for (let left = i, node; (node = texts.nextNode()); left -= node.length) if (left < node.length || (ends && left === node.length)) return [node, left];
+    return [all, all.childNodes.length];
+  };
+  const cut = (a, b) => { const range = document.createRange(); range.setStart(...spot(a)); range.setEnd(...spot(b, true)); return range.extractContents(); };
+  const goesOn = to + /^\s*/.exec(drawn.slice(to))[0].length, ends = drawn.slice(0, from).trimEnd().length;
+  const after = goesOn < drawn.length ? cut(goesOn, drawn.length) : null;
+  if (goesOn > to) cut(to, goesOn);
+  const words = cut(from, to);
+  if (from > ends) cut(ends, from);
+  return [[...all.childNodes], words, after];
+}
+/** A stop or a closing quotation mark belongs to the line it ends, not to the next one. */
+function wholly(text, start, end) {
+  while (/[.,;:!?”’)\]]/.test(text[end] || '')) end++;
+  while (/[“‘(]/.test(text[start - 1] || '')) start--;
+  return [start, end];
 }
 
 /** A leaf of a book with n's words lifted out of it. side: 'l' or 'r'. */
@@ -122,15 +150,12 @@ export function leaf(n, side) {
     !p.say &&
     !(p.at === 0 && (p.blocks[0]?.duplicateTitle || (p.blocks[0]?.kind === 'h' && chapterNorm && normHead(p.text) === chapterNorm)));
 
-  // A stop or a closing quotation mark belongs to the line it ends, not to the next one.
-  let { start, end } = p;
-  while (/[.,;:!?”’)\]]/.test(p.text[end] || '')) end++;
-  while (/[“‘(]/.test(p.text[start - 1] || '')) start--;
-
+  const [start, end] = wholly(p.text, p.start, p.end),
+    [first, lifted, last] = ((p.say || p.draws) && inThree(p.text, p.start, p.end, say)) || [say(p.text.slice(0, start).trimEnd()), say(p.text.slice(start, end)), say(p.text.slice(end).trimStart())];
   const said = b => textOf(b).trim(); // of a draft a paragraph may be a note to yourself and nothing else
   const para = b =>
     h('p', { class: 'lf-p' + (b.kind === 'h' ? ' is-head' : '') + (isVerse(textOf(b)) ? ' is-verse' : '') }, say(textOf(b)));
-  const words = h('span', null, say(p.text.slice(start, end)));
+  const words = h('span', null, lifted);
   const text = h(
     'div',
     { class: 'lf-text ' + (p.yours ? 'mk-you' : 'mk-book') },
@@ -139,9 +164,9 @@ export function leaf(n, side) {
     h(
       'p',
       { class: 'lf-p' + (isVerse(p.text) ? ' is-verse' : '') },
-      say(p.text.slice(0, start).trimEnd()),
+      first,
       h('span', { class: 'lf-words' }, words),
-      say(p.text.slice(end).trimStart()),
+      last,
     ),
     after.filter(said).map(para),
   );
@@ -158,6 +183,13 @@ export function leaf(n, side) {
     view,
   );
   return Object.assign(el, { words, text, view });
+}
+/** A leaf that lies by itself in the middle of a page. One of a draft has the way to its words at its foot. */
+export function midLeaf(n) {
+  const el = leaf(n, 'l'), head = el.querySelector('a.lf-head');
+  el.classList.add('mid');
+  if (/^#studio\//.test(head?.getAttribute('href') || '')) el.append(h('a', { class: 'mbt lf-to', href: head.getAttribute('href') }, 'Open in the Studio'));
+  return el;
 }
 
 /** Settles leaves now, and again when their room or a typeface changes, for as long as el is on the page. */

@@ -2,14 +2,15 @@
      #errands            all of them: running, waiting, back
      #errands/new        a question, and the books to read for it
      #errands/<id>       one: how far it is, then what it brought, each claim beside its passage;
-                         ?claim=<id> opens it at that claim, ?note=<id> at the one a note in a margin was taken from */
+                         ?claim=<id> opens it at that claim, with &place=<n> at that of its places, and ?note=<id> at the
+                         claim a note in a margin was taken from */
 import { A, AGENTS, agentName, api, date } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { aboutWords, carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
 import { onKey } from '../keys.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
+import { keepSettled, midLeaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
 import { noteWords } from '../mind/note-leaf.js';
 import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
@@ -33,7 +34,7 @@ export function mount(main, r) {
   main.append(page);
   leave = [];
   if (r.arg === 'new') compose(page);
-  else if (r.arg) one(page, r.arg, r.query.get('claim'), r.query.get('note'));
+  else if (r.arg) one(page, r.arg, r.query.get('claim'), r.query.get('note'), Number(r.query.get('place')) || 1);
   else all(page);
   return {
     destroy() {
@@ -60,45 +61,44 @@ function edges(e) {
   return h(
     'div',
     { class: e.books.length > 6 ? 'lvs long' : 'lvs', 'data-agent': e.agent },
-    e.books.map(book => {
-      const states = e.chapters.find(c => c.workId === book.id)?.chapters || [];
-      const now = e.reading?.workId === book.id ? e.reading.chapter : 0;
-      return h(
-        'div',
-        { class: 'lvs-book', style: { '--n': states.length } },
-        h('span', { class: 'lvs-name', 'aria-hidden': 'true' }, nameOf(book)),
-        h(
-          'span',
-          { class: 'lvs-all', role: 'img', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
-          states.map((s, i) => h('i', { class: s + (i + 1 === now ? ' now' : '') })),
-        ),
-      );
-    }),
+    e.books.map(book => h('div', { class: 'lvs-book', style: { '--n': statesOf(e, book).length } }, h('span', { class: 'lvs-name', 'aria-hidden': 'true' }, nameOf(book)), strokes(e, book))),
+  );
+}
+const statesOf = (e, book) => e.chapters.find(c => c.workId === book.id)?.chapters || [];
+function strokes(e, book) {
+  const states = statesOf(e, book), now = e.reading?.workId === book.id ? e.reading.chapter : 0;
+  return h(
+    'span',
+    { class: 'lvs-all', role: 'img', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
+    states.map((s, i) => h('i', { class: s + (i + 1 === now ? ' now' : '') })),
   );
 }
 
-/* What it read, seen from the side: a leaf's edge for every chapter, in order. Where a claim rests the leaf stands out with
-   its name and the words, and opens in the middle when it is pressed. places: in reading order; at: the open one. */
-function leaves(e, { places = [], at = 0, open }) {
+/* Where a claim stands, as in a table of contents: the book, and its chapters in which there are words for it. The open one
+   shows them, and they open in the middle when they are pressed; the others say how many. While it reads, the strokes of its
+   chapters stand under the name of a book. places: in reading order; at: the open one. */
+function contents(e, { places = [], at = 0, open }) {
   const chapterOf = p => { const of = nameOf({ id: p.workId, title: p.title }) + ', '; return A.get(p.textId)?.title || (p.title.startsWith(of) ? p.title.slice(of.length) : p.title); };
-  const place = p => {
+  const words = p => {
     const k = places.indexOf(p);
-    return h('button', { type: 'button', class: 'wh-at', 'aria-pressed': String(k === at), onclick: () => open(k) }, h('span', { class: 'wh-in' }, chapterOf(p)), ' ', h('span', { class: 'wh-words ' + (isDraft(p.workId) ? 'mk-you' : 'mk-book') }, isDraft(p.workId) ? noteWords(p.quote) : p.quote));
+    return h('button', { type: 'button', class: 'wh-at', 'aria-pressed': String(k === at), onclick: () => open(k) }, h('span', { class: 'wh-words ' + (isDraft(p.workId) ? 'mk-you' : 'mk-book') }, isDraft(p.workId) ? noteWords(p.quote) : p.quote));
   };
   return e.books.map(book => {
-    const states = e.chapters.find(c => c.workId === book.id)?.chapters || [],
-      now = e.reading?.workId === book.id ? e.reading.chapter : 0,
-      its = places.filter(p => p.workId === book.id);
+    const its = places.filter(p => p.workId === book.id),
+      chapters = [...new Set(its.map(p => p.chapter))].map(n => its.filter(p => p.chapter === n));
+    if (!its.length && !busy(e)) return null;
     return h(
       'div',
-      { class: 'wh-book' + (its.length ? ' has' : ''), role: 'group', 'aria-label': `${nameOf(book)}, ${states.filter(s => s === 'read').length} of ${count(states.length, 'chapter')} read` },
+      { class: 'wh-book', role: 'group', 'aria-label': nameOf(book) },
       h('p', { class: 'wh-name', 'aria-hidden': 'true' }, nameOf(book)),
-      h('div', { class: 'wh-all' }, states.flatMap((s, i) => {
-        const here = its.filter(p => p.chapter === i + 1);
-        return [h('i', { class: [s, i + 1 === now && 'now', here.length && 'lit'].filter(Boolean).join(' ') }), ...here.map(place)];
-      })),
+      busy(e) ? h('div', { class: 'lvs', 'data-agent': e.agent, style: { '--n': statesOf(e, book).length } }, strokes(e, book)) : null,
+      chapters.map(some =>
+        some.includes(places[at])
+          ? h('div', { class: 'wh-open', role: 'group', 'aria-label': chapterOf(some[0]) }, h('p', { class: 'wh-in', 'aria-hidden': 'true' }, chapterOf(some[0])), some.map(words))
+          : h('button', { type: 'button', class: 'wh-in', onclick: () => open(places.indexOf(some[0])) }, h('span', null, chapterOf(some[0])), ' ', h('span', { class: 'wh-n' }, count(some.length, 'place'))),
+      ),
     );
-  });
+  }).filter(Boolean);
 }
 
 // ---------- all of them ----------
@@ -146,7 +146,7 @@ function all(page) {
 }
 
 // ---------- one ----------
-function one(page, id, chosenId, note) {
+function one(page, id, chosenId, note, place = 1) {
   let e = null,
     items = [],
     chosen = null,
@@ -199,6 +199,7 @@ function one(page, id, chosenId, note) {
     const had = chosen && items.find(x => x.id === chosen.id);
     chosen = had && !(follows && busy(e)) ? had : (chosenId && items.find(x => x.id === chosenId)) || items.find(x => x.evidence.length) || items[0] || null;
     if (chosen !== had) passage = 0;
+    if (!spread.isConnected && chosen?.id === chosenId) passage = Math.max(0, Math.min(place, chosen.evidence.length) - 1);
     if (!spread.isConnected) {
       page.replaceChildren(spread, foot);
       keepSettled(spread, settle);
@@ -218,12 +219,14 @@ function one(page, id, chosenId, note) {
     chosen = x;
     passage = 0;
     spoken.textContent = '';
-    replace(`#errands/${id}?claim=${x.id}`);
+    stay();
     draw();
     const el = left.querySelector('.ec.on');
     el?.querySelector('.ec-say')?.focus({ preventScroll: true });
     if (scroll) el?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
+  /** Whoever goes to the words in the Studio or in a book comes back to where they were. */
+  const stay = () => replace(`#errands/${id}?claim=${chosen.id}${passage ? '&place=' + (passage + 1) : ''}`);
   const step = k => items.length && choose(items[Math.max(0, Math.min(items.length - 1, items.indexOf(chosen) + k))]);
   /** Its passages as they follow each other in what was read. */
   const placesOf = x => {
@@ -233,6 +236,7 @@ function one(page, id, chosenId, note) {
   const openAt = k => {
     follows = false;
     passage = k;
+    stay();
     draw();
     spoken.textContent = whichPassage();
   };
@@ -337,8 +341,7 @@ function one(page, id, chosenId, note) {
     spread.dataset.agent = e.agent;
     spread.dataset.status = { taken: 'kept', left: 'dismissed' }[chosen?.state] || 'new';
     drawHead();
-    where.classList.toggle('many', e.books.reduce((n, x) => n + x.chapters, 0) > 80);
-    where.replaceChildren(...leaves(e, { places, at: passage, open: openAt }));
+    where.replaceChildren(...contents(e, { places, at: passage, open: openAt }));
     if (onPlace) where.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
     if (places.length && lookedAt !== (lookedAt = chosen.id + '/' + passage)) where.querySelector('[aria-pressed=true]').scrollIntoView({ block: 'nearest' });
     left.replaceChildren(
@@ -371,11 +374,7 @@ function one(page, id, chosenId, note) {
   }
   function showLeaf(node) {
     const n = chosen?.evidence.length || 0,
-      lay = () => {
-        const next = leaf(node, 'l');
-        next.classList.add('mid');
-        return next;
-      };
+      lay = () => midLeaf(node);
     const its = node || busy(e) ? [] : e.books.map(x => A.get(x.id)).filter(Boolean);
     book = node ? lay() : its.length ? closed({ side: 'l', label: 'What it read', things: its.map(x => (isDraft(x.id) ? { id: x.id, name: x.title } : spine(x))), href: x => (isDraft(x) ? hrefFor(x) : '#reader/' + x) }) : h('article', { class: 'leaf l mid blank' });
     // The passages of a claim belong to the book: they are turned at the foot of its page.
@@ -415,14 +414,11 @@ function one(page, id, chosenId, note) {
     canvas.setAttribute('width', spread.getBoundingClientRect().width);
     canvas.setAttribute('height', spread.scrollHeight);
     const leaf_ = book.getBoundingClientRect(), wide = lines.reduce((x, y) => (y.right > x.right ? y : x));
-    const open = where.querySelector('[aria-pressed=true]');
-    let edge = open; // the thread to the right ends at the edge of the leaf the words stand on
-    while (edge && edge.localName !== 'i') edge = edge.previousElementSibling;
-    for (const [el, room, side] of [[left.querySelector('.ec.on .ec-say'), left, 'l'], [edge, where, 'r']]) {
+    for (const [el, room, side] of [[left.querySelector('.ec.on .ec-say'), left, 'l'], [where.querySelector('[aria-pressed=true] .wh-words'), where, 'r']]) {
       const s = el?.getBoundingClientRect(), l = room.getBoundingClientRect();
       if (!s?.width || s.bottom < l.top + 12 || s.top > l.bottom - 12 || l.top >= leaf_.bottom - 2) continue;
       const line = side === 'l' ? lines[0] : wide, y = line.top + line.height / 2;
-      thread(canvas, side === 'l' ? line.left - 9 : line.right + 9, y, side === 'l' ? s.right : s.left - 6, side === 'l' ? Math.max(Math.max(s.top, l.top) + 12, Math.min(y, Math.min(s.bottom, l.bottom) - 12)) : s.top + s.height / 2, side);
+      thread(canvas, side === 'l' ? line.left - 9 : line.right + 9, y, side === 'l' ? s.right : s.left - 6, side === 'l' ? Math.max(Math.max(s.top, l.top) + 12, Math.min(y, Math.min(s.bottom, l.bottom) - 12)) : s.top + Math.min(s.height, parseFloat(getComputedStyle(el).lineHeight)) / 2, side); // on the right it ends at their first line
     }
   }
   leave.push(on('errands:changed', fetchIt));

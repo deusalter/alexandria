@@ -433,7 +433,7 @@ try {
     await settled();
     equal([await text('.du-about'), await page.locator('.du-about').evaluate(a => [a.classList.contains('mk-you'), a.classList.contains('mk-book'), a.getAttribute('href')])], [`“${words}”`, [true, false, '#studio/ms-room/01']], 'The words it is about are yours');
     await page.locator('.du-book .leaf.own .lf-words').waitFor();
-    equal([await text('.du-book .lf-words'), await text('.du-book .lf-book'), await page.locator('.du-book .lf-p').count(), await page.locator('.du-book .lf-head').getAttribute('href')], ['She turned the lamp down before the boat came in,', 'The Lamp Room', 5, '#studio/ms-room/01'], 'The draft lies between them, open where the words are, and leads back to them');
+    equal([await text('.du-book .lf-words'), await text('.du-book .lf-book'), await page.locator('.du-book .lf-p').count(), await page.getByRole('link', { name: 'Open in the Studio' }).getAttribute('href')], ['She turned the lamp down before the boat came in,', 'The Lamp Room', 5, '#studio/ms-room/01?at=' + encodeURIComponent('She turned the lamp down before the boat came in')], 'The draft lies between them, open where the words are, and leads back to them');
     equal(await page.locator('.du-about').evaluate(a => getComputedStyle(a).fontFamily === getComputedStyle(document.querySelector('.du-q')).fontFamily), true, 'Your words are in your typeface');
     equal(await page.locator('.du-point.on .ec-acts').count(), 0, 'Take where nothing can be kept');
     await page.keyboard.press('k');
