@@ -1,4 +1,4 @@
 #!/usr/bin/env node
-// The Library of the other five themes: all ten together came too near the time a suite may take. What is checked is in ui-shelves.mjs.
-process.argv.splice(2, Infinity, 'glossa', 'fairsheet', 'selvedge', 'tacet', 'lucubration');
+// The Library of two more themes: all of them together take longer than a suite may. What is checked is in ui-shelves.mjs.
+process.argv.splice(2, Infinity, 'habitus', 'engine');
 await import('./ui-shelves.mjs');

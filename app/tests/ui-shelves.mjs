@@ -66,7 +66,7 @@ const turn = async (page, by) => {
 };
 
 try {
-  const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof', 'habitus', 'engine', 'legenda']; // the other five are in ui-shelves-b.mjs, and Mordant's has a test of its own
+  const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof']; // the others, two by two, are in ui-shelves-b to -e.mjs, and Mordant's has a test of its own
   for (const n of [3, 10, 80, 500]) {
     const pages = await Promise.all([[1280, 800], [1920, 1080]].map(async ([width, height]) => {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(page.context(), srv);
