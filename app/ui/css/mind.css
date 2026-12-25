@@ -429,6 +429,14 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-body > :last-child { margin-bottom: 0; }
 .cv-img { max-width: 100%; display: block; object-fit: contain; }
 .cv-img:not([width][height]) { height: auto; }
+/* A picture is as large as its card lets it be, and its name stands under it. */
+.cv-node.is-picture { padding: var(--s-2); }
+.cv-node.is-picture .cv-body { overflow: hidden; cursor: move; }
+.cv-node.is-picture .cv-body img { width: 100%; height: 100%; object-fit: contain; }
+.cv-node.is-picture .cv-node-head { font-size: var(--t-2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The bar beside long words shows when you are there; its place is kept. */
+.cv .cv-body { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.cv .cv-node:is(:hover, :focus-within) .cv-body { scrollbar-color: color-mix(in srgb, var(--ink) 34%, transparent) transparent; }
 .cv-link a { word-break: break-all; }
 .cv-raw { max-width: 100%; overflow: auto; font: var(--t-2)/1.5 var(--f-mono); text-align: left; }
 .mind .ns.is-pdf:focus-visible { outline-offset: -4px !important; box-shadow: none !important; }

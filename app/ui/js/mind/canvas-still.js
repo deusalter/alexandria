@@ -39,7 +39,7 @@ export function canvasStill(P, path, text, picture) {
     if (group) return raw.label && box.append(h('div', { class: 'cv-group-label' }, String(raw.label))), box;
     if (raw.type === 'text') renderMarkdownInto(body, String(raw.text || ''), ctx);
     else if (raw.type === 'link') body.append(String(raw.url || '').replace(/^https?:\/\/(www\.)?/, ''));
-    else if (PICTURE.test(file)) body.append(picture(file));
+    else if (PICTURE.test(file)) body.append(picture(file)), box.classList.add('is-picture');
     else if (file) {
       box.append(h('div', { class: 'cv-node-head' }, stem(file) + (at ? ' › ' + at.replace(/^#\^?/, '') : '')));
       if (isNote(file))
@@ -61,7 +61,7 @@ export function canvasStill(P, path, text, picture) {
     const [a, z] = [byId.get(e?.fromNode), byId.get(e?.toNode)];
     if (!a || !z) continue;
     const at = c => ({ ...c, x: c.x - left, y: c.y - top }),
-      line = edgeGeometry(at(a), at(z), e),
+      line = edgeGeometry(at(a), at(z), e, cards.filter(c => c.raw.type !== 'group').map(at), e.label ? String(e.label).length * 6.5 + 12 : 0),
       g = tone(svgEl('g', { class: 'cv-edge' }), e.color);
     g.append(svgEl('path', { d: line.d, fill: 'none', 'marker-end': e.toEnd === 'none' ? null : `url(#${mark})`, 'marker-start': e.fromEnd === 'arrow' ? `url(#${mark})` : null }));
     lines.append(g);
