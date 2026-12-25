@@ -9,6 +9,7 @@ import { buildClientGraphSource } from './graph-real.mjs';
 import { lastArchiveEvent } from './events.mjs';
 import { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts } from './graph-cache.mjs';
 import { VERSION } from './version.mjs';
+import { WORDS } from './sync/removed.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATH = path.resolve(HERE, 'client-runtime.js');
@@ -188,7 +189,7 @@ export async function buildCorpusData(archiveDir, opts = {}) {
   const today = todayIso();
   const discoveries = await loadAllDiscoveries(archiveDir);
   const earliest = collectEarliestDate({ ...archive, discoveries }, today);
-  const defaults = resolveDefaults(archive);
+  const defaults = resolveDefaults(archive), words = await fs.promises.stat(path.join(archiveDir, WORDS)).then((s) => s.size > 0, () => false); // their page is offered to nobody who has none
   const motifs = [];
   const agents = buildAgents(agentMemory, earliest);
 
@@ -255,6 +256,7 @@ export async function buildCorpusData(archiveDir, opts = {}) {
       chaptersOnDemand: !includeTexts,
       graphOnDemand: !includeBlocks,
       ...(archive.indexing && archive.indexing.active ? { indexing: archive.indexing } : {}),
+      ...(words ? { words } : {}),
       today,
       earliest,
       alexandriaSince: earliest,

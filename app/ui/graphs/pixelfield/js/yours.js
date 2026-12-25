@@ -7,7 +7,7 @@ const HAND = '"La Belle Aurore", "Redaction", cursive';
    clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free);
    lies(where): given once, where() is the page in the window now [x0, y0, x1, y1], or null: no other name is written over it */
 export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
-  const { count, folders, x, y, r, seen } = notes;
+  const { count, folders, x, y, r, seen, begun } = notes;
   const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
   const X = new Float32Array(count), Y = new Float32Array(count), L = new Float32Array(count);
   let sheet = null, heads = [], unit = 0, last = '', view = null, laid = 1, mid = null; // laid: pixels to a unit when the page was laid out; mid: where it stands when it is alone
@@ -41,12 +41,12 @@ export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
       const tall = new Array(cols).fill(0);
       for (const f of [...folders.keys()].sort((a, b) => folders[b].notes.length - folders[a].notes.length)) {
         const c = tall.indexOf(Math.min(...tall)), left = sheet.x - sheet.w / 2 + c * (wide + gap); let at = tall[c] + (tall[c] ? head * 0.55 : 0), run = 0;
-        if (put) heads.push({ f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, px, lines: lines[f] }); at += head * (1.12 + 0.88 * (lines[f].length - 1));
+        const block = put && { f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, px, lines: lines[f], top: at, w: wide }; if (put) heads.push(block); at += head * (1.12 + 0.88 * (lines[f].length - 1));
         for (const k of folders[f].notes) {
           const w = Math.min(wide, long[k] * u); if (run && run + w > wide) { run = 0; at += u * 1.9; }
           if (put) { X[k] = left + run + w / 2; Y[k] = sheet.y - sheet.h / 2 + at + u; L[k] = w; } run += w + u * 1.25;
         }
-        tall[c] = at + u * 1.9;
+        tall[c] = at + u * 1.9; if (put) block.h = tall[c] - block.top;
       }
       return Math.max(...tall);
     };
@@ -91,7 +91,9 @@ export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
     },
     under(pen) {
       if (!view) return; const [a, b] = at(sheet.x - sheet.w / 2, sheet.y - sheet.h / 2), pad = 15; pen.fillStyle = ink().paper;
-      pen.fillRect(Math.round(a - pad), Math.round(b - pad), Math.round(sheet.w * view.z + 2 * pad), Math.round(sheet.h * view.z + 2 * pad));
+      // looking back, the page is only as large as what is written on it
+      if (begun.every((b) => b >= 1)) return void pen.fillRect(Math.round(a - pad), Math.round(b - pad), Math.round(sheet.w * view.z + 2 * pad), Math.round(sheet.h * view.z + 2 * pad));
+      for (const h of heads) if (begun[h.f] > 0) pen.fillRect(Math.round(a + (h.x - sheet.x + sheet.w / 2) * view.z - pad), Math.round(b + h.top * view.z - pad), Math.round(h.w * view.z + 2 * pad), Math.round(h.h * view.z + 2 * pad));
     },
     dots(pen, shade) {
       if (!view) return; const u = unit * view.z, tall = Math.max(1, u * 0.62), read = u >= 7.5; pen.fillStyle = ink().ink; if (read) { pen.font = this.font(u * 1.5); pen.textBaseline = 'middle'; }
