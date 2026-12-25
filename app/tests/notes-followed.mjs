@@ -24,7 +24,7 @@ await check('a note is renamed', async () => {
   const was = fs.readFileSync(at('discoveries/d-2.json'), 'utf8'); await move('Sea/Tides.md', 'Sea/Ebb.md');
   assert.deepEqual(refs('discoveries/d-1.json'), ['note:Sea/Ebb.md', 'note:Lamps.md']); assert.deepEqual(read('discoveries/d-1.json').sourceRefs, ['note:Sea/Ebb.md', 'note:Lamps.md']); assert.equal(fs.readFileSync(at('discoveries/d-2.json'), 'utf8'), was, 'one that does not name it is not written');
   const { conversations } = await call('GET', '/api/conversations?anchorRef=' + encodeURIComponent('note:Sea/Ebb.md')); assert.deepEqual(conversations.map((c) => c.id), ['s-1']);
-  const { discoveries } = await call('GET', '/api/discoveries'); assert.deepEqual(discoveries.find((d) => d.id === 'd-1').nodes.map((n) => n.ref), ['note:Sea/Ebb.md', 'note:Lamps.md'], 'and the server says so');
+  const { items } = await call('GET', '/api/discoveries'); assert.deepEqual(items.find((d) => d.id === 'd-1').nodes.map((n) => n.ref), ['note:Sea/Ebb.md', 'note:Lamps.md'], 'and the server says so');
 });
 await check('what somebody wrote stays, also where it is the name of the note', () => { assert.equal(read('summons/s-1.json').turns[0].text, 'note:Sea/Tides.md'); assert.equal(read('discoveries/d-1.json').thesis, 'note:Sea/Tides.md'); assert.equal(read('discoveries/d-1.json').status, 'kept'); assert.equal(fs.readFileSync(at('discoveries/d-3.json'), 'utf8'), '{ torn'); });
 await check('its folder is renamed, and then moved into another', async () => {
