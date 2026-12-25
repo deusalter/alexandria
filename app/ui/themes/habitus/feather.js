@@ -18,7 +18,7 @@ export function feather(side) {
       if (!o.line) return; const up = !at[i - 1]?.line, down = !at[i + 1]?.line, name = max(0, ...[at[i - 1], at[i + 1]].filter((n) => n && !n.line).map((n) => n.w));
       const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); s.setAttribute('class', 'hb-barb'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', barb(o.w, { up, down, name }, { u, reach: o.x - x, seed: 'day' + o.w })); s.append(p); o.c.replaceChildren(s);
     });
-    stalk.innerHTML = arm({ foot: lines.at(-1).y + 9 * u, joints, u, x }); if (!stalk.isConnected) side.prepend(stalk);
+    stalk.innerHTML = arm({ foot: lines.at(-1).y + 9 * u, joints, u, x, room: side.clientHeight - edge.offsetTop }); if (!stalk.isConnected) side.prepend(stalk);
   };
   const find = () => { const now = side.querySelector('.fe'); if (!now || now === edge) return; edge = now; new MutationObserver(grow).observe(edge, { childList: true }); grow(); };
   new MutationObserver(find).observe(side, { childList: true }); find();

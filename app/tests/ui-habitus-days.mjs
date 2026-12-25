@@ -5,12 +5,14 @@ import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { arm, barb } from '../ui/themes/habitus/barbs.js';
 
-const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+const points = (d) => [...d.matchAll(/([-\d.]+) ([-\d.]+)/g)].map((m) => m.slice(1).map(Number)), runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 await runner.check('a barb ends where its line does, and barbs close together do not cross', () => {
   for (const u of [1, 1.5]) for (const long of [24, 90, 300]) {
     const d = barb(long, { up: false, down: false }, { u, reach: 16 * u, seed: 'a' }), at = [...d.matchAll(/([-\d.]+) ([-\d.]+)/g)].map((m) => m.slice(1).map(Number)), xs = at.map((p) => p[0]); ok(!/NaN|undefined|Infinity/.test(d), 'a hole in one'); ok(Math.abs(Math.max(...xs) - long) < 1.5 && Math.abs(Math.min(...xs) + 16 * u) < 1.5, `${long}: from ${Math.min(...xs)} to ${Math.max(...xs)}`);
     const other = [...barb(300, { up: false, down: false }, { u, reach: 16 * u, seed: 'b' }).matchAll(/([-\d.]+) ([-\d.]+)/g)].map((m) => m.slice(1).map(Number)); for (const [x, y] of at.filter((p) => p[0] > 8 * u)) { const near = other.reduce((a, b) => (Math.abs(b[0] - x) < Math.abs(a[0] - x) ? b : a)); ok(Math.abs(near[0] - x) > 8 * u || Math.abs(near[1] - y) < 3 * u, `at ${x} it is ${near[1] - y} from one that began beside it`); }
   }
+  // The page takes the line nearest to the hand, and lines stand 3 pixels apart: along its outer half a barb must lie on its own.
+  for (const u of [1, 1.5]) for (const [up, down] of [[false, false], [true, false], [false, true]]) for (const long of [24 * u, 90, 200, 300]) for (const [x, y] of points(barb(long, { up: false, down: false }, { u, reach: 16 * u, seed: 'c' })).concat(points(barb(long, { up, down }, { u, reach: 16 * u, seed: 'c' }).split('Z')[0]))) if (x >= long / 2) ok(Math.abs(y - .5) < 1.5, `of ${long} at ${x} it is drawn at ${y}, on another day`);
   const joints = (n) => arm({ foot: 400, joints: Array.from({ length: n }, (_, i) => 30 * i), u: 1, x: 8 }).length; ok(joints(0) < joints(2) && joints(2) < joints(9), 'months are not on the arm'); ok(!/NaN|undefined|Infinity/.test(arm({ foot: 12, joints: [], u: 1, x: 8 })), 'a hole in a short one');
 });
 
@@ -33,6 +35,10 @@ try {
   });
   await runner.check('it is out of the way of hand and ear, and of the words', async () => {
     const it = await page.evaluate(() => { const s = document.querySelector('.hb-arm'), r = Math.min(...[...s.querySelectorAll('path')].map((p) => p.getBoundingClientRect().left)); return { ear: [s, ...document.querySelectorAll('.hb-barb')].every((x) => x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none'), clear: r > document.querySelector('.nt-leaf').getBoundingClientRect().right, wide: document.documentElement.scrollWidth <= innerWidth }; }); ok(it.ear && it.clear && it.wide, JSON.stringify(it));
+  });
+  await runner.check('with very many days in a low window all of the arm is in sight', async () => {
+    for (let ago = 5; ago < 1500; ago++) fs.writeFileSync(path.join(dir, `${day(ago)}-entry.md`), `---\nid: h-${day(ago)}\ndate: ${day(ago)}\ntitle: ${day(ago)}\nkind: journal\n---\n\n${'Rain. '.repeat(1 + ago * 7 % 40)}\n`);
+    await page.setViewportSize({ width: 1280, height: 560 }); await open(); await page.waitForFunction(() => document.querySelectorAll('.hb-barb').length > 60, null, { timeout: 20000 }); const over = await page.evaluate(() => Math.max(...[...document.querySelectorAll('.hb-arm path')].map((p) => p.getBoundingClientRect().bottom)) - innerHeight); ok(over <= 0, `${over} pixels are cut off`); await page.setViewportSize({ width: 1280, height: 800 });
   });
   await runner.check('drawn afresh it is still one arm, and another theme has its lines as before', async () => {
     await page.setViewportSize({ width: 1500, height: 900 }); await page.waitForFunction(() => document.querySelectorAll('.hb-arm').length === 1 && [...document.querySelectorAll('.fe i')].every((i) => i.childElementCount === 1)); await page.setViewportSize({ width: 1280, height: 800 });
