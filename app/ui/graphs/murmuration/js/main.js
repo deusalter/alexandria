@@ -1467,7 +1467,8 @@ function placeLabels() {
 const caps = cl.map((k) => {
   const el = document.createElement('div');
   el.className = 'cap';
-  el.innerHTML = `<i>${k.name}</i><b></b>`;
+  const called = document.createElement('i'); called.textContent = k.name;
+  el.append(called, document.createElement('b'));
   el.style.setProperty('--s', (0.85 + 0.45 * Math.sqrt(k.size / maxSize)).toFixed(3));
   capHost.appendChild(el);
   return el;
