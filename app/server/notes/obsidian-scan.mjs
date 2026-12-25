@@ -1174,6 +1174,20 @@ export function toArchiveRelPosix(archiveDir, absPath) {
   return path.relative(path.resolve(archiveDir), path.resolve(absPath)).replace(/\\/g, '/');
 }
 
+/** What stands in a source that could not be read, before the name of its file. */
+export const NO_WORDS = 'Source file imported verbatim: ';
+
+export async function isWordless(archiveDir, id) {
+  const text = await readJsonIfExists(safeResolve(archiveDir, 'books', id, 'text', '001.json'), null).catch(() => null);
+  return text?.blocks?.length === 1 && String(text.blocks[0].text).startsWith(NO_WORDS);
+}
+
+/** An earlier version brought a PDF without its words. They come with the next move, if it can be read. */
+export async function cameWithoutWords(archiveDir, file, cls) {
+  const id = cls.status === 'same' && cls.prev?.action === 'sources' && !cls.prev.unreadable && file.ext === '.pdf' && file.size <= MAX_TEXT_IMPORT_BYTES && cls.prev.workId;
+  return Boolean(id) && isWordless(archiveDir, id);
+}
+
 // ---------- Dry-run ----------
 
 /**
@@ -1364,6 +1378,11 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       });
     }
   });
+
+  for (const f of inspected) {
+    const cls = { status: statusByPath.get(f.relPath), prev: vaultManifest[f.relPath] };
+    if (await cameWithoutWords(archiveDir, f, cls)) statusByPath.set(f.relPath, 'changed');
+  }
 
   // Build folder summaries
   const foldersOut = orderedFolders.map((fp) => {
