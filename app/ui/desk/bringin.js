@@ -100,7 +100,7 @@ export function makeBringIn(o) {
   const toName = (i) => { const next = list.querySelector(`[data-i="${i}"] input`); if (next && i === at) show(i); next?.focus({ preventScroll: true }); return next; };
   // Another size of the window moves the words, and you have not. Its scroll may be told before the observer is.
   let size = ''; const resized = () => { const now = text.clientWidth + ' ' + text.clientHeight; if (now === size) return false; size = now; put = text.scrollTop; return true; };
-  const sized = new ResizeObserver(resized); sized.observe(text);
+  const sized = new ResizeObserver(() => { resized(); if (line && !mark.hidden) rule(line); }); sized.observe(text);
   const unlined = on('theme', () => { knife.replaceChildren(); if (line) rule(line); lay(); respin(); });
   list.addEventListener('keydown', (e) => {
     const row = e.target.closest('.bring-row'); if (!row) return; const i = +row.dataset.i, by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
