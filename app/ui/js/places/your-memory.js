@@ -62,8 +62,8 @@ export function mount(main, r, ctx) {
       only: beside ? kind : (kind ? null : asked.list || null),
       order: kind === 'marks' ? null : asked.order, // an agent puts your days in order, not your marks
     });
-    // You go to your days to write, unless you came for an earlier one, or back to where you were.
-    if (!kind && came !== r && !r.restored && !searching() && !askOpen()) settling = days.begin();
+    // You go to your days to write, unless you came for an earlier one, or back to where you were, or are putting a note in its place.
+    if (!kind && came !== r && !r.restored && !searching() && !askOpen() && !col.contains(document.activeElement)) settling = days.begin();
   }
   ctx.onKey(['n', 'N'], () => newNote(P));
   ctx.onKey(['f', 'F'], () => P.find.focus());
