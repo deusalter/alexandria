@@ -230,7 +230,7 @@ function turnDays() {
     if (location.hash !== at) return;
     if (morning) render({ waits: true }); else if (opens && !inMiddle()) go('#morning');
   };
-  addEventListener('focus', here); document.addEventListener('visibilitychange', here);
+  addEventListener('focus', here); document.addEventListener('visibilitychange', here); on('here', here);
   for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(what, here, { capture: true, passive: true });
 }
 
