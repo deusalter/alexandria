@@ -427,7 +427,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
 function buildStylesXml({ preset, font, book, citationStyle = '' }) {
   // A paper to hand in is set like a manuscript, double and in one size, but with its title and headings as they are written.
   // Chicago sets long quotations and the works single, with a line between; MLA and APA set everything double.
-  const isPaper = preset === 'paper', isMs = preset === 'manuscript' || isPaper, single = isPaper && /^(chicago|turabian)/.test(citationStyle), plainHeads = /^(mla|modern-language)/.test(citationStyle);
+  const isPaper = preset === 'paper', isMs = preset === 'manuscript' || isPaper, single = isPaper && /^(chicago|turabian)/i.test(citationStyle), plainHeads = /^(mla|modern-language)/i.test(citationStyle);
   const bodySz = isMs ? 24 : 23; // 12pt for manuscript, 11.5pt for essay
   const bodyLine = isMs ? 480 : 348; // double-spaced vs 1.45 leading
   const bodyAfter = isMs ? 0 : 0;
@@ -831,7 +831,7 @@ function buildPageFieldRuns() {
 
 function buildHeaderXml({ preset, ms, citationStyle = '' }) {
   if (preset === 'paper') { // the page, and before it your surname where MLA is asked for
-    const surname = /^(mla|modern-language)/.test(citationStyle) ? surnameOf(ms.author) : '';
+    const surname = /^(mla|modern-language)/i.test(citationStyle) ? surnameOf(ms.author) : '';
     return `${XML_HEADER}<w:hdr xmlns:w="${W_NS}">${renderParagraph((surname ? renderTextRun(surname + ' ') : '') + buildPageFieldRuns(), { pStyle: 'Header', jc: 'right' })}</w:hdr>\n`;
   }
   if (preset === 'manuscript') {

@@ -10,7 +10,8 @@ export function mount(main, route, ctx) {
   const ms = route.arg && A.get(route.arg);
   if (!ms || !route.arg.startsWith('ms-')) { main.append(emptyState('That piece is not here.', { label: 'Studio', href: '#studio' })); return {}; }
   const table = (async () => { const p = (await api('GET', '/api/scholar/projects')).projects.find((x) => x.manuscriptId === ms.id); if (!p) return null; const url = '/api/scholar/projects/' + encodeURIComponent(p.id), data = await api('GET', url + '/table'); return data.rows.length && data.columns.length ? { url, data } : null; })();
-  const url = '/api/manuscripts/' + encodeURIComponent(ms.id), cites = (async () => { const [c, styles] = await Promise.all([api('POST', url + '/citations', {}), api('GET', '/api/styles')]); return c.works.length ? { style: c.style, styles: styles.map((s) => [s.id, nameOfCitationStyle(s)]) } : null; })();
+  // A style whose file is gone is set as notes, on the pages as here.
+  const url = '/api/manuscripts/' + encodeURIComponent(ms.id), cites = (async () => { const [c, styles] = await Promise.all([api('POST', url + '/citations', {}).catch(() => api('POST', url + '/citations', { style: 'chicago-note-bibliography' })), api('GET', '/api/styles')]); return c.works.length ? { style: c.style, styles: styles.map((s) => [s.id, nameOfCitationStyle(s)]) } : null; })();
   const press = makePress({ host: main, table, cites, first: route.query.get('as'), ms: { id: ms.id, title: ms.title, kind: ms.kind || '', byline: ms.byline || '' }, store, light: () => state.light, still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
     sign: async (byline) => { await api('PATCH', url, { byline }); ms.byline = byline; },
     restyle: async (style) => { await api('PATCH', url, { style }); ms.style = style; store.set('citation.style', style); } });
