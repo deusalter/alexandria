@@ -86,6 +86,12 @@ export function decodeLatex(raw, { preserveOuterBraces = false, verbatim = false
     return LATEX_ACCENTS[acc]?.[ch] || ch;
   });
 
+  // An address stands as itself; a link with words of its own stands as its words.
+  s = s.replace(/\\url\{([^{}]*)\}/g, '$1').replace(/\\href\{[^{}]*\}\{([^{}]*)\}/g, '$1');
+
+  // Quotation marks as TeX writes them: ``so'' and `so'
+  s = s.replace(/``/g, '“').replace(/''/g, '”').replace(/(^|[\s(\[“{])`([^`']+)'(?![A-Za-z])/g, '$1‘$2’');
+
   // Formatting wrappers: \emph{...}, \textit{...}, \textbf{...}, \textsc{...}
   s = s.replace(/\\(?:emph|textit|textbf|textsc|textrm|textsf|texttt)\{([^{}]*)\}/g, '$1');
 
@@ -195,6 +201,48 @@ const CSL_TO_BIBTEX_TYPE = {
   dataset: 'dataset',
 };
 
+// What a part does not take over from the book, the volume or the journal it names in `crossref`.
+const OWN_FIELDS = new Set([
+  'title', 'subtitle', 'shorttitle', 'author', 'pages', 'doi', 'url', 'urldate', 'abstract', 'keywords',
+  'note', 'annote', 'file', 'crossref', 'xdata', 'type', 'howpublished', 'eprint', 'language', 'langid', 'chapter',
+]);
+
+/** The fields of an entry, with those of the entries it names in `crossref` and `xdata` where it has none of its own. */
+function withInherited(entry, byKey, seen = new Set()) {
+  const { fields } = entry;
+  if (!fields.crossref && !fields.xdata) return fields;
+  if (seen.has(entry)) return fields;
+  const within = new Set(seen).add(entry);
+  const named = (list) => String(list || '').split(',').map((k) => byKey.get(k.trim().toLowerCase())).filter(Boolean);
+  const out = { ...fields };
+  for (const from of named(fields.xdata)) {
+    for (const [k, v] of Object.entries(withInherited(from, byKey, within))) out[k] ??= v;
+  }
+  for (const from of named(fields.crossref).slice(0, 1)) {
+    const theirs = withInherited(from, byKey, within);
+    for (const [k, v] of Object.entries(theirs)) if (!OWN_FIELDS.has(k)) out[k] ??= v;
+    const isJournal = entry.type === 'article';
+    if (theirs.title && !(isJournal ? out.journal || out.journaltitle : out.booktitle)) {
+      out[isJournal ? 'journaltitle' : 'booktitle'] = theirs.title;
+      if (theirs.subtitle && !isJournal) out.booksubtitle ??= theirs.subtitle;
+    }
+  }
+  // One date: that of the part itself, however it is written.
+  if (fields.date) { delete out.year; delete out.month; } else if (fields.year) delete out.date;
+  return out;
+}
+
+// What biblatex calls a thesis or a report in `type`, in words.
+const BIBLATEX_KINDS = {
+  phdthesis: 'PhD thesis', mathesis: "Master's thesis", bathesis: "Bachelor's thesis", candthesis: 'Candidate thesis',
+  techreport: 'Technical report', resreport: 'Research report',
+};
+const NUMBERED_IN_SERIES = new Set(['book', 'collection', 'proceedings', 'inbook', 'incollection', 'inproceedings', 'conference', 'booklet', 'reference', 'inreference']);
+const NUMBERED_ITSELF = new Set(['techreport', 'report', 'manual', 'standard', 'patent']);
+
+/** The address in `\url{...}`, or one written plainly. */
+const addressIn = (raw) => /\\url\{\s*([^{}\s]+)\s*\}/.exec(raw || '')?.[1] || /\\href\{\s*([^{}\s]+)\s*\}/.exec(raw || '')?.[1] || /\bhttps?:\/\/[^\s{}]+[^\s{}.,;)]/.exec(raw || '')?.[0] || '';
+
 function parseBibtexFileField(rawFile) {
   if (!rawFile) return [];
   const results = [];
@@ -237,6 +285,7 @@ export function parseBibtex(text) {
     ['may', 'May'], ['jun', 'June'], ['jul', 'July'], ['aug', 'August'],
     ['sep', 'September'], ['oct', 'October'], ['nov', 'November'], ['dec', 'December'],
   ]);
+  const entries = [];
   const items = [];
   const warnings = [];
   let pos = 0;
@@ -530,7 +579,18 @@ export function parseBibtex(text) {
       warnings.push(`Unclosed BibTeX entry "${citeKey || entryType}" reached end of file.`);
     }
 
-    const cslType = BIBTEX_TO_CSL_TYPE[entryType] || 'document';
+    entries.push({ type: entryType, key: citeKey, fields });
+  }
+
+  const byKey = new Map();
+  for (const e of entries) if (e.key && !byKey.has(e.key.toLowerCase())) byKey.set(e.key.toLowerCase(), e);
+  for (const entry of entries) {
+    const { type: entryType, key: citeKey } = entry;
+    if (entryType === 'xdata') continue;
+    const fields = withInherited(entry, byKey);
+    const arxiv = fields.eprint && /arxiv/i.test(fields.archiveprefix || fields.eprinttype || '') ? decodeLatex(fields.eprint, { verbatim: true }).replace(/^arxiv:/i, '') : '';
+    const address = fields.url || addressIn(fields.howpublished) || (arxiv && !fields.doi ? 'https://arxiv.org/abs/' + arxiv : '') || (entryType === 'misc' ? addressIn(fields.note) : '');
+    const cslType = entryType === 'misc' && address ? 'webpage' : BIBTEX_TO_CSL_TYPE[entryType] || 'document';
     const rawTitle = fields.title ? decodeLatex(fields.title) : '';
     const rawSubtitle = fields.subtitle ? decodeLatex(fields.subtitle) : '';
     const title = rawSubtitle && rawTitle && !rawTitle.includes(rawSubtitle)
@@ -554,14 +614,25 @@ export function parseBibtex(text) {
     if (fields.translator) csl.translator = normalizeNameList(decodeLatex(fields.translator, { preserveOuterBraces: true }), { bibtexOrder: true });
 
     const container = fields.journaltitle || fields.journal || fields.booktitle;
-    if (container) csl['container-title'] = decodeLatex(container);
+    if (container) {
+      const name = decodeLatex(container), more = container === fields.booktitle && fields.booksubtitle ? decodeLatex(fields.booksubtitle) : '';
+      csl['container-title'] = more && !name.includes(more) ? `${name}: ${more}` : name;
+    } else if (arxiv && cslType === 'webpage') {
+      csl['container-title'] = 'arXiv';
+    }
     if (fields.series) csl['collection-title'] = decodeLatex(fields.series);
     if (fields.volume) csl.volume = decodeLatex(fields.volume);
-    if (fields.number || fields.issue) csl.issue = decodeLatex(fields.issue || fields.number);
+    // The number of a journal is its issue; that of a book is its place in the series, and a report has one of its own.
+    if (fields.issue) csl.issue = decodeLatex(fields.issue);
+    else if (fields.number) csl[NUMBERED_ITSELF.has(entryType) ? 'number' : NUMBERED_IN_SERIES.has(entryType) ? 'collection-number' : 'issue'] = decodeLatex(fields.number);
     if (fields.pages) csl.page = decodeLatex(fields.pages);
     if (fields.publisher) csl.publisher = decodeLatex(fields.publisher);
     if (fields.school || fields.institution || fields.organization) {
       if (!csl.publisher) csl.publisher = decodeLatex(fields.school || fields.institution || fields.organization);
+    }
+    if (fields.howpublished && !csl.publisher) {
+      const words = decodeLatex(fields.howpublished.replace(/\\(?:url|href)(?=\{)/g, '').replace(addressIn(fields.howpublished), '')).replace(/^[^\p{L}\p{N}“‘]+|[\s,;:(]+$/gu, '');
+      if (words && !/^(?:url|online|available(?: (?:at|from|online))*|accessed.*)$/i.test(words)) csl.publisher = words;
     }
     if (fields.address || fields.location) csl['publisher-place'] = decodeLatex(fields.location || fields.address);
     if (fields.edition) csl.edition = decodeLatex(fields.edition);
@@ -569,14 +640,14 @@ export function parseBibtex(text) {
     if (fields.doi) csl.DOI = decodeLatex(fields.doi, { verbatim: true });
     if (fields.isbn) csl.ISBN = decodeLatex(fields.isbn, { verbatim: true });
     if (fields.issn) csl.ISSN = decodeLatex(fields.issn, { verbatim: true });
-    if (fields.url) csl.URL = decodeLatex(fields.url, { verbatim: true });
+    if (address) csl.URL = decodeLatex(address, { verbatim: true });
     if (fields.language || fields.langid) csl.language = decodeLatex(fields.language || fields.langid);
     if (fields.abstract) csl.abstract = decodeLatex(fields.abstract);
     if (fields.note || fields.annote) csl.note = decodeLatex(fields.note || fields.annote);
     if (fields.keywords) csl.keyword = decodeLatex(fields.keywords);
     if (fields.chapter) csl['chapter-number'] = decodeLatex(fields.chapter);
     if (fields.type) {
-      csl.genre = decodeLatex(fields.type);
+      csl.genre = BIBLATEX_KINDS[fields.type.trim().toLowerCase()] || decodeLatex(fields.type);
     } else if (entryType === 'phdthesis') {
       csl.genre = 'PhD thesis';
     } else if (entryType === 'mastersthesis') {
@@ -648,7 +719,7 @@ export function serializeBibtex(sources) {
     }
     addField('series', s['collection-title']);
     addField('volume', s.volume);
-    addField('number', s.issue);
+    addField('number', s.issue || (NUMBERED_ITSELF.has(bibType) ? s.number : s['collection-number']) || s.number);
     if (s.page) addField('pages', String(s.page).replace(/–/g, '--'), { verbatim: true });
     addField('publisher', s.publisher);
     addField('address', s['publisher-place']);
@@ -905,7 +976,7 @@ export function serializeRis(sources) {
     }
     add('T3', s['collection-title']);
     add('VL', s.volume);
-    add('IS', s.issue);
+    add('IS', s.issue || s.number);
     if (s.page) {
       const pMatch = /^([^\s–-]+)\s*[–-]\s*([^\s–-]+)$/.exec(String(s.page).trim());
       if (pMatch) {

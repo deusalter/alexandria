@@ -293,6 +293,41 @@ await check('BibTeX import & export handles macros, LaTeX accents, nested braces
   });
 });
 
+await check('BibTeX: a chapter takes over what it names in crossref, and numbers, addresses, quotation marks and kinds stay what they are', async () => {
+  const bib = String.raw`
+@incollection{diver, author = {Draaisma, Douwe}, title = {The Diver}, crossref = {Metaphors}, pages = {1--20}}
+@collection{metaphors, editor = {Smith, Ada and Jones, Bo}, title = {Metaphors}, subtitle = {A Reader}, publisher = {Harbour}, address = {Leiden}, year = {2000}, note = {Only of the whole}}
+@article{letter, author = {Roe, Ann}, title = {A Letter}, crossref = {issue4}, year = {1972}}
+@periodical{issue4, title = {The Reading Room}, volume = {9}, number = {4}, date = {1971-05}}
+@book{round, title = {Round}, crossref = {round}, series = {Studies}, number = {70}, year = {1999}}
+@techreport{tm, author = {Landauer, Thomas}, title = {How Much}, institution = {Bell}, number = {TM-86-12}, year = {1986}}
+@misc{bush, author = {Bush, Vannevar}, title = {As We May Think}, howpublished = {\url{https://example.org/1945/as_we~may--think}}, year = {1945}}
+@misc{adam, author = {Kingma, Diederik}, title = {Adam}, eprint = {1412.6980}, archivePrefix = {arXiv}, year = {2014}}
+@misc{lecture, author = {Dale, Kim}, title = {A Lecture}, howpublished = {Lecture notes, Oslo}, year = {2020}}
+@thesis{th, author = {Doe, Jo}, title = {Notes on ${'``'}Quoted'' and ${'`'}single' titles, and the readers' own}, type = {phdthesis}, institution = {University of Oslo}, date = {2001}}
+`;
+  const { items, warnings } = parseBibtex(bib), by = Object.fromEntries(items.map((x) => [x.id, x]));
+  assert.deepEqual(warnings, []);
+  const { diver, letter } = by;
+  assert.equal(diver['container-title'], 'Metaphors: A Reader');
+  assert.deepEqual([diver.title, diver.page, diver.publisher, diver['publisher-place'], diver.note], ['The Diver', '1–20', 'Harbour', 'Leiden', undefined]);
+  assert.deepEqual(diver.editor.map((n) => n.family), ['Smith', 'Jones']);
+  assert.deepEqual(diver.issued, { 'date-parts': [[2000]] });
+  assert.deepEqual([letter['container-title'], letter.volume, letter.issue], ['The Reading Room', '9', '4']);
+  assert.deepEqual(letter.issued, { 'date-parts': [[1972]] }, 'its own year');
+  assert.deepEqual([by.round['collection-title'], by.round['collection-number'], by.round.issue], ['Studies', '70', undefined]);
+  assert.deepEqual([by.tm.number, by.tm.issue], ['TM-86-12', undefined]);
+  assert.deepEqual([by.bush.type, by.bush.URL, by.bush.publisher], ['webpage', 'https://example.org/1945/as_we~may--think', undefined]);
+  assert.deepEqual([by.adam['container-title'], by.adam.URL], ['arXiv', 'https://arxiv.org/abs/1412.6980']);
+  assert.deepEqual([by.lecture.type, by.lecture.publisher], ['document', 'Lecture notes, Oslo']);
+  assert.equal(by.th.title, 'Notes on “Quoted” and ‘single’ titles, and the readers\' own');
+  assert.equal(by.th.genre, 'PhD thesis');
+  // Out and in again, nothing is lost.
+  const again = Object.fromEntries(parseBibtex(serializeBibtex(items)).items.map((x) => [x.id, x]));
+  assert.deepEqual([again.round['collection-number'], again.tm.number, again.letter.issue], ['70', 'TM-86-12', '4']);
+  assert.deepEqual([again.diver['container-title'], again.diver.publisher, again.bush.URL], ['Metaphors: A Reader', 'Harbour', by.bush.URL]);
+});
+
 await check('RIS import & export handles multi-record files, ISBN vs ISSN, editors, translators, pages', async () => {
   const ris = [
     'TY  - JOUR',
