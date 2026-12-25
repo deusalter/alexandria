@@ -408,9 +408,9 @@ canvas.addEventListener('pointerup', (e) => {
   if (state.moved < 5) {
     const s = pickAt(e.clientX, e.clientY);
     if (app) {
-      const lk = pickLink(e.clientX, e.clientY), p = s >= 0 ? toScreen(W.incX[s], W.incY[s]) : null;
+      const line = app.over(e.clientX, e.clientY), p = s >= 0 ? toScreen(W.incX[s], W.incY[s]) : null;
       const inCore = p && Math.hypot(e.clientX - p[0], e.clientY - p[1]) <= Math.min(10, W.incR[s] * state.zoom * 0.45);
-      if (lk >= 0 && !inCore) app.pressed(-1, e.clientX, e.clientY);
+      if (line && !inCore) app.pressed(-1, e.clientX, e.clientY);
       else if (s >= 0) app.pressed(s, e.clientX, e.clientY);
       else if (state.selected >= 0 || state.link >= 0) app.pressed(-1, e.clientX, e.clientY);
     } else if (s >= 0) select(s, true); else deselect();

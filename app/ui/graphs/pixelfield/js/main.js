@@ -336,7 +336,7 @@ function splatCurrents() {
   const liveFlowBoost = maxPairN > 0 && maxPairN < 16 ? clamp(14 / maxPairN, 1, 5.5) : 1;
   for (const p of AGG.streams) {
     const baseSig = FSA + FSB * Math.sqrt(p.n);
-    const sig = liveFlowBoost > 1 ? (12 + 5.5 * Math.sqrt(p.n)) : baseSig;
+    const sig = p.wide = liveFlowBoost > 1 ? (12 + 5.5 * Math.sqrt(p.n)) : baseSig;
     const sub = 6, M = (KB + 1) * sub;
     let L = 0; for (let i = 0; i <= KB; i++) L += Math.hypot(p.pts[2 * i + 2] - p.pts[2 * i], p.pts[2 * i + 3] - p.pts[2 * i + 1]);
     const ds = L / M, V = FSV * p.n * liveFlowBoost / baseSig, amp = V * ds / (sig * Math.sqrt(2 * Math.PI));
@@ -1534,7 +1534,7 @@ function click(sx, sy) {
   if (app) {
     const i = pickNode(sx, sy);
     if (i >= 0) { app.pressed(i, sx, sy); return; }
-    if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
+    if (mine.held || selected >= 0 || linkEdge >= 0 || app.over(sx, sy)) { app.pressed(-1, sx, sy); return; }
     const tc = titleAt(sx, sy); if (tc >= 0 && ratio() < 2.2) { flyCluster(tc); return; }
     const c = clusterAt(sx, sy); if (c >= 0 && ratio() < 2.2) { flyCluster(c); return; }
     return;
@@ -2189,7 +2189,7 @@ function frame(now, dt, wind) {
     const h = pickNode(state.pointer[0], state.pointer[1]);
     if (h !== pendingHover) { pendingHover = h; hoverT = now; }
     if (now - hoverT > 70 && h !== hover) { hover = h; if (selected < 0 && !hasAlone()) syncFocus(); }
-    const clickable = h >= 0 || (app && pickLink(state.pointer[0], state.pointer[1]) >= 0) || (ratio() < 2.2 && (titleAt(state.pointer[0], state.pointer[1]) >= 0 || clusterAt(state.pointer[0], state.pointer[1]) >= 0));
+    const clickable = h >= 0 || (app && app.over(...state.pointer)) || (ratio() < 2.2 && (titleAt(state.pointer[0], state.pointer[1]) >= 0 || clusterAt(state.pointer[0], state.pointer[1]) >= 0));
     const cur = clickable ? 'pointer' : 'crosshair';
     if (cur !== lastCursor) { lastCursor = cur; canvas.style.cursor = cur; }
   } else if (!state.pointer && hover >= 0 && state.fromNode == null) { hover = -1; if (selected < 0 && !hasAlone()) syncFocus(); }
@@ -3293,13 +3293,18 @@ function bringPoints(pts, free, near = z0 * 6.2) {
   }
   flyTo(cx - (fx - Wc / 2) / z, cy - (fy - Hc / 2) / z, z, { ms: 700 });
 }
-/** All that a way between two books stands for, when it lies under the pointer. */
+/** All that a way between two books stands for, when it lies under the pointer; or a current, out on the sea. */
 function between(x, y) {
-  const v = state.view; if (!v || !state.sem?.routes || !state.loaded || arrQuiet()) return [];
-  let best = null, near = 9;
-  for (const o of ((state.original && AGG.base) || AGG).ties) for (let i = 1; o.way && i < (o.verts?.length || 0); i++) {
+  const v = state.view; if (!v || !state.sem?.routes || !state.loaded || arrQuiet() || titleAt(x, y) >= 0) return [];
+  const now = (state.original && AGG.base) || AGG; let best = null, near = 9;
+  for (const o of now.ties) for (let i = 1; o.way && i < (o.verts?.length || 0); i++) {
     const [a, b] = [o.verts[i - 1], o.verts[i]].map((q) => toBuf(v, ...q).map((c) => bufToCss(v, c))), d = segDist(x, y, ...a, ...b);
     if (d < near) { near = d; best = o; }
+  }
+  const at = toWorld(x, y);
+  if (!best && state.sem.flowW > 0.3 && clusterAt(x, y) < 0 && toneOn(...at) <= 0.07) {
+    near = 1;
+    for (const o of now.streams || []) { const wide = Math.max(9 / zoom(), o.wide || 0); for (let i = 1; i <= KB + 1; i++) { const d = segDist(...at, o.pts[2 * i - 2], o.pts[2 * i - 1], o.pts[2 * i], o.pts[2 * i + 1]) / wide; if (d < near) { near = d; best = o; } } }
   }
   return best ? best.edges.filter((e) => !came.on || came.tieThere(e) >= 0.5) : [];
 }

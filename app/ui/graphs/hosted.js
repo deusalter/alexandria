@@ -378,6 +378,8 @@ export function hosted(g) {
       else clear();
     },
     opened: open,
+    /** There is a line here that a press chooses: a link, or a line that stands for the ties between two books. */
+    over: (x, y) => lineAt(x, y) >= 0,
     /** With every picture: the ring goes where the thing goes. */
     ring,
   };
