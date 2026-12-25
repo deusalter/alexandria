@@ -283,6 +283,8 @@ function inHand() {
   const begun = (was && String(was.id).startsWith('w-') && A.get(was.id)) || books().filter(been).sort((a, b) => been(b) - been(a))[0];
   return { last, begun: !!begun, w: begun || books().sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
 }
+/** The paragraph of a book you stopped in. */
+const placeIn = () => { const { w } = inHand(); return w ? store.get('place.' + w.id, null)?.block || null : null; };
 function reading() {
   const { last, begun, w } = inHand();
   if (!w) return null;
@@ -325,13 +327,29 @@ function marked(m) {
 }
 
 // ---------- what was found, and a question ----------
+/** Whether two passages have six words in a row in common, or all the words of a shorter one: then they are the same one, seen twice. */
+function same(a, b) {
+  const [x, y] = [a, b].map(s => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []), n = Math.min(6, x.length, y.length), rows = w => w.slice(0, w.length - n + 1).map((_, i) => w.slice(i, i + n).join(' ')).filter(s => s.length > 7), all = new Set(rows(x));
+  return n > 0 && rows(y).some(s => all.has(s));
+}
+/** The passages of a book, or of yours, that a thing shows. */
+const shows = (t, big) => (t.kind === 'found' ? t.ends.map(e => e.words) : t.kind === 'marked' ? [t.a.quote] : t.kind === 'note' ? [t.words] : /^(reading|shelf)$/.test(t.kind) ? [t.said(big ? { most: 58 } : { least: 14, most: 32 }).next.join(' ')] : []);
+const KEPT = ['reading', 'marked', 'note', 'shelf', 'found'];
+/** No passage stands on the page twice. What leads stays, then the book you are in, then a mark, and what was found gives way: it is still where it was, and a mark comes back another day. */
+function once(things, by) {
+  const had = [], out = new Set(), STAY = by ? ['found', ...KEPT] : KEPT; // on a page an agent made, what it chose stays
+  for (const t of [things[0], ...things.slice(1).sort((a, b) => STAY.indexOf(a.kind) - STAY.indexOf(b.kind))]) { const mine = shows(t, t === things[0]); if (mine.some(s => had.some(h => same(s, h)))) out.add(t); else had.push(...mine); }
+  return things.filter(t => !out.has(t));
+}
 export const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
     ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref), work: [...A.works, ...A.manuscripts].find(w => w.id === own.id) || null }; }) };
 };
-function found(id, shown) {
-  const all = (A.discoveries || []).filter(d => d.id === id || (d.status === 'new' && !shown.has(d.id)));
+function found(id, shown, here = null) {
+  // One that has the same words at both sides, or is about the paragraph you stopped in, stands there on another day.
+  const twice = d => { const [a, b] = (d.nodes || []).filter(n => n.quote); return !b || same(a.quote, b.quote) || a.ref === here || b.ref === here; };
+  const all = (A.discoveries || []).filter(d => d.id === id || (d.status === 'new' && !shown.has(d.id) && !twice(d)));
   const d = all.find(x => x.id === id) || all.sort((a, b) => (`${a.date} ${a.id}` < `${b.date} ${b.id}` ? 1 : -1))[0];
   return d && d.status !== 'dismissed' ? foundAs(d) : null;
 }
@@ -406,7 +424,7 @@ function plan(now, by = null, back = null, older = []) {
   const shown = new Set(past.flatMap(p => [p.found, p.question, p.asked, p.shelf, p.note, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
   const places = [writing(), reading()].filter(Boolean), resting = places.filter(t => left(t, past));
   const wrote = places.filter(t => t.kind === 'writing' && !resting.includes(t)).map(t => `${t.before} ${t.words}`).join();
-  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown), question(page && page.question, shown, wrote)].filter(Boolean);
+  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown, placeIn()), question(page && page.question, shown, wrote)].filter(Boolean);
   const come = earlier(older, [things.find(t => t.kind === 'question')?.id, things.some(t => t.kind === 'writing') && noted && (noted.day || 'note:' + noted.path)]);
   if (!places.length && !things.length && !come) return null;
   const fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
@@ -471,7 +489,7 @@ export let standing = null;
 /** Today's page with every word on it. by: how an agent composed it, if one did. */
 export async function today(now = new Date(), by = null) {
   const made = plan(now, await withWords(by), ...(await given(dayOf(now))));
-  if (made) await Promise.all(made.things.map(t => t.load && t.load()));
+  if (made) { await Promise.all(made.things.map(t => t.load && t.load())); made.things = once(made.things, by); }
   standing = made && { side: made.page.side, things: made.things.map(t => ({ kind: /^(shelf|marked|note)$/.test(t.kind) ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
   return made && { ...made.page, things: made.things };
 }
