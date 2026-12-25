@@ -3,7 +3,7 @@
 // every command has one key and is listed, and what you choose in Settings is still chosen when you come back.
 import fs from 'node:fs';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT, dressAll } from './ui-harness.mjs';
 import { brokenWords } from './narrow.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -17,23 +17,30 @@ try {
   await importEpubApi(srv.baseUrl, createSampleEpub());
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
   await authenticateContext(ctx, srv);
+  // A theme with its own faces: only its name in the page would be measured in the letters of the one before.
+  await ctx.addInitScript(() => { window.putOn = async (t) => { const { wear } = await import('/ui/js/themes.js'); wear(t, document.documentElement.dataset.light); document.body.getBoundingClientRect(); await document.fonts.ready; }; });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => pageErrors.push(e.message));
   await open(page, '#library', '&theme=mordant&light=day');
 
-  await runner.check('the bar says the same ten words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
+  await runner.check('the bar says the same nine words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
+    await dressAll(page);
     for (const width of [900, 1024, 1280, 1920, 2560]) {
       await page.setViewportSize({ width, height: 800 });
       const wrong = await page.evaluate(async (list) => {
         const out = [], head = document.getElementById('head'), html = document.documentElement;
         for (const t of list) {
-          html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+          await putOn(t); dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
           const words = [...head.querySelectorAll('.place, .tool:not([hidden])')], said = words.map((w) => w.textContent.trim()).join(' | ');
-          if (said !== 'Library | Reader | Studio | Notes | Agents’ memory | Discoveries | Graph | Search | Ask | Settings') out.push(`${t}: ${said}`);
+          if (said !== 'Library | Reader | Studio | Notes | Discoveries | Graph | Search | Ask | Settings') out.push(`${t}: ${said}`);
+          const wide = [...head.querySelectorAll('.place')].filter((w, i, all) => i && w.getBoundingClientRect().left > all[i - 1].getBoundingClientRect().right + 2).map((w) => w.textContent);
+          if (wide.join() !== 'Discoveries') out.push(`${t}: a wider space before ${wide.join(' and ') || 'nothing'}`);
+          const between = (a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().right;
+          if (between(words[5], words[6]) < 1.3 * between(words[3], words[4])) out.push(`${t}: Search is ${Math.round(between(words[5], words[6]))} from Graph`);
           if (head.scrollWidth > head.clientWidth) out.push(`${t} is ${head.scrollWidth} wide`);
           words.forEach((w, i) => { const r = w.getBoundingClientRect(), n = words[i + 1] && words[i + 1].getBoundingClientRect(); if (r.height < 28 || w.scrollWidth > w.clientWidth + 1 || r.right > innerWidth || (n && n.left < r.right - 1)) out.push(`${t}: ${w.textContent}`); });
         }
-        html.dataset.theme = 'mordant'; return out;
+        await putOn('mordant'); return out;
       }, themes);
       ok(!wrong.length, `at ${width}: ${wrong.join(', ')}`);
     }
@@ -46,10 +53,10 @@ try {
       const wrong = await page.evaluate(async (list) => {
         const out = [], head = document.getElementById('head'), html = document.documentElement, was = html.dataset.theme, box = (e) => e.getBoundingClientRect();
         for (const t of list) {
-          html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+          await putOn(t); dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
           const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), pad = (e) => parseFloat(getComputedStyle(e).paddingRight);
           const places = [...head.querySelectorAll('.place')], tools = [...head.querySelectorAll('.tool:not([hidden])')], mark = head.querySelector('.wordmark');
-          if (places.length !== 7 || tools.length !== 3) out.push(`${t}: ${places.length} places, ${tools.length} tools`);
+          if (places.length !== 6 || tools.length !== 3) out.push(`${t}: ${places.length} places, ${tools.length} tools`);
           for (const line of [[mark, ...tools], places]) line.forEach((e, i) => {
             const r = box(e), n = line[i + 1] && box(line[i + 1]), inset = e === mark ? 0 : pad(e);
             if (r.height < 20 || r.top < -1 || r.bottom > 65 || r.left + inset < left - 1 || r.right - inset > right + 1 || (n && n.left < r.right - 1)) out.push(`${t}: ${e.textContent.trim()} ${Math.round(r.left)} to ${Math.round(r.right)}, ${Math.round(r.top)} to ${Math.round(r.bottom)}`);
@@ -58,7 +65,7 @@ try {
           if (box(places[0]).top < box(tools[0]).bottom - 1) out.push(t + ': the lines lie over one another');
           if (box(head).height > 65 || parseFloat(getComputedStyle(places[0]).fontSize) < 15) out.push(`${t}: ${box(head).height} high, in ${getComputedStyle(places[0]).fontSize}`);
         }
-        html.dataset.theme = was; return out;
+        await putOn(was); return out;
       }, themes);
       ok(!wrong.length, `at ${width}: ${wrong.slice(0, 8).join('; ')}`);
     }
@@ -71,13 +78,13 @@ try {
       const out = [], html = document.documentElement, was = html.dataset.theme, id = (x) => document.getElementById(x), head = id('head'), heard = id('heard'), unsent = id('unsent'), box = (e) => e.getBoundingClientRect(), kept = [heard, unsent].map((e) => [e, e.hidden, [...e.childNodes]]);
       const tool = (words, name = '') => Object.assign(document.createElement('button'), { className: 'tool ' + name, textContent: words });
       for (const both of [false, true]) for (const t of list) {
-        html.dataset.theme = t; await document.fonts.ready; heard.replaceChildren(tool('A Voyage to the Northern Ice, in Two Parts', 'heard-name'), ...(innerWidth < 800 ? ['Pause'] : ['Go on', 'Stop']).map((w) => tool(w))); heard.hidden = false; unsent.textContent = 'Not saved'; unsent.hidden = !both;
+        await putOn(t); heard.replaceChildren(tool('A Voyage to the Northern Ice, in Two Parts', 'heard-name'), ...(innerWidth < 800 ? ['Pause'] : ['Go on', 'Stop']).map((w) => tool(w))); heard.hidden = false; unsent.textContent = 'Not saved'; unsent.hidden = !both;
         dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const css = getComputedStyle(head), left = parseFloat(css.paddingLeft), right = head.clientWidth - parseFloat(css.paddingRight), mark = head.querySelector('.wordmark'), line = [mark, ...head.querySelectorAll('#tools .tool')].filter((e) => e.checkVisibility()), last = line.at(-1);
         line.forEach((e, i) => { const r = box(e), n = line[i + 1] && box(line[i + 1]); if (n && n.left < r.right - 1) out.push(`${t}: ${e.textContent.trim()} runs into ${line[i + 1].textContent.trim()}`); });
         if (box(last).right - parseFloat(getComputedStyle(last).paddingRight) > right + 1 || box(line[0]).left < left - parseFloat(getComputedStyle(line[0]).paddingLeft) - 1) out.push(`${t}: from ${Math.round(box(line[0]).left)} to ${Math.round(box(last).right)} of ${Math.round(right)}`);
       }
-      for (const [e, hidden, nodes] of kept) { e.replaceChildren(...nodes); e.hidden = hidden; } html.dataset.theme = was; dispatchEvent(new Event('resize')); return out;
+      for (const [e, hidden, nodes] of kept) { e.replaceChildren(...nodes); e.hidden = hidden; } await putOn(was); dispatchEvent(new Event('resize')); return out;
     }, themes)).map((w) => `${width}: ${w}`)); }
     await page.setViewportSize({ width: 1280, height: 800 }); ok(!wrong.length, wrong.slice(0, 8).join('; '));
   });
@@ -117,18 +124,19 @@ try {
       await page.setViewportSize({ width: 620, height: 800 });
       const cut = await page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r)); return [...document.querySelectorAll('.tool, #stamp > *')].filter((e) => e.offsetWidth).filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }).map((e) => e.textContent); }); // the bar fits itself with the frame after the window's new size
       ok(!cut.length, `in a narrow window these are out of reach: ${cut.join(', ')}`);
+      await dressAll(page);
       for (const width of [900, 1024, 1280, 1920]) {
         await page.setViewportSize({ width, height: 800 });
         const wrong = await page.evaluate(async (list) => {
           const out = [], head = document.getElementById('head'), html = document.documentElement, was = html.dataset.theme;
           for (const t of list) {
-            html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
+            await putOn(t); dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
             const all = [...head.querySelectorAll('.place, #stamp > *, .tool')].filter((e) => e.offsetWidth), box = (e) => e.getBoundingClientRect();
             all.forEach((e, i) => { if (i && box(e).left < box(all[i - 1]).right - 1 && box(e).top < box(all[i - 1]).bottom && box(all[i - 1]).top < box(e).bottom) out.push(`${t}: ${all[i - 1].textContent} lies over ${e.textContent}`); });
             const back = document.querySelector('.st-back'), r = back && box(back); if (!r || !back.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) out.push(t + ': Step back is covered');
             if (head.scrollWidth > head.clientWidth || box(all.at(-1)).right > innerWidth) out.push(`${t} is ${head.scrollWidth} wide`);
           }
-          html.dataset.theme = was; return out;
+          await putOn(was); return out;
         }, themes);
         ok(!wrong.length, `${some[0].agent} at ${width}: ${wrong.slice(0, 6).join('; ')}`);
       }
@@ -170,6 +178,16 @@ try {
     await page.keyboard.press('1');
     await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), 'the keyboard is still in the bar');
     await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant'));
+  });
+
+  await runner.check('the key of a place leads into its page from everything in the bar', async () => {
+    for (const from of ['#to-search', '#ask', '#to-settings', '.wordmark']) for (const [key, place] of [['1', 'library'], ['Alt+5', null]]) {
+      if (!place && from !== '#ask') continue; // held with Alt it is the same key
+      await open(page, '#settings'); await page.keyboard.press('Tab'); // two figures in a row would be typing
+      await page.locator(from).focus(); await page.keyboard.press(key);
+      await page.waitForFunction((was) => document.documentElement.dataset.surface !== 'settings' && (!was || document.documentElement.dataset.surface === was), place);
+      await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), `from ${from} with ${key} the keyboard is still in the bar`);
+    }
   });
   await runner.check('every command has a name and a key of its own, and Settings lists it', async () => {
     await open(page, '#settings/keys');
@@ -218,6 +236,9 @@ try {
     await open(page, '#settings/look'); await page.locator('.set-nav .on').focus();
     for (const part of ['agents', 'archive', 'backup', 'keys']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
     ok(/Back/.test(await page.locator('.set-sheet').innerText()), 'Back is missing from the keys');
+    const close = await page.evaluate(async () => { const { themeOrder, wear } = await import('./js/themes.js'), { theme, light } = document.documentElement.dataset, out = [];
+      for (const id of themeOrder) { await wear(id, light); await document.fonts.ready; for (const dd of document.querySelectorAll('.set-sheet dd')) { const at = [...dd.querySelectorAll('i')].map((i) => i.getBoundingClientRect()), size = parseFloat(getComputedStyle(dd).fontSize); if (at.some((r, i) => i && r.left - at[i - 1].right < size * .5)) out.push(`${id}: ${dd.textContent} runs together`); if (at[0].left < dd.closest('section').getBoundingClientRect().left - 1) out.push(`${id}: ${dd.textContent} reaches out of its column`); } }
+      await wear(theme, light); return out; }); ok(!close.length, close.join('; '));
     await open(page, '#settings/look'); await page.locator('.look[data-id="mordant"]').click(); const before = await page.locator('#ornament').innerHTML();
     await page.locator('.look[data-id="tacet"]').click(); ok(before !== await page.locator('#ornament').innerHTML(), 'the ornament of the old theme is still there');
     await page.locator('.look[data-id="mordant"]').click();
@@ -269,7 +290,7 @@ try {
         });
       }, { words, picture, at: `${place} ${width} at ${text}` })); await p.close();
     }
-    ok(told.length === 60, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < (w.at.endsWith('1280 at 100%') ? 5 : 6.2)); // on one line the veil thins behind the words, as it always did
+    ok(told.length === 54, 'only ' + told.length + ' words'); const faint = told.filter((w) => w.least < (w.at.endsWith('1280 at 100%') ? 5 : 6.2)); // on one line the veil thins behind the words, as it always did
     ok(!faint.length, faint.map((w) => `${w.word} (${w.at}): ${w.least}`).join(', '));
   });
 

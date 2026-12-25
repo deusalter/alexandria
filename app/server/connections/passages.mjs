@@ -143,7 +143,7 @@ function blockPlainText(b) {
   return typeof b.text === 'string' ? b.text : '';
 }
 
-async function readChapterCached(archiveDir, cache, textMeta) {
+export async function readChapterCached(archiveDir, cache, textMeta) {
   const cached = lruGet(cache.chapterLru, textMeta.id);
   if (cached !== undefined) return cached;
   const filePath = path.join(archiveDir, 'books', textMeta.dirName, 'text', textMeta.fileName);
