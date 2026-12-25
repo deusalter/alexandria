@@ -525,6 +525,8 @@ export async function note(P, at) {
           type: 'button',
           class: 'nc-more',
           'aria-label': 'This note',
+          'aria-haspopup': 'menu',
+          'aria-expanded': 'false',
           onclick: e => {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {
