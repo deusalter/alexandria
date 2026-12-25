@@ -351,13 +351,21 @@ function parseYamlValue(lines, startIdx, parentIndent, rawRest, depth, meta) {
   // 3. Multi-line quoted scalar ("..." or '...')
   if ((rawRest.startsWith('"') || rawRest.startsWith("'")) && hasUnclosedQuote(rawRest)) {
     let acc = rawRest;
-    while (i < lines.length && hasUnclosedQuote(acc)) {
-      const nextLine = lines[i].trim();
+    let j = i;
+    while (j < lines.length && hasUnclosedQuote(acc)) {
+      if (lines[j].trim() && lineIndent(lines[j]) <= parentIndent) break;
+      const nextLine = lines[j].trim();
       acc += nextLine === '' ? '\n' : ' ' + nextLine;
-      i++;
+      j++;
     }
-    if (hasUnclosedQuote(acc)) return { ok: false };
-    return { ok: true, value: parseYamlScalar(acc), nextIdx: i };
+    if (!hasUnclosedQuote(acc)) {
+      return { ok: true, value: parseYamlScalar(acc), nextIdx: j };
+    }
+    // Contraction at the start of a plain scalar (e.g. `title: 'Tis the Season`) — no closing quote anywhere
+    if (rawRest.startsWith("'") && /^'[A-Za-z]/.test(rawRest)) {
+      return { ok: true, value: stripYamlComment(rawRest).trim(), nextIdx: i };
+    }
+    return { ok: false };
   }
 
   // 4. Empty remainder -> look ahead for sequence (same or greater indent), nested mapping, or next-line value
@@ -1099,7 +1107,79 @@ function fencedLines(lines) {
   return inside;
 }
 
-const STANDALONE_IMG_RE = /^ {0,3}!\[([^\]]*)\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"([^"]*)"|'([^']*)'))?\)[ \t]*$/;
+function findClosingParen(str, openIdx) {
+  let depth = 0;
+  let inQuote = '';
+  let inAngle = false;
+  for (let i = openIdx; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '\\' && i + 1 < str.length) {
+      i++;
+      continue;
+    }
+    if (inQuote) {
+      if (ch === inQuote) inQuote = '';
+      continue;
+    }
+    if (inAngle) {
+      if (ch === '>') inAngle = false;
+      continue;
+    }
+    if (ch === '<' && i === openIdx + 1) {
+      inAngle = true;
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && i > openIdx + 1 && /\s/.test(str[i - 1])) {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function matchStandaloneImage(line) {
+  let s = line.replace(/[ \t]+$/, '');
+  // Strip optional Pandoc attribute block `{width=50% #fig:1}` at end of line
+  s = s.replace(/[ \t]*\{[^}\n]*\}$/, '');
+  // Unwrap linked image `[![alt](src "cap")](href)` (allowing inner `{...}` attrs and parens in href/caption)
+  const leadLink = /^ {0,3}\[(!\[[^\]]*\]\()/.exec(s);
+  if (leadLink) {
+    const innerOpen = leadLink[0].length - 1;
+    const innerClose = findClosingParen(s, innerOpen);
+    if (innerClose > innerOpen) {
+      let pos = innerClose + 1;
+      const innerAttr = /^[ \t]*\{[^}\n]*\}/.exec(s.slice(pos));
+      if (innerAttr) pos += innerAttr[0].length;
+      if (s[pos] === ']' && s[pos + 1] === '(') {
+        const outerClose = findClosingParen(s, pos + 1);
+        if (outerClose === s.length - 1) {
+          s = s.slice(leadLink[0].length - leadLink[1].length, innerClose + 1);
+        }
+      }
+    }
+  }
+  const head = /^ {0,3}!\[([^\]]*)\]\(/.exec(s);
+  if (!head) return null;
+  const openIdx = head[0].length - 1;
+  const closeIdx = findClosingParen(s, openIdx);
+  if (closeIdx !== s.length - 1) return null;
+  const alt = head[1] || '';
+  const inner = s.slice(openIdx + 1, closeIdx).trim();
+  if (!inner) return null;
+  if (inner.startsWith('<')) {
+    const bm = /^<([^>]+)>(?:\s+(?:"([^"]*)"|'([^']*)'))?$/.exec(inner);
+    if (!bm) return null;
+    return { alt, rawSrc: `<${bm[1]}>`, caption: bm[2] || bm[3] || '' };
+  }
+  const tm = /^(.+?)\s+(?:"([^"]*)"|'([^']*)')$/.exec(inner);
+  if (tm) return { alt, rawSrc: tm[1].trim(), caption: tm[2] || tm[3] || '' };
+  return { alt, rawSrc: inner, caption: '' };
+}
 
 async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
   const lines = bodyText.split('\n');
@@ -1190,12 +1270,12 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
       continue;
     }
 
-    // Standalone image ![alt](src "caption")
-    const imgMatch = STANDALONE_IMG_RE.exec(line);
+    // Standalone image ![alt](src "caption"), including paths with spaces, {width=...}, or linked images
+    const imgMatch = matchStandaloneImage(line);
     if (imgMatch) {
-      const alt = collapseProseWhitespace(stripSoftHyphens(imgMatch[1] || ''));
-      const rawSrc = imgMatch[2] || '';
-      const caption = collapseProseWhitespace(stripSoftHyphens(imgMatch[3] || imgMatch[4] || ''));
+      const alt = collapseProseWhitespace(stripSoftHyphens(imgMatch.alt));
+      const rawSrc = imgMatch.rawSrc;
+      const caption = collapseProseWhitespace(stripSoftHyphens(imgMatch.caption));
       const resolved = resolveLocalImage ? await resolveLocalImage(rawSrc) : null;
       if (resolved) {
         items.push({
@@ -1365,7 +1445,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         /^ {0,3}(?:`{3,}|~{3,})/.test(next) ||
         /^ {0,3}>\s?/.test(next) ||
         isHrLine(next) ||
-        STANDALONE_IMG_RE.test(next) ||
+        Boolean(matchStandaloneImage(next)) ||
         // CommonMark: only bullet lists or `1.` can interrupt a paragraph (so "1952. He left..." stays in the paragraph!)
         /^ {0,3}(?:[-*+]|1[.)])[ \t]+/.test(next) ||
         (next.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))

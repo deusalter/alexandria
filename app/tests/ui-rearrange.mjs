@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { besideThePage } from './helpers/beside.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -575,9 +576,7 @@ try {
 
   await runner.check('what stands beside a folded paragraph goes with it, and what you look for or ask about is not shut', async () => {
     const text = book('The Salt Road').texts[1], [first, said, mine, far] = [0, 3, 4, 30].map(i => text.blocks[i]), keep = [text.blocks[10].id];
-    const mind = path.join(srv.archiveDir, 'memory', 'agents', 'claude');
-    fs.mkdirSync(mind, { recursive: true });
-    fs.writeFileSync(path.join(mind, 'interpretations.jsonl'), JSON.stringify({ id: 'cl-i-1', agent: 'claude', kind: 'interpretation', date: '2026-01-02', target: said.id, title: 'Tolls', text: 'Counted from the harbour.' }) + '\n');
+    besideThePage(srv.archiveDir, 'claude', 'Counted from the harbour.', said.id);
     await post('/api/annotations', { textId: text.id, block: mine.id, start: 0, end: 5, quote: mine.text.slice(0, 5), kind: 'note', note: 'Mine to keep' });
     const reading = page.locator('.book .gloss', { hasText: 'Counted from the harbour.' }), note = page.locator('.book .note', { hasText: 'Mine to keep' });
     const both = async want => { for (const x of [reading, note]) await x.waitFor({ state: want ? 'visible' : 'hidden' }); };

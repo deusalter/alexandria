@@ -1,6 +1,6 @@
 # The mind
 
-Discoveries, Notes, Agents' memory, asking, the agents' hand and the Graph. Built on `frame.md`: its sizes, spaces, times and words apply here and are not repeated.
+Discoveries, Notes, asking, the agents' hand and the Graph. Built on `frame.md`: its sizes, spaces, times and words apply here and are not repeated.
 
 ## Whose words
 
@@ -62,16 +62,9 @@ Your own words. It holds your days and your folders. In the bar it takes the pla
 - `N` starts a note in the open folder with the cursor in it. A note has no name until it has a first line.
 - **Moving in** from another program is one page: every folder, what it holds and where it goes (*Notes*, *Your days*, *Studio*, *Library*, *Leave out*), and beside it what stays behind, by the reason it does. A folder follows the one above it until you say otherwise. A box beside each folder says whether agents may read it, and one above them says it for all. They are empty. Each folder can be told otherwise later, from its own menu. Nothing is written before *Copy them in*, and the folder you came from is never touched. The report opens when it is done.
 
-## Agents' memory
+## What agents remember
 
-What each agent takes you to be. A reading of you, not a record, and it must never look like Notes.
-
-- Three voices side by side, each in its own face and ink. No leaf: nothing here is a page.
-- **The surer, the larger.** *Sure* is `--t-5`, *fairly sure* is `--t-4`, *a guess* is `--t-3` with a dotted line under it, as a thread that is only a thought is dotted. In a window under 1200 the first two are one step smaller; *fairly sure* and *a guess* are then the same size, and the dotted line and the word tell them apart. This is the one place that uses neighbouring steps for rank: it is a scale, not two ranks, and with the buttons it is all four steps a screen may have.
-- Your correction stands directly under the claim, in your face and `--ground-ink`, and stays there. The claim is not deleted for being contested.
-- **None:** the agent's name and *Let it get to know you*. **Many:** the surest first. After twenty, the rest are one line, *14 more*, which opens.
-- Opening a claim shows what speaks for it on the left and against it on the right, with threads, and how sure the agent has been over time. In a wide window a short claim is set as large as a title.
-- *That is right*, *Not so*, *Forget it*. *Not so* opens one line under the claim to say what is so instead. *Forget it* takes it from the agent's memory and says so once, with *Undo*.
+Has no page. An agent keeps notes for itself about the work: the people of the novel, what holds in its world, how you want it written, what was decided. You never see them listed. Told *forget that* or *that is not so*, it does, and says so in a sentence.
 
 ## Asking
 

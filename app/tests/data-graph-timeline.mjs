@@ -78,6 +78,11 @@ await put('summons/s-undated.json', { id: 's-undated', agent: 'claude', anchor: 
 await copy('2025-02-10-aa', '2025-02-10', ['memory/notes/Old.md', 'manuscripts/ms-one/02-b.md']);
 await copy('2025-02-14-aa', '2025-02-14', ['memory/notes/Old.md', 'memory/notes/Seen.md', ['manuscripts/ms-one/01-a.md', 'Words.\n'], 'books/w-copied/meta.json']);
 await copy('2025-02-15-aa', '2025-02-15', ['memory/notes/Old.md', 'memory/notes/Seen.md', ['manuscripts/ms-one/01-a.md', 'Words.\n']]);
+// Forgotten on the 20th and written again later. The copy of the 18th came only after that, from another computer.
+await put('memory/notes/Anew.md', 'Written again.\n');
+await put('history/forgotten/2025-02-20.json', { at: '2025-02-20T12:00:00.000Z', pages: [sha('memory/notes/Anew.md')], files: [] });
+await copy('2025-02-18-bb', '2025-02-18', ['memory/notes/Old.md', 'memory/notes/Seen.md', 'memory/notes/Anew.md']);
+await copy('2025-02-22-aa', '2025-02-22', ['memory/notes/Old.md', 'memory/notes/Seen.md', 'memory/notes/Anew.md']);
 
 let srv = null;
 try {
@@ -107,12 +112,11 @@ try {
     assert.equal(node('note:Made.md').day, '2025-02-01');
     assert.equal(node('note:2025-02-20.md').day, '2025-02-20');
     assert.equal(node('ms-one').day, '2025-01-05');
-    assert.equal(node('cl-u-01').day, '2025-04-20');
     assert.equal(node('s-dated').day, '2025-04-11');
   });
 
   await check('a thing without a written date has none, never the day the app fills in', () => {
-    for (const id of ['w-undated', 't-w-undated-1', 'a-undated', 'h-loose', 'note:Plain.md', 'note:Ahead.md', 'cl-u-02', 's-undated']) {
+    for (const id of ['w-undated', 't-w-undated-1', 'a-undated', 'h-loose', 'note:Plain.md', 'note:Ahead.md', 's-undated']) {
       assert.equal(node(id).day, null, `${id} has no known day`);
     }
   });
@@ -123,6 +127,11 @@ try {
     assert.equal(node('m-one-1').day, '2025-02-14', 'Not the day it was last written');
     assert.equal(node('note:Old.md').day, null, 'What the oldest copy holds was there before it');
     assert.equal(node('m-one-2').day, null, 'The day it was last written is not the day it came');
+  });
+
+  await check('a page that you had forgotten and wrote again has the day on which it came again', () => {
+    assert.equal(node('note:Anew.md').day, '2025-02-22');
+    assert.equal(node('note:Seen.md').day, '2025-02-14');
   });
 
   await check('a tie has the day of the record that made it, or the later day of its two ends', () => {
@@ -183,7 +192,7 @@ try {
     const saved = await send('PUT', '/api/manuscripts/ms-one/chapters/2', { text: 'More words, and more.\n' });
     assert.ok(saved.ok, `save: ${saved.status}`);
     const next = await (await get('/api/graph/timeline')).json();
-    assert.equal(next.nodes.find((n) => n.id === 'cl-u-01').day, '2025-04-20');
+    assert.ok(!next.nodes.some((n) => /^cl-u-/.test(n.id)), 'What an agent remembers is in no graph');
     const chapter = next.nodes.find((n) => n.type === 'scene' && n.label === node('m-one-2').label);
     assert.ok(chapter, `Expected the chapter by its name, got: ${next.nodes.filter((n) => n.type === 'scene').map((n) => `${n.id} ${n.label}`)}`);
     assert.equal(chapter.day, null);
