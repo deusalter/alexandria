@@ -418,7 +418,7 @@ function one(page, id, chosenId, note, place = 1) {
       const s = el?.getBoundingClientRect(), l = room.getBoundingClientRect();
       if (!s?.width || s.bottom < l.top + 12 || s.top > l.bottom - 12 || l.top >= leaf_.bottom - 2) continue;
       const line = side === 'l' ? lines[0] : wide, y = line.top + line.height / 2;
-      thread(canvas, side === 'l' ? line.left - 9 : line.right + 9, y, side === 'l' ? s.right : s.left - 6, side === 'l' ? Math.max(Math.max(s.top, l.top) + 12, Math.min(y, Math.min(s.bottom, l.bottom) - 12)) : s.top + Math.min(s.height, parseFloat(getComputedStyle(el).lineHeight)) / 2, side); // on the right it ends at their first line
+      thread(canvas, side === 'l' ? line.left - 9 : line.right + 9, y, side === 'l' ? s.right : s.left - 6, side === 'l' ? Math.max(Math.max(s.top, l.top) + 12, Math.min(y, Math.min(s.bottom, l.bottom) - 12)) : s.top + Math.min(s.height, parseFloat(getComputedStyle(el).lineHeight)) / 2, side, null, side === 'l' ? null : Math.max(line.right + 9, leaf_.right - 24)); // on the right it ends at their first line
     }
   }
   leave.push(on('errands:changed', fetchIt));
