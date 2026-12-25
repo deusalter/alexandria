@@ -3305,6 +3305,7 @@ export function extractHtmlDocument(html, {
   // A play that is set as a table, who speaks beside what is said: each speech is a paragraph, or lines of verse, of its own,
   // and begins with the name.
   function emitPlay(rows, curDir, curLang) {
+    const alone = (name, row, dir, lang) => pushTextItem({ kind: 'p', text: name.text, em: [], strong: [], sc: [[0, name.text.length]], ruby: [], ids: flushPendingIds(), fnHrefs: name.fnHrefs }, row, dir, lang);
     for (const row of rows) {
       const id = getAttr(row, 'id').trim(); if (id) pendingIds.add(id);
       let name = null;
@@ -3312,6 +3313,7 @@ export function extractHtmlDocument(html, {
         if (isSpeaker(cell)) {
           const fnHrefs = [], rich = extractRichInline(cell, { skipNodeSet: footnoteNodeSet, fnHrefs, cssHints: mergedCss, sourcePath, resolveImage });
           for (const known of collectAnchorIds(cell)) pendingIds.add(known);
+          if (rich.text && name) alone(name, row, curDir, curLang);   // two who speak at once
           if (rich.text) name = { text: rich.text, fnHrefs };
           continue;
         }
@@ -3329,10 +3331,12 @@ export function extractHtmlDocument(html, {
           said.sc = [[0, name.text.length], ...(said.sc || [])];
           said.fnHrefs = [...name.fnHrefs, ...(said.fnHrefs || []).map((ref) => ({ ...ref, at: ref.at + on, markerStart: ref.markerStart + on, markerEnd: ref.markerEnd + on }))];
           delete said.dropcap;
-          name = null;
+        } else {   // a letter that is read out, a quotation: the name stands over it
+          const all = items.splice(from); alone(name, row, curDir, curLang); items.push(...all);
         }
+        name = null;
       }
-      if (name) pushTextItem({ kind: 'p', text: name.text, em: [], strong: [], sc: [[0, name.text.length]], ruby: [], ids: flushPendingIds(), fnHrefs: name.fnHrefs }, row, curDir, curLang);
+      if (name) alone(name, row, curDir, curLang);
     }
   }
 
@@ -3509,6 +3513,8 @@ export function extractHtmlDocument(html, {
 
     const play = tag === 'table' && rowsOfPlay(node);
     if (play) {
+      const caption = (node.children || []).find((c) => tagName(c) === 'caption');
+      if (caption) emitParagraphOrLeaf(caption, nextDir, nextLang);
       emitPlay(play, nextDir, nextLang);
       return;
     }
