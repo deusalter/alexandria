@@ -17,6 +17,7 @@ import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { passageOf } from '../mind/things.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
+import { comingBack, getOne, NO_AGENT, noneHere } from '../no-agent.js';
 import { announce, nothing, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
@@ -31,6 +32,7 @@ const PAGE = 200;
 
 // ---------- what the server knows ----------
 let asking = null; // { at, mode, then }: the question before anything of yours is sent
+let nobody = false, looked = 0; // no agent is on this computer: asked while you have said yes to none
 let askedOf = null; // the agent you were asked about by itself, once in a sitting
 const known = { near: null, nearOld: false, nearMore: false, nearFrom: null, nearSaid: false, items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
 let looking = null; // { ctrl, left, right, say, ended }
@@ -360,14 +362,27 @@ function openAt(arg) {
   return first ? first.id : was.to === arg ? was.from : arg;
 }
 
+/** Whether anybody is here to be asked for a yes; the page says it otherwise when that has changed. */
+async function whoIsHere(anew) {
+  if (!known.settings || !mustAsk()) return void (nobody = false);
+  if (!anew && Date.now() - looked < 15000) return;
+  looked = Date.now();
+  const was = nobody;
+  nobody = await noneHere();
+  if (nobody !== was && here() && !writingHere()) redraw();
+}
+
 export function mount(main, r) {
   comeBack();
   show(main, r);
+  const back = comingBack(whoIsHere);
+  if (here()) (known.items ? Promise.resolve() : load()).then(() => whoIsHere());
   return {
     key: slashTo(() => main.querySelector('.ix-find')),
     destroy: () => {
       closeMenu(false);
       leaveIndex();
+      back();
     },
   };
 }
@@ -1075,7 +1090,7 @@ const blank = k => h('article', { class: 'leaf ' + k, style: { '--cloth': clothO
 /** One line above the foot, before anything of yours is sent: for the first look, and again for another agent or for more.
     It comes when you ask for a look. By itself it stands only under what was found without an agent, until you say No once. */
 const NO = 'discoveries.no';
-const stands = () => mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt && !p.closed);
+const stands = () => !nobody && mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt && !p.closed);
 function question(page) {
   const s = known.settings,
     pressed = asking;
@@ -1095,7 +1110,7 @@ function question(page) {
     unask();
     if (say) Q.then?.();
   };
-  const line = h(
+  const line = nobody ? h('div', { class: 'fd-ask', role: 'group', 'aria-labelledby': 'may-look' }, h('p', { id: 'may-look', tabindex: -1 }, NO_AGENT + ' ', getOne())) : h(
     'div',
     { class: 'fd-ask', 'data-agent': s.agent, role: 'group', 'aria-labelledby': 'may-look' },
     h('p', { id: 'may-look', tabindex: -1 }, inShort(s)),

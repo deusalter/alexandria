@@ -8,7 +8,8 @@ import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
-import { PLACES, lastText } from '../router.js';
+import { comingBack, getIt, noneHere } from '../no-agent.js';
+import { PLACES, lastText, redraw } from '../router.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -84,17 +85,19 @@ function agents(host) {
     const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, said)));
     list.append(at); return { id, said, at };
   });
-  wide('While you write', writing);
-  wide('Discoveries', discoveries);
+  for (const at of [wide('While you write', writing), wide('Discoveries', discoveries)]) at.classList.add('set-asks');
+  let away = null;
   const closed = wide('Private', at => mayRead(at, () => readsAgain(own)));
   const went = wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
   api('GET', '/api/agents').then(found => {
     const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
-    rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; });
+    rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; if (!here.includes(id)) said.after(getIt(id)); });
+    // Nobody is asked about who is not here, and what you allowed before can still be taken back.
+    if (!here.length) { list.classList.add('no-agent'); away = comingBack(async () => { if (list.isConnected && !await noneHere()) redraw(); }); }
     ownWindows(own, rows);
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
-  return () => { closed.stop(); went.stop(); };
+  return () => { closed.stop(); went.stop(); away?.(); };
 }
 
 // ---------- archive ----------

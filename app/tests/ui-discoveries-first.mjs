@@ -25,6 +25,7 @@ try {
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);
   const page = await ctx.newPage(), looks = []; page.setDefaultTimeout(8000); page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] })); // on any computer
   await page.route('**/api/discoveries/look', (r) => { looks.push(r.request().postDataJSON()); return r.fulfill({ contentType: 'text/event-stream', body: 'event: none\ndata: {"reason":"Nothing worth your time."}\n\n' }); });
   const open = async (hash = 'discovery') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#${hash}`); await page.waitForSelector('.finds .join, .finds .mind-empty [href]'); }, settings = () => call('GET', '/api/discoveries/settings');
   const line = page.locator('.fd-ask'), lifted = () => page.locator('.lf-words').allInnerTexts(), no = () => line.getByRole('button', { name: 'No', exact: true });
