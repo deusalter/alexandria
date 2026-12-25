@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 import { draws, head, p as para, png, says, under, word } from './helpers/word-draft.mjs';
 import { cut, gapsOf, join } from '../ui/desk/bringin.js';
@@ -55,6 +55,13 @@ const checks = [
     const over = (x) => p.evaluate((x) => { const d = new DataTransfer(), root = document.querySelector('.bringin'); d.items.add(new File(['a'], 'a.md')); root.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: x, clientY: 300, dataTransfer: d })); return document.querySelector('.bring-thread svg').innerHTML; }, x); const left = await over(200), right = await over(900); ok(left !== right && right === await over(903), 'it follows the file');
     await give('long.md', '# Three\n\n## One\n\n' + 'word '.repeat(400) + '\n\n## Two\n\n' + 'word '.repeat(100) + '\n\n## Three\n\n' + Array(40).fill('word '.repeat(5)).join('\n\n')); await drawn('.bring-long'); const [one, two, three] = await p.locator('.bring-long').evaluateAll((all) => all.map((x) => x.getBoundingClientRect().width)); ok(Math.abs(one / two - 4) < .1 && Math.abs(one / three - 2) < .1, `as long as their words: ${[one, two, three]}`);
     const kept = await p.locator('.bring-long').first().evaluateHandle((x) => x); await act(p, 1, 'Leave out'); ok(await kept.evaluate((x) => x.isConnected && !!x.querySelector('svg')), 'a line that has not changed is not drawn again'); await p.setViewportSize({ width: 1000, height: 800 }); await p.waitForFunction((was) => { const x = document.querySelector('.bring-long'), r = x.getBoundingClientRect().width; return r < was - 20 && x.querySelector('svg').getBBox().width <= r + 12; }, one);
+    equal(await p.evaluate(() => { const out = document.querySelector('.bring-piece.out'); return [getComputedStyle(out).opacity, getComputedStyle(out.querySelector('p')).opacity]; }), ['1', '0.42'], 'the table between two sheets is as it was');
+  }),
+  () => check('a chapter of one word has a line too, and the line where you cut goes along when the window changes', async () => {
+    const { p, give } = await open(); await give('short.md', '# Weir\n\n## One\n\n' + Array(12).fill('word '.repeat(60)).join('\n\n') + '\n\n## Two\n\nRain.\n'); await p.waitForFunction(() => document.querySelectorAll('.bring-long svg').length === 2);
+    const thin = await p.evaluate(async () => { const { themeOrder, setTheme } = await import('/ui/js/themes.js'), was = document.documentElement.dataset.theme, out = [], long = () => [...document.querySelectorAll('.bring-long svg')].at(-1); for (const id of themeOrder) { const before = long()?.innerHTML; await setTheme(id); const until = performance.now() + 4000; while (performance.now() < until && !(long() && long().innerHTML !== before && long().getBBox().width >= 3)) await new Promise((r) => setTimeout(r, 40)); if (id !== was && !(long()?.getBBox().width >= 3)) out.push(id); } await setTheme(was); return out; }); equal(thin, [], 'nothing under a chapter of one word');
+    await p.focus('.bring-text'); await p.keyboard.press('ArrowDown'); await p.waitForSelector('.bring-cut:not([hidden])'); const off = () => p.evaluate(() => { const m = document.querySelector('.bring-cut').getBoundingClientRect(), all = [...document.querySelectorAll('.bring-piece p')], i = all.findIndex((x) => x.getBoundingClientRect().top > m.top); return [Math.abs(m.width - all[i].getBoundingClientRect().width), Math.abs((m.top + m.bottom) / 2 - (all[i - 1].getBoundingClientRect().bottom + all[i].getBoundingClientRect().top) / 2)].every((x) => x < 2); });
+    ok(await off(), 'the line is not between two paragraphs'); await p.setViewportSize({ width: 900, height: 800 }); await waitForCondition(off, 'the line stays behind');
   }),
   () => check('a file that cannot be read says so, and changes nothing', async () => {
     const { p, give, names } = await open(); await give('100% draft.docx', 'not a document'); await p.waitForFunction(() => document.querySelector('.bring-said').textContent.includes('100% draft.docx could not be read')); await give('пусто.txt', '   '); await p.waitForFunction(() => document.querySelector('.bring-said').textContent.includes('пусто.txt'));
