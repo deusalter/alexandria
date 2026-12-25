@@ -682,7 +682,7 @@ const EXPLICIT_UNIT_MAP = {
   section: 'Section', stave: 'Stave', fytte: 'Fytte', discourse: 'Discourse', act: 'Act',
 };
 
-function parseExplicitChapterInfo(headingText) {
+function parseExplicitChapterInfo(headingText, inWords = false) {   // inWords: "CHAPTER ONE" counts too
   const s = collapseProseWhitespace(headingText || '').replace(/\s*\[\d+\]\s*$/, '').trim();
   if (!s) return null;
 
@@ -701,7 +701,7 @@ function parseExplicitChapterInfo(headingText) {
   }
 
   // "CHAPTER ONE", "Book the Second: The Golden Thread": its number stays the word it is.
-  m = s.match(/^(chapter|canto|book|letter|part|stave|fytte|discourse|act)\s+(the\s+)?(\p{L}+(?:[\s-]\p{L}+)?)\s*(?:$|[.:—–-]+\s*(.*)$)/iu);
+  m = inWords && s.match(/^(chapter|canto|book|letter|part|stave|fytte|discourse|act)\s+(the\s+)?(\p{L}+(?:[\s-]\p{L}+)?)\s*(?:$|[.:—–-]+\s*(.*)$)/iu);
   const counted = m && wordNumberToInt(m[3]);
   if (counted) {
     const unit = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase(), word = m[3][0].toUpperCase() + m[3].slice(1).toLowerCase();
@@ -987,7 +987,7 @@ function chaptersInPlainLines(docs, leadsTo) {
   const items = docs.flatMap((d) => d.docData.items), from = docs.flatMap(({ spineItem, docData }) => docData.items.map((_, i) => [spineItem.fullPath.toLowerCase(), i])); let lines = [];
   if (items.some((it) => it.kind === 'h' && parseExplicitChapterInfo(it.text))) return false;
   items.forEach((it, i) => {
-    const line = it.kind === 'p' && /^(?:chapter|letter|book|part|canto|stave)\s+(?:\d{1,3}|[ivxlc]+|[a-z]{3,9}(?:[- ][a-z]{3,5})?)\.?$/i.test(it.text.trim()) ? parseExplicitChapterInfo(it.text) : null;
+    const line = it.kind === 'p' && /^(?:chapter|letter|book|part|canto|stave)\s+(?:\d{1,3}|[ivxlc]+|[a-z]{3,9}(?:[- ][a-z]{3,5})?)\.?$/i.test(it.text.trim()) ? parseExplicitChapterInfo(it.text, true) : null;
     if (line) lines.push({ ...line, it, i, words: 0 }); else if (lines.length) lines.at(-1).words += countTextWords(it.text);
   });
   lines = lines.filter((l) => l.words >= 100); lines = lines.slice(Math.max(0, lines.findIndex((l) => l.number === 1)));
@@ -995,7 +995,7 @@ function chaptersInPlainLines(docs, leadsTo) {
   const led = lines.filter(({ i }) => { const [file, n] = from[i], ids = leadsTo(file); return ids && ((ids.has('') && n < 3 && lines.find((l) => from[l.i][0] === file).i === i) || [i - 2, i - 1, i].some((k) => from[k]?.[0] === file && (items[k].ids || []).some((id) => ids.has(id)))); }).length;
   if (led * 2 >= lines.length) return false;
   const between = [], names = lines.map(({ i }) => { const over = []; do i++; while (items[i]?.kind === 'break' && over.push(items[i])); const it = items[i]; between.push(...over); return it?.kind === 'p' && it.text.length <= 90 && [it.em, it.strong].some((all) => (all || []).some(([a, b]) => a === 0 && b >= it.text.length)) ? it : null; });
-  for (const { it } of lines) Object.assign(it, { kind: 'h', tag: 'h2', level: 2, begins: true });
+  for (const { it } of lines) Object.assign(it, { kind: 'h', tag: 'h2', level: 2, begins: true, plain: true });
   if (names.every(Boolean)) {
     for (const it of names) Object.assign(it, { kind: 'h', tag: 'h3', level: 3, em: [], strong: [], begins: false });
     if (between.length) for (const { docData } of docs) docData.items = docData.items.filter((it) => !between.includes(it));
@@ -1015,7 +1015,7 @@ function chaptersInBoldLines(docs, named) {
   if (found.length < 3 || found.length * 5 < long.length * 3) return false;
   for (const d of found) {
     const [title, under] = first(d);
-    Object.assign(title, { kind: 'h', tag: 'h2', level: 2, em: [], strong: [] });
+    Object.assign(title, { kind: 'h', tag: 'h2', level: 2, em: [], strong: [], plain: true });
     if (bold(under) && under !== first(d).at(-1)) Object.assign(under, { kind: 'h', tag: 'h3', level: 3, em: [], strong: [] });
   }
   return true;
@@ -1198,10 +1198,11 @@ function deriveChapterHeading(sec, fallbackIndex) {
   const cleanToc = /^(?:contents|table of contents)$/i.test(rawToc) || EDITIONS_RE.test(rawToc) ? '' : rawToc;
   let rawHeading = '';
   let explicit = null;
+  const infoOf = (text) => parseExplicitChapterInfo(text, Boolean(sec.heads[0]?.plain));   // where a plain line is the title, its name stands in the line below
 
   if (headings.length >= 2) {
     const bare = /^\d{1,3}$/.test(headings[0]) && Number(headings[0]);   // a number, and the title in the line below
-    const firstInfo = bare ? { unit: 'Chapter', number: bare, label: `Chapter ${bare}`, rest: '' } : parseExplicitChapterInfo(headings[0]);
+    const firstInfo = bare ? { unit: 'Chapter', number: bare, label: `Chapter ${bare}`, rest: '' } : infoOf(headings[0]);
     if (firstInfo && !firstInfo.rest) {
       explicit = {
         ...firstInfo,
@@ -1210,11 +1211,11 @@ function deriveChapterHeading(sec, fallbackIndex) {
       rawHeading = `${headings[0]} ${headings.slice(1).join(' ')}`;
     } else {
       rawHeading = headings.join(' — ');
-      explicit = parseExplicitChapterInfo(rawHeading) || parseExplicitChapterInfo(headings[0]);
+      explicit = infoOf(rawHeading) || infoOf(headings[0]);
     }
   } else if (headings.length === 1) {
     rawHeading = headings[0];
-    explicit = parseExplicitChapterInfo(rawHeading);
+    explicit = infoOf(rawHeading);
   }
 
   if (!explicit && cleanToc) {
