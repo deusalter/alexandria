@@ -47,6 +47,21 @@ await runner.check('about: Settings → About lists what the app is built with, 
     await page.keyboard.press('Escape'); assert.deepEqual(await open(), [], 'Esc does not close it'); assert.ok(await inSight(4), 'Esc does not lead back to its name'); assert.equal(await page.evaluate(() => location.hash), '#settings/about');
     await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.set-built details[open]'), null, { timeout: patient(10000) }); await page.keyboard.press('Enter');
     await page.waitForFunction(() => !document.querySelector('.set-built details[open]'), null, { timeout: patient(10000) });
+    // Esc closes it wherever the keyboard is: after a press on the words, and on another name. What lies over it closes first, and with nothing open Esc leaves.
+    const reading = () => page.waitForSelector('.set-built details[open] .set-notice p', { timeout: patient(10000) });
+    await rows.nth(4).press('Enter'); await reading(); await notice.locator('p').first().click(); await page.keyboard.press('Escape'); assert.deepEqual(await open(), [], 'after a press on its words Esc does not close it'); assert.ok(await inSight(4)); assert.equal(await page.evaluate(() => location.hash), '#settings/about');
+    await rows.nth(4).press('Enter'); await reading(); await page.keyboard.press('Tab'); assert.ok(!await inSight(4)); await page.evaluate(async () => (await import('/ui/js/hand.js')).hand.toggle(true)); await page.waitForSelector('#hand:not([hidden])');
+    const fits = () => page.evaluate(async () => {
+      const { themeOrder, wear } = await import('/ui/js/themes.js'), { theme, light } = document.documentElement.dataset, out = [], column = document.querySelector('.set-about');
+      for (const id of themeOrder) { wear(id, 'day'); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await document.fonts.ready; const right = column.getBoundingClientRect().right + 1;
+        for (const el of document.querySelectorAll('.set-title, .set-built summary')) { const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect(); if (b.right > right) out.push([id, el.textContent, (b.width / parseFloat(getComputedStyle(el).fontSize)).toFixed(2) + ' em', Math.round(b.right - right)].join(' ')); } }
+      wear(theme, light); return out;
+    });
+    assert.deepEqual(await fits(), [], 'beside the changes a word is cut off');
+    await page.keyboard.press('Escape'); await page.waitForSelector('#hand', { state: 'hidden' }); assert.equal((await open()).length, 1, 'Esc closes both at once'); await page.keyboard.press('Escape'); assert.deepEqual(await open(), []);
+    await rows.filter({ hasText: 'WordNet' }).first().press('Enter'); await reading(); await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; }); assert.deepEqual(await fits(), [], 'with letters twice as large a word is cut off');
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; }); await page.setViewportSize({ width: 600, height: 800 }); assert.deepEqual(await fits(), [], 'in a narrow window a word is cut off'); await page.setViewportSize({ width: 1280, height: 800 });
+    await page.keyboard.press('Escape'); assert.deepEqual(await open(), []); assert.equal(await page.evaluate(() => location.hash), '#settings/about'); await page.keyboard.press('Escape'); await page.waitForFunction(() => !location.hash.startsWith('#settings'), null, { timeout: patient(10000) });
   } finally {
     await browser.close();
     await server.stop();

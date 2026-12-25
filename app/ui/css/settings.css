@@ -12,7 +12,7 @@
 .set-agent .voice[data-agent=claude] { color: var(--v-claude, var(--p-claude)); font-family: var(--f-claude); }
 .set-agent .voice[data-agent=codex] { color: var(--v-codex, var(--p-codex)); font-family: var(--f-codex); }
 .set-agent .voice[data-agent=antigravity] { color: var(--v-antigravity, var(--p-antigravity)); font-family: var(--f-antigravity); }
-.set-title { margin: 0; font: var(--title-style) var(--title-weight) min(calc(156 * var(--u)), 13vw)/1.12 var(--f-display); letter-spacing: -.02em; }
+.set-about { container-type: inline-size; } .set-title { margin: 0; font: var(--title-style) var(--title-weight) min(calc(156 * var(--u)), 17cqi)/1.12 var(--f-display); letter-spacing: -.02em; }
 .set-title + .set-lines, .looks + .set-lines { margin-top: var(--s-4); }
 
 /* The themes stand side by side like books; the one that is on is open. */
@@ -53,12 +53,12 @@
 .page.settings > .scroller { margin-left: calc(var(--s-3) * -1); padding-left: var(--s-3); }
 .set-built { margin-top: var(--s-5); max-width: calc(980 * var(--u)); font-family: var(--f-text); } .set-built h2 { margin: 0 0 var(--s-2); font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); }
 .set-built details { display: inline; } .set-built details:not([open])::details-content { display: none; } /* else each would end its line */
-.set-built summary { display: inline-block; max-width: 100%; margin-right: var(--s-4); font-size: var(--t-4); line-height: calc(42 * var(--u)); white-space: nowrap; cursor: pointer; list-style: none; }
+.set-built summary { display: inline-block; max-width: 100%; margin-right: var(--s-4); font-size: var(--t-4); line-height: calc(42 * var(--u)); cursor: pointer; list-style: none; }
 .set-built .face { font-size: var(--t-6); line-height: calc(62 * var(--u)); font-size-adjust: .47; }
 .set-by { font: var(--t-2) var(--f-label); font-size-adjust: none; color: var(--ground-soft); } details:not([open]) > summary > .set-by { display: inline-block; width: 0; height: 0; overflow: hidden; } /* said, and seen once it is open */
 .set-built summary::-webkit-details-marker { display: none; }
 .set-built summary:hover { color: var(--accent-ink, var(--accent)); }
-.set-built details[open] > summary { color: var(--accent); }
+.set-built details[open] > summary { color: var(--accent-ink, var(--accent)); }
 .set-notice { font-family: var(--f-text); max-width: 68ch; padding: var(--s-3) 0 var(--s-4); line-height: 1.55; overflow-wrap: anywhere; }
 .set-notice p { white-space: pre-line; margin: 0 0 var(--s-3); }
 .set-about .set-what { padding: var(--s-2) 0; } .set-about .set-what > .word { flex: none; }

@@ -233,7 +233,6 @@ function builtWith() {
   fetch('/ui/THIRD-PARTY-LICENSES.json').then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then(({ parts, terms }) => {
     for (const part of parts) {
       const name = h('summary', faces.has(part.name) ? { class: 'face', style: { fontFamily: `"${part.name}", var(--f-text)` } } : null, [part.name, part.version].filter(Boolean).join(' '), h('span', { class: 'set-by' }, `, ${part.licence}`)), row = h('details', { name: 'built-with' }, name);
-      row.addEventListener('keydown', e => { if (e.key !== 'Escape' || !row.open) return; e.preventDefault(); e.stopPropagation(); row.open = false; name.focus(); name.scrollIntoView({ block: 'nearest' }); });
       row.addEventListener('toggle', () => {
         if (!row.open) return;
         name.scrollIntoView({ block: 'nearest' }); // a long one that closed above it takes it along
@@ -247,6 +246,12 @@ function builtWith() {
     }
   }).catch(() => list.remove()); // only a built app has the list
   return list;
+}
+
+/** Closes the notice you read, wherever the keyboard is meanwhile, and goes back to its name. False when none is open. */
+function closeNotice(host) {
+  const row = host.querySelector('.set-built details[open]'); if (!row) return false;
+  row.open = false; row.firstChild.focus(); row.firstChild.scrollIntoView({ block: 'nearest' }); return true;
 }
 
 /** New versions. The row shows what the window knows, so a download goes on when you leave and is here when you come back. */
@@ -302,5 +307,5 @@ export function mount(main, route, ctx) {
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on') };
+  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => closeNotice(host) };
 }
