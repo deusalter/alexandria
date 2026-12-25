@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// A book you have read to its end opens at its beginning, and is one you have read until you really read it again.
+// A book you have read to its end opens at its beginning, is one you have read until you really read it again, and gives way to the next one on the morning page.
 import { at, equal, kept, ok, openReader } from './helpers/reader.mjs';
 
-const BOOK = 'w-heart-of-darkness', T = 't-heart-of-darkness-', t = await openReader([BOOK]), { check } = t.runner;
+const BOOK = 'w-heart-of-darkness', T = 't-heart-of-darkness-', t = await openReader([BOOK, 'w-phaedrus']), { check } = t.runner;
 const go = (p, hash) => p.evaluate((h) => AX.go(h), hash), active = (p, n) => p.waitForFunction((id) => AX.state.page?.id === id, T + n), way = (p) => p.locator('.lib-go .primary');
 const shelf = async (p) => { await go(p, '#library/' + BOOK); await p.waitForSelector('.lib-go .primary'); return way(p).innerText(); }, place = (p) => p.evaluate((b) => AX.store.get('place.' + b, null), BOOK), status = (p) => p.evaluate((b) => ALEXANDRIA.get(b).status, BOOK);
 const toEnd = async (p) => { await go(p, '#reader/' + T + '3'); await active(p, 3); await p.keyboard.press('End'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.book >= .97, BOOK); };
@@ -13,6 +13,12 @@ await check('read to its end: Read again opens the beginning, leads back to the 
   equal(await shelf(p), 'Read again', 'the way in'); await way(p).click(); await start(p); await p.waitForSelector('.way-back'); equal(await p.textContent('.way-back'), 'Back to III', 'the way back');
   equal([await place(p), await shelf(p), await status(p)], [end, 'Read again', 'read'], 'after a look');
   await way(p).click(); await start(p); await p.click('.way-back'); await active(p, 3); await p.waitForFunction(() => !document.querySelector('.way-back')); ok((await at(p)).book >= .97, 'at the end again'); await p.close();
+});
+await check('the morning after the last page: the other book you are in stands on the page, or one you have not begun', async () => {
+  const stands = async (p) => { await p.evaluate(() => AX.store.set('morning', null)); await go(p, '#library'); await go(p, '#morning'); await p.waitForSelector('.morning.is-set .mn-reading .mn-of'); return p.locator('.mn-reading .mn-of').innerText(); };
+  const p = await t.page('#reader/' + T + '1'); ok(/Heart of Darkness/.test(await stands(p)), 'while you read it'); await toEnd(p); ok(/Phaedrus/.test(await stands(p)), 'not begun');
+  await go(p, '#reader/t-phaedrus-2'); await p.waitForFunction(() => AX.state.page?.id === 't-phaedrus-2'); await p.keyboard.press('PageDown'); await p.waitForFunction(() => AX.store.get('place.w-phaedrus', null)?.block); await go(p, '#reader/' + BOOK); await active(p, 3); await p.waitForFunction((t) => AX.store.get('last.reader', null) === t, T + '3');
+  ok(/Phaedrus/.test(await stands(p)), 'the one you are in'); await p.close();
 });
 await check('read on from the beginning: it is being read, and goes on where you stop, also after a new start', async () => {
   const p = await t.page('#library', { ready: '.lib-go .primary' }); await go(p, '#library/' + BOOK); equal(await way(p).innerText(), 'Read again', 'at a new start'); await way(p).click(); await start(p);

@@ -173,6 +173,13 @@ try {
     const { text } = await morningBrief(dir); assert.ok(text.includes(QUOTE) && /writing:[\s\S]*reading:/.test(text), 'asked for, and not there');
   });
 
+  await check('a book read to its end gives way to the one you are still in, and stands only when there is no other', async () => {
+    const { dir, put } = archive(), was = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), sea = { ...was['place.w-sea'], book: 1 };
+    put('state.json', { ...was, 'place.w-sea': sea }); let { text } = await morningBrief(dir); assert.match(text, /The Sea, A\. Writer/, 'the only one you opened');
+    put('state.json', { ...was, 'place.w-sea': sea, 'place.w-shore': { textId: 't-shore-1', block: 't-shore-1:1', at: 0, book: .4 } }); ({ text } = await morningBrief(dir)); assert.ok(/The Shore, B\. Writer/.test(text) && !/The Sea, A\. Writer/.test(text), text.slice(0, 600));
+    put('state.json', { ...was, 'place.w-sea': { ...sea, book: .5 }, 'place.w-shore': { textId: 't-shore-1', block: 't-shore-1:1', at: 0, book: .4 } }); ({ text } = await morningBrief(dir)); assert.match(text, /The Sea, A\. Writer/, 'the one you were last in');
+  });
+
   await check('of a book of scanned pages no words are sent until they have been read out of the pictures', async () => {
     const { dir, put } = archive(), meta = JSON.parse(fs.readFileSync(path.join(dir, 'books/w-sea/meta.json'), 'utf8')), told = async (more) => { put('books/w-sea/meta.json', { ...meta, ...more }); let all = ''; await composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { all += prompt; return 'nothing'; } }); return all; };
     let all = await told({ scanned: true }); assert.ok(!all.includes(QUOTE), 'what the app says of a scan is told as the book’s words'); assert.match(all, /reading:/, 'the book cannot stand on the page');
