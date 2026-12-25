@@ -24,6 +24,7 @@ const LEAST = -1; // how much of a thought a passage has to hold (weigh)
 const OF_A_BOOK = 600, OF_ALL_BOOKS = 40_000, OF_EACH = 60; // the best of a book; of so many books that this is too much, fewer, but never fewer than the last
 const OF_YOURS = 900, OF_MARKS = 300; // the newest
 const QUIET = 10_000; // ms since you last did something
+const POWER_AGAIN = 15 * 60_000; // ms before it asks again whether the computer is plugged in
 const SAVED = 15_000; // ms between two savings
 const PAUSE = 8; // ms at a time in the app's own process
 const OURS = new Set(['yours.json', 'shown.json']);
@@ -37,13 +38,15 @@ export function roomOf(archiveDir) {
   return rooms.get(key);
 }
 /** You type, turn a page, or look at a graph. */
-export const giveWay = (archiveDir) => { const room = rooms.get(path.resolve(archiveDir)); if (room) room.active = Date.now(); };
+export const giveWay = (archiveDir) => { const room = rooms.get(path.resolve(archiveDir)); if (room) { room.active = Date.now(); room.acted?.(); } };
 /** The app closes, or the archive. What was read since the last saving is read again another time. */
 export function stopReading(archiveDir) {
   const key = path.resolve(archiveDir), room = rooms.get(key);
   if (!room) return;
   room.stopped = true;
-  clearInterval(room.timer);
+  clearTimeout(room.timer);
+  room.follow?.();
+  room.acted?.();
   room.reader?.close();
   rooms.delete(key);
 }
@@ -172,7 +175,10 @@ async function quiet(room, quietFor) {
     const ms = room.active + quietFor - Date.now();
     if (ms > 0) await rest(ms);
     else if (isImporting(room.dir)) await rest(Math.max(50, quietFor / 5));
-    else if ((await getPowerStatus()).onBattery) await rest(60_000);
+    else if ((await getPowerStatus()).onBattery) {
+      // Until you do something again, and it was asked a while ago: nothing ticks meanwhile.
+      for (const asked = Date.now(); !room.stopped && Date.now() - asked < POWER_AGAIN;) await new Promise((r) => { room.acted = r; });
+    }
     else return;
   }
 }

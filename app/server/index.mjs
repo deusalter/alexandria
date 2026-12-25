@@ -359,7 +359,7 @@ export async function startServer({
   ensureBackupScheduler(resolvedArchiveDir);
   ensureDiscoveryScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
-  keepNear(resolvedArchiveDir);
+  keepNear(resolvedArchiveDir, archiveIndex);
   startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {

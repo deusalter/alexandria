@@ -197,7 +197,8 @@ function wireHead() {
     lastTypingPing = now;
     fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(looking ? { looking } : {}) }).catch(() => {});
   };
-  setInterval(() => { if (document.documentElement.dataset.surface === 'graph' && !document.hidden) noteTyping(null, true); }, 6000); // a graph moves by itself
+  // A graph moves by itself, and says so as long as it does (graphs/rest.js).
+  window.addEventListener('message', e => { if (e.data?.type === 'graph.moving' && e.origin === location.origin && document.documentElement.dataset.surface === 'graph') noteTyping(null, true); });
   document.addEventListener('input', noteTyping, true);
   for (const kind of ['wheel', 'pointerdown']) document.addEventListener(kind, noteTyping, { capture: true, passive: true }); // you read, or turn a page
   document.addEventListener('keydown', noteTyping, true);

@@ -143,8 +143,8 @@ try {
     await page.keyboard.press('ArrowRight'); await page.waitForFunction((x) => document.querySelector('.lf-words').innerText === x, say(7)); assert.deepEqual([...new Set(saw)], ['1|4', '7|10']);
   });
 
-  await runner.check('while a graph is on the screen the reading waits, and nothing else does', async () => {
-    const told = []; page.on('request', (r) => { if (r.url().endsWith('/activity')) told.push(r.postData()); }); await Promise.all([page.waitForRequest((r) => r.url().endsWith('/activity') && r.postData() === '{"looking":true}', { timeout: 15_000 }), page.evaluate(() => { location.hash = '#graph'; })]);
+  await runner.check('while a graph moves on the screen the reading waits, and nothing else does', async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' }); const told = []; page.on('request', (r) => { if (r.url().endsWith('/activity')) told.push(r.postData()); }); await Promise.all([page.waitForRequest((r) => r.url().endsWith('/activity') && r.postData() === '{"looking":true}', { timeout: 60_000 }), page.evaluate(() => { location.hash = '#graph'; })]);
     assert.equal((await call('POST', '/api/discoveries/activity', { looking: true })).lastActivityAt, null);
   });
 

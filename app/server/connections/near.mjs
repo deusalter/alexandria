@@ -172,12 +172,24 @@ export async function nearYours(archiveDir, { most = 8, wait = Infinity, patient
   return { pairs, more: late || Boolean(room.reading), late, byThought: Boolean(room.byThought), open: before ? { key: open, closed: await isClosed(before) } : null };
 }
 
-const NOW_AND_THEN = 5 * 60_000;
-/** While the app is open it looks by itself, so that what is new has been read before you ask. stopReading ends it. */
-export function keepNear(archiveDir) {
+const A_WHILE = 5 * 60_000;
+/** While the app is open it looks by itself, so that what is new has been read before you ask: a while after the start, and
+    after something was written or brought in (idx, the archive's index, says so). On a day with nothing new nothing runs.
+    stopReading ends it. */
+export function keepNear(archiveDir, idx, { after = A_WHILE } = {}) {
   const room = roomOf(archiveDir);
+  if (room.follow) return;
+  const look = async () => {
+    room.timer = null;
+    if (!sentenceModelPath(archiveDir)) return;
+    if (Date.now() - room.active < Math.min(30_000, after)) return soon();
+    await nearYours(archiveDir, { most: 0 });
+    // What was read meanwhile is set beside the rest, once.
+    if (room.reading && await room.reading && !room.stopped) await nearYours(archiveDir, { most: 0 });
+  };
+  const soon = () => { if (!room.stopped && !room.timer) room.timer = setTimeout(() => { look().catch(() => {}); }, after).unref(); };
+  idx.on('change', soon);
+  room.follow = () => idx.off('change', soon);
   room.active = Date.now();
-  if (room.timer) return;
-  room.timer = setInterval(() => { if (sentenceModelPath(archiveDir) && Date.now() - room.active > 30_000) nearYours(archiveDir, { most: 0 }).catch(() => {}); }, NOW_AND_THEN);
-  room.timer.unref();
+  soon();
 }
