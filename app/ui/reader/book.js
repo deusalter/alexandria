@@ -121,7 +121,9 @@ export function openBook(ctx, id) {
   const LONG = 230, INSIDE = /(?:[\p{L}\p{N},;]|\b(?:Mr|Mrs|Ms|Dr|St|Messrs|Mme|Mlle)\.)\s+$/u, SAYS_WHO = [/\b(?:is|was|named|called)\s+$/, /^,?\s(?:is|was|had been)\s(?:an?|the|my|his|her|their|our|one)\b/, /^,\s(?:an?|the|my|his|her|their|our|one|who)\b/];
   // Its sentence, or of a long one what stands around it, as [words, whether they are the name]; and how much it says: who it is, or something, or little.
   function telling(text, s, e) {
-    const [a, b] = around(text, s); let from = a, to = b;
+    let [a, b] = around(text, s); const said = /^[^“”]*”/.test(text.slice(a, b)) ? text.lastIndexOf('“', a) : -1, open = text.slice(a, b).lastIndexOf('“') > text.slice(a, b).lastIndexOf('”') ? text.indexOf('”', b) + 1 : 0;
+    if (said >= 0 && a - said < 120) a = said; if (open && open - b < 80) b = open;   // what somebody says has both its marks, if it is not long
+    let from = a, to = b;
     if (b - a > LONG) { from = Math.max(a, Math.min(s - 90, b - LONG)); to = Math.min(b, Math.max(from + LONG, e)); if (from > a) from = Math.min(s, text.indexOf(' ', from) + 1 || from); if (to < b) to = Math.max(e, text.lastIndexOf(' ', to)); }
     const plain = (x) => x.replace(/\s+/g, ' '), before = plain(text.slice(from, s)), after = plain(text.slice(e, to)).trimEnd();
     return { snippet: [[(from > a ? '…\u00a0' : '') + before, false], [text.slice(s, e), true], [after + (to < b ? '\u00a0…' : ''), false]], says: b - a > 24 && SAYS_WHO.some((re, i) => re.test(i ? after : before)) ? 2 : b - a > 45 ? 1 : 0 };

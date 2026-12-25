@@ -37,6 +37,7 @@ try {
     const met = await small([[`They saw ${'the long road and '.repeat(20)}there stood Ysolde de Winter with ${'a lamp and '.repeat(20)}nothing else.`, 'Here was de Winter.'], ['وصل سعيد إلى المدينة في المساء.']]);
     const [long] = met('Ysolde', 't2', 1).before; ok(line(long).length < 260 && line(long).startsWith('…') && line(long).endsWith('…') && line(long).includes('*Ysolde*'), line(long));
     equal(met('de Winter', 't2', 1).before.length, 2); equal(met('سعيد', 't2', 1), null);
+    const talk = await small([['“Hallo! Marit’s here,” said the boy. He ran. “Come in, Marit. Sit down.” She did.', 'Then came Marit.'], ['End.']]); equal(talk('Marit', 't2', 1).before.map(line), ['“Hallo! *Marit*’s here,” said the boy.', 'Then came *Marit*.'], 'speech begins where it begins');
     const said = [['Er sah das Haus und sah Klara, die im Haus stand.', 'Das Haus war leer.']]; equal([(await small(said, 'German'))('Haus', 't1', 2), !!(await small(said, 'Dutch'))('Klara', 't1', 2)], [null, true], 'in German every noun has a capital');
   });
 
