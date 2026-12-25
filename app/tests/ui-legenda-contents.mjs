@@ -8,8 +8,8 @@ const t = await openStudio(), check = t.runner.check, a = await t.archive();
 const LONG = [900, 100, 400, 25, 900, 225], word = 'stone ', chapters = LONG.map((n, i) => ({ title: ['The Road', 'Salt', 'A name long enough to go over more than one line of the list', 'Ash', 'Harbours', 'Home'][i], body: [word.repeat(n).trim() + '.'] }));
 const { work } = await importEpubApi(a.base, createSampleEpub({ title: 'A Long Walk', author: 'Ann Pell', chapters }), 'walk.epub');
 
-const open = async ({ light = 'day', size = [1280, 800], theme = 'legenda' } = {}) => {
-  const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] } })).newPage()); await p.goto(`${a.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#reader/${work.id}`);
+const open = async ({ light = 'day', size = [1280, 800], theme = 'legenda', more = {} } = {}) => {
+  const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${a.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#reader/${work.id}`);
   await p.waitForSelector('.reading-host .col, .reading-host .page'); await p.evaluate(() => document.fonts.ready); return p;
 };
 /** The list, opened when you have read so much of the book. */
@@ -46,6 +46,10 @@ await Promise.all([
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setLight('night')); await p.waitForFunction(() => document.documentElement.dataset.light === 'night'); await p.waitForTimeout(200); await fish(p); equal(await p.locator('.lg-bone').count(), LONG.length);
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant'); await p.waitForTimeout(300); equal(await p.locator('.lg-bone, .lg-fish').count(), 0);
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('legenda')); await fish(p); equal(await p.locator('.lg-bone').count(), LONG.length); await p.context().close();
+  }),
+  check('in forced colours the pen has the colour of the text', async () => {
+    const p = await open({ more: { forcedColors: 'active', colorScheme: 'dark' } }); await list(p, 0); await fish(p);
+    const [white, blue] = await p.evaluate(() => { const c = document.querySelector('.lg-bone canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let white = 0, blue = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { if (d[i] > 230 && d[i + 1] > 230) white++; if (d[i + 2] > d[i] + 60) blue++; } return [white, blue]; }); ok(white > 200 && !blue, `${white} white, ${blue} blue`); await p.context().close();
   }),
 ]);
 await t.finish();
