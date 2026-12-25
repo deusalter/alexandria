@@ -395,12 +395,23 @@ export function mount(host, route, ctx) {
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = { ...kept, was: true };
     p ||= { textId: id || book.chapters[0].id }; sought = p.sought || null;
     let coming = null; if (!flow.active) { const c = book.chapter(p.textId); scroller.append(coming = waiting(c.title || c.label, book.work.title)); }
+    const said = q && r.query.get('words'), gone = said && !p.was && await itsWords(p, said); if (said && (dead || asked !== mine)) { coming?.remove(); return false; }
     const there = await go(p, again); coming?.remove(); if (dead) return false;
     mine.coming = false; if (!there && asked === mine) asked = null; const now = flow.place(); if (!there) visit.failed();
     if (now) { at = now; const from = there && visit.arrived(now); if (from && !trail.length && book.chapter(from.textId)) trail = [{ textId: from.textId, block: from.block, at: from.at, to: now.textId }]; if (there && !id) trail = []; tellPlace(); } if (!there) return false;
     if (scan) { const b = flow.active.blocks.get(p.block)?.b; if (b?.kind === 'pdf-page') original.go(b.page); }
     if (p.flash && !light(p)) { const x = flow.active.items.right.find((i) => i.id === p.flash)?.el || flow.active.col.querySelector(`mark[data-a~="${CSS.escape(p.flash)}"]`) || flow.active.blocks.get(p.flash)?.el; x?.classList.add('flash'); }
+    if (gone) say('These words are not in the book any more.');
     aloud?.start(); wake(); return true;
+  }
+  // The book may have been read in again since its words were kept somewhere: they are looked for. True when they are gone; then you come to where they stood.
+  async function itsWords(p, words) {
+    try {
+      const { passage: x } = await ctx.api('POST', `/api/works/${encodeURIComponent(book.work.id)}/passage`, { block: p.block, start: p.start, quote: words });
+      if (!x || !book.chapter(x.textId)) { delete p.end; delete p.to; delete p.until; p.start = 0; return true; }
+      delete p.to; delete p.until; delete p.end; Object.assign(p, { textId: x.textId, block: x.block, start: x.start, ...(x.to ? { to: x.to, until: x.until } : { end: x.end }), flash: x.block, sought: [x.block, x.to || x.block] });
+    } catch { /* it opens where the address says */ }
+    return false;
   }
   // ---- scanned pages: reading the text, live page updates, and pointing at uncertain words ----
   let ocrPollTimer = 0, ocrSeq = 0, ocrAppliedDone = -1, ocrMode = null, ocrCountEl = null, ocrStopBtn = null, ocrStartBtn = null;

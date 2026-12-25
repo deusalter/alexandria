@@ -60,7 +60,7 @@ export function wordsOfBook(parts) {
     /** Words that begin in one paragraph and end in another, if they do so in one place only. */
     apart(quote) {
       const q = plainOf(quote), text = all.replaceAll(END, ' '), i = text.indexOf(q); if (!q || i < 0 || text.indexOf(q, i + 1) >= 0) return null;
-      const x = partAt(i); return { ...real(x, i - x.i, x.f.text.length - (i - x.i)), quote, apart: true };
+      const x = partAt(i), z = partAt(i + q.length - 1); return { ...real(x, i - x.i, x.f.text.length - (i - x.i)), quote, apart: true, to: z.id, until: real(z, 0, i + q.length - z.i).end };
     },
     /**
      * Where these words stand. here: the paragraph that they stood in. beside: around() of where they stood, if that is known.
@@ -112,7 +112,7 @@ function mendedIn(words, quote) {
  * Where a passage stands that was written down as { block, start, quote }, in a book that may have been read in again since.
  * blocks: a map of what its paragraphs say. moved: where they went. all: gives wordsOfBook() of the whole book.
  * { textId, target, start, end, quote }, with `mended` where the book says it in other words now, and `apart` where it goes on
- * in the next paragraph; null where it is no more.
+ * in the next paragraph, up to `until` in `to`; null where it is no more.
  */
 export function passageNow({ block, start, quote }, { blocks, moved = {}, all }) {
   const at = blocks.has(block) ? block : moved[block], here = blocks.get(at), of = (p) => ({ textId: here.textId, target: at, ...p });
@@ -121,5 +121,6 @@ export function passageNow({ block, start, quote }, { blocks, moved = {}, all })
     let best = -1; for (let i = here.words.indexOf(quote); i >= 0; i = here.words.indexOf(quote, i + 1)) if (best < 0 || Math.abs(i - start) < Math.abs(best - start)) best = i;
     if (best >= 0) return of({ start: best, end: best + quote.length, quote });
   }
-  const p = all().find(quote, at); if (!p.why) return p; const cut = p.why === 'gone' && all().apart(quote); if (cut) return cut; const now = here && p.why === 'gone' && mendedIn(here.words, quote); return now ? of({ ...now, mended: true }) : null;
+  const p = all().find(quote, at); if (!p.why && (p.target === at || wordsIn(plainOf(quote)).length > 2)) return p; // a word or two that stand somewhere else are others
+  const cut = p.why && all().apart(quote); if (cut) return cut; const now = here && p.why !== 'twice' && mendedIn(here.words, quote); return now ? of({ ...now, mended: true }) : null;
 }

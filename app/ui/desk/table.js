@@ -13,7 +13,7 @@ import { makeAsking } from './table-ask.js';
 const SIDE = { supports: 'for', contradicts: 'against' }, SPOKEN = { for: 'For', against: 'Against' };
 export const sideOf = (e) => SIDE[e.relation] || 'on';
 /** Where a passage stands in its book: its paragraph, and in it the very words. */
-export const inBook = (l) => '#reader/' + l.textId + (l.blockId ? '?at=' + encodeURIComponent(l.blockId) + (l.start != null && l.end != null ? `&start=${l.start}&end=${l.end}` + (l.endBlockId ? '&to=' + encodeURIComponent(l.endBlockId) : '') : '') : '');
+export const inBook = (l) => '#reader/' + l.textId + (l.blockId ? '?at=' + encodeURIComponent(l.blockId) + (l.start != null && l.end != null ? `&start=${l.start}&end=${l.end}` + (l.endBlockId ? '&to=' + encodeURIComponent(l.endBlockId) : '') + (l.quote ? '&words=' + encodeURIComponent(l.quote) : '') : '') : '');
 const waits = (e) => e.status === 'proposed', many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** The sentence of a passage that a word was found in. */
 export function sentenceAt(text, at) {

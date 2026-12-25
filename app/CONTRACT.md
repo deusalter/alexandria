@@ -146,6 +146,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/import/queue` | raw file bytes with `?name=` and optional `?in=` (a collection), or the headers `x-filename` and `x-collections`; or `{ path }` / `{ paths }` / `{ folder, collections?, recursive? }` | `202` with queued `{ item, items }` (or `{ collection, total, items }` for a folder) |
 | `POST /api/import/cancel-all` | optional `{ includeReading?, dismiss? }` | Cancels all waiting queue items (and drops cancelled entries in one write when `dismiss: true`); `{ cancelled, dismissed, items }` |
 | `POST /api/import/:id` | `{ action: 'cancel'\|'retry'\|'replace'\|'keep-both'\|'dismiss' }` | Acts on one queue item (`{ item }`, or `{ ok, id }` on dismiss) |
+| `POST /api/works/:id/passage` | `{ block, start?, quote }` | `{ passage }`: where words of this book that something keeps the place of stand now, `{ textId, block, start, end, to?, until?, mended? }` (`to` and `until` where they go on in the next paragraph, `mended` where the book says them otherwise), or null when they are gone or cannot be told from others. The Reader asks it for an address with `&words=` |
 | `GET /api/works/:id/cover` | | Cover image bytes for the work |
 | `PUT /api/works/:id/cover` | raw PNG, JPEG, or WebP bytes | Replaces work cover (moving any previous cover to `trash/covers/`), updates `{ file, width, height }` and `spineColor`; `{ work }` |
 | `DELETE /api/works/:id/cover` | | Moves work cover to `trash/covers/` and clears `cover`; `{ work }` |
