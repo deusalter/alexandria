@@ -6,8 +6,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 
 import { recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
-import { followNoteRules, formerNames, learnNoteRules } from '../server/notes/moved-outside.mjs';
-import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
+import { followNoteRules, formerNames, learnNoteRules, movedInApp, notesNow } from '../server/notes/moved-outside.mjs';
+import { setFoldersAgentAccess, updatePrivacyForMove } from '../server/notes/privacy.mjs';
 import { createFolder, moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
 import { check, drewOn, runChecks, TWO } from './helpers/former-names.mjs';
 
@@ -108,6 +108,51 @@ for (const [how, rel] of [['with its name', TWO[0]], ['with its name in other le
     assert.equal(await kept(await turnOf()), 1, 'a turn about the new page');
   });
 }
+for (const [how, step] of [['the clock is set back', -60_000], ['the clock stands still', 0]]) check(`moved while ${how}`, async (o) => {
+  for (const [name, text] of [['Alphawood', 'About the first garden. '], ['Betawood', 'About the second garden. ']]) { o.put(`Open/${name}.md`, text.repeat(5)); await setExclusion(o.dir, `note:Open/${name}.md`, true); }
+  const hidden = async (when, second = '…') => assert.equal(await o.read('Open/More.md'), `Kept [[…]], [[${second}]] and [[…]].`, when), clock = Date.now, at = clock() + 1000; let n = 0;
+  o.put('Open/More.md', 'Kept [[Zebra/Unwritten]], [[Tempwood]] and [[Betawood]].'); Date.now = () => at + step * n;
+  try {
+    for (const [from, to] of [['Shut', 'Zebra'], ['Zebra', 'Shut'], ['Open/Alphawood.md', 'Open/Tempwood.md'], ['Open/Betawood.md', 'Open/Alphawood.md'], ['Open/Tempwood.md', 'Open/Betawood.md']]) { n += 1; await inApp(o.dir, from, to); }
+    await hidden('there and back, and two that change places');
+    await inApp(o.dir, 'Open/Betawood.md', 'Open/Gamma.md'); n += 1; await inApp(o.dir, 'Open/Alphawood.md', 'Open/Betawood.md'); n += 1; await inApp(o.dir, 'Open/Betawood.md', 'Open/Delta.md');
+    await setExclusion(o.dir, 'note:Open/Gamma.md', false); assert.match(await o.read('Open/Gamma.md'), /first garden/); await hidden('one is opened, and the other had its name', 'Tempwood');
+  } finally { Date.now = clock; }
+});
+for (const when of ['before the note is moved', 'before its rule is moved']) check(`the names are learnt ${when}, and another program moves it on`, async (o) => {
+  const done = await movedInApp(o.dir, 'Shut', 'Zebra', true); if (/note/.test(when)) await learnNoteRules(o.dir);
+  fs.renameSync(o.at('Shut'), o.at('Zebra')); if (/rule/.test(when)) await learnNoteRules(o.dir);
+  await updatePrivacyForMove(o.dir, 'Shut', 'Zebra', true); await done();
+  fs.renameSync(o.at('Zebra'), o.at('Later')); await o.quiet('moved on'); await unread(o, 'Later/Deep/Quincewood.md', 'moved on');
+});
+check('another program lets a private note and an open one change places', async (o) => {
+  for (const name of ['Plain', 'Chosen']) {
+    const mine = `Open/${name}wood.md`, open = `Open/${name}.md`; o.put(mine, `The orchard of ${name}. `.repeat(6)); o.put(open, `Nothing to hide in ${name}. `.repeat(5)); await setExclusion(o.dir, `note:${mine}`, true);
+    if (name === 'Chosen') { await setExclusion(o.dir, `note:${open}`, true); await learnNoteRules(o.dir); await setExclusion(o.dir, `note:${open}`, false); await setAllowance(o.dir, `note:${open}`, true); }
+    assert.match(await o.read(open), /Nothing to hide/); await learnNoteRules(o.dir);
+    fs.renameSync(o.at(mine), o.at('x')); fs.renameSync(o.at(open), o.at(mine)); fs.renameSync(o.at('x'), o.at(open));
+    for (const rel of [mine, open]) assert.doesNotMatch(await o.read(rel), /orchard/, `${name}: ${rel}`);
+  }
+});
+check('rules about days are no reason to learn the names again', async (o) => {
+  const index = new EventEmitter(), { stop } = followNoteRules(o.dir, index), file = `${o.dir}/.alexandria/note-prints.json`, rest = () => new Promise((next) => setTimeout(next, 500));
+  await rest(); const before = fs.statSync(file).mtimeMs, now = await notesNow(o.dir);
+  for (const day of ['h-2026-05-01', 'h-2026-05-02']) { await setExclusion(o.dir, day, true); index.emit('notes-or-rules', 'privacy/exclusions.json'); }
+  await rest(); assert.deepEqual([fs.statSync(file).mtimeMs, await notesNow(o.dir)], [before, now]);
+  await setExclusion(o.dir, 'note:Open/Links.md', true); await rest(); assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).files['Open/Links.md']); await stop();
+});
+check('another program holds what was written down for a moment', async (o) => {
+  const hidden = await more(o); await inApp(o.dir, 'Shut', 'Later'); const read = fs.promises.readFile; let held = 0;
+  fs.promises.readFile = async (file, ...rest) => { if (String(file).startsWith(o.dir) && /note-prints/.test(file) && (held += 1) % 3) throw Object.assign(new Error('held'), { code: 'EBUSY' }); return read(file, ...rest); };
+  try { await hidden('held'); await o.quiet('held'); fs.renameSync(o.at('Later'), o.at('Last')); await hidden('moved on'); await o.quiet('moved on'); } finally { fs.promises.readFile = read; }
+  assert.ok(held > 3);
+});
+check('what was written down of the names is damaged', async (o) => {
+  await inApp(o.dir, 'Shut', 'Later'); const file = `${o.dir}/.alexandria/note-prints.json`, was = JSON.parse(fs.readFileSync(file, 'utf8'));
+  Object.assign(was.was, { 'Shut/None.md': [], 'Shut/Number.md': [[123, 1]], 'Shut/When.md': [['Later/When.md', 'then']], 'Shut/Null.md': null }); was.foldersWas.Old = [[]]; was.seen.push(7, null); was.folders.push({}); was.files['Later/None.md'] = null;
+  fs.writeFileSync(file, JSON.stringify(was)); await o.quiet('read again'); await inApp(o.dir, 'Later', 'Later still'); await o.quiet('moved again');
+  assert.doesNotMatch(JSON.stringify((({ was, foldersWas }) => [was, foldersWas])(JSON.parse(fs.readFileSync(file, 'utf8')))), /null|then|\[\]/);
+});
 check('a name with an accent, however it is written', async (o) => {
   const one = 'Verg\u00E9/\u00D6l.md', two = one.normalize('NFD');
   o.put(one, 'The olive press by the river. '.repeat(6)); assert.match(await o.read(one), /olive/);
