@@ -1885,6 +1885,12 @@ function trashManifestPath(archiveDir) {
   return safeResolve(archiveDir, 'trash', 'notes', 'manifest.jsonl');
 }
 
+/** Whether what a line of the list names lies in the folder of its own number. */
+function isInTrash(archiveDir, entry) {
+  const own = path.resolve(archiveDir, 'trash', 'notes', String(entry?.id)), at = path.resolve(archiveDir, 'trash', 'notes', String(entry?.trashRelPath));
+  return path.dirname(own) === path.resolve(archiveDir, 'trash', 'notes') && at.startsWith(own + path.sep);
+}
+
 async function readTrashEntries(archiveDir) {
   const mPath = trashManifestPath(archiveDir);
   let raw;
@@ -1898,7 +1904,8 @@ async function readTrashEntries(archiveDir) {
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
-      items.push(JSON.parse(line));
+      const entry = JSON.parse(line);
+      if (isInTrash(archiveDir, entry)) items.push(entry);
     } catch {}
   }
   return items;
