@@ -340,6 +340,19 @@ export function isFootnoteContainerNode(node) {
 // Takes a printed mark out of its line, with the space before it. Where the next word begins right after the mark
 // ("as [66]Tully", "as[66]Tully") one space stays, or two words would become one. Scripts written without spaces keep none.
 const WORD_WITH_SPACES_RE = /(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\p{N}]/u;
+/** Takes printed marks out of a text: what is said of its words, and where the other marks stand, moves with them. */
+export function withoutMarks(it, marks, all = marks) {
+  const moved = (ranges, from, n) => { for (const r of ranges || []) { if (r[1] <= from) continue; if (r[0] >= from + n) { r[0] -= n; r[1] -= n; } else { const gone = Math.min(r[1], from + n) - Math.max(r[0], from); r[0] = Math.min(r[0], from); r[1] = Math.max(r[0], r[1] - gone); } } };
+  for (const rem of [...marks].sort((a, b) => b.markerStart - a.markerStart)) {
+    const { text, delStart, delLen } = cutMarker(it.text, rem); it.text = text;
+    for (const k of ['em', 'strong', 'sc', 'ruby']) moved(it[k], delStart, delLen);
+    for (const other of all) {
+      if (other === rem) other.markerEnd = delStart;
+      else if (other.markerStart >= delStart + delLen) { other.markerStart -= delLen; other.markerEnd -= delLen; }
+      else if (other.markerStart > delStart) { other.markerStart = delStart; other.markerEnd = Math.max(delStart, other.markerEnd - delLen); }
+    }
+  }
+}
 export function cutMarker(text, { markerStart, markerEnd }) {
   // What began with its mark begins with its first word.
   if (!markerStart || text[markerStart - 1] === '\n') while (/[^\S\n]/.test(text[markerEnd] || '')) markerEnd++;
@@ -358,7 +371,8 @@ export function cutMarker(text, { markerStart, markerEnd }) {
 // Older books write their notes as plain paragraphs. What tells them from the text is that they are called: somewhere
 // before them a short mark, "66" or "[66]", is a link to them, and they begin with that same mark. All such links of the
 // files given to it, in reading order: `file#fragment` -> [{ mark, id, file, at, inText }]. `id` is where the call itself
-// can be found again, `file` and `at` where it stands, `inText` that words stand before it in its line.
+// can be found again, `file` and `at` where it stands, `inText` that words stand before it in its line, `raised` that it is
+// written as a note is called, above the line, in brackets or by its name: "from A to B" can lead to a list of letters.
 const CALL_RE = /<a\b([^>]*)>((?:(?!<\/?a\b)[\s\S]){0,160}?)<\/a\s*>/gi;
 const MARK_RE = /^[[(]?\s*(\d{1,5}[a-z]?|[*†‡§]{1,5}|[a-z])\s*[\])]?$/i;
 const LINE_START_RE = /^[\s\S]*<\/?(?:p|div|li|ul|ol|dl|dt|dd|h[1-6]|br|hr|table|tr|td|th|blockquote|pre|section|aside|body)\b[^>]*>/i;
@@ -376,7 +390,7 @@ export function collectNoteCalls(html, sourcePath = '', out = new Map()) {
     const key = `${to.targetPath.toLowerCase()}#${to.frag}`;
     if (!out.has(key)) out.set(key, []);
     const line = src.slice(Math.max(0, m.index - 400), m.index).replace(/^[^<>]*>/, '').replace(LINE_START_RE, '').replace(/<[^>]*>/g, '');
-    out.get(key).push({ mark, id: attr(m[1], 'id') || attr(m[1], 'name'), file, at: m.index, inText: /\p{L}/u.test(line) });
+    out.get(key).push({ mark, id: attr(m[1], 'id') || attr(m[1], 'name'), file, at: m.index, inText: /\p{L}/u.test(line), raised: /<sup\b/i.test(m[2]) || /<sup\b[^>]*>\s*$/i.test(src.slice(Math.max(0, m.index - 80), m.index)) || /^[[(*†‡§]/.test(said.trim()) || NOTE_NAME_RE.test([attr(m[1], 'class'), attr(m[1], 'epub:type'), attr(m[1], 'role')].join(' ')) });
   }
   return out;
 }
@@ -689,23 +703,46 @@ function getImageSrcFromNode(node, cssHints = null) {
 }
 
 // A first letter set in a block of its own, over the paragraph it begins (`<div class="initial"><img alt="O"></div>`
-// and then `<p>ld Roger…`), goes to the head of that paragraph: it is the first letter of its first word.
+// or `<div class="initial">O</div>` and then `<p>ld Roger…</p>`), goes to the head of that paragraph: it is the first letter of its first word.
 // times: how often a word stands in the book. twoWords: whether this letter is a word of its own before that one.
 function joinLoneInitial(block, next, cssHints, times, twoWords) {
   const words = (el) => { const first = el.children?.find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim())); return tagName(el) === 'p' || (tagName(el) === 'div' && !!first && (!isElement(first) || /^(?:span|i|em|b|strong|small|big|a)$/.test(tagName(first)))); };
   if (!['div', 'p'].includes(tagName(block)) || !next || !words(next)) return false;
   const inside = (block.children || []).filter((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
-  const letter = inside.length === 1 && isElement(inside[0]) ? inside[0] : null;
-  if (!letter) return false;
+  if (inside.length !== 1) return false;
+  let named = isDropcapNode(block, cssHints);
+  let letter = null;
+  let looseText = false;
+  if (inside[0].type === 'text') {
+    if (!named) return false;
+    const raw = collapseProseWhitespace(inside[0].data);
+    if (!/^[“"‘'«]?\p{Lu}$/u.test(raw)) return false;
+    looseText = true;
+    letter = { type: 'tag', name: 'span', attribs: { class: 'dropcap' }, children: [{ type: 'text', data: raw }] };
+  } else if (isElement(inside[0])) {
+    letter = inside[0];
+    if (isDropcapNode(letter, cssHints)) named = true;
+    // Unwrap up to two single-child wrappers (e.g. `<div class="initial"><span><img alt="O"/></span></div>`)
+    for (let depth = 0; depth < 2 && tagName(letter) !== 'img'; depth++) {
+      const kids = (letter.children || []).filter((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
+      if (kids.length === 1 && isElement(kids[0]) && /^(?:span|a|b|strong|em|i|div)$/.test(tagName(letter))) {
+        letter = kids[0];
+        if (isDropcapNode(letter, cssHints)) named = true;
+      } else {
+        break;
+      }
+    }
+  } else {
+    return false;
+  }
   const image = tagName(letter) === 'img';
-  const named = isDropcapNode(block, cssHints) || isDropcapNode(letter, cssHints);
   if (!named && !image) return false;
   const said = collapseProseWhitespace(image ? getAttr(letter, 'alt') : extractPlainTextSimple(letter));
   const rest = extractPlainTextSimple(next).replace(/^[\s“"‘'«]+/, '');
   if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\p{L}/u.test(rest)) return false;
-  // Any picture that is called by one letter is the first of a word, when the paragraph goes on in the middle of one.
-  // Of "T was" too, where the letter left is no word, and stands nowhere else or the book has "it".
-  if (!named && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(/^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
+  // Any picture that is called by one letter (or loose text in a block like `<div class="initial">B</div>`) is the first
+  // of a word only when the paragraph goes on in the middle of one (lowercase or ALL-CAPS), not a Title-Case label/section.
+  if ((!named || looseText) && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(!looseText && /^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
   // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
   if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
@@ -775,6 +812,9 @@ const readingText = (n) => n.type === 'text' ? n.data || '' : (n.children || [])
 // Note: Footnote marker text is KEPT in `text` with exact `[markerStart, markerEnd)` offsets,
 // so `epub.mjs` strips it ONLY when the reference actually resolves to a real footnote!
 
+const EAST_CORE_CP_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF01-\uFF60]$/u;
+const EAST_PUNCT_CP_RE = /^[“”‘’—―…]$/;
+
 // twoWords: whether a letter is a word of its own before the word after it, where that is known.
 function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = null } = {}) {
   if (!preserveBreaks) {
@@ -796,6 +836,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
     let pendingSpaceFlags = null;
     let spaceOutsideDropcap = false;
     let spaceBreaksLine = false;   // a source file's own line break after the letter, as often inside a word as not
+    let pendingLineBreak = false;  // any \r or \n seen in the pending whitespace run (for CJK wraps across inline tags)
+    let pendingFromBr = false;     // an explicit <br> break in the pending whitespace run (never collapsed in CJK)
 
     const pushChar = (ch, flags) => {
       const pos = out.length;
@@ -835,6 +877,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
           if (seenNonSpace) {
             pendingSpace = true;
+            if (seg.fromBr) pendingFromBr = true;
+            if (ch === '\n' || ch === '\r') pendingLineBreak = true;
             if (!seg.dropcap) {
               spaceOutsideDropcap = true;
               if (ch === '\n' || ch === '\r') spaceBreaksLine = true;
@@ -853,12 +897,24 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
             // Do not insert a spurious space right after a dropcap letter before the rest of the word
             // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
             // A letter that is a word of its own keeps the space the source has after it: "A wonderful", "I was".
-            // Where the source breaks its line there, the book's other words say whether it is one: "hope" is a word, "fter" is none.
-            const goesOn = spaceBreaksLine && twoWords ? /^[\p{L}’']+/u.exec(str.slice(i))?.[0] || '' : '';
-            const apart = !spaceBreaksLine || (goesOn !== '' && twoWords(out.at(-1), goesOn));
-            const itsOwnWord = spaceOutsideDropcap && apart && !dropcapDrawn && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
+            // Where the source breaks its line there, or the letter is a picture, the book's other words say whether it is one.
+            const wordAfter = twoWords ? /^[\p{L}’']+/u.exec(str.slice(i))?.[0] || '' : '';
+            const apart = dropcapDrawn
+              ? (wordAfter !== '' && twoWords(out.at(-1), wordAfter))
+              : (!spaceBreaksLine || (wordAfter !== '' && twoWords(out.at(-1), wordAfter)));
+            const itsOwnWord = spaceOutsideDropcap && apart && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
             const suppressAfterDropcap = !itsOwnWord && dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
-            if (!suppressAfterDropcap) {
+            // A source line break right next to an inline tag (<ruby>, <em>, <span>, <a>) between CJK characters adds no space,
+            // unless the author placed an explicit <br> break there.
+            let suppressEastWrap = false;
+            if (pendingLineBreak && !pendingFromBr && out.length > 0) {
+              const prevCp = out.length >= 2 && (out.charCodeAt(out.length - 1) & 0xfc00) === 0xdc00 ? out.slice(-2) : out.slice(-1);
+              const nextCp = String.fromCodePoint(str.codePointAt(i));
+              suppressEastWrap =
+                (EAST_CORE_CP_RE.test(prevCp) && (EAST_CORE_CP_RE.test(nextCp) || EAST_PUNCT_CP_RE.test(nextCp))) ||
+                (EAST_PUNCT_CP_RE.test(prevCp) && EAST_CORE_CP_RE.test(nextCp));
+            }
+            if (!suppressAfterDropcap && !suppressEastWrap) {
               pushChar(' ', {
                 em: pendingSpaceFlags.em && seg.em,
                 strong: pendingSpaceFlags.strong && seg.strong,
@@ -870,6 +926,8 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
             pendingSpaceFlags = null;
             spaceOutsideDropcap = false;
             spaceBreaksLine = false;
+            pendingLineBreak = false;
+            pendingFromBr = false;
           }
           seenNonSpace = true;
           pushChar(ch, seg);
@@ -1065,6 +1123,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
     if (
       classes.includes('pagenum') ||
       classes.includes('pagebreak') ||
+      classes.includes('tei-pb') ||
       classes.includes('x-ebookmaker-pageno') ||
       epubTypes.includes('pagebreak') ||
       role === 'doc-pagebreak'
@@ -1080,7 +1139,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       if (preserveBreaks) {
         segments.push({ lineBreak: true, indent: state.indent });
       } else {
-        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: 0 });
+        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: 0, fromBr: true });
       }
       return;
     }
@@ -1342,7 +1401,9 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
   const first = rawParas[0];
   const calledBy = called ? markAtStart(fnNode, first.text, called) : null;
   let m = first.text.match(/^(\*+|†|‡|§|\[\d+\]|\[\*+\]|\(\d+\)|Footnote\s+\d+:?|\d+[.)])\s+([\s\S]+)$/i);
-  if (calledBy) {
+  if (fnNode.noteMark) {   // it stood as a term before it
+    mark = fnNode.noteMark;
+  } else if (calledBy) {
     mark = called;
     rawParas[0] = cutFront(first, calledBy.length);
     if (!rawParas[0].text && rawParas.length > 1) rawParas.shift();
@@ -1389,6 +1450,9 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     }
   }
 
+  // The way back to the text, "(return)" before the words of a note, is the file's and not the book's.
+  const back = /^\(\s*return\s*\)\s*/i.exec(rawParas[0]?.text || '');
+  if (back) rawParas[0] = cutFront(rawParas[0], back[0].length);
   const cleaned = rawParas.filter((p) => p.text.length > 0);
   if (!cleaned.length) return null;
 
@@ -1648,6 +1712,94 @@ function anchorLedTo(node) {
   return '';
 }
 
+// ---------- Files that name nothing ----------
+
+function adopt(parent, kids) {
+  kids.forEach((k, i) => { k.parent = parent; k.prev = kids[i - 1] || null; k.next = kids[i + 1] || null; });
+  parent.children = kids;
+}
+function made(like, name, kids, attribs = {}) {
+  const el = { ...like, name, attribs, children: [] };
+  adopt(el, kids);
+  return el;
+}
+const isBlank = (n) => (n.type === 'text' ? !/[^\s\u00a0]/.test(n.data || '') : n.type === 'comment');
+const pushedIn = (n) => n.type === 'text' && /^\s*\u00a0[\s\u00a0]+[^\s\u00a0]/.test(n.data || '');   // it begins with hard spaces, as with a tab
+
+const heard = (n) => (n.like ? n.nodes.some(heard) : n.type === 'text' ? !isBlank(n) : isElement(n) && (tagName(n) === 'img' || (n.children || []).some(heard)));
+const breaksIn = (n) => (n.like ? n.nodes.some(breaksIn) : isElement(n) && (tagName(n) === 'br' || (n.children || []).some(breaksIn)));
+/** What stands in a heap of text, parted where a line is left empty: [nodes]. An element that is parted itself is in it as { like, nodes, attribs }. */
+function heaps(kids, indents) {
+  const out = []; let run = [], breaks = [];
+  const flush = () => { if (run.length) out.push(run); run = []; breaks = []; };
+  for (const k of kids) {
+    const tag = isElement(k) ? tagName(k) : '';
+    if (tag === 'br' || (breaks.length && isBlank(k))) { breaks.push(k); continue; }
+    const lines = breaks.filter((b) => isElement(b)).length;
+    if (lines > 1 || (lines && indents && pushedIn(k))) flush(); else run.push(...breaks);
+    breaks = [];
+    const inner = tag && !hasBlockDescendant(k) && /^(?:span|font|b|i|em|strong|big|small|a)$/.test(tag) ? heaps(k.children || [], indents) : [];
+    if (inner.length < 2) { run.push(k); continue; }
+    inner.forEach((nodes, i) => { const { id, ...rest } = k.attribs || {}; if (i) flush(); run.push({ like: k, nodes, attribs: i ? rest : k.attribs }); });
+  }
+  flush();
+  // An anchor by itself, or the white between two elements, is no paragraph: it stays with the words after it.
+  const said = []; let quiet = [];
+  for (const nodes of out) if (nodes.some(heard)) { said.push([...quiet, ...nodes]); quiet = []; } else quiet.push(...nodes);
+  if (quiet.length && said.length) said.at(-1).push(...quiet);
+  return said;
+}
+/** Where a file parts its paragraphs with empty lines, or pushes them in with hard spaces, in one heap of text, each is a
+ *  paragraph. The lines of a poem stay together, a note (`notes`: those that were found) stays one, and a table as it is.
+ *  Gives back what it has parted. */
+function partHeaps(node, cssHints, notes, out = []) {
+  if (notes.has(node) || isVerseElement(node) || isFootnoteContainerNode(node) || isFootnotesWrapperNode(node) || tagName(node) === 'table') return out;
+  if (/^(?:p|div|section|article|center|blockquote|body)$/.test(tagName(node)) && countElements(node, (el) => tagName(el) === 'br')) {
+    const own = (node.children || []).some((k) => isElement(k) && BLOCK_DESCENDANT_TAGS.has(tagName(k))), verse = !own && looksLikeVerseParagraph(node, cssHints);
+    const parts = [];   // blocks as they are, and what stands between two of them
+    for (const k of node.children || []) if (isElement(k) && BLOCK_DESCENDANT_TAGS.has(tagName(k))) parts.push({ raw: [k] }); else { if (!parts.at(-1)?.open) parts.push({ raw: [], open: true }); parts.at(-1).raw.push(k); }
+    for (const p of parts) p.runs = p.open ? heaps(p.raw, !verse) : [];
+    // Lines that stand loose between two blocks are a paragraph of lines, as they would be in one of their own.
+    const lines = (run) => { const at = run.findIndex(breaksIn); return at >= 0 && run.slice(0, at + 1).some(heard) && run.slice(at).some(heard); };
+    for (const p of parts) p.apart = p.runs.length > 1 || (own && tagName(node) !== 'p' && p.runs.length === 1 && lines(p.runs[0]));
+    const parted = parts.some((p) => p.apart), stanzas = verse && parts.some((p) => p.runs.some((run) => run.some(breaksIn)));
+    if (parted && !stanzas) {
+      const { id, ...like } = node.attribs || {}, real = (n) => (n.like ? made(n.like, n.like.name, n.nodes.map(real), n.attribs) : n);
+      adopt(node, parts.flatMap((p) => (p.apart ? p.runs.map((run) => made(node, 'p', run.map(real), tagName(node) === 'p' ? like : {})) : p.raw)));
+      if (tagName(node) === 'p') node.name = 'div';
+      out.push(node);
+    }
+  }
+  for (const k of node.children || []) if (isElement(k) && !FORBIDDEN_TAGS.has(tagName(k))) partHeaps(k, cssHints, notes, out);
+  return out;
+}
+
+const NOTE_TERM_RE = /^[[(]?\s*(\d{1,5}[a-z]?|[*†‡§]{1,5}|[a-z])\s*[\])]?[.:]?$/i;
+/** Notes that stand in a list of terms, their mark as the term and their words as what it means, are a list of notes. Where
+ *  nothing around the list says that they are, the links to it have to: each is written as a note is called, or can be gone
+ *  back to from there. A list that says what A, B and x stand for is none, whatever leads to it. */
+function notesAmongTerms(node, callsOf, within = false) {
+  for (const el of node.children || []) {
+    if (!isElement(el) || FORBIDDEN_TAGS.has(tagName(el))) continue;
+    const here = within || isFootnotesWrapperNode(el);
+    if (tagName(el) !== 'dl') { notesAmongTerms(el, callsOf, here); continue; }
+    const kids = (el.children || []).filter(isElement), terms = kids.filter((k) => tagName(k) === 'dt');
+    if (!terms.length || kids[0] !== terms[0] || kids.some((k, i) => !/^d[td]$/.test(tagName(k)) || (tagName(k) === 'dt' && (!NOTE_TERM_RE.test(extractPlainTextSimple(k).trim()) || !kids[i + 1] || tagName(kids[i + 1]) !== 'dd')))) continue;
+    const calls = here ? [] : terms.flatMap((k) => [...collectAnchorIds(k)].flatMap((id) => callsOf(id).map((c) => c.raised || NOTE_NAME_RE.test(id) || (c.id && leadsBack(el, c.id)))));
+    if (!here && !(calls.length && calls.every(Boolean))) continue;
+    const notes = [];
+    for (const k of kids) {
+      if (tagName(k) === 'dt') { notes.push(made(k, 'li', [], { ...k.attribs })); notes.at(-1).term = k; continue; }
+      const li = notes.at(-1), first = !li.children.length;   // the names its mark had stay with the note
+      const names = first ? [...collectAnchorIds(li.term)].filter((id) => id !== getAttr(li, 'id').trim()).map((id) => made(li.term, 'a', [], { id })) : [];
+      adopt(li, [...li.children, ...names, made(k, 'div', k.children || [], k.attribs)]);
+    }
+    for (const li of notes) { li.noteMark = NOTE_TERM_RE.exec(extractPlainTextSimple(li.term).trim())[1]; li.attribs.class = `${getAttr(li, 'class')} footnote`.trim(); delete li.term; }
+    adopt(el, notes);
+    el.name = 'ol'; if (!here) el.attribs = { ...el.attribs, class: `${getAttr(el, 'class')} footnotes`.trim() };
+  }
+}
+
 // ---------- Main HTML/XHTML Document Extractor ----------
 
 export function extractHtmlDocument(html, {
@@ -1708,6 +1860,8 @@ export function extractHtmlDocument(html, {
   // language. Where both could be, "ALONG" and "A LONG", nothing is changed.
   const twoWords = (letter, word) => /^[AIOÀY]$/u.test(letter) && times(word) > 1 && !times(letter + word) && !isWord((letter + word).toLowerCase());
 
+  notesAmongTerms({ children: [body] }, (id) => noteCalls.get(`${sourcePath.toLowerCase()}#${id}`) || []);
+
   // Step 1: Collect all footnote nodes (carrying preceding empty anchor IDs like `<p><a id="linknote-1"/></p>`!)
   const footnoteNodeSet = new Set();
   const footnoteByNode = new Map();
@@ -1721,6 +1875,7 @@ export function extractHtmlDocument(html, {
       const fnChars = entry.paragraphs.reduce((sum, p) => sum + p.length, 0);
       chargeBudget(entry.paragraphs.length, fnChars);
       entry.domOrder = ++domCounter;
+      if (node.noteMark) entry.called = true;   // its mark is known, so it can be taken out of the text whatever it is, "a" or "1a"
       footnoteEntries.push(entry);
       footnoteByNode.set(node, entry);
       for (const aid of entry.allIds) {
@@ -1777,6 +1932,7 @@ export function extractHtmlDocument(html, {
         continue;
       }
       if (!isElement(ch)) continue;
+      if (footnoteNodeSet.has(ch) && !taken.has(ch)) { pendingAnchorIds = []; trailing = namesAfter.get(ch) || []; continue; }   // found the first time
       const tag = tagName(ch);
       if (FORBIDDEN_TAGS.has(tag) || isPgBoilerplateNode(ch)) {
         pendingAnchorIds = [];
@@ -1883,6 +2039,8 @@ export function extractHtmlDocument(html, {
   } else {
     collectFootnotesInChildren(body);
   }
+  // Only now, so that a note of several paragraphs is one. In a heap of text there can be notes too, each now by itself.
+  for (const heap of partHeaps(body, mergedCss, footnoteNodeSet)) collectFootnotesInChildren(heap);
 
   // Step 2: Walk DOM in document order
   const items = [];
@@ -2595,7 +2753,7 @@ export function extractHtmlDocument(html, {
 
     for (const ch of node.children || []) {
       if (ch.type === 'text') {
-        if (ch.data && ch.data.trim()) looseInline.push(ch);
+        if (ch.data && (ch.data.trim() || looseInline.length)) looseInline.push(ch);   // the space between two words that are set apart is kept
         continue;
       }
       if (!isElement(ch)) continue;
@@ -2688,7 +2846,7 @@ export function extractHtmlDocument(html, {
         ruby: rich.ruby,
         ids,
         fnHrefs,
-        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true, to: anchorLedTo(node) } : {}),
+        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true, sinceContents: true, to: anchorLedTo(node) } : {}),
         ...(headingCap && (headingImgs.length || leftOut) ? { captioned: true } : {}),
       }, node, curDir, curLang);
     }
@@ -2716,7 +2874,7 @@ export function extractHtmlDocument(html, {
       };
       for (const ch of n.children) {
         if (ch.type === 'text') {
-          if (ch.data && ch.data.trim()) loose.push(ch);
+          if (ch.data && (ch.data.trim() || loose.length)) loose.push(ch);
           continue;
         }
         if (!isElement(ch)) continue;
@@ -3111,6 +3269,7 @@ export function extractHtmlDocument(html, {
         cssHints: mergedCss,
         sourcePath,
         resolveImage,
+        twoWords,
       });
       if (!rich.text) continue;
       if (isPgLicenseText(rich.text)) {
@@ -3151,8 +3310,20 @@ export function extractHtmlDocument(html, {
       if (!isElement(ch)) continue;
       const t = tagName(ch);
       if (FORBIDDEN_TAGS.has(t)) continue;
-      // What follows it at once: words standing between would be the ones it begins.
-      const after = container.children.slice(at + 1).find((c) => c.type !== 'comment' && !(c.type === 'text' && !c.data.trim()));
+      // What follows it at once: words standing between would be the ones it begins,
+      // but empty anchors and page-number markers do not stand in the way.
+      const isSkipBetween = (c) => {
+        if (c.type === 'comment' || (c.type === 'text' && !c.data.trim())) return true;
+        if (!isElement(c)) return false;
+        const cls = getClasses(c);
+        const ep = getEpubType(c);
+        const r = getAttr(c, 'role').trim().toLowerCase();
+        if (cls.includes('pagenum') || cls.includes('pagebreak') || cls.includes('x-ebookmaker-pageno') || ep.includes('pagebreak') || r === 'doc-pagebreak') {
+          return !hasBlockDescendant(c, footnoteNodeSet) && collapseProseWhitespace(extractPlainTextSimple(c)).length <= 16;
+        }
+        return !containsNonDropcapImage(c) && !countElements(c, (el) => tagName(el) === 'img' || tagName(el) === 'svg' || tagName(el) === 'hr') && !collapseProseWhitespace(extractPlainTextSimple(c)) && collectAnchorIds(c).size > 0;
+      };
+      const after = container.children.slice(at + 1).find((c) => !isSkipBetween(c));
       const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
       if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss, times, twoWords)) {
         flushInline();
@@ -3302,7 +3473,7 @@ export function extractHtmlDocument(html, {
       if (tbl.block) {
         const ids = flushPendingIds(collectAnchorIds(node));
         const isLinkOnly = isInternalLinkOnlyNode(node, Infinity, 0.5);   // the contents of many books are a table
-        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true, links: countElements(node, (el) => tagName(el) === 'a') } : {}) }, node, nextDir, nextLang);
+        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true, sinceContents: true, links: countElements(node, (el) => tagName(el) === 'a') } : {}) }, node, nextDir, nextLang);
         return;
       }
       // tbl.unwrap -> walk children

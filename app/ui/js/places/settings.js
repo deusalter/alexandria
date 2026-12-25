@@ -6,7 +6,7 @@ import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
-import { choice, markChoice, roam, toast } from '../pieces.js';
+import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
@@ -86,14 +86,14 @@ function agents(host) {
   wide('While you write', writing);
   wide('Discoveries', discoveries);
   const closed = wide('Private', at => mayRead(at, () => readsAgain(own)));
-  wide('Sent', sent);
+  const went = wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
   api('GET', '/api/agents').then(found => {
     const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
     rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; });
     ownWindows(own, rows);
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
-  return closed.stop;
+  return () => { closed.stop(); went.stop(); };
 }
 
 // ---------- archive ----------
@@ -302,6 +302,7 @@ export function mount(main, route, ctx) {
   main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
   const under = () => handLine(nav.querySelector('.on'), id), unlined = on('theme', under); under();
   const stop = draw(host);
+  if (['archive', 'backup', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });

@@ -1197,15 +1197,6 @@ export function validateDirectives(list, options = {}) {
 
     // 7. Validate each key in d.params.
     const rawParams = isPlainObject(d.params) ? Object.assign({}, d.params) : {};
-    if (
-      isShell &&
-      verb === 'list.arrange' &&
-      isPlainObject(cleanTarget) &&
-      cleanTarget.surface === 'agent-memory' &&
-      rawParams.agent === 'claude-code'
-    ) {
-      rawParams.agent = 'claude';
-    }
 
     const incomingKeys = Object.keys(rawParams);
     const cleanParams = {};

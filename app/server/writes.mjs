@@ -23,11 +23,12 @@ import {
 import { getActiveArchiveIndex } from './archive.mjs';
 import { idBeside, noteIds } from './note-ids.mjs';
 import { formerFiles } from './manuscripts/former-files.mjs';
-import { lastNumberIn } from './manuscripts/paths.mjs';
+import { chapterNameBeside, fileOwners, lastNumberIn, numberInName } from './manuscripts/paths.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
+import { wordsIn } from '../ui/studio/count.js';
 import { getExclusions, matchExclusion, takenEntryIds } from './memory/privacy.mjs';
 import { areDeeds, laid } from '../ui/js/laid.js';
 
@@ -749,7 +750,8 @@ export async function createManuscript(archiveDir, body) {
   });
 }
 
-async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile) {
+/** `anothers` says of a file whether it belongs to another chapter. */
+async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile, anothers) {
   if (oldFile) {
     const oldPath = safeResolve(msDir, oldFile);
     try {
@@ -784,8 +786,7 @@ async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile) {
     .map((e) => e.name)
     .sort();
   for (const name of mdFiles) {
-    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(name);
-    if (m && parseInt(m[1], 10) === chNum) {
+    if (numberInName(name) === chNum && !anothers(name)) {
       const candidatePath = safeResolve(msDir, name);
       try {
         const text = await fs.readFile(candidatePath, 'utf8');
@@ -870,15 +871,18 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
           ? existing.title
           : `Chapter ${chNum}`;
 
-    const newFile = `${nn}-${slugify(title, 'chapter')}.md`;
+    const owners = fileOwners(chapters), theirs = (name) => owners.another(name, chNum), anothers = (name) => owners.anothers(name, chNum);
     const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
+    const wanted = `${nn}-${slugify(title, 'chapter')}.md`;
+    const newFile = theirs(wanted) ? await chapterNameBeside(msDir, wanted, oldFile, { theirs }) : wanted;
     const chapterPath = safeResolve(msDir, newFile);
 
     const { existingPath, existingFile, currentText: currentDiskText } = await readExistingChapterOnDisk(
       msDir,
       chNum,
       oldFile,
-      newFile
+      newFile,
+      anothers
     );
     const currentRevision = currentDiskText !== null ? contentRevision(currentDiskText) : null;
 
@@ -905,7 +909,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     }
 
     const newRevision = contentRevision(body.text);
-    const words = wordCount(body.text);
+    const words = wordsIn(body.text);
     const chapterEntry = {
       ...(existing || {}),
       id: chId,
@@ -949,7 +953,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
 
       const beforeWriteRename = checkRevision
         ? async () => {
-            const latest = await readExistingChapterOnDisk(msDir, chNum, oldFile, newFile);
+            const latest = await readExistingChapterOnDisk(msDir, chNum, oldFile, newFile, anothers);
             const latestRev = latest.currentText !== null ? contentRevision(latest.currentText) : null;
             if (expectedRev !== latestRev) {
               throw conflictError(latestRev, latest.currentText);
