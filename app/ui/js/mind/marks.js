@@ -5,8 +5,12 @@ import { fold, holds, marked, seek, termsOf } from '../match.js';
 /** Every place you marked, with your note or without one, the newest first. */
 export const allMarks = () => A.annotations.filter(a => a.date && (a.quote || a.note)).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
 
-const own = new WeakMap(); // what each says, as it is compared
-const said = a => own.get(a) || own.set(a, fold((a.note || '') + ' \n ' + (a.quote || ''))).get(a);
+const own = new WeakMap(); // what each says, as it is compared: a note you change stays the same object
+function said(a) {
+  let had = own.get(a);
+  if (!had || had.note !== a.note || had.quote !== a.quote) own.set(a, (had = { note: a.note, quote: a.quote, text: fold((a.note || '') + ' \n ' + (a.quote || '')) }));
+  return had.text;
+}
 /** Whether a mark is meant by these words: each stands in it, in your note or in the book's words. The book's name and its
     author's find all that you marked there; beside other words they, and the name of the chapter, count too. */
 export function finder(typed) {

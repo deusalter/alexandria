@@ -32,6 +32,10 @@ await check('you go to a mark and come back: what you looked for and where you w
   await p.locator('.db-quote').nth(6).click(); await p.waitForSelector('.book .blk'); await p.evaluate(() => history.back()); await p.waitForFunction((top) => Math.abs((document.querySelector('.db')?.scrollTop ?? -99) - top) < 4, top);
   await find(p, 'fear face'); await many(p, 1); await p.click('.db-quote'); await p.waitForSelector('.book .blk'); await p.evaluate(() => history.back()); await many(p, 1); equal(await p.inputValue('.nc-find'), 'fear face', 'what you looked for'); await p.close();
 });
+await check('a note you change is found by its new words, and no longer by the old', async () => {
+  const p = await t.page('#human-memory/marks', { ready: '.db-note' }), say = (note) => p.evaluate(async ([id, note]) => { const { changeNote } = await import('/ui/js/notes.js'); await changeNote(id, { note, rev: ALEXANDRIA.get(id).rev }); }, [moby[12].id, note]);
+  await find(p, 'asleep'); await many(p, 1); await say('He dreams at the helm'); await find(p, 'helm'); await many(p, 1); await find(p, 'asleep'); await many(p, 0); await say('He steers asleep'); await find(p, 'steers'); await many(p, 1); await p.close();
+});
 await check('elsewhere in Notes, Find has your marks too, and leads to all of them when there are many', async () => {
   const p = await t.page('#human-memory', { ready: '.nc-find' }), M1 = await name(p, MOBY); await find(p, 'steers asleep'); await p.waitForSelector('.nc-mark'); equal(await p.locator('.nc-mark').evaluateAll((all) => all.map((a) => [...a.children].map((x) => x.textContent))), [[M1, 'He steers asleep']], 'your note');
   await p.click('.nc-mark'); await p.waitForFunction((id) => location.hash.startsWith('#reader/' + id), M + 96); await p.evaluate(() => history.back()); await p.waitForSelector('.nc-mark');
