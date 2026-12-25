@@ -378,7 +378,8 @@ try {
   await runner.check('a folder in a manuscript that agents may read is still a part of it, and so is one you send there', async () => {
     await lookAt();
     await hold('Life');
-    await send('Life', 'Studio');
+    await page.click('.nb-hand [data-key=to]');
+    await page.click('.mind-menu >> text="Studio"');
     await stands('Attic,Life / Daily,Life', 'the manuscript');
     await hold('Life');
     await page.keyboard.press('Enter');
