@@ -1071,20 +1071,6 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
   return { status: 'new', prev: null };
 }
 
-/** What stands in a source that could not be read, before the name of its file. */
-export const NO_WORDS = 'Source file imported verbatim: ';
-
-export async function isWordless(archiveDir, id) {
-  const text = await readJsonIfExists(safeResolve(archiveDir, 'books', id, 'text', '001.json'), null).catch(() => null);
-  return text?.blocks?.length === 1 && String(text.blocks[0].text).startsWith(NO_WORDS);
-}
-
-/** An earlier version brought a PDF without its words. They come with the next move, if it can be read. */
-export async function cameWithoutWords(archiveDir, file, cls) {
-  const id = cls.status === 'same' && cls.prev?.action === 'sources' && !cls.prev.unreadable && file.ext === '.pdf' && file.size <= MAX_TEXT_IMPORT_BYTES && cls.prev.workId;
-  return Boolean(id) && isWordless(archiveDir, id);
-}
-
 // ---------- Conflict sibling filename helper ----------
 
 export async function pickConflictSiblingPath(destAbs, dateStr = todayIso()) {
@@ -1143,6 +1129,20 @@ export async function pickConflictFolderPath(rootDir, blockingAncestorRel, relPa
 
 export function toArchiveRelPosix(archiveDir, absPath) {
   return path.relative(path.resolve(archiveDir), path.resolve(absPath)).replace(/\\/g, '/');
+}
+
+/** What stands in a source that could not be read, before the name of its file. */
+export const NO_WORDS = 'Source file imported verbatim: ';
+
+export async function isWordless(archiveDir, id) {
+  const text = await readJsonIfExists(safeResolve(archiveDir, 'books', id, 'text', '001.json'), null).catch(() => null);
+  return text?.blocks?.length === 1 && String(text.blocks[0].text).startsWith(NO_WORDS);
+}
+
+/** An earlier version brought a PDF without its words. They come with the next move, if it can be read. */
+export async function cameWithoutWords(archiveDir, file, cls) {
+  const id = cls.status === 'same' && cls.prev?.action === 'sources' && !cls.prev.unreadable && file.ext === '.pdf' && file.size <= MAX_TEXT_IMPORT_BYTES && cls.prev.workId;
+  return Boolean(id) && isWordless(archiveDir, id);
 }
 
 // ---------- Dry-run ----------
@@ -1321,7 +1321,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
       const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
       const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
-      statusByPath.set(f.relPath, (await cameWithoutWords(archiveDir, f, cls)) ? 'changed' : cls.status);
+      statusByPath.set(f.relPath, cls.status);
     } catch (err) {
       skipped.push({
         path: f.relPath,
@@ -1329,6 +1329,11 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       });
     }
   });
+
+  for (const f of inspected) {
+    const cls = { status: statusByPath.get(f.relPath), prev: vaultManifest[f.relPath] };
+    if (await cameWithoutWords(archiveDir, f, cls)) statusByPath.set(f.relPath, 'changed');
+  }
 
   // Build folder summaries
   const foldersOut = orderedFolders.map((fp) => {
