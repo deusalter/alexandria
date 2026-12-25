@@ -79,7 +79,7 @@ async function beside(k, gone) {
     m = A.get(old) || {},
     date = m.date || iso(),
     text = k.text;
-  const { entry } = await api('POST', '/api/memory', { date, title: m.title || longDate(date), body: text });
+  const { entry } = await api('POST', '/api/memory', { date, title: m.title || longDate(date), body: text, beside: old });
   k.id = entry.id; // what you go on writing goes there
   k.was = text;
   kept.set(entry.id, k);

@@ -285,12 +285,14 @@ try {
     await page.locator('.db-day.found .md-block', { hasText: 'Again' }).click();
     await page.waitForSelector('.md-edit:focus');
     put('2025-03-04-the-estuary.md', HEAD + 'Written on another computer.\r\n');
+    const made = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/memory'));
     await page.keyboard.press('End');
     await page.keyboard.type(' Nor the next day.');
     await page.waitForFunction(() => document.querySelectorAll('.db-day[data-date="2025-03-04"]').length === 2);
     must(read('2025-03-04-the-estuary.md') === HEAD + 'Written on another computer.\r\n', 'the other version was written over');
     const other = fs.readdirSync(yours).find(n => n.startsWith('2025-03-04') && n !== '2025-03-04-the-estuary.md');
     must(read(other).endsWith('Again: The ferry did not run. Nor the next day.\r\n'), read(other));
+    must((await made).postDataJSON().beside === 'h-2025-03-04', 'it does not say beside which day, so it is not as private');
     const text = await page.locator('.db-day[data-date="2025-03-04"]').allInnerTexts();
     must(text.some(t => t.includes('another computer')) && text.some(t => t.includes('Nor the next day')), text.join(' | '));
   });

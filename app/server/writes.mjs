@@ -28,7 +28,7 @@ import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
-import { getExclusions, matchExclusion, takenEntryIds } from './memory/privacy.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion, setExclusion, takenEntryIds } from './memory/privacy.mjs';
 import { areDeeds, laid } from '../ui/js/laid.js';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
@@ -1154,6 +1154,7 @@ async function scanExistingMemoryIds(archiveDir, yourDir) {
   return { existingIds: await takenEntryIds(archiveDir), existingFiles };
 }
 
+/** `beside`: the entry you wrote these words in, when its file changed or went away. They are as private as it is. */
 export async function createMemoryEntry(archiveDir, body) {
   assertObject(body);
 
@@ -1223,6 +1224,11 @@ export async function createMemoryEntry(archiveDir, body) {
       '',
       '',
     ].join('\n');
+
+    // Before anybody can read it. A rule for all entries holds for this one by itself.
+    const rules = typeof body.beside === 'string' && (await getExclusions(archiveDir).catch(() => null)); // rules that cannot be read open nothing
+    const closedBy = rules && matchExclusion(rules, body.beside, { kind: 'memory' }, await loadArchiveExclusionMap(archiveDir));
+    if (closedBy && !closedBy.ref.startsWith('all:')) await setExclusion(archiveDir, id, true, { kind: 'memory' });
 
     // Preserve the user's body verbatim.
     await atomicWriteFile(filePath, frontMatter + body.body, 'utf8');
