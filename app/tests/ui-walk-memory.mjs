@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Behaviour walk: Your memory, Agents' memory, and Discoveries through the screen only.
+// Behaviour walk: Your memory and Discoveries through the screen only, and what agents keep for themselves on no screen at all.
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -168,13 +168,8 @@ try {
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
   });
 
-  // 3. Agents' memory & Discoveries empty states
-  await runner.check('Agents memory and Discoveries: empty states render cleanly', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#agent-memory`, { waitUntil: 'load' });
-    await page.waitForSelector('.page.minds[data-empty]', { timeout: 6000 });
-    const agents = await page.locator('.minds .vc h2').count();
-    if (agents !== 3) throw new Error(`Expected 3 agents, got ${agents}`);
-
+  // 3. Discoveries, empty
+  await runner.check('Discoveries: the empty state renders cleanly', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#discovery`, { waitUntil: 'load' });
     await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
     const discText = await page.locator('#main').innerText();
@@ -183,47 +178,33 @@ try {
     }
   });
 
-  // 4. Agents' memory with fixture files on disk; a claim and research open
-  await runner.check('Agents memory: fixture files show entries, and each opens', async () => {
-    const claudeDir = path.join(srv.archiveDir, 'memory', 'agents', 'claude');
-    const codexDir = path.join(srv.archiveDir, 'memory', 'agents', 'codex');
-    fs.mkdirSync(claudeDir, { recursive: true });
-    fs.mkdirSync(codexDir, { recursive: true });
+  // 4. What agents remember has no page
+  await runner.check('What agents remember is kept and is on no screen: its old addresses open the Library, and Search, the graph and its days do not know it', async () => {
+    const dir = path.join(srv.archiveDir, 'memory', 'agents', 'claude'), get = async (p) => (await fetch(srv.baseUrl + p, { headers: srv.headers })).text();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'understanding.jsonl'), JSON.stringify({ id: 'cl-u-01', kind: 'understanding', title: 'Attention to tidal datums', text: 'Compares marks in stone with charts.', updated: '2026-12-20' }) + '\n');
+    fs.writeFileSync(path.join(dir, 'hypotheses.jsonl'), JSON.stringify({ id: 'cl-h-01', kind: 'hypothesis', claim: 'Every datum is a tidal datum', confidence: 0.7, created: '2026-12-20', status: 'active', evidence: [{ ref: `${ch1Id}:1`, note: 'cut into stone' }] }) + '\n');
+    fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'cl-i-01', kind: 'interpretation', title: 'A tidal datum in stone', target: `${ch1Id}:1`, text: 'The mark is a tidal datum.', date: '2026-12-20', confidence: 0.7 }) + '\n');
+    const has = async (p, want) => { const said = await get(p), at = /cl-[uhi]-01/.test(said); if (at !== want) throw new Error(p + (at ? ' tells of it' : ' does not have it')); };
+    await waitForCondition(async () => /cl-u-01[\s\S]*cl-i-01|cl-i-01[\s\S]*cl-u-01/.test(await get('/api/agent-memory')), 'the agent has lost what it kept');
+    for (const p of ['/api/corpus.json', '/api/graph', '/api/graph/timeline']) await has(p, false);
 
-    fs.writeFileSync(
-      path.join(claudeDir, 'understanding.jsonl'),
-      JSON.stringify({
-        id: 'cl-u-01',
-        kind: 'understanding',
-        title: 'Attention to tidal datums',
-        text: 'Repeatedly compares physical marks in stone with paper charts.',
-        updated: '2026-12-20',
-        revisions: [{ date: '2026-12-20', note: 'First noted in Northern Soundings.' }],
-      }) + '\n'
-    );
-    fs.writeFileSync(
-      path.join(codexDir, 'research.jsonl'),
-      JSON.stringify({
-        id: 'cx-r-01',
-        kind: 'research',
-        question: 'Admiralty benchmark conventions of 1894',
-        date: '2026-12-20',
-        summary: 'Benchmarks were cut as broad arrows above mean high water.',
-        findings: ['Broad-arrow marks appear in 1894 coastal surveys.'],
-        sources: [{ title: 'Admiralty Manual', author: 'Hydrographic Office', year: 1894 }],
-      }) + '\n'
-    );
+    const first = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint`, at = () => page.evaluate(() => [location.hash, document.title, document.querySelectorAll('#main .err').length].join());
+    for (const old of ['#agent-memory', '#agent-memory/claude', '#agent-memory/claude/cl-u-01']) {
+      await page.goto('about:blank'); await page.goto(first + old, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
+      if (await at() !== '#library,Library — Alexandria,0') throw new Error(old + ' opens ' + await at());
+    }
+    // a link in the page, from somewhere else, and Back from there
+    await page.evaluate(() => { location.hash = '#settings'; }); await page.waitForSelector('.page.settings');
+    await page.evaluate(() => { location.hash = '#agent-memory/claude/cl-u-01'; }); await page.waitForSelector('.page.library'); if (await at() !== '#library,Library — Alexandria,0') throw new Error('a link opens ' + await at());
+    await page.keyboard.press('Alt+ArrowLeft'); await page.waitForSelector('.page.settings');
+    // the place you were at when you last left the app
+    await page.evaluate(async () => { const { store } = await import('/ui/js/store.js'); store.set('lastPlace', '#agent-memory/claude/cl-u-01'); }); await page.waitForTimeout(300);
+    await page.goto('about:blank'); await page.goto(first, { waitUntil: 'load' }); await page.waitForSelector('#main .page'); if (/agent-memory/.test(await at()) || /,[1-9]$/.test(await at())) throw new Error('it begins at ' + await at());
 
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#agent-memory/claude`, { waitUntil: 'load' });
-    await page.reload({ waitUntil: 'load' });
-    await page.locator('.vc[data-agent=claude] a', { hasText: 'Attention to tidal datums' }).click();
-    await page.waitForFunction(() => document.querySelector('.claim')?.innerText.includes('physical marks in stone'), undefined, { timeout: 4000 });
-
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#agent-memory/codex/cx-r-01`, { waitUntil: 'load' });
-    await page.waitForFunction(() => {
-      const said = document.querySelector('.claim')?.innerText || '';
-      return ['Admiralty benchmark', 'broad arrows above mean high water', 'Broad-arrow marks', 'Admiralty Manual'].every(x => said.includes(x));
-    }, undefined, { timeout: 6000 });
+    await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library'); await page.keyboard.press('/'); await page.waitForFunction(() => document.activeElement?.matches('input')); await page.keyboard.type('stone'); await page.waitForFunction(() => /mark cut into stone/.test(document.body.innerText));
+    const seen = await page.evaluate(() => document.body.innerText); if (/datum/i.test(seen)) throw new Error('Search shows it');
+    const said = await page.evaluate(() => JSON.stringify(window.alexandria.direct([{ agent: 'claude', verb: 'list.arrange', target: { surface: 'agent-memory' }, params: { order: 'confidence' }, reason: 'You asked.' }]))); if (!/refused/.test(said)) throw new Error('it can still be arranged: ' + said);
   });
 
   await runner.check('Memory & Discoveries: zero uncaught page errors', async () => {

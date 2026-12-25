@@ -17,7 +17,7 @@ await runner.check('one place is one picture: Mordant, by day, 1280 by 800', () 
 await runner.check('all is every theme the page loads, each once', () => assert.deepEqual(shots(plan('reader all')).map((s) => s.theme).sort(), [...ALL_THEMES].sort()));
 await runner.check('the order of the words does not matter, nor a # before a place', () => assert.deepEqual(names(plan('night 1920x1080 #studio tacet')), names(plan('studio tacet night 1920x1080'))));
 await runner.check('places go by the names on the bar, and an address keeps what stands behind it', () => {
-  assert.deepEqual(shots(plan('notes agents discoveries #reader/t-a-1?at=t-a-1:4 graph/planet')).map((s) => s.place), ['human-memory', 'agent-memory', 'discovery', 'reader/t-a-1?at=t-a-1:4', 'graph/planet']);
+  assert.deepEqual(shots(plan('notes discoveries #reader/t-a-1?at=t-a-1:4 graph/planet')).map((s) => s.place), ['human-memory', 'discovery', 'reader/t-a-1?at=t-a-1:4', 'graph/planet']);
 });
 await runner.check('a width alone gets a height', () => assert.deepEqual(shots(plan('library 900 1920')).map((s) => s.size), ['900x800', '1920x1080']));
 await runner.check('what is not known is said, and nothing is guessed', () => {
