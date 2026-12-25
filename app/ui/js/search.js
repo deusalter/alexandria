@@ -336,7 +336,7 @@ function mark(into = true) {
 function underline(row, afresh = false) {
   for (const old of list.querySelectorAll('.fi-hand')) if (afresh || old.parentNode !== row) old.remove();
   if (!row || row.lastChild?.matches?.('.fi-hand')) return;
-  const el = h('i', { class: 'fi-hand', 'aria-hidden': 'true' }), marks = [...row.querySelectorAll('.fi-line mark, .fi-name mark')]; row.append(el); handLine(el, row.id, marks);
+  const el = h('i', { class: 'fi-hand', 'aria-hidden': 'true' }), marks = [...row.querySelectorAll('.fi-line mark, .fi-name mark')]; row.append(el); handLine(el, row.id, { under: marks, size: 1.6 });
 }
 /** The chapter a book begins with, past the title page and the thanks. */
 function firstChapter(book) {
