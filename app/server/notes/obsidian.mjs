@@ -54,6 +54,7 @@ import {
   listObsidianReports,
   extractChapterOrder,
   cleanChapterTitle,
+  manuscriptTitles,
   orderManuscriptChapters,
   classifyFileAgainstArchive,
   pickConflictSiblingPath,
@@ -1598,13 +1599,14 @@ export async function importObsidianVault(
     }
 
     // ----- 3. Process `manuscript` groups -----
+    const titles = manuscriptTitles([...manuscriptGroups.entries()].filter(([, grp]) => grp.chapters.length).map(([folder]) => folder), path.basename(resolvedVault));
     for (const [ownerFolder, grp] of manuscriptGroups.entries()) {
       if (isStopping()) break;
       if (grp.chapters.length === 0) continue;
 
       const msTitle =
         grp.config?.title ||
-        (ownerFolder ? path.posix.basename(ownerFolder) : path.basename(resolvedVault)) ||
+        titles.get(ownerFolder) ||
         'Untitled Manuscript';
 
       let msId = vaultEntry.manuscriptsByFolder[ownerFolder] || null;
