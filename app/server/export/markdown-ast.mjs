@@ -1298,9 +1298,12 @@ const PROPERTIES = /^\uFEFF?---[ \t]*\r?\n(?=[A-Za-z_][\w -]{0,40}:(?:\s|$))(?:(
  * they show. Code is left as it is written. The file itself is not touched.
  */
 export function asPrinted(text) {
-  return String(text ?? '').replace(PROPERTIES, '').split(/(^(?:```|~~~)[^\n]*\n[\s\S]*?^(?:```|~~~)[ \t]*$|`[^`\n]*`)/m).map((piece, i) => (i % 2 ? piece : piece
-    .replace(/^%%[\s\S]*?%%[ \t]*(?:\r?\n|$)/gm, '')
-    .replace(/[ \t]?%%[\s\S]*?%%/g, '')
+  // Every comment ends at its own %%, whatever follows it: each is marked first, so that no words between two can go.
+  const marked = String(text ?? '').replace(PROPERTIES, '').replace(/(^(?:```|~~~)[^\n]*\n[\s\S]*?^(?:```|~~~)[ \t]*$|`[^`\n]*`)|%%[\s\S]*?%%/gm, (all, code) => code ?? '\u0000')
+    .replace(/^[ \t]*\u0000[ \t\u0000]*(?:\r?\n|$)/gm, '')   // a line of nothing else goes with its end
+    .replace(/^\u0000[ \t]*/gm, '')
+    .replace(/[ \t]?\u0000/g, '');
+  return marked.split(/(^(?:```|~~~)[^\n]*\n[\s\S]*?^(?:```|~~~)[ \t]*$|`[^`\n]*`)/m).map((piece, i) => (i % 2 ? piece : piece
     .replace(/(?<!!)\[\[([^[\]\n]+)\]\]/g, (all, link) => {
       const [, target, shown] = /^(.*?)(?:\\?\|(.*))?$/.exec(link);
       return shown?.trim() || target.split('#')[0].split('/').pop().replace(/\.md$/i, '').trim() || target.replace(/^#\^?/, '');
