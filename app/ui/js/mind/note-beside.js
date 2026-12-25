@@ -38,7 +38,7 @@ export function open(place, o) {
     s.style.setProperty('--rest', Math.max(0, Math.floor(s.clientHeight - above)) + 'px');
   });
   // Written elsewhere, it follows, as in Notes.
-  P.stop.push(on('elsewhere', ({ changes }) => P.path && (!changes || changes.some(c => ofNotes(c) && c.relPath === P.path)) && P.follow?.()));
+  P.stop.push(on('elsewhere', ({ changes }) => P.path && (!changes || changes.some(c => ofNotes(c) && (!c.relPath || c.relPath === P.path))) && P.follow?.()));
   place.replaceChildren(page);
   say();
   let rest = 0;

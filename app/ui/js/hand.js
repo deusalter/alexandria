@@ -9,6 +9,7 @@ import { command, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
+import { PAINTED, known, making, worn } from './mind/compositions.js';
 import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
 import { walk } from './mind/path.js';
@@ -37,6 +38,14 @@ const REGIONS = {
 };
 const TEXT_EDIT_VERBS = new Set(['text.edit', 'words.edit', 'memory.edit', 'note.edit', 'manuscript.edit']);
 const YOUR_WORD_REGIONS = new Set(['your-words', 'manuscript', 'text', 'words']);
+const OWN_LOOKS = {
+  planet: ['atmosphere', 'plate'],
+  cloisonne: ['refire', 'light'],
+  murmuration: ['light', 'weather', 'gild'],
+  celestial: ['ink', 'light'],
+  pixelfield: ['ink', 'screen', 'plate'],
+};
+const ownLook = e => e.d.verb === 'graph.direct' && (e.d.params?.list || []).some(x => OWN_LOOKS[e.graph]?.includes(x.verb));
 const LIBRARY_ORDERS = ['acquired', 'author', 'title', 'year', 'marked'];
 const LIST_SURFACE_ALIAS = { notes: 'human-memory' };
 const LIST_RULES = {
@@ -167,6 +176,7 @@ function saveState(drawn = true) {
       at: e.at || '',
       ...(e.graph ? { graph: e.graph } : {}),
       ...(e.from ? { from: e.from } : {}),
+      ...(e.chosen ? { chosen: true } : {}),
       ...(e.gave ? { gave: true } : {}),
       ...(e.light ? { light: e.light } : {}),
       ...(e.applied != null ? { applied: e.applied } : {}),
@@ -270,10 +280,16 @@ function check(d) {
       }
       return { ok: true };
     }
+    case 'graph.compose': {
+      p.graph = p.graph || graphHost.gid || currentGraph();
+      if (!PAINTED[p.graph]) return refuse(d, `${GRAPHS[p.graph]?.name || 'That'} cannot be painted. These can: ${Object.values(PAINTED).join(', ')}.`);
+      if (making && !making.failed) return refuse(d, `${agentName(making.agent)} is painting one just now.`);
+      return { ok: true };
+    }
     case 'view.keep': if (!p.name) return refuse(d, 'A kept view needs a name.'); return { ok: true };
     case 'view.revert': return { ok: true };
     default: {
-      if (!LAID[d.verb]) return refuse(d, `“${d.verb}” is not in the vocabulary. Verbs: theme.switch, tokens.tune, layout.arrange, library.order, library.pull, list.arrange, ${Object.keys(LAID).join(', ')}, graph.direct, view.keep, view.revert.`);
+      if (!LAID[d.verb]) return refuse(d, `“${d.verb}” is not in the vocabulary. Verbs: theme.switch, tokens.tune, layout.arrange, library.order, library.pull, list.arrange, ${Object.keys(LAID).join(', ')}, graph.direct, graph.compose, view.keep, view.revert.`);
       const why = LAID[d.verb].check(p);
       return why ? refuse(d, why) : { ok: true };
     }
@@ -313,11 +329,16 @@ hand.currentRatio = () => { const b = baseTokens(); return ratio(hex2rgb(b.ink),
 function derive(upto) {
   const st = untouchedState(hand.base ? hand.base.theme : state.theme, hand.base ? hand.base.light : state.light);
   for (const e of hand.log.slice(0, upto == null ? hand.log.length : upto)) {
-    if (e.status !== 'applied') continue;
+    if (e.status !== 'applied' && !(e.status === 'sent' && e.d.verb === 'graph.direct')) continue;
     const d = e.d, p = d.params || {}, t = d.target || {}, a = AGENT_ALIAS[d.agent];
     if (d.verb === 'theme.switch') { st.theme = p.theme; const has = themes[p.theme].conditions; st.light = [e.light, p.light, st.light].find(x => has.includes(x)) || has[0]; st.by.theme = a; }
     if (d.verb === 'tokens.tune') { Object.assign(st.tune, p); st.by.page = a; }
+    // What is shown in the Graph: the last of these says it. A look out of the graph's own list takes the picture off.
+    if (d.verb === 'graph.wear') { st.graph = null; delete st.by.graph; }
+    if (d.verb === 'layout.arrange' && t.region === 'graph') delete st.laid.worn;
+    if (ownLook(e) && !e.chosen) st.laid.worn = { id: null, graph: e.graph, by: a };
     if (d.verb === 'layout.arrange') { const reg = t.region; const v = p.place || p.state || p.graph; st[reg] = v; st.by[reg] = a; }
+    if (d.verb === 'graph.wear' && !p.id) p.graph = (st.laid.worn || worn())?.graph; // it is the same graph, without
     if (LAID[d.verb] && !isOver(e)) { st.laid[LAID[d.verb].as] = { ...p, by: a }; st.by[LAID[d.verb].as] = a; }
     if (d.verb === 'library.order') { delete st.laid.shelves; delete st.by.shelves; st.libraryOrder = p.by; st.by.libraryOrder = a; }
     if (d.verb === 'library.pull') {
@@ -467,8 +488,10 @@ hand.direct = function (list, { light, stay = false } = {}) {
   if (!hand.base) hand.base = { theme: state.theme, light: state.light };
   const batchId = nextBatch++;
   const results = [], was = hand.log.filter(x => x.status === 'applied');
+  let painting = false;
   for (const d0 of list) {
     const d = JSON.parse(JSON.stringify(d0)); d.target = d.target || {}; d.params = d.params || {};
+    if (d.verb === 'morning.compose') { delete d.why; delete d.reason; } // nothing says why there: docs/design/morning.md
     const c = check(d);
     const e = { n: nextN++, batch: batchId, d, status: c.ok ? 'applied' : 'refused', why: c.why || null, statusNote: null, at: new Date().toTimeString().slice(0, 5) };
     if (light && d.verb === 'theme.switch') e.light = light;
@@ -501,6 +524,18 @@ hand.direct = function (list, { light, stay = false } = {}) {
       const sendList = d.params._sendList || d.params.list;
       sendGraph(e, sendList.map(x => Object.assign({ agent: d.agent }, x)));
     }
+    if (c.ok && d.verb === 'graph.compose' && painting) Object.assign(e, { status: 'refused', why: 'It paints one at a time.' });
+    else if (c.ok && d.verb === 'graph.compose') { // it is painted while you look, and then put on by graph.wear, which can be stepped back
+      const had = d.params.change === true && known().find(c => c.id === (hand.layout.laid.worn || worn())?.id);
+      import('./mind/pictures.js').then(({ paintFor }) => paintFor({ agent: AGENT_ALIAS[d.agent], graph: d.params.graph, wish: String(d.params.wish || ''), from: had || null }, (id, from) => {
+        hand.direct([{ agent: d.agent, verb: 'graph.wear', params: { id }, reason: d.reason }]);
+        hand.log.at(-1).from = from; // Step back takes you to where you asked
+        saveState();
+      })).catch(err => toast(err.message, 6000));
+      results.push({ n: null, batch: null, status: 'applied', said: `${agentName(AGENT_ALIAS[d.agent])} paints your graph`, why: null, shellRefused: null });
+      painting = true;
+      continue;
+    }
     hand.log.push(e);
     results.push({ n: e.n, batch: batchId, status: e.status, said: sentence(d), why: e.why, shellRefused: e.shellRefused || null });
     if (!c.ok) console.info('[alexandria] refused:', sentence(d), '—', c.why);
@@ -511,8 +546,9 @@ hand.direct = function (list, { light, stay = false } = {}) {
   if (to && !stay) laid.from = state.route.hash;
   if (laid && LAID[laid.d.verb].way?.(laid.d.params, false)) laid.gave = true;
   const from = !to && !stay && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
+  const only = painting && !hand.log.some(x => x.batch === batchId); // you are where it is painted already
   const nothing = results.every(r => r.status === 'refused'); // then nothing has changed, and the place you are in is not drawn again: you may be writing in it
-  apply(derive(), { noRender: !!(to || from) || nothing });
+  apply(derive(), { noRender: !!(to || from || only) || nothing });
   saveState();
   if (to && !stay) go(to);
   else if (from) backTo(from);
@@ -675,7 +711,10 @@ window.addEventListener('message', ev => {
     e.refusedIdx = (m.refused || []).map(r => r.index);
     if (e.status === 'sent') {
       e.status = e.applied > 0 ? 'applied' : 'refused';
-      if (e.status === 'refused') e.why = (GRAPHS[gid] || {}).name + ' refused it.';
+      if (e.status === 'refused') {
+        e.why = (GRAPHS[gid] || {}).name + ' refused it.';
+        if (ownLook(e)) apply(derive()); // the picture it had taken off is put on again
+      }
     }
     saveState();
   } else {
@@ -741,6 +780,21 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
   });
   if (any) { apply(derive(), opts); saveState(); }
 };
+/** You chose what the Graph shows. That comes before the pictures and the graphs agents chose; what one did to the look of a
+    graph stays on that graph, and no longer says which one is shown. */
+hand.graphChosen = function () {
+  let any = false;
+  for (const e of hand.log) {
+    if (e.status !== 'applied' && e.status !== 'sent') continue;
+    if (e.d.verb === 'graph.wear' || (e.d.verb === 'layout.arrange' && e.d.target?.region === 'graph')) {
+      e.status = 'superseded';
+      e.statusNote = STATUS.superseded;
+    } else if (ownLook(e) && !e.chosen) e.chosen = true;
+    else continue;
+    any = true;
+  }
+  if (any) { apply(derive(), { noRender: true }); saveState(); }
+};
 hand.applyView = function (name) {
   const v = hand.views.find(x => x.name === name); if (!v) return;
   effectiveActive().forEach(x => { x.status = 'stepped-back'; });
@@ -768,9 +822,9 @@ hand.describe = function () {
 
 // ---------- drawing ----------
 /** What was done, beside the signature and under an answer: at most six words. */
-function brief({ verb, target: t, params: p }) {
+function brief({ agent, verb, target: t, params: p }) {
   t = t || {}; p = p || {};
-  if (LAID[verb]) return LAID[verb].short(p);
+  if (LAID[verb]) return LAID[verb].short(p, AGENT_ALIAS[agent] || agent);
   const page = { notes: 'your notes moved', glosses: 'glosses folded', chapters: 'chapters folded', chrome: 'a quieter bar', graph: 'another drawing' };
   const what = {
     'theme.switch': () => (themes[p.theme] || {}).name, 'tokens.tune': () => 'the page retuned', 'layout.arrange': () => page[t.region],
@@ -874,6 +928,7 @@ hand.start = function () {
         at: e.at || '',
         ...(e.graph ? { graph: e.graph } : {}),
         ...(e.from ? { from: e.from } : {}),
+        ...(e.chosen ? { chosen: true } : {}),
         ...(e.gave ? { gave: true } : {}),
         ...(e.light ? { light: e.light } : {}),
         ...(e.applied != null ? { applied: e.applied } : {}),
