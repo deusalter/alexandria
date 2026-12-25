@@ -402,6 +402,21 @@ try {
     });
     await choose(/^Agents may read$/, 'true,false');
     await choose(/^Agents may read all of it$/, 'true,true');
+    // So it is when the folder is spelled one way on the disk and another in the address, and for a note you had opened by itself.
+    const [here, disk] = ['NFC', 'NFD'].map(form => 'Garden/Été'.normalize(form)), sud = disk + '/Süd'.normalize('NFD');
+    fs.mkdirSync(path.join(root, sud), { recursive: true });
+    fs.writeFileSync(path.join(root, disk, 'Plan.md'), 'Beans by the wall.\n');
+    const put = (url, method, body) => fetch(srv.baseUrl + url, { method, headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify(body) });
+    await put('/api/notes/privacy', 'PUT', { folders: [{ folder: 'Garden', allowAgents: false }, { folder: sud, allowAgents: true }] });
+    await put('/api/privacy/exclusions', 'POST', { ref: `note:${disk}/Plan.md`, allow: true });
+    const plan = async () => (await (await fetch(srv.baseUrl + '/api/notes/tree?folder=' + encodeURIComponent(disk), { headers: srv.headers })).json()).files.find(n => n.path.endsWith('Plan.md')).allowAgents;
+    must((await may(sud)) === true && (await plan()) === true, 'neither can be opened alone');
+    await at('/f/' + encodeURIComponent(here));
+    await page.click('.nc-here .nc-more, .nc-more');
+    await page.locator('.mind-menu button', { hasText: /^Private$/ }).last().click();
+    await waitForCondition(async () => (await may(sud)) === false && (await plan()) === false, 'what is in it stays open');
+    fs.rmSync(path.join(root, disk), { recursive: true });
+    await put('/api/notes/privacy', 'PUT', { folder: 'Garden', allowAgents: true });
   });
 
   await runner.check('the window asks before it closes only while older words are still on their way', async () => {

@@ -22,6 +22,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
+import { isOfTwo, onDisk, openedName, renameFirst, sameName } from '../notes/same-name.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
@@ -426,8 +427,9 @@ async function removedBeside(archiveDir, ref, taken) {
   return out;
 }
 
-/** Opened now, it could be the other computer's chapter that is open in a moment. */
-function mustBeSure({ unsure }) {
+/** Opened now, it could be the other computer's chapter that is open in a moment, or the other one of its name. */
+function mustBeSure({ unsure, ofTwo }) {
+  if (ofTwo) throw renameFirst();
   if (unsure) throw httpError(409, 'The chapters of two computers are just being put together. Until they are, this one stays closed to agents.');
 }
 
@@ -458,8 +460,9 @@ function rulesBesideChapter(chapters, current, ref, marking) {
 async function rulesBeside(archiveDir, current, ref, marking) {
   if (isChapterRef(ref)) return rulesBesideChapter(await chaptersOfTwo(archiveDir), current, ref, marking);
   if (!ref.startsWith('h-')) {
-    const others = (rules) => rules.filter((x) => x.ref !== ref);
-    const items = others(current.items);
+    const same = (x) => x, isFiled = /^note(-folder)?:/.test(ref);
+    const others = (rules, name) => rules.filter((x) => name(x.ref) !== name(ref));
+    const items = others(current.items, isFiled ? sameName : same);
     if (!marking && ref.startsWith('a-') && items.length < current.items.length) {
       // A note named after this one was private with it, and may be the one you meant: from now on by itself.
       const { annotationToWork } = await loadArchiveExclusionMap(archiveDir);
@@ -474,9 +477,10 @@ async function rulesBeside(archiveDir, current, ref, marking) {
     }
     return {
       items,
-      allow: others(current.allow),
+      allow: others(current.allow, !isFiled ? same : marking ? sameName : openedName),
       its: () => ({}),
       held: noteIdsBefore(ref).some((old) => items.some((x) => x.ref === old)) && {},
+      ofTwo: isFiled && !marking && items.length < current.items.length && (await isOfTwo(archiveDir, ref)),
     };
   }
   const ids = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
@@ -626,7 +630,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, excluded);
-    if (!excluded && (beside.held || current.items.some((x) => x.ref === ref))) mustBeSure(beside);
+    if (!excluded && (beside.held || beside.ofTwo || current.items.some((x) => x.ref === ref))) mustBeSure(beside);
     const { items } = beside;
     const allow = excluded || beside.held?.shared ? beside.allow : current.allow;
     if (!excluded && beside.held) {
@@ -891,24 +895,25 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
  */
 export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
   const out = {};
-  const said = new Set(exclusionsData.items.map((x) => (x.ref.startsWith('note:') ? x.ref.toLowerCase() : x.ref)));
+  const said = new Set(exclusionsData.items.map((x) => (x.ref.startsWith('note:') ? sameName(x.ref) : x.ref)));
   const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => /^(?:note:|h-|a-)/.test(x.ref) || isChapterRef(x.ref)) };
   const notes = without.items.some((x) => x.ref.startsWith('a-'));
   const chapters = without.items.some((x) => isChapterRef(x.ref));
   const archiveMap = entryIds.length || notes || chapters ? await loadArchiveExclusionMap(archiveDir) : null;
   const look = (ref) => {
-    if (said.has(ref.startsWith('note:') ? ref.toLowerCase() : ref)) return;
+    if (said.has(ref.startsWith('note:') ? sameName(ref) : ref)) return;
     const hit = matchExclusion(without, ref, {}, archiveMap);
     if (hit) out[ref] = hit.ref;
   };
   for (const id of entryIds) look(id);
   if (chapters) for (const id of archiveMap.chapters.keys()) look(id);
   if (notes) for (const id of archiveMap.annotationToWork.keys()) if (noteIdsBefore(id).length) look(id);
-  const folders = new Set(without.items.filter((x) => x.ref.startsWith('note:')).map((x) => path.posix.dirname(x.ref.slice('note:'.length))));
+  const root = safeResolve(archiveDir, 'memory', 'notes'), read = new Map(), folders = new Set();
+  for (const x of without.items) if (x.ref.startsWith('note:')) for (const its of await onDisk(root, path.posix.dirname(x.ref.slice('note:'.length)), read)) folders.add(its);
   for (const folder of folders) {
-    const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
+    const names = await fs.readdir(safeResolve(root, folder)).catch(() => []);
     for (const name of names) {
-      const rel = folder === '.' ? name : `${folder}/${name}`;
+      const rel = folder ? `${folder}/${name}` : name;
       if (originalsOfNote(rel).length && !copyOfNote(name, names)) look(`note:${rel}`);
     }
   }
@@ -925,21 +930,20 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   if (items.length === 0) return null;
 
   const byExcluded = new Map();
-  const byExcludedNoteLower = new Map();
+  const byExcludedNote = new Map();
   for (const x of items) {
     byExcluded.set(x.ref, x);
     if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
-      byExcludedNoteLower.set(x.ref.toLowerCase(), x);
+      byExcludedNote.set(sameName(x.ref), x);
     }
   }
 
   const byAllowed = new Map();
-  const byAllowedNoteLower = new Map();
-  const caseInsensitiveAllow = process.platform === 'win32' || process.platform === 'darwin';
+  const byAllowedNote = new Map();
   for (const x of Array.isArray(exclusionsData?.allow) ? exclusionsData.allow : []) {
     byAllowed.set(x.ref, x);
-    if (caseInsensitiveAllow && (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:'))) {
-      byAllowedNoteLower.set(x.ref.toLowerCase(), x);
+    if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
+      byAllowedNote.set(openedName(x.ref), x);
     }
   }
 
@@ -957,7 +961,7 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     }
     if (byExcluded.has(candidate)) return byExcluded.get(candidate);
     if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
-      return byExcludedNoteLower.get(candidate.toLowerCase()) || null;
+      return byExcludedNote.get(sameName(candidate)) || null;
     }
     return null;
   };
@@ -969,8 +973,8 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
       if ((!now || (rule.files ? rule.files.includes(now) : archiveMap.entries.wrote.get(now) === rule.id)) && isOpenedAs(rule, archiveMap?.chapters?.get(candidate))) return rule;
     }
     if (candidate.startsWith('h-')) return naming(exclusionsData.allow, candidate);
-    if (caseInsensitiveAllow && (candidate.startsWith('note:') || candidate.startsWith('note-folder:'))) {
-      return byAllowedNoteLower.get(candidate.toLowerCase()) || null;
+    if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
+      return byAllowedNote.get(openedName(candidate)) || null;
     }
     return null;
   };
