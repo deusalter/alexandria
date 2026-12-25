@@ -525,6 +525,16 @@ try {
     must(!faint.length, faint.join(', '));
   });
 
+  await runner.check('two pages side by side begin on one line, however long the name of a chapter is', async () => {
+    const begin = () => page.evaluate(() => ['.leaf.l', '.leaf.r'].map(x => Math.round(document.querySelector(`${x} .lf-view`).getBoundingClientRect().top)));
+    const before = await begin();
+    await page.evaluate(() => {
+      document.querySelector('.leaf.r .lf-chapter').textContent = 'Of the many ways in which a name may be too long to stand on a single line beside a book';
+    });
+    const after = await begin();
+    must(before[0] === before[1] && after[0] === after[1] && after[1] > before[1] + 8, `they begin at ${before}, and with a long name at ${after}`);
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

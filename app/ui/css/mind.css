@@ -84,6 +84,13 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 [data-status=contested] > .threads path { stroke-dasharray: 9 7; stroke-linecap: butt; stroke-width: 1.5; }
 [data-status=dismissed] > .threads path { opacity: 0; }
 
+/* The heads of both leaves are as high as the higher one: the two pages begin on one line. */
+@media (min-width: 860px) {
+  .join:not(.choosing) { grid-template-rows: auto minmax(0, 1fr); }
+  .join:not(.choosing) > :is(.leaf, .thought) { grid-row: 1 / span 2; }
+  .join:not(.choosing) > .leaf { grid-template-rows: subgrid; }
+}
+
 /* In a narrow window the thought lies between its two leaves from top to foot. */
 @media (max-width: 859px) {
   .join:not(.choosing) { display: flex; flex-direction: column; overflow: hidden auto; padding-inline: calc(var(--edge) + 10 * var(--u)); }
