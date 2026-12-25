@@ -31,12 +31,15 @@ book('harbour', 'The Harbour', 'Ada Tester', [
   ['Morning', 'Nobody saw it. “The tide does not wait,” he said; it goes out over the bar while the clerks are still asleep. Then the bell rang.', 'A boat that is never painted, sinks—slowly, and with great dignity.', 'The café on the quay was closed all winter long.'],
   ['Evening', 'The lamps were lit one after the other along the wall', 'and nobody counted them but the boy who carried the ladder.'],
 ]);
-book('sayings', 'Sayings', 'Bo Mender', [['All of them', 'A boat that is never painted, sinks slowly, and with great dignity.', 'What is mended twice is loved.']]);
+book('sayings', 'Sayings', 'Bo Mender', [['All of them', 'A boat that is never painted, sinks slowly, and with great dignity.', 'What is mended twice is loved.', 'Далёкий свет зелёного фонаря дрожал на тёмной воде до самого рассвета.', 'Ο λόγος της θάλασσας είναι βαθύς και παλαιός όσο και ο κόσμος όλος.']]);
 const notes = {
   'plain.md': '---\nquote: "a boat that is never painted sinks slowly"\n---\nFrom the harbour:\n\n> it goes out over the bar while the clerks are still asleep\n\nYes.\n',
   'marks.md': '> "It goes *out* over\n> the [[Bar|bar]], while the clerks are still asleep." ^one\n> — Ada Tester, The Harbour\n\n> [!quote] Of boats\n> A boat that is never painted sinks slowly and with great dignity\n',
   'line.md': 'He says that “the cafe on the quay was closed all winter long”, and I believe it.\n',
   'gap.md': '> The tide does not wait … it goes out over the bar while the clerks are still asleep.\n',
+  'gap-said.md': '> The tide does not wait … it goes out over the bar while the clerks are still asleep\n> — Ada Tester, The Harbour\n',
+  'after.md': 'They cried "Wait!" and went on, as people do, to write "it goes out over the bar while the clerks are still asleep" on the wall.\n',
+  'far.md': '> Далекий свет зеленого фонаря дрожал на темной воде до самого рассвета.\n\n> Ο λόγος της θάλασσας είναι βαθύς και παλαιός όσο και ο κόσμος όλος.\n',
   'over.md': '> The lamps were lit one after the other along the wall and nobody counted them but the boy\n',
   'sayings.md': 'From Mender:\n\n> A boat that is never painted, sinks slowly, and with great dignity.\n',
   'none.md': '> What nobody has ever written in a book of this small library.\n\n> it goes out\n\n```\n> it goes out over the bar while the clerks are still asleep\n```\n\nit goes out over the bar while the clerks are still asleep\n',
@@ -69,10 +72,15 @@ try {
   });
   await check('one with a gap is found by its longest piece, and one over two paragraphs from the first to the last', async () => {
     assert.equal(taken((await of('gap.md'))[0]), 'it goes out over the bar while the clerks are still asleep');
+    assert.equal(taken((await of('gap-said.md'))[0]), 'it goes out over the bar while the clerks are still asleep');
     const [p] = await of('over.md');
     assert.deepEqual([p.block, p.start, p.to], ['t-harbour-2:1', 0, 't-harbour-2:2']);
     assert.equal(textOf(p.to).slice(0, p.stop), 'and nobody counted them but the boy');
     assert.equal(p.after, 'who carried the ladder.');
+  });
+  await check('a short word in quotation marks before it does not hide one, and other letters are found as well', async () => {
+    assert.equal(taken((await of('after.md'))[0]), 'it goes out over the bar while the clerks are still asleep');
+    assert.deepEqual((await of('far.md')).map((p) => [p.title, p.apart]), [['Sayings', true], ['Sayings', true]]);
   });
   await check('of two books that have it, the one the note speaks of', async () => assert.equal((await of('sayings.md'))[0].title, 'Sayings'));
   await check('what is in no book, a few words, code, and words that are not quoted have none; nor has a note that is not there', async () => {

@@ -225,6 +225,15 @@ export class CaseInsensitiveSourceMap extends Map {
   }
 }
 
+// The date as the book says it: "c. 370 BC" and "1850s" as written, though a year is kept beside them for sorting.
+export function issuedFrom(year, yearLabel) {
+  const numbered = year !== null && year !== '' && Number.isFinite(Number(year));
+  const label = String(yearLabel || (numbered ? '' : year) || '').trim(), bare = /^(-?\d{1,4})\s*(BCE?)?$/i.exec(label);
+  if (label && !bare) return { literal: label };
+  if (numbered) return { 'date-parts': [[Number(year)]] };
+  return bare ? { 'date-parts': [[bare[2] ? -Number(bare[1]) : Number(bare[1])]] } : undefined;
+}
+
 function buildBookCslRecord(meta, fallbackWorkId) {
   const workId = String(meta.id || fallbackWorkId || '').trim();
   if (!workId) return null;
@@ -239,12 +248,8 @@ function buildBookCslRecord(meta, fallbackWorkId) {
   if (String(meta.translator || '').trim()) {
     rec.translator = parseAuthorField(meta.translator);
   }
-  if (meta.year != null && Number.isFinite(Number(meta.year))) {
-    rec.issued = { 'date-parts': [[Number(meta.year)]] };
-  } else if (typeof meta.yearLabel === 'string' && meta.yearLabel.trim()) {
-    const bc = /^(\d{1,4})\s*(?:BC|BCE)$/i.exec(meta.yearLabel.trim());
-    rec.issued = bc ? { 'date-parts': [[-Number(bc[1])]] } : { raw: meta.yearLabel.trim() };
-  }
+  const issued = issuedFrom(meta.year, typeof meta.yearLabel === 'string' ? meta.yearLabel : '');
+  if (issued) rec.issued = issued;
   if (meta.publisher) rec.publisher = String(meta.publisher);
   if (meta.edition) rec.edition = String(meta.edition);
   return rec;

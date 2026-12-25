@@ -2,7 +2,7 @@
 // the other; marks, spaces and accents do not count, since a note seldom has them as the book does. Nothing is guessed:
 // what is not in a book is not answered, and nothing is written.
 import fsp from 'node:fs/promises';
-import { bareWithPlaces } from '../bare.mjs';
+import { bare, bareWithPlaces } from '../bare.mjs';
 import { getIndexCache, readChapterCached } from '../connections/passages.mjs';
 import { safeResolve } from '../fs-atomic.mjs';
 import { withArchiveIndex } from '../index-db.mjs';
@@ -47,10 +47,10 @@ export function quotationsOf(content) {
     if (sign) {
       if (/^\s*\[![^\]\n]+\]/.test(rest)) done(); // the title of a box
       else if (group) (group.text += '\n' + rest), (group.end = start + line.trimEnd().length);
-      else group = { at: start + sign.length + rest.length - rest.trimStart().length, end: start + line.trimEnd().length, text: rest };
+      else group = { at: start + sign.length + rest.length - rest.trimStart().length, apart: true, end: start + line.trimEnd().length, text: rest };
       continue;
     }
-    for (const m of line.matchAll(/“([^“”]{30,})”|„([^„“]{30,})“|«([^«»]{30,})»|(?<![\p{L}\p{N}])"([^"]{30,})"(?![\p{L}\p{N}])/gu)) {
+    for (const m of line.matchAll(/“([^“”]{30,})”|„([^„“]{30,})“|«([^«»]{30,})»|(?<![\p{L}\p{N}.,;!?…])"(?=\S)([^"]{30,})"(?![\p{L}\p{N}])/gu)) {
       const text = m[1] || m[2] || m[3] || m[4];
       if (words(read(text)).length >= 8) out.push({ at: start + m.index + 1, end: start + m.index + 1 + text.length, text });
     }
@@ -65,9 +65,12 @@ function piecesOf(text) {
     said = whole.replace(/\s*(?:[—–]|--?|\()\s*[^—–\n]{2,90}$/, ''),
     lines = whole.split('\n'),
     above = lines.length > 1 ? lines.slice(0, -1).join('\n') : '',
-    gaps = whole.split(/\s*(?:\[?\s*(?:…|\.\s?\.\s?\.)\s*\]?)\s*/).sort((a, b) => b.length - a.length),
-    long = (s) => words(s).length >= 5;
-  return [...new Set([whole, said, above, gaps.length > 1 ? gaps[0] : ''])].filter(long);
+    all = [whole, said, above],
+    between = all.flatMap((s) => {
+      const gaps = s.split(/\s*(?:\[?\s*(?:…|\.\s?\.\s?\.)\s*\]?)\s*/);
+      return gaps.length > 1 ? gaps.sort((a, b) => b.length - a.length)[0] : [];
+    });
+  return [...new Set([...all, ...between])].filter((s) => words(s).length >= 5);
 }
 
 /** The letters of a text alone, and where each stands in it. */
@@ -124,7 +127,7 @@ export async function getQuotedPassages(archiveDir, path) {
     /** Of several books that have it, the one the note speaks of. */
     const meant = (work) => [work.short, work.author.split(/[\s,]+/).pop()].filter((s) => lettersOf(s).s.length > 3 && note.includes(lettersOf(s).s)).length;
     async function find(piece) {
-      const list = words(bareWithPlaces(piece).text),
+      const list = words(bare(piece.normalize('NFC'))), // as the index has them
         want = lettersOf(piece).s,
         tried = [list.slice(0, PHRASE), list.slice(-PHRASE)],
         found = [];
@@ -153,7 +156,7 @@ export async function getQuotedPassages(archiveDir, path) {
         stop = b.letters.end[z - row.from[b.i]],
         work = cache.worksById.get(text.workId);
       passages.push({
-        at: q.at, end: q.end, line: content.slice(q.at, q.end).split('\n')[0].trim(), begins: want.slice(0, 48), workId: text.workId, title: work.short, author: work.author, textId: text.id, chapter: text.title,
+        at: q.at, end: q.end, ...(q.apart && { apart: true }), line: content.slice(q.at, q.end).split('\n')[0].trim(), begins: want.slice(0, 48), workId: text.workId, title: work.short, author: work.author, textId: text.id, chapter: text.title,
         block: a.id, start, stop, ...(a !== b && { to: b.id }), before: before(a.text.slice(0, start)), after: after(b.text.slice(stop)),
       });
     }

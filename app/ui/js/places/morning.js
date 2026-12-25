@@ -1,6 +1,7 @@
 /* The morning page: #morning. What leads has the page and gives it its form; the rest stands under a rule.
    What stands on it is in ../morning.js, how it looks in css/morning.css, and why in docs/design/morning.md. */
 import { A, agentName, api, refresh } from '../archive.js';
+import { afterYou, onFiles } from '../bus.js';
 import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
@@ -58,8 +59,8 @@ const DRAW = {
     book ? null : plate(t.work), // one book is drawn on a page: beside the one that leads, the other is its words
     h('span', { class: 'mn-text' },
       h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
-        on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before + ' '), p))),
-      of(t.name, t.part || t.work.author)),
+        on.next.map((p, i) => h('span', { class: 'mn-p' + ((i ? p : on.before + p).includes('\n') ? ' is-verse' : '') }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before), p)), t.pictures && t.name),
+      t.pictures ? (t.work.author ? of(t.work.author, t.part) : of(t.part)) : of(t.name, t.part || t.work.author)),
   ],
   found: (t, big, book, most = big ? 60 : 30) => [
     ...t.ends.flatMap((e, i) => [
@@ -181,6 +182,9 @@ export function mount(main, route, ctx) {
     if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
   };
   const laid = () => { const by = hand.layout.laid.morning; return by?.day === dayOf(now) ? by : null; }; // yesterday’s is over, also in a window that was not closed
+  // One that comes while this page is open, from another window or your other computer, is laid too, but not while you answer here.
+  const come = () => { if (gone) return; if (page.querySelector('.mn-line:focus')) afterYou(700, come); else lay().catch(e => console.error(e)); };
+  const heard = onFiles('morning', come, dayOf(now));
   lay().then(() => (gone ? null : today(now, laid()))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
@@ -254,5 +258,5 @@ export function mount(main, route, ctx) {
   ctx.onKey(['ArrowRight', 'ArrowDown', 'j'], () => step(1));
   ctx.onKey(['ArrowLeft', 'ArrowUp', 'k'], () => step(-1));
   ctx.onKey(['Enter'], onward);
-  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; } };
+  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
 }

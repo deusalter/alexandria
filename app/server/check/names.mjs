@@ -56,6 +56,7 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
 
   if (rel === 'state.json') return 'Your places and settings';
   if (top === 'history' && parts[1] === 'days') return { name: 'Earlier versions', ...(/^\d{4}-\d{2}-\d{2}/.test(stem) ? { day: stem.slice(0, 10) } : {}) };
+  if (rel === 'memory/yours/words.jsonl') return 'Words you looked up';
   if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf(stem)) || plain(stem)}`;
   if (top === 'books' && parts.length > 1) {
     const title = (await titleOf(id)) || plain(id);
