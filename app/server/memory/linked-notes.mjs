@@ -586,7 +586,7 @@ const NOTES_READ = 80;
 function buildOrFtsExpr(words) {
   const unique = new Map();
   for (const { word, prefix } of words) {
-    for (const t of bare(word).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []) {
+    for (const t of bare(word).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || []) {
       if (t.length >= 2 && unique.size < 12) unique.set(t, prefix || CJK_RE.test(t));
     }
   }

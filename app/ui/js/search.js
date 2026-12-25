@@ -95,7 +95,7 @@ const hitOf = x => {
   return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block };
 };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without, O'Bri and whale-sh too. */
-const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^(?:[\p{L}\p{N}]+(?:['-][\p{L}\p{N}]+)*)?$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
+const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^(?:[\p{L}\p{N}\p{M}]+(?:['-][\p{L}\p{N}\p{M}]+)*)?$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
 const passages = (words, from, limit = PART, signal, typed = '') => api('GET', `/api/search?kind=passage&limit=${limit}&offset=${from}&q=${encodeURIComponent(asQuery(words))}${typed ? '&typed=' + encodeURIComponent(typed) : ''}`, null, signal ? { signal } : {});
 const asTyped = new Set(); // words you have asked for as they are, though hardly anything has them
 /** Whether something the page holds is called your words, or says them: then no others are looked for. */

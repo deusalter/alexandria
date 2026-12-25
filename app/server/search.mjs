@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { COMMON, bestIn, fold, isSmall, seek, telling, termsOf } from '../ui/js/match.js';
+import { COMMON, GOES_ON, UNSPACED, alike, bestIn, dotted, fold, inHebrew, isSmall, leads, seek, telling, termsOf } from '../ui/js/match.js';
 import { apart, bare, forIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
@@ -57,16 +57,29 @@ const NON_ASCII_RE = /[^\x00-\x7f]/;
 const NEEDS_MAP_RE = /[^\x00-\x7f\u2013\u2014\u2018-\u201f]/;
 const LATIN_CHAR_RE = /\p{Script=Latin}/u;
 const COMBINING_MARK_RE = /\p{M}/u;
-export const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
+export const CJK_RE = UNSPACED;
+
+const IN_WORD = '[\\p{L}\\p{N}\\p{M}]';
+const NASAL = /^[ङञणनम]्$/;
+/** These words one after another in normalized text, with `between` between them. grows: the last may go on. Where a
+ *  script has no spaces they stand anywhere; in Arabic and Hebrew the small words set against the first are part of it. */
+function saying(words, { between = '[^\\p{L}\\p{N}\\p{M}]+', grows = false } = {}) {
+  const said = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (words.some((w) => UNSPACED.test(w))) return `(${said.join('[^\\p{L}\\p{N}\\p{M}]*')})`;
+  const before = leads(words.join(' ')), open = grows || GOES_ON.test(words.at(-1));
+  return `(?<!${IN_WORD})(${before.length ? `(?:${before.join('|')})?` : ''}${said.join(between)}${open ? `${IN_WORD}*` : `(?!${IN_WORD})`})`;
+}
 
 function normalizeCharLower(cluster) {
   // Strip combining diacritics on Latin clusters (matching SQLite FTS5 unicode61) and what bare() takes from Greek,
   // Arabic, Hebrew and ё, composing the rest of the NFD sequences (Cyrillic и+̆ -> й, Kana か+゙ -> が) to NFC lowercase.
   if (LATIN_CHAR_RE.test(cluster)) {
-    return apart(cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
+    return apart([...cluster.normalize('NFD').replace(/[\u0300-\u036f]/g, '')].map(alike).join('').toLowerCase());
   }
   return bare(cluster.normalize('NFC')).toLowerCase();
 }
+/** The same, where the letter after it is known: हिन्दी is हिंदी. */
+const normalizeCluster = (cluster, next) => (NASAL.test(cluster) ? dotted(cluster + next).slice(0, -next.length || undefined) : normalizeCharLower(cluster));
 
 /**
  * Normalize text for accent- & curly-quote-insensitive matching while preserving exact UTF-16
@@ -99,7 +112,7 @@ function normalizeTextForMatch(str) {
       const ncp = raw.codePointAt(end);
       const nStep = ncp > 0xffff ? 2 : 1;
       const nch = raw.slice(end, end + nStep);
-      if (!COMBINING_MARK_RE.test(nch)) break;
+      if (!COMBINING_MARK_RE.test(nch) && nch !== '\uff9e' && nch !== '\uff9f') break;
       end += nStep;
     }
 
@@ -116,7 +129,7 @@ function normalizeTextForMatch(str) {
     else if (cluster === '\u201c' || cluster === '\u201d' || cluster === '\u201e' || cluster === '\u201f') cluster = '"';
     else if (cluster === '\u2013' || cluster === '\u2014') cluster = '-';
 
-    const stripped = normalizeCharLower(cluster);
+    const stripped = normalizeCluster(cluster, raw[end] || '');
     for (let k = 0; k < stripped.length; k++) {
       norm += stripped[k];
       mapStart.push(start);
@@ -144,18 +157,19 @@ function normalizeSimple(str) {
     while (end < mapped.length) {
       const ncp = mapped.codePointAt(end);
       const nStep = ncp > 0xffff ? 2 : 1;
-      if (!COMBINING_MARK_RE.test(mapped.slice(end, end + nStep))) break;
+      const nch = mapped.slice(end, end + nStep);
+      if (!COMBINING_MARK_RE.test(nch) && nch !== '\uff9e' && nch !== '\uff9f') break;
       end += nStep;
     }
-    out += normalizeCharLower(mapped.slice(i, end));
+    out += normalizeCluster(mapped.slice(i, end), mapped[end] || '');
     i = end;
   }
   return out;
 }
 
 function tokenizeWords(str) {
-  const matches = normalizeSimple(str).match(/[\p{L}\p{N}]+/gu);
-  return matches ? matches.filter(Boolean) : [];
+  const matches = normalizeSimple(str).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu);
+  return matches || [];
 }
 
 /**
@@ -163,7 +177,7 @@ function tokenizeWords(str) {
  * Never throws on unmatched quotes, wildcards, brackets, punctuation, or FTS operators (AND/OR/NOT).
  */
 export function parseSearchQuery(rawQuery) {
-  const clipped = String(rawQuery || '')
+  const clipped = inHebrew(String(rawQuery || ''))
     .slice(0, MAX_QUERY_CHARS)
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/[\u201c\u201d\u201e\u201f]/g, '"')
@@ -190,11 +204,10 @@ export function parseSearchQuery(rawQuery) {
         const inside = clipped.slice(i + 1, close);
         const words = tokenizeWords(inside);
         if (words.length > 0) {
-          const reSrc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]+');
           phrases.push({
             words,
             text: words.join(' '),
-            re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc})(?![\\p{L}\\p{N}])`, 'gu'),
+            re: new RegExp(saying(words), 'gu'),
           });
           lastUnquotedKind = null;
         }
@@ -215,18 +228,16 @@ export function parseSearchQuery(rawQuery) {
       // Keep contractions (don't, we're) and hyphenated compounds (well-known) as an adjacent phrase
       // rather than loose terms so `don't` never highlights standalone `t` and `we're` never matches `We read`.
       const isHyphenCompound = chunk.includes('-');
-      const sepPattern = isHyphenCompound ? '[^\\p{L}\\p{N}]+' : '[^\\p{L}\\p{N}\\s]+';
-      const reSrc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(sepPattern);
+      const between = isHyphenCompound ? undefined : '[^\\p{L}\\p{N}\\p{M}\\s]+';
       const allowPrefix = explicitPrefix && words[words.length - 1].length >= 2;
-      const tailBoundary = allowPrefix ? '[\\p{L}\\p{N}]*' : '(?![\\p{L}\\p{N}])';
       phrases.push({
         words,
         text: words.join(' '),
         prefix: allowPrefix,
         compound: true,
         hyphen: isHyphenCompound,
-        reSrc,
-        re: new RegExp(`(?<![\\p{L}\\p{N}])(${reSrc}${tailBoundary})`, 'gu'),
+        between,
+        re: new RegExp(saying(words, { between, grows: allowPrefix }), 'gu'),
       });
       lastUnquotedKind = 'compound';
     } else if (words.length === 1) {
@@ -250,9 +261,16 @@ export function parseSearchQuery(rawQuery) {
     const lastPh = phrases[phrases.length - 1];
     if (lastPh.words[lastPh.words.length - 1].length >= (lastPh.hyphen ? 2 : 3) && !lastPh.prefix) {
       lastPh.prefix = true;
-      lastPh.re = new RegExp(`(?<![\\p{L}\\p{N}])(${lastPh.reSrc}[\\p{L}\\p{N}]*)`, 'gu');
+      lastPh.re = new RegExp(saying(lastPh.words, { between: lastPh.between, grows: true }), 'gu');
     }
   }
+
+  const last = lastUnquotedKind === 'term' ? terms.at(-1) : lastUnquotedKind === 'compound' ? phrases.at(-1) : null;
+  // What is set against a word in Korean, Arabic or Hebrew needs more than its letters: such a word is a phrase of one.
+  for (const t of terms.filter((t) => leads(t.word).length || GOES_ON.test(t.word))) {
+    phrases.push({ words: [t.word], text: t.word, prefix: t.prefix, term: true, re: new RegExp(saying([t.word], { grows: t.prefix }), 'gu') });
+  }
+  if (phrases.some((ph) => ph.term)) terms.splice(0, Infinity, ...terms.filter((t) => !phrases.some((ph) => ph.term && ph.text === t.word)));
 
   const ftsParts = [];
   for (const ph of phrases) {
@@ -271,23 +289,22 @@ export function parseSearchQuery(rawQuery) {
     ftsMatch: ftsParts.join(' AND '),
     phrases,
     terms,
-    asTyped: wordsAsTyped(clipped, phrases, terms, lastUnquotedKind),
+    asTyped: wordsAsTyped(clipped, phrases.length + terms.length < 2, Boolean(last?.prefix)),
     empty: false,
   };
 }
 
 /** All the words one after another as they were typed, or null where that says no more than the words themselves. */
-function wordsAsTyped(clipped, phrases, terms, lastKind) {
-  const last = lastKind === 'term' ? terms[terms.length - 1] : lastKind === 'compound' ? phrases[phrases.length - 1] : null;
-  const grows = Boolean(last && last.prefix), one = phrases.length + terms.length < 2;
-  if ((one && !grows) || CJK_RE.test(clipped)) return null;
-  const words = tokenizeWords(clipped.replace(/"/g, ' ')), phrase = words.join(' ');
+function wordsAsTyped(clipped, one, grows) {
+  if (CJK_RE.test(clipped)) return null;
+  const words = tokenizeWords(clipped.replace(/"/g, ' ')), phrase = words.join(' '), more = leads(phrase).length > 0 || GOES_ON.test(phrase);
+  if (one && !grows && !more) return null;
   // The last word may still be growing: "of the sea" is said by "of the season" too, but where it is said to the letter comes first.
   return {
     one,
-    whole: forIndex(phrase, false),
-    fts: forIndex(phrase, grows),
-    re: new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}${grows ? '([\\p{L}\\p{N}]*)' : '(?![\\p{L}\\p{N}])'}`, 'gu'),
+    whole: forIndex(phrase, false, true),
+    fts: forIndex(phrase, grows, true),
+    re: new RegExp(`(?<!${IN_WORD})${words.join('[^\\p{L}\\p{N}\\p{M}]+')}${grows ? `(${IN_WORD}*)` : `(?!${IN_WORD})`}`, 'gu'),
     first: words[0],
   };
 }
@@ -298,7 +315,7 @@ function isWordCharAt(str, idx) {
   if (c < 128) {
     return (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || (c >= 65 && c <= 90);
   }
-  return /[\p{L}\p{N}]/u.test(str[idx]);
+  return /[\p{L}\p{N}\p{M}]/u.test(str[idx]);
 }
 
 function textMatchesAllParsed(rawText, parsed) {
@@ -1139,7 +1156,7 @@ export async function placesIn(archiveDir, workId, q) {
     await idx.sync();
     const book = idx.db.prepare('SELECT id, dir_name FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1').get(workId); if (!book) return none;
     const all = idx.db.prepare('SELECT id, title, label, words, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC').all(book.dir_name);
-    const tell = telling(terms), asked = CJK_RE.test(parsed.raw) || /[ßøłđæœ]/i.test(parsed.raw) ? null /* the index keeps these letters, and here they are read as plain ones: every chapter is read */ : [...new Set(tell.flatMap((t) => fold(t.s).split(/[^\p{L}\p{N}]+/u)).filter(Boolean))].map((w) => forIndex(w, true)).join(' OR ');
+    const tell = telling(terms), asked = CJK_RE.test(parsed.raw) || /[ßæœ]/i.test(parsed.raw) ? null /* the index keeps these letters, and here they are read as plain ones: every chapter is read */ : [...new Set(tell.flatMap((t) => tokenizeWords(t.s)))].map((w) => forIndex(w, true)).join(' OR ');
     let said = null;
     if (asked) try { said = new Set(idx.db.prepare(`SELECT d.text_id FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid WHERE search_fts MATCH ? AND d.kind = 'book' AND d.work_id = ? AND d.text_id IS NOT NULL`).all(`{content} : (${asked})`, book.id).map((r) => r.text_id)); } catch { said = null; }
     const bodies = await readChaptersParallel(idx, all.map((c) => c.id).filter((id) => !said || said.has(id)));
@@ -1487,7 +1504,6 @@ const ASKING = new Set(('a about after all also am an and any are as ask asked a
   'think thinks this those thought through to up us was we were what when where which who whom whose why will with would you your').split(' '));
 const CHAPTERS_READ = 24;
 const CHAPTERS_READ_IN_ONE_BOOK = 60;
-const AT = '(?<![\\p{L}\\p{N}])';
 
 /** The words a question is about. One in the plural finds the singular, and the beginning of a longer word. */
 function wordsAskedFor(raw) {
@@ -1501,7 +1517,7 @@ function wordsAskedFor(raw) {
 
 const patternsOf = (words) => words.map(({ stem, prefix }) => (CJK_RE.test(stem)
   ? { test: (norm) => norm.includes(stem) }
-  : new RegExp(`${AT}${stem}${prefix ? '' : '(?![\\p{L}\\p{N}])'}`, 'u')));
+  : new RegExp(saying([stem], { grows: prefix }), 'u')));
 
 /** The same question for what is not in this index: its telling words, how well a text answers, and an excerpt of it. */
 export function askedFor(q) {

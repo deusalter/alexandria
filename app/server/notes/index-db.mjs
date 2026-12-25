@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
-import { isSmall, spelled, WORD } from '../../ui/js/match.js';
+import { dotted, GOES_ON, inHebrew, isSmall, leads, spelled, UNSPACED, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
@@ -11,7 +11,7 @@ import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
@@ -163,7 +163,7 @@ function initSchema(db) {
       tags,
       body,
       said UNINDEXED,
-      tokenize='unicode61 remove_diacritics 2',
+      tokenize="unicode61 remove_diacritics 2 categories 'L* N* Co Mn Mc'",
       prefix='1 2'
     );
 
@@ -1832,7 +1832,7 @@ export function queryUnresolvedLinks(db, { folder = null, limit = 5000 } = {}) {
 }
 
 function buildFtsMatchExpr(rawQuery) {
-  rawQuery = bare(rawQuery);
+  rawQuery = bare(inHebrew(rawQuery));
   const tokens = [];
   const phraseRe = /"([^"]+)"|(\S+)/g;
   let m;
@@ -1848,11 +1848,20 @@ function buildFtsMatchExpr(rawQuery) {
   return tokens.join(' AND ');
 }
 
+/** Chinese, Japanese and Thai have no spaces between words, so the index does not know them one by one: the notes that have them all, the last written first. */
+function unspacedRows(db, q, scopeSql, scopeParams) {
+  const words = UNSPACED.test(q) ? (bare(q).match(/[\p{L}\p{N}\p{M}]+/gu) || []) : [];
+  if (!words.length) return [];
+  const has = words.map(() => "(b.title || ' ' || b.tags || ' ' || b.body) LIKE ? ESCAPE '\\'").join(' AND ');
+  return db.prepare(`SELECT b.rowid AS fts_rowid, b.path AS path FROM notes_fts b JOIN files f ON f.path = b.path WHERE ${has} ${scopeSql} ORDER BY f.mtime_ms DESC LIMIT 500`)
+    .all(...words.map((w) => `%${escapeSqlLike(w)}%`), ...scopeParams);
+}
+
 /** All the words of a query one after another, for FTS5: to the letter, and then with the last of them still growing.
  *  What says no more than the query itself is left out. */
 function asTypedExprs(rawQuery) {
-  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [], phrase = words.join(' '), grows = !/"$/.test(parts.at(-1) || '"'), many = parts.length > 1 && words.length > 1;
-  return [words.length && (many || grows) && forIndex(phrase, false), many && grows && forIndex(phrase, true)].filter(Boolean);
+  const parts = bare(inHebrew(rawQuery)).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || [], phrase = words.join(' '), grows = !/"$/.test(parts.at(-1) || '"'), many = parts.length > 1 && words.length > 1;
+  return [words.length && (many || grows || leads(phrase).length) && forIndex(phrase, false, true), many && grows && forIndex(phrase, true, true)].filter(Boolean);
 }
 
 const WORDS = new RegExp(`[${WORD}]+`, 'gu');
@@ -1873,9 +1882,10 @@ const NEAR = 100, MANY = 300; // words so close stand together; of a word that i
 /** What a note says where the words asked for stand as typed, or else where most of those that tell are together ("the" and its like say nothing of a place), from the text as it was written. */
 function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
-  const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
-  const where = (words) => new RegExp(`(?<![${WORD}])${words.map((w, i) => spelled(w, i === words.length - 1)).join(`[^${WORD}]+`)}`, 'gu');
-  const inARow = asked.length > 0 && where(asked.flat()), toTheLetter = inARow && new RegExp(`${inARow.source}(?![${WORD}])`, 'gu').exec(text);
+  const asked = [...dotted(inHebrew(plain(rawQuery))).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
+  const spaced = (words) => !words.some((w) => UNSPACED.test(w)), before = (words) => (leads(words.join(' ')).length ? `(?:${leads(words.join(' ')).join('|')})?` : '');
+  const where = (words) => { const say = words.map((w, i) => spelled(w, i === words.length - 1)); return new RegExp(spaced(words) ? `(?<![${WORD}])${before(words)}${say.join(`[^${WORD}]+`)}` : say.join(`[^${WORD}]*`), 'gu'); };
+  const inARow = asked.length > 0 && where(asked.flat()), toTheLetter = inARow && new RegExp(`${inARow.source}${spaced(asked.flat()) && !GOES_ON.test(asked.flat().at(-1)) ? `(?![${WORD}])` : ''}`, 'gu').exec(text);
   let first = toTheLetter || (asked.length > 1 ? inARow.exec(text) : null);
   if (!first) {
     const tell = asked.filter((words) => words.length > 1 || !isSmall(words[0])), sought = tell.length ? tell : asked;
@@ -1903,9 +1913,10 @@ function saidAround(all, rawQuery) {
   if (!first) return { text: said.slice(0, AROUND).trim(), start: 0, end: 0 };
   const [from] = placeIn(said, first.index), [, to] = placeIn(said, first.index + first[0].length - 1);
   let a = Math.max(0, from - 60), b = Math.min(said.length, to + 100);
+  if (UNSPACED.test(said[from])) a = Math.max(a, from - 24); // as wide as the words of other scripts
   // Not from the paragraph before: it may be in another language, and read the other way.
   const begins = a + (/^[^]*\n[^\S\n]*\n\s*/.exec(said.slice(a, from))?.[0].length || 0), whole = begins > a;
-  if (whole) a = begins; else if (a) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
+  if (whole) a = begins; else if (a && !UNSPACED.test(said[a])) a = Math.min(from, said.slice(a, from).search(/\s/) + a + 1);
   if (b < said.length) b = Math.max(to, to + said.slice(to, b).search(/\s\S*$/));
   const lead = a && !whole ? '…' : '';
   return { text: lead + said.slice(a, b) + (b < said.length ? '…' : ''), start: lead.length + from - a, end: lead.length + to - a };
@@ -2041,6 +2052,12 @@ export function queryListSearch(
     } catch {
       // Malformed FTS syntax falls back cleanly to title matches
     }
+  }
+
+  for (const r of unspacedRows(db, q, scopeSql, scopeParams)) {
+    if (seen.has(r.path)) continue;
+    seen.add(r.path);
+    combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
   }
 
   // A slip is forgiven only when nothing is called what you typed, or says it.

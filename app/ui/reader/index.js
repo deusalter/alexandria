@@ -4,6 +4,7 @@ import { makeFlow } from './flow.js';
 import { capitals, h, printed } from './set.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
+import { UNSPACED } from '../js/match.js';
 import { bring } from './margin.js';
 import { makeNotes } from './notes.js';
 import { makePassage } from './passage.js';
@@ -248,7 +249,7 @@ export function mount(host, route, ctx) {
   // A looked-up word lit where you went to it: until you take hold of the page, press Escape or go elsewhere.
   let atPlace = false; const putOut = () => { if (!atPlace) return false; atPlace = false; words?.clear(); return true; };
   scroller.addEventListener('pointerdown', putOut);
-  function highlight(q) { if (!words) return; atPlace = false; words.clear(); const re = q && q.length > 1 && pattern(q); if (!re) return; for (const b of flow.active?.blocks.values() || []) { const t = b.el._text; if (!t) continue; re.lastIndex = 0; for (let m; (m = re.exec(t));) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); if (!m[0].length) re.lastIndex++; } } }
+  function highlight(q) { if (!words) return; atPlace = false; words.clear(); const re = q && (q.length > 1 || UNSPACED.test(q)) && pattern(q); if (!re) return; for (const b of flow.active?.blocks.values() || []) { const t = b.el._text; if (!t) continue; re.lastIndex = 0; for (let m; (m = re.exec(t));) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); if (!m[0].length) re.lastIndex++; } } }
   let looking = '', returning = null;   // returning: on the way back from what you looked at in Contents or Search
   // What opens over the left margin is as wide as the margin allows.
   function sideWidth() { const g = flow.geo, col = flow.active ? flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left : 0; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); }

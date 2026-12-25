@@ -1,14 +1,34 @@
 /* Words found in text. Accents, capitals and curly quotes do not count, nor the vowel signs of Arabic and Hebrew; the original
    keeps its length, so that what is found can be marked in it. "quoted words" are a phrase, whatever stands between them; the last word may still be growing. */
-const PLAIN = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd' };
-const LATIN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}ёЁ]/u, CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
-export const fold = s => String(s || '').replace(/[^\x00-\x7f]/g, c => PLAIN[c] || (LATIN.test(c) ? c.normalize('NFD')[0] : c)).toLowerCase().replace(/ς/g, 'σ');
+const PLAIN = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', '־': '-', '׳': "'", '״': '"' };
+/** Letters that are typed for one another, or that Unicode does not take apart: Hà Nội, Łódź; the yā' and kāf of Arabic, Persian and Egypt; ة and ه. */
+const ALIKE = { 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ى': 'ي', 'ی': 'ي', 'ک': 'ك', 'ة': 'ه', 'ٱ': 'ا', 'ँ': 'ं' };
+const DIGIT = /\p{Nd}/u, digit = c => { let n = 0; while (DIGIT.test(String.fromCharCode(c.charCodeAt() - n - 1))) n++; return String(n); };
+/** One sign for one sign: these letters, the digits of every script (١٩٤٨ is 1948), and the wide and narrow forms of Japanese type. */
+export const alike = c => ALIKE[c] || (c > '\x7f' && DIGIT.test(c) ? digit(c) : c >= '\uff01' && c <= '\uff9d' ? c.normalize('NFKC') : c);
+const LATIN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}ёЁ]/u, folded = new Map();
+const foldOne = c => { let to = folded.get(c); if (to == null) folded.set(c, to = PLAIN[c] || alike(LATIN.test(c) ? c.normalize('NFD')[0] : c)); return to; };
+export const fold = s => String(s || '').replace(/[^\x00-\x7f]/g, foldOne).toLowerCase().replace(/ς/g, 'σ');
+/** Scripts that put no spaces between words: there a word is found wherever it stands. */
+export const UNSPACED = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]|[\ud840-\ud88d][\udc00-\udfff]/;
+/** Korean sets the small words after a noun against it: 학교 is found in 학교에서, though it was typed to its end. */
+export const GOES_ON = /[\uac00-\ud7a3]$/;
+/** So do Arabic and Hebrew with those before it, and, in, to, from, the: كتاب is found in والكتاب, ספר in הספר. */
+const each = (first, then) => first.flatMap(a => then.map(b => a + b)).filter(Boolean).sort((a, b) => b.length - a.length);
+const ARABIC = each(['', 'و', 'ف'], ['', 'ال', 'ب', 'بال', 'ك', 'كال', 'ل', 'لل']), THE = each(['', 'و', 'ف'], ['', 'ب', 'ك']), HEBREW = each(['', 'ו'], ['', 'ה', 'ב', 'ל', 'מ', 'ש', 'כ', 'שה', 'שב', 'של', 'מה', 'כש', 'כשה']);
+export const leads = word => (/^[א-ת]{2}(?:[א-ת]|[ "״-][א-ת])/.test(word) ? HEBREW : /^ال[ء-ي]{2}/.test(word) ? THE : /^[ء-ي]{3}/.test(word) ? ARABIC : []);
+/** Hindi writes an n or m before its own kind of letter as a dot too (हिन्दी, हिंदी): here always as the dot. */
+const NASAL = /ङ्(?=[क-घ])|ञ्(?=[च-झ])|ण्(?=[ट-ढ])|न्(?=[त-ध])|म्(?=[प-भ])/g;
+export const dotted = s => s.replace(NASAL, 'ं').replace(/(?<=्)[\u200c\u200d]/g, '');
+/** Hebrew writes short forms with what looks like a quotation mark, צה"ל: between two of its letters it is none. */
+export const inHebrew = s => s.replace(/(?<=[א-ת])["“”״](?=[א-ת])/g, '״');
 /** What a word is made of, for a class in a regular expression: letters, digits, and in the scripts of India the signs that
-    spell their vowels too. Not so in Thai and Khmer, which put no spaces between words. */
-export const WORD = '\\p{L}\\p{N}\\u0900-\\u0963\\u0966-\\u096f\\u0971-\\u0dff';
+    spell their vowels too, as those of Thai, Lao, Khmer and Burmese. */
+export const WORD = '\\p{L}\\p{N}\\u0e31-\\u0e4e\\u0eb1-\\u0ecd\\u102b-\\u109d\\u17b4-\\u17dd\\u0900-\\u0963\\u0966-\\u096f\\u0971-\\u0dff';
 const LETTER = new RegExp(`[${WORD}]`, 'u'), BETWEEN = new RegExp(`[^${WORD}]+`, 'u'), ENDS = new RegExp(`^[^\\p{L}\\p{N}]+|[^${WORD}]+$`, 'gu');
 // Signs over and under letters, and the stroke that lengthens a word: they stay in the text, and a term is found through them.
-const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5\\u05c7\\u0610-\\u061a\\u0640\\u064b-\\u065f\\u0670\\u06d6-\\u06ed]', SIGNS = new RegExp(SIGN, 'g'), SIGNED = new RegExp(SIGN);
+export const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5\\u05c7\\u0610-\\u061a\\u0640\\u064b-\\u065f\\u0670\\u06d6-\\u06ed\\u093c]', SIGNS = new RegExp(SIGN, 'g');
+const SIGNED = new RegExp(SIGN);
 
 /** Letters that are printed as one: Cæsar is found as Caesar, and the other way about. */
 const JOINED = /([æœß]|ae|oe|ss)/, ONE = /[æœß]/, OTHER = { 'æ': 'ae', 'œ': 'oe', 'ß': 'ss', ae: 'æ', oe: 'œ', ss: 'ß' };
@@ -16,7 +36,7 @@ const HALF = /[aos]$/, GROWN = { a: 'æ', o: 'œ', s: 'ß' }; // vertebra, on th
 /** A word as a regular expression finds it, however those letters are printed. grows: it may be half typed. sign: what may
     stand between its letters. */
 export const spelled = (w, grows, sign = '') => {
-  const as = s => [...s].map(c => c.replace(/[.*+?^${}()|[\]\\]/, '\\$&')).join(sign);
+  const as = s => [...s].map(c => (c === 'ं' ? '(?:ं|[ङञणनम]्)' : c === '्' ? '्[\\u200c\\u200d]?' : c.replace(/[.*+?^${}()|[\]\\]/, '\\$&'))).join(sign);
   return w.split(JOINED).filter(Boolean).map((x, i, all) => OTHER[x] ? `(?:${as(x)}|${as(OTHER[x])})`
     : grows && i === all.length - 1 && HALF.test(x) ? as(x.slice(0, -1)) + (x.length > 1 ? sign : '') + `(?:${x.at(-1)}|${GROWN[x.at(-1)]})` : as(x)).join(sign);
 };
@@ -36,29 +56,34 @@ export const unbroken = s => (PIECES.test(s = String(s || '')) ? s.normalize('NF
 /** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. The text to look through
     is to be `unbroken` before it is folded, as what was typed is. */
 export function termsOf(typed) {
-  const out = [], q = fold(String(typed || '').normalize('NFC')).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
+  const out = [], q = inHebrew(dotted(fold(String(typed || '').replace(/[\uff01-\uff9f]+/g, c => c.normalize('NFKC')).normalize('NFC')).replace(SIGNS, ''))), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
   while ((m = rx.exec(q))) {
     const quoted = m[3] == null, s = (quoted ? m[1].replace(/\s+/g, ' ') : m[3]).replace(ENDS, '');
-    if (s) out.push({ s, whole: quoted ? !!m[2] : rx.lastIndex < q.length });
+    if (s) out.push({ s: s.replace(/״/g, '"'), whole: quoted ? !!m[2] : rx.lastIndex < q.length });
   }
   return out;
 }
 /** Where a term next stands in folded text: [from, to], or null. */
 function span(text, { s, whole }, from = 0) {
-  if (SIGNED.test(text) && !CJK.test(s)) {
-    const letters = s.split(BETWEEN).map((w, i, all) => spelled(w, !whole && i === all.length - 1, SIGN + '*')).join(`(?:[^${WORD}]|${SIGN})+`), rx = new RegExp(`(?<![${WORD}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[${WORD}])` : ''}`, 'gu');
-    rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length];
+  if (whole && GOES_ON.test(s)) whole = false;
+  if (UNSPACED.test(s)) {
+    if (!BETWEEN.test(s)) { const i = text.indexOf(s, from); return i < 0 ? null : [i, i + s.length]; }
+    return at(text, s.split(BETWEEN).map(w => spelled(w)).join(`[^${WORD}]*`), from);
   }
-  const phrase = s.includes(' ');
-  if (phrase || ((s.search(JOINED) >= 0 || (!whole && HALF.test(s))) && (ONE.test(text) || ONE.test(s)))) { const rx = new RegExp(`(?<![${WORD}])${(phrase ? s.split(BETWEEN) : [s]).map((w, i, all) => spelled(w, !whole && i === all.length - 1)).join(`[^${WORD}]+`)}${whole ? `(?![${WORD}])` : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; }
-  const cjk = CJK.test(s);
+  const phrase = s.includes(' '), before = leads(s), signed = SIGNED.test(text) || /[ं्]/.test(s), sign = signed ? SIGN + '*' : '';
+  if (phrase || signed || before.length || ((s.search(JOINED) >= 0 || (!whole && HALF.test(s))) && (ONE.test(text) || ONE.test(s)))) {
+    const words = phrase || signed || before.length ? s.split(BETWEEN) : [s], letters = words.map((w, i) => spelled(w, !whole && i === words.length - 1, sign)).join(signed ? `(?:[^${WORD}]|${SIGN})+` : `[^${WORD}]+`);
+    const lead = before.length ? `(?:(?:${before.map(w => [...w].join(sign)).join('|')})${sign})?` : '';
+    return at(text, `(?<![${WORD}]${sign})${lead}${letters}${sign}${whole ? `(?!${sign}[${WORD}])` : ''}`, from);
+  }
   for (let i = text.indexOf(s, from); i >= 0; i = text.indexOf(s, i + 1)) {
-    if (!cjk && i && LETTER.test(text[i - 1])) continue;
-    if (!cjk && whole && i + s.length < text.length && LETTER.test(text[i + s.length])) continue;
+    if (i && LETTER.test(text[i - 1])) continue;
+    if (whole && i + s.length < text.length && LETTER.test(text[i + s.length])) continue;
     return [i, i + s.length];
   }
   return null;
 }
+const at = (text, source, from) => { const rx = new RegExp(source, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; };
 export const seek = (text, term, from) => { const at = span(text, term, from); return at ? at[0] : -1; };
 export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(text, t) >= 0);
 /** The same, each word to its end. */
@@ -100,14 +125,14 @@ export function marked(text, terms, most = Infinity, ahead = 0) {
   const found = rows.length && terms.every(t => SMALL.has(t.s)) ? rows : [...rows, ...telling(terms).flatMap(t => everyOne(folded, t))];
   // The whole word is marked, and words that stand side by side as one.
   for (let [a, b] of found.sort((x, y) => x[0] - y[0])) {
-    if (!CJK.test(text.slice(a, b))) while (b < text.length && (LETTER.test(text[b]) || /\p{M}/u.test(text[b]))) b++;
+    if (!UNSPACED.test(text.slice(a, b))) while (b < text.length && (LETTER.test(text[b]) || /\p{M}/u.test(text[b]))) b++;
     const last = at.at(-1); if (last && gap.test(text.slice(last[1], a))) last[1] = Math.max(last[1], b); else at.push([a, b]);
   }
   let from = 0, to = text.length;
   const [first] = bestIn(folded, terms) || [0], best = Math.max(0, at.findIndex(x => x[0] <= first && first < x[1])), on = at[best];
   if (to > most || ahead || best) {
     const near = ahead || Math.round(most / 4);
-    if (on && on[0] > near) { const start = on[0] - near, cut = CJK.test(text[start]) || /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(text[start]) ? -1 : text.indexOf(' ', start); from = cut >= 0 ? cut + 1 : start; while (/[\uDC00-\uDFFF]|\p{M}/u.test(text[from])) from++; } // where words have no spaces, it begins anywhere
+    if (on && on[0] > near) { const start = on[0] - near, cut = UNSPACED.test(text[start]) ? -1 : text.indexOf(' ', start); from = cut >= 0 ? cut + 1 : start; while (/[\uDC00-\uDFFF]|\p{M}/u.test(text[from])) from++; } // where words have no spaces, it begins anywhere
     if (from > (on || [0])[0]) from = on[0];
     if (from && best && at[best - 1][1] > from) { from = at[best - 1][1]; while (from < on[0] && !LETTER.test(text[from])) from++; } // it is the first that is marked in what is shown
     if (from + most < to) { const cut = text.lastIndexOf(' ', from + most); to = cut > from ? cut : from + most; }

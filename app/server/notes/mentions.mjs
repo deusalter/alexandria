@@ -3,10 +3,11 @@
 import fsp from 'node:fs/promises';
 import { contentRevision, safeResolve } from '../fs-atomic.mjs';
 import { bare } from '../bare.mjs';
+import { GOES_ON, UNSPACED } from '../../ui/js/match.js';
 import { ordinary } from '../dictionary/english.mjs';
 import { decodeStrictUtf8 } from './obsidian-scan.mjs';
 import { extractLinkSentence, unlinkable, parseWikiInner } from './markdown.mjs';
-import { ensureNoteIndexReady, getCachedLookup, notesRootDir, resolveLinkTarget } from './index-db.mjs';
+import { ensureNoteIndexReady, escapeSqlLike, getCachedLookup, notesRootDir, resolveLinkTarget } from './index-db.mjs';
 import { evaluateAgentAccess, readPrivacyDoc } from './privacy.mjs';
 
 const MOST = 30; // places answered
@@ -14,8 +15,12 @@ const READ = 400; // notes read in search of them, the last written first
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const WORD = '[\\p{L}\\p{N}\\p{M}_]';
-const finder = (name) =>
-  new RegExp(`(?<!${WORD})(?:${[...new Set([name.normalize('NFC'), name.normalize('NFD')])].map(escape).join('|')})(?!${WORD})`, 'giu');
+/** A name in Chinese, Japanese or Thai stands among other words without a space, and in Korean with a small word after it. */
+const finder = (name) => {
+  const said = [...new Set([name.normalize('NFC'), name.normalize('NFD')])].map(escape).join('|');
+  const before = UNSPACED.test([...name][0]) ? '' : `(?<!${WORD})`, after = UNSPACED.test([...name].at(-1)) || GOES_ON.test(name.normalize('NFC')) ? '' : `(?!${WORD})`;
+  return new RegExp(`${before}(?:${said})${after}`, 'giu');
+};
 
 /** An ordinary word is meant as a name where it has its capital in the middle of a sentence: "I met Mark". */
 const named = (text, at) => /^\p{Lu}/u.test(text.slice(at)) && /[\p{Ll}\p{N},;]["“‘(]?[ \t]+["“‘(]?$/u.test(text.slice(Math.max(0, at - 6), at));
@@ -92,13 +97,15 @@ export async function getMentions(archiveDir, path) {
     .map((s) => ({ name: s, find: finder(s), common: ordinary(s) }));
   if (!names.length) return { mentions, more: false };
 
-  const match = names.map(({ name }) => `body : "${bare(name).replace(/"/g, '""')}"`).join(' OR ');
+  // The index knows words by the spaces between them: names that stand among others without one are looked for letter by letter.
+  const amid = names.filter(({ name }) => UNSPACED.test(name)).map(({ name }) => `%${escapeSqlLike(bare(name))}%`);
+  const match = names.map(({ name }) => `body : "${bare(name).replace(/"/g, '""')}"${GOES_ON.test(bare(name)) ? '*' : ''}`).join(' OR ');
   const rows = db
     .prepare(
       `SELECT f.path, f.title FROM notes_fts JOIN files f ON f.path = notes_fts.path
-       WHERE notes_fts MATCH ? AND f.kind = 'markdown' AND f.path <> ? ORDER BY f.mtime_ms DESC, f.path LIMIT ?`,
+       WHERE notes_fts.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?${amid.map(() => " UNION SELECT rowid FROM notes_fts WHERE body LIKE ? ESCAPE '\\'").join('')}) AND f.kind = 'markdown' AND f.path <> ? ORDER BY f.mtime_ms DESC, f.path LIMIT ?`,
     )
-    .all(match, note.path, READ);
+    .all(match, ...amid, note.path, READ);
   const privacy = await readPrivacyDoc(archiveDir);
   const table = getCachedLookup(archiveDir, db);
   const root = notesRootDir(archiveDir);

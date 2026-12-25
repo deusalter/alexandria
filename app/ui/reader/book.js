@@ -1,14 +1,27 @@
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
-const FOLD = { "'": "['’‘ʼ]", '’': "['’‘ʼ]", '‘': "['’‘ʼ]", '"': '["“”„]', '“': '["“”„]', '”': '["“”„]', '-': '[-‐‑–—]', '–': '[-‐‑–—]', '…': '(?:…|\\.\\.\\.)' };
-const VOWELS = { a: 'aàáâãäåāăą', c: 'cçćč', e: 'eèéêëēęě', i: 'iìíîïīį', n: 'nñńň', o: 'oòóôõöøōő', s: 'sśšş', u: 'uùúûüūůű', y: 'yýÿ', z: 'zźżž' };
+import { SIGN, SIGNS, dotted, fold, inHebrew } from '../js/match.js';
 
-// Words typed plainly find the same words with curly quotes, accents, long dashes or a line break between them.
+const FOLD = { "'": "['’‘ʼ׳]", '’': "['’‘ʼ]", '‘': "['’‘ʼ]", '"': '["“”„״]', '“': '["“”„]', '”': '["“”„]', '״': '["“”״]', '-': '[-‐‑–—־]', '–': '[-‐‑–—]', '־': '[-‐‑–—־]', '…': '(?:…|\\.\\.\\.)', 'ं': '(?:[ंँ]|[ङञणनम]्)', '्': '्[\\u200c\\u200d]?' };
+// Every letter, sign and digit that is another one with something over, under or through it: a -> àáâ…, α -> άὰᾶ…, ا -> أإآ, 1 -> ١१.
+let alike = null;
+function likes(c) {
+  if (!alike) {
+    alike = new Map();
+    for (const [from, to] of [[0xc0, 0x24f], [0x370, 0x3ff], [0x400, 0x45f], [0x621, 0x6ff], [0x966, 0x96f], [0x1e00, 0x1fff], [0xff01, 0xff5e]]) for (let i = from; i <= to; i++) {
+      const it = String.fromCharCode(i), plain = fold(it); if (plain.length === 1 && plain !== it && plain !== it.toLowerCase() && (i > 0xff00 || /[\p{L}\p{N}]/u.test(it))) alike.set(plain, (alike.get(plain) || '') + it);
+    }
+  }
+  return alike.get(c) || '';
+}
+
+// Words typed plainly find the same words with curly quotes, accents, vowel signs, long dashes or a line break between
+// them. A Latin letter typed with its accent finds only itself.
 export function pattern(q) {
-  const s = q.trim().replace(/\s+/g, ' '); if (!s) return null;
+  const s = dotted(inHebrew(q.trim().replace(/\s+/g, ' ').normalize('NFC'))).replace(SIGNS, ''); if (!s) return null;
   let out = '';
   for (const c of s) {
-    const low = c.toLowerCase();
-    out += c === ' ' ? '\\s+' : FOLD[c] || (VOWELS[low] ? `[${VOWELS[low]}]` : c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
+    const plain = fold(c), itself = /\p{Script=Latin}/u.test(c) && plain !== c.toLowerCase(), more = itself ? '' : likes(plain);
+    out += c === ' ' ? '\\s+' : FOLD[c] || ((more ? `[${(plain + more).replace(/[\]\\^-]/g, '\\$&')}]` : (itself ? c : plain).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')) + (/\p{L}/u.test(c) ? SIGN + '*' : ''));
   }
   return new RegExp(out, 'giu');
 }
@@ -106,7 +119,7 @@ export function openBook(ctx, id) {
       const text = linesOf(b); re.lastIndex = 0;
       for (let m; (m = re.exec(text));) {
         const s = m.index, e = s + m[0].length; let from = Math.max(0, s - 46), to = Math.min(text.length, e + 60);
-        if (from) from = text.indexOf(' ', from) + 1 || from; if (from > s) from = s; if (to < text.length) to = Math.max(e, text.lastIndexOf(' ', to));
+        if (from) { const gap = text.indexOf(' ', from); if (gap >= 0 && gap < s) from = gap + 1; } if (to < text.length) { const gap = text.lastIndexOf(' ', to); if (gap > e) to = gap; }   // where words have no spaces, anywhere
         out.push({ textId: t.id, block: b.id, start: s, end: e, before: (from ? '…\u00a0' : '') + text.slice(from, s), hit: m[0], after: text.slice(e, to) + (to < text.length ? '\u00a0…' : '') });
         if (out.length >= most) return out;
         if (m[0].length === 0) re.lastIndex++;
@@ -147,5 +160,5 @@ export function openBook(ctx, id) {
 }
 // AR, ar and iw_IL, he-IL are the same languages.
 const written = (code) => { try { return code && Intl.getCanonicalLocales(String(code).replaceAll('_', '-'))[0]; } catch { return code; } };
-const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi', japanese: 'ja', chinese: 'zh', korean: 'ko', russian: 'ru', ukrainian: 'uk', bulgarian: 'bg', serbian: 'sr', hindi: 'hi', sanskrit: 'sa', thai: 'th', portuguese: 'pt', dutch: 'nl', polish: 'pl', czech: 'cs', turkish: 'tr', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', hungarian: 'hu' })[String(name || '').toLowerCase()] || name || 'en';
+const lang = (name) => ({ english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', latin: 'la', greek: 'el', arabic: 'ar', hebrew: 'he', persian: 'fa', urdu: 'ur', yiddish: 'yi', japanese: 'ja', chinese: 'zh', korean: 'ko', russian: 'ru', ukrainian: 'uk', bulgarian: 'bg', serbian: 'sr', hindi: 'hi', sanskrit: 'sa', thai: 'th', portuguese: 'pt', dutch: 'nl', polish: 'pl', czech: 'cs', turkish: 'tr', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', hungarian: 'hu', romanian: 'ro', croatian: 'hr', vietnamese: 'vi', indonesian: 'id', malay: 'ms', swahili: 'sw', irish: 'ga', welsh: 'cy', 'scottish gaelic': 'gd', 'ancient greek': 'grc', bengali: 'bn', tamil: 'ta', syriac: 'syr', pashto: 'ps', sindhi: 'sd', uyghur: 'ug' })[String(name || '').toLowerCase()] || name || 'en';
 export const nameOf = (c) => c ? [c.label, c.title].filter(Boolean).join('. ') : '';
