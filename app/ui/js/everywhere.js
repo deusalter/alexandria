@@ -7,7 +7,7 @@ import { command } from './commands.js';
 import { searchFor } from './search.js';
 import { guideHere } from './guide.js';
 import { hand } from './hand.js';
-import { graphHost } from './places/graph.js';
+import { graphHost, readLegend } from './places/graph.js';
 import { PLACES, back, behind, go, lastText } from './router.js';
 import { state } from './state.js';
 import { travel } from './mind/travel.js';
@@ -29,6 +29,7 @@ export function addEverywhere() {
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'questions', name: 'Questions', group: 'Everywhere', run: () => { const id = ((state.route?.surface === 'studio' ? state.route?.arg : lastText('studio')) || '').split('/')[0]; go(/^ms-[^/]+$/.test(id) ? '#questions/' + id : '#questions'); } },
     { id: 'errands', name: 'Errands', group: 'Everywhere', run: () => go('#errands') },
+    { id: 'proposed', name: 'Proposed notes', group: 'Everywhere', run: () => go('#proposed') },
     { id: 'days', name: 'Earlier days', group: 'Everywhere', run: () => go('#days') },
     { id: 'classics', name: 'Ten classics', group: 'Go', run: () => go('#library/classics') },
     { id: 'guide', name: 'The guide', keys: ['F1'], group: 'Go', run: guideHere },
@@ -40,7 +41,8 @@ export function addEverywhere() {
     { id: 'light', name: 'Day or night', keys: ['D'], group: 'Everywhere', slow: true, when: () => currentTheme().conditions.length > 1, run: toggleLight },
     { id: 'theme', name: 'Next theme', keys: ['T'], group: 'Everywhere', slow: true, run: nextTheme },
     { id: 'pictures', name: 'Pictures of your graph', group: 'Everywhere', run: () => go('#graph/pictures') },
-    { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => graphHost.post({ type: 'graph.control', op: 'legend' }) },
+    { id: 'graph-days', name: 'Your graph, day by day', group: 'Everywhere', run: () => go('#graph/days') },
+    { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => readLegend() },
     { id: 'keys', name: 'Keys', keys: ['?'], group: 'Everywhere', run: () => go('#settings/keys') },
   ];
   all.forEach(command);
@@ -57,6 +59,7 @@ export const PLACE_KEYS = {
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
   errands: [['[ ]', 'Claim'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],
+  proposed: [['[ ]', 'Note'], ['K', 'Take it'], ['X', 'Leave it']],
   two: [['[ ]', 'Point'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],
-  graph: [['/', 'Find'], ['P', 'Pictures'], ['F', 'The whole window'], ['Shift D', 'Without ornament']],
+  graph: [['/', 'Find'], ['P', 'Pictures'], ['Y', 'Days'], ['Space', 'Play the days'], ['F', 'The whole window'], ['L', 'What the marks mean'], ['Shift D', 'Without ornament']],
 };
