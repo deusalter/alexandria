@@ -295,5 +295,6 @@ kit.registerTheme({
   decorate(main) {
     if (/^f\/./.test(kit.state.route.arg || '') && main.querySelector('.nts')) { const page = main.querySelector('.nts'); import('./folder.js').then((m) => m.folder(page), () => {}); }
     main.querySelectorAll('.note .nt, .ld-note p.mk-you, .your-verdict p, .hn p.mk-you').forEach(inHand);
+    const days = main.querySelector('.nts.days'); if (days) import('./wing.js').then((m) => m.wing(days), () => {});
   },
 });
