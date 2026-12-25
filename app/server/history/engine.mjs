@@ -107,6 +107,10 @@ function normalizePosix(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').normalize('NFC');
 }
 
+function rawPosix(relPath) {
+  return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+}
+
 function hasPathTraversal(relPath) {
   return String(relPath || '')
     .replace(/\\/g, '/')
@@ -669,7 +673,7 @@ export async function collectTrackedArchiveFiles(archiveDir) {
         if (['versions', 'days'].includes(ent.name) && /^manuscripts\/[^/]+$/.test(relPrefix)) continue;
         await walk(abs, rel);
       } else if (ent.isFile()) {
-        found.push({ path: normalizePosix(rel), abs, referenceOnly: false });
+        found.push({ path: normalizePosix(rel), diskPath: rawPosix(rel), abs, referenceOnly: false });
       }
     }
   }
@@ -692,9 +696,11 @@ export async function collectTrackedArchiveFiles(archiveDir) {
     for (const be of bEntries) {
       if (!be.isFile() || be.name.startsWith('.')) continue;
       if (be.name.toLowerCase() === 'meta.json') {
-        found.push({ path: normalizePosix(`books/${d.name}/${be.name}`), abs: path.join(bookAbs, be.name), referenceOnly: false });
+        const rel = `books/${d.name}/${be.name}`;
+        found.push({ path: normalizePosix(rel), diskPath: rawPosix(rel), abs: path.join(bookAbs, be.name), referenceOnly: false });
       } else if (/^source\./i.test(be.name)) {
-        found.push({ path: normalizePosix(`books/${d.name}/${be.name}`), abs: path.join(bookAbs, be.name), referenceOnly: true });
+        const rel = `books/${d.name}/${be.name}`;
+        found.push({ path: normalizePosix(rel), diskPath: rawPosix(rel), abs: path.join(bookAbs, be.name), referenceOnly: true });
       }
     }
   }
