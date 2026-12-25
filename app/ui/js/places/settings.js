@@ -6,6 +6,7 @@ import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
+import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { paragraphs } from './notice.js';
@@ -112,7 +113,7 @@ function archive(host) {
   const removed = h('div', { class: 'set-removed' }), kept = line('Removed', removed); kept.hidden = true; host.lastChild.append(kept);
   api('GET', '/api/trash').then(({ items }) => {
     kept.hidden = !items.length;
-    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(x.trashedAt)].filter(Boolean).map(s => '  ' + s))),
+    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(dayOf(x.trashedAt))].filter(Boolean).map(s => '  ' + s))),
       h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { const by = at.nextElementSibling || at.previousElementSibling; at.remove(); if (document.activeElement === document.body) (by?.querySelector('button') || document.querySelector('.set-nav .on')).focus({ preventScroll: true }); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
   }).catch(() => {});
   return stop;
