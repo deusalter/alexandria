@@ -12,6 +12,7 @@
        lit(books, look)  after books were drawn or another was chosen: [{ el, w, b }] of those on the page
        title(w, h)    the room a title has in a cell, in units: { wide, high, sizes, leading, lines }; look.size(book) is then its size, the same for nearly all of a page, and look.name(book) its words
        draw(w, b, look)  what is in a cell b.w by b.h
+   A page says in ctx: close, cells may be a little smaller, to be seen all at once; above, the room in units it needs over each for words of its own.
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
@@ -73,12 +74,12 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
     look.size = w => Math.min(usual, own(w));
     const least = (at.sizes || sizesFor(b.w / u)).at(-1) * u; look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
   };
-  const low = o => (ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
+  const low = o => (ctx.close ? { least: least * .84 } : ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
   stand(el, ctx, { ...how, ready: title && sizing, lay: o => layGrid({ ...o, least, most, tall, grow, good, across, down, head, middle, ...low(o) }) });
 }
 
 export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dress = () => {}, air = 60, apart, bend = 0, lay = plan, ready, draw: inside, row: behind = () => {}, lit = () => {} }) {
-  el.classList.add('stand', 'even');
+  el.classList.add('stand', 'even'); el.classList.toggle('cells', !!inside);
   const stage = h('div', { class: 'st-stage' }); if (bend) el.append(h('i', { class: 'st-frame', 'aria-hidden': 'true' })); el.append(stage);
   const onSpine = ruler(spine, el), onCover = ruler(cover || spine, el), inSmall = ruler({ font: '400 ' + getComputedStyle(document.documentElement).getPropertyValue('--f-label').trim() }, el);
   const name = h('span', { class: 'st-group', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } }), known = new Map(); // how wide a group's name is as it will be drawn, asked once for each layout

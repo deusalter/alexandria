@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // You are writing, and the light, the theme or the arrangement changes: nothing you type is lost, and the caret stays where it is.
-import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+import { dressAll, startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [], ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const browser = await launchBrowser(), servers = [];
@@ -87,7 +87,7 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
   });
 
   within('in a question beside a place, by an agent and by a change of light', async ({ open, light, field }) => {
-    const p = await open('#human-memory'); await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }] })); await p.click('#ask'); await p.waitForFunction(() => document.activeElement.matches('.dlg textarea')); let want = '';
+    const p = await open('#human-memory'); await dressAll(p); /* a theme is worn once its sheet is here, and this looks at once */ await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }] })); await p.click('#ask'); await p.waitForFunction(() => document.activeElement.matches('.dlg textarea')); let want = '';
     for (const theme of ['fairsheet', 'legenda', 'mordant']) { await p.evaluate(() => { document.querySelector('#main .page').old = true; }); const going = p.evaluate((x) => { window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: x }, reason: 'You asked for it.' }]); }, theme); await p.keyboard.type('abcdefghijklmnop ', { delay: 6 }); await going; want += 'abcdefghijklmnop '; ok(await p.evaluate(() => !document.querySelector('#main .page').old), 'the place is not in the new theme'); }
     const dark = p.emulateMedia({ colorScheme: 'dark' }); await p.keyboard.type('and here', { delay: 6 }); await dark; await waitForCondition(async () => await light(p) === 'night', 'not dark'); ok(await field(p) === want + 'and here', JSON.stringify(await field(p)));
     await p.keyboard.press('Escape'); await waitForCondition(() => p.evaluate(() => !document.querySelector('.dlg')), 'it does not close'); await p.context().close();
@@ -114,6 +114,18 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
       await waitForCondition(async () => await light(p) === 'night', 'not dark'); await p.waitForTimeout(1300); const got = await p.evaluate(() => document.activeElement.value); ok(got === 'Before it and after it.', `${hash}: ${JSON.stringify(got)}`);
       await p.evaluate(() => document.activeElement.blur()); await waitForCondition(() => p.evaluate(() => !document.querySelector('#main .page').old), hash + ': not drawn again afterwards'); await waitForCondition(() => p.evaluate(() => { const m = document.querySelector('#main'); return [m.innerText, ...[...m.querySelectorAll('textarea')].map((x) => x.value)].join().includes('Before it and after it.'); }), hash + ': gone afterwards'); await p.context().close();
     }
+  });
+
+  within('with words in Find and the light changed meanwhile, the keyboard stays on what you go to', async ({ open, light, ask }) => {
+    await ask('POST', '/api/notes/file', { path: 'Coast/Harbour.md', content: 'The lamp on the wall is lit at four.\n' }); await ask('POST', '/api/notes/file', { path: 'Coast/Quay.md', content: 'No lamp here.\n' });
+    const p = await open('#human-memory'), at = () => p.evaluate(() => document.activeElement.getAttribute('href')); await p.click('.nc-find'); await p.keyboard.type('lamp'); await p.waitForFunction(() => document.querySelectorAll('.nc-hit').length === 2);
+    await p.emulateMedia({ colorScheme: 'dark' }); await waitForCondition(async () => await light(p) === 'night', 'not dark'); await p.evaluate(() => { document.querySelector('#main .page').old = true; });
+    await p.locator('.nc-hit').nth(1).focus(); const to = await at(); ok(/n\//.test(to), 'not on a note: ' + to);
+    await waitForCondition(() => p.evaluate(() => !document.querySelector('#main .page').old && document.querySelectorAll('.nc-hit').length === 2), 'not drawn again'); await p.waitForTimeout(100); ok(await at() === to, 'the keyboard is at ' + await at());
+    // Gone somewhere yourself before the notes are back, you stay there.
+    let go; const held = new Promise((r) => { go = r; }); await p.route('**/api/notes/list?*', async (r) => { await held; await r.continue(); }); await p.evaluate(() => { document.querySelector('#main .page').old = true; });
+    await p.emulateMedia({ colorScheme: 'light' }); await waitForCondition(() => p.evaluate(() => !document.querySelector('#main .page').old), 'not drawn again'); await p.click('.nc-find'); go();
+    await waitForCondition(() => p.evaluate(() => document.querySelectorAll('.nc-hit').length === 2), 'the notes are not back'); await p.waitForTimeout(100); ok(await p.evaluate(() => document.activeElement.matches('.nc-find')), 'the keyboard was taken out of Find'); await p.context().close();
   });
 
 try {

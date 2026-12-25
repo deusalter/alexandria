@@ -3,7 +3,7 @@
 import { Facet, RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { directionOf, EAST, languageOf } from '../js/script.js';
-import { places, indexAt } from './text.js';
+import { again, places, indexAt, onset, propsEnd, section } from './text.js';
 import { captioned, pictureIn } from './picture.js';
 
 // ---- what each line is ----
@@ -16,23 +16,30 @@ const UNDER = /^(?: {2,4}|\t)\S/;                  // a line that goes on with t
 // broken it off, and your next letter makes it a line like any other.
 //   picture (its caption stands in the line)
 //   part  opening  p (a paragraph)  line (goes on after a single break)  h  q  li  break  blank (an empty paragraph)  gap  def
+//   again (the name of the chapter once more, as a heading)
 export function lines(state, from, to, own = state.selection.main.empty ? state.selection.main.head : -1) {
   const doc = state.doc, at = state.field(places), out = [], isOpening = (l) => { const e = at[indexAt(state, l.from)]; return e && e.pos === l.from ? e : null; };
-  let line = doc.lineAt(from), full = false, most = 60;   // back to where a paragraph begins, for what a line is hangs on those above it
-  while (line.number > 1 && !isOpening(line)) { const above = doc.line(line.number - 1); if (full && (--most < 0 || !(above.text.trim() || /^\s/.test(line.text)))) break; line = above; full = !!line.text.trim() && !DEF.test(line.text); }
+  const twice = (l) => again(state, section(state, indexAt(state, l.from)))?.from ?? -1; let line = doc.lineAt(from), named = twice(line), under = -1, full = false, most = 60;   // back to where a paragraph begins, for what a line is hangs on those above it
+  while (line.number > 1 && !isOpening(line)) { const above = doc.line(line.number - 1); if (full && line.from !== named && (--most < 0 || !(above.text.trim() || /^\s/.test(line.text)))) break; line = above; full = !!line.text.trim() && !DEF.test(line.text); }
   let run = 0, prev = null;                          // empty lines since the last full one; the last line that shows
+  const propsAt = (pos) => propsEnd(state, section(state, indexAt(state, pos))); let props = propsAt(line.from);
   const more = (n) => { for (let l; n <= doc.lines && !isOpening(l = doc.line(n)); n++) if (l.text.trim() && !DEF.test(l.text)) return true; return false; };   // words after this, in the same chapter
   for (;; line = doc.line(line.number + 1)) {
     const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
-    if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; }
+    if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; named = twice(line); props = propsAt(line.from); }
+    else if (line.from <= props) { kind = 'props'; run = 0; }
+    else if (line.from === named && !(own >= line.from && own <= line.to)) { kind = 'again'; hidden = true; run = 0; under = onset(state, section(state, indexAt(state, line.from))); }
+    else if (line.from < under && !t.trim()) { kind = 'gap'; hidden = true; }   // the empty lines after it, however many: nothing is written there
+    else if (line.from === under && !t.trim()) { kind = 'blank'; run = 0; }   // but here, when the chapter has no words
+    else if (!t.trim() && prev?.e && line.from < named && !state.doc.sliceString(line.to, named).trim() && !(own >= named && own <= doc.lineAt(named).to) && !(own >= line.from && own <= line.to)) { kind = 'gap'; hidden = true; }   // nor above it, when nothing else is there; but where you have just taken something away you may put something else
     else if (!t.trim()) {
       const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || (!DEF.test(doc.line(line.number - 1).text) && !more(line.number + 1))); run++;
       hidden = run % 2 === 1 && !begins; kind = hidden ? 'gap' : 'blank'; if (begins) run = 0;
-      if (hidden && own >= line.from && own <= line.to) { hidden = false; kind = near && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind) ? 'line' : 'p'; run = 0; }
+      if (hidden && own >= line.from && own <= line.to) { hidden = false; kind = near && !['opening', 'part', 'h', 'break', 'picture', 'props'].includes(prev.kind) ? 'line' : 'p'; run = 0; }
     }
     else if (DEF.test(t)) { kind = 'def'; hidden = true; run = 0; }
     else {
-      const close = prev && line.number - prev.line.number === 1 && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind), p = pictureIn(t); run = 0;
+      const close = prev && line.number - prev.line.number === 1 && !['opening', 'part', 'h', 'break', 'picture', 'props'].includes(prev.kind), p = pictureIn(t); run = 0;
       if (p) extra = { p };
       kind = p ? 'picture' : /^#{1,3}\s/.test(t) ? 'h' : /^\s*(\*\s?\*\s?\*|#)\s*$/.test(t) ? 'break' : /^>\s?/.test(t) ? 'q' : item(t, close && !prev.li, prev?.li) ? 'li' : close && (!prev.li || UNDER.test(t)) ? 'line' : 'p';
       if (kind === 'li' || (kind === 'line' && prev.li)) extra.li = true;
@@ -164,7 +171,7 @@ export function setting(o = {}) {
       // The editor takes one short line of bare text for the measure of all it has not drawn yet. Stars, and a line with room
       // above it, are taller than the rest: with a mark round them they are not taken, and the page does not jump.
       if (!x.hidden && line.length && (kind === 'break' || (kind === 'p' && cls.includes('apart')))) deco.push(TALL.range(line.from, line.to));
-      if (x.hidden || kind === 'blank' || kind === 'break') continue;
+      if (x.hidden || kind === 'blank' || kind === 'break' || kind === 'props') continue;   // properties are shown as written
       if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || pic?.a || 0;
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes

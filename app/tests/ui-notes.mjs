@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
 import { brokenWords } from './narrow.mjs';
-import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -38,6 +38,12 @@ try {
   put('Cut/german.md', 'The tide '.repeat(13) + 'Er rief: „Komm.“ Niemand sprach.\n');
   put('Cut/french.md', 'The tide '.repeat(13) + 'Il dit : « Viens. » Personne ne parla.\n');
   put('Cut/chinese.md', '潮水退得很远，'.repeat(30) + '\n');
+  // One picture and nothing to read, before all the others by its name; and one of each beside it.
+  fs.mkdirSync(path.join(root, 'Attic'));
+  put('Attic/map.png', Buffer.from('89504e470d0a1a0a', 'hex'));
+  fs.mkdirSync(path.join(root, 'Attic too'));
+  put('Attic too/map.png', Buffer.from('89504e470d0a1a0a', 'hex'));
+  put('Attic too/What it shows.md', 'The bar at low water.\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
   // How a note begins, with marks that only mean something in the source.
@@ -83,6 +89,16 @@ try {
     must((await page.textContent('.sheet .wl')) === 'South wall', 'the link does not read as a link');
   });
 
+  await runner.check('a folder with only pictures comes after those with something to read, and says how many', async () => {
+    await at('');
+    await page.waitForSelector('.nc-dir');
+    const said = await page.$$eval('.nc-dir', l => l.map(e => [...e.querySelectorAll('span, b')].map(x => x.textContent)));
+    const i = said.findIndex(x => x[0] === 'Attic');
+    must(said[i][1] === '1 picture', 'it says ' + said[i][1]);
+    must(i === said.length - 1, 'it comes before ' + said[i + 1]);
+    must(said.find(x => x[0] === 'Attic too')[1] === '1', 'a folder with a note is not counted by its notes');
+  });
+
   await runner.check('how a note begins never stops inside a word', async () => {
     await at('/f/Cut');
     await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 11);
@@ -102,7 +118,7 @@ try {
     await at('/f/Typed');
     await row('.fp-row', 'fold').waitFor();
     await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 10);
-    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['tight', 'Boat · Sails · Heron · two'], ['code', 'Write <div>one</div> for one of them.'], ['year', 'She left in 1990. Then $a + b$ - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['tight', 'Boat · Sails · Heron · two'], ['code', 'Write <div>one</div> for one of them.'], ['year', 'She left in 1990. Then a + b - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
     const found = await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).asRead('| Vessel | Masts |\n| --- | :-: |\n| Schooner | two |'));
     must(found === 'Vessel · Masts · Schooner · two', 'where a table is found: ' + found);
     await at('/n/Garden/Diary.md');
@@ -287,6 +303,7 @@ try {
   });
 
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
+    await dressAll(page);
     const narrow = '.nts:has(.is-canvas)', stands = () => page.evaluate(async () => {
       const { themeOrder, wear } = await import('/ui/js/themes.js');
       const { theme, light } = document.documentElement.dataset, out = [];
