@@ -80,7 +80,7 @@ try {
       assert.deepEqual(r, { hit: 'Answer', over: false, down: false, note: false, scrolls: 0, lines: true }, side); if (side === 'l') { await act(p, 'Cancel').click(); await p.waitForSelector('.mn-line', { state: 'detached' }); }
     }
     // In a low window it scrolls in its line, and the words you marked stay where they are.
-    await p.setViewportSize({ width: 1280, height: 560 }); await p.waitForFunction(() => { const s = document.querySelector('.mn-sheet'), l = document.querySelector('.mn-line'); return s.clientHeight < 560 && l.scrollHeight > l.clientHeight + 20 && s.scrollHeight - s.clientHeight < 160; }); await p.setViewportSize({ width: 1280, height: 800 });
+    await p.setViewportSize({ width: 1280, height: 640 }); await p.waitForFunction(() => { const s = document.querySelector('.mn-sheet'), l = document.querySelector('.mn-line'); return s.clientHeight < 600 && l.scrollHeight > l.clientHeight + 20 && s.scrollHeight - s.clientHeight < 160; }); await p.setViewportSize({ width: 1280, height: 800 });
     await act(p, 'Answer').click(); await p.waitForSelector('a.mn-note'); assert.ok(await p.evaluate(() => { const n = document.querySelector('a.mn-note'); return n.getBoundingClientRect().bottom <= document.querySelector('.mn-rest').getBoundingClientRect().top; }), 'your answer stands on the rule');
     assert.ok(fs.readdirSync(path.join(dir, 'memory/yours')).some((f) => fs.readFileSync(path.join(dir, 'memory/yours', f), 'utf8').includes(words)), 'not your words'); await p.context().close();
   });
