@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { canonicalPathKey as keyOf } from '../sync/names.mjs';
+import { canonicalPathKey as keyOf, numberInName } from '../sync/names.mjs';
 import { removedFrom, removedMarkName } from '../sync/removed.mjs';
 import { isOnlineOnly, statOrNull } from './files.mjs';
 import { marksIn } from './spoiled.mjs';
@@ -140,7 +140,7 @@ export async function readPast(base, { known = {}, settled = () => false, since 
     for (const f of day.files) {
       // The file a book came from is known by name only, and an empty file had nothing in it to lose.
       if (typeof f?.path !== 'string' || typeof f.sha256 !== 'string' || !f.obj || !f.size) continue;
-      const was = { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag };
+      const was = { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag, ...(f.words ? { words: f.words } : {}) };
       if (!last.has(f.path)) last.set(f.path, was);
       if (complete.has(f.path)) continue;
       const its = versions.get(f.path) || [];
@@ -240,8 +240,8 @@ export async function findGone(base, { files, unread, past, known = {}, settled 
     if (!PAGE_RE.test(rel)) return false;
     const [top, second] = rel.split('/');
     const beside = [...files.keys()].filter((f) => f.startsWith(`${top}/${second}/`) && PAGE_RE.test(f) && isNew(f, was));
-    const numberOf = (f) => Number(/^\d{1,3}(?!\d)/.exec(path.posix.basename(f))?.[0]);   // more digits are a year or a date
-    if (top === 'manuscripts' && numberOf(rel) >= 0 && beside.some((f) => numberOf(f) === numberOf(rel))) return true;
+    const numberOf = (f) => numberInName(path.posix.basename(f));
+    if (top === 'manuscripts' && numberOf(rel) !== null && beside.some((f) => numberOf(f) === numberOf(rel))) return true;
     if (!beside.length) return false;
     const words = await wordsOf(was);
     if (!words) return false;
@@ -262,10 +262,12 @@ export async function findGone(base, { files, unread, past, known = {}, settled 
     return like.some((lines) => half(own, lines));
   };
 
+  const writtenAt = new Map(); // under the name the disk knows it by, whatever its letters were when it was written
+  for (const [rel, [, , when]] of Object.entries(written)) writtenAt.set(keyOf(rel), Math.max(when, writtenAt.get(keyOf(rel)) || 0));
   const gone = {};
   for (const [rel, was] of missing) {
     const { tag, ...rest } = was;
-    was.after = rest.after = Math.max(Date.parse(was.at) || 0, was.after || 0, wasRead(rel) ? since : 0, written[rel]?.[2] || 0);
+    was.after = rest.after = Math.max(Date.parse(was.at) || 0, was.after || 0, wasRead(rel) ? since : 0, writtenAt.get(keyOf(rel)) || 0);
     if (settled(rel)) { gone[rel] = rest; continue; }
     if (own && tag && tag !== own && !was.seen) continue;
     if (inTrash(rel, was.after) || (await moved(was)) || (await renamed(rel, was))) continue;

@@ -58,7 +58,7 @@
 .set-built summary { display: flex; align-items: center; min-height: calc(40 * var(--u)); cursor: pointer; list-style: none; }
 .set-built summary::-webkit-details-marker { display: none; }
 .set-built summary:hover { background: var(--wash-1); }
-.set-built details[open] > summary { color: var(--accent); }
+.set-built details[open] > summary { color: var(--accent-ink); }
 .set-notice { font-family: var(--f-text); max-width: 68ch; padding: var(--s-3) 0 var(--s-4); line-height: 1.55; overflow-wrap: anywhere; }
 .set-notice p { white-space: pre-line; margin: 0 0 var(--s-3); }
 .set-about .set-what { padding: var(--s-2) 0; } .set-about .set-what > .word { flex: none; }

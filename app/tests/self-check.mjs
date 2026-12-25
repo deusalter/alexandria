@@ -1,12 +1,13 @@
 // The archive checks itself: what it lists, what it leaves alone, and that it never deletes anybody's words.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
 import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
 import { archiveQueueKey, enqueueWrite } from '../server/writes.mjs';
-import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
+import { getCheck, keepWritten, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { atomicWriteFile } from '../server/fs-atomic.mjs';
 import { isOnlineOnly, isSyncedFolder } from '../server/check/files.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
@@ -392,6 +393,34 @@ await check('nothing is written any more once the app has closed', async () => {
   await fs.rm(state);
   await new Promise((r) => setTimeout(r, 150));
   assert.ok(!(await there(state)));
+});
+
+await check('a start that finds its port taken writes nothing over what the other one knows', async () => {
+  const dir = await archive('taken'), state = path.join(dir, '.alexandria/check.json');
+  const other = http.createServer();
+  await new Promise((r) => other.listen(0, '127.0.0.1', r));
+  try {
+    await runCheck(dir, { retryMs: 0, synced: false });
+    const known = await fs.readFile(state, 'utf8');
+    await atomicWriteFile(path.join(dir, 'memory/notes/idea.md'), 'an idea'); // as a start does that puts marks of two computers together
+    await assert.rejects(startServer({ archiveDir: dir, port: other.address().port }), { code: 'EADDRINUSE' });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(await fs.readFile(state, 'utf8'), known);
+  } finally {
+    await new Promise((r) => other.close(r));
+  }
+});
+
+await check('what you write while the archive is read is known the next time, though the app is stopped at once', async () => {
+  const dir = await archive('meanwhile');
+  const reading = runCheck(dir, { retryMs: 0, synced: false });
+  await new Promise((r) => setImmediate(r));
+  await atomicWriteFile(path.join(dir, 'memory/notes/idea.md'), 'an idea');
+  await keepWritten(dir); // as when a day is put back
+  await reading;
+  const { written, checkedAt } = await readState(dir);
+  assert.ok(written['memory/notes/idea.md']);
+  assert.ok(checkedAt, 'the reading itself is lost');
 });
 
 await fs.rm(root, { recursive: true, force: true }).catch(() => {});

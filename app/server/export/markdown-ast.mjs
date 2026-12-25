@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso, wordCount } from '../fs-atomic.mjs';
+import { finishRenames } from '../manuscripts/draft.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
 import { captioned, pictureIn } from '../../ui/studio/picture.js';
@@ -1294,6 +1295,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     throw err;
   }
 
+  await finishRenames(archiveDir, msId);
   const msDir = safeResolve(archiveDir, 'manuscripts', msId);
   const metaPath = safeResolve(msDir, 'manuscript.json');
   const meta = await readJsonIfExists(metaPath, null);
@@ -1325,7 +1327,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     const n = ch.n != null ? Number(ch.n) : i + 1;
     let rawText = '';
     let file = null;
-    const found = await findChapterFileOnDisk(msDir, { file: ch.file, n }, dirEntries);
+    const found = await findChapterFileOnDisk(msDir, { file: ch.file, n }, dirEntries, declared);
     if (found) {
       file = found.file;
       rawText = await fs.readFile(found.fullPath, 'utf8');

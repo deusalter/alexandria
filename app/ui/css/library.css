@@ -7,10 +7,10 @@
 @media (max-width: 859px) { .lib-lead, .lib-do { gap: var(--s-4); } } @media (max-width: 699px) { .lib-lead h1 { font-size: var(--t-4); } }
 .page.library > .shelf { flex: 1; min-height: 0; margin: var(--s-3) 0 0; position: relative; outline-offset: calc(-3 * var(--u)) !important; }
 
-/* The letters or years beside a shelf that scrolls. */
-.lib-index { position: absolute; right: var(--edge); z-index: 2; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; box-sizing: border-box; padding: var(--s-2) 0 var(--s-2) var(--s-5); }
+/* The letters or years beside a shelf that scrolls. An agent may name a group as long as it likes: the name is cut, and the shelf keeps its room. */
+.lib-index { position: absolute; right: var(--edge); z-index: 2; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; box-sizing: border-box; max-width: calc(150 * var(--u)); padding: var(--s-2) 0 var(--s-2) var(--s-5); }
 .lib-index[hidden] { display: none; }
-.lib-index button { flex: 0 1 calc(26 * var(--u)); min-width: calc(24 * var(--u)); padding: 0; text-align: right; white-space: nowrap; font-size: var(--t-2); line-height: 1; font-style: var(--bar-style, normal); color: var(--ground-soft); }
+.lib-index button { flex: 0 1 calc(26 * var(--u)); min-width: calc(24 * var(--u)); max-width: 100%; padding: 0; overflow-x: clip; text-overflow: ellipsis; text-align: right; white-space: nowrap; font-size: var(--t-2); line-height: 1; font-style: var(--bar-style, normal); color: var(--ground-soft); }
 .lib-index button:hover, .lib-index .on { color: var(--ground-ink); } .lib-index .on { text-decoration: underline calc(2 * var(--u)) var(--accent); text-underline-offset: calc(4 * var(--u)); }
 
 /* The book in hand: what it is, what you said of it, and the way in. */

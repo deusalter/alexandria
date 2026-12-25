@@ -605,7 +605,7 @@ function buildOpenRoute(hit) {
       if (hit.subkind === 'note-doc') return `#human-memory/n/${String(hit.relPath || '').split('/').map(encodeURIComponent).join('/')}`;
       return `#human-memory/${hit.id}`;
     case 'agent':
-      return `#agent-memory/${hit.agent || 'claude'}/${hit.id}`;
+      return null; // what agents keep for themselves has no page
     case 'answer':
       if (hit.block) return `#reader/${hit.textId || hit.block.split(':')[0]}?at=${hit.block}`;
       return '#human-memory';
@@ -1568,14 +1568,16 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
       most: limit * 4,
       look: 1000, // they are all in the index, so it takes no time
       rowsFor: rowsOf(false),
-      read(id) {
+      async read(id) {
         if (!rows.has(id)) {
           const r = row.get(id);
           if (!r || !mayRead(r)) rows.set(id, null);
           else {
+            // What a [label] in a quotation points at stands in its chapter.
+            const beside = asSent && r.kind === 'note' && r.text_id && /\[/.test(`${r.title} ${r.content}`) ? definitionsIn(partsOf((await readChaptersParallel(idx, [r.text_id])).get(r.text_id)).map((p) => p.raw).join('\n\n')) : '';
             // Agents ask here: a note to yourself in a draft is not among what they find, nor does it find the draft.
             const text = r.kind === 'manuscript' ? closed(struck(r.content || '', NOTES)) : r.content || '';
-            const sent = asSent ? { ...r, title: asSent(r.title || '', { beside: text }), subtitle: asSent(r.subtitle || '', { beside: text }), content: asSent(text, { cut: r.kind === 'note' }) } : { ...r, content: text };
+            const sent = asSent ? { ...r, title: asSent(r.title || '', { beside: `${text}\n${beside}` }), subtitle: asSent(r.subtitle || '', { beside: `${text}\n${beside}` }), content: asSent(text, { beside, cut: r.kind === 'note' }) } : { ...r, content: text };
             const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
             rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
           }

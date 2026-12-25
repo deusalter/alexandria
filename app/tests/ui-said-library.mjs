@@ -58,6 +58,22 @@ try {
     await page.close();
   });
 
+  await runner.check('A book is said the moment it is chosen, also one whose row is not drawn yet', async () => {
+    const { page } = await open(900);
+    for (const [theme, row] of [['mordant', '.m-row'], ['zwischenraum', '.st-row']]) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.evaluate((t) => window.AX.userSetTheme(t), theme);
+      await page.waitForSelector(`.shelf[aria-activedescendant] ${row}`);
+      await page.locator('.shelf').focus();
+      await page.keyboard.press('Home');
+      await page.setViewportSize({ width: 1200, height: 800 });   // drawn anew at the top: the rows far below are empty
+      await page.waitForFunction((row) => { const s = document.querySelector('.shelf'); return s.scrollTop === 0 && s.clientWidth <= 1200 && !s.querySelector(`${row}:last-of-type [role=option]`) && !![...s.querySelectorAll(row)].at(-1) && ![...s.querySelectorAll(row)].at(-1).childElementCount; }, row);
+      // Read in the same moment as the key, before any frame: a row drawn a frame later is heard late, or not at all.
+      const said = await page.evaluate(() => { const s = document.querySelector('.shelf'); s.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', code: 'End', bubbles: true, cancelable: true })); return document.getElementById(s.getAttribute('aria-activedescendant'))?.getAttribute('aria-posinset') ?? null; });
+      ok(said === '900', `${theme}: End chose the last book and the shelf points at ${said}`);
+    }
+    await page.context().close();
+  });
   await runner.check('With no books yet, adding a classic is said, and so is adding the rest', async () => {
     const empty = await startRealServer(), ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     try {

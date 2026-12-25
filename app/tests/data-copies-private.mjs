@@ -897,6 +897,10 @@ try {
 
   await check('a copy of a private note stays private when the note is gone, moved or renamed', async () => {
     for (const n of ['Tide', 'Moor', 'Setup']) await shut(`note:${n}.md`);
+    // One that comes at the moment a private one goes may be that one, renamed and changed, and stays private. This one was there before.
+    await put(note('Setup-list'), 'What to buy.\n');
+    const seen = async () => JSON.parse(await fs.readFile(at('.alexandria/note-prints.json'), 'utf8').catch(() => '{}')).seen || [];
+    for (const end = Date.now() + 20_000; !(await seen()).includes('Setup-list.md') && Date.now() < end;) await new Promise((r) => setTimeout(r, 25));
     await put(note(tide), 'Low.\n');
     await put(note(moor), 'Heather.\n');
     await put(note('Setup-iMac'), 'Only this one.\n');

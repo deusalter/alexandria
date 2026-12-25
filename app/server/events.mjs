@@ -266,6 +266,7 @@ export function broadcastArchiveChange(archiveDir, changes, { clientId = null } 
   const key = path.resolve(archiveDir);
   const hub = hubs.get(key);
   if (!hub || !Array.isArray(changes) || changes.length === 0) return;
+  getActiveArchiveIndex(key)?.toldBy(changes);
   hub._handleArchiveChange({ changes, clientId });
 }
 
