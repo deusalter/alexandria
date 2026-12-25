@@ -47,6 +47,32 @@ try {
     await open('Crowd'); const { most, tied, heads } = await page.evaluate(() => ({ most: Math.max(...[...document.querySelectorAll('.t-tie')].map((s) => s.childElementCount)), tied: document.querySelectorAll('[data-open]').length, heads: document.querySelectorAll('[data-head]').length }));
     assert.ok(most > 1 && most <= 4, String(most)); assert.ok(tied > 0); assert.equal(heads, 40);
   });
+  await runner.check('a tie is broken only where it finds no place among four, and no two share one', async () => {
+    const got = await page.evaluate(async () => {
+      const { laneOf } = await import('/ui/themes/tacet/ties.js'), most = (all) => Math.max(0, ...Array.from({ length: 60 }, (_, k) => all.filter(([a, b]) => a <= k && b > k).length)), bad = [];
+      let seed = 7; const dice = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+      for (let round = 0; round < 300; round++) {
+        const seen = new Set(), pairs = []; for (let i = 0; i < 2 + round % 40; i++) { const a = dice(30), b = a + 1 + dice(1 + round % 25), k = a + ' ' + b; if (!seen.has(k)) { seen.add(k); pairs.push([a, b]); } }
+        const lanes = laneOf(pairs), kept = [...lanes.keys()];
+        if (kept.some((p) => !(lanes.get(p) >= 0 && lanes.get(p) < 4)) || most(kept) > 4) bad.push('too many ' + JSON.stringify(pairs));
+        if (kept.some((p, i) => kept.some((q, j) => i < j && lanes.get(p) === lanes.get(q) && p[0] < q[1] && q[0] < p[1]))) bad.push('one on another ' + JSON.stringify(pairs));
+        for (const p of pairs) if (!lanes.has(p) && new Set(kept.filter((q) => q[0] < p[1] && q[1] > p[0]).map((q) => lanes.get(q))).size < 4) bad.push('broken with a place free ' + JSON.stringify([p, pairs]));
+      }
+      const tiles = [[0, 2], [1, 3], [2, 4], [3, 5], [4, 6], [5, 7], [6, 8]]; return { bad: bad.slice(0, 2), tiles: laneOf(tiles).size, inside: [...laneOf([[0, 9], [1, 5], [2, 4]]).entries()].map(([[a], l]) => [a, l]).sort() };
+    });
+    assert.deepEqual(got, { bad: [], tiles: 7, inside: [[0, 2], [1, 1], [2, 0]] });
+  });
+  await runner.check('the note with the keyboard keeps its colour: after the hand has gone, when the folder is drawn again, and when you come back', async () => {
+    const lit = () => page.evaluate(() => { const names = [...document.querySelectorAll('a.fp-row b')].map((b) => b.textContent); return [...document.querySelectorAll('[data-head].on')].map((p) => names[p.dataset.head]).sort().join(); }), is = (said) => page.waitForFunction((s) => { const names = [...document.querySelectorAll('a.fp-row b')].map((b) => b.textContent); return [...document.querySelectorAll('[data-head].on')].map((p) => names[p.dataset.head]).sort().join() === s; }, said);
+    await open('Harbour'); await page.locator('a.fp-row', { hasText: 'Leads nowhere' }).focus(); await is('Mole,Quay');
+    await page.locator('a.fp-row', { hasText: 'Leads only out' }).hover(); await is('Lamp'); await page.mouse.move(5, 5); await is('Mole,Quay');
+    const asked = []; const listen = (r) => { if (r.url().includes('/api/notes/links')) asked.push(decodeURIComponent(r.url().split('path=')[1])); }; page.on('request', listen);
+    fs.appendFileSync(path.join(notes, 'Harbour/Lamp.md'), 'And to [[Mole]].\n'); await is('Lamp,Mole,Quay');
+    assert.deepEqual([...new Set(asked)], ['Harbour/Lamp.md'], 'only the note that was written in is asked for again'); page.off('request', listen);
+    fs.writeFileSync(path.join(notes, 'Harbour/Lamp.md'), 'Leads only out of the folder: [[Orchard]].\n'); await is('Mole,Quay');
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => /\/n\//.test(location.hash)); await page.goBack(); await page.waitForSelector('a.fp-row');
+    await page.waitForSelector('.t-tied', { state: 'attached' }); await page.locator('a.fp-row', { hasText: 'Leads nowhere' }).focus(); await is('Mole,Quay'); assert.equal(await lit(), 'Mole,Quay');
+  });
   await runner.check('no tie lies on a word, and a narrow sheet has none', async () => {
     for (const width of [1920, 1280, 900]) {
       await page.setViewportSize({ width, height: 800 }); await open('Harbour');
