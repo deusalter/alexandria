@@ -41,7 +41,7 @@ setErrandPartChars(1_000);
 // A draft of three chapters. Asked about it, the stand-in finds Mara in the first two.
 const room = path.join(dir, 'manuscripts', 'ms-room');
 await fs.mkdir(room, { recursive: true });
-for (const [n, words] of [[1, 'Mara had her father’s *hands*, and hid them.'], [2, 'Mara let the lamp go out on the third night.'], [3, 'Nobody asked.']]) await fs.writeFile(path.join(room, `0${n}.md`), `${filler(n)}\n\n${words}\n`);
+for (const [n, words] of [[1, 'Mara had her father’s *hands*, and hid them.'], [2, 'Mara let the lamp go out on the third night.\n\n<!-- He may\nnot sleep.\n\nAsk again. -->\n\nMara *told nobody but the uncle* of it.\n\n<!-- not finished'], [3, 'Nobody asked.']]) await fs.writeFile(path.join(room, `0${n}.md`), `${filler(n)}\n\n${words}\n`);
 await atomicWriteJson(path.join(room, 'manuscript.json'), { id: 'ms-room', title: 'The Lamp Room', chapters: ['Dusk', 'Oil', 'Morning'].map((title, i) => ({ n: i + 1, title, file: `0${i + 1}.md` })) });
 
 // One finding for every night it reads, one claim for each, the first resting on two nights, and at the end one that rests on nothing.
@@ -53,7 +53,7 @@ setConversationRunner(async ({ prompt, signal }) => {
   if (signal.aborted) return '';
   if (/Ships\?/.test(prompt)) return '{"findings":[]}';
   if (/Who is Mara\?/.test(prompt)) {
-    if (!prompt.includes('"findings":[{"text"')) return JSON.stringify({ claims: [{ text: 'Mara keeps things to herself.', findings: ['f1', 'f2'] }] });
+    if (!prompt.includes('"findings":[{"text"')) return JSON.stringify({ claims: [{ text: 'Mara keeps things to herself.', findings: ['f1', 'f2', 'f3'] }] });
     return JSON.stringify({ findings: [...prompt.matchAll(/\[(ms-room\/\d+:\d+)\] (Mara .+)/g)].map(m => ({ text: 'It is Mara.', evidence: [{ ref: m[1], quote: m[2].split(' ').slice(0, 5).join(' ') }] })) });
   }
   if (/price of oil/.test(prompt) && !prompt.includes('"findings":[{"text"')) return JSON.stringify({ answered: 'no', claims: [{ text: 'The Harbour does not name a price for oil.', findings: [] }, { text: 'The keeper counted it.', findings: ['f1'] }] });
@@ -76,6 +76,7 @@ try {
   const open = async (hash, theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`); await page.waitForSelector('#main .page', { timeout: 20_000 }); };   // the whole app again, on a busy machine
   const said = () => page.locator('.ec').evaluateAll(all => all.map(x => x.querySelector('.ec-say').textContent));
   const chosen = () => page.locator('.ec.on .ec-say').textContent();
+  const contents = () => page.locator('.wh :is(.wh-name, .wh-in, .wh-at)').evaluateAll(all => all.map(x => x.textContent + (x.getAttribute('aria-pressed') === 'true' ? ' *' : '')));
   const text = async sel => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
   // Letters pressed within 0.7 s of each other count as writing, not as keys of the page.
   const key = async k => { await page.waitForTimeout(720); await page.keyboard.press(k); };
@@ -175,7 +176,8 @@ try {
     id = (await errandsNow())[0].id;
     equal(await text('.eo-q'), 'Who put the lamp out?', 'The question');
     equal(await said(), ['The keeper put the lamp out on night 2.', 'The keeper put the lamp out on night 1.'], 'Found so far, the newest first');
-    equal(await page.locator('.wh i').evaluateAll(all => all.map(x => x.className)), ['read', 'read lit', 'todo now', 'todo'], 'Its chapters');
+    equal(await page.locator('.wh i').evaluateAll(all => all.map(x => x.className)), ['read', 'read', 'todo now', 'todo'], 'Its chapters');
+    equal([await page.locator('.wh .lvs-all').getAttribute('aria-label'), await page.locator('.wh-in').allInnerTexts()], ['The Harbour, 2 of 4 chapters read', ['Night 2']], 'What they say, and where the last of it stands');
     equal(await page.locator('.wh-name, .wh i').evaluateAll(all => all.filter(x => x.getBoundingClientRect().width < 2 || !x.checkVisibility()).length), 0, 'Its strokes and its name that cannot be seen');
     equal(await page.locator('.ec-acts .mbt').count(), 0, 'What it noted is not to be taken yet');
   });
@@ -194,15 +196,14 @@ try {
 
   await check('each claim opens its passage; one without a passage cannot be taken', async () => {
     await page.locator('.leaf .lf-words', { hasText: 'On night 1 the lamp was put out by the keeper’s own hand' }).waitFor();
-    const places = () => page.locator('.wh-at').evaluateAll(all => all.map(x => [...x.children].map(y => y.textContent).join(': ') + (x.getAttribute('aria-pressed') === 'true' ? ' *' : '')));
+
     equal(await page.evaluate(() => [...document.querySelectorAll('.eo .threads path')].length), 2, 'The threads: from the claim to its words, and to them from their place in the book');
     equal(await page.evaluate(() => { const c = document.querySelector('.ec.on .ec-say'); return document.getElementById(c.getAttribute('aria-describedby')).textContent; }), 'Rests on The Harbour, chapters 1 and 2. Passage 1 of 2, The Harbour, Night 1.', 'What the claim says of its passages');
-    equal(await page.locator('.wh-book').getAttribute('aria-label'), 'The Harbour, 4 of 4 chapters read', 'What the strokes say');
-    const words = n => `Night ${n}: On night ${n} the lamp was put out by the keeper’s own hand`;
-    equal([await page.locator('.wh i.lit').count(), await places()], [2, [words(1) + ' *', words(2)]], 'Where it stands');
-    await page.locator('.wh-at', { hasText: 'Night 2' }).press('Enter');
+    const words = n => `On night ${n} the lamp was put out by the keeper’s own hand`;
+    equal([await page.locator('.wh i').count(), await contents()], [0, ['The Harbour', 'Night 1', words(1) + ' *', 'Night 2 1 place']], 'Where it stands: the open chapter shows its words, the other how many');
+    await page.getByRole('button', { name: 'Night 2 1 place' }).press('Enter');
     await page.locator('.leaf .lf-words', { hasText: 'On night 2' }).waitFor();
-    equal([await places(), await page.locator('.eo-spoken').textContent(), await page.evaluate(() => document.activeElement.className + ' ' + document.activeElement.firstChild.textContent)], [[words(1), words(2) + ' *'], 'Passage 2 of 2, The Harbour, Night 2', 'wh-at Night 2'], 'The next passage');
+    equal([await contents(), await page.locator('.eo-spoken').textContent(), await page.evaluate(() => document.activeElement.className + ' ' + document.activeElement.textContent)], [['The Harbour', 'Night 1 1 place', 'Night 2', words(2) + ' *'], 'Passage 2 of 2, The Harbour, Night 2', 'wh-at ' + words(2)], 'The next passage');
     // In a narrow window the page lies above, and its passages are turned at its foot.
     await page.setViewportSize({ width: 800, height: 900 });
     equal([await text('.eo-book .eo-turn'), await page.locator('.wh').isVisible()], ['← 2 of 2 →', false], 'At the foot of the page');
@@ -438,12 +439,23 @@ try {
     await page.getByRole('button', { name: 'Send off' }).click();
     await page.locator('#toast', { hasText: 'is reading.' }).getByRole('button', { name: 'See' }).click();
     await page.locator('.ec-say', { hasText: 'Mara keeps things to herself.' }).waitFor();
-    equal(await page.locator('.wh-at').evaluateAll(all => all.map(x => [...x.children].map(y => y.textContent).join(': '))), ['Dusk: Mara had her father’s hands,', 'Oil: Mara let the lamp go'], 'Where it stands');
-    equal([await page.locator('.leaf.own .lf-words').textContent(), await page.locator('.wh i').count(), await page.locator('.ec-acts').count()], ['Mara had her father’s hands,', 3, 0], 'The page, its chapters, and nothing to take');
-    await page.locator('.wh-at', { hasText: 'Oil' }).click();
+    equal(await contents(), ['The Lamp Room', 'Dusk', 'Mara had her father’s hands, *', 'Oil 2 places'], 'Where it stands');
+    equal([await page.locator('.leaf.own .lf-words').textContent(), await page.locator('.leaf.own .lf-words em').textContent(), await page.locator('.ec-acts').count()], ['Mara had her father’s hands,', 'hands', 0], 'The page, and nothing to take');
+    await page.locator('.wh-in', { hasText: 'Oil' }).click();
     await page.locator('.leaf.own .lf-words', { hasText: 'Mara let the lamp go' }).waitFor();
-    await page.locator('.leaf.own .lf-head').click();
-    await page.waitForFunction(() => location.hash.startsWith('#studio/ms-room/02'));
+    equal(await contents(), ['The Lamp Room', 'Dusk 1 place', 'Oil', 'Mara let the lamp go *', 'Mara told nobody but the'], 'The other chapter unfolds');
+    // Words that end within a mark, with notes of yours round them: the page is as it reads, and the Studio opens at the words themselves.
+    await page.locator('.wh-at', { hasText: 'told nobody' }).click();
+    await page.locator('.leaf.own .lf-words', { hasText: 'Mara told nobody but the' }).waitFor();
+    const leaf_ = () => page.locator('.leaf.own .lf-p').evaluateAll(all => all.slice(-2).map(x => [x.textContent.replace(/\s+/g, ' ').trim(), [...x.querySelectorAll('em')].map(y => y.textContent.trim())]));
+    equal(await leaf_(), [['Mara let the lamp go out on the third night.', []], ['Mara told nobody but theuncle of it.', ['told nobody but the', 'uncle']]], 'The page');
+    const at = await page.evaluate(() => location.hash);
+    await page.getByRole('link', { name: 'Open in the Studio' }).press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#studio/ms-room/02') && window.AX.state.page?.view?.state.selection.main.empty === false);
+    equal(await page.evaluate(() => { const { state } = window.AX.state.page.view, { from, to } = state.selection.main; return state.sliceDoc(from, to); }), 'Mara *told nobody but the', 'What is chosen there');
+    await page.goBack();
+    await page.locator('.leaf.own .lf-words', { hasText: 'Mara told nobody but the' }).waitFor();
+    equal([await page.evaluate(() => location.hash), await contents()], [at, ['The Lamp Room', 'Dusk 1 place', 'Oil', 'Mara let the lamp go', 'Mara told nobody but the *']], 'And back to the same place');
     await open('#errands/new');
     equal(await page.locator('.pick button').first().textContent(), 'The Lamp Room', 'In the pile it lies on top');
   });
