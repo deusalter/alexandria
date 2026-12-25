@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
-import { takenAway } from '../server/written-over.mjs';
+import { keepWhatGoes, takenAway } from '../server/written-over.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-written-over-')), root = path.join(dir, 'memory', 'notes'), yours = path.join(dir, 'memory', 'yours');
 fs.mkdirSync(root, { recursive: true }); fs.mkdirSync(yours, { recursive: true });
@@ -66,10 +66,67 @@ try {
     const list = await versions(file); assert.equal(list.length, 1); assert.equal(await says(file, list[0]), DAY + whole);
   });
 
-  await check('a save that is refused leaves no copy', async () => {
+  await check('a few words are a whole page too, whatever its first lines say', async () => {
+    const said = 'Met Sam at the dock; remember to pick up the book.\n', id = (await api('POST', '/api/memory', { date: '2026-12-15', title: 'Tuesday', body: said })).entry.id;
+    const file = 'memory/yours/' + fs.readdirSync(yours).find((f) => /2026-12-15/.test(f)), was = (await api('GET', '/api/memory/' + enc(id))).body;
+    assert.equal((await api('PUT', '/api/memory/' + enc(id), { body: '', was })).status, 200);
+    assert.equal((await versions(file)).length, 1, 'a day'); assert.match(await says(file, (await versions(file))[0]), /Met Sam at the dock/);
+    const n = await writing('Dock'), head = '---\ntags: [people, harbour, winter]\naliases: [The dock, The quay]\n---\n'; await n.save(head + said); await n.save(head);
+    assert.deepEqual(await Promise.all((await versions(n.file)).map((v) => says(n.file, v))), [head + said], 'a note');
+  });
+
+  await check('a page taken away in two halves is kept with both, and what was new in the second too', async () => {
+    const one = passage(1) + passage(2), two = passage(3) + passage(4), n = await writing('Halves'); await n.save(one + two); await n.save(two); await n.save('');
+    assert.deepEqual(await Promise.all((await versions(n.file)).map((v) => says(n.file, v))), [one + two]);
+    const m = await writing('Rewritten'), late = 'Nobody has asked for the oil since Candlemas.\n'; await m.save(one + two); await m.save(two + late); await m.save('x');
+    assert.deepEqual((await Promise.all((await versions(m.file)).map((v) => says(m.file, v)))).sort(), [one + two, two + late].sort());
+  });
+
+  // What a page said is remembered while you write. It is this page's, and only as long as it may be kept.
+  const secret = 'The key is under the third stone, and nobody is to know of it.\n', open = passage(1) + passage(2) + passage(3);
+  /** A note that has just lost a few words, too few for a copy. */
+  const halfway = async (title) => { const n = await writing(title); await n.save(open + secret); await n.save(open); return n; };
+  const nowhere = async (file) => { for (const v of await versions(file)) assert.ok(!/third stone/.test(await says(file, v)), 'it stands in ' + v.id); assert.ok(!fs.readdirSync(path.join(dir, '.trash')).some((f) => /third stone/.test(fs.readFileSync(path.join(dir, '.trash', f), 'utf8'))), 'it is on the disk'); };
+
+  await check('another page that gets the name of one that was moved or removed does not get its words', async () => {
+    for (const [title, away] of [['Moved', () => api('POST', '/api/notes/move', { from: 'Moved.md', to: 'Vault/Moved.md', updateLinks: true })], ['Removed', () => api('POST', '/api/notes/trash', { path: 'Removed.md' })]]) {
+      const n = await halfway(title); assert.equal((await away()).status, 200); const other = await writing(title);
+      await other.save('Bread and lamp oil.\n'); await other.save('Bread, lamp oil and milk.\n'); assert.deepEqual(await versions(other.file), [], title);
+      await other.save(open); await other.save('x'); await nowhere(n.file);
+    }
+  });
+
+  await check('but a page you give another name in between keeps its own', async () => {
+    await halfway('Before'); assert.equal((await api('POST', '/api/notes/move', { from: 'Before.md', to: 'After.md', updateLinks: true })).status, 200);
+    const { note } = await api('GET', '/api/notes/file?path=After.md'); assert.equal((await api('PUT', '/api/notes/file', { path: 'After.md', content: passage(3), expectedRev: note.rev })).status, 200);
+    const list = await versions('memory/notes/After.md'); assert.equal(list.length, 1); assert.match(await says('memory/notes/After.md', list[0]), /third stone/);
+    fs.rmSync(path.join(dir, '.trash'), { recursive: true });
+  });
+
+  await check('what you had forgotten does not come back with the next copy', async () => {
+    const n = await halfway('Forgotten'); assert.equal((await api('POST', '/api/history/forget', { path: n.file })).status, 200);
+    await n.save('x'); assert.equal((await versions(n.file)).length, 1); await nowhere(n.file);
+  });
+
+  await check('what another program took away, or an earlier day brought back, is where you go on from', async () => {
+    const n = await halfway('Elsewhere'); fs.writeFileSync(path.join(dir, n.file), passage(1)); await api('GET', '/api/notes/file?path=Elsewhere.md');
+    const { note } = await api('GET', '/api/notes/file?path=Elsewhere.md'); assert.equal(note.content, passage(1));
+    assert.equal((await api('PUT', '/api/notes/file', { path: 'Elsewhere.md', content: passage(1) + 'And one line.\n', expectedRev: note.rev })).status, 200); assert.deepEqual(await versions(n.file), []);
+    const back = await writing('Back'), whole = passage(1) + passage(2) + passage(3); await back.save(whole); await back.save('x');
+    const now = await api('GET', '/api/history/page?path=' + enc(back.file)); assert.equal((await api('POST', '/api/history/page/restore', { path: back.file, versionId: (await versions(back.file))[0].id, expectedCurrentRev: now.currentRev })).status, 200);
+    const had = (await versions(back.file)).map((v) => v.id); let rev = (await api('GET', '/api/notes/file?path=Back.md')).note.rev;
+    for (const content of [passage(2) + passage(3), passage(3), '']) { const r = await api('PUT', '/api/notes/file', { path: 'Back.md', content, expectedRev: rev }); assert.equal(r.status, 200); rev = r.note.rev; }
+    const more = (await versions(back.file)).filter((v) => !had.includes(v.id)); assert.ok((await Promise.all(more.map((v) => says(back.file, v)))).includes(whole), 'all three passages');
+  });
+
+  await check('a save that is refused leaves no copy, and nothing of it is remembered', async () => {
     const n = await writing('Bell'); await n.save(n.text + passage(1));
     assert.equal((await api('PUT', '/api/notes/file', { path: 'Bell.md', content: 'x', expectedRev: '0'.repeat(32) })).status, 409);
     assert.deepEqual(await versions(n.file), []);
+    const file = path.join(dir, 'memory', 'notes', 'Refused.md'), was = passage(1) + passage(2) + passage(3); fs.writeFileSync(file, was);
+    const no = () => { throw new Error('locked'); }, yes = (text) => () => fs.writeFileSync(file, text), of = async () => (await versions('memory/notes/Refused.md')).length;
+    await assert.rejects(keepWhatGoes(dir, file, was, 'x', no), /locked/); await assert.rejects(keepWhatGoes(dir, file, was, was + was + passage(4), no), /locked/); assert.equal(await of(), 0);
+    await keepWhatGoes(dir, file, was, was + 'More.\n', yes(was + 'More.\n')); assert.equal(await of(), 0);
   });
 
   await check('how much goes is counted in words, wherever they stand and whatever script they are in', () => {

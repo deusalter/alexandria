@@ -1,6 +1,7 @@
 // Notes and days are saved while you write, so what you delete or write over is gone from the file a moment later, and the
 // copy of the day is from its first minutes. Before a save that takes away much, what stood there goes to `.trash/`, where
 // the earlier days of a page find it: as the Studio keeps a version before a large deletion.
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { copyToTrash } from './fs-atomic.mjs';
 
@@ -24,19 +25,33 @@ export function takenAway(was, now) {
   for (const [w] of was.slice(a, was.length - z).matchAll(WORD)) { const n = there.get(w); if (n) there.set(w, n - 1); else gone += weight(w); }
   return gone;
 }
-const much = (was, now) => { const gone = takenAway(was, now); return gone >= MUCH || (gone >= SOME && gone * 2 > letters(was)); };
-
-/** file → what it said when it said most, since a copy was kept: a page can also be taken away a few letters at a time. */
-const fullest = new Map();
-function remember(file, text) { fullest.delete(file); fullest.set(file, text); if (fullest.size > PAGES) fullest.delete(fullest.keys().next().value); }
+const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;   // the first lines of a day, which you do not write: a short page is short without them
+const page = (text) => text.replace(HEAD, '');
+const much = (was, now) => { if (takenAway(was, now) >= MUCH) return true; const gone = takenAway(page(was), page(now)); return gone >= SOME && gone * 2 > letters(page(was)); };
 
 /**
- * Before `now` takes the place of `was` in a file: keeps a copy if much of it goes. Gives the path of the copy, or null.
- * Your new words are saved also when there is no room for a copy.
+ * file → { said, most }: what the last save wrote there, and what the page said when it said most since a copy was kept,
+ * for a page can also be taken away a few letters at a time.
  */
-export async function keepWhatGoes(archiveDir, file, was, now) {
-  const key = path.resolve(file), most = fullest.get(key) ?? was;
-  const lost = much(was, now) ? was : most !== was && much(most, now) ? most : null;
-  if (lost !== null || letters(now) >= letters(most)) remember(key, now); else remember(key, most);
-  return lost === null ? null : copyToTrash(archiveDir, file, { text: lost }).catch(() => null);
+const known = new Map();
+function remember(file, what) { known.delete(file); known.set(file, what); if (known.size > PAGES) known.delete(known.keys().next().value); }
+
+/** A page or a folder has another name now, or (without `to`) is gone or to be forgotten: another page may get its name. */
+export function wentTo(from, to = null) {
+  const was = path.resolve(from), low = was.toLowerCase();
+  for (const [file, what] of [...known]) if (file.toLowerCase() === low || file.toLowerCase().startsWith(low + path.sep)) { known.delete(file); if (to) known.set(path.resolve(to) + file.slice(was.length), what); }
+}
+
+/**
+ * Saves with `write`, which puts `now` in the place of `was` in a file, and keeps a copy first if much of the page goes. When it is
+ * not written, no copy stays. Your new words are saved also when there is no room for a copy.
+ */
+export async function keepWhatGoes(archiveDir, file, was, now, write) {
+  const key = path.resolve(file), before = known.get(key), most = before?.said === was ? before.most : was;   // when it says something else now, another program or an earlier day wrote it, or it is another page
+  const atOnce = much(was, now), goes = atOnce || much(most, now), copies = [];
+  // What stood there last, what stood there when it said most, or both when each has words the other has not.
+  const texts = !goes ? [] : !atOnce || !takenAway(was, `${most}\n${now}`) ? [most] : takenAway(most, `${was}\n${now}`) < SOME ? [was] : [most, was];
+  for (const text of texts) { const copy = await copyToTrash(archiveDir, file, { text }).catch(() => null); if (copy) copies.push(copy); }
+  try { await write(); } catch (err) { for (const copy of copies) await fs.rm(copy, { force: true }).catch(() => {}); throw err; }
+  remember(key, { said: now, most: goes || known.get(key) !== before || letters(now) >= letters(most) ? now : most });
 }

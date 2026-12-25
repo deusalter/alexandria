@@ -70,8 +70,7 @@ export const routes = [
           await createMemoryEntry(archiveDir, { date, title: String(now.title || date || 'Entry'), body });
           return;
         }
-        await keepWhatGoes(archiveDir, file, now.head + now.body, now.head + body);
-        await atomicWriteFile(file, now.head + body, 'utf8');
+        await keepWhatGoes(archiveDir, file, now.head + now.body, now.head + body, () => atomicWriteFile(file, now.head + body, 'utf8'));
       };
       const turn = (turns.get(file) || Promise.resolve()).catch(() => {}).then(change);
       turns.set(file, turn);

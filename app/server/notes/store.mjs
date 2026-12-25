@@ -37,7 +37,7 @@ import {
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
-import { keepWhatGoes } from '../written-over.mjs';
+import { keepWhatGoes, wentTo } from '../written-over.mjs';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
@@ -1219,10 +1219,9 @@ export async function saveNote(
     // page knew if much of it goes.
     const nextRev = contentRevision(content);
     let trashBackupPath = null;
-    if (nextRev !== currentRev) {
-      trashBackupPath = checkRev && existingDecoded.ok
-        ? await keepWhatGoes(archiveDir, absPath, existingDecoded.text, content)
-        : await copyToTrash(archiveDir, absPath);
+    const confirmed = checkRev && existingDecoded.ok;
+    if (nextRev !== currentRev && !confirmed) {
+      trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
 
     // Writing the words out takes a moment, and another editor may save in it: look once more, right before they take
@@ -1242,8 +1241,9 @@ export async function saveNote(
 
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
+    const write = () => atomicWriteFile(absPath, content, 'utf8', { beforeRename });
     try {
-      await atomicWriteFile(absPath, content, 'utf8', { beforeRename });
+      await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
     } catch (writeErr) {
       if (trashBackupPath) {
         await fsp.unlink(trashBackupPath).catch(() => {});
@@ -1587,6 +1587,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     } else {
       await moveFileOrDirAtomic(srcAbs, destAbs);
     }
+    wentTo(srcAbs, destAbs);
 
     // Keep privacy exclusions attached to the moved note/folder
     await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
@@ -1855,6 +1856,7 @@ export async function trashPath(archiveDir, relPath) {
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
+    wentTo(srcAbs);
 
     const entry = {
       id: trashId,
