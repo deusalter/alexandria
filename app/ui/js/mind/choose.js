@@ -210,7 +210,13 @@ export function chooser(page) {
     const [x, y] = [blocks[c.a], blocks[c.z]],
       line = (src.indexOf('\n', end) + 1 || src.length + 1) - 1,
       kept = words.includes('\n') ? '' : c.keeps, // else it went behind the first line of them
-      behind = s => (/\s\^[\w-]+$/.test(kept.split('\n')[0]) ? s + kept : (s + kept).replace(/^(.*?)(\s+\^[\w-]+)([^\S\n]+[^\n]*?)[^\S\n]*(?=\n)/, (m, a, name, more) => (a + name === s.trimEnd() ? a + more + name : m))); // the name of a paragraph stands last
+      name = /\s+\^[\w-]+$/,
+      behind = s => {
+        const own = name.exec(s.trimEnd())?.[0]; // the name of a paragraph stands last, and it has one: of two, the later stays, as elsewhere
+        if (!own || !kept) return s + kept;
+        const [remark, ...under] = kept.split('\n');
+        return [s.trimEnd().slice(0, -own.length) + remark.trimEnd().replace(name, '') + own, ...under].join('\n');
+      };
     const part = x !== y && (x.kind === 'quote') !== (y.kind === 'quote') && line < y.end;
     // The last words of a heading go on in what they are joined to, without the line that stood under them.
     const before = shut + (words ? '' : src.slice(a, c.from)),
