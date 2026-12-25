@@ -13,7 +13,7 @@ const NIGHT = { murmuration: '--sd-paper: #191720; --sd-ink: #f3e9d8', planet: '
 const EDGE = {
   celestial: 'border: 1px solid var(--sd-rule); outline: 1px solid var(--sd-rule); outline-offset: 3px',
   cloisonne: 'border: 1.5px solid var(--sd-rule)',
-  murmuration: 'box-shadow: 0 0 22px 14px var(--sd-paper)',
+  murmuration: 'box-shadow: 0 0 16px 16px var(--sd-paper)',
   pixelfield: 'border: 2px solid var(--sd-rule)',
   planet: 'border: .6px solid var(--sd-rule)',
 }[GRAPH];
