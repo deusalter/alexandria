@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
-import { spelled, WORD } from '../../ui/js/match.js';
+import { isSmall, spelled, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
@@ -1830,10 +1830,11 @@ function buildFtsMatchExpr(rawQuery) {
   return tokens.join(' AND ');
 }
 
-/** All the words of a query one after another, for FTS5; null where that says no more than the query itself. */
-function asTypedExpr(rawQuery) {
-  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [];
-  return parts.length > 1 && words.length > 1 ? forIndex(words.join(' '), !/"$/.test(parts.at(-1))) : null;
+/** All the words of a query one after another, for FTS5: to the letter, and then with the last of them still growing.
+ *  What says no more than the query itself is left out. */
+function asTypedExprs(rawQuery) {
+  const parts = bare(rawQuery).match(/"[^"]+"|\S+/g) || [], words = parts.join(' ').match(/[\p{L}\p{N}]+/gu) || [], phrase = words.join(' '), grows = !/"$/.test(parts.at(-1) || '"'), many = parts.length > 1 && words.length > 1;
+  return [words.length && (many || grows) && forIndex(phrase, false), many && grows && forIndex(phrase, true)].filter(Boolean);
 }
 
 const WORDS = new RegExp(`[${WORD}]+`, 'gu');
@@ -1851,19 +1852,21 @@ function placeIn(said, index) {
 const AROUND = 160; // letters of a note that are shown
 const NEAR = 100, MANY = 300; // words so close stand together; of a word that is everywhere only so many are looked at
 
-/** What a note says where the words asked for stand as typed, or else where most of them are together, from the text as it was written. */
+/** What a note says where the words asked for stand as typed, or else where most of those that tell are together ("the" and its like say nothing of a place), from the text as it was written. */
 function saidAround(all, rawQuery) {
   const said = all.slice(0, 200_000), text = plain(said);
   const asked = [...plain(rawQuery).matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] || m[2]).match(WORDS)).filter(Boolean);
   const where = (words) => new RegExp(`(?<![${WORD}])${words.map((w, i) => spelled(w, i === words.length - 1)).join(`[^${WORD}]+`)}`, 'gu');
-  let first = asked.length > 1 ? where(asked.flat()).exec(text) : null;
+  const inARow = asked.length > 0 && where(asked.flat()), toTheLetter = inARow && new RegExp(`${inARow.source}(?![${WORD}])`, 'gu').exec(text);
+  let first = toTheLetter || (asked.length > 1 ? inARow.exec(text) : null);
   if (!first) {
-    const all = asked.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
+    const tell = asked.filter((words) => words.length > 1 || !isSmall(words[0])), sought = tell.length ? tell : asked;
+    const all = sought.map((words, which) => { const some = []; for (const m of text.matchAll(where(words))) { m.which = which; some.push(m); if (some.length >= MANY) break; } return some; }), found = all.flat();
     // Where a word is everywhere, those beside the rarer ones count, however far down they stand.
     const rare = all.filter((some) => some.length < MANY).flat().sort((a, b) => a.index - b.index);
     all.forEach((some, which) => {
       if (some.length < MANY) return;
-      const rx = where(asked[which]); let next = null;
+      const rx = where(sought[which]); let next = null;
       for (const m of rare) {
         if (next && next.index > m.index + NEAR) continue;
         rx.lastIndex = Math.max(0, m.index - NEAR);
@@ -1873,7 +1876,7 @@ function saidAround(all, rawQuery) {
     });
     found.sort((a, b) => a.index - b.index);
     let most = 0, apart = 0; // the most of the words, and among those places the one where they are closest
-    for (let i = 0; i < found.length && (most < asked.length || apart); i++) {
+    for (let i = 0; i < found.length && (most < sought.length || apart); i++) {
       const near = new Set(); let to = 0;
       for (let j = i; j < found.length && found[j].index - found[i].index < NEAR; j++) if (!near.has(found[j].which)) { near.add(found[j].which); to = found[j].index - found[i].index; }
       if (near.size > most || (near.size === most && to < apart)) { most = near.size; apart = to; first = found[i]; }
@@ -2011,9 +2014,9 @@ export function queryListSearch(
         ORDER BY rank
         LIMIT 500
       `);
-      const typed = asTypedExpr(q);
-      for (const r of [...(typed ? ranked.all(typed, ...scopeParams) : []), ...ranked.all(matchExpr, ...scopeParams)].slice(0, 500)) {
-        if (seen.has(r.path)) continue;
+      const most = combined.length + 500;
+      for (const r of [...asTypedExprs(q), matchExpr].flatMap((expr) => ranked.all(expr, ...scopeParams))) { // one that is in two of them counts once
+        if (seen.has(r.path) || combined.length >= most) continue;
         seen.add(r.path);
         combined.push({ path: r.path, _ftsRowid: r.fts_rowid });
       }
