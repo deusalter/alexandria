@@ -2,7 +2,7 @@
 import { colours, dice, drift, sheet } from '../../js/nothing.js';
 
 /** The lines where a field crosses a height, joined up. f is its values, W across, a cell apart. */
-function contours(f, W, H, cell, at) {
+export function contours(f, W, H, cell, at) {
   const ends = new Map(), put = (k, p, q) => { if (!ends.has(k)) ends.set(k, []); ends.get(k).push([p, q]); }, v = (x, y) => f[y * W + x] - at, segs = [];
   const cross = (x, y, x2, y2) => { const a = v(x, y), t = a / (a - v(x2, y2)); return { k: x + ',' + y + ',' + x2 + ',' + y2, x: (x + (x2 - x) * t) * cell, y: (y + (y2 - y) * t) * cell }; };
   for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {

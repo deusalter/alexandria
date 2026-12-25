@@ -5,7 +5,8 @@ import { afterYou, onFiles } from '../bus.js';
 import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
-import { clause, dayOf, head, keepMark, madeFor, near, runs, today } from '../morning.js';
+import { month, stands } from '../month.js';
+import { clause, dayOf, firstOf, head, keepMark, madeFor, near, runs, today } from '../morning.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
@@ -64,7 +65,7 @@ const DRAW = {
   ],
   found: (t, big, book, most = big ? 60 : 30) => [
     ...t.ends.flatMap((e, i) => [
-      i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, curly(t.thought)), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
+      i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, curly(big ? t.thought : firstOf(t.thought, 26))), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
       h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, most)), of(e.name, e.part)),
     ]),
   ],
@@ -188,7 +189,8 @@ export function mount(main, route, ctx) {
   lay().then(() => (gone ? null : today(now, laid()))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
-    let placed = () => {}, drawn = formOf(made.things[0]) === 'reading'; // one book is drawn on a page: another place in it, or in a second one, is only its words
+    const grows = stands();
+    let placed = () => {}, drawn = grows || formOf(made.things[0]) === 'reading'; // one book is drawn on a page: another place in it, or in a second one, is only its words
     const bare = t => { const was = drawn; drawn ||= formOf(t) === 'reading'; return was; };
     const things = made.things.map((t, i) => {
       const own = t.kind === 'marked', lead = i ? '' : ' mn-lead', it = h('a', { class: `mn-it mn-${formOf(t)}${own ? '' : lead}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + (own ? t.id : t.kind), 'data-agent': t.agent || null }, DRAW[t.kind](t, !i, bare(t)));
@@ -196,9 +198,10 @@ export function mount(main, route, ctx) {
     });
     const [lead, ...rest] = things, book = made.things[0];
     Object.assign(page.dataset, { lead: formOf(book), side: made.side, rest: rest.length });
-    if (formOf(book) === 'reading') { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }
+    const paint = grows ? month(page, sheet, now, made.side) : () => {};
+    if (formOf(book) === 'reading' && !grows) { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }
     const under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
-    const foot = book.kind === 'writing' && made.side === 'r' && !!under; // on the other side: your sentence breaks off at the foot of the page
+    const foot = book.kind === 'writing' && made.side === 'r' && !!under && !grows; // on the other side: your sentence breaks off at the foot of the page
     /** Puts what leads and the rest in their order. What has the keyboard keeps it. */
     const stand = narrow => {
       const order = foot && !narrow ? [under, lead] : [lead, under], had = document.activeElement;
@@ -225,7 +228,8 @@ export function mount(main, route, ctx) {
     const cited = page.querySelector('.mn-beside'), flat = s => s.replace(/\s+/g, ' ').trim();
     const there = () => { if (cited) cited.hidden = things.some(el => !el.contains(cited) && flat(el.textContent).includes(flat(cited.firstChild.textContent))); };
     /** Lays the page out so, and says by how much it is too tall. */
-    const over = ([under, first, most, few, ends, full]) => {
+    const over = ([under, whole, most, few, long, full]) => {
+      const first = grows ? Math.min(whole, 70) : whole, ends = grows ? Math.min(long, 14) : long; // beside the month your sentence stands alone, and little under it
       sheet.classList.toggle('is-full', !!full); sheet.classList.remove('is-grown');
       if (its) draft ? say(draft, its, false, under) : say(lead, its, true, first);
       for (const [t, el] of marks) { say(el, t, false, under); el.querySelectorAll('.mn-note').forEach(x => x._most(under)); }
@@ -246,7 +250,7 @@ export function mount(main, route, ctx) {
       }
       sheet.classList.toggle('is-grown', lead.scrollHeight > lead.clientHeight + 1);
     };
-    placed = () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); level(lead); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); };
+    placed = () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); level(lead); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); paint(); };
     keepSettled(sheet, placed);
     page.classList.add('is-set'); if (back) { back = false; page.querySelector('.mn-it')?.focus(); }
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });

@@ -227,4 +227,4 @@ html[data-theme=proof] .nc-foot { margin-inline: calc(-1 * var(--s-2)) calc(-1 *
 html[data-theme=proof] .nc-foot .mbt { padding-inline: var(--s-2); }
 
 /* Nothing here yet (nothing.js): printed dot for dot. */
-.no-art .no-proof { image-rendering: pixelated; }
+.no-proof { image-rendering: pixelated; }

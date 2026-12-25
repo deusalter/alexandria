@@ -6,7 +6,7 @@ import { Wash } from './wash.js';
 const INKS = { day: { earth: '#4a2412' }, night: { earth: '#cdb48e' } };
 
 /** What was painted on a white sheet, or by night on a black one, without the sheet: it lies on the paper that is there. */
-function glaze(canvas, picture, night) {
+export function glaze(canvas, picture, night) {
   canvas.width = picture.width; canvas.height = picture.height;
   const pen = canvas.getContext('2d', { willReadFrequently: true }); pen.drawImage(picture, 0, 0);
   const img = pen.getImageData(0, 0, canvas.width, canvas.height), d = img.data;

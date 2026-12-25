@@ -110,3 +110,13 @@ html .mn-line:is(:focus, :focus-visible) { outline: none !important; box-shadow:
   /* Your hand stands under the words you marked, not beside them. */
   .mn-leaf.mn-lead { grid-template: auto auto / minmax(0, 1fr); } .mn-lead > .mn-marked, [data-side=r] .mn-lead > .mn-marked { grid-area: 1 / 1; } .mn-lead > .mn-margin, [data-side=r] .mn-lead > .mn-margin { grid-area: 2 / 1; } .mn-lead > .mn-margin .mn-acts { margin-top: var(--s-2); }
 }
+
+/* ---------- the month (month.js) ---------- */
+/* The words have one half and the drawing the other. It lies under them, and moves with them where the page is scrolled. */
+.mn-month { position: absolute; inset: 0 0 auto; pointer-events: none; } .mn-month canvas, .mn-month svg { position: absolute; display: block; }
+@media (prefers-reduced-motion: no-preference) { .mn-month.is-new .is-today { animation: mn-today 1.6s .5s ease-out backwards; } @keyframes mn-today { from { opacity: 0; } } }
+.has-month .mn-sheet { position: relative; grid-template-columns: minmax(0, 54fr) minmax(0, 46fr); } .has-month .mn-sheet > :not(.mn-month) { grid-column: 1; position: relative; } .has-month[data-side=r] .mn-sheet { grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); } .has-month[data-side=r] .mn-sheet > :not(.mn-month) { grid-column: 2; }
+html:has(.has-month) #ornament { visibility: hidden; } .has-month .mn-day { font-size: calc(var(--t-5) + (1.35 * var(--t-6) - var(--t-5)) * var(--grown)); line-height: 1.2; }
+.has-month[data-side] .mn-sheet { grid-template-rows: auto minmax(calc(250 * var(--u)), 1fr) auto; } .has-month[data-side] .mn-rest { margin-top: 0; padding: var(--s-5) 0 var(--s-6); } .has-month .mn-lead.mn-question { max-width: none; margin-left: 0; } .has-month .mn-lead { --fit-most: 64; } .has-month .mn-lead.mn-found { --fit-most: 38; }
+.has-month .mn-rest::before { display: none; } .has-month .mn-rest > :is(.mn-it, .mn-leaf) { flex: 1 1 0; } .has-month .mn-rest > .mn-found { flex-grow: 1.7; }
+@container morning (max-width: 53.6875rem) { .mn-month { display: none; } .has-month .mn-sheet, .has-month[data-side=r] .mn-sheet { grid-template-columns: minmax(0, 1fr); } .has-month[data-side] .mn-sheet > :not(.mn-month) { grid-column: 1; } }
