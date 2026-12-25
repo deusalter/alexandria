@@ -316,6 +316,7 @@ export async function note(P, at) {
   }
   /* The file changed somewhere else. While all you wrote is saved, the page follows it (sheet.js). What is not saved yet
      meets it in write(). */
+  let emptied = false; // it was found empty, and is looked at once more before you see that
   let later = false; // it waits until you are done with what is under your hands
   async function catchUp() {
     if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
@@ -325,6 +326,13 @@ export async function note(P, at) {
     } catch (e) {
       return; // it is gone: yours stays on the page, and is kept when you write in it
     }
+    // Some programs empty a file before they write it anew.
+    if (now.content === '' && saved.trim() && !emptied) {
+      emptied = true;
+      setTimeout(() => left || P.follow(), 700);
+      return;
+    }
+    emptied = false;
     if (left || body.text() !== saved || now.content == null || (now.content === saved && now.rev && now.rev === rev)) return;
     const sel = getSelection(),
       chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
@@ -342,11 +350,13 @@ export async function note(P, at) {
   P.follow = () => inTurn(catchUp);
   // What the Graph draws of a note: its name, and what it leads to.
   const drawnOf = x => JSON.stringify([x.path, x.title, (x.outgoingLinks || []).map(l => l.resolvedPath || l.target)]);
-  let drawn = drawnOf(n);
+  let drawn = drawnOf(n),
+    closed = n.allowAgents === false; // your words in it stay as private as it is
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     const was = drawn;
     drawn = drawnOf(now);
+    closed = now.allowAgents === false;
     emit('notes:changed', { words: drawn === was });
     n.embeds = now.embeds || n.embeds;
     learned(now.outgoingLinks);
@@ -361,16 +371,7 @@ export async function note(P, at) {
   }
   /** What you wrote, as a note of its own next to the one that changed. */
   async function beside(text) {
-    for (let k = 1; ; k++)
-      try {
-        return await api('POST', '/api/notes/file', {
-          folder: P.folder,
-          title: `${stem(P.path)} (yours, ${iso()}${k > 1 ? ' ' + k : ''})`,
-          content: text,
-        });
-      } catch (e) {
-        if (e.status !== 409 || k > 20) throw e;
-      }
+    return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
   }
   /** The first words of a new note make its file. */
   async function make(text) {
@@ -620,6 +621,8 @@ export async function note(P, at) {
       content: text,
       expectedMtimeMs: mtime,
       ...(rev ? { expectedRev: rev } : {}),
+      closed,
+      beside: true, // when it changed somewhere else, nobody is here any more to keep yours
     });
     fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
       () => {},
