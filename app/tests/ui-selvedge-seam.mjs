@@ -37,5 +37,10 @@ try {
     await p.fill('.ix-find', 'wildflowers'); await p.waitForFunction(() => [...document.querySelectorAll('.ix-title')].every((t) => /wildflowers/.test(t.textContent))); ok(Object.values(await seams(p)).every((s) => s.dyes === 'leaf leaf'));
     const other = await open('kept', { theme: 'mordant' }); equal(await other.locator('.sv-seam').count(), 0, 'in no other theme');
   });
+  await runner.check('a book that is no longer in the Library leaves undyed silk, not the raspberry of your own words', async () => {
+    const [a] = all.find((d) => d.id === 'd-007').nodes; put({ ...all.find((d) => d.id === 'd-007'), id: 'd-300', status: 'dismissed', nodes: [{ ...a, ref: 't-a-book-that-went-1:2' }, all.find((d) => d.id === 'd-007').nodes[1]] });
+    await waitForCondition(async () => (await (await fetch(srv.baseUrl + '/api/discoveries', { headers: srv.headers })).json()).total === all.length + 61, 'the server has seen it', 20000);
+    const p = await open('dismissed'); equal((await seams(p))['d-300'].dyes, 'raw sun');
+  });
   equal([...new Set(errors)], [], 'errors on the pages');
 } catch (err) { console.log('FAIL ' + (err?.stack || err)); process.exitCode = 1; } finally { await browser?.close(); await srv?.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (runner.finish()) process.exitCode = 1; }

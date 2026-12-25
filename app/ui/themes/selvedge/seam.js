@@ -8,11 +8,14 @@ function wholeOf(ref) {
   const id = String(ref || '').split(/[:#]/)[0], text = kit.A.get(id); if (text) return kit.A.get(text.workId || text.manuscriptId);
   return kit.A.works.filter((w) => id.startsWith('t-' + w.id.slice(2) + '-')).sort((a, b) => b.id.length - a.id.length)[0];
 }
+/** The dye of a side: raspberry for your own words, none for a book that is no longer in your Library. */
+function dyeOfSide(ref, dyeOf) { const w = wholeOf(ref); return w ? w.id.startsWith('ms-') ? 'rose' : dyeOf(w) : /^t-/.test(ref) ? 'raw' : 'rose'; }
+const RAW = ['#7A6642', '#C6AE7C', '#F4E8CC']; // silk as it is before the dye
 const n = (x) => Math.round(x * 10) / 10;
 
 /** One cord along a path: its shadow, its body, and the turns of its thread. */
 function cord(path, dye, tint, night, u) {
-  const lift = night ? dye === 'ink' ? .34 : .1 : 0, line = (tone, wide, more) => kit.shape('path', { d: path, stroke: tint(dye, Math.min(.95, tone + lift)), 'stroke-width': n(wide * u), ...more });
+  const lift = night ? dye === 'ink' ? .34 : .1 : 0, line = (tone, wide, more) => kit.shape('path', { d: path, stroke: dye === 'raw' ? RAW[Math.round(tone * 2.7)] : tint(dye, Math.min(.95, tone + lift)), 'stroke-width': n(wide * u), ...more });
   const g = kit.shape('g', { 'data-dye': dye }); g.append(line(.14, 5), line(.44, 3.6), line(.74, 1.5, { 'stroke-dasharray': `${n(1.8 * u)} ${n(3.4 * u)}` })); return g;
 }
 
@@ -54,7 +57,7 @@ export function sew(list, tint, dyeOf) {
           const [a, b] = [...row.querySelectorAll('.ix-words')].map(of), t = of(row.querySelector('.ix-title')), gap = t.left - a.right; plain = { W: box.width, H: box.height, left: a.right + gap * .45, right: b.left - gap * .45 };
           Object.assign(plain, few ? { top: Math.min(a.top, b.top, t.top), foot: Math.max(a.bottom, b.bottom, t.bottom) - 2 * u, mid: true } : { top: 5 * u, foot: box.height - 5 * u });
         }
-        svg = seam(plain, d.nodes.slice(0, 2).map((x) => { const w = wholeOf(x.ref); return !w || w.id.startsWith('ms-') ? 'rose' : dyeOf(w); }), d.status, d.strength >= .85 ? 0 : d.strength >= .68 ? 1 : 2, tint, night, u); svg.dataset.of = d.id; made.set(d.id, svg);
+        svg = seam(plain, d.nodes.slice(0, 2).map((x) => dyeOfSide(x.ref, dyeOf)), d.status, d.strength >= .85 ? 0 : d.strength >= .68 ? 1 : 2, tint, night, u); svg.dataset.of = d.id; made.set(d.id, svg);
       }
       here.add(svg); if (svg.style.top !== row.style.top) svg.style.top = row.style.top; if (svg.parentNode !== cloth) cloth.append(svg);
     }
