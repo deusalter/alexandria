@@ -323,7 +323,7 @@ export function onlyDate(words, date) {
   return take(w => +w === y) && take(w => w === month || w === month.slice(0, 3) || +w === m) && take(w => +w === d) && !left.length;
 }
 export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
-const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date ? h('h3', null, m.title) : null);
+const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && !onlyDate(m.title, m.date || iso()) ? h('h3', null, m.title) : null);
 /** Opens the note a day links to. */
 async function follow(target) {
   const at = await api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null);
@@ -368,9 +368,12 @@ function yours(P, m) {
       s.destroy();
     });
     // What you pressed may stand lower now, under a heading that was not shown: it is still what you pressed.
-    const pressed = at ? [...still.children].findIndex(x => x.contains(at.target)) : -1, top = still.children[pressed]?.getBoundingClientRect().top;
+    const pressed = at ? [...still.children].findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
+      top = still.children[pressed]?.getBoundingClientRect().top;
     still.replaceWith(s.el);
-    const y = at && at.clientY + (s.el.children[pressed] ? s.el.children[pressed].getBoundingClientRect().top - top : 0);
+    const it = s.el.children[pressed];
+    if (it) P.leaf.querySelector('.db').scrollTop += it.getBoundingClientRect().top - top;
+    const y = at && at.clientY + (it ? it.getBoundingClientRect().top - top : 0); // where the day cannot be scrolled so far
     if (box >= 0) {
       const it = s.el.querySelectorAll('.md-box')[box];
       it?.focus({ preventScroll: true });
@@ -379,7 +382,7 @@ function yours(P, m) {
     if (!at) return s.el.lastChild.click();
     let under = document.elementFromPoint(at.clientX, y);
     if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= y); // between two paragraphs
-    (under && s.el.contains(under) ? under : s.el.lastChild).dispatchEvent(
+    (under && s.el.contains(under) ? under : it || s.el.lastChild).dispatchEvent(
       new MouseEvent('click', { bubbles: true, cancelable: true, clientX: at.clientX, clientY: y }),
     );
   };
