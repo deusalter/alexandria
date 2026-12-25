@@ -111,19 +111,24 @@ const rank = (key, [, text, pos]) => (SIDE.test(text) ? 3 : VERBS.has(key) ? (/^
 
 /**
  * What a word is first of all. "Out" is an adverb before it is a term of baseball; any other word is what it has by far the
- * most meanings as, or a noun: "go" and "see" are verbs, "long" and "old" are adjectives. Verbs are always cut finer.
+ * most meanings as, or a noun: "go" and "see" are verbs, "long" and "old" are adjectives. Verbs are always cut finer. A verb
+ * still comes before the only thing a word means as an adjective or adverb: "multiply" is not first of all "in several ways".
+ * And what ends as only verbs do is a form of the verb: "dried", "uttering", "awoke".
  */
-const much = ([kind, { length }]) => (kind === 'n' ? length : kind === 'v' ? (length < 8 ? 0 : length / 2.4) : length / 1.5);
+const ADJECTIVES = new Set(['hale', 'scant', 'weary']);
+const formOf = (word, form) => { const last = form.split(/[-\s]/).pop(); return /(?:ed|ing|oken?)$/i.test(last) && last.slice(0, 2).toLowerCase() === word.slice(0, 2).toLowerCase(); }; // of "whale-fishing", "fish" and not "whale"
+const much = (word, form) => ([kind, { length }]) => (kind === 'n' ? length : kind !== 'v' ? length / 1.5
+  : form && formOf(word, form) ? 1e3 : length > 7 ? length / 2.4 : length > 1 && !ADJECTIVES.has(word) ? .8 : 0);
 
 /** Everything kept under one key, each entry signed with where it comes from. */
-function entriesAt(dict, key, spelled) {
+function entriesAt(dict, key, spelled, form = null) {
   const { wordnet, webster } = dict.meta.sources;
   const nearest = ([a], [b]) => Number(b === spelled) - Number(a === spelled);
   const kept = (dict.find('webster', key) || []).slice().sort((a, b) => rank(key, a) - rank(key, b)), marked = kept.some((e) => e[2].includes('f'));
   const first = (dict.find('words', key) || []).slice().sort(nearest).map(([word, groups]) => ({
     word,
     source: wordnet.name,
-    groups: groups.slice().sort((a, b) => (marked || SMALL.has(key) ? Number(b[0] === 'r') - Number(a[0] === 'r') : much(b) - much(a))).map(([pos, senses, ipa]) => ({
+    groups: groups.slice().sort((a, b) => (marked || SMALL.has(key) ? Number(b[0] === 'r') - Number(a[0] === 'r') : much(word, form)(b) - much(word, form)(a))).map(([pos, senses, ipa]) => ({
       pos: POS[pos],
       ipa: ipa.map(([value, variety]) => (variety ? { value, variety } : { value })),
       senses: senses.map((number) => {
@@ -157,7 +162,7 @@ export function lookup(spelled) {
   const { own, lemmas } = keysFor(dict, fold(spelled));
   const entries = [
     ...(own === undefined ? [] : entriesAt(dict, own, spelled)),
-    ...lemmas.flatMap((key) => entriesAt(dict, key, key).map((entry) => ({ ...entry, form: spelled }))),
+    ...lemmas.flatMap((key) => entriesAt(dict, key, key, spelled).map((entry) => ({ ...entry, form: spelled }))),
   ];
   // "it" is not information technology, nor is "'Tis", and "sat" is no Saturday: an abbreviation, and to a word written
   // small any name, comes last, and as the word that this is a form of it does not come at all, unless there is nothing else.
