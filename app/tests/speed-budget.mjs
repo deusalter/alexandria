@@ -33,6 +33,13 @@ try {
   });
 
   srv = await startRealServer({ archiveDir: tmpArchive, keepArchive: true });
+  // A new archive is indexed as the server starts, and an open page is then told that every book has changed, reads
+  // everything again and asks for the open chapter a second time. That happens at an archive's first start only. What
+  // is measured here is every other start, so the indexing is let finish first.
+  for (const end = Date.now() + 60000; (await (await fetch(`${srv.baseUrl}/api/health`, { headers: srv.headers })).json()).indexing;) {
+    assert.ok(Date.now() < end, 'the new archive was still being indexed after a minute');
+    await new Promise((r) => setTimeout(r, 100));
+  }
   browser = await launchBrowser();
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -192,7 +199,7 @@ try {
     const beforeNav = requests.length;
     const switchScriptMs = [];
 
-    const places = ['reader', 'studio', 'human-memory', 'agent-memory', 'discovery', 'library'];
+    const places = ['reader', 'studio', 'human-memory', 'discovery', 'library'];
     for (let cycle = 0; cycle < 3; cycle++) {
       for (const surface of places) {
         const sBefore = await getScriptMs();

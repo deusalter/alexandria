@@ -32,7 +32,7 @@ const FIELDS = [
   ['note', 'Your note', w => w.note, v => ({ note: v })],
 ];
 const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'binding'];
-const reading = w => (/reading/i.test(w.status || '') ? 'reading' : w.status === 'read' ? 'read' : 'unread');
+const reading = w => (/reading/i.test(w.status || '') ? 'reading' : /^read$/i.test(w.status || '') ? 'read' : 'unread');
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
 function ocrLanguageLabel(raw) {
@@ -83,17 +83,17 @@ export function mountDetails(page, app, w) {
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
+    const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      if (patch.status) youSay(w, patch.status);
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
-    }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
+    }, e => { if (unsay) unsay(); for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); } throw e; });
     writing = done.catch(() => {}); return done;
   };
   const rows = [];
   function field([id, label, of, patchOf]) {
     const text = () => String(of(w) ?? '');
-    const box = h('textarea', { id: 'det-' + id, placeholder: 'Add', autocomplete: 'off', spellcheck: String(id === 'note'), rows: id === 'note' ? 3 : 1 });
+    const box = h('textarea', { id: 'det-' + id, placeholder: 'Add', autocomplete: 'off', spellcheck: String(id === 'note'), rows: 1 });
     const said = h('span', { class: 'det-said', role: 'status' });
     let kept = text(), was = kept, wait = 0;
     box.value = kept;
@@ -116,7 +116,7 @@ export function mountDetails(page, app, w) {
     rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) box.value = kept = text(); } });
     return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, id === 'note' ? bookNames(box) : null);
   }
-  /** An empty note of yours, once you are in it: the templates for a book lie under it. */
+  /** An empty note of yours, once you are in it: the templates for a book lie in it, under where you write. Their room is there before, so nothing moves. */
   function bookNames(box) {
     let given = null;
     const names = offer('book', {
@@ -135,20 +135,10 @@ export function mountDetails(page, app, w) {
     takesBack(box, () => given);
     const held = h('div', { class: 'det-names' }, names);
     box.addEventListener('input', () => {
-      if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; // what is below stays where it is while you write
+      if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; // what is around stays where it is while you write
       names.sync();
     });
     box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
-    /* The column stands on its foot, so more in it would push your note up from under the pointer: from here on it keeps
-       its top and grows downwards. The names then stay, so nothing moves under a press on something else. */
-    box.addEventListener('focus', () => {
-      if (held.parentElement.classList.contains('in')) return;
-      const top = fields.offsetTop, left = fields.firstElementChild; // the rows beside keep their height too
-      Object.assign(left.style, { height: left.offsetHeight + 'px', alignSelf: 'start' });
-      Object.assign(fields.style, { top: top + 'px', bottom: 'auto', maxHeight: `calc(100% - ${top}px)` });
-      held.parentElement.classList.add('in');
-      addEventListener('resize', () => [fields, left].forEach(e => e.removeAttribute('style')), { once: true });
-    });
     return held;
   }
   const row = (label, what) => h('div', { class: 'det-row' }, h('span', null, label), what);
