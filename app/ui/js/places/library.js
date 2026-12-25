@@ -139,7 +139,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   const draw = () => { hold(); if (shelf._update) shelf._update({ ...ctx }); said.point(); }; // a copy: a theme sees by comparing that the books are others
   Object.assign(ctx, {
     // The height there is for one row of books, and for a case of several, which leaves the book in hand a single line.
-    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: free - 92 * U() }; },
+    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: Math.max(free - 92 * U(), innerWidth < 560 ? 140 * U() : 0) }; },
     onMode(mode) { page.dataset.shelf = mode; hold(); },
     index(on) { return showIndex(on && groups.length > 2); },
   });

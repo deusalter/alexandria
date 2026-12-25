@@ -48,3 +48,7 @@
   .page.sources .src-who { grid-area: 1 / 2; } .page.sources .src-what { grid-area: 2 / 2; } .page.sources .src-when { grid-area: 1 / 1 / 3 / 2; } .page.sources .mn-plate { grid-area: 1 / 3 / 3 / 4; } .page.sources .src.open > .mn-plate { width: calc(72 * var(--u)); height: calc(100 * var(--u)); } .page.sources .src.open { column-gap: var(--s-3); padding-block: var(--s-4); }
 }
 @media (prefers-reduced-motion: reduce) { .src.working .pp-t { animation: none; background-size: 100% 1px; } }
+/* In a very narrow one the list stands under what looks into it, and all of it scrolls as one. */
+@media (max-width: 559px) {
+  .page.sources { display: block; overflow: hidden auto; } .src-side { overflow: visible; padding: var(--s-4) var(--edge); border-right: 0; } .page.sources .pp-list { overflow: visible; min-height: 100%; padding-inline: calc(var(--edge) - var(--s-4)); }
+}

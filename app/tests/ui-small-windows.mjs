@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// UI test: in a small window, or a larger one whose letters are half as large again or twice as large, every page still
+// has all of itself: nothing is cut, nothing lies under something else, and nothing is only there for who scrolls sideways.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as filled from '../scripts/look-full.mjs';
+import { outOfReach } from './helpers/in-reach.mjs';
+import { REPO_ROOT, authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner(), app = path.join(REPO_ROOT, 'app'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-small-')), errors = [];
+// What the page is given of a window at a size of the letters: 700 wide; 1280 at 200%; 700 at 150%; 1000 and 700 at 200%.
+const SIZES = [[700, 640], [640, 400], [466, 426], [500, 360], [350, 320]];
+const WALDEN = 'walden-and-on-the-duty-of-civil-disobedience', DRAFT = 'studio/ms-the-pond-in-winter/02';
+const PLACES = {
+  'the Library, a book and the classics': ['library', `library/w-${WALDEN}/details`, 'library/classics', 'library/calibre'],
+  'Notes': ['human-memory', 'human-memory/f/Reading', 'human-memory/n/Reading%2FClassical%20Dialogues.md', 'human-memory/marks', 'human-memory/templates', 'human-memory/movein'],
+  'Discoveries, questions, sources and Export': ['discovery', 'questions', 'sources', 'export/ms-the-pond-in-winter', 'bring-in'],
+  'Settings': ['settings/look', 'settings/agents', 'settings/archive', 'settings/keys', 'settings/about'],
+  'the Reader and the Studio': [`reader/t-${WALDEN}-3`, DRAFT],
+};
+let srv = null, browser = null;
+const still = (p) => p.evaluate(() => new Promise((done) => { let at = performance.now(); const from = at, w = new MutationObserver(() => { at = performance.now(); }); w.observe(document.body, { subtree: true, childList: true, attributes: true }); (function look() { const now = performance.now(); if ((document.fonts.status === 'loaded' && now - at > 200) || now - from > 5000) { w.disconnect(); done(); } else setTimeout(look, 40); })(); }));
+async function open([width, height], theme = 'mordant') {
+  const c = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
+  const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message));
+  await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=day#library`, { timeout: 45000 }); await p.waitForSelector('.page.library'); return p;
+}
+const go = async (p, to) => { await p.evaluate(async (to) => { (await import('/ui/js/router.js')).go('#' + to); }, to); await p.waitForFunction((to) => document.documentElement.dataset.surface === to && document.getElementById('main').childElementCount, to.split('/')[0]); await still(p); };
+
+try {
+  const seed = spawnSync(process.execPath, ['scripts/seed.mjs', '--archive', dir], { cwd: app, encoding: 'utf8' }); assert.equal(seed.status, 0, seed.stderr);
+  await filled.files(dir, app); srv = await startRealServer({ archiveDir: dir, keepArchive: true }); assert.deepEqual(await filled.sent(dir, { base: srv.baseUrl, headers: srv.headers }), []);
+  browser = await launchBrowser();
+  const pages = await Promise.all(SIZES.map((s) => open(s)));
+
+  for (const [name, places] of Object.entries(PLACES)) await runner.check(`${name}: all of it is there in five small windows`, async () => {
+    const wrong = await Promise.all(pages.map(async (p, i) => { const found = []; for (const to of places) { await go(p, to); for (const w of await outOfReach(p)) found.push(`${SIZES[i].join('×')} ${to}: ${w}`); } return found; }));
+    assert.deepEqual(wrong.flat(), []);
+  });
+
+  await runner.check('the chapters of a draft, a book beside it and the type can be used in a low window', async () => {
+    const wrong = await Promise.all(pages.slice(1).map(async (p, i) => {
+      const found = []; await go(p, DRAFT);
+      for (const [word, shown] of [['Contents', '.desk-panel:not([hidden]) .pp-all'], ['Beside', '.beside-book'], ['Type', '.type-line:not([hidden]) .dial']]) {
+        await p.locator('.read-foot').getByRole('button', { name: word, exact: true }).click(); await p.waitForSelector(shown); await still(p);
+        const foot = await p.evaluate(() => { const b = document.querySelector('.desk-panel:not([hidden]) .pp-all')?.getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect(); return !b || b.bottom <= f.top + 1; });
+        if (!foot) found.push(`${SIZES[i + 1].join('×')} ${word}: Manuscripts lies on the foot`);
+        for (const w of await outOfReach(p)) found.push(`${SIZES[i + 1].join('×')} ${word}: ${w}`);
+        await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForFunction((s) => !document.querySelector(s)?.checkVisibility(), shown);
+      }
+      return found;
+    }));
+    assert.deepEqual(wrong.flat(), []);
+  });
+
+  await runner.check('in a very narrow window Notes opens at its top, and what you look for stands above the page', async () => {
+    const p = pages[2]; await go(p, 'human-memory/n/Reading%2FClassical%20Dialogues.md');
+    const where = () => p.evaluate(() => { const top = (s) => document.querySelector(s).getBoundingClientRect().top; return { at: document.querySelector('.nts').scrollTop, leaf: top('.nt-leaf'), list: top('.nc-list') }; });
+    let w = await where(); assert.equal(w.at, 0); assert.ok(w.leaf < w.list, JSON.stringify(w));
+    await p.fill('.nc-find', 'fog'); await p.waitForSelector('.nc-hit, .nc-list .nc-note'); w = await where(); assert.ok(w.list < w.leaf, JSON.stringify(w)); await p.fill('.nc-find', '');
+  });
+
+  await runner.check('it holds in the other themes, whose letters are wider', async () => {
+    const wrong = [];
+    for (const theme of ['proof', 'glossa', 'fairsheet']) { const p = await open([466, 426], theme); for (const to of ['library', `library/w-${WALDEN}/details`, 'human-memory', 'sources', 'settings/agents', DRAFT]) { await go(p, to); for (const w of await outOfReach(p)) wrong.push(`${theme} ${to}: ${w}`); } await p.context().close(); }
+    assert.deepEqual(wrong, []);
+  });
+  await runner.check('no page threw an error', () => assert.deepEqual(errors, []));
+} finally {
+  await browser?.close(); await srv?.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+}
+process.exit(runner.finish() ? 1 : 0);
