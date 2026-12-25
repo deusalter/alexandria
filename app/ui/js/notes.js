@@ -1,5 +1,5 @@
 /* Your marks and notes: saving, changing and removing them, and the form they are written in. */
-import { api, putNote } from './archive.js';
+import { A, api, putNote } from './archive.js';
 import { h } from './dom.js';
 import { sayUndo } from './mind/undo.js';
 import { toast } from './pieces.js';
@@ -101,7 +101,27 @@ export function noteForm({ value = '', label, placeholder = '', rows = 3, cls = 
   return {
     parts: [text, error, h('div', { class: 'live-note-bar' }, controls.slice(1))],
     focus() { text.focus(); text.setSelectionRange(text.value.length, text.value.length); },
+    words: () => text.value.trim(),
   };
+}
+
+let keep = null, sends = Promise.resolve();
+const keeper = () => import('../reader/keep.js').then(m => (keep ||= m.makeKeep({ A, api, local: window.localStorage, unsaved: () => dispatchEvent(new Event('ax:unsaved')) })));
+/** Words you left in a form go into the archive. Until they are there this window keeps them, and unsent.js sends them again. */
+function sendLeft(a, note, kind) {
+  if (!keep) return keeper().then(() => sendLeft(a, note, kind), e => toast(e.message));
+  const its = () => ({ textId: a.textId, block: a.target ?? a.block, start: a.start, end: a.end, quote: a.quote, note, ...(a.rev ? { rev: a.rev } : {}) });
+  keep.put(a.id, its());
+  sends = sends.then(async () => {
+    try {
+      const { rev } = its(), fields = { note, ...kind, ...(rev ? { rev } : {}) };
+      const saved = (await keep.fly(api('PATCH', url(a.id), fields, { keepalive: note.length < 15000 }))).annotation;
+      if (keep.words(a.id, a) === note) keep.drop(a.id, null, a);
+      const now = a.note === note ? saved : { rev: saved.rev }; // you may have written more meanwhile
+      Object.assign(a, now);
+      if (A.get(a.id)) putNote(a.id, now);
+    } catch { dispatchEvent(new Event('ax:unsaved')); }
+  });
 }
 
 /** Edit and Delete for a note in a list. row holds the words in .mk-you and these buttons in .live-hn-actions;
@@ -109,14 +129,41 @@ export function noteForm({ value = '', label, placeholder = '', rows = 3, cls = 
 export function noteActions(a, row, done) {
   const error = noteError();
   const edit = noteButton('Edit', () => {
-    const words = row.querySelector(':scope > .mk-you');
+    let words = row.querySelector(':scope > .mk-you');
     const show = on => { acts.hidden = !on; if (words) words.hidden = !on; };
+    let over = false;
+    const close = () => { box.remove(); show(true); };
     const form = noteForm({
       value: a.note || '', label: 'Edit note', placeholder: 'Your note…', cls: 'live-hn-input', empty: 'Write a note first, or use Delete to remove.',
-      cancel: () => { box.remove(); show(true); edit.focus(); },
-      save: async note => { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); done(); toast('Note saved.'); },
+      cancel: () => { over = true; close(); edit.focus(); },
+      save: async note => {
+        over = true;
+        try { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); } catch (e) { over = false; throw e; }
+        done(); toast('Note saved.');
+      },
+      changed: () => form.focus(), // what went wrong is said below it
     });
     const box = h('div', { class: 'live-hn-edit' }, form.parts);
+    // What you typed is kept when you leave without a word, as everywhere else. Only Cancel and Esc drop it.
+    const left = () => {
+      const note = form.words();
+      if (over || !note || note === (a.note || '')) return;
+      over = true;
+      const kind = a.note ? {} : { kind: 'note' }; // a mark becomes a note
+      Object.assign(a, { note, ...kind });
+      if (A.get(a.id)) putNote(a.id, { note, ...kind });
+      if (!words) row.querySelector(':scope > .live-hn-actions').before(words = h('p', { class: 'mk-you' }));
+      words.textContent = note;
+      sendLeft(a, note, kind);
+      // What you are pressing stays under the pointer until you let go.
+      if (document.querySelector(':active')) addEventListener('pointerup', () => setTimeout(close), { once: true });
+      else close();
+    };
+    const going = () => { left(); if (over || !box.isConnected) for (const e of ['hashchange', 'pagehide']) removeEventListener(e, going); };
+    for (const e of ['hashchange', 'pagehide']) addEventListener(e, going);
+    box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget) && document.activeElement !== e.target) left(); }); // not when only the window is left
+    box.addEventListener('mousedown', e => { if (!e.target.closest('textarea, button')) e.preventDefault(); });
+    keeper().catch(() => {});
     show(false);
     row.querySelector(':scope > .live-hn-actions').before(box);
     form.focus();
