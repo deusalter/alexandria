@@ -371,7 +371,7 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       cells[key] = { rowKey: row.rowKey, questionId: qId, entries: [], notFound: null };
     }
     const page = primaryLink.page ? String(primaryLink.page) : '';
-    cells[key].entries.push({
+    const entry = {
       noteId: note.id,
       title: note.title,
       body: note.body || '',
@@ -392,7 +392,11 @@ export async function getReadingTable(archiveDir, projectId, { style: requestedS
       shortCitation: buildShortCitationText(row.cslItem, page),
       shortCitationRuns: buildShortCitationRuns(row.cslItem, page),
       updated: note.updated || note.created || null,
-    });
+    };
+    // What the files say of it: its own words, whose side it is on, and who found it.
+    entry.label = entryNoteLabel(entry);
+    entry.tags = [relationTag(entry.relation), provenanceTag(entry)].filter(Boolean);
+    cells[key].entries.push(entry);
   }
 
   // Attach signed "nothing found" checks for genuinely empty cells

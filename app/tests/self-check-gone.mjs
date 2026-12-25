@@ -9,14 +9,14 @@ import { deleteConversation } from '../server/agents/threads.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
 import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
-import { atomicWriteFile, copyToTrash, moveToTrash, todayIso } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths } from '../server/history/engine.mjs';
+import { atomicWriteFile, copyToTrash, lastWritten, moveToTrash, todayIso } from '../server/fs-atomic.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDay } from '../server/history/restore.mjs';
 import { trashWork } from '../server/import/works.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { evaluateAgentAccess, readPrivacyDoc, setEntityAgentAccess } from '../server/notes/privacy.mjs';
-import { moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
-import { deleteAnnotation } from '../server/writes.mjs';
+import { moveNoteOrFolder, saveNote, trashPath } from '../server/notes/store.mjs';
+import { deleteAnnotation, saveManuscriptChapter, updateAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -78,7 +78,7 @@ await check('whatever is gone is named as you know it, and comes back as it was'
   assert.deepEqual(items.map((i) => i.file).sort(), lost.filter((rel) => !rel.endsWith('empty.md')).sort());
   assert.ok(items.every((i) => i.code === 'gone' && i.problem === 'It is gone.' && i.fix.kind === 'restore' && i.leave && !i.href));
   const called = Object.fromEntries(items.map((i) => [i.file, i.name]));
-  assert.equal(called['books/w-sea/meta.json'], 'The Sea');
+  assert.equal(called['books/w-sea/meta.json'], 'The details of The Sea');
   assert.equal(called['summons/s-1.json'], '“What is water?”');
   assert.equal(called['notes/w-sea.jsonl'], 'Marks in The Sea');
   assert.equal(called['manuscripts/ms-door/manuscript.json'], 'The chapters of The Door');
@@ -154,6 +154,18 @@ await check('a chapter named by its day is gone, though another of that year cam
   assert.doesNotMatch(JSON.stringify(items), /Chapter 2025/);
 });
 
+await check('nor is one whose name begins with a word or with noughts taken for a chapter by its number', async () => {
+  const files = { 'manuscripts/ms-door/1st-march.md': 'What I saw on the first of March.\n', 'manuscripts/ms-door/00-intro.md': 'Before you begin.\n', 'manuscripts/ms-door/02-another.md': 'It has a number that is taken.\n' };
+  const dir = await archive('fronts', files);
+  for (const rel of Object.keys(files)) await lose(dir, rel);
+  await put(dir, 'manuscripts/ms-door/1-start.md', 'Something else.\n');
+  await put(dir, 'manuscripts/ms-door/00-outro.md', 'Something else again.\n');
+  const { items } = await look(dir);
+  const called = Object.fromEntries(items.map((i) => [path.posix.basename(i.file), i.name]));
+  assert.deepEqual(Object.keys(called).sort(), ['00-intro.md', '02-another.md', '1st-march.md']);
+  assert.doesNotMatch(JSON.stringify(Object.values(called)), /One|Two|Chapter/);
+});
+
 await check('something else in the trash, or something from before, does not hide that a file is gone', async () => {
   const dir = await archive('trash', {
     'scholar/projects/rp-one/project.json': '{"id":"rp-one"}', 'scholar/projects/rp-two/project.json': '{"id":"rp-two"}',
@@ -178,6 +190,89 @@ await check('something else in the trash, or something from before, does not hid
   assert.equal((await look(dir)).items.length, lost.length, 'one is forgotten at the next reading');
   await put(dir, `trash/scholar/quotations/${stamp()}-0a1b2c-q-1.json`, '{}');
   assert.ok(!(await look(dir)).items.some((i) => i.file.startsWith('scholar/quotations/')), 'thrown away in the app');
+});
+
+await check('a copy made before a file was written over does not hide that the file went missing', async () => {
+  const two = 'manuscripts/ms-door/02-two.md', idea = 'memory/notes/deep/idea.md', book = 'books/w-sea/meta.json', marks = 'notes/w-sea.jsonl', state = 'state.json';
+  const all = [two, idea, book, marks, state].sort();
+  const written = async (name) => {
+    const dir = await archive(name);
+    await saveManuscriptChapter(dir, 'ms-door', 2, { title: 'Two', text: 'The sea came in twice.\n' });
+    await saveNote(dir, 'deep/idea.md', '# Idea\n\nAnother line of it.\n');
+    await updateAnnotation(dir, 'a-001', { note: 'more salt' });
+    for (const rel of [book, state]) { // as a sync does that joins two versions
+      await copyToTrash(dir, path.join(dir, rel));
+      await atomicWriteFile(path.join(dir, rel), FILES[rel].replace('}', ',"more":1}'));
+    }
+    const kept = await fs.readdir(path.join(dir, '.trash'));
+    assert.deepEqual([kept.length, kept.filter((n) => !/^\d{8}T\d{9}Z-copy[0-9a-f]{8}-/.test(n))], [5, []]);
+    return dir;
+  };
+  // Nothing is known here of what the app wrote, as when it was stopped at once.
+  const dir = await written('copies');
+  for (const rel of all) await lose(dir, rel);
+  assert.deepEqual((await look(dir)).items.map((i) => i.file).sort(), all);
+  // Thrown away after that, they are not gone.
+  const thrown = await written('thrown');
+  await moveToTrash(thrown, path.join(thrown, two));
+  await trashPath(thrown, 'deep/idea.md');
+  await trashWork(thrown, 'w-sea');
+  await deleteAnnotation(thrown, 'a-001');
+  await moveToTrash(thrown, path.join(thrown, state));
+  assert.deepEqual(listed((await look(thrown)).items), []);
+  assert.deepEqual(listed((await runCheck(thrown, { retryMs: 0, synced: false })).items), []);
+  await Promise.all([close(dir), close(thrown)]);
+});
+
+await check('what was put back, and then went missing, is gone though it lies in the trash', async () => {
+  const two = 'manuscripts/ms-door/02-two.md', idea = 'memory/notes/deep/idea.md', book = 'books/w-sea/meta.json', marks = 'notes/w-sea.jsonl';
+  const lost = [two, idea, marks, 'state.json', 'summons/s-1.json'].sort();
+  const gone = async (dir, files) => {
+    for (const rel of files) await lose(dir, rel);
+    assert.deepEqual((await runCheck(dir, { retryMs: 0, synced: false })).items.map((i) => i.file).sort(), files);
+    await close(dir);
+  };
+  const [backed, turned, one] = await Promise.all(['put-back', 'put-to-a-day', 'put-one-back'].map((name) => archive(name)));
+  await restoreArchiveBackup(backed, (await createArchiveBackup(backed)).buffer);
+  await gone(backed, [book, ...lost].sort());
+  const [day] = await fs.readdir(path.join(turned, 'history/days'));
+  for (const rel of lost) await fs.appendFile(path.join(turned, rel), rel.endsWith('.json') ? ' ' : rel === marks ? '{"id":"a-002"}\n' : 'More of it.\n');
+  await put(turned, 'memory/notes/newer.md', 'Newer than that day.\n');
+  await restoreArchiveToDay(turned, day.replace(/\.json$/, ''), { keepNewerFiles: false });
+  await gone(turned, lost);
+  await atomicWriteFile(path.join(one, two), 'All new.\n');
+  await moveToTrash(one, path.join(one, two));
+  await restorePageVersion(one, { relPath: two, versionId: `snap:${(await fs.readdir(path.join(one, 'history/days')))[0].replace(/\.json$/, '')}` });
+  await gone(one, [two]);
+});
+
+await check('what was put back is known the next time, though the app was stopped at once', async () => {
+  const two = 'manuscripts/ms-door/02-two.md', idea = 'memory/notes/deep/idea.md', found = 'discoveries/d-1.json', rules = 'privacy/exclusions.json';
+  const more = { [found]: '{"id":"d-1"}', [rules]: '{"notes":[]}' };
+  const [turned, one, backed] = await Promise.all(['at-once-day', 'at-once-page', 'at-once-backup'].map((name) => archive(name, more)));
+  const gone = async (dir, files) => {
+    lastWritten().clear();
+    for (const rel of files) await lose(dir, rel);
+    assert.deepEqual((await runCheck(dir, { retryMs: 0, synced: false })).items.map((i) => i.file).sort(), files.sort());
+    await close(dir);
+  };
+  const dayOf = async (dir) => (await fs.readdir(path.join(dir, 'history/days')))[0].replace(/\.json$/, '');
+  for (const rel of [two, idea, found, rules]) await fs.appendFile(path.join(turned, rel), rel.endsWith('.json') ? ' ' : 'More of it.\n');
+  await restoreArchiveToDay(turned, await dayOf(turned));
+  await gone(turned, [two, idea, found, rules]);
+  await moveToTrash(one, path.join(one, two));
+  await restorePageVersion(one, { relPath: two, versionId: `snap:${await dayOf(one)}` });
+  await gone(one, [two]);
+  await restoreArchiveBackup(backed, (await createArchiveBackup(backed)).buffer);
+  await gone(backed, [two, idea, found, rules]);
+});
+
+await check('a file is the same one when its name has other capitals in the record', async () => {
+  const dir = await archive('capitals', { 'templates/daily.md': 'Dear day,\n' });
+  const at = Date.now() + 2000; // written once more after it was thrown away, both after the last reading
+  await put(dir, `trash/templates/${at - 1000}-0a1b2c3d-daily.md`, 'Dear day,\n');
+  await lose(dir, 'templates/daily.md');
+  assert.deepEqual(listed((await look(dir, { own: { 'templates/Daily.md': [10, at, at] } })).items), ['gone templates/daily.md']);
 });
 
 await check('what a restore put away long ago does not hide a later loss', async () => {
