@@ -71,8 +71,10 @@ async function load(id, o, KEY, free, both) {
     clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
     if (clean && !withUndo) { try { if (copy !== null && there() === copy) { o.local.removeItem(KEY); copy = null; o.onKept?.(); } } catch { /* nothing to keep */ } return; }
     if (o.record || (leaving && ![copy, null].includes(there()))) return;
-    const it = { at: new Date(wrote || Date.now()).toISOString(), base: revs(), ...(!clean && { was: JSON.parse(order) }), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(came.length && !clean && { came }), ...(clean && { clean }) }, u = withUndo && packUndo(st);
-    for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
+    const it = { at: new Date(wrote || Date.now()).toISOString(), base: revs(), ...(!clean && { was: JSON.parse(order) }), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(came.length && !clean && { came }), ...(clean && { clean }) };
+    const keep = (x) => { try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return true; } catch { return false; } };   // no room
+    // The words first: a long undo history takes a moment to pack, and a window that closes may not have it.
+    const safe = !clean && keep(it), u = withUndo && packUndo(st); if ((u && keep({ ...it, undo: { print: print(st.doc), ...u } })) || safe || (clean && keep(it))) return;
     nowhere = !clean;
   }
 
