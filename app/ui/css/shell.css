@@ -408,3 +408,7 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
   .pa-bead::before { forced-color-adjust: none; --bead: CanvasText; --ground: Canvas; }
 }
 
+/* The first page is seen whole: the bar, the words and their faces at once (shell.js, whole). If it never says so, all is seen after some seconds. */
+html[data-first] :is(#head > *, #main, #ornament) { opacity: 0; transition: none; animation: first-seen 1ms 5s forwards; }
+@keyframes first-seen { to { opacity: 1; } }
+.unseen { opacity: 0; }
