@@ -59,6 +59,8 @@ export async function note(P, at) {
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   if (P.path) wasIn(P.path);
+  // Ask is about it, under the name it has by then.
+  if (!P.beside) state.about = { get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
   let { mtime, rev, saved } = mine || { mtime: n.mtimeMs, rev: n.rev || null, saved: n.content },
     back = null,
     busy = null,

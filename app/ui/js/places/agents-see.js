@@ -42,6 +42,11 @@ function reader(rules) {
   const own = ref => shut.has(low(ref)) || open.has(low(ref));
   return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
 }
+/** Opens one thing to agents, also where something over it is private. */
+export async function letRead(ref, name) {
+  const at = '/api/privacy/exclusions'; await api('DELETE', at + '?' + new URLSearchParams({ ref }));
+  if (!reader(await api('GET', at)).may(ref)) await api('POST', at, { ref, label: name, allow: true });
+}
 function named(ref, label, vaults) {
   if (SCOPES[ref]) return { ref, name: SCOPES[ref], under: '' };
   if (isFiled(ref)) {

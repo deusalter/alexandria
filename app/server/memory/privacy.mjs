@@ -1110,6 +1110,7 @@ export async function previewOutbound(
   const excluded = [];
   let allowed = true;
   let blockedReason = null;
+  let blockedRef = null; // what the question is about, when that is private: it can be opened where you asked
 
   if (anchor && typeof anchor === 'object') {
     const anchorRefs = Array.isArray(anchor.refs)
@@ -1135,6 +1136,7 @@ export async function previewOutbound(
           const targetName = anchor.title || anchorHit.label || anchorHit.ref;
           const reason = anchorHit.reason || `Marked never to be sent: ${targetName}. Remove it from private items to ask an agent about it.`;
           if (!blockedReason) blockedReason = reason;
+          blockedRef ||= /^(note-folder|all):/.test(anchorHit.ref) ? anchorRef : anchorHit.ref;
           excluded.push({
             ref: anchorRef || anchorHit.ref,
             matchedExclusion: anchorHit.ref,
@@ -1241,6 +1243,7 @@ export async function previewOutbound(
   return {
     allowed,
     blockedReason,
+    blockedRef,
     agent,
     place: String(place || ''),
     willSend,

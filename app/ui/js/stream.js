@@ -73,7 +73,7 @@ export async function askServer(url, payload, { ctrl, otherwise, onEvent, onFail
     const isJson = (res.headers.get('content-type') || '').includes('application/json');
     if (!res.ok) {
       const said = isJson ? await res.json().catch(() => null) : (await res.text()).trim();
-      onFail((said && typeof said === 'object' ? said.message || said.error : said) || 'Request failed (' + res.status + ').');
+      onFail((said && typeof said === 'object' ? said.message || said.error : said) || 'Request failed (' + res.status + ').', said);
       return;
     }
     if (isJson) {

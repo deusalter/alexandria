@@ -837,6 +837,32 @@ try {
     must((await page.locator('.dl-dock, .dlg').count()) === 0, 'something of it is still there');
   });
 
+  await runner.check('from a note it is about the note; a private one is opened to agents where you ask, and nothing beside it', async () => {
+    const send = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json().then(j => (must(r.ok, url + ': ' + JSON.stringify(j)), j)));
+    for (const [name, words] of [['Boredom', 'It has no object.'], ['Letters', 'To nobody.']]) await send('PUT', '/api/notes/file', { path: `Harbour/${name}.md`, content: words + '\n' });
+    await send('PUT', '/api/notes/privacy', { folders: [{ folder: 'Harbour', allowAgents: false }] });
+    here = ['claude'];
+    await at('human-memory/n/Harbour/Boredom.md');
+    await page.waitForFunction(() => document.body.innerText.includes('It has no object.'));
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    must((await page.locator('.dlg').innerText()).includes('Boredom'), 'it does not say what it is about');
+    next = { text: 'It is about waiting.' };
+    await ask('What is this about?');
+    await page.waitForSelector('.dl-failed');
+    must((await page.locator('.dl-failed').innerText()) === 'Boredom is private.', await page.locator('.dl-failed').innerText());
+    must((await page.locator('.dl-again button').allInnerTexts()).join() === 'Agents may read it', 'the way out');
+    await page.locator('.dl-again button').click();
+    await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('about waiting'));
+    must(asked.at(-1).anchor.ref === 'note:Harbour/Boredom.md' && asked.at(-1).prompt === 'What is this about?', JSON.stringify(asked.at(-1)));
+    must((await page.locator('.dl-q, .dl-you').allInnerTexts()).filter(t => t.includes('What is this about?')).length <= 1, 'the question stands there twice');
+    const rules = await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers }).then(r => r.json());
+    must(rules.items.some(x => /^note-folder:harbour$/i.test(x.ref)) && rules.allow.map(x => x.ref).join() === 'note:Harbour/Boredom.md', 'more was opened: ' + JSON.stringify(rules));
+    // Elsewhere among your notes it is about nothing in particular again.
+    await page.keyboard.press('Escape');
+    await at('human-memory');
+    must(await page.evaluate(async () => !(await import('/ui/js/state.js')).state.about?.ref), 'it is still about the note');
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

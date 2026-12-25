@@ -270,6 +270,8 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
+    named: shutName,
+    open: t => import('./places/agents-see.js').then(m => m.letRead(t.shut, shutName(t.shut))).then(() => ask(o, { agent: t.by, retry: t })).catch(e => toast(e.message, 6000)),
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
@@ -395,6 +397,8 @@ let letGoBy = 0; // until then an answer you have just stopped may still be endi
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
 const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
   : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
+/** What was private when you asked about it, by the name you know it by. */
+const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.label(ref) || ref);
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const { about } = o, ctrl = new AbortController();
@@ -403,7 +407,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   let turn = retry, question = (retry ? o.turns.slice(0, o.turns.indexOf(retry)) : o.turns).findLast(t => t.by === 'you');
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
-  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null });
+  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, shut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
     if (prompt) o.turns.push((question = { id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done', unsent: true }));
@@ -436,7 +440,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const anchor = anchorOf(about);
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   askServer('/api/summon', { agent, prompt: question && question.unsent ? question.text : '', anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) }, {
-    ctrl, otherwise: 'delta', letGoBy, onFail: message => ended('failed', message),
+    ctrl, otherwise: 'delta', letGoBy, onFail: (message, said) => { turn.shut = said?.private || null; ended('failed', message); },
     unfinished: () => ended(turn.text.trim() ? 'stopped' : 'failed'),
     onEvent(kind, data) {
       for (const t of [question, turn]) if (t) delete t.unsent;
