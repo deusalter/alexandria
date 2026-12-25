@@ -148,7 +148,7 @@ export function laid(o) {
   });
   el.addEventListener('pointerleave', (e) => { hand = false; if (e.pointerType === 'touch') return; over = null; shut(); show(); lift(null); });
   el.addEventListener('pointerdown', () => { hand = true; }); el.addEventListener('focus', () => { if (hand) return; unfold(set?.all[on]); show(); });   // what the hand has opened stays open under it
-  el.addEventListener('blur', () => { fold(); choose(Math.max(0, yours)); lift(null); });
+  el.addEventListener('blur', () => { if (!set) return; fold(); choose(Math.max(0, yours)); lift(null); });
   // By touch the first tap opens a gathering, and the next one goes to a page.
   el.addEventListener('click', (e) => { const p = under(e); hand = false; if (!p) return; if (e.pointerType === 'touch' && closed() && p.bunch.n > 1 && open?.bunch !== p.bunch) { over = null; choose(set.all.indexOf(p)); unfold(p); return; } o.open(p.c, p.p.from); });
   // Page after page, or up and down a chapter at a time.

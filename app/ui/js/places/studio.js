@@ -90,6 +90,8 @@ const context = shell => ({
   ask: () => openAsk(),
   letGo: closeAsk,
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
+  /** The blank sheet became a manuscript under your hand. */
+  became: studio => { if (now) now.studio = studio; },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('writing', yes),
   only: yes => document.body.classList.toggle('only-page', yes),
