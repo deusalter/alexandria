@@ -205,6 +205,21 @@ async function run() {
       assert.equal((await find('μυθος')).length, 0);
     });
 
+    await check('a note whose letters are in pieces is found by the whole word, and a whole one by its pieces', async () => {
+      const pieces = (s) => s.normalize('NFD');
+      for (const [title, said] of [['Gulls', 'Старая чайка вернулась.'], ['Port', '夜が明けた。'], ['Tide', '한국의 바다.'], ['Road', '\u0938\u095c\u0915 बंद है।']]) {
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Pieces', title, content: pieces(said) });
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Pieces', title: title + ' whole', content: said });
+      }
+      const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Pieces&q=${encodeURIComponent(q)}`)).json.notes;
+      for (const [word, title] of [['чайка', 'Gulls'], ['夜が', 'Port'], ['한국', 'Tide'], ['\u0938\u095c\u0915', 'Road']]) for (const typed of [word, pieces(word)]) {
+        const got = await find(typed);
+        assert.deepEqual(got.map((n) => n.title).sort(), [title, title + ' whole'], `${word}, typed in ${typed.length} signs`);
+        for (const n of got) assert.equal(n.match.text.slice(n.match.start, n.match.end), n.title === title ? pieces(word) : word, 'as it was written');
+      }
+      assert.equal((await find('чаика')).length, 0, 'another letter is another word');
+    });
+
     await check('notes that say it as typed come before the others, and are quoted where they say it', async () => {
       const filler = 'A lamp, and a bridge far from it: café, “signs” – and more of them. '.repeat(30);
       for (const [title, content] of [['One', `lamp ${filler}`.repeat(3)], ['Two', `${filler}The lamp on the bridge was out. ${filler}`], ['Three', `${filler.replaceAll('lamp', 'light')}Here is a lamp. ${'x '.repeat(80)} on and on. ${'x '.repeat(80)} the lamp, on that bridge.`]])

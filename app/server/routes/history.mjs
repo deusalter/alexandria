@@ -16,6 +16,7 @@ import {
   resolveRefToArchivePath,
   restorePageVersion,
 } from '../history/engine.mjs';
+import { findCutWords } from '../history/cut-words.mjs';
 import { nameOfPage, withNames } from '../history/page-names.mjs';
 import { keepWritten } from '../check/index.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
@@ -67,13 +68,21 @@ export const routes = [
   },
   {
     method: 'GET',
+    path: '/api/history/cut',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      sendJson(res, 200, { found: await findCutWords(archiveDir, query.get('q') || '') });
+    },
+  },
+  {
+    method: 'GET',
     path: '/api/history/page',
     async handler(_req, res, { archiveDir, query, sendJson }) {
       const result = await listPageHistory(archiveDir, {
         relPath: query.get('path'),
         ref: query.get('ref'),
       });
-      sendJson(res, 200, { ...result, ...(await nameOfPage(archiveDir, result.path).catch(() => null)) });
+      const last = result.currentExists ? null : result.versions.find((v) => v.source === 'snapshot'); // of a page that is gone, the last day that had it
+      sendJson(res, 200, { ...result, ...(await nameOfPage(archiveDir, result.path, last?.id.replace(/^snap:/, '')).catch(() => null)) });
     },
   },
   {
