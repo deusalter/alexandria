@@ -100,16 +100,11 @@ function drawRadiolarian(p) {
   const D = new Drawing(), R = p.R || 28, rnd = rng(p.seed || 1);
   const n = clamp(p.n || 5, 3, 12), shells = clamp(p.shells || 1, 1, 4);
   const complete = p.complete == null ? 1 : clamp(p.complete, 0.05, 1), gap = -0.8;
-  const phi0 = -PI / 2 + (p.turn ?? (rnd() - 0.5) * 0.35);
-  // Every ray alike, or the longest along one line, or towards three or four sides. The body may be drawn out the same way,
-  // and be scalloped, towards its rays or in between them.
-  const long = p.spineLen == null ? 16 : p.spineLen, sides = p.sides || 0, along = a => (sides ? Math.pow(Math.abs(Math.cos(sides * (a - phi0) / 2)), 3) : 1);
-  const spines = p.spines || Array.from({ length: n }, (_, i) => ({ len: long * lerp(p.rest ?? 1, 1, along(phi0 + (i / n) * TAU)) }));
-  const bulge = p.bulge || 0, drawn = sides ? p.drawn || 0 : 0, limb = a => 1 + bulge * Math.cos(n * (a - phi0)) + drawn * Math.cos(sides * (a - phi0)), at = (a, rr) => [Math.cos(a) * rr * limb(a), Math.sin(a) * rr * limb(a)];
-  const round = (cls, rr) => (bulge || drawn ? D.smooth(cls, Array.from({ length: 72 }, (_, i) => at((i / 72) * TAU, rr)), true) : D.circle(cls, 0, 0, rr));
+  const phi0 = -PI / 2 + (rnd() - 0.5) * 0.35;
+  const spines = p.spines || Array.from({ length: n }, () => ({ len: p.spineLen == null ? 16 : p.spineLen }));
 
   if (p.veil) D.circle('mf', 0, 0, R * 1.22);
-  round('mg', R);
+  D.circle('mg', 0, 0, R);
 
   // Tissue stain
   if (p.tissue > 0 || p.alive || p.humanMark) {
@@ -119,13 +114,12 @@ function drawRadiolarian(p) {
   }
 
   // Inner shells & radial beams
-  const core = p.core || 0.64;
-  for (let s = shells - 1; s >= 1; s--) round('mh', R * Math.pow(core, s));
+  for (let s = shells - 1; s >= 1; s--) D.circle('mh', 0, 0, R * Math.pow(0.64, s));
   if (shells > 1) {
-    const Ri = R * Math.pow(core, shells - 1);
+    const Ri = R * Math.pow(0.64, shells - 1);
     for (let i = 0; i < spines.length; i++) {
       const a = phi0 + (i / spines.length) * TAU;
-      if (!spines[i].dotted) D.poly('mf', [at(a, Ri), at(a, R)]);
+      if (!spines[i].dotted) D.line('mf', Math.cos(a) * Ri, Math.sin(a) * Ri, Math.cos(a) * R, Math.sin(a) * R);
     }
   }
 
@@ -134,18 +128,18 @@ function drawRadiolarian(p) {
   for (let k = 1; k <= rings; k++) {
     const rr = (k / (rings + 0.5)) * R * 0.9;
     const m = n * Math.max(1, Math.round((k * 4) / n));
-    const pr = clamp((R / (rings + 1)) * 0.34 * (p.pore || 1), 1.2, 4.2);
+    const pr = clamp((R / (rings + 1)) * 0.34, 1.4, 4.2);
     for (let j = 0; j < m; j++) {
-      const a = phi0 + ((j + (k % 2) * 0.5 + k * (p.twist || 0)) / m) * TAU;
+      const a = phi0 + ((j + (k % 2) * 0.5) / m) * TAU;
       if (!inkedAt(a, complete, gap)) continue;
-      D.circle(k === rings ? 'mf' : 'mh', ...at(a, rr), pr);
+      D.circle(k === rings ? 'mf' : 'mh', Math.cos(a) * rr, Math.sin(a) * rr, pr);
     }
   }
 
   // Outer limb: observed solid, unread/inferred dotted
-  const N = bulge || drawn ? 96 : 64; let run = [], st = null;
+  const N = 64; let run = [], st = null;
   for (let i = 0; i <= N; i++) {
-    const a = (i / N) * TAU, ink = inkedAt(a, complete, gap), pt = at(a, R);
+    const a = (i / N) * TAU, ink = inkedAt(a, complete, gap), pt = [Math.cos(a) * R, Math.sin(a) * R];
     if (st !== null && ink !== st) { run.push(pt); D.poly(st ? 'mk' : 'md', run); run = []; }
     st = ink; run.push(pt);
   }
@@ -155,17 +149,13 @@ function drawRadiolarian(p) {
   for (let i = 0; i < spines.length; i++) {
     const s = spines[i], a = phi0 + (i / spines.length) * TAU;
     const dot = s.dotted || !inkedAt(a, complete, gap);
-    const foot = R * limb(a), out = (b, rr) => [Math.cos(b) * rr, Math.sin(b) * rr], tip = foot + s.len, high = s.len > long * 0.7;
-    if (p.tips === 'tent') for (const side of [-1, 1]) D.poly(dot ? 'md' : 'mk', [out(a + side * Math.min(0.2, 0.3 * TAU / n), R), out(a, tip)]);
-    else blade(D, out(a, foot), out(a, tip), p.ray || 1.6, { dotted: dot, broken: s.broken });
-    if (p.tips === 'fork' && high) D.poly(dot ? 'md' : 'mk', [out(a - 4 / tip, tip + 2.6), out(a, tip - 1), out(a + 4 / tip, tip + 2.6)]);
-    if (p.tips === 'knob' && high) D.circle(dot ? 'mh' : 'mgk', ...out(a, tip + 1.8), 1.8);
+    blade(D, [Math.cos(a) * R, Math.sin(a) * R], [Math.cos(a) * (R + s.len), Math.sin(a) * (R + s.len)], 1.6, { dotted: dot, broken: s.broken });
   }
-  // The short ones between two rays, the middle one the longest.
-  const between = p.bySpines ? p.between || 1 : 0;
-  for (let i = 0; i < n; i++) for (let k = 1; k <= between; k++) {
-    const a = phi0 + ((i + k / (between + 1)) / n) * TAU, foot = R * limb(a), tip = foot + p.bySpines * Math.sin((k / (between + 1)) * PI);
-    D.line(inkedAt(a, complete, gap) ? 'mh' : 'md', Math.cos(a) * foot, Math.sin(a) * foot, Math.cos(a) * tip, Math.sin(a) * tip);
+  if (p.bySpines) {
+    for (let i = 0; i < n; i++) {
+      const a = phi0 + ((i + 0.5) / n) * TAU;
+      D.line(inkedAt(a, complete, gap) ? 'mh' : 'md', Math.cos(a) * R, Math.sin(a) * R, Math.cos(a) * (R + p.bySpines), Math.sin(a) * (R + p.bySpines));
+    }
   }
   if (p.broken) {
     const pts = [];
@@ -183,9 +173,9 @@ function drawRadiolarian(p) {
 /* ---------- 2. Nassellarian: essays, philosophy, theology, criticism ---------- */
 function drawNassellarian(p) {
   const D = new Drawing(), segs = clamp(p.segs || 3, 2, 5), n = clamp(p.n || 4, 3, 8);
-  const H = p.H || 56, Rmax = p.W || 20, grow = p.grow ?? 0.24, close = p.close || 0, splay = p.splay ?? 1, complete = p.complete == null ? 1 : clamp(p.complete, 0.08, 1);
+  const H = 56, Rmax = 20, complete = p.complete == null ? 1 : clamp(p.complete, 0.08, 1);
   const bounds = [0]; let acc = 0; const wts = [];
-  for (let i = 0; i < segs; i++) { const w = i === 0 ? 0.55 : 1 + i * grow; wts.push(w); acc += w; }
+  for (let i = 0; i < segs; i++) { const w = i === 0 ? 0.55 : 1 + i * 0.24; wts.push(w); acc += w; }
   let a2 = 0; for (let i = 0; i < segs; i++) { a2 += wts[i]; bounds.push(a2 / acc); }
   const prof = t => {
     let i = 0; while (i < segs - 1 && t > bounds[i + 1]) i++;
@@ -193,9 +183,8 @@ function drawNassellarian(p) {
     const base = Rmax * (0.24 + 0.76 * Math.pow((i + 1) / segs, 0.72));
     const prev = i === 0 ? 0 : Rmax * (0.24 + 0.76 * Math.pow(i / segs, 0.72));
     if (i === 0) return base * Math.sqrt(Math.max(0, 1 - Math.pow(1 - u, 2))) + 0.5;
-    return (lerp(prev * 0.9, base, Math.pow(u, 0.7)) + Math.sin(u * PI) * 0.14 * base) * (i === segs - 1 ? 1 - close * u * u : 1);
+    return lerp(prev * 0.9, base, Math.pow(u, 0.7)) + Math.sin(u * PI) * 0.14 * base;
   };
-  const foot = prof(1);
   const right = [], left = [];
   for (let i = 0; i <= 24; i++) { const t = i / 24, r = prof(t), y = (t - 0.5) * H; right.push([r, y, t]); left.push([-r, y, t]); }
   D.smooth('mg', right.map(q => [q[0], q[1]]).concat(left.slice().reverse().map(q => [q[0], q[1]])), true);
@@ -228,17 +217,16 @@ function drawNassellarian(p) {
     if (b.length > 1 && complete < 0.995) D.poly('md', b.map(q => [q[0], q[1]]));
   }
   const yBot = H * 0.5;
-  D.smooth(complete >= 0.99 ? 'mk' : 'md', [[-foot, yBot], [0, yBot + 3.5], [foot, yBot]]);
+  D.smooth(complete >= 0.99 ? 'mk' : 'md', [[-Rmax, yBot], [0, yBot + 3.5], [Rmax, yBot]]);
 
   // Apical horn & feet
   const horn = clamp(p.horn || 14, 5, 24);
-  blade(D, [0, -H * 0.5], [horn * (p.lean ?? 0.1), -H * 0.5 - horn], 1.4);
-  for (const side of p.horns > 1 ? [-1, 1].slice(0, p.horns - 1) : []) blade(D, [side * prof(0.05) * 0.8, -H * 0.46], [side * (prof(0.05) * 0.8 + horn * 0.55), -H * 0.46 - horn * 0.6], 1);
+  blade(D, [0, -H * 0.5], [horn * 0.1, -H * 0.5 - horn], 1.4);
   const feetLen = clamp(p.feet || 14, 8, 22);
   for (let i = 0; i < n; i++) {
     const f = n === 1 ? 0 : -1 + (2 * i) / (n - 1);
-    const bx = f * foot * 0.82;
-    D.smooth(complete >= 0.99 ? 'mk' : 'md', [[bx, yBot + 1], [bx + f * feetLen * 0.25 * Math.abs(splay), yBot + feetLen * 0.55], [bx + f * feetLen * 0.55 * splay, yBot + feetLen]]);
+    const bx = f * Rmax * 0.82;
+    D.smooth(complete >= 0.99 ? 'mk' : 'md', [[bx, yBot + 1], [bx + f * feetLen * 0.25, yBot + feetLen * 0.55], [bx + f * feetLen * 0.55, yBot + feetLen]]);
   }
   return D;
 }
@@ -254,9 +242,8 @@ function drawPennate(p) {
     if (shape === 'capitate') return W * (Math.pow(1 - Math.pow(a, 2.2), 0.7) * 0.88 + 0.22 * Math.exp(-Math.pow((a - 0.85) / 0.11, 2)));
     return W * Math.pow(1 - Math.pow(a, 2.1), 0.72);
   };
-  const bend = t => (p.bend || 0) * Math.sin(t * PI * 0.5) * (1 - Math.abs(t) * 0.35) + (p.arc || 0) * (0.5 - t * t);   // some are drawn out into an S, some into a crescent
   const right = [], left = [];
-  for (let i = 0; i <= 32; i++) { const t = -1 + (2 * i) / 32, h = half(t); right.push([bend(t) + h, t * L, t]); left.push([bend(t) - h, t * L, t]); }
+  for (let i = 0; i <= 32; i++) { const t = -1 + (2 * i) / 32, h = half(t); right.push([h, t * L, t]); left.push([-h, t * L, t]); }
   const outline = right.map(q => [q[0], q[1]]).concat(left.slice().reverse().map(q => [q[0], q[1]]));
   D.smooth('mg', outline, true);
 
@@ -272,20 +259,16 @@ function drawPennate(p) {
     for (const sgn of [-1, 1]) {
       const cls = t > cut && complete < 0.995 ? 'md' : 'mh';
       if (cls === 'md' && i % 2 === 1) continue;
-      D.line(cls, bend(t) + sgn * w * 0.9, t * L, bend(t) + sgn * w * (p.reach || 0.22), t * L);
+      D.line(cls, sgn * w * 0.9, t * L, sgn * w * 0.22, t * L);
     }
   }
-  const seam = (from, to) => D.poly('mk', Array.from({ length: 9 }, (_, i) => { const t = lerp(from, to, i / 8); return [bend(t), t * L]; }));
-  const eye = p.eye || 0.08; seam(-0.88, -eye); seam(eye, 0.88);
-  for (const end of [-1, 1]) for (let i = 0; i < (p.bristles || 0); i++) {   // and some have bristles at both ends
-    const a = p.bristles === 1 ? 0 : (i / (p.bristles - 1) - 0.5) * 1.3;
-    D.line(end > cut && complete < 0.995 ? 'md' : 'mk', bend(end), end * L, bend(end) + Math.sin(a) * p.bristle, end * (L + Math.cos(a) * p.bristle));
-  }
+  D.line('mk', 0, -L * 0.88, 0, -L * 0.08);
+  D.line('mk', 0, L * 0.08, 0, L * 0.88);
   if (complete >= 0.995) D.smooth('mk', outline, true);
   else {
-    const up = q => q[2] <= cut + 0.05, down = q => q[2] >= cut - 0.05, a = right.filter(up), b = right.filter(down);
-    if (a.length > 1) D.smooth('mk', left.filter(up).reverse().concat(a.slice(1)));
-    if (b.length > 1) D.poly('md', b.concat(left.filter(down).reverse()));
+    const a = right.filter(q => q[2] <= cut + 0.05), b = right.filter(q => q[2] >= cut - 0.05);
+    if (a.length > 1) D.smooth('mk', a.slice().reverse().map(q => [-q[0], q[1]]).concat(a.slice(1).map(q => [q[0], q[1]])));
+    if (b.length > 1) D.poly('md', b.map(q => [q[0], q[1]]).concat(b.slice().reverse().map(q => [-q[0], q[1]])));
   }
   return D;
 }
@@ -293,39 +276,35 @@ function drawPennate(p) {
 /* ---------- 4. Centric Diatom: natural history, cartography, art, journal, reference ---------- */
 function drawCentric(p) {
   const D = new Drawing(), R = p.R || 28, n = clamp(p.n || 8, 6, 14);
-  const complete = p.complete == null ? 1 : clamp(p.complete, 0.08, 1), rIn = R * (p.eye || 0.22), rOut = R * (p.rim || 0.85);
-  // Round, or with three, four or five corners: the farther out, the plainer.
-  const at = (a, rr) => { const q = rr * (1 + (p.lobe || 0) * (rr / R) * Math.cos((p.corners || 0) * (a + PI / 2))); return [Math.cos(a) * q, Math.sin(a) * q]; };
-  const round = (cls, rr) => (p.corners ? D.smooth(cls, Array.from({ length: 40 }, (_, i) => at(i / 40 * TAU, rr)), true) : D.circle(cls, 0, 0, rr));
+  const complete = p.complete == null ? 1 : clamp(p.complete, 0.08, 1), rIn = R * 0.22, rOut = R * 0.85;
   const inkSec = i => (i + 0.5) / n <= complete + 1e-6;
-  round('mg', R);
+  D.circle('mg', 0, 0, R);
   if (p.tissue > 0 || p.alive) {
     D.circle('mt', 0, 0, rIn * 1.15);
     if (p.alive) D.circle('mt2', 0, 0, rIn * 0.52);
   }
   for (let i = 0; i < n; i++) {
     const a0 = -PI / 2 + (i / n) * TAU, a1 = -PI / 2 + ((i + 1) / n) * TAU, ink = inkSec(i);
-    D.poly(ink ? 'mh' : 'md', [at(a0, rIn), at(a0, rOut)]);
-    for (let k = 1; k <= (p.comb || 0); k++) { const a = lerp(a0, a1, k / (p.comb + 1)); D.poly(ink ? 'mh' : 'md', [at(a, rOut), at(a, R * 0.985)]); }
+    D.line(ink ? 'mh' : 'md', Math.cos(a0) * rIn, Math.sin(a0) * rIn, Math.cos(a0) * rOut, Math.sin(a0) * rOut);
     if (!ink) continue;
     if (i % 2 === 0) {
       for (let k = 1; k <= 3; k++) {
         const rr = lerp(rIn * 1.2, rOut * 0.92, k / 3.4);
-        D.circle('mh', ...at((a0 + a1) / 2, rr), 1.8);
+        D.circle('mh', Math.cos((a0 + a1) / 2) * rr, Math.sin((a0 + a1) / 2) * rr, 1.8);
       }
     } else {
       for (let k = 1; k <= 4; k++) {
         const rr = lerp(rIn * 1.15, rOut * 0.94, k / 4.4);
-        D.dot('ms', ...at(lerp(a0, a1, 0.35), rr));
-        D.dot('ms', ...at(lerp(a0, a1, 0.65), rr));
+        D.dot('ms', Math.cos(lerp(a0, a1, 0.35)) * rr, Math.sin(lerp(a0, a1, 0.35)) * rr);
+        D.dot('ms', Math.cos(lerp(a0, a1, 0.65)) * rr, Math.sin(lerp(a0, a1, 0.65)) * rr);
       }
     }
   }
-  round('mh', rIn);
-  round('mh', rOut);
+  D.circle('mh', 0, 0, rIn);
+  D.circle('mh', 0, 0, rOut);
   const N = 60; let run = [], st = null;
   for (let i = 0; i <= N; i++) {
-    const a = -PI / 2 + (i / N) * TAU, ink = inkSec(Math.min(n - 1, Math.floor((i / N) * n))), pt = at(a, R);
+    const a = -PI / 2 + (i / N) * TAU, ink = inkSec(Math.min(n - 1, Math.floor((i / N) * n))), pt = [Math.cos(a) * R, Math.sin(a) * R];
     if (st !== null && ink !== st) { run.push(pt); D.poly(st ? 'mk' : 'md', run); run = []; }
     st = ink; run.push(pt);
   }
@@ -333,7 +312,7 @@ function drawCentric(p) {
   const procs = clamp(p.processes || 0, 0, 8);
   for (let i = 0; i < procs; i++) {
     const a = -PI / 2 + ((i + 0.5) / procs) * TAU;
-    D.circle('mgk', ...at(a, R + 1.5), 2);
+    D.circle('mgk', Math.cos(a) * (R + 1.5), Math.sin(a) * (R + 1.5), 2);
   }
   return D;
 }
@@ -408,41 +387,30 @@ function workSVG(w, todayIso, size) {
   const era = w.year < 1500 ? 0 : w.year < 1800 ? 1 : w.year < 1900 ? 2 : 3;
   const fine = clamp(Math.round(Math.log2(Math.max(64, w.pages || 200) / 120)), 0, 3);
   // What every book has: how many parts, and how long. A book of many chapters has many rays, a long one is large.
-  // And what is its own: the build, drawn from its name. Two books of one kind are two creatures.
-  const own = rng(seed ^ 0x51ab), of = (from, to) => from + own() * (to - from);
   const parts = Math.log2(1 + (kit.chapterCount(w) || (w.motifs || []).length || 1 + seed % 9)), long = clamp(((w.pages || 260) - 90) / 700, 0, 1);
 
   let D;
   if (RAD.includes(w.kind)) {
-    const sides = [0, 2, 2, 3, 4][Math.floor(own() * 5)], out = own(), n = clamp(Math.round(2.4 + parts * 1.15), 3, 12);
     D = drawRadiolarian({
-      sides, rest: of(0.1, 0.5), turn: sides ? of(-0.7, 0.7) : of(-0.2, 0.2), drawn: sides && of(0.06, 0.3) / (sides * 0.8 - 0.6),
-      tips: ['', 'tent', 'fork', 'knob'][Math.floor(own() * 4)], ray: of(1, 2.8),
-      bulge: out < 0.34 ? 0 : (out < 0.67 ? 1 : -1) * Math.min(0.1, of(0.3, 0.55) / n), core: of(0.42, 0.76), pore: of(0.6, 1.25), twist: of(-0.5, 0.5),
-      n, shells: clamp(1 + Math.round(long * 2) + (w.timesRead || 0), 1, 4),
+      n: clamp(Math.round(2.4 + parts * 1.15), 3, 12), shells: clamp(1 + Math.round(long * 2) + (w.timesRead || 0), 1, 4),
       spineLen: 6 + 5 * (1 - long) + 14 * ann, rings: 2 + Math.min(2, fine), complete: w.progress == null ? 1 : w.progress,
       veil: !!w.translator, broken: w.status === 'abandoned', tissue, alive,
-      between: 1 + Math.floor(own() * 3), bySpines: ((w.anchorTexts && w.anchorTexts.length) ? 8 : (w.passages && w.passages.length) ? 4 : 0) * of(0.4, 1.2), seed, R: 19 + 9 * long,
+      bySpines: (w.anchorTexts && w.anchorTexts.length) ? 8 : (w.passages && w.passages.length) ? 4 : 0, seed, R: 19 + 9 * long,
     });
   } else if (NAS.includes(w.kind)) {
     D = drawNassellarian({
       segs: clamp(Math.round(1 + long * 3 + seed % 2), 2, 5), n: clamp(Math.round(2 + parts), 3, 8),
-      H: of(42, 62), W: of(15, 25), grow: of(-0.08, 0.5), close: own() < 0.4 ? of(0.3, 0.62) : of(0, 0.12), splay: own() < 0.3 ? -of(0.3, 0.9) : of(0.5, 1.9), horns: 1 + Math.floor(own() * 3), lean: of(-0.35, 0.35),
-      horn: 6 + 18 * ann, feet: 10 + 3 * (w.timesRead || 0) + 2.5 * own(), complete: w.progress == null ? 1 : w.progress, tissue, alive,
+      horn: 6 + 18 * ann, feet: 10 + 3 * (w.timesRead || 0), complete: w.progress == null ? 1 : w.progress, tissue, alive,
     });
   } else if (PEN.includes(w.kind)) {
-    const way = own();
     D = drawPennate({
       striae: clamp(Math.round((w.pages || 120) / 12), 10, 26),
       shape: ['pinnularia', 'capitate', 'navicula', 'gomphonema'][era],
-      W: 7 + 4 * long + 0.8 * own() + Math.min(2, (w.timesRead || 0) * 0.9), reach: of(0.12, 0.62), eye: of(0.06, 0.24), L: 34 + 7 * long,
-      bend: way > 0.35 && way < 0.68 ? (own() < 0.5 ? -1 : 1) * of(4, 9) : 0, arc: way >= 0.68 ? (own() < 0.5 ? -1 : 1) * of(6, 15) : 0, bristles: Math.floor(own() * 4), bristle: of(4, 11),
+      W: 7 + 4 * long + Math.min(2, (w.timesRead || 0) * 0.9), L: 34 + 7 * long,
       complete: w.progress == null ? 1 : w.progress, tissue, alive,
     });
   } else {
-    const corners = [0, 0, 3, 4, 5][Math.floor(own() * 5)];
     D = drawCentric({
-      corners, lobe: corners && of(0.6, 1.2) / (corners * corners - 1) * 0.95, eye: of(0.14, 0.36), rim: of(0.74, 0.9), comb: Math.floor(own() * 4),
       n: clamp(2 * Math.round(2 + parts), 6, 14), processes: Math.min(8, w.timesRead || 0),
       complete: w.progress == null ? 1 : w.progress, tissue, alive, R: 20 + 9 * long,
     });
