@@ -15,6 +15,8 @@ async function open(hash, size = [1280, 800]) {
   await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`, { timeout: 45000 }); await p.waitForSelector('.page'); return p;
 }
 const dry = (p) => p.waitForFunction(() => { const a = document.querySelector('.nothing:not([hidden]) .no-art.is-drawn'); return a && a.querySelector('canvas:not([data-old])') && !a.querySelector('[data-old]') && [...a.querySelectorAll('.no-colour')].every((x) => x.classList.contains('is-dry')); });
+/** The lines are there. The colour comes later, and much later where many browsers paint without a graphics card. */
+const drawn = (p) => p.waitForSelector('.nothing:not([hidden]) .no-art.is-drawn canvas', { state: 'attached' });
 /** Wears another theme or light, and waits until the drawing is that one's. */
 async function wear(p, theme, light) {
   await p.evaluate(async ([theme, light]) => { const is = document.documentElement.dataset; if (is.theme === theme && is.light === light) return; document.querySelectorAll('.no-art > *').forEach((x) => { x.dataset.old = ''; x.querySelectorAll?.('canvas').forEach((y) => { y.dataset.old = ''; }); }); const t = await import('/ui/js/themes.js'); t.setTheme(theme); t.setLight(light); }, [theme, light]);
@@ -46,7 +48,7 @@ try {
     })),
     runner.check('the drawing comes with the first page that needs it, not before; the keyboard is on the way out', async () => {
       const p = await open('#settings/look'); for (const hash of ['#settings/keys', '#library', '#human-memory']) { await p.evaluate((h) => window.AX.go(h), hash); await p.waitForTimeout(150); } assert.deepEqual(p.drawings, []);
-      await p.evaluate(() => window.AX.go('#days')); await dry(p); assert.deepEqual(p.drawings, ['js', 'mordant']); assert.equal(await p.locator('h1:visible').count(), 1);
+      await p.evaluate(() => window.AX.go('#days')); await drawn(p); assert.deepEqual(p.drawings, ['js', 'mordant']); assert.equal(await p.locator('h1:visible').count(), 1);
       await p.locator('.nothing .primary').focus(); await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.startsWith('#library'));
       await p.context().close();
     }),
@@ -66,6 +68,9 @@ try {
       await p.setViewportSize({ width: 1280, height: 420 }); await p.waitForFunction(() => document.querySelector('.nothing.bare').hidden); await p.context().close();
     }),
   ]);
+  await runner.check('your words and proposed notes stand in it too', async () => {
+    for (const [hash, name] of [['#human-memory/words', 'No words yet'], ['#proposed', 'Proposed notes']]) { const p = await open(hash, [900, 700]); await dry(p); const s = await look(p); assert.deepEqual([await p.locator('h1:visible').allTextContents(), s.on, s.wide > .33 && s.high > .5], [[name], [], true], hash); await p.context().close(); }
+  });
   await runner.check('and nothing went wrong meanwhile', () => assert.deepEqual(errors, []));
 } finally {
   if (browser) await browser.close(); if (srv) await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true });
