@@ -344,8 +344,8 @@ async function act(a, item, made) {
   }
   if (item.fix.kind === 'letters') {
     return inItsTurn(a.dir, item.file, async () => {
-      const text = unchanged(await statOrNull(from), item.stamp) ? readOlderLetters(await fs.readFile(from)) : null;
-      if (text === null) return null;
+      const text = unchanged(await statOrNull(from), item.stamp) && readOlderLetters(await fs.readFile(from))?.text;
+      if (!text) return null;
       const kept = await copyToTrash(a.dir, from);
       await atomicWriteFile(from, text);
       return { item, from, kept, put: sha(Buffer.from(text)) };
