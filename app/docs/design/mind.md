@@ -81,7 +81,7 @@ A question is asked beside the thing it is about, and the answer comes back ther
 - It is set as a dialogue in print: names run in, no bubbles, no portraits, no times.
 - As it grows, all but the last exchange fold to one line each. Pressing a line opens it. The line to write on is always at the end.
 - *Ask Codex too* puts the same question to a second agent, which does not see the first answer. If they differ, what divides them stands under both answers. Opened out, the two answers become the leaves of a join.
-- *Together* takes every agent that is on this computer; each name lets go of its own, and what it costs stands beside them before you ask. Their answers have a page of their own, with the book or your draft in the middle. **Two** have a side each. **Three** have none: at the left stands a claim with whoever agrees, at the right whoever does not, each by name, so that two against one is seen before a word is read. Such a claim comes first; what all agree on comes last.
+- *At the same time* takes every agent that is on this computer; each name lets go of its own, and what it costs stands beside them before you ask. Their answers have a page of their own, with the book or your draft in the middle. **Two** have a side each. **Three** have none: at the left stands a claim with whoever agrees, at the right whoever does not, each by name, so that two against one is seen before a word is read. Such a claim comes first; what all agree on comes last.
 - *Open out* sets the dialogue beside the page it is about. The last answer begins level with the words, tied to them by a thread, and grows downwards, so nothing you are reading moves.
 - An answer appears as it is written. It can always be stopped, and what had arrived is kept.
 

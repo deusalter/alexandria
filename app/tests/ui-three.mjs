@@ -85,13 +85,13 @@ try {
     equal(await page.locator('.du-whole').evaluateAll(all => new Set(all.map(x => Math.round(x.getBoundingClientRect().top))).size), 1, 'They stand side by side');
   });
 
-  await check('Together takes all three and says what it costs; each can be let go of, down to one', async () => {
+  await check('At the same time takes all three and says what it costs; each can be let go of, down to one', async () => {
     calls = 0;
     await ask('Who put the lamp out?');
-    equal(await who(), 'Claude Code Codex Antigravity Together 6 calls', 'What it means');
-    equal(await pressed(), ['Claude Code', 'Codex', 'Antigravity', 'Together'], 'Who answers');
+    equal(await who(), 'Claude Code Codex Antigravity At the same time 6 calls', 'What it means');
+    equal(await pressed(), ['Claude Code', 'Codex', 'Antigravity', 'At the same time'], 'Who answers');
     await page.locator('.dl-who button', { hasText: 'Codex' }).click();
-    equal([await pressed(), /4 calls/.test(await who())], [['Claude Code', 'Antigravity', 'Together'], true], 'Without one');
+    equal([await pressed(), /4 calls/.test(await who())], [['Claude Code', 'Antigravity', 'At the same time'], true], 'Without one');
     await page.locator('.dl-who button', { hasText: 'Claude Code' }).click();
     equal([await pressed(), /calls/.test(await who())], [['Antigravity'], false], 'The last one is asked alone');
     await page.locator('.dl-two').click();

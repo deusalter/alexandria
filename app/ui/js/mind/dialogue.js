@@ -205,7 +205,7 @@ export function dialogue(act) {
                   line.focus();
                 },
               },
-              'Together',
+              'At the same time',
             ),
             now.two ? h('span', { class: 'du-calls', role: 'status' }, `${2 * now.two.length} calls`) : null,
           ].filter(Boolean)
