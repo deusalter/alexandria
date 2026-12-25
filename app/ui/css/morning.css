@@ -80,5 +80,8 @@ html .mn-line:is(:focus, :focus-visible) { outline: none !important; box-shadow:
   .mn-sheet, [data-side=r] .mn-sheet { --below: 1; grid-template: auto minmax(calc(380 * var(--u)), 1fr) auto / minmax(0, 1fr); } [data-side] .mn-sheet > :not(.mn-month) { grid-column: 1; } .mn-month { display: none; }
   .mn-rest { flex-direction: column; } .mn-rest > *, .mn-rest > .mn-found { flex: none; } .mn-rest::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: currentColor; opacity: .4; }
 }
-/* The words have half of the page, beside the month: two columns only where that half is as wide as a page. */
-@container morning (width >= 110rem) { .mn-today.is-long { columns: 2; column-gap: var(--s-6); } }
+/* A long day of your own is there to be read: it has the whole width, in two columns, and the month steps aside for it. */
+@container morning (width >= 60rem) {
+  [data-side] .mn-sheet:has(> .mn-lead .mn-today.is-long) > .mn-lead { grid-column: 1 / -1; } .mn-sheet:has(> .mn-lead .mn-today.is-long) > .mn-month { display: none; }
+  .mn-today.is-long { columns: 2; column-gap: var(--s-6); }
+}
