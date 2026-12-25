@@ -286,7 +286,7 @@ function marked(m) {
 export const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
-    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref) }; }) };
+    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref), work: [...A.works, ...A.manuscripts].find(w => w.id === own.id) || null }; }) };
 };
 function found(id, shown) {
   const all = (A.discoveries || []).filter(d => d.id === id || (d.status === 'new' && !shown.has(d.id)));
