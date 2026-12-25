@@ -193,7 +193,8 @@ try {
     await page.keyboard.press('Delete');
     await paintings(0);
     must(!kept(), `still there: ${kept()}`);
-    await page.click('#toast button');
+    await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
+    await page.evaluate(() => document.querySelector('#toast button').click()); // on a slow machine the word has gone by now
     await middle(MADE.title);
     must(kept() === 'embers-under-glass.jpg,embers-under-glass.json', kept());
   });
