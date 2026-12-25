@@ -86,11 +86,11 @@ try {
   });
 
   await check('a question has room for all its lines, also when its letters come late', async () => {
-    // Letters twice as wide, which are there only after the question is.
+    // Letters four times as wide, which are there only after the question is.
     let come; const late = new Promise(done => { come = done; });
     await page.route('**/*.woff2?late', async r => { await late; await r.continue(); });
     await open(`#reader/${t}?at=${t}:1`);
-    await page.addStyleTag({ content: "@font-face { font-family: Late; src: url('/ui/fonts/alegreya/Alegreya-Italic-VF.woff2?late') format('woff2'); size-adjust: 200%; font-display: swap; } .dl-line { font-family: Late, sans-serif !important; }" });
+    await page.addStyleTag({ content: "@font-face { font-family: Late; src: url('/ui/fonts/alegreya/Alegreya-Italic-VF.woff2?late') format('woff2'); size-adjust: 400%; font-display: swap; } .dl-line { font-family: Late, sans-serif !important; }" });
     await page.locator(`[data-block="${t}:1"]`).waitFor();
     await page.evaluate(at => getSelection().selectAllChildren(document.querySelector(`[data-block="${at}"]`)), t + ':1');
     await page.keyboard.press('a');
@@ -148,7 +148,7 @@ try {
     await page.locator('.dl-line').press('Enter');
     await page.waitForFunction(() => location.hash.startsWith('#two/s-'));
     await settled();
-    equal((await page.locator('.du-whos').innerText()).replace(/\s+/g, ' ').trim(), 'Claude Code Codex Codex is out of quota or rate-limited. Ask again 4 calls Antigravity', 'Who is missing');
+    equal((await page.locator('.du-whos').innerText()).replace(/\s+/g, ' ').trim(), 'Claude Code Codex Codex has reached the limit of your plan. Ask again 4 calls Antigravity', 'Who is missing');
     equal(await sides(), [[['Claude Code'], ['Antigravity Disagrees']], [['Antigravity'], ['Claude Code Disagrees']]], 'What there is');
     fails = null;
     await page.locator('.du-whos').getByRole('button', { name: 'Ask again' }).last().click();
