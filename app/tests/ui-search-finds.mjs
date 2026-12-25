@@ -84,6 +84,28 @@ try {
     ok((await type('long quay')).length > 0, 'the book is not found'); ok(!(await page.locator('.fi-group').allTextContents()).includes('Sources'), 'a book in the Library stands under Sources too: ' + (await rows()).join(' / '));
     await type('bollard'); await line({ kind: 'question', title: 'Which bollard held?' }); await page.waitForFunction(() => /Which bollard held/.test(document.querySelector('.fi-list').innerText)); await page.keyboard.press('Escape');
   });
+  await runner.check('in what is found of a question, your words, an agent’s and a book’s are told apart', async () => {
+    const project = (await post('/api/scholar/projects', { title: 'Who mended the nets?' })).project.id, line = async (body) => (await post(`/api/scholar/projects/${project}/notes`, body)).note;
+    const passage = 'The seine was tarred on the shingle.', links = [{ workId: work, quote: passage }], q = await line({ kind: 'question', title: 'Who tarred it?' });
+    await line({ kind: 'evidence', title: passage, parentId: q.id, links }); await line({ kind: 'evidence', title: 'My uncle, by the look of it.', body: 'He had the oakum.', parentId: q.id, links: [{ workId: work, quote: 'Caulking is an old trade.' }] });
+    const his = await line({ kind: 'claim', title: 'The cooper tarred it.', parentId: q.id, proposedBy: 'claude' }); await post(`/api/scholar/projects/${project}/notes/${his.id}`, { title: 'The wheelwright tarred it.' }, 'PATCH');
+    const whose = (which) => page.locator(which).evaluateAll((all) => all.map((e) => e.innerText + ': ' + (e.dataset.agent || (e.classList.contains('mk-you') ? 'you' : 'nobody'))).join(' / '));
+    const says = async (words, title, below) => { await type(words); const got = [await whose('.fi-see .fi-title'), await whose('.fi-see .fi-text')]; ok(got[0] === title && got[1] === below, words + ': ' + got.join(' | ')); };
+    await page.keyboard.press('Control+k'); await page.waitForSelector('#finder .fi-hit'); await type('tarred it'); await page.waitForFunction(() => /wheelwright/.test(document.querySelector('.fi-list').innerText));
+    await says('seine', passage + ': nobody', '');
+    await says('who tarred', 'Who tarred it?: you', `${passage}: nobody / My uncle, by the look of it.: you / The wheelwright tarred it.: you`);
+    await says('oakum', 'My uncle, by the look of it.: you', 'He had the oakum.: you / Caulking is an old trade.: nobody');
+    await says('caulking', 'My uncle, by the look of it.: you', 'Caulking is an old trade.: nobody'); ok(!await page.locator('.fi-hit .fi-line').first().evaluate((e) => e.classList.contains('mk-you')), 'in the list it is yours');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('Enter waits for your questions as well, and makes no note while they are on their way', async () => {
+    let go; const held = new Promise((r) => { go = r; }), came = (what) => page.waitForResponse((r) => r.url().includes(what + '?'));
+    await page.reload({ waitUntil: 'load' }); await page.waitForFunction(() => window.ALEXANDRIA?.manuscripts?.length); await page.route('**/api/scholar/for-search', async (route) => { await held; await route.continue(); });
+    await page.keyboard.press('Control+k'); const both = Promise.all([came('/api/search'), came('/api/notes/list')]); await page.locator('#finder input').fill('paraffin'); await both; await page.waitForTimeout(150);
+    ok(await page.locator('.fi-none').count() === 0, 'it says that there is nothing'); await page.keyboard.press('Enter'); go();
+    await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'Who filled the paraffin tank?').catch(async () => { throw new Error('it leads to ' + await at()); });
+    ok(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', 'paraffin.md')), 'a note was made'); await page.unroute('**/api/scholar/for-search');
+  });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
