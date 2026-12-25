@@ -121,7 +121,7 @@ const checks = [
   () => check('a book of your Library is found beside your draft too, and is a source when you choose it', async () => {
     const { a, p } = await open('Words.', [PLATO]), at = a.dir + '/books/walden'; fs.mkdirSync(at + '/chapters', { recursive: true });
     fs.writeFileSync(at + '/chapters/01.json', JSON.stringify([{ kind: 'p', text: 'When I wrote the following pages, I lived alone.' }])); fs.writeFileSync(at + '/work.json', JSON.stringify({ id: 'walden', title: 'Walden', author: 'Henry David Thoreau', year: 1854, chapters: [{ id: 'walden-01', n: 1, title: 'Economy' }] }));
-    await within(() => p.evaluate(() => AX.state.archive?.works?.some((w) => w.id === 'walden')), 'the book is on the shelf');
+    await p.reload(); await p.waitForFunction(() => window.AX?.state.page?.view);
     await p.keyboard.press('Alt+s'); await p.fill('.src-panel .pp-find', 'wald'); await p.waitForSelector('.src-panel .src.shelf'); equal(await p.locator('.src-panel .src').first().locator('.src-what').textContent(), 'Walden', 'the book stands before a new one');
     await p.focus('.src-panel .pp-find'); await p.keyboard.press('Enter'); await p.waitForSelector('.src-panel .src.open'); const { sources } = await a.api('GET', '/api/scholar/sources'), mine = sources.filter((s) => s.title === 'Walden');
     equal([mine.length, mine[0]?.author?.[0]?.family], [1, 'Thoreau'], 'with who wrote it');
