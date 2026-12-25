@@ -40,6 +40,15 @@ try {
     const it = await page.evaluate(() => { const g = document.querySelector('.hb-colony'), a = g.getBoundingClientRect(), b = document.querySelector('.nt-leaf').getBoundingClientRect(); return { ear: g.getAttribute('aria-hidden'), hand: getComputedStyle(g).pointerEvents, clear: a.left > b.right, wide: document.documentElement.scrollWidth <= innerWidth }; });
     ok(it.ear === 'true' && it.hand === 'none' && it.clear && it.wide, JSON.stringify(it));
   });
+  await runner.check('a note that another program makes longer, with more links, grows where it stands', async () => {
+    await page.mouse.move(5, 5); const rows = await page.locator('a.fp-row b').allTextContents(), n = rows.indexOf('Short'), was = (await scales())[n], drawn = () => page.locator(`.hb-colony g[data-at="${n}"]`).evaluate((g) => g.innerHTML.length), size = await drawn();
+    put('Tide/Short.md', 'Water. '.repeat(300) + '[[Middle]] [[Other]] [[Alone]]\n', 2); await page.waitForFunction(([n, was]) => +/scale\(([\d.]+)/.exec(document.querySelector(`.hb-colony g[data-at="${n}"]`)?.getAttribute('transform') || '')?.[1] > was * 1.1, [n, was], { timeout: 15000 });
+    ok((await page.locator('a.fp-row b').allTextContents()).join() === rows.join(), 'the list is in another order'); ok(await drawn() > size, 'its links are not seen');
+  });
+  await runner.check('a window too low for it has none, and it comes back with the room', async () => { await page.setViewportSize({ width: 1280, height: 330 }); await page.waitForFunction(() => !document.querySelector('.hb-colony g')); await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForSelector('.hb-colony g', { state: 'attached' }); });
+  await runner.check('an answer that fails once is asked for again', async () => {
+    let failed = 0; await page.route('**/api/notes/rows', (r) => (failed++ ? r.continue() : r.fulfill({ status: 500, json: { error: 'busy' } }))); await open(); await page.waitForSelector('.hb-colony g', { state: 'attached', timeout: 8000 }); ok(failed === 2, `asked ${failed} times`); await page.unroute('**/api/notes/rows');
+  });
   await runner.check('another folder has another colony, and there is only one', async () => { await page.evaluate(() => { location.hash = '#human-memory/f/Rock'; }); await page.waitForFunction(() => document.querySelectorAll('.hb-colony').length === 1 && document.querySelectorAll('.hb-colony g').length === 1); });
   await runner.check('no other theme and no small window has it', async () => {
     await page.setViewportSize({ width: 700, height: 800 }); await open(); await page.waitForTimeout(400); ok(!(await page.locator('.hb-colony').isVisible()), 'in a small window');
