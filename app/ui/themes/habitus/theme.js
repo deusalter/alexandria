@@ -188,6 +188,9 @@ kit.registerTheme({
 
   /* ---------- DECORATE: deterministic cut-paper jitter + specimen figures in Core & Dark Field ---------- */
   decorate(main, ctx) {
+    // The days beside your daybook and your marks are one arm of a feather star.
+    const days = ctx.surface === 'human-memory' && main.querySelector('.nts.days > .nt-side');
+    if (days) import('./feather.js').then((m) => m.feather(days), (e) => console.error('feather', e));
     // Unique deterministic cut-paper silhouette per agent slip
     main.querySelectorAll('.mk-agent[data-agent]').forEach((el, idx) => {
       const aid = el.dataset.agent;
