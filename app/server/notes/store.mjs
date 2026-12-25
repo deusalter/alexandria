@@ -363,7 +363,7 @@ function rewriteCanvasFileRefs(rawText, movedMap, inCard) {
           replacement: JSON.stringify(nextVal),
         });
       }
-      if (frame?.isCard && frame.words) edits.push(...editsInLiteral(rawText, frame.words, inCard(frame.words.value)));
+      if (frame?.isCard && frame.words?.value?.includes('[')) edits.push(...editsInLiteral(rawText, frame.words, inCard(frame.words.value)));
       i++;
       continue;
     }
@@ -422,12 +422,14 @@ function rewriteCanvasFileRefs(rawText, movedMap, inCard) {
   if (edits.length === 0) {
     return { content: rawText, changes: 0 };
   }
-  edits.sort((a, b) => b.start - a.start);
-  let out = rawText;
+  edits.sort((a, b) => a.start - b.start);
+  const parts = [];
+  let from = 0;
   for (const e of edits) {
-    out = out.slice(0, e.start) + e.replacement + out.slice(e.end);
+    parts.push(rawText.slice(from, e.start), e.replacement);
+    from = e.end;
   }
-  return { content: out, changes: edits.length };
+  return { content: parts.join('') + rawText.slice(from), changes: edits.length };
 }
 
 async function pathStat(absPath) {
