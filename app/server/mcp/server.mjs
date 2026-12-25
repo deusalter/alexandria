@@ -1245,7 +1245,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         case 'revise_own_memory':
           return await runReviseOwnMemory(args);
         default:
-          return toolResult('There is no tool by that name.', { isError: true });
+          return toolResult('Unknown tool.', { isError: true });
       }
     } catch (err) {
       return toolResult(err?.message || String(err), { isError: true });
