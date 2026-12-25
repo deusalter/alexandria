@@ -1,7 +1,7 @@
 /* Adding books, papers and folders of them. The files wait in the archive's own queue, so you can go on reading,
    or close the window; what could not be added stays in a list until you have said what to do with it. */
 import { A, api, refresh } from './archive.js';
-import { emit, pressing } from './bus.js';
+import { afterYou, emit, pressing } from './bus.js';
 import { h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
@@ -95,7 +95,7 @@ function hear(item) {
         for (const k of ['names', 'named', 'noted', 'removed']) hlSummary[k] += Number(item.highlights[k]) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
         if (item.highlights.placed > 0 || item.highlights.noted > 0) { hlDirty = true; soon(); }
-        if (item.highlights.waiting > 0 || item.highlights.named > 0) emit('highlights:wait');
+        if (item.highlights.waiting > 0 || item.highlights.named > 0 || item.highlights.noted > 0) emit('highlights:wait');
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
         if (item.marks) { again.moved += item.marks.moved; again.waiting += item.marks.waiting; again.works.push(item.work.id); }
@@ -128,7 +128,7 @@ let shown = 0, newly = true; // newly: the next that comes is taken in hand, the
 async function show() {
   clearTimeout(fresh); fresh = 0;
   if (shown === added.length && !hlDirty) return;
-  const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
+  const first = newly && added[shown]; if (first) newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
   await bring(first);
 }
@@ -138,7 +138,7 @@ export async function bring(first) {
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
   // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.
   const page = document.querySelector('#main .page');
-  while (menuOpen() || pressing('#main')) await new Promise(done => setTimeout(done, 150));
+  while (menuOpen() || pressing('#main')) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
   if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
   if (document.activeElement?.classList.contains('adding-url-in')) return;
@@ -215,7 +215,7 @@ export function add(files) {
 export async function addUrl(rawUrl) {
   let url = String(rawUrl || '').trim();
   if (!url) return;
-  if (!/[a-z][a-z0-9+.-]*:/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
+  if (!/^(?:[a-z][a-z0-9+-]*:|[a-z][a-z0-9+.-]*:\/\/)/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
   if (!waiting()) newly = true;
   stopped = false;
   listen();
