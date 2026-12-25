@@ -24,6 +24,9 @@
 .mn-fit { font-size: calc(var(--fit, 30) * 1px); line-height: 1.24; letter-spacing: -.01em; }
 .mn-lead > .mn-of, .mn-lead > .mn-text > .mn-of { margin-top: var(--s-4); }
 .mn-lead.mn-writing { --fit-most: 150; } .mn-writing .mn-fit { line-height: clamp(1.04, 1.34 - var(--fit) * .002, 1.26); letter-spacing: -.02em; margin-inline-start: -.03em; }
+/* What you wrote today, in the evening: it is set to be read, and in two columns when there is much of it and room for them. */
+.mn-lead.mn-writing:has(.mn-today) { --fit-most: 52; --fit-least: 18; } .mn-today.mn-fit { margin-inline-start: 0; line-height: clamp(1.26, 1.62 - var(--fit) * .007, 1.5); letter-spacing: -.004em; }
+.mn-par { display: block; } .mn-par + .mn-par { text-indent: 1.4em; } .mn-par.is-apart { margin-top: .7em; text-indent: 0; }
 .mn-lead.mn-writing > .mn-before { max-width: 44em; margin-bottom: var(--s-4); font-size: var(--t-4); line-height: 1.45; }
 .mn-lead.mn-question { --fit-most: 104; max-width: 82%; } .mn-question .mn-fit { line-height: 1.12; letter-spacing: -.016em; text-wrap: balance; }
 [data-side=r] .mn-lead.mn-question { margin-left: 18%; }
@@ -128,6 +131,7 @@ html .mn-line:is(:focus, :focus-visible) { outline: none !important; box-shadow:
     & .mn-rest .is-drawn { order: 9; flex: 0 0 calc(25% - .75 * var(--g)); display: block; } & .mn-rest .mn-plate { position: absolute; left: 0; right: 0; bottom: calc(100% + var(--s-4)); height: var(--book); }
   }
   :is([data-lead=writing], [data-lead=question])[data-side=l] .mn-lead { margin-right: var(--s-4); }
+  .mn-today.is-long { columns: 2; column-gap: var(--s-6); }
   :is([data-lead=writing], [data-lead=question])[data-side=r] { & .mn-day { grid-column: 1 / 4; } & .mn-lead { grid-column: 4 / 13; margin-left: 0; } }
   /* The book you are in has the column under the day, down to the foot of the page, its words under it. */
   :is([data-lead=writing], [data-lead=question]) .mn-rest:has(> .is-drawn) { grid-column: 1 / 10; min-height: var(--s-4); & > .is-drawn { position: absolute; bottom: 0; left: calc(100% + var(--g)); width: calc((100% - 2 * var(--g)) / 3); height: var(--column); display: flex; flex-direction: column; gap: var(--s-3); } & .mn-plate { position: relative; inset: auto; flex: 1 1 0; width: 100%; height: auto; min-height: 0; } & > .is-drawn > .mn-text { flex: none; } }
