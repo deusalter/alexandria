@@ -73,6 +73,14 @@ const checks = [
     for (const [keys, what] of [['Alt+a', 'dlg'], ['Control+Alt+m', 'note']]) { await p.locator('.desk-dock .sug button').first().focus(); await opened(keys, what); await clear('from a button of the edit'); }
     await put(p, 'The lorries'); await opened('Alt+a', 'dlg'); await p.waitForSelector('.dl-line:focus'); await p.keyboard.type('Which one?'); await p.evaluate(() => AX.state.page.view.focus()); await p.keyboard.press('Alt+n'); await only('sug', 'gone to out of a question'); await p.keyboard.press('Escape'); await put(p, 'The lorries'); await only('', 'the question does not come up again by itself'); await p.keyboard.press('Alt+a'); await only('dlg', 'asked for'); await p.waitForSelector('.dl-line:focus'); equal(await p.evaluate(() => document.activeElement.value ?? document.activeElement.textContent), 'Which one?', 'and its words were kept');
   }),
+  () => check('a question asked from a button of an edit stays, also when the edit was drawn that very moment and the page is not laid out yet', async () => {
+    const { p } = await open([THREE[0]], { w: 900 }); await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] })); await p.waitForSelector('.ed-in'); await put(p, 'came down', 2); await p.waitForSelector('.desk-dock .sug button');
+    equal(await p.evaluate(async () => {   // away and back, the button and the key, all before the next frame, as on a busy computer
+      const v = AX.state.page.view, doc = v.state.doc.toString(), old = document.querySelector('.desk-dock .sug'), to = async (at) => { v.dispatch({ selection: { anchor: at } }); for (let i = 0; i < 5; i++) await null; }; await to(doc.indexOf('He goes')); await to(doc.indexOf('came down') + 2);
+      const b = document.querySelector('.desk-dock .sug button'); b.focus(); const on = document.activeElement === b && !old.isConnected; b.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', altKey: true, bubbles: true, cancelable: true })); return on;
+    }), true, 'on a button of the new one'); await p.waitForSelector('.dl-line:focus'); await p.evaluate(() => new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d))));
+    equal(await p.evaluate(() => [...document.querySelectorAll('.desk-dock > *')].filter((x) => x.checkVisibility()).map((x) => x.classList[0])), ['dlg'], 'the question, alone');
+  }),
 ];
 const lanes = [checks.filter((_, i) => i % 2), checks.filter((_, i) => i % 2 === 0)]; await Promise.all(lanes.map(async (l) => { for (const c of l) await c(); }));
 await t.finish();
