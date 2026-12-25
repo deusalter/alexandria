@@ -448,7 +448,7 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - An answer is a list of claims, and `text` is those claims, unchanged. Nothing is summed up or judged by the server or by a third call. Quotations are checked as in an errand.
 - They answer at the same moment. With less than 2.5 GB of memory free the second starts when the first is through.
 - In the archive's list (`summons`) such a conversation has `two: [agent, agent]` and `parting: { by, text, against }`, the first claim of the last answers that the other disagrees with, or `null`; it is never shown as the answer of one of them.
-- A claim the other disagrees with is proposed with `disputed: { agent, note }`, the other's reason in its name, also when that comes after the claim was taken; no agent can write it itself; a disagreement that is taken carries the claim it is against.
+- A claim the other disagrees with is proposed with `disputed: { agent, note }`, the other's reason in its name, also when that comes after the claim was taken; no agent can write it itself; a disagreement that is taken carries the claim it is against, as `against: { agent, note }`.
 - With a reply go your questions first, then both answers of each round to the same length, the latest first; what is too long ends after a whole claim.
 - It is one conversation in `summons/`. `turns`, `invite`, `retry` and `crux` of the ordinary conversation routes refuse it. Nothing goes on by itself: what was running when the app closed is `stopped`.
 
