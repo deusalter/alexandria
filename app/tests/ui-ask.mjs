@@ -866,6 +866,50 @@ try {
     must((await page.locator('.dl-dock, .dlg').count()) === 0, 'something of it is still there');
   });
 
+  await runner.check('words that go over italics and on into the next paragraph are marked whole, in the colour of who answers, and found again another day', async () => {
+    here = ['claude', 'codex'];
+    const body = ['Nobody wrote it down.', 'The pilot said it <em>twice</em>, and nobody wrote it down.', 'So it was lost until the thaw, and <em>then</em> it was too late.', 'He went home.'];
+    const came = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Thaw.epub' }, body: createSampleEpub({ title: 'The Thaw', author: 'Ada Wick', chapters: [{ title: 'Ice', body }] }) });
+    must(came.ok, 'the book did not come');
+    await at('library');
+    await page.waitForFunction(() => window.ALEXANDRIA?.works.some(w => w.title === 'The Thaw'));
+    const text = await page.evaluate(async () => {
+      const { api } = await import('/ui/js/archive.js'), got = await api('GET', `/api/works/${ALEXANDRIA.works.find(w => w.title === 'The Thaw').id}/texts?include=blocks`);
+      return (got.texts || got).find(t => t.blocks.some(b => /pilot/.test(b.text))).id;
+    });
+    const clean = s => s.replaceAll('\u00AD', '').replaceAll('\u00A0', ' '), marks = () => page.evaluate(() => [...document.querySelectorAll('.book .asked')].map(m => [m.dataset.agent, m.textContent]));
+    const marked = async (agent, when) => {
+      const got = await marks();
+      must(clean(got.map(m => m[1]).join('')) === 'twice, and nobody wrote it down.So it was lost until the thaw', `${when}: marked is ${JSON.stringify(got)}`);
+      must(got.every(m => m[0] === agent), `${when}: not all of it is in one colour: ${JSON.stringify(got)}`);
+    };
+    const open = async () => { await at('reader/' + text); await page.waitForSelector('p[data-block]'); };
+    await open();
+    await page.evaluate(() => {
+      const [from, to] = [/pilot said/, /until the/].map(x => [...document.querySelectorAll('p[data-block]')].find(b => x.test(b.textContent.replaceAll('\u00AD', ''))));
+      const walk = document.createTreeWalker(to, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode() && !walk.currentNode.data.includes('thaw'));
+      getSelection().setBaseAndExtent(from.querySelector('em').firstChild, 0, walk.currentNode, walk.currentNode.data.indexOf('thaw') + 4);
+    });
+    await page.waitForTimeout(760);
+    await page.keyboard.press('@');
+    await slip.waitFor();
+    await marked('claude', 'asked');
+    await page.locator('.dl-who button', { hasText: /^Codex$/ }).click();
+    await page.waitForFunction(() => document.querySelector('.book .asked').dataset.agent === 'codex');
+    await marked('codex', 'another agent chosen');
+    next = { text: 'The pilot did.' };
+    await ask('Who said it?');
+    await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('The pilot did.'));
+    await rests();
+    must(asked.at(-1).anchor.quote === 'twice, and nobody wrote it down.\n\nSo it was lost until the thaw', `sent: ${JSON.stringify(asked.at(-1).anchor)}`);
+    await open();
+    await page.locator('.margin.left .gloss button').first().click();
+    await slip.waitFor();
+    await marked('codex', 'opened again');
+    const near = await page.evaluate(() => Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.book .asked').getBoundingClientRect().top));
+    must(near < 40, `it stands ${near} px from the words`);
+  });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

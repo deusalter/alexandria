@@ -69,6 +69,20 @@ function rangeOf(el, words, from = 0) {
   }
   return null;
 }
+/** The words in el and the paragraphs after it, as a range: they go on from one into the next. */
+function rangeOver(col, el, words, from = 0) {
+  const all = [...col.querySelectorAll('[data-block]')], bare = written(words).replace(/\s/g, ''), letters = [];
+  let said = '', first = 0;
+  for (let i = all.indexOf(el); i >= 0 && i < all.length && (all[i] === el || said.length < first + bare.length); i++) {
+    for (const { 0: letter, index } of shownIn(all[i]).matchAll(/\S/g)) { said += letter; letters.push([all[i], index]); }
+    if (all[i] === el) first = said.length;
+  }
+  const near = said.indexOf(bare, Math.max(0, letters.findIndex(([b, at]) => b === el && at >= from))), start = near < 0 ? said.indexOf(bare) : near;
+  if (!bare || start < 0 || start >= first) return null;
+  const [a, at] = letters[start], [b, to] = letters[start + bare.length - 1], range = spanOf(a, at, at + 1), end = spanOf(b, to, to + 1);
+  range.setEnd(end.endContainer, end.endOffset);
+  return range;
+}
 /** Where pages are turned, a paragraph may have begun on the one before: a few of its words from the first on that stands on
     the open page, as { quote, from }. Null when it begins there. */
 function phraseHere(el, col) {
@@ -101,7 +115,7 @@ function openingPhrase(el) {
 /** The block a conversation stands beside. An editor has none, and says itself which of its lines it is. */
 const blockOf = (P, id, anchor) => blockIn(P.col, id) || (P.lineOf ? P.lineOf(anchor) : null);
 /** Its words there, to be marked. Nothing is put into an editor's text. */
-const wordsIn = (P, block, { quote, from }) => (block && !P.lineOf ? rangeOf(block, quote, from) : null);
+const wordsIn = (P, block, { quote, from }) => (block && !P.lineOf ? rangeOf(block, quote, from) || rangeOver(P.col, block, quote || '', from) : null);
 const openTextId = blockId => state.route.arg || lastText(state.route.surface) || (blockId ? blockId.split(/[:#]/)[0] : null);
 
 /** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
@@ -126,6 +140,12 @@ function passage() {
     const range = s.getRangeAt(0), from = range.startContainer;
     const el = from.nodeType === 1 ? from : from.parentElement;
     const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && getComputedStyle(number).userSelect !== 'none' && range.intersectsNode(number); // the paragraph's number is not its words, where it can be selected with them
+    // From one paragraph into the next: what each of them says, without the numbers and signs beside it.
+    const over = [...P.col.querySelectorAll('[data-block]')].filter(b => range.intersectsNode(b) && shownIn(b)).map(b => {
+      const at = b.contains(from) ? offsetAt(b, from, range.startOffset) : 0, to = b.contains(range.endContainer) ? offsetAt(b, range.endContainer, range.endOffset) : undefined, words = shownIn(b).slice(at, to);
+      return { b, from: at + words.search(/\S/), words: words.trim() };
+    }).filter(x => x.words);
+    if (over.length > 1) return { ...about(over[0].b, over.map(x => x.words).join('\n\n'), range), chosen: true, from: over[0].from };
     const quote = written(counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
     if (quote && !el.closest('textarea, input')) {
       const it = about(el, quote, range), text = shownIn(it.block), at = text ? text.indexOf(quote, offsetAt(it.block, from, range.startOffset)) : -1;
@@ -340,7 +360,7 @@ const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice) {
   o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice }) });
   if (o.at && o.at.item) o.at.item.agent = o.view.agent;
-  if (o.mark && o.view.agent) o.mark.dataset.agent = o.view.agent;
+  if (o.mark && o.view.agent) for (const m of [o.mark, ...(o.mark.rest || [])]) m.dataset.agent = o.view.agent;
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
 }

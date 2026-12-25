@@ -47,7 +47,7 @@ async function standing(e, id, undo, began) {
   const now = await api('GET', '/api/history/restore-status').catch(() => null), last = now?.lastReport, said = e.message || '', same = ' Everything is as it was.';
   if (!now) return { says: 'Alexandria did not answer. Some pages may have come back.' };
   if (!e.status && last?.endedIn === 'new' && last.snapshotId === id && Date.parse(last.at) > began - 1000) return { done: last };
-  if (now.pendingRecovery) return { stuck: now.pendingPhase === 'committed' ? 'Finish' : 'Put everything back', says: e.status === 409 ? 'An earlier day has not finished coming back.' : halfway(last?.notPutBack) };
+  if (now.pendingRecovery) return { stuck: now.pendingPhase === 'committed' ? 'Finish' : 'Put everything back', says: e.status === 409 || now.pendingPhase === 'committed' ? 'An earlier day has not finished coming back.' : halfway(last?.notPutBack) };
   if (now.elsewhere?.length) return { says: 'Another computer is still bringing a day back. Open Alexandria there first.' };
   if (undo) return { says: `It could not be undone${/privacy choices/.test(said) ? ': what you keep from agents cannot be read' : ''}. What was there is kept as a day of its own.` };
   if (e.status === 409 && /damaged/.test(said)) return { says: 'A page of that day is damaged, so the day cannot be brought back.' + same };
