@@ -307,6 +307,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet img { max-width: 100%; height: auto; display: block; }
 .md-embed[data-kind="note"], .md-embed[data-kind="heading"], .md-embed[data-kind="block"] { display: block; margin: var(--s-3) 0; padding: var(--s-3) 0; border-block: 1px solid color-mix(in srgb, var(--ink) 24%, transparent); }
 .sheet .md-embed:where([data-kind="note"], [data-kind="heading"], [data-kind="block"]) > .md-embed-from { display: inline-block; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); color: inherit; text-decoration: none; border: 0; margin-bottom: var(--s-2); }
+.md-embed[data-kind="missing"] { display: inline; }
 .md-embed-from:hover { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .2em; }
 .mind .md-embed-body > * + * { margin-top: .5em; } .md-embed-lost { color: var(--ink-soft); }
 .md-embed-body .md-embed:is([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) { margin-inline-start: var(--s-4); }
@@ -914,7 +915,7 @@ body.on-path #hand { bottom: var(--path-h, 0px); }
 /* a folded chapter: each paragraph left out is a line as long as it is, and opens */
 html .book .shut[data-block] { height: calc(3 * var(--u)); width: calc(100% * var(--long)); margin: calc(5 * var(--u)) 0; padding: 0; text-indent: 0; font-size: 0; line-height: 0; overflow: hidden; background: currentColor content-box; border: solid transparent; border-width: calc(2 * var(--u)) 0; color: var(--ink-soft); opacity: .42; cursor: pointer; box-sizing: content-box; }
 html .book :not(.shut, .text-head, .under[hidden]) + .shut[data-block] { margin-top: calc(.7 * var(--line)); }
-html .book .shut + [data-block]:not(.shut) { margin-top: calc(.55 * var(--line)); }
+html .book :is(.shut, .under[hidden]) + [data-block]:not(.shut) { margin-top: calc(.55 * var(--line)); }
 html .book .shut[data-block]::first-letter, html .book .shut[data-block]::first-line { font-size: 0 !important; line-height: 0 !important; padding: 0 !important; margin: 0 !important; }
 html .book .shut[data-block] *, html .book .shut[data-block]::before, html .book .shut[data-block]::after { display: none !important; } /* nothing in it is seen, reached by the keyboard, or has a note standing beside it */
 html .book.verse .stanza.shut[data-block] { margin-inline-start: var(--verse, 0px); max-width: calc(100% - var(--verse, 0px)); }

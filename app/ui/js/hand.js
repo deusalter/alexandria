@@ -730,7 +730,9 @@ hand.untouched = function (on) {
   document.body.classList.toggle('holding', on);
   if (on && graphActive().length) { graphControl({ op: 'untouched', on: true }); graphHeld = true; }
   else if (!on && graphHeld) { graphControl({ op: 'untouched', on: false }); graphHeld = false; }
-  apply(on ? untouchedState(hand.base.theme, hand.base.light) : derive(), { keepHand: true });
+  const was = on && untouchedState(hand.base.theme, hand.base.light);
+  if (was && state.route.surface === 'gathered') was.laid.gathered = hand.layout.laid.gathered; // that page is an agent's altogether: there is nothing it was before
+  apply(was || derive(), { keepHand: true });
   announce(on ? 'As it was.' : 'Agent changes back.');
 };
 const release = () => { if (hand.holding) hand.untouched(false); };
