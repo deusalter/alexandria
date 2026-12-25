@@ -253,7 +253,7 @@ kit.registerTheme({
 
   /* Presentation-only pass: blackbody date temperatures */
   decorate(main, ctx) {
-    if (ctx.surface === 'human-memory' && kit.state.route.arg === 'trash') import('./putout.js').then((m) => main.isConnected && m.putOut(main));
+    const notes = ctx.surface === 'human-memory' && main.querySelector('.nts'); if (notes && kit.state.route.arg === 'trash') import('./putout.js').then((m) => notes.isConnected && kit.state.theme === 'lucubration' && m.putOut(main));
     const isDay = ctx.light === 'day';
     // The lit window stands below the last line. While a page is so long that it scrolls, words pass there: then it is dark.
     const sheet = ctx.surface === 'morning' && main.querySelector('.mn-sheet');

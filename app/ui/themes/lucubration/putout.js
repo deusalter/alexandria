@@ -1,5 +1,7 @@
 // The trash: a candle put out for everything you threw away, the oldest in front. What went today still smokes, for a week there is
 // a last glow in the wick, and then it is cold; and the longer ago it was, the lower it stands. By day they stand in the light of the window.
+import { api } from '../../js/archive.js';
+import { stem } from '../../js/mind/folders.js';
 import { drift, sheet } from '../../js/nothing.js';
 import { beside } from './beside.js';
 
@@ -18,16 +20,22 @@ export function stand(n, { w, h, u }) {
   return at;
 }
 
-function draw(el, { w, h, u, night, rows }) {
-  const pen = sheet(el, { w, h }), n = drift(23), some = rows.slice(0, MOST), at = stand(some.length, { w, h, u }), set = some.map(({ days }, i) => ({ ...at[i], i, days, h: at[i].tall * left(days) }));
-  el.dataset.stand = set.map((q) => [Math.round(q.h / q.tall * 100), Math.round(glow(q.days) * 100), q.days === 0 ? 1 : 0].join(' ')).join(',');
+const meets = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+/** All that a candle covers with its shadow, its glow and its smoke: left, top, right, bottom. */
+function covers(q, u) {
+  const W = q.w, top = q.foot - q.h, fan = (Math.min(1, W / (100 * u)) * .62 + .2) * 120 * u, side = Math.max(W * .8, q.days === 0 ? fan : 0);
+  return [q.x - Math.max(side, Math.min(W * 2.2, q.h * .7) + W * .8), q.days === 0 ? Math.max(0, top - W * 7.9) : top - W * .95, q.x + side + 4 * u, q.foot + W * .34];
+}
+
+/** The candles of set, or as much of them as lies in one box. The table and how many smoke stay as they were when one of them is taken away. */
+function* paint(pen, set, { w, h, u, night, table, many }) {
+  const n = drift(23), wood = pen.createLinearGradient(0, table, 0, h), col = night ? '58,40,44' : '122,92,58';
   // The table they stand on comes out of the dark.
-  const table = Math.min(...set.map((q) => q.foot - q.w * .5)) - 26 * u, wood = pen.createLinearGradient(0, table, 0, h), col = night ? '58,40,44' : '122,92,58';
   wood.addColorStop(0, `rgba(${col},0)`); wood.addColorStop(.3, `rgba(${col},${night ? .34 : .17})`); wood.addColorStop(1, `rgba(${col},${night ? .52 : .34})`); pen.fillStyle = wood; pen.fillRect(0, table, w, h - table);
-  // What they throw on it, away from the light at the upper right.
-  pen.filter = `blur(${Math.max(1.5, set.at(-1).w * .07)}px)`; pen.fillStyle = night ? 'rgba(4,4,14,.5)' : 'rgba(58,42,28,.24)';
-  for (const { x, w: W, h: H, foot } of set) { const go = Math.min(W * 2.2, H * .7), rim = W * .13; pen.beginPath(); pen.moveTo(x + W * .3, foot + rim); pen.lineTo(x + W * .3, foot - rim); pen.lineTo(x - go, foot - go * .16); pen.lineTo(x - W * .5 - go, foot - go * .02); pen.lineTo(x - W * .4, foot + rim); pen.fill(); }
-  pen.filter = 'none';
+  // What they throw on it, away from the light at the upper right: soft, so half as fine is enough.
+  const low = document.createElement('canvas'); low.width = Math.ceil(w / 2); low.height = Math.ceil(h / 2); const under = low.getContext('2d', { willReadFrequently: true }); under.scale(.5, .5); under.fillStyle = night ? '#04040e' : '#3a2a1c';
+  for (const { x, w: W, h: H, foot } of set) { const go = Math.min(W * 2.2, H * .7), rim = W * .13; under.beginPath(); under.moveTo(x + W * .3, foot + rim); under.lineTo(x + W * .3, foot - rim); under.lineTo(x - go, foot - go * .16); under.lineTo(x - W * .5 - go, foot - go * .02); under.lineTo(x - W * .4, foot + rim); under.fill(); }
+  const soft = document.createElement('canvas'); soft.width = low.width; soft.height = low.height; const sp = soft.getContext('2d', { willReadFrequently: true }); sp.filter = `blur(${Math.max(1, Math.max(0, ...set.map((q) => q.w)) * .035)}px)`; sp.drawImage(low, 0, 0); pen.globalAlpha = night ? .5 : .24; pen.drawImage(soft, 0, 0, low.width * 2, low.height * 2); pen.globalAlpha = 1; yield;
   for (const q of [...set].sort((a, b) => a.foot - b.foot)) {
     const { x, w: W, foot, i } = q, top = foot - q.h, l = x - W / 2, R = x + W / 2, rim = W * .13, body = pen.createLinearGradient(l, 0, R, 0);
     for (const [t, c] of night ? [[0, '#17162a'], [.3, '#38303f'], [.62, '#7d6455'], [.86, '#c39a70'], [.95, '#8c684c'], [1, '#33262c']] : [[0, '#a89877'], [.2, '#d8cbab'], [.52, '#fbf6e6'], [.8, '#efe6cf'], [1, '#b7a888']]) body.addColorStop(t, c);
@@ -48,9 +56,10 @@ function draw(el, { w, h, u, night, rows }) {
       const r = W * (night ? .62 : .26) * (.6 + .4 * hot), g = pen.createRadialGradient(tip, fy, 0, tip, fy, r); for (const [t, a] of [[0, .85], [.12, .5], [.4, .16], [1, 0]]) g.addColorStop(t, `rgba(255,${Math.round(96 + 50 * hot)},44,${a * hot * (night ? 1 : .7)})`); pen.fillStyle = g; pen.fillRect(tip - r, fy - r, r * 2, r * 2);
       pen.strokeStyle = hot > .8 ? (night ? '#ffc27a' : '#d8501c') : (night ? '#d9612c' : '#b4472f'); pen.lineWidth = Math.max(1.3 * u, W * .05); pen.beginPath(); pen.moveTo(tip - W * .012, fy + k * .16); pen.lineTo(tip, fy); pen.stroke();
     }
+    yield;
   }
   // Put out today: the smoke goes straight up, and then does as it likes.
-  pen.lineCap = 'round'; const many = set.filter((q) => q.days === 0).length, threads = Math.max(5, Math.round(26 / many ** .4));
+  pen.lineCap = 'round'; const threads = Math.max(5, Math.round(26 / many ** .4));
   for (const q of set) if (q.days === 0) {
     const W = q.w, fy = q.foot - q.h - W * .24, x0 = q.x + W * .06, up = Math.min(fy - 16 * u, W * 7.5), fan = Math.min(1, W / (100 * u)) * .62 + .2, own = n(q.i * 7.3, 3) * 6;
     for (let j = 0; j < threads; j++) {
@@ -58,7 +67,38 @@ function draw(el, { w, h, u, night, rows }) {
       pen.beginPath(); for (let s = 0; s <= 70; s++) { const t = s / 70, y = fy - 2 * u - t * up, loose = Math.max(0, t - .16) ** 1.4 * fan, X = x0 + Math.sin(t * 9 + own * loose + a * 2.3 * loose * 3) * 60 * u * loose + a * (2 + 84 * loose * Math.cos(t * 7.4 + 1 + own)) * u + (n(t * 3, 7 + q.i) - .5) * 60 * u * loose; s ? pen.lineTo(X, y) : pen.moveTo(X, y); }
       pen.strokeStyle = gone; pen.lineWidth = Math.max(.8, Math.min(1.7, W / 40)) * u; pen.stroke();
     }
+    yield;
   }
 }
 
-export const putOut = (main) => beside(main, '.tr-row', draw);
+// The table as it was drawn last. Put something back and its candle is taken from it, and the others stay where they stand.
+let kept = null;
+const same = (a, b) => a.what === b.what && a.days === b.days;
+function* draw(el, { w, h, u, night, rows, say }) {
+  const dpr = Math.min(2, devicePixelRatio || 1), room = [w, h, u, night, dpr].join(), some = rows.slice(0, MOST); let set = null, on = null;
+  if (kept?.room === room && some.length > kept.most / 2 && rows.length <= MOST) {
+    const stay = []; let i = 0; for (const q of kept.set) if (i < some.length && same(q, some[i])) { stay.push(q); i++; }
+    if (i === some.length) { set = stay; on = kept; kept = null; }
+  }
+  if (on) {
+    const pen = on.pen, end = (v, up) => (up ? Math.ceil : Math.floor)(v * dpr) / dpr;
+    for (const q of on.set) if (!set.includes(q)) {
+      const [a, b, c, d] = covers(q, u).map((v, i) => end(v, i > 1)), at = [a, b, c, d]; pen.save(); pen.beginPath(); pen.rect(a, b, c - a, d - b); pen.clip(); pen.clearRect(a, b, c - a, d - b); for (const step of paint(pen, set.filter((o) => meets(covers(o, u), at)), on)); pen.restore();
+    }
+    el.append(pen.canvas); on.set = set; kept = on;
+  } else {
+    kept = null; const at = stand(some.length, { w, h, u }); set = some.map((r, i) => ({ ...r, ...at[i], i, h: at[i].tall * left(r.days) }));
+    const pen = sheet(el, { w, h }), next = { room, pen, set, most: set.length, w, h, u, night, table: Math.min(...set.map((q) => q.foot - q.w * .5)) - 26 * u, many: set.filter((q) => q.days === 0).length };
+    yield* paint(pen, set, next); kept = next;
+  }
+  say.stand = set.map((q) => [Math.round(q.h / q.tall * 100), Math.round(glow(q.days) * 100), q.days === 0 ? 1 : 0].join(' ')).join(',');
+}
+
+/** When each was thrown away. The page asks the archive the same, and names them the same; one of another name came in between. */
+async function times(rows) {
+  const [notes, templates] = await Promise.all(['notes', 'templates'].map((x) => api('GET', `/api/${x}/trash`)));
+  const all = [...notes.items.map((t) => ({ name: t.title || stem(t.originalPath), at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })), ...templates.items.map((t) => ({ name: t.title || t.name, at: t.trashedAt }))].sort((a, b) => b.at - a.at); let i = 0;
+  const got = rows.map((row) => { const name = row.querySelector('b').textContent; while (i < all.length && all[i].name !== name) i++; return all[i++]?.at; });
+  return got.every((at) => at) ? got : null;
+}
+export const putOut = (main) => beside(main, '.tr-row', times, draw);
