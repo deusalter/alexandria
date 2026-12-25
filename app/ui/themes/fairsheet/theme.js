@@ -105,7 +105,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 8, high: 46, leading: 1.16, lines: 2 }),
         draw(w, b, { u, size, name: nameOf }) {
           const name = nameOf(w), H = b.w * .62, mine = w.id.startsWith('ms-');
-          return [w.offered ? kit.h('i', { class: 'fs-shoal', style: { height: H + 'px' } }) : island(w, b.w, H, u),
+          return [kit.unknown(w) ? kit.h('i', { class: 'fs-shoal', style: { height: H + 'px' } }) : island(w, b.w, H, u),
             kit.h('span', { class: 'fs-title', style: { fontSize: size(w) + 'px' } }, name), kit.h('span', { class: 'fs-author' }, mine ? '' : (w.authorSort || w.author || '').split(',')[0])];
         },
       });
