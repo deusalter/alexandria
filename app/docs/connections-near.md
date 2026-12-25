@@ -57,4 +57,8 @@ A passage takes about 40 ms on one core. Of a book at most 600 are read, of all 
 | Ten books, 300 notes, a novel of 40 chapters | about 6,600 | about 5 minutes |
 | 500 books | about 41,000 | about 30 minutes |
 
-It reads only when nothing was typed, clicked or turned for ten seconds, no graph is on the screen, no book is coming in and the computer is not on its battery, what you wrote first, then the books you marked last. It stops within one passage when you go on or the app closes, and goes on from there the next time (what was read in the last fifteen seconds may be read again). What is private is not read, and what was kept of it goes. Later only what is new is read.
+It reads only when nothing was typed, clicked or turned for ten seconds, no graph is on the screen, no book is coming in and the computer is not on its battery, what you wrote first, then the books you marked last. It stops within one passage when you go on or the app closes, and goes on from there the next time (what was read in the last fifteen seconds may be read again). Books that came in are weighed at the same quiet moments, a chapter at a time. Later only what is new is read.
+
+## What is private
+
+What you keep from agents is read and paired like the rest, for you alone, because nothing here is an agent and nothing is sent. Such a pair is marked Private, and an agent cannot be asked about it. Whether a pair is private is asked anew each time it is given out, so a note that becomes private or open changes it at once. What is kept of a note are numbers and a print of the passage, never its words, in `.alexandria/thoughts/`; they go when the note goes, and are in no backup, export or sync. No tool of an agent, no look and no count reads them. `tests/connections-near.mjs` has a check for each of these.

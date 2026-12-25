@@ -11,7 +11,7 @@ import {
   flushArchiveWatchChanges,
   endArchiveMutation,
 } from './archive.mjs';
-import { attachArchiveEvents, closeEventStreams } from './events.mjs';
+import { attachArchiveEvents, broadcastArchiveChange, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
@@ -255,6 +255,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
             const tell = () => endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
             await (tracksIndexMutation ? answerFor(clientId, answer, tell) : answer());
+            if (isMutation && /^\/api\/(?:notes\/privacy|privacy\/exclusions)$/.test(parsedUrl.pathname)) broadcastArchiveChange(resolvedArchiveDir, [{ kind: 'privacy' }], { clientId }); // what is open anywhere follows at once
           } finally {
             if (isMutation) {
               mutationPool.delete(mutationToken);

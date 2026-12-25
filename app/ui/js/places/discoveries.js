@@ -52,27 +52,19 @@ function readNear() {
   if (nearing?.from === changes) return nearing.done;
   const mine = (nearing = { from: changes });
   known.nearOld = false;
-  return (mine.done = api('GET', `/api/discoveries/near${nearAt ? '?open=' + encodeURIComponent(nearAt) : ''}`).catch(() => ({ pairs: known.near || [] })).then(({ pairs: all = [], more, late, byThought, stands = true }) => {
+  return (mine.done = api('GET', `/api/discoveries/near${nearAt ? '?open=' + encodeURIComponent(nearAt) : ''}`).catch(() => ({ pairs: known.near || [] })).then(({ pairs = [], more, late, byThought, open: now }) => {
     if (nearing !== mine) return nearing ? nearing.done : false;
     nearing = null;
+    if (now?.closed && asking && !asking.at && asking.mode !== 'daily') asking = null; // what was asked about is private now
     const was = known.near,
-      pairs = freshFirst(all),
-      open = stands && known.nearFrom === mine.from && was?.find(p => p.key === nearAt), // nothing was written since: what lies open stays
-      shown = l => JSON.stringify(l?.map(p => ({ ...p, worth: 0 }))); // their words too
+      open = known.nearFrom === mine.from && was?.find(p => p.key === nearAt), // nothing was written since: what lies open stays
+      shown = l => JSON.stringify(l?.map(p => ({ ...p, worth: 0 }))); // their words too, and whether an agent may read them
     known.nearFrom = late ? null : mine.from;
     known.nearMore = Boolean(more);
     known.nearSaid = Boolean(byThought);
-    known.near = !open || pairs.some(p => p.key === nearAt) ? pairs : [open, ...pairs];
+    known.near = !open || pairs.some(p => p.key === nearAt) ? pairs : [{ ...open, closed: now ? now.closed : open.closed }, ...pairs];
     return shown(known.near) !== shown(was);
   }));
-}
-/** A few of them: what lay open on another day comes after what never did. */
-const SEEN = 'discoveries.nearSeen';
-const today = () => new Date().toDateString();
-function freshFirst(pairs) {
-  const seen = store.get(SEEN, {}),
-    old = p => Boolean(seen[p.key]) && seen[p.key] !== today();
-  return [...pairs.filter(p => !old(p)), ...pairs.filter(old)].slice(0, 8);
 }
 /** As long as the server has more to read there may be better ones: asked for now and then while you are here. */
 function keepNear(page) {
@@ -82,6 +74,7 @@ function keepNear(page) {
   });
 }
 let nearAt = null; // the one that lies open
+let shownNow = null; // the last one the server was told of: on another day it comes after what never lay open
 let answered = 0; // how often you answered one: a list read meanwhile may not know of it
 /** All of it, as it stands once what you answered is kept. */
 async function readNow() {
@@ -169,6 +162,13 @@ on('archive:changed', () => {
   nearChanged();
   // What lies open is read again first, so that no words stand there that you have just taken out.
   if (known.items) load().then(() => here() && known.near && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
+});
+
+// A note written elsewhere, or made private or open there: what lies open here is so at once.
+on('elsewhere', ({ changes }) => {
+  if (changes && !changes.some(c => ['privacy', 'note-doc', 'note-file'].includes(c.kind))) return;
+  nearChanged();
+  if (here() && known.near) readNear().then(other => other && here() && !writingHere() && redraw({ waits: true }));
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -600,8 +600,7 @@ function nearby(page) {
     pair = all[i],
     agent = known.settings?.agent;
   nearAt = pair.key;
-  const seen = store.get(SEEN, {});
-  if (!seen[pair.key]) store.set(SEEN, Object.fromEntries([...Object.entries(seen), [pair.key, today()]].slice(-400)));
+  if (shownNow !== pair.key) api('POST', '/api/discoveries/near/shown', { key: (shownNow = pair.key) }).catch(() => {});
   const step = k => {
     nearAt = all[(i + k + all.length) % all.length].key;
     redraw();
@@ -613,7 +612,7 @@ function nearby(page) {
         h(
           'div',
           { class: 'th-acts col' },
-          agent ? b('Ask ' + agentName(agent), () => startLook(agent, pair), mustAsk() ? '' : 'main') : null,
+          pair.closed ? h('span', { class: 'th-verdict' }, 'Private') : agent ? b('Ask ' + agentName(agent), () => startLook(agent, pair), mustAsk() ? '' : 'main') : null,
           b('Look elsewhere', () => go('#discovery/look')),
         ),
       ],
@@ -1035,7 +1034,7 @@ const blank = k => h('article', { class: 'leaf ' + k, style: { '--cloth': clothO
 /** One line above the foot, before anything of yours is sent: for the first look, and again for another agent or for more.
     It comes when you ask for a look. By itself it stands only under what was found without an agent, until you say No once. */
 const NO = 'discoveries.no';
-const stands = () => mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt);
+const stands = () => mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt && !p.closed);
 function question(page) {
   const s = known.settings,
     pressed = asking;

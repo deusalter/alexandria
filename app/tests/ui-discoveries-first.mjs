@@ -100,24 +100,30 @@ try {
     for (const f of ['notes/w-pond.jsonl', 'memory/yours/2026-12-22-lake.md']) fs.rmSync(path.join(dir, f));
   });
 
-  await runner.check('what you change while the page is open is changed there, and what you make private is gone when you come back', async () => {
+  await runner.check('what you change while the page is open is changed there, and what you make private is marked so when you come back', async () => {
     await open(); const now = EVENING.replace('nobody came', 'nobody ever laughs');
     await page.evaluate(() => { window.stood = []; new MutationObserver(() => window.stood.push([...document.querySelectorAll('.leaf.own')].map((l) => l.querySelectorAll('.lf-p').length))).observe(document.querySelector('#main, main') || document.body, { childList: true, subtree: true }); });
     await call('PUT', '/api/manuscripts/ms-ferry/chapters/1', { text: `${now}\n\n${TOLL}\n` });
     await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].some((w) => w.innerText === x), now); assert.ok(!(await page.innerText('.leaf.own')).includes('nobody came'), await page.innerText('.leaf.own'));
     assert.ok((await page.evaluate(() => window.stood)).every(([n]) => n !== 1), 'the old words stood alone for a moment');
     await page.evaluate(() => { location.hash = '#library'; }); await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
-    await call('POST', '/api/privacy/exclusions', { ref: 'ms-ferry' }); await page.evaluate(() => { location.hash = '#discovery'; }); await page.waitForFunction((x) => document.querySelector('.finds, .join, .pick') && ![...document.querySelectorAll('.lf-words')].some((w) => w.innerText === x), now);
+    await call('POST', '/api/privacy/exclusions', { ref: 'ms-ferry' }); await page.evaluate(() => { location.hash = '#discovery'; }); await page.waitForSelector('.th-verdict'); assert.equal(await page.innerText('.th-verdict'), 'Private'); assert.equal(await line.count(), 0, 'it asks under what is private');
     await call('POST', '/api/privacy/exclusions', { ref: 'ms-ferry', excluded: false });
   });
 
-  await runner.check('what you made private stands in no pair, and one that lies open goes at once', async () => {
-    put('memory/notes/Ferry/Toll.md', BUTTON + '\n'); await call('GET', '/api/notes/tree?sync=1'); await open();
+  await runner.check('what you keep from agents is found for you, marked Private and not offered to them; what lies open is so at once, and open again at once', async () => {
+    put('memory/notes/Ferry/Toll.md', BUTTON + '\n'); await call('GET', '/api/notes/tree?sync=1');
+    await page.route('**/api/discoveries/settings', async (r) => { const x = await r.fetch(); await r.fulfill({ json: { ...await x.json(), asks: true } }); }); await open();
     const it = async () => (await nearYours(dir)).pairs.find((p) => [p.left.quote, p.right.quote].includes(BUTTON)), pair = await it(); assert.ok(pair, 'it is not found');
     for (let i = 0; i < 4 && !(await lifted()).includes(BUTTON); i += 1) { const was = await lifted(); await page.keyboard.press('ArrowRight'); await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].map((w) => w.innerText).join() !== x, was.join()); }
-    assert.ok((await lifted()).includes(BUTTON)); assert.equal((await nearYours(dir, { open: pair.key })).stands, true); await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: false }); assert.equal(await it(), undefined); assert.equal((await nearYours(dir, { open: pair.key })).stands, false);
-    await page.evaluate(() => { location.hash = '#library'; }); await page.waitForFunction(() => document.documentElement.dataset.surface === 'library'); await page.evaluate(() => { location.hash = '#discovery'; }); await page.waitForFunction((x) => document.querySelector('.finds, .join, .pick') && ![...document.querySelectorAll('.lf-words')].some((w) => w.innerText === x), BUTTON);
-    fs.rmSync(path.join(dir, 'memory/notes/To do.md')); for (const f of ['manuscripts', 'books']) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+    assert.ok((await lifted()).includes(BUTTON)); assert.equal(pair.closed, false); await page.getByRole('button', { name: 'Ask Claude Code' }).click(); await line.waitFor(); await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: false }); await page.waitForFunction(() => document.querySelector('.th-verdict')?.innerText === 'Private'); assert.equal((await it()).closed, true);
+    assert.ok((await lifted()).includes(BUTTON)); assert.equal(await page.getByRole('button', { name: 'Ask Claude Code' }).count(), 0); assert.equal(await line.count(), 0, 'the question about it stands on');
+    // Ask, on this page, with its words chosen: they do not go along.
+    const sent = []; for (const to of ['summon', 'arrange', 'two']) await page.route('**/api/' + to, (r) => { sent.push(r.request().postData()); return r.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' }); });
+    await page.evaluate((x) => { const w = [...document.querySelectorAll('.lf-words')].find((e) => e.innerText === x); getSelection().selectAllChildren(w); }, BUTTON); await page.keyboard.press('@'); await page.locator('.dlg textarea').first().fill('Why do these two belong together?'); await page.keyboard.press('Enter');
+    for (let i = 0; i < 100 && !sent.length; i += 1) await page.waitForTimeout(50); assert.ok(sent.length, 'nothing was asked'); assert.ok(!/button|Toll|Grandfather|silver/.test(sent.join()), sent.join()); await page.keyboard.press('Escape');
+    await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: true }); await page.getByRole('button', { name: 'Ask Claude Code' }).waitFor(); assert.ok((await lifted()).includes(BUTTON)); assert.equal(await page.locator('.th-verdict').count(), 0); await page.unroute('**/api/discoveries/settings');
+    fs.rmSync(path.join(dir, 'memory/notes/Ferry'), { recursive: true }); fs.rmSync(path.join(dir, 'memory/notes/To do.md')); for (const f of ['manuscripts', 'books']) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
   });
 
   await runner.check('a note you changed or made private elsewhere is so when you come back, however late the answer comes', async () => {
@@ -127,7 +133,7 @@ try {
     await page.route('**/api/discoveries/near*', async (r) => { await new Promise((f) => { setTimeout(f, 900); }); await r.continue(); });
     const away = () => page.evaluate(() => { location.hash = '#library'; }).then(() => page.waitForFunction(() => document.documentElement.dataset.surface === 'library')), back = () => page.evaluate(() => { location.hash = '#discovery'; });
     await away(); fs.writeFileSync(path.join(folder, 'Loon.md'), `I wrote this by the window.\n\n${now}\n\nThen it was dark.\n`); await call('GET', '/api/notes/tree?sync=1'); await back(); await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].some((w) => w.innerText === x), now); assert.ok((await page.innerText('.join')).includes('Then it was dark'));
-    await away(); await call('PUT', '/api/notes/privacy', { folder: 'Lake', allowAgents: false }); await back(); await page.waitForFunction((x) => ![...document.querySelectorAll('.lf-words')].some((w) => w.innerText === x), now); await page.unroute('**/api/discoveries/near*'); fs.rmSync(folder, { recursive: true });
+    await away(); await call('PUT', '/api/notes/privacy', { folder: 'Lake', allowAgents: false }); await back(); await page.waitForSelector('.th-verdict'); assert.equal(await page.innerText('.th-verdict'), 'Private'); await page.unroute('**/api/discoveries/near*'); fs.rmSync(folder, { recursive: true });
   });
 
   await runner.check('in the second week, with two books, a novel, notes, days and connections, your own things lie in both piles, and first', async () => {
@@ -141,12 +147,12 @@ try {
     const { buildCandidatesBetween } = await import('../server/connections/candidates.mjs'), { loadArchive } = await import('../server/archive.mjs'), [best] = await buildCandidatesBetween(await loadArchive(dir), 'days', 'w-pond', { archiveDir: dir }); assert.deepEqual([best.left.ref, best.right.ref].sort(), ['h-2026-12-21', 't-pond-1:1']);
   });
 
-  await runner.check('when you have answered them all, what the app found by itself goes on, and tomorrow what you have not seen comes first', async () => {
+  await runner.check('when you have answered them all, what the app found by itself goes on, and what lay open is remembered', async () => {
     const side = (quote, n) => ({ ref: 'note:Craft/Note ' + n + '.md', workTitle: 'Note ' + n, folder: 'Craft', author: 'You', quote, start: 0, end: quote.length }), say = (i) => `Thought ${i}: whoever waits at the ferry long enough begins to count the days by the ropes.`;
-    const pairs = [[1, 4], [7, 10], [13, 16]].map(([a, b]) => ({ key: `${a}|${b}`, left: side(say(a), a), right: side(say(b), b), words: [], worth: 0.7 })); let byThought = false;
+    const pairs = [[1, 4], [7, 10], [13, 16]].map(([a, b]) => ({ key: `${a}|${b}`, left: side(say(a), a), right: side(say(b), b), words: [], worth: 0.7 })); const saw = []; let byThought = false; await page.route('**/api/discoveries/near/shown', (r) => { saw.push(r.request().postDataJSON().key); return r.fulfill({ json: { ok: true } }); });
     await page.route('**/api/discoveries/near*', (r) => r.fulfill({ json: { pairs, more: false, late: false, byThought } }));
     await open(); assert.equal(await page.innerText('.finds h1'), 'Nothing new', 'words alone are no news'); byThought = true; await open(); assert.deepEqual(await lifted(), [say(1), say(4)]); assert.equal(await page.innerText('.fd-kinds .on'), 'New 0'); assert.equal(await page.innerText('.fd-step span'), '1 of 3');
-    await page.waitForTimeout(700); await page.clock.setFixedTime(Date.now() + 24 * 3600_000); await open(); assert.deepEqual(await lifted(), [say(7), say(10)]);
+    await page.keyboard.press('ArrowRight'); await page.waitForFunction((x) => document.querySelector('.lf-words').innerText === x, say(7)); assert.deepEqual([...new Set(saw)], ['1|4', '7|10']);
   });
 
   await runner.check('while a graph is on the screen the reading waits, and nothing else does', async () => {
