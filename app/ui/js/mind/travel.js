@@ -2,7 +2,6 @@
    so that you can follow any one thing with your eye. What is new fades in. Books, notes, passages and paragraphs
    are known by their data-id or data-block, a book on a shelf by its id. Without View Transitions, or when you want less motion, it just happens. */
 import { graphHost } from '../places/graph.js';
-import { moves, quick, watched } from '../themes.js';
 
 const seen = el => {
   const r = el.getBoundingClientRect();
@@ -27,27 +26,11 @@ const unname = named =>
     el.classList.remove('is-named');
   });
 
-/** Another place comes in the manner of the theme: --laid runs from 0 to 1, and the theme's mask says what of the page is seen meanwhile
-    (css/mind.css). The page is there at once, where it belongs, and can be used. */
-export function comes(...layers) {
-  const time = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--m-2')); if (!time || document.hidden || !quick()) return;
-  for (const el of layers) {
-    el.classList.add('comes'); const run = (el._comes = el.animate([{ '--laid': 0 }, { '--laid': 1 }], { duration: time * 1.25, easing: 'cubic-bezier(.3, .5, .4, 1)' }));
-    run.finished.catch(() => {}).then(() => { if (el._comes === run) el.classList.remove('comes'); });
-  }
-}
-/** The page of a book you open grows out of the place where the book stands. If you ask for another place before it has begun, that is where you go. */
-export async function opens(book, change) {
-  if (!book || graphHost.shown || !moves() || !seen(book)) return change();
-  const r = book.getBoundingClientRect(), css = document.documentElement.style, px = (...all) => all.map(x => Math.round(x) + 'px').join(' ');
-  css.setProperty('--book-at', px(r.left, r.top)); css.setProperty('--book-size', px(r.width, r.height)); css.setProperty('--book-mid', px(r.left + r.width / 2, r.top + r.height / 2));
-  const from = location.hash; return watched('book', () => (location.hash === from ? change() : undefined));
-}
-
 let going = null;
 /** Makes a change to the page so that it can be watched. Resolves with what change returned, once it is made: going back takes a moment. */
 export async function travel(change) {
-  if (!document.startViewTransition || graphHost.shown || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return change();
+  if (!document.startViewTransition || graphHost.shown || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches)
+    return change();
   if (going) going.skipTransition();
   const before = name();
   let after = new Map(),

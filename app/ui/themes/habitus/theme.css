@@ -63,7 +63,7 @@ html[data-theme=habitus] {
   --leading: 1.58;
   --measure: 66ch;
   --title-size: 56px;
-  --title-weight: 400; --title-firm: .015em;
+  --title-weight: 400;
   --title-style: normal;
 
   /* Line & motion */
@@ -1107,5 +1107,3 @@ html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16
 html[data-theme=habitus] .writing-page.names .hb-leaf { top: calc(10 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(12 * var(--u)) !important; right: calc(12 * var(--u)); width: auto !important; }
 /* the slip is narrow: its three words keep to one line */
 html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }
-/* How another place, or another light, comes: the lens opens. */
-html[data-theme=habitus] .comes, html[data-theme=habitus][data-moves=light]::view-transition-old(root) { --comes: radial-gradient(circle at 50% 44%, #000 calc(var(--laid) * 102%), transparent calc(var(--laid) * 102% + .5%)); }

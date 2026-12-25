@@ -12,7 +12,6 @@ import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
 import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
-import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
 import { announce, breathing } from './pieces.js';
 import { places } from './places/index.js';
@@ -22,7 +21,7 @@ import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { placesFollow } from './went.js';
-import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { look } from './versions.js';
 
@@ -159,7 +158,7 @@ function render(options = {}) {
     if (!asked) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
-  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
+  const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -178,9 +177,6 @@ function render(options = {}) {
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
   if (stays) { document.body.classList.remove('quiet'); return; }
-  // How long it takes until it can be seen says whether there is time for movement (themes.js).
-  if (booted) drew(performance.now() - began); if (from !== r.surface && !document.documentElement.dataset.moves) comes(main, document.getElementById('ornament'));
-  if (booted) requestAnimationFrame(() => setTimeout(() => drew(performance.now() - began)));
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;

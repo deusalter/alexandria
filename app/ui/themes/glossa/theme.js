@@ -22,6 +22,7 @@ function yearShort(w) {
   return '';
 }
 
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'glossa',
   name: 'Glossa',
@@ -45,7 +46,7 @@ kit.registerTheme({
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // The catalogue: a page of titles, set as large as the page allows, ruled as far along as you have read.
     shelf(el, ctx) {

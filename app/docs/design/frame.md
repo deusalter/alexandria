@@ -79,8 +79,7 @@ Separate things by space first, then by a thin line in `--rule`. Boxes, shadows 
 | An answer to the hand: under the pointer, pressed, chosen | Something opens or closes in its place | Things travel: a shelf in a new order, an agent's rearrangement |
 
 - Things that stay on the screen move to where they are going. They do not fade out and in.
-- Another place comes in the theme's own manner in 300 ms, and is there to be used from the first moment. Another light, or another theme, is laid over the old one in 600 ms.
-- What a person opens comes from what they pressed: the page of a book grows out of the place where the book stands. What an agent changes moves slowly enough to be followed, all of it together, once.
+- What a person opens comes from what they pressed. What an agent changes moves slowly enough to be followed, all of it together, once.
 - Nothing moves beside text that is being read or written. Nothing moves by itself, except the graph.
 - A theme chooses the easing (`--ease`), not the time. With reduced motion all three are zero, and the end state is there at once.
 

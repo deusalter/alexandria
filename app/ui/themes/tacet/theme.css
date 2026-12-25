@@ -66,7 +66,7 @@ html[data-theme=tacet] {
   --margin-w: 296px;
   --gutter: 52px;
   --title-size: 54px;
-  --title-weight: 400; --title-firm: .015em;
+  --title-weight: 400;
   --title-style: italic;
 
   --rule-w: 1px;
@@ -1054,6 +1054,3 @@ html[data-theme=tacet] .page.sources .src-when { font-variation-settings: "opsz"
 html[data-theme=tacet] .nothing { --no-y: 53%; }
 /* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
 html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }
-
-/* How another place, or another light, comes: a bar of four beats. */
-html[data-theme=tacet] .comes, html[data-theme=tacet][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, rgb(0 0 0 / clamp(0, var(--laid) * 4, 1)) 0 25%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 1, 1)) 0 50%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 2, 1)) 0 75%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 3, 1)) 0); }

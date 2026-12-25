@@ -20,8 +20,6 @@ export function picture(el, title, acts, name = title.textContent) {
     if (!w || !height || !currentTheme().slots?.nothing) return;
     const late = coming('nothing');
     if (late) { late.then(draw, e => console.error('nothing', e)); return; }
-    // A long name comes down rather than be cut off at the head of the page.
-    const hold = title?.parentElement; if (hold) { hold.style.bottom = ''; const a = hold.getBoundingClientRect(), b = el.getBoundingClientRect(), cut = b.top + 20 * scale - a.top; if (cut > 0) hold.style.bottom = Math.max(12 * scale, b.bottom - a.bottom - cut) + 'px'; }
     const from = el.getBoundingClientRect(), box = it => { const r = it?.getBoundingClientRect(); return r && r.width ? { x: r.left - from.left, y: r.top - from.top, w: r.width, h: r.height } : null; };
     // What stands in one row with the first thing to do; and how far the letters go, which is less than their box.
     const act = box(acts?.firstElementChild), row = act && [...acts.children].map(box).filter(b => b && b.y < act.y + act.h), none = { x: 0, y: height * .5, w: 0, h: 0 };
@@ -60,7 +58,7 @@ export const drift = seed => {
   return (x, y = 0) => { const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, a = f * f * (3 - 2 * f), b = g * g * (3 - 2 * g); return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; };
 };
 
-/** A canvas over the whole of the drawing, ready to be drawn on in its units. What is laid into it is drawn like it, without the graphics card: fetching it back takes longer than drawing it. */
+/** A canvas over the whole of the drawing, ready to be drawn on in its units. */
 export function sheet(el, { w, h: height }, cls = '') {
   const dpr = Math.min(2, devicePixelRatio || 1), c = h('canvas', { class: cls, width: Math.round(w * dpr), height: Math.round(height * dpr), style: { width: w + 'px', height: height + 'px' } });
   const pen = c.getContext('2d', { willReadFrequently: true }); pen.scale(dpr, dpr); el.append(c);

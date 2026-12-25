@@ -75,39 +75,7 @@ function shadeSpine(baseHex, dx, day) {
   return { bg: `linear-gradient(90deg, ${stops.join(', ')})`, ink, titleAlpha };
 }
 
-/* ---------- The lamp of the Library stands before the chosen book ---------- */
-let lampAt = null; // where it stands, in the window
-function standLamp(lamp = document.querySelector('#ornament .luc-lamp')) {
-  if (lamp && lampAt) lamp.style.transform = `translate(${Math.round(clamp(lampAt.x, 0, innerWidth))}px, ${Math.round(clamp(lampAt.y, 0, innerHeight))}px)`;
-}
-
-/* ---------- The morning page: the town before sunrise, and the one window where somebody sat up ---------- */
-// Drawn from the right edge, 2560 units wide, so that every window shows the same houses. By day the lamp is out.
-function town(day) {
-  const W = 2560, H = 150, r = kit.wander(7), pick = (i, k) => clamp(r(i * 37.7 + k * 911) * .5 + .5, 0, 1);
-  const row = (foot, low, high, wide, k) => {
-    let d = `M0 ${H}`;
-    for (let x = 0, i = 0; x < W; i++) {
-      const w = wide * (.6 + pick(i, k)), top = foot - low - (high - low) * pick(i, k + 1), pitch = w * (.16 + .2 * pick(i, k + 2)), c = x + w * (.2 + .12 * pick(i, k + 3));
-      d += `L${x} ${top}`;
-      if (i % 4 === 2) d += `L${x + w} ${top}`; // a flat roof
-      else { const at = y => top - pitch * (y - x) / (w / 2); d += `L${c} ${at(c)}V${at(c) - 11}H${c + 7}V${at(c + 7)}L${x + w / 2} ${top - pitch}L${x + w} ${top}`; }
-      x += w;
-    }
-    return d + `L${W} ${H}Z`;
-  };
-  const svg = svgEl('svg', { class: 'luc-town', viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' }), put = (tag, attrs) => svg.append(svgEl(tag, attrs));
-  put('path', { class: 'far', d: row(H, 34, 62, 74, 1) });
-  put('path', { class: 'far', d: `M${W - 330} ${H}V92H${W - 324}V86C${W - 324} 64 ${W - 288} 64 ${W - 288} 86V92H${W - 282}V${H}ZM${W - 307} 72V58H${W - 305}V72Z` }); // a dome among them
-  put('path', { class: 'near', d: row(H, 12, 34, 118, 5) });
-  // The house nearest to you.
-  const x = W - 236;
-  put('path', { class: 'near', d: `M${x} ${H}V104L${x + 22} 90V72H${x + 32}V83.6L${x + 47} 74L${x + 94} 104V${H}Z` });
-  if (day) put('path', { class: 'smoke', d: `M${x + 27} 70C${x + 24} 64 ${x + 32} 60 ${x + 28} 53S${x + 35} 44 ${x + 31} 38` });
-  put('path', { class: 'pane', d: `M${x + 41} 121h5v6h-5zM${x + 48} 121h5v6h-5zM${x + 41} 129h5v7h-5zM${x + 48} 129h5v7h-5z` });
-  return svg;
-}
-
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('600 100px "Cormorant Garamond"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'lucubration',
   name: 'Lucubration',
@@ -130,7 +98,7 @@ kit.registerTheme({
   reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, your notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under a book you have opened, the hairline’s ember colour marks how long since you last opened it.',
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. The Lamplit Stacks: the lamp follows your hand, else it stands before the chosen book ---------- */
     shelf(el, ctx) {

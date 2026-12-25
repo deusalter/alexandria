@@ -47,7 +47,6 @@ try {
     const press = name => page.evaluate(async n => { (await import('/ui/js/themes.js'))[n](); }, name);
     await press('nextTheme');
     await press('toggleLight');
-    await page.waitForFunction(() => !document.documentElement.dataset.moves);
     const chosen = await worn();
     if (chosen === before) throw new Error('Nothing changed: ' + chosen);
     const [theme, light] = chosen.split(' ');

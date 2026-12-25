@@ -229,7 +229,7 @@ try {
 
   await runner.check('arrows move through the themes', async () => {
     await open(page, '#settings/look'); await page.locator('.look[aria-checked=true]').focus(); await page.keyboard.press('ArrowLeft');
-    await page.waitForFunction(() => document.documentElement.dataset.theme !== 'tacet'); await page.keyboard.press('ArrowRight'); await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
+    const now = await worn(page); ok(now.theme !== 'tacet', 'still tacet'); await page.keyboard.press('ArrowRight'); ok((await worn(page)).theme === 'tacet', 'did not come back');
   });
 
   await runner.check('the parts of Settings are gone through with the arrows, and the page under them wears the new theme too', async () => {
@@ -239,17 +239,16 @@ try {
     const close = await page.evaluate(async () => { const { themeOrder, wear } = await import('./js/themes.js'), { theme, light } = document.documentElement.dataset, out = [];
       for (const id of themeOrder) { await wear(id, light); await document.fonts.ready; for (const dd of document.querySelectorAll('.set-sheet dd')) { const at = [...dd.querySelectorAll('i')].map((i) => i.getBoundingClientRect()), size = parseFloat(getComputedStyle(dd).fontSize); if (at.some((r, i) => i && r.left - at[i - 1].right < size * .5)) out.push(`${id}: ${dd.textContent} runs together`); if (at[0].left < dd.closest('section').getBoundingClientRect().left - 1) out.push(`${id}: ${dd.textContent} reaches out of its column`); } }
       await wear(theme, light); return out; }); ok(!close.length, close.join('; '));
-    await open(page, '#settings/look'); await page.locator('.look[data-id="mordant"]').click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant'); const before = await page.locator('#ornament').innerHTML();
-    await page.locator('.look[data-id="tacet"]').click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet'); ok(before !== await page.locator('#ornament').innerHTML(), 'the ornament of the old theme is still there');
+    await open(page, '#settings/look'); await page.locator('.look[data-id="mordant"]').click(); const before = await page.locator('#ornament').innerHTML();
+    await page.locator('.look[data-id="tacet"]').click(); ok(before !== await page.locator('#ornament').innerHTML(), 'the ornament of the old theme is still there');
     await page.locator('.look[data-id="mordant"]').click();
   });
 
   await runner.check('day, night, or as the computer is set', async () => {
     const pick = (id) => page.locator(`.choice [data-id=${id}]`).click(), light = async () => (await worn(page)).light;
-    const comes = (is) => page.waitForFunction((is) => document.documentElement.dataset.light === is, is);
-    await pick('day'); await comes('day'); await pick('night'); await comes('night');
-    await page.emulateMedia({ colorScheme: 'light' }); await pick('computer'); await comes('day');
-    await page.emulateMedia({ colorScheme: 'dark' }); await comes('night');
+    await pick('day'); ok(await light() === 'day', 'day'); await pick('night'); ok(await light() === 'night', 'night');
+    await page.emulateMedia({ colorScheme: 'light' }); await pick('computer'); ok(await light() === 'day', 'does not follow the computer');
+    await page.emulateMedia({ colorScheme: 'dark' }); await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
     await waitForCondition(async () => (await saved())['light.computer'] === true, 'not saved');
     await open(page, '#library'); ok(await light() === 'night', 'forgotten after a reload');
     await pressShortcut(page, 'd'); await page.waitForFunction(() => document.documentElement.dataset.light === 'day');

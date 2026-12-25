@@ -3,7 +3,7 @@ import { drift, sheet } from '../../js/nothing.js';
 
 /** A sea and the air above it, with the grain of the film. */
 function sea(canvas, night, seed) {
-  const { width: W, height: H } = canvas, pen = canvas.getContext('2d', { willReadFrequently: true }), img = pen.createImageData(W, H), d = img.data, n = drift(seed % 97), line = H * .56;
+  const { width: W, height: H } = canvas, pen = canvas.getContext('2d'), img = pen.createImageData(W, H), d = img.data, n = drift(seed % 97), line = H * .56;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     let v;
     if (y < line) { const q = y / line; v = .3 + .5 * q ** 1.7 + .05 * (n(x / W * 3, y / H * 5) - .5) * (1 - q) * 2; v += .1 * Math.exp(-(((x / W - .3) / .34) ** 2)) * q * q; }

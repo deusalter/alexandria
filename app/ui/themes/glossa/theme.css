@@ -492,27 +492,3 @@ html[data-theme=glossa] { --f-sc: "Source Serif 4", serif; }
 
 /* People: no columns, so no rules between them */
 html[data-theme=glossa] .writing-page.names .gl-furn-svg { display: none; }
-/* How another place, or another light, comes: line by line, down the ruled page. */
-html[data-theme=glossa] .comes, html[data-theme=glossa][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(#000 calc(var(--laid) * (100% + 162px) - 162px), transparent 0), repeating-linear-gradient(#000 0 14px, transparent 0 27px), linear-gradient(#000 calc(var(--laid) * (100% + 162px) - 108px), transparent calc(var(--laid) * (100% + 162px))); --comes-by: add, intersect; }
-
-
-/* Notes: the page stands between the same two pairs of rules as in the Reader and the Studio, not in a box. */
-html[data-theme=glossa] .page.nts > .nt-leaf { box-shadow: -1px 0 0 var(--rule), 1px 0 0 var(--rule), -3px 0 0 var(--ground), 3px 0 0 var(--ground), -4px 0 0 var(--gl-faint), 4px 0 0 var(--gl-faint); }
-html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em; } /* room for the accent of a capital */
-
-/* Two pages that ask for one thing: on the ruled sheet of a page with nothing on it yet (nothing.js). --b: where the column of the words ends; --at: the middle of the words. */
-html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty { --gl-hair: calc(1 * var(--u)); --a: calc(var(--edge) - 34 * var(--u)); --b: calc(var(--edge) + 460 * var(--u)); --at: 50%; --big: min(116vh, (100vw - var(--b)) * 1.32);
-  grid-area: auto; position: absolute; inset: 0; align-items: flex-start; padding: 0 var(--edge); overflow: hidden; isolation: isolate; box-sizing: border-box;
-  background: repeating-linear-gradient(transparent 0 calc(12 * var(--u)), color-mix(in srgb, var(--ground-ink) 30%, transparent) calc(12 * var(--u)) calc(13 * var(--u))); }
-html[data-theme=glossa] .mv > .mind-empty { --b: calc(var(--edge) + 670 * var(--u)); }
-html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty :is(h1, .mv-where) { text-align: start; }
-html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::before { content: "&" / ""; position: absolute; z-index: -1; right: -.05em; top: 50%; transform: translateY(-54%); font: italic 400 var(--big)/1 var(--f-display); color: var(--p-you); -webkit-text-stroke: calc(58 * var(--u)) var(--ground); paint-order: stroke; pointer-events: none; }
-html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::after { content: ""; position: absolute; z-index: -1; left: var(--a); width: calc(var(--b) - var(--a)); inset-block: 0; box-sizing: border-box; border: solid var(--p-you); border-width: 0 var(--gl-hair); pointer-events: none;
-  background: linear-gradient(var(--p-you), var(--p-you)) calc(5 * var(--u)) 0 / var(--gl-hair) 100% no-repeat, linear-gradient(var(--p-you), var(--p-you)) calc(100% - 5 * var(--u)) 0 / var(--gl-hair) 100% no-repeat, linear-gradient(transparent calc(var(--at) - 130 * var(--u)), var(--ground) 0 calc(var(--at) + 130 * var(--u)), transparent 0); }
-@media (max-width: 1100px) { /* the words above, the mark below them */
-  html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty { --b: calc(100vw - var(--edge) + 14 * var(--u)); --at: calc(200 * var(--u)); --big: min(112vw, 88vh); justify-content: flex-start; padding-top: calc(110 * var(--u)); }
-  html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::before { top: calc(350 * var(--u)); transform: none; }
-}
-
-/* Pages of yours in Search are read, so they are in ink, as in the Studio; your face says whose they are. */
-html[data-theme=glossa] .fi-text.mk-you:not(.fi-beside) { color: var(--ink); }

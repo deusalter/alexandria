@@ -250,8 +250,6 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
 }
 /** The end of what comes before a place, for so many words at most: all of it, or from a line of verse or a semicolon on, or nothing. */
 const since = (s, room) => { const at = [0, ...[...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + m[0].length)].find(i => count(s.slice(i)) <= room); return at === undefined ? '' : s.slice(at); };
-/** The first of what an agent thought, in whole sentences: so many words, and one sentence at least. */
-export const firstOf = (s, most) => { const ends = said(s).map(([, b]) => s.slice(0, b).trimEnd()); return ends.findLast(x => count(x) <= most) || ends[0] || s; };
 /** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a semicolon, at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
   if (s.length > most * 60) s = s.slice(0, most * 60); // so much is never shown, and looking through it takes long
@@ -347,7 +345,7 @@ function once(things, by) {
 export const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
-    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref) }; }) };
+    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref), work: [...A.works, ...A.manuscripts].find(w => w.id === own.id) || null }; }) };
 };
 function found(id, shown, here = null) {
   // One that has the same words at both sides, or is about the paragraph you stopped in, stands there on another day.
@@ -445,8 +443,8 @@ function plan(now, by = null, back = null, older = []) {
     page.stood = Object.fromEntries(places.map(t => [t.kind, t.mark])); page.same = !fresh.length && !quiet;
     if (marks.length) page.marked = marks.map(t => t.kept);
   }
-  // Three things have room. What was found, a mark and an old question of yours take turns when there are more.
-  const out = by ? [] : outOf(page, things), own = things.filter(t => !out.includes(t.kind));
+  // Four things have room. What was found, a mark and an old question of yours take turns when there are more.
+  const own = by ? things : things.filter(t => t.kind !== outOf(page, things));
   for (const t of own) if (t.id && t.kind !== 'marked') page[t.kind] = t.id;
   const told = wrote && asking().find(m => wrote.includes(m.words)); // a question that stood there as what you wrote last has been asked
   if (told) page.asked = told.id;
@@ -458,15 +456,14 @@ function plan(now, by = null, back = null, older = []) {
   store.set('morning', { page, past: past.slice(-60) });
   return agents ? { page: { ...page, ...agents.page }, things: agents.things } : { page, things: [...new Set([page.lead, ...page.order, 'note'])].flatMap(k => own.filter(t => t.kind === k)) };
 }
-const FULL = 3;
+const FULL = 4;
 /** What the server gives the page: the marks that come back, and your older notes. What you wrote last is read again too. */
 async function given(day) { const [back] = await Promise.all([comingBack(day), lastNote()]); return [back, await comingNotes(day, back)]; }
-/** The kinds that are left off a page that would be too full. They hold for the day. */
+/** The kind that is left off a page that would be too full, or null. It holds for the day. */
 function outOf(page, things) {
-  const turns = ['found', 'marked', 'question'].filter(k => k !== page.lead && things.some(t => t.kind === k)), from = hash(page.day) % (turns.length || 1), over = things.length - FULL;
-  if (over <= 0) return [];
-  page.out ||= [...turns.slice(from), ...turns.slice(0, from)].slice(0, over);
-  return [].concat(page.out);
+  const turns = ['found', 'marked', 'question'].filter(k => k !== page.lead && things.some(t => t.kind === k));
+  if (things.length > FULL) page.out ||= turns[hash(page.day) % turns.length];
+  return things.length > FULL ? page.out : null;
 }
 /** The page as an agent composed it (morning.compose, mind/laid.js), out of the same things. Its question is its own, in its own voice. */
 function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, page, own, shown) {
@@ -479,8 +476,7 @@ function laidBy({ by, lead, side, order, found: id, passage: s, question: q }, p
   }
   else if (s) things.push(Object.assign(open('shelf', workOf(s.ref), chapterOf(s.ref), { block: s.ref, quote: s.quote }), { href: hrefFor(s.ref) }));
   if (q) things.push({ kind: 'question', agent: by, about: q.about, words: q.text, href: hrefFor(q.about), beside: q.beside });
-  const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && (t.kind === k || (k === 'passage' && /^(shelf|marked)$/.test(t.kind))))).filter(Boolean);
-  while (stand.length > FULL) stand.splice(stand.findLastIndex((t, i) => i && t.kind !== 'question'), 1); // the question is what it made the page for
+  const stand = [lead, ...(order || KINDS.filter(k => k !== lead))].map(k => things.find(t => t && (t.kind === k || (k === 'passage' && /^(shelf|marked)$/.test(t.kind))))).filter(Boolean).slice(0, 4);
   return stand.length ? { page: { lead: stand[0].kind, side: side ? side[0] : page.side, ...(id ? { found: id } : {}) }, things: stand } : null;
 }
 /** What you did with a mark that came back today: change is kept with it, for the day. */
