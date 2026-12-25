@@ -79,6 +79,10 @@ You open *Pictures* in the Graph (`#graph/pictures`, or `P`), write what you hav
 4. The app draws it, takes the picture, and the agent looks at what it made. It mends it or says it is done: twice at most.
 5. Only then is it shown sharp, and kept.
 
+To have one **changed**, press *Change* under it. The blank sheet is laid over it like tracing paper, you write what should be different, and the agent gets the composition itself along with the picture. What it makes is kept beside the first, which stays as it was.
+
+After the paintings hang the five drawings as they are. *Wear* gives you one of them, and *Paint* lays the blank sheet over it.
+
 An agent that looks and thinks takes from one minute to several. You can do something else meanwhile, or stop it: then nothing is kept.
 
 ## How they are kept

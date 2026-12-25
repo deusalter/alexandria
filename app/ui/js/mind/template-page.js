@@ -1,5 +1,6 @@
 /* Your templates (#human-memory/templates), and one of them as the page it is, written like any other. */
 import { api } from '../archive.js';
+import { afterYou, onFiles } from '../bus.js';
 import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
@@ -29,17 +30,25 @@ export async function templates(P, path, naming) {
       h('span', { class: 'fp-when' }),
       h('span', null, h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null)),
     );
-  P.leaf.append(
-    h(
-      'div',
-      { class: 'fp scroller' },
-      h('h1', { class: 'ns-title' }, all.length ? 'Templates' : 'No templates yet'),
-      KINDS.map(([kind, name, every]) => {
-        const some = all.filter(t => t.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
-        return some.length ? [h('h2', { class: 'tp-kind' }, name), some.map(t => row(t, every))] : null;
-      }),
-    ),
-  );
+  const drawn = () => [
+    h('h1', { class: 'ns-title' }, all.length ? 'Templates' : 'No templates yet'),
+    ...KINDS.flatMap(([kind, name, every]) => {
+      const some = all.filter(t => t.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
+      return some.length ? [h('h2', { class: 'tp-kind' }, name), ...some.map(t => row(t, every))] : [];
+    }),
+  ];
+  const list = h('div', { class: 'fp scroller' }, drawn());
+  P.leaf.append(list);
+  // One came, went or has another name since.
+  const again = async () => {
+    const now = await api('GET', '/api/templates').catch(() => null);
+    if (!now || !list.isConnected || JSON.stringify(now.templates) === JSON.stringify(all)) return;
+    all = now.templates;
+    const at = list.contains(document.activeElement) && document.activeElement.getAttribute('href');
+    list.replaceChildren(...drawn());
+    if (at) ([...list.querySelectorAll('a')].find(a => a.getAttribute('href') === at) || list.querySelector('a'))?.focus({ preventScroll: true });
+  };
+  P.stop.push(onFiles('template', again));
 }
 
 async function one(P, path, naming) {
@@ -101,6 +110,24 @@ async function one(P, path, naming) {
       if (left && safe()) finish();
     }
   }
+  // It was written elsewhere. While all you wrote is saved, the page follows; what is not saved yet meets it in write().
+  let waits = false;
+  const wait = () => {
+    if (waits) return;
+    waits = true;
+    afterYou(700, () => ((waits = false), inTurn(catchUp)));
+  };
+  async function catchUp() {
+    if (left || !P.page.isConnected || body.text() !== saved) return;
+    const now = (await api('GET', file(t.id)).catch(() => null))?.template; // gone: yours stays on the page, and is kept when you write in it
+    if (!now || left || body.text() !== saved || now.rev === t.rev) return;
+    const sel = getSelection(),
+      chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
+    if (now.page !== saved && (chosen || !body.follow(now.page))) return wait();
+    t = now;
+    saved = body.text();
+  }
+  P.stop.push(onFiles('template', () => inTurn(catchUp)));
   const rename = () =>
     inTurn(async () => {
       const name = title.value.trim();

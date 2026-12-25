@@ -106,7 +106,7 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   else if (ms && (asked || !rests(state, 'writing', 'last.studio', `place.${ms.id}`))) {
     const at0 = state[`place.${ms.id}`], kept = at0?.kind === 'part' ? null : at0, c = ms.chapters.find((x) => x.n === kept?.n) || ms.chapters.find((x) => x.n === Number(nn));
     const body = String(c?.rawText ?? (c?.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
-    if (body) kinds.push('writing');
+    if (body || (kept && c?.title)) kinds.push('writing'); // a chapter with nothing but its name can stand there too
     if (body && open(c.id) && open(ms.id)) {
       // The Studio counts from the head of the chapter: its mark, its name and the line they stand on.
       const at = kept?.n === c.n && Number.isFinite(kept.at) ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length, to = at > 0 && /[\p{L}\p{N}]/u.test(body.slice(0, at)) ? Math.min(at, body.length) : body.length;
