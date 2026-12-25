@@ -12,7 +12,10 @@ const PAGES = 40;  // as many are remembered as you may be writing on in turn
 const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]\p{M}*|[\p{L}\p{M}\p{N}]+/gu;
 const weight = (word) => (word.length < 3 && /[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}]/u.test(word) ? 3 : word.length);   // where one sign is a word
 
-const letters = (text) => { let n = 0; for (const [w] of text.matchAll(WORD)) n += weight(w); return n; };
+const FRONT = /^[ \t>]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?(?:\[[^\]]\][ \t]+)?/;   // of an item in a list: its number and its tick are not what it says
+const linesOf = (text) => text.split('\n').map((line) => line.replace(FRONT, '').match(WORD) || []);
+
+const letters = (text) => { let n = 0; for (const line of linesOf(text)) for (const w of line) n += weight(w); return n; };
 
 /** The run of words that begins at each word, as short as can be: [first, end, words]. One by one most words of a page are in any long
     text, and in Thai or Japanese every sign is; so what is still there is what stands together there too. */
@@ -24,17 +27,19 @@ function* runs(words) {
   }
 }
 
-/** How many letters of the words in `was` are not in `now` any more. A sentence that moved is still there. */
+/** How many letters of the words in `was` are not in `now` any more. A sentence that moved is still there, and so is a whole line, however short. */
 export function takenAway(was, now) {
   let a = 0, z = 0; const most = Math.min(was.length, now.length), inWord = (s, i) => i > 0 && i < s.length && /[\p{L}\p{M}\p{N}\ud800-\udfff]/u.test(s[i - 1]) && /[\p{L}\p{M}\p{N}\ud800-\udfff]/u.test(s[i]);
   while (a < most && was[a] === now[a]) a++;
   while (a > 0 && (inWord(was, a) || inWord(now, a))) a--;
   while (z < most - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
   while (z > 0 && (inWord(was, was.length - z) || inWord(now, now.length - z))) z--;
-  const old = was.slice(a, was.length - z).match(WORD) || [], there = new Map(); let gone = 0, at = 0; // up to which word it is known
-  for (const [, , run] of runs(now.slice(a, now.length - z).match(WORD) || [])) there.set(run, (there.get(run) || 0) + 1);
-  for (const [i, end, run] of runs(old)) if (there.get(run)) { there.set(run, there.get(run) - 1); while (at < i) gone += weight(old[at++]); at = end; }
-  while (at < old.length) gone += weight(old[at++]);
+  const before = linesOf(was.slice(a, was.length - z)), after = linesOf(now.slice(a, now.length - z)), old = before.flat(), stands = new Uint8Array(old.length);
+  const count = (keys) => { const there = new Map(); for (const key of keys) there.set(key, (there.get(key) || 0) + 1); return (key) => { const n = there.get(key); if (n) there.set(key, n - 1); return n > 0; }; };
+  const hasRun = count(Array.from(runs(after.flat()), ([, , run]) => run)), hasLine = count(after.map((line) => line.join(' ')));
+  for (const [i, end, run] of runs(old)) if (hasRun(run)) stands.fill(1, i, end);
+  let gone = 0, at = 0;
+  for (const line of before) { const whole = hasLine(line.join(' ')); for (const word of line) if (!stands[at++] && !whole) gone += weight(word); }
   return gone;
 }
 const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;   // the first lines of a day, which you do not write: a short page is short without them
