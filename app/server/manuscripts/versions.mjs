@@ -36,7 +36,7 @@ const FEW_LINES = 60;
  * more than half of the chapter. What is written in their place does not make up for them.
  */
 export function takesMuch(was, now) {
-  if (wordCount(was) - wordCount(now) > LARGE_DELETE_WORDS) return true;
+  if (wordsIn(was) - wordsIn(now) > LARGE_DELETE_WORDS) return true;
   const gone = takenAway(was, now);
   return gone >= LARGE_DELETE_LETTERS || (gone >= FEW_LINES && gone * 2 > takenAway(was, ''));
 }
