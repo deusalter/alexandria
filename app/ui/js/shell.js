@@ -120,7 +120,7 @@ function whenHere(main, name, coming, options) {
     (data-unsent). A question stands beside the place, and is seen to in ask.js. */
 const FIELD = ':is(textarea, input:is(:not([type]), [type=text], [type=search], [type=url], [type=number], [type=date], [type=time]), [contenteditable]:not([contenteditable=false]))';
 const unsent = () => [...document.querySelectorAll('#main [data-unsent]')].some(x => x.value.trim() && x.checkVisibility());
-const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active') || !!at?.matches('#main ' + FIELD) && !at.closest('.dlg') || unsent(); };
+const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active') || !!at?.matches('#main ' + FIELD) && !at.closest('.dlg, [data-ready]') || unsent(); };
 let waiting = 0;
 /** Something you did not ask for yourself draws the place again: another light or theme, an agent, words that came. The colours change at once.
     The rest waits as long as you write in a field of it: drawn again, it would lose the caret, and what you go on typing. */
