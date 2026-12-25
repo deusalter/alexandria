@@ -951,6 +951,116 @@ try {
     await send('DELETE', '/api/privacy/exclusions?ref=all:manuscripts');
   });
 
+  await runner.check('words that go over italics and on into the next paragraph are marked whole, in the colour of who answers, and found again another day', async () => {
+    here = ['claude', 'codex'];
+    const body = ['Nobody wrote it down.', 'The pilot said it <em>twice</em>, and nobody wrote it down.', 'So it was lost until the thaw, and <em>then</em> it was too late.', 'He went home.'];
+    const came = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Thaw.epub' }, body: createSampleEpub({ title: 'The Thaw', author: 'Ada Wick', chapters: [{ title: 'Ice', body }] }) });
+    must(came.ok, 'the book did not come');
+    await at('library');
+    await page.waitForFunction(() => window.ALEXANDRIA?.works.some(w => w.title === 'The Thaw'));
+    const text = await page.evaluate(async () => {
+      const { api } = await import('/ui/js/archive.js'), got = await api('GET', `/api/works/${ALEXANDRIA.works.find(w => w.title === 'The Thaw').id}/texts?include=blocks`);
+      return (got.texts || got).find(t => t.blocks.some(b => /pilot/.test(b.text))).id;
+    });
+    const clean = s => s.replaceAll('\u00AD', '').replaceAll('\u00A0', ' '), marks = () => page.evaluate(() => [...document.querySelectorAll('.book .asked')].map(m => [m.dataset.agent, m.textContent]));
+    const marked = async (agent, when) => {
+      const got = await marks();
+      must(clean(got.map(m => m[1]).join('')) === 'twice, and nobody wrote it down.So it was lost until the thaw', `${when}: marked is ${JSON.stringify(got)}`);
+      must(got.every(m => m[0] === agent), `${when}: not all of it is in one colour: ${JSON.stringify(got)}`);
+    };
+    const open = async () => { await at('reader/' + text); await page.waitForSelector('p[data-block]'); };
+    await open();
+    await page.evaluate(() => {
+      const [from, to] = [/pilot said/, /until the/].map(x => [...document.querySelectorAll('p[data-block]')].find(b => x.test(b.textContent.replaceAll('\u00AD', ''))));
+      const walk = document.createTreeWalker(to, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode() && !walk.currentNode.data.includes('thaw'));
+      getSelection().setBaseAndExtent(from.querySelector('em').firstChild, 0, walk.currentNode, walk.currentNode.data.indexOf('thaw') + 4);
+    });
+    await page.waitForTimeout(760);
+    await page.keyboard.press('@');
+    await slip.waitFor();
+    await page.waitForFunction(() => document.querySelector('.book .asked')?.dataset.agent); // once the server has said who is here to answer
+    await marked('claude', 'asked');
+    await page.locator('.dl-who button', { hasText: /^Codex$/ }).click();
+    await page.waitForFunction(() => document.querySelector('.book .asked').dataset.agent === 'codex');
+    await marked('codex', 'another agent chosen');
+    next = { text: 'The pilot did.' };
+    await ask('Who said it?');
+    await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('The pilot did.'));
+    await rests();
+    must(asked.at(-1).anchor.quote === 'twice, and nobody wrote it down.\n\nSo it was lost until the thaw', `sent: ${JSON.stringify(asked.at(-1).anchor)}`);
+    await open();
+    await page.locator('.margin.left .gloss button').first().click();
+    await slip.waitFor();
+    await marked('codex', 'opened again');
+    const near = await page.evaluate(() => Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.book .asked').getBoundingClientRect().top));
+    must(near < 40, `it stands ${near} px from the words`);
+  });
+  await runner.check('all that is chosen is sent: a table on the way, and into the next chapter, also when it is drawn from the end', async () => {
+    here = ['claude'];
+    const chapters = [
+      { title: 'The Lamp', body: ['Ice lay on it.', 'At nine the lamp went out.</p><table><tr><td>Oil</td><td>two <em>jars</em></td></tr><tr><td>Wick</td><td>one</td></tr></table><p>No one came.'] },
+      { title: 'The Tide', body: ['Then it was day, and the tide ran.', 'It was so. It was so. It was so.', 'It was so for a year.', 'He went home.'] },
+    ];
+    const came = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Weir.epub' }, body: createSampleEpub({ title: 'A Year at the Weir', author: 'Ada Wick', chapters }) });
+    must(came.ok, 'the book did not come');
+    await at('library');
+    await page.waitForFunction(() => window.ALEXANDRIA?.works.some(w => w.title === 'A Year at the Weir'));
+    const [lamp, tide] = await page.evaluate(async () => {
+      const { api } = await import('/ui/js/archive.js'), got = await api('GET', `/api/works/${ALEXANDRIA.works.find(w => w.title === 'A Year at the Weir').id}/texts?include=blocks`);
+      return [/lamp went/, /tide ran/].map(x => (got.texts || got).find(t => t.blocks.some(b => x.test(b.text))).id);
+    });
+    const open = async (text, words) => {
+      await at('reader/' + text);
+      await page.waitForFunction(words => [...document.querySelectorAll('p[data-block]')].some(b => b.textContent.replaceAll('\u00A0', ' ').includes(words)), words);
+    };
+    /** From the last time a word stands in one paragraph to the first time another does in one after it. */
+    const choose = (from, to, backwards) =>
+      page.evaluate(([from, to, backwards]) => {
+        const says = node => node.textContent.replaceAll('\u00A0', ' ');
+        const point = ([paragraph, word], last) => {
+          const walk = document.createTreeWalker([...document.querySelectorAll('p[data-block]')].find(b => says(b).includes(paragraph)), NodeFilter.SHOW_TEXT);
+          while (walk.nextNode() && !says(walk.currentNode).includes(word));
+          const { currentNode: node } = walk;
+          return [node, last ? says(node).lastIndexOf(word) : says(node).indexOf(word) + word.length];
+        };
+        const ends = [point(from, true), point(to, false)];
+        getSelection().setBaseAndExtent(...(backwards ? ends.reverse() : ends).flat());
+      }, [from, to, backwards]);
+    const asks = async words => {
+      await page.waitForTimeout(760);
+      await page.keyboard.press('@');
+      await slip.waitFor();
+      next = { text: 'So it was.' };
+      await ask(words);
+      await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('So it was.'));
+      await rests();
+      return asked.at(-1).anchor;
+    };
+    for (const backwards of [false, true]) {
+      await open(lamp, 'the tide ran');
+      await choose(['lamp went', 'lamp'], ['the tide ran', 'day'], backwards);
+      const { quote, textId } = await asks('What was it?');
+      must(quote === 'lamp went out.\n\nOil\ttwo jars\nWick\tone\n\nNo one came.\n\nThen it was day', `sent${backwards ? ', drawn from the end' : ''}: ${JSON.stringify(quote)}`);
+      must(textId === lamp, 'it is kept in the chapter where it ends');
+    }
+    // Words that stand there three times are marked, another day, where they go on into the next paragraph.
+    await open(tide, 'for a year');
+    await choose(['so. It was', 'It was so.'], ['for a year', 'It was']);
+    await asks('And in winter?');
+    await open(tide, 'for a year');
+    await page.locator('.margin.left .gloss', { hasText: 'And in winter?' }).locator('button').first().click();
+    await slip.waitFor();
+    const marks = await page.evaluate(() =>
+      [...document.querySelectorAll('.book .asked')].map(m => {
+        const before = document.createRange();
+        before.setStart(m.closest('[data-block]'), 0);
+        before.setEndBefore(m);
+        return [before, m.textContent].map(x => String(x).replaceAll('\u00A0', ' ').replace(/^\d+/, ''));
+      }),
+    );
+    must(JSON.stringify(marks) === JSON.stringify([['It was so. It was so. ', 'It was so.'], ['', 'It was']]), `marked is ${JSON.stringify(marks)}`);
+  });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
