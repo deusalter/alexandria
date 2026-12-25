@@ -3,6 +3,7 @@ import { A, api } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { keyed } from '../commands.js';
 import { h } from '../dom.js';
+import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
@@ -573,12 +574,17 @@ const ENDED = /[.!?…。！？؟۔।](?:["'”’“‘»«›‹)\]）」』�
 const entire = s => String(s || '').normalize('NFC'), low = s => fold(entire(s));
 export const opening = s => {
   if (s.length < 139 || /[.!?…"”’)]$/.test(s)) return asRead(s);
-  const whole = asRead(s.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, '')).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there
+  const [away, back] = putAway(s, true),
+    whole = back(withoutMarks(away.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, ''))).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };
 /** An opening line without the marks that only mean something in the source. */
-export const asRead = s =>
+export const asRead = s => {
+  const [away, back] = putAway(s);
+  return back(withoutMarks(away));
+};
+const withoutMarks = s =>
   s
     .replace(/%%[^]*?(?:%%|$)|\[\^[^\]\s]+\]:?/g, '') // a comment, the number of a footnote
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
