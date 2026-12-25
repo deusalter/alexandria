@@ -66,7 +66,7 @@
 /* What leads is never written over the rule: where nothing else helps, it gets the height it has, and the page is scrolled. */
 .morning .mn-sheet.is-grown { grid-template-rows: auto max-content auto; } [data-lead=writing][data-side=r]:not([data-rest="0"]) .mn-sheet.is-grown { grid-template-rows: auto auto max-content; }
 /* Where what leads would be pushed off the page, what is longest gets the width. */
-.mn-sheet.is-tight { --least: 180; } [data-lead=reading] .mn-sheet.is-tight .mn-rest[data-count] { padding-top: var(--s-3); row-gap: var(--s-3); }
+.mn-sheet.is-tight { --least: 180; } .is-tight .mn-rest .mn-question:has(> .mn-beside:not([hidden])) > .mn-words { font-size: var(--t-3); } [data-lead=reading] .mn-sheet.is-tight .mn-rest[data-count] { padding-top: var(--s-3); row-gap: var(--s-3); }
 .is-full .mn-rest { gap: var(--s-5); } .is-full .mn-rest .mn-found { flex-grow: 2.1; } .is-full .mn-rest:has(.mn-found) .mn-writing { flex-grow: .65; } .is-full .mn-rest .mn-reading { gap: var(--s-4); } .is-full .mn-rest .mn-plate { flex-basis: calc(112 * var(--u)); height: calc(168 * var(--u)); } .is-full .mn-rest .mn-thought { margin-block: var(--s-2); } .is-full .mn-lead.mn-found { row-gap: var(--s-4); }
 .mn-rest[data-count="1"] { font-size: var(--t-4); } .mn-rest[data-count="1"] .mn-it { max-width: 44em; } .mn-rest[data-count="1"] .mn-question .mn-words, .mn-rest[data-count="1"] .mn-writing .mn-words { font-size: var(--t-5); }
 
@@ -75,6 +75,7 @@
 [data-lead=reading] .mn-rest[data-count="3"] .mn-found { grid-area: 1 / 2 / 3 / 3; } [data-lead=reading] .mn-rest[data-count="3"] .mn-it:not(.mn-found) { grid-column: 1; }
 
 [data-lead=reading] .mn-rest[data-count="3"]:not(:has(.mn-found)) .mn-reading { grid-area: 1 / 2 / 3 / 3; }
+[data-lead=reading] .mn-rest[data-count="3"]:not(:has(.mn-found, .mn-reading, .mn-leaf)) .mn-it[data-id="morning:note"] { grid-area: 1 / 2 / 3 / 3; }
 
 /* The theme's own drawing of the book, on a shelf larger than this, brought down to it by the script. */
 .mn-plate { position: relative; overflow: hidden; visibility: hidden; } .mn-plate.is-set { visibility: visible; }

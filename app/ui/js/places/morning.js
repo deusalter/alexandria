@@ -21,11 +21,13 @@ const dayOn = now => h('h1', { class: 'mn-day' }, h('span', { class: 'mn-weekday
 let line, drawDay; // morning-lines.js, fetched with the first of these pages
 const caret = () => h('i', { class: 'mn-caret', 'aria-hidden': 'true' });
 
+/** Your words, *italics* as italics, with the caret in them where there is one. */
+const set = (words, at) => runs(words, at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text));
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
   writing: (t, big, book, most = big ? 90 : 34, w = near(t.words, t.at, most)) => [
     t.before && w.whole && (big ? most > 80 : most > 20 && t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
-    h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
+    h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, set(w.words, w.at)),
     of(t.name, t.part),
   ],
   reading: (t, big, book, most = big ? 58 : 32, on = t.said(big ? { most } : { least: Math.min(14, most), most })) => [
@@ -55,7 +57,8 @@ const DRAW = {
 };
 
 DRAW.shelf = DRAW.reading; // another book of yours, on a day with nothing new
-const formOf = t => (t.kind === 'shelf' ? 'reading' : t.kind);
+DRAW.note = (t, big, book, most = big ? 58 : 34) => [h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, set(head(t.words, most))), of(t.name, t.part)]; // your hand, as what you wrote last, and no caret
+const formOf = t => ({ shelf: 'reading', note: 'writing' })[t.kind] || t.kind;
 
 // ---------- a mark that came back ----------
 const does = (t, action, text) => api('POST', `/api/scholar/returns/${encodeURIComponent(t.id)}/action`, { action, workId: t.work.id, ...(text ? { text } : {}) });
@@ -183,11 +186,11 @@ export function mount(main, route, ctx) {
     const [lead, ...rest] = things, book = made.things[0];
     Object.assign(page.dataset, { lead: formOf(book), side: made.side, rest: rest.length });
     if (formOf(book) === 'reading') { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }
-    const ground = h('i', { class: 'mn-ground', 'aria-hidden': 'true' }), under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, ground, rest) : '';
+    const ground = h('i', { class: 'mn-ground', 'aria-hidden': 'true' }), under = rest.length || book.kind === 'note' ? h('div', { class: 'mn-rest', 'data-count': rest.length }, ground, rest) : ''; // a note that stands alone has its line too
     // The books something was found in stand at both sides of the page, and the line the theme draws goes from one to the other.
     const two = book.kind === 'found' ? [...new Set(book.ends.map(e => e.work).filter(Boolean))] : [], tie = h('i', { class: 'mn-tie voice', 'data-agent': book.agent || null, 'aria-hidden': 'true' });
     const books = two.map(w => plate(w, true)); if (two.length) page.dataset.books = two.length;
-    const foot = book.kind === 'writing' && made.side === 'r' && !!under; // on the other side: your sentence breaks off at the foot of the page
+    const foot = formOf(book) === 'writing' && made.side === 'r' && !!rest.length; // on the other side: your sentence breaks off at the foot of the page
     /** Puts what leads and the rest in their order. What has the keyboard keeps it. */
     const stand = narrow => {
       const order = foot && !narrow ? [under, lead] : [lead, under], had = document.activeElement;
@@ -201,14 +204,14 @@ export function mount(main, route, ctx) {
     seen(made.things);
     // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the rule: what was found takes more of the width,
     // a passage that leads or was found ends sooner, a mark under the rule and its note too, and of a long sentence of yours the end is shown.
-    const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing'), find = rest.find(el => el.matches('.mn-found')), had = made.things.find(t => t.kind === 'found'), passages = book.kind !== 'writing' && book.kind !== 'question';
+    const is = id => rest.find(el => el.dataset.id === 'morning:' + id), draft = is('writing'), old = is('note'), its = made.things.find(t => t.kind === 'writing'), find = rest.find(el => el.matches('.mn-found')), had = made.things.find(t => t.kind === 'found'), passages = book.kind !== 'writing' && book.kind !== 'question';
     // Beside a mark that leads, your note and your answer end sooner where they are longer than the page, and what you are writing scrolls.
     const margin = lead.querySelector(':scope > .mn-margin');
     const ended = () => { if (!margin) return; margin.style.paddingTop = ''; for (const n of [60, 42, 30, 20, 12]) { margin.querySelectorAll('.mn-note').forEach(x => x._most(n)); if (margin.scrollHeight <= margin.clientHeight + 1) break; } };
     const marks = made.things.map((t, i) => [t, things[i]]).filter(([t], i) => i && t.kind === 'marked');
     const say = (el, t, big, most) => (el.matches('.mn-it') ? el : el.querySelector('.mn-it')).replaceChildren(...DRAW[t.kind](t, big, true, most).filter(Boolean));
     const open = rest.flatMap((el, i) => (el.matches('.mn-reading') ? [[el, made.things[i + 1]]] : [])); // books under the rule: only their words are drawn again
-    // So many words each: your sentence under the rule, or a mark there, and your sentence where it leads; a passage that leads, and one under the rule; the two that were found. At last what leads has less room.
+    // So many words each: your sentence under the rule, or a mark or an older note there, and your sentence where it leads; a passage that leads, and one under the rule; the two that were found. At last what leads has less room.
     const STEPS = [[34, 90, 58, 32, 30], [34, 90, 42, 32, 30], [34, 90, 42, 32, 30, true], [26, 90, 42, 26, 22, true], [26, 70, 30, 22, 22, true], [18, 54, 30, 18, 16, true], [12, 40, 24, 14, 12, true], [12, 30, 18, 12, 12, true], [12, 30, 18, 12, 12, true, true]], mine = its && !draft ? 1 : 0;
     // The words a question is about are not set a second time where they stand on the page already.
     const cited = page.querySelector('.mn-beside'), flat = s => s.replace(/\s+/g, ' ').trim();
@@ -217,6 +220,7 @@ export function mount(main, route, ctx) {
     const over = ([under, first, most, few, ends, full, tight]) => {
       sheet.classList.toggle('is-full', !!full); sheet.classList.toggle('is-tight', !!tight); sheet.classList.remove('is-grown');
       if (its) draft ? say(draft, its, false, under) : say(lead, its, true, first);
+      if (old) say(old, made.things.find(t => t.kind === 'note'), false, under);
       for (const [t, el] of marks) { say(el, t, false, under); el.querySelectorAll('.mn-note').forEach(x => x._most(under)); }
       if (find) say(find, had, false, ends);
       if (passages) { say(lead, book, true, most); dress(); }
