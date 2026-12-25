@@ -85,7 +85,10 @@ try {
           const c = box(chosen),
             out = parseFloat(ring.outlineOffset),
             thick = parseFloat(ring.outlineWidth);
-          if (!chosen.querySelector('.nb-slip.under')) frames.push({ of: 'the frame round the one in hand', at: { left: c.left - out, right: c.right + out, top: c.top - out - thick, bottom: c.top - out } });
+          const own = chosen.querySelector('.nb-slip:not(.under)');
+          if (own && out > 0 && parseFloat(getComputedStyle(own).paddingBottom) <= out + thick) return 'the frame round the one in hand goes through its years';
+          const turned = new DOMMatrix(getComputedStyle(chosen).transform).b !== 0; // on a bent shelf its box says nothing of its edges
+          if (own && !turned) frames.push({ of: 'the frame round the one in hand', at: { left: c.left - out, right: c.right + out, top: c.top - out - thick, bottom: c.top - out } });
           const tabs = [...document.querySelectorAll('.nb .lg-tabs i')].map(x => ({ of: 'a tab', at: box(x) }));
           const shelf = box(document.querySelector('.nb .shelf'));
           if (all.length < 19 && !document.querySelector('.nb .shelf[data-scrolls=true]')) return `${all.length} things`;
