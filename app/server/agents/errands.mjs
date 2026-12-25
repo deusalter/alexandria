@@ -915,9 +915,9 @@ export async function seenErrand(archiveDir, id) {
 export const isRemoved = async (archiveDir, id) => ID_RE.test(id) && (await readJsonIfExists(safeResolve(archiveDir, 'trash', 'errands', `${id}.json`), null).catch(() => null))?.id === id;
 
 /** A claim that is taken is kept as a proposed note in the agent's name; the person's notes are not touched.
-    disputed: { agent, note } is what another agent holds against it. */
-export async function keepClaim(archiveDir, agent, { text, evidence: [first] }, reason, disputed = null) {
-  const note = await proposeNote(archiveDir, agent, { target: first.ref, textId: first.textId, workId: first.workId, quote: first.quote, note: text, reason }, { disputed });
+    said: { disputed: { agent, note } }, what another agent holds against it, or { against }, what it was said against. */
+export async function keepClaim(archiveDir, agent, { text, evidence: [first] }, reason, said = {}) {
+  const note = await proposeNote(archiveDir, agent, { target: first.ref, textId: first.textId, workId: first.workId, quote: first.quote, note: text, reason }, said);
   await updateProposedNoteStatus(archiveDir, note.id, 'accepted');
   return note.id;
 }

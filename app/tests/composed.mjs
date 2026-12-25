@@ -3,7 +3,20 @@
 // nothing an agent wrote reaches the shader as it was written.
 import assert from 'node:assert/strict';
 import { FormulaError } from '../ui/graphs/formula.js';
-import { compose, composeFor, into, facts, hidden, lettering, numbered, spots, tiesOf, PARTS } from '../ui/graphs/composed.js';
+import {
+  compose,
+  composeFor,
+  into,
+  facts,
+  hidden,
+  hexOf,
+  lettering,
+  numbered,
+  spots,
+  tiesOf,
+  wornAs,
+  PARTS,
+} from '../ui/graphs/composed.js';
 
 let failed = 0;
 const test = (name, fn) => {
@@ -347,6 +360,55 @@ test('a picture may make a thing faint and may not hide it', () => {
     { graph: 'planet', sea: { colour: '#ffffff', light: '2' }, land: { colour: '#ffffff', light: '2' } },
   ])
     assert.match(of(made), /colour: \d+ of \d+/, made.graph);
+  // where the ground is pale in one part and dark in another, a thing has to be found in both
+  const dawn = { graph: 'celestial', sky: { colour: 'ramp(y * 0.5 + 0.5, #e9e2cc, #e9e2cc, #101830, #101830, #101830)' } };
+  assert.match(of(dawn), /^star\.colour: 60 of 60 things .* in \d+ of the 24 places that were looked at, one of them where y = -0\.\d+\./);
+  assert.match(of({ ...dawn, star: { colour: '#e8e2d2' } }), /^star\.colour: 60 of 60/);
+  assert.equal(of({ ...dawn, star: { colour: '#c04a1a' } }), null);
+  assert.equal(of({ ...dawn, star: { colour: 'y < -0.1 ? #101830 : #e9e2cc' } }), null);
+  assert.equal(of({ ...dawn, sky: { colour: 'y < -0.6 ? #e9e2cc : #101830' } }), null); // a pale rim takes nothing away
+  // things it gives no colour are drawn in the one that was asked about: light or dark, as is seen where things lie
+  const ink = made =>
+    hexOf(
+      wornAs(made.graph, { title: 'x', ...made }).parts[{ celestial: 'star', murmuration: 'bird', pixelfield: 'thing' }[made.graph]].value(
+        'colour',
+        {},
+      ),
+    );
+  for (const [graph, part, by] of [
+    ['pixelfield', 'plate', 'land > 0.2'],
+    ['pixelfield', 'plate', 'printed'],
+    ['celestial', 'sky', 'starry > 0.1'],
+    ['murmuration', 'sky', 'near > 0.25'],
+  ])
+    for (const [there, elsewhere, seen] of [
+      ['#e9e2cc', '#101830', /^#2/],
+      ['#101830', '#e9e2cc', /^#[de]/],
+    ]) {
+      const made = { graph, [part]: { colour: `${by} ? ${there} : ${elsewhere}` } };
+      assert.equal(of(made), null, made[part].colour);
+      assert.match(ink(made), seen, made[part].colour);
+    }
+  assert.match(
+    of({ graph: 'celestial', sky: { colour: 'starry > 0.3 ? #e9e2cc : #101830' } }),
+    /^star\.colour: .* where starry = 0\.\d+\./,
+  ); // some lie in each
+  // the globe is turned: what lies behind it counts
+  assert.match(
+    of({ graph: 'planet', land: { colour: 'gz < 0 ? #2a3342 : #d9d2c0' } }),
+    /^land\.colour: 5 of 5 groups .* where gz = -0\.\d+\./,
+  );
+  // and before there is a book, one is asked about that may come
+  const none = c => hidden({ title: 'x', ...c }, facts({ nodes: [], edges: [] }), []);
+  assert.match(none({ graph: 'celestial', sky: { colour: '#101828' }, star: { colour: '#101828' } }), /^star\.colour/);
+  assert.match(none({ graph: 'planet', sea: { colour: '#31495a' }, land: { colour: '#31495a' } }), /^land\.colour/);
+  assert.match(none({ graph: 'celestial', sky: { colour: '#101828' }, ties: { colour: '#101828' } }), /^ties\.colour/);
+  for (const [graph, part] of [
+    ['celestial', 'sky'],
+    ['cloisonne', 'lead'],
+    ['planet', 'sea'],
+  ])
+    assert.equal(none({ graph, [part]: { colour: '#1a2130' } }), null, graph);
   // what moves is looked at more than once: it may dip into the ground, and may not stay there
   const pulse = ink => of({ graph: 'celestial', sky: { colour: '#101828' }, star: { colour: `mix(#101828, #e8e2d2, ${ink})` } });
   assert.equal(pulse('smoothstep(0, 2, abs(time - 59))'), null);
