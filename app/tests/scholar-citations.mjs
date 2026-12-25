@@ -421,7 +421,7 @@ await check('Regression: Unicode keys, false positives (URLs/autolinks/indented 
   assert.ok(!chi.notes[1].text.startsWith('Ibid'), `Expected subsequent short form, got: ${chi.notes[1].text}`);
   assert.ok(chi.notes[2].text.includes('“What is it?”') && !chi.notes[2].text.includes('?,”'));
   const chapBib = chi.bibliography.find((b) => b.id === 'chap-1');
-  assert.ok(chapBib.text.includes('In A Handbook, 45–78'));
+  assert.ok(/In A Handbook, edited by [^.]+, 45–78\./.test(chapBib.text), chapBib.text);
 
   // User footnote collision avoidance + raw HTML escaping in renderedHtml
   const fnRes = await renderManuscriptCitations(
@@ -1247,6 +1247,42 @@ await check('a newspaper is cited with its day, a web page with its address, and
   const summer = { ...storm, issued: { 'date-parts': [[1899, 7, 1], [1899, 8, 2]] } };
   assert.equal((await printed('apa', summer))[1], 'The Storm at Dover. (1899, July 1–August 2). <i>The Times</i>.');
   assert.equal((await printed('apa', { ...storm, issued: { literal: 'Spring 1901' } }))[1], 'The Storm at Dover. (Spring 1901). <i>The Times</i>.');
+});
+
+await check('chapters, theses, reports, volumes and series stand as each manual sets them', async () => {
+  const y = (n) => ({ 'date-parts': [[n]] }), who = (family, given) => ({ family, given });
+  const list = async (item) => Object.fromEntries(await Promise.all([['notes', 'chicago-note-bibliography'], ['dates', 'chicago-author-date'], ['mla', 'mla'], ['apa', 'apa']].map(async ([k, s]) => [k, (await printed(s, item))[1]])));
+  const chapter = { id: 'c', type: 'chapter', title: 'Learning to Read', author: [who('Clanchy', 'Michael T.')], 'container-title': 'Studies in Reading', editor: [who('Brooks', 'Greg'), who('Pugh', 'A. K.')], volume: '2', page: '33–39', publisher: 'University of Reading', 'publisher-place': 'Reading', issued: y(1984) };
+  assert.deepEqual(await list(chapter), {
+    notes: 'Clanchy, Michael T. “Learning to Read.” In <i>Studies in Reading</i>, vol. 2, edited by Greg Brooks and A. K. Pugh, 33–39. Reading: University of Reading, 1984.',
+    dates: 'Clanchy, Michael T. 1984. “Learning to Read.” In <i>Studies in Reading</i>, vol. 2, edited by Greg Brooks and A. K. Pugh, 33–39. Reading: University of Reading.',
+    mla: 'Clanchy, Michael T. “Learning to Read.” <i>Studies in Reading</i>, edited by Greg Brooks and A. K. Pugh, vol. 2, University of Reading, 1984, pp. 33–39.',
+    apa: 'Clanchy, M. T. (1984). Learning to Read. In G. Brooks &amp; A. K. Pugh (Eds.), <i>Studies in Reading</i> (Vol. 2, pp. 33–39). University of Reading.',
+  });
+  const thesis = { id: 't', type: 'thesis', title: 'Restaging Jean Bodin', author: [who('Blair', 'Ann')], genre: 'PhD diss.', publisher: 'Princeton University', issued: y(1990) };
+  assert.equal((await printed('chicago-note-bibliography', thesis, ', 5'))[0], 'Ann Blair, “Restaging Jean Bodin” (PhD diss., Princeton University, 1990), 5.');
+  assert.deepEqual(await list(thesis), {
+    notes: 'Blair, Ann. “Restaging Jean Bodin.” PhD diss., Princeton University, 1990.', dates: 'Blair, Ann. 1990. “Restaging Jean Bodin.” PhD diss., Princeton University.',
+    mla: 'Blair, Ann. <i>Restaging Jean Bodin</i>. 1990. Princeton University, PhD diss.', apa: 'Blair, A. (1990). <i>Restaging Jean Bodin</i> [PhD diss., Princeton University].',
+  });
+  // A report's number, also where an earlier import kept it as an issue.
+  for (const at of ['number', 'issue']) assert.deepEqual(await list({ id: 'r', type: 'report', title: 'How Much', author: [who('Landauer', 'Thomas')], [at]: 'TM-86-12', publisher: 'Bell', issued: y(1986) }), {
+    notes: 'Landauer, Thomas. <i>How Much</i>. TM-86-12. Bell, 1986.', dates: 'Landauer, Thomas. 1986. <i>How Much</i>. TM-86-12. Bell.',
+    mla: 'Landauer, Thomas. <i>How Much</i>. No. TM-86-12, Bell, 1986.', apa: 'Landauer, T. (1986). <i>How Much</i> (No. TM-86-12). Bell.',
+  });
+  const plato = { id: 'p', type: 'book', title: 'Dialogues', author: [{ literal: 'Plato' }], translator: [who('Jowett', 'Benjamin')], edition: '3', volume: '1', 'collection-title': 'Old Books', 'collection-number': '7', publisher: 'Clarendon Press', 'publisher-place': 'Oxford', issued: y(1892) };
+  assert.equal((await printed('chicago-note-bibliography', plato, ', 275a'))[0], 'Plato, <i>Dialogues</i>, trans. Benjamin Jowett, 3rd ed., vol. 1 (Oxford: Clarendon Press, 1892), 275a.');
+  assert.deepEqual(await list(plato), {
+    notes: 'Plato. <i>Dialogues</i>. Translated by Benjamin Jowett. 3rd ed. Vol. 1. Old Books 7. Oxford: Clarendon Press, 1892.', dates: 'Plato. 1892. <i>Dialogues</i>. Translated by Benjamin Jowett. 3rd ed. Vol. 1. Old Books 7. Oxford: Clarendon Press.',
+    mla: 'Plato. <i>Dialogues</i>. Translated by Benjamin Jowett, 3rd ed., vol. 1, Clarendon Press, 1892. Old Books 7.', apa: 'Plato. (1892). <i>Dialogues</i> (B. Jowett, Trans.; 3rd ed., Vol. 1). Clarendon Press.',
+  });
+  // A journal with and without volumes, three authors, and a title with marks of its own.
+  const paper = { id: 'j', type: 'article-journal', title: 'Notes on “Quoted” Titles', author: [who('Roe', 'Ann'), who('Poe', 'Bo'), who('Doe', 'Cy')], 'container-title': 'Signs', volume: '9', issue: '4', page: '1–8', issued: y(1989) };
+  assert.deepEqual(await list(paper), {
+    notes: 'Roe, Ann, Bo Poe, and Cy Doe. “Notes on ‘Quoted’ Titles.” <i>Signs</i> 9, no. 4 (1989): 1–8.', dates: 'Roe, Ann, Bo Poe, and Cy Doe. 1989. “Notes on ‘Quoted’ Titles.” <i>Signs</i> 9 (4): 1–8.',
+    mla: 'Roe, Ann, et al. “Notes on ‘Quoted’ Titles.” <i>Signs</i>, vol. 9, no. 4, 1989, pp. 1–8.', apa: 'Roe, A., Poe, B., &amp; Doe, C. (1989). Notes on “Quoted” Titles. <i>Signs</i>, <i>9</i>(4), 1–8.',
+  });
+  const { volume, ...single } = paper, alone = await list(single); assert.ok(alone.notes.includes('<i>Signs</i>, no. 4 (1989): 1–8.') && alone.dates.includes('<i>Signs</i>, no. 4: 1–8.'), JSON.stringify(alone));
 });
 
 await check('unsigned pieces stand in the list by their first letter, not by their quotation marks', async () => {

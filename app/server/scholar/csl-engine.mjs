@@ -690,6 +690,9 @@ function appendSmartRun(runs, run, punctuationInQuote) {
   runs.push({ ...run, text });
 }
 
+/** Marks inside what is set in quotation marks are the other kind: “Notes on ‘Quoted’ Titles”. */
+const quotedWithin = (runs) => runs.map((r) => (/[“”]/.test(r.text) ? { ...r, text: r.text.replace(/“/g, '‘').replace(/”/g, '’') } : r));
+
 function wrapAffixes(runs, attrs, locale, item = null) {
   if (!runs.length) return [];
   let res = runs;
@@ -702,6 +705,7 @@ function wrapAffixes(runs, attrs, locale, item = null) {
   if (attrs.quotes === 'true') {
     const openQ = lookupTerm(locale, 'open-quote') || '“';
     const closeQ = lookupTerm(locale, 'close-quote') || '”';
+    res = quotedWithin(res);
     res = [
       ...makeRun(openQ),
       ...res,
