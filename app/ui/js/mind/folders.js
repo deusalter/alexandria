@@ -14,6 +14,7 @@ import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
+import { besides } from './prints.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -575,11 +576,12 @@ const PART = 200, // so many notes of a folder at a time
 let back = 0; // where you were in the page that Back has brought you to
 on('route', o => (back = o?.restore || 0));
 /* A row's height is only guessed until it is seen, so a place in a long folder is a row and how far down it stood. */
-const opened = new Map(), // folder → the row you opened
+const ROW = 'a:is(.fp-row, .fp-file, .fp-print)',
+  opened = new Map(), // folder → the row you opened
   spot = (list, row) => row && { href: row.getAttribute('href'), top: row.getBoundingClientRect().top - list.getBoundingClientRect().top },
-  inSight = list => [...list.querySelectorAll('a.fp-row')].find(a => a.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
+  inSight = list => [...list.querySelectorAll(ROW)].find(a => a.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
 function putBack(list, at) {
-  const row = at && [...list.querySelectorAll('a.fp-row')].find(a => a.getAttribute('href') === at.href),
+  const row = at && [...list.querySelectorAll(ROW)].find(a => a.getAttribute('href') === at.href),
     put = () => (list.scrollTop += spot(list, row).top - at.top);
   if (!row) return false;
   put();
@@ -642,7 +644,8 @@ export async function contents(P) {
         .filter(n => isNote(n.path))
         .map(n => {
           const now = n.mtimeMs ? when(n) : '',
-            say = now === last ? '' : now;
+            say = now === last ? '' : now,
+            begins = opening(n.opening || '').trim(); // nothing, when it was only marks
           last = now;
           return h(
             'a',
@@ -652,7 +655,7 @@ export async function contents(P) {
               'span',
               null,
               h('b', null, n.title || stem(n.path)),
-              n.opening ? h('span', { class: 'fp-opening' }, opening(n.opening)) : null,
+              begins ? h('span', { class: 'fp-opening' }, begins) : null,
               n.folder !== P.folder ? h('span', { class: 'fp-in' }, n.folder.slice(P.folder.length + 1).split('/').join(' › ')) : null,
             ),
           );
@@ -684,7 +687,8 @@ export async function contents(P) {
   // What the other computer has and this one has not got yet.
   const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
     .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
-  const late = h('div', { class: 'fp-lates' }, missing());
+  const late = h('div', { class: 'fp-lates' }, missing()),
+    files = besides(P, at.files, toNote);
   P.stop.push(on('versions:changed', () => late.replaceChildren(...missing())));
   P.leaf.append(
     h(
@@ -692,14 +696,15 @@ export async function contents(P) {
       {
         class: 'fp scroller',
         onclick: e => {
-          const row = e.target.closest('a.fp-row');
+          const row = e.target.closest(ROW);
           if (row) opened.set(P.folder, spot(e.currentTarget, row));
         },
       },
       h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
       some,
       late,
-      some.length ? null : b('New note', () => newNote(P), 'main big'),
+      files,
+      some.length || files.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || (P.leaf.firstElementChild.scrollTop = back);

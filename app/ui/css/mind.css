@@ -108,7 +108,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
   .nts .db { padding-inline: var(--s-4); } .mind.nts .db-month { margin-left: 0; } .nts .db-day { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-1); }
   .nts .db-date { display: flex; align-items: baseline; gap: var(--s-2); padding: 0; text-align: start; } .nts .db-day > :first-child:has(> .db-then:not(.is-day)) { min-height: calc(24 * var(--u)); }
   .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; }
-  .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
+  .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt, .nts .fp :is(.fp-files, .fp-prints) { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
   .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
 }
 /* The agents' hand stands where the days or what is related stood, so the leaf stays wide enough to write on. */
@@ -491,6 +491,11 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fp-opening { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: var(--t-2)/1.5 var(--f-you); color: var(--ink-soft); }
 .fp-in { display: block; margin-top: calc(3 * var(--u)); font: var(--t-1)/1.6 var(--f-label); color: var(--ink-soft); }
 .fp > .mbt { margin-left: calc(116 * var(--u)); }
+.fp-files, .fp-prints { margin: 0 0 var(--s-5) calc(116 * var(--u)); max-width: calc(620 * var(--u)); } .fp-row ~ :is(.fp-files, .fp-prints) { margin-top: var(--s-6); }
+.fp-file { display: block; width: fit-content; max-width: 100%; padding: var(--s-1) 0; overflow-wrap: anywhere; font: 400 var(--t-3)/1.4 var(--f-you); color: inherit; text-decoration: none; } .fp-file:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.fp-prints { --high: calc(136 * var(--u)); display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-2); } .fp-prints::after { content: ''; flex: 1000 1 0; } /* the last row is not drawn out */
+.fp-print { flex: var(--r) 1 calc(var(--r) * var(--high)); max-width: calc(var(--r) * var(--high) * 1.6); min-width: 0; aspect-ratio: var(--r); overflow: hidden; background: color-mix(in srgb, var(--ink) 5%, transparent); font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); overflow-wrap: anywhere; text-decoration: none; }
+.fp-print img { display: block; box-sizing: border-box; width: 100%; height: 100%; object-fit: cover; border: 1px solid var(--rule); } .fp-print:hover img { border-color: var(--ink-soft); }
 .fp > .mbt:not(.main) { margin-left: calc(116 * var(--u) - var(--s-3)); }
 
 /* ---------- moving in ---------- */
