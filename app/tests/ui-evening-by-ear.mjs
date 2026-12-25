@@ -84,8 +84,9 @@ await check('the library and a book: found, opened and read by ear', async () =>
   await rest();
   await press('Enter', /Reader · Phaedrus/, /Reader · Phaedrus/);
   // With motion on the page slides, and where you are is said once it has come to rest: that takes its own time.
-  await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {}))).then(() => {})); await page.waitForTimeout(900); // letters that come during the slide set the page anew, and it stays where it was
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // Letters that come meanwhile set the page anew where it was, so first none have come for a while.
+  await page.evaluate(() => new Promise((done) => { let last = Date.now(); document.fonts.addEventListener('loadingdone', () => { last = Date.now(); }); const look = () => { if (document.fonts.status === 'loaded' && Date.now() - last > 1500) done(); else setTimeout(look, 50); }; look(); }));
   const from = await page.locator('.read-n').textContent(), turned = await press('Space', /Page \d+ of \d+/, /Page \d+ of/, true);
   await page.waitForTimeout(900);
   const now = await page.locator('.read-n').textContent();
