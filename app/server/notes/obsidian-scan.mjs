@@ -11,13 +11,13 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { parseMarkdown } from './markdown.mjs';
+import { placeAmongNotes } from './safe-names.mjs';
 import {
   classifyExtension,
   notesRootDir,
 } from './index-db.mjs';
 import { templateFileName } from './templates.mjs';
 import { agesOf } from './vault-look.mjs';
-import { placeAmongNotes } from './safe-names.mjs';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
 const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];

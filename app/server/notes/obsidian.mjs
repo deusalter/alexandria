@@ -875,11 +875,11 @@ export async function importObsidianVault(
     } catch {}
 
     const { files: discoveredFiles, skipped } = await walkVaultReadOnly(resolvedVault);
-    placeAmongNotes(discoveredFiles, vaultEntry.files);
     const totalWork = discoveredFiles.length;
     const totalDiscovered = totalWork + skipped.length;
     runState.total = totalWork;
 
+    placeAmongNotes(discoveredFiles, vaultEntry.files);
     const resolveChoice = buildChoiceResolver(effectiveChoices);
 
     await appendManifestJournal(archiveDir, {
