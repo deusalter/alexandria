@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { captureArchiveSnapshot, getHistoryDay, listHistoryDays, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, getHistoryDay, listHistoryDays, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { nameOfCopyBefore, nameOfPage, withNames } from '../server/history/page-names.mjs';
@@ -82,6 +82,28 @@ try {
     const cut = await nameOfCopyBefore(dir, '2026-12-11', `memory/notes/${long}.md`);
     assert.ok(cut.length <= 120 && cut.endsWith('… came back from 11 December 2026'), cut);
     assert.equal(await nameOfCopyBefore(dir, '2026-12-11', null, { undo: true }), 'Before going back was undone');
+  });
+  await check('a day kept before a page came back does not say its name once the page is forgotten', async () => {
+    const said = async () => (await listHistoryDays(dir)).days.map((d) => d.name).filter(Boolean).sort();
+    const days = () => fs.readdirSync(at('history/days')).map((f) => fs.readFileSync(at(`history/days/${f}`), 'utf8')).join('\n');
+    const was = await said();
+    assert.ok(was.includes('Before 9 December 2026 came back from 11 December 2026') && was.includes('Before Keepers came back from 11 December 2026'), was.join(' / '));
+    // Two that an earlier version of the app kept: of the same page, and of one that is not forgotten.
+    const some = fs.readdirSync(at('history/days')).map((f) => JSON.parse(fs.readFileSync(at(`history/days/${f}`), 'utf8'))).find((d) => d.name?.startsWith('Before Keepers'));
+    const { namedAfter, ...plain } = some;
+    put('history/days/2026-12-11T01-00-00Z-old.json', { ...plain, id: '2026-12-11T01-00-00Z-old', name: 'Before restoring Keepers.md (2026-12-10)' });
+    put('history/days/2026-12-11T02-00-00Z-old.json', { ...plain, id: '2026-12-11T02-00-00Z-old', name: 'Before restoring 2026-12-09.md (2026-12-10)' });
+    const long = `${'Salt and rope '.repeat(9)}.md`, one = plain.files.find((f) => f.path === 'memory/yours/2026-12-09.md');
+    put('history/days/2026-12-11T02-30-00Z-old.json', { ...plain, id: '2026-12-11T02-30-00Z-old', name: `Before restoring ${long} (2026-12-10)`.slice(0, 120), files: [...plain.files, { ...one, path: `memory/notes/${long}` }] });
+    put('history/days/2026-12-11T02-40-00Z-old.json', { ...plain, id: '2026-12-11T02-40-00Z-old', name: 'Before restoring archive to 2026-12-10' });
+    await forgetHistoryPaths(dir, { relPath: 'memory/notes/Bar/Keepers.md' });
+    assert.deepEqual(await said(), [...was.map((n) => (n.startsWith('Before Keepers') ? 'Before a page came back from 11 December 2026' : n)), 'Before a page came back', 'Before restoring 2026-12-09.md (2026-12-10)', `Before restoring ${long}`.slice(0, 120), 'Before restoring archive to 2026-12-10'].sort());
+    assert.ok(!days().includes('Keepers'));
+    // One that comes only now, from another computer.
+    put('history/days/2026-12-11T03-00-00Z-far.json', { ...some, id: '2026-12-11T03-00-00Z-far' });
+    assert.ok(!(await said()).some((n) => n.includes('Keepers')));
+    // The page may be made anew: what comes back of it then has its name again.
+    assert.equal(await nameOfCopyBefore(dir, '2026-12-11', 'memory/notes/Bar/Keepers.md'), 'Before Keepers came back from 11 December 2026');
   });
 } finally { closeAllNoteIndexes(); fs.rmSync(dir, { recursive: true, force: true }); }
 console.log(`failed: ${failed}`);

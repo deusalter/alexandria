@@ -891,6 +891,19 @@ const namePrint = { exact: (p) => sha256Buf(Buffer.from(normalizePosix(p), 'utf8
 const pagePrint = (p) => (foldCase ? namePrint.any(p) : namePrint.exact(p));
 const pagePrints = (p) => [namePrint.exact(p), namePrint.any(p)];
 
+/**
+ * What a day is called that was kept before one page came back, when that page `isGone`; else null. An earlier version of the
+ * app wrote only the name of the file: no page that is left in `files` has it then.
+ */
+function nameWithout(m, files, isGone) {
+  if (typeof m.name !== 'string') return null;
+  const day = / came back( from \d{1,2} [A-Z][a-z]+ \d{4})?$/.exec(m.name);
+  if (m.namedAfter) return isGone(m.namedAfter) ? `Before a page came back${day?.[1] || ''}` : null;
+  const file = /^Before restoring (?!archive to \d)(.+)$/.exec(m.name)?.[1];
+  const has = (f) => { const its = `${path.posix.basename(f.path)} (`; return file.startsWith(its) || (m.name.length >= 119 && its.startsWith(file)); }; // it was cut at 120
+  return file && !files.some(has) ? 'Before a page came back' : null;
+}
+
 /** A day without some pages: { day, objs, entries }, or null when it has none of them. */
 function withoutPages(m, isGone) {
   const files = m.files.filter((f) => !isGone(f.path));
@@ -902,11 +915,13 @@ function withoutPages(m, isGone) {
     named[key] = m[key].filter((x) => x && !isGone(x.path ?? x));
     if (named[key].length !== m[key].length) unnamed = true;
   }
-  const entries = m.files.length - files.length;
-  if (!entries && !unnamed) return null;
+  const entries = m.files.length - files.length, name = nameWithout(m, files, isGone);
+  if (!entries && !unnamed && !name) return null;
   const { counts, totalBytes } = computeSnapshotCounts(files);
   const objs = m.files.filter((f) => f.obj && isGone(f.path)).map((f) => f.obj);
-  return { day: { ...m, counts, totalBytes, ...named, files }, objs, entries };
+  const day = { ...m, counts, totalBytes, ...named, files };
+  if (name) Object.assign(day, { name, namedAfter: undefined }); // what is undefined is not written
+  return { day, objs, entries };
 }
 
 /**
@@ -1117,6 +1132,7 @@ export async function captureArchiveSnapshotUnlocked(
   archiveDir,
   {
     name = null,
+    namedAfter = null, // the page that `name` speaks of
     auto = false,
     checkpoint = false,
     day = null,
@@ -1255,6 +1271,7 @@ export async function captureArchiveSnapshotUnlocked(
     day: dayStr,
     at: atDate.toISOString(),
     name: cleanName,
+    ...(cleanName && namedAfter ? { namedAfter } : {}),
     auto: Boolean(auto && !cleanName && !checkpoint),
     machineTag: tag,
     counts,
@@ -2455,6 +2472,7 @@ async function restorePageVersionUnlocked(
     const { nameOfCopyBefore } = await import('./page-names.mjs');
     const cp = await captureArchiveSnapshotUnlocked(base, {
       name: await nameOfCopyBefore(base, loaded.meta.day, resolvedPath),
+      namedAfter: resolvedPath,
       checkpoint: true,
       prune: false,
     });
