@@ -1157,7 +1157,7 @@ html[data-theme=engine][data-light=night] .pe-wheel .w-hx {
 html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }
 
 /* The blank sheet lies on the wheel, whole, and what stands beside it can be read */
-html[data-theme=engine] .blank-table { isolation: isolate; } html[data-theme=engine] .blank-sheet .furniture { z-index: -1; } html[data-theme=engine] .blank-sheet .pe-wheel :is(.w-ground, .w-ap-rule, .w-ap-hair, .w-ap-hx) { display: none; } html[data-theme=engine] .blank-beside { background: var(--ground); box-shadow: 0 0 calc(10 * var(--u)) calc(14 * var(--u)) var(--ground); }
+html[data-theme=engine] .blank-table { isolation: isolate; } html[data-theme=engine] .blank-sheet .furniture { z-index: -1; } html[data-theme=engine] .blank-sheet .pe-wheel :is(.w-leaf, .w-ground, .w-ap-rule, .w-ap-hair, .w-ap-hx) { display: none; } html[data-theme=engine] .blank-beside { background: var(--ground); box-shadow: 0 0 calc(10 * var(--u)) calc(14 * var(--u)) var(--ground); }
 
 /* People: one plate as wide as the lines on it, without the wheel */
 html[data-theme=engine] .writing-page.names .pe-wheel-wrap { display: none; }
