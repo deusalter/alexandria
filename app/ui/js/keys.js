@@ -31,7 +31,7 @@ const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pendin
 
 // A number brought you to a place that puts the caret into your words. Another number pressed next, before anything else,
 // goes on from there as it would from anywhere, and is not written down.
-let since = 9; // how many keys ago that was
+let since = 0; // how many keys ago that was. The app itself may open at such a place
 addEventListener('keydown', () => { since++; }, true);
 addEventListener('pointerdown', () => { since = 9; }, true);
 
@@ -57,7 +57,7 @@ document.addEventListener('keydown', e => {
   // The open place sees every key first, unless something lies over it.
   if (state.place?.key && !searching() && state.place.key(e)) { e.preventDefault(); return; }
   const name = keyName(e), held = typing(e) ? heldKey(e) : /^(Ctrl|Alt) /.test(name); // a Mac's Option in a field is writing
-  const number = /^[0-7]$/.test(name), onward = number && since === 1 && typing(e);
+  const number = /^[0-6]$/.test(name), onward = number && since === 1 && typing(e);
   if (typing(e) && !held && !onward) { if (name === 'Esc') { if (arrangeOpen()) closeArrange(); else e.target.blur(); } return; } // the card stands beside what you write, and your caret stays there
   const burst = !held && !onward && name !== '/' && typingBurst(e); // Search takes what is typed after its key
   if (name === 'U') { if (!e.repeat) hand.untouched(true); e.preventDefault(); return; } // it does something only while you hold it, so it needs no guard against typing
