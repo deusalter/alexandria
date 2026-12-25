@@ -1197,15 +1197,6 @@ export function validateDirectives(list, options = {}) {
 
     // 7. Validate each key in d.params.
     const rawParams = isPlainObject(d.params) ? Object.assign({}, d.params) : {};
-    if (
-      isShell &&
-      verb === 'list.arrange' &&
-      isPlainObject(cleanTarget) &&
-      cleanTarget.surface === 'agent-memory' &&
-      rawParams.agent === 'claude-code'
-    ) {
-      rawParams.agent = 'claude';
-    }
 
     const incomingKeys = Object.keys(rawParams);
     const cleanParams = {};
@@ -1290,7 +1281,9 @@ export function validateDirectives(list, options = {}) {
     // 8. Check required params and prevent empty no-op directives when all params were removed.
     let missingRequired = false;
     for (const [pk, pSpec] of Object.entries(activeParams)) {
-      if (isPlainObject(pSpec) && pSpec.required && !(pk in cleanParams)) {
+      // mustHold: it can be left out, but nothing is done instead when it is given and wrong.
+      const needed = isPlainObject(pSpec) && (pSpec.required || (pSpec.mustHold && refusedParamKeys.has(pk)));
+      if (needed && !(pk in cleanParams)) {
         missingRequired = true;
         if (!refusedParamKeys.has(pk)) {
           refused.push({

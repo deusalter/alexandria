@@ -4,7 +4,7 @@ import { A, api, refresh } from './archive.js';
 import { afterYou, emit, pressing } from './bus.js';
 import { h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
-import { count, toast } from './pieces.js';
+import { announce, count, toast } from './pieces.js';
 import { go, redraw, replace } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -56,6 +56,7 @@ function withoutSavedPageFrames(files) {
 // ---------- the queue ----------
 const queue = new Map();  // id → { id, filename, state, same, error }, as the server says
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
+const heard = new Set();  // ids of all that were ever heard of
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
 const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, names: 0, named: 0, noted: 0, removed: 0, works: new Set() });
@@ -82,6 +83,7 @@ const awaited = () => (allAway() && allAway() >= waiting() ? cannotBeFound(away)
 function hearAway(list) { const had = away.length; away = list || []; tell(); if (!had && !line && awaited()) toast(awaited(), 6000); }
 
 function hear(item) {
+  heard.add(item.id);
   if (over.has(item.id)) return;
   if (item.state === 'done' || item.state === 'cancelled') {
     queue.delete(item.id); over.add(item.id); api('POST', '/api/import/' + item.id, { action: 'dismiss' }).catch(() => {});
@@ -103,6 +105,13 @@ function hear(item) {
   } else queue.set(item.id, item);
   tell(); settle();
 }
+const letGo = id => { over.add(id); queue.delete(id); tell(); settle(); };
+/** What the server answers to one that was sent. It can come after the queue has told of it, and of its end when you
+    pressed Stop: then it says nothing new. One that comes only now is let go too. */
+function sent(item) {
+  if (!heard.has(item.id)) hear(item);
+  if (stopped) api('POST', '/api/import/' + item.id, { action: 'cancel' }).catch(e => { if (e.status === 404) letGo(item.id); });
+}
 /** The queue tells us how it goes on for as long as something is in it. */
 function listen() {
   if (events) return;
@@ -111,7 +120,7 @@ function listen() {
     if (kind === 'snapshot') { const there = new Set(said.items.map(x => x.id)); for (const [id, x] of queue) if (!there.has(id) && !x.file) queue.delete(id); said.items.forEach(hear); hearAway(said.away); settle(); }
     else if (kind === 'item') hear(said.item);
     else if (kind === 'away') hearAway(said.away);
-    else if (kind === 'removed') { queue.delete(said.id); tell(); settle(); }
+    else if (kind === 'removed') letGo(said.id);
   });
 }
 /** The books that have come stand on the shelf within a moment, but not one redrawing for each. */
@@ -180,6 +189,7 @@ function settle() {
     const hlNote = highlightsLine(heard), wait = heard.waiting || marks.waiting;
     const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, marksLine(marks), (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : marks.moved ? { label: 'Step back', run: () => marksGo(marks.works, 'back') } : null);
+    else if (!elsewhere && (n || left)) announce([n && `${count(n, 'book')} added.`, left && `${left} not added.`].filter(Boolean).join(' '));   // seen on the shelf, and heard
     tell();
   }, 200);
 }
@@ -188,12 +198,11 @@ async function send() {
   if (onWay) return;
   listen();
   while ((onWay = sending.shift() || null)) {
-    const { file, into } = onWay; let id = '';
+    const { file, into } = onWay;
     try {
       const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream' } });
-      id = item.id; if (!queue.has(id)) hear(item);
+      sent(item);
     } catch (e) { queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, file, into }); }
-    if (stopped && id) api('POST', '/api/import/' + id, { action: 'cancel' }).catch(() => {});
     tell();
   }
   settle();
@@ -204,18 +213,19 @@ export function add(files) {
   if (!files.length) return;
   if (!waiting()) newly = true;
   stopped = false; sending.push(...files); tell(); send();
-  if (!line) toast(files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…');
+  const said = files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…';
+  if (line) announce(said); else toast(said);   // the line above the shelf shows it, and says nothing by itself
 }
 export async function addUrl(rawUrl) {
   let url = String(rawUrl || '').trim();
   if (!url) return;
-  if (!/[a-z][a-z0-9+.-]*:/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
+  if (!/^(?:[a-z][a-z0-9+-]*:|[a-z][a-z0-9+.-]*:\/\/)/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
   if (!waiting()) newly = true;
   stopped = false;
   listen();
   try {
     const { item } = await api('POST', '/api/import/url', { url });
-    if (item && !queue.has(item.id)) hear(item);
+    if (item) sent(item);
   } catch (e) {
     queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: url, state: 'failed', error: e.message, url });
     tell();
@@ -256,7 +266,8 @@ export function addFrom(onUrl) {
   const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
   const open = () => openMenu(word, [
     { label: 'A folder', act: () => many.click() },
-    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
+    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) },
+    ...(state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), null,
     marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'), null,
     { label: 'A web page', act: () => onUrl(word) },
   ], { label: 'Add from' });

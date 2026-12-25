@@ -1052,7 +1052,8 @@ function buildManuscriptTitlePage(ms, options, paper, way) {
   }
 
   // Push title down roughly halfway down the page.
-  body.push(renderParagraph(renderTextRun(ms.title.toUpperCase()), {
+  // Set in capitals, not typed in them: a title you retype here comes back as you wrote it.
+  body.push(renderParagraph(renderTextRun(ms.title, { caps: true }), {
     pStyle: 'Title',
     spacing: { before: 4320, after: 120, line: 480 },
     jc: 'center',

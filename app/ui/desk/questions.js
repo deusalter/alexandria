@@ -1,7 +1,9 @@
-// The questions behind a piece of writing. A question has claims; a claim stands across the page, with what speaks for it
-// and what speaks against it in two columns of the same width, so that an empty one is seen as well as a full one.
+// The questions behind a piece of writing. A question has claims; a claim stands in the middle of the page and is weighed:
+// what speaks for it hangs at one end of a beam, what speaks against it at the other, so that an empty end is seen too.
 // Kept as the research notes of the piece: scholar/projects/<id>/notes/<note>.md, one file for each.
+import { afterYou, onFiles } from '../js/bus.js';
 import { h } from '../js/dom.js';
+import { hang, small } from './scale.js';
 import { inBook, makeTable } from './table.js';
 
 const SIDES = [['supports', 'For'], ['contradicts', 'Against']];
@@ -34,9 +36,15 @@ const queues = new Map(), unsent = new Map(), refused = new Set(), tries = new M
 export async function makeQuestions(o) {
   const base = '/api/scholar/projects'; let scopeId = o.ms?.id || o.projectId || 'research';
   const placeOf = (p) => p.manuscriptId || p.id;
-  let project = null, others = [], notes = [], sources = null, open = memory.get(scopeId) || {}, gone = null, dead = false, drawing = false, lost = unsent.get(scopeId) || new Map(); unsent.set(scopeId, lost);
+  let project = null, others = [], notes = [], sources = null, open = memory.get(scopeId) || {}, gone = null, dead = false, drawing = false, lost;
   // Opened by its piece or by itself, these are the same questions: where you were in them, and what still waits, is one thing.
-  function settleAt(own) { if (own === scopeId) return; const from = scopeId, waiting = lost; queues.set(own, Promise.all([queues.get(own), queues.get(from)])); scopeId = own; lost = unsent.get(own) || new Map(); unsent.set(own, lost); for (const [k, v] of waiting) { lost.set(k, v); if (refused.delete(from + ' ' + k)) refused.add(mine(k)); } waiting.clear(); }
+  // Words that wait belong to the project they were written in: another one can have a note of the same number.
+  const unsentOf = (scope, id) => { const k = scope + ' ' + id; if (!unsent.has(k)) unsent.set(k, new Map()); return unsent.get(k); };
+  function own(p) {
+    const from = scopeId, before = unsentOf(from, ''), to = p ? placeOf(p) : from; if (to !== from) { queues.set(to, Promise.all([queues.get(to), queues.get(from)])); scopeId = to; }
+    lost = unsentOf(to, p?.id || ''); if (p) { for (const [k, v] of before) { if (!lost.has(k)) lost.set(k, v); if (refused.delete(from + ' ' + k)) refused.add(mine(k)); } before.clear(); }
+  }
+  own(null);
   const heading = () => o.ms?.title || project?.title || 'Research';
   const otherHref = (p) => '#questions/' + encodeURIComponent((p.manuscriptId && o.draftTitle?.(p.manuscriptId)) ? p.manuscriptId : p.id);
   const otherLinks = () => others.length
@@ -45,33 +53,49 @@ export async function makeQuestions(o) {
   const side = h('aside', { class: 'ask-side', 'aria-label': 'Questions' }), list = h('div', { class: 'ask-scroll' }), main = h('div', { class: 'ask-main scroller' }), say = h('p', { class: 'ask-say', role: 'status' }), root = h('div', { class: 'page asking even' }, side, main); o.host.append(root);
   const url = (id = '') => `${base}/${encodeURIComponent(project.id)}/notes${id ? '/' + encodeURIComponent(id) : ''}`;
   // One after another, so that what you write is kept in the order you wrote it, also when the page is drawn anew meanwhile.
-  const run = (what) => { const next = (queues.get(scopeId) || Promise.resolve()).then(what); queues.set(scopeId, next.catch(() => {})); return next.then((x) => { hush(); return x; }, (e) => { if (!dead) tell('It could not be kept. ' + e.message); throw e; }); };
+  let underWay = 0; // how much of what you did is still on its way there, also from a line that is not on the page any more
+  const run = (what) => { underWay++; const at = project?.id, next = (queues.get(scopeId) || Promise.resolve()).then(async () => { try { if (at && project?.id !== at) throw new Error('These questions are not here any more.'); return await what(); } finally { underWay--; } }); queues.set(scopeId, next.catch(() => {})); return next.then((x) => { hush(); return x; }, (e) => { if (!dead) tell('It could not be kept. ' + e.message); throw e; }); };
   // Undo stands beside whatever is said, until you write something new. While you press it, it stays, and does what it says.
+  // What was taken away before it waits behind it, the last first.
+  const behind = (x) => { let b = x?.before; while (b?.done) b = b.before; return b || null; };
   let said = 0; const hush = () => { const at = said, now = () => { if (!dead && at === said) tell(); }; if (down) down.then(now); else now(); };
   const tell = (text = '') => { said++; const back = gone; say.replaceChildren((text || (gone ? 'Taken away' : '')) + (gone ? ' ' : ''), gone ? h('button', { type: 'button', class: 'word', onclick: () => undo(back) }, 'Undo') : ''); };
   // The name of a book that is not in the Library is asked for once, when a passage of it stands here.
-  const named = async () => { if (notes.some((n) => (n.links || []).some((l) => l.sourceId && !l.workId && !l.textId && !sources?.has(l.sourceId)))) sources = new Map((await o.api('GET', '/api/sources').catch(() => [])).map((s) => [s.id, s.title])); };
-  const add = (note) => { gone = null; return run(async () => { if (!project) { project = (await o.api('POST', base, o.ms ? { title: o.ms.title, manuscriptId: o.ms.id } : { title: 'Research' })).project; settleAt(placeOf(project)); } const made = (await o.api('POST', url(), note)).note; notes.push(made); return made; }); };
-  const change = (n, patch) => { gone = null; return run(async () => { const now = (await o.api('PATCH', url(n.id), patch)).note; notes = notes.map((x) => x.id === n.id ? now : x); }); };
+  const named = async (all = notes) => { if (all.some((n) => (n.links || []).some((l) => l.sourceId && !l.workId && !l.textId && !sources?.has(l.sourceId)))) sources = new Map((await o.api('GET', '/api/sources').catch(() => [])).map((s) => [s.id, s.title])); };
+  // The whole project was taken away elsewhere while you wrote in it: it is there again, with what your words stand under.
+  const post = async (note) => {
+    try { return (await o.api('POST', url(), note)).note; }
+    catch (e) {
+      if (e.status !== 404) throw e; const { id, title, description, manuscriptId } = project, up = [], above = (x) => notes.find((y) => y.id === x.parentId); for (let p = above(note); p && !up.includes(p); p = above(p)) up.unshift(p);
+      await o.api('POST', base, { id, title, description, manuscriptId }); for (const x of up) await o.api('POST', url(), whole(x)); return (await o.api('POST', url(), note)).note;
+    }
+  };
+  const add = (note) => { gone = null; return run(async () => { if (!project) { project = (await o.api('POST', base, o.ms ? { title: o.ms.title, manuscriptId: o.ms.id } : { title: 'Research' })).project; own(project); } const made = await post(note); notes.push(made); return made; }); };
+  const change = (n, patch) => { gone = null; return run(async () => {
+    let now; try { now = (await o.api('PATCH', url(n.id), patch)).note; }
+    catch (e) { const x = notes.find((y) => y.id === n.id); if (e.status !== 404 || !x) throw e; /* taken away elsewhere while you wrote in it: it is there again, with your words */ now = await post({ ...whole(x), ...patch }); }
+    notes = notes.map((x) => x.id === n.id ? now : x);
+  }); };
+  const whole = ({ id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds }) => ({ id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds });
   // Taking away a question takes what stands under it, and Undo brings all of it back; so it does a note you emptied.
   const under = (id, seen = new Set([id])) => notes.filter((n) => n.parentId === id && !seen.has(n.id)).flatMap((n) => { seen.add(n.id); return [n, ...under(n.id, seen)]; });
   const offer = (text) => { tell(text); say.querySelector('button')?.focus(); };
   async function remove(n) {
     const was = { ...open }, taken = []; let failed = '';
     try { await run(async () => { for (const { id } of [n, ...under(n.id)].reverse()) { const x = notes.find((y) => y.id === id); /* as it is now: you may have written in it on the way to Remove */ if (!x) continue; await o.api('DELETE', url(id)); notes = notes.filter((y) => y.id !== id); noting.delete(id); taken.unshift(x); } }); } catch (e) { failed = 'Not all of it could be taken away. ' + e.message; if (!dead && !taken.length) tell('It could not be taken away. ' + e.message); }
-    if (dead || !taken.length) return; gone = { all: taken, was }; draw(); offer(failed);
+    if (dead || !taken.length) return; gone = { all: taken, was, before: gone }; draw(); offer(failed);
   }
   async function undo(back) {
     if (back.busy || back.done) return; gone ||= back; /* leaving a line to press it may have taken away something else */ back.busy = true; let failed = '';
-    try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } while (back.all?.length) { const { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds } = back.all[0]; notes.push((await o.api('POST', url(), { id, kind, title, body, links, tags, status, proposedBy, proposedTitle, parentId, relatedIds })).note); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
-    back.busy = false; if (dead) return; if (failed) { gone = back; draw(); offer(failed); return; } back.done = true; if (gone === back) gone = null; tell(); open = back.was; draw(); if (back.note && document.activeElement === document.body) root.querySelector(`[data-key="evidence:${CSS.escape(back.note.id)}"]`)?.focus();
+    try { await run(async () => { if (back.note) { const there = notes.find((x) => x.id === back.note.id); if (there && !bare(there)) throw new Error('There is a new note in its place.'); const now = (await o.api('PATCH', url(back.note.id), { title: back.note.title })).note; notes = notes.map((x) => x.id === now.id ? now : x); } while (back.all?.length) { notes.push(await post(whole(back.all[0]))); back.all.shift(); } }); } catch (e) { failed = 'It could not be brought back. ' + e.message; }
+    back.busy = false; if (dead) return; if (failed) { gone = back; draw(); offer(failed); return; } back.done = true; if (gone === back) gone = behind(back); tell(); open = back.was; draw(); if (document.activeElement === document.body) (back.note ? root.querySelector(`[data-key="evidence:${CSS.escape(back.note.id)}"]`) : list.querySelector('.on'))?.focus();
   }
 
   // Words that could not be kept wait for their line to be on the page again.
   // A line that has them again keeps them until they are kept, or the page goes: then they wait anew.
   const going = new WeakSet(), wait = () => { for (const t of root.querySelectorAll('textarea[data-key]')) { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v && v !== t.defaultValue && !going.has(t)) lost.set(t.dataset.key, v); } };
   const mine = (key) => scopeId + ' ' + key;
-  const hold = (t, v) => { refused.add(mine(t.dataset.key)); if (dead || !t.isConnected) lost.set(t.dataset.key, v); };
+  const hold = (t, v, its) => { refused.add(mine(t.dataset.key)); if (dead || !t.isConnected) (its || lost).set(t.dataset.key, v); };
 
   // A title on its way to be kept is what every line and list says, until the archive has it, or will not have it.
   const writing = new Map(), called = (n) => writing.get(n.id) ?? n.title, has = (n) => { const x = { ...n, ...notes.find((y) => y.id === n.id) }; x.title = called(x); return bare(x) ? '' : x.title; };
@@ -83,12 +107,12 @@ export async function makeQuestions(o) {
     const line = () => root.querySelector(`textarea[data-key="${CSS.escape(k)}"]`), settle = () => { writing.delete(n.id); const l = line(); if (l) { const v = l.value; l.defaultValue = was(); l.value = v; } };
     const keep = () => {
       const v = t.value.replace(/\s*\n\s*/g, ' ').trim(), old = was(); if (v === old || !n.id) return; if (!v && !quote) { t.value = old; return; }
-      const there = { ...open }, key = mine(k), nth = (tries.get(key) || 0) + 1, last = () => tries.get(key) === nth; tries.set(key, nth); writing.set(n.id, v || quote); refused.delete(key); lost.delete(k); going.add(t); after?.(v);
+      const before = v ? null : gone, there = { ...open }, its = lost, key = mine(k), nth = (tries.get(key) || 0) + 1, last = () => tries.get(key) === nth; tries.set(key, nth); writing.set(n.id, v || quote); refused.delete(key); its.delete(k); going.add(t); after?.(v);
       // What comes back for words you have changed again since says nothing any more.
       change(n, { title: v || quote }).finally(() => going.delete(t)).then(() => {
-        if (lost.get(k) === v) lost.delete(k); if (!last()) return; settle(); after?.(v); if (v) return;
-        noting[line() === document.activeElement ? 'add' : 'delete'](n.id); /* you may be in it again, writing another */ gone = { note: { id: n.id, title: old }, was: there }; const nowhere = document.activeElement === document.body; again('', () => false).then(() => { if (dead) return; tell(); if (nowhere) say.querySelector('button')?.focus(); });
-      }, () => { if (!last()) return; settle(); if (v) { refused.add(key); if (dead || !line()) lost.set(k, v); } if (dead) return; after?.(was()); if (v) return; const l = line(); if (!l) return; /* a note that could not go is there as it was */ if (!l.value.trim()) l.value = was(); if (document.activeElement === document.body) { l.focus(); l.setSelectionRange(l.value.length, l.value.length); } });
+        if (its.get(k) === v) its.delete(k); if (!last()) return; settle(); after?.(v); if (v) return;
+        noting[line() === document.activeElement ? 'add' : 'delete'](n.id); /* you may be in it again, writing another */ gone = { note: { id: n.id, title: old }, was: there, before: gone || before }; const nowhere = document.activeElement === document.body; again('', () => false).then(() => { if (dead) return; tell(); if (nowhere) say.querySelector('button')?.focus(); });
+      }, (e) => { if (!last()) return; settle(); if (v) { refused.add(key); if (dead || !line()) its.set(k, v); } if (dead) return; after?.(was()); if (v) return; if (its.get(k) === '') its.delete(k); if (before && !gone) { gone = before; tell('It could not be kept. ' + e.message); } const l = line(); if (!l) return; /* a note that could not go is there as it was */ if (!l.value.trim()) l.value = was(); if (document.activeElement === document.body) { l.focus(); l.setSelectionRange(l.value.length, l.value.length); } });
     };
     t.addEventListener('blur', () => { if (!drawing) keep(); }); t.readOnly = !n.id;
     // Enter goes on to the next line, Esc puts the words back as they were, and pressed again goes to their place in the list. A note left empty goes away, and says itself where you are then.
@@ -106,8 +130,8 @@ export async function makeQuestions(o) {
     if (lost.has(keyOf(n))) noting.add(n.id); const open = noting.has(n.id); button.hidden = open; return { button, field: open ? write() : null };
   }
   function field(name, make, cls = '') {
-    const t = h('textarea', { class: 'ask-words ask-new ' + cls, rows: 1, 'aria-label': name, placeholder: name, spellcheck: 'true', 'data-key': [cls.trim(), open.q, open.c].join(':') }); let busy = false;
-    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; refused.delete(mine(t.dataset.key)); going.add(t); t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v); } busy = false; going.delete(t); };
+    const t = h('textarea', { class: 'ask-words ask-new ' + cls, rows: 1, 'aria-label': name, placeholder: name, spellcheck: 'true', 'data-key': /^new-question/.test(cls) ? 'new-question' : [cls.trim(), open.q, open.c].join(':') }); let busy = false;
+    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; const its = project && lost; refused.delete(mine(t.dataset.key)); going.add(t); t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v, its); } busy = false; going.delete(t); };
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(true); } else if (e.key === 'Escape' && t.value) { e.preventDefault(); e.stopPropagation(); t.value = ''; } }); t.addEventListener('blur', () => { if (!drawing) done(false); }); return t;
   }
   // Not while the mouse is down: what you are pressing would be gone before you let go.
@@ -123,24 +147,45 @@ export async function makeQuestions(o) {
   const choose = (to) => { open = to; memory.set(scopeId, to); };
   const goto = (q, c, focus = true) => { choose({ q: q.id, c: c?.id ?? null }); draw(); if (focus) side.querySelector('.on')?.focus(); };
 
-  // How a claim stands: what is for it goes left from the middle, what is against it goes right.
-  const balance = (c, most) => { const a = kept(c.supports).length, b = kept(c.contradicts).length; return !a && !b ? null : h('span', { class: 'ask-scale', role: 'img', 'aria-label': `${a} for, ${b} against` }, h('i', { style: { width: a / most * 50 + '%' } }), h('b', { style: { width: b / most * 50 + '%' } })); };
+  // How a claim stands, beside it under its question: what is for it hangs at the left, what is against it at the right.
+  const balance = (c) => { const a = kept(c.supports).length, b = kept(c.contradicts).length; return h('span', { class: 'ask-hangs', ...(a || b ? { role: 'img', 'aria-label': `${a} for, ${b} against` } : {}) }, small(a, b, o)); };
   function evidence(n, name) {
     const from = (n.links || []).filter((l) => l.textId || l.workId || l.sourceId), l = from[0], book = l && (l.textId && o.bookOf(l.textId) || l.workId && o.bookOf(l.workId) || sources?.get(l.sourceId)), where = book + (l?.page ? ', ' + l.page : '');
-    const waits = n.status === 'proposed', note = bare(n) && !waits ? noted(n) : null; return h('li', { class: 'ask-one' + (waits ? ' waits' : ''), 'data-agent': n.proposedBy, 'data-one': n.id }, note ? note.field : bare(n) ? null : waits ? h('p', { class: 'ask-body' }, n.title) : words(n, '', name), l?.quote ? h('blockquote', null, l.quote) : null, n.body.trim() ? h('p', { class: 'ask-body' }, n.body.trim()) : null, h('div', { class: 'ask-foot' }, !book ? null : l.textId || l.workId ? h('a', { href: l.textId ? inBook(l) : '#library' }, where) : h('span', null, where), n.proposedBy ? h('b', null, o.agentName(n.proposedBy)) : null, waits ? h('span', { class: 'ask-take' }, h('button', { type: 'button', class: 'word', onclick: async () => { try { await change(n, { status: 'verified' }); } catch { return; } again('.ask-side .on', () => true); } }, 'Take'), h('button', { type: 'button', class: 'word', onclick: () => remove(n) }, 'Leave')) : [note?.button, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(n) }, 'Remove')]));
+    const waits = n.status === 'proposed', note = bare(n) && !waits ? noted(n) : null; return h('li', { class: 'ask-one' + (waits ? ' waits' : ''), 'data-agent': n.proposedBy, 'data-one': n.id }, note ? note.field : bare(n) ? null : waits ? h('p', { class: 'ask-body' }, n.title) : words(n, '', name), l?.quote ? h('blockquote', null, l.quote) : null, n.body.trim() ? h('p', { class: 'ask-body' }, n.body.trim()) : null, h('div', { class: 'ask-foot' }, !book ? null : l.textId || l.workId ? h('a', { href: l.textId ? inBook(l) : '#library' }, where) : h('span', null, where), n.proposedBy ? h('b', null, o.agentName(n.proposedBy)) : null, waits ? h('span', { class: 'ask-take' }, h('button', { type: 'button', class: 'word', onclick: async () => { try { await change(n, { status: 'verified' }); } catch { return; } again('.ask-side .on', () => true); } }, 'Take'), h('button', { type: 'button', class: 'word', onclick: () => remove(n) }, 'Leave')) : h('span', { class: 'ask-do' }, note?.button, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(n) }, 'Remove'))));
   }
+  // Something else wrote among these notes. They are drawn as they are now, but nothing you are writing in goes meanwhile.
+  let waiting = false;
+  const lacks = (now, other) => {
+    if (other) return writing.size > 0 || [...root.querySelectorAll('textarea')].some((t) => t === document.activeElement || t.value !== t.defaultValue);
+    const there = new Set(now.map((n) => n.id)), went = (id) => notes.some((n) => n.id === id) && !there.has(id), used = [...root.querySelectorAll('textarea[data-key]')].filter((t) => !t.readOnly && (t === document.activeElement || t.value !== t.defaultValue));
+    return used.some((t) => { const k = t.dataset.key, id = k.slice(k.indexOf(':') + 1); return went(id); }) || (used.length > 0 && [open.q, open.c].some(went));
+  };
+  function follow() {
+    if (dead) return; if (table) return table.follow(); if (turning) { setTimeout(follow, 300); return; }
+    const next = (queues.get(scopeId) || Promise.resolve()).then(async () => {
+      if (down) await down; if (dead || table) return; const [p, more, now] = await found(); await named(now); if (down) await down; if (dead || table) return;
+      // From here on nothing is waited for: what is on the page, and what you write in it, belongs to one project all the time.
+      if (underWay) return void follow(); /* it is kept first, where you wrote it, and leads you on to the next line */ const other = Boolean(project) && p?.id !== project.id; // the open one is gone: these are the questions of another
+      if (lacks(now, other)) { if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); } return; }
+      if (JSON.stringify([p, more, now]) === JSON.stringify([project, others, notes])) return; if (other) { open = {}; gone = null; tell(); } project = p; others = more; notes = now; own(p);
+      const at = document.activeElement, name = (x) => side.contains(x) + (x.dataset.id ?? x.className + x.textContent), was = root.contains(at) && at.matches('button, a') && name(at), top = main.scrollTop; draw(); main.scrollTop = top;
+      if (was) ([...root.querySelectorAll('button, a')].find((x) => name(x) === was) || side.querySelector('.on'))?.focus({ preventScroll: true });
+    }).catch(() => {}); // with the next news
+    queues.set(scopeId, next);
+  }
+  const heard = onFiles('research', follow);
   // The same questions as a table, against the books: one word turns the page over, and back.
   let table = null, turning = false;
   async function over() {
     if (turning || table || dead) return; turning = true; document.activeElement?.blur?.();
     try {
-      await queues.get(scopeId); if (dead) return; const piece = o.ms?.id || (o.draftTitle?.(project.manuscriptId) ? project.manuscriptId : null), t = await makeTable({ host: o.host, api: o.api, url: `${base}/${encodeURIComponent(project.id)}`, title: heading(), works: o.works, at: tables.get(scopeId) || { r: null, q: open.q || null }, called: o.bookOf, chapter: o.chapter, agentName: o.agentName, go: o.go, keep: (at) => tables.set(scopeId, { ...at }), say: o.toast, hear: o.hear, store: o.store, agents: o.agents, list: (q) => back(q), ways: [['List', () => back()], ...(piece ? [['Export', () => o.go(`#export/${piece}?as=table`)]] : [])] });
+      await queues.get(scopeId); if (dead) return; const piece = o.ms?.id || (o.draftTitle?.(project.manuscriptId) ? project.manuscriptId : null), t = await makeTable({ host: o.host, api: o.api, url: `${base}/${encodeURIComponent(project.id)}`, title: heading(), works: o.works, at: tables.get(scopeId) || { r: null, q: open.q || null }, called: o.bookOf, chapter: o.chapter, agentName: o.agentName, go: o.go, keep: (at) => tables.set(scopeId, { ...at }), say: o.toast, hear: o.hear, store: o.store, agents: o.agents, list: (q) => back(q), gone: () => back(), ways: [['List', () => back()], ...(piece ? [['Export', () => o.go(`#export/${piece}?as=table`)]] : [])] });
       if (dead) return t.destroy(); table = t; root.remove(); o.store.set('table.' + scopeId, true); t.arrive();
     } catch (e) { if (!dead) { if (!root.isConnected) o.host.append(root); tell('The table could not be drawn. ' + e.message); } } finally { turning = false; }
   }
   async function back(q) {
     if (turning || !table) return; turning = true; const t = table;
-    try { await t.settled(); notes = (await o.api('GET', url())).notes; await named(); } catch (e) { turning = false; if (!dead) o.toast('The questions could not be read. ' + e.message); return; }
+    try { await t.settled(); [project, others, notes] = await found(); own(project); await named(); } catch (e) { turning = false; if (!dead) o.toast('The questions could not be read. ' + e.message); return; }
     turning = false; if (dead) return; table = null; t.destroy(); o.store.set('table.' + scopeId, false); o.host.append(root); if (q) choose({ q, c: null }); draw(); (q ? side.querySelector('.on') : side.querySelector('.ask-ways button'))?.focus();
   }
   // Whatever you are in the middle of writing is still there, with the caret where it was, when the page is drawn again.
@@ -156,26 +201,35 @@ export async function makeQuestions(o) {
   function lay() {
     const all = tree(notes); if (!all.length) { root.classList.add('empty'); side.replaceChildren(); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), newQuestion('big'), otherLinks(), say)); return; } root.classList.remove('empty');
     const q = all.find((x) => x.id === open.q) || all[0], c = open.c === null && open.q === q.id ? null : q.claims.find((x) => x.id === open.c) || q.claims[0] || null; open = { q: q.id, c: c ? c.id : null };
-    const most = Math.max(3, ...all.flatMap((x) => [x.supports.length, x.contradicts.length, ...x.claims.flatMap((y) => [y.supports.length, y.contradicts.length])])), asked = all.some((x) => x.id), top = list.scrollTop, on = (x) => ({ 'aria-current': x ? 'true' : null, tabindex: x ? '0' : '-1' });
-    list.replaceChildren(h('h1', null, heading()), asked ? h('div', { class: 'ask-ways' }, h('button', { type: 'button', class: 'word', onclick: over }, 'Table')) : '', h('div', { class: 'ask-list' }, all.map((x) => h('section', null, h('button', { type: 'button', class: 'ask-q' + (x === q && !c ? ' on' : ''), ...on(x === q && !c), 'data-id': x.id, onclick: () => goto(x, null) }, h('span', null, called(x) || 'No question'), x.supports.length + x.contradicts.length ? balance(x, most) : null), x.claims.map((y) => h('button', { type: 'button', class: 'ask-c' + (y === c ? ' on' : ''), ...on(y === c), 'data-id': y.id, onclick: () => goto(x, y) }, h('span', null, called(y) || 'No claim'), balance(y, most)))))), newQuestion('')); side.replaceChildren(...[list, otherLinks(), say].filter(Boolean)); list.scrollTop = top;
+    const asked = all.some((x) => x.id), top = list.scrollTop, on = (x) => ({ 'aria-current': x ? 'true' : null, tabindex: x ? '0' : '-1' });
+    list.replaceChildren(h('h1', null, heading()), asked ? h('div', { class: 'ask-ways' }, h('button', { type: 'button', class: 'word', onclick: over }, 'Table')) : '', h('div', { class: 'ask-list' }, all.map((x) => h('section', null, h('button', { type: 'button', class: 'ask-q' + (x === q && !c ? ' on' : ''), ...on(x === q && !c), 'data-id': x.id, onclick: () => goto(x, null) }, h('span', null, called(x) || 'No question')), x.claims.map((y) => h('button', { type: 'button', class: 'ask-c' + (y === c ? ' on' : ''), ...on(y === c), 'data-id': y.id, onclick: () => goto(x, y) }, h('span', null, called(y) || 'No claim')))))), newQuestion('')); side.replaceChildren(...[list, otherLinks(), say].filter(Boolean)); list.scrollTop = top;
     const label = (v) => { for (const b of root.querySelectorAll(`[data-id="${CSS.escape((c || q).id)}"]`)) (b.querySelector('span') || b).textContent = v; };
     const unsaid = (x) => x.undecided?.length ? h('section', { class: 'ask-undecided', 'aria-label': 'Undecided' }, h('ul', null, x.undecided.map((n) => evidence(n, 'Undecided')))) : null;
-    const both = (parent) => h('div', { class: 'ask-both' }, SIDES.map(([key, name]) => h('section', { class: 'ask-' + key, 'aria-label': name }, h('h2', null, name, h('span', null, kept(parent[key]).length || '')), h('ul', null, parent[key].map((n) => evidence(n, name))), parent.id ? field(name === 'For' ? 'What speaks for it' : 'What speaks against it', async (title, stay) => { await add({ kind: 'evidence', title, parentId: parent.id, links: [{ ref: parent.id, relation: key }] }); again('.new-' + key, stay); }, 'new-' + key) : null)));
-    if (!c) { main.replaceChildren(...[h('div', { class: 'ask-claim' }, q.id ? words(q, 'big', 'Question', label) : belong('A question', 'question', q.claims.flatMap((y) => y.id ? [y] : [...y.undecided, ...y.supports, ...y.contradicts])), q.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(q) }, 'Remove')) : null), h('div', { class: 'ask-claims' }, q.claims.map((y) => h('button', { type: 'button', class: 'ask-c', 'data-id': y.id, onclick: () => goto(q, y) }, h('span', null, called(y) || 'No claim'), balance(y, most))), newClaim(q)), unsaid(q), q.supports.length || q.contradicts.length ? both(q) : null].filter(Boolean)); return; }
-    main.replaceChildren(...[h('div', { class: 'ask-claim' }, q.title ? h('button', { type: 'button', class: 'ask-up', 'data-id': q.id, onclick: () => goto(q, null) }, called(q)) : null, c.id ? words(c, 'big', 'Claim', label) : belong('A claim', 'claim', [...c.undecided, ...c.supports, ...c.contradicts]), c.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(c) }, 'Remove')) : null), unsaid(c), both(c)].filter(Boolean));
+    const both = (parent) => h('div', { class: 'ask-both' }, SIDES.map(([key, name]) => h('section', { class: 'ask-' + key, 'aria-label': name }, h('h2', null, name, ' ', h('span', { class: 'sr-only' }, kept(parent[key]).length || '')), h('ul', null, parent[key].map((n) => evidence(n, name))), parent.id ? field(name === 'For' ? 'What speaks for it' : 'What speaks against it', async (title, stay) => { await add({ kind: 'evidence', title, parentId: parent.id, links: [{ ref: parent.id, relation: key }] }); again('.new-' + key, stay); }, 'new-' + key) : null)));
+    if (!c) { main.replaceChildren(...[h('div', { class: 'ask-claim' }, q.id ? words(q, 'big', 'Question', label) : belong('A question', 'question', q.claims.flatMap((y) => y.id ? [y] : [...y.undecided, ...y.supports, ...y.contradicts])), q.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(q) }, 'Remove')) : null), h('div', { class: 'ask-claims' }, q.claims.map((y) => h('button', { type: 'button', class: 'ask-c', 'data-id': y.id, onclick: () => goto(q, y) }, h('span', null, called(y) || 'No claim'), balance(y))), newClaim(q)), unsaid(q), q.supports.length || q.contradicts.length ? both(q) : null].filter(Boolean)); weigh(q); return; }
+    main.replaceChildren(...[h('div', { class: 'ask-claim' }, q.title ? h('button', { type: 'button', class: 'ask-up', 'data-id': q.id, onclick: () => goto(q, null) }, called(q)) : null, c.id ? words(c, 'big', 'Claim', label) : belong('A claim', 'claim', [...c.undecided, ...c.supports, ...c.contradicts]), c.id ? h('div', { class: 'ask-foot' }, h('button', { type: 'button', class: 'ask-off', onclick: () => remove(c) }, 'Remove')) : null), unsaid(c), both(c)].filter(Boolean)); weigh(c);
+  }
+  // The beam is hung when the two sides stand on the page. It swings when you have laid something on it, not when you come to it.
+  let beam = null, weighed = null;
+  function weigh(parent) {
+    beam?.stop(); beam = null; const el = main.querySelector('.ask-both'), id = parent.id; if (el) { const a = kept(parent.supports).length, b = kept(parent.contradicts).length; beam = hang(el, { slot: o.slot, coming: o.coming, for: a, against: b, was: weighed?.id === id ? weighed.lean : null }); weighed = { id, lean: beam.lean }; } else weighed = null;
+    for (const x of main.querySelectorAll('.ask-small')) x._draw();
   }
   side.addEventListener('keydown', (e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!by || !e.target.matches('.ask-q, .ask-c')) return; e.preventDefault(); const all = [...side.querySelectorAll('.ask-q, .ask-c')], to = all[all.indexOf(e.target) + by]; to?.click(); });
-  try {
-    await queues.get(scopeId);
+  // As the archive has it now: [the project of these questions, the others, its notes].
+  async function found() {
     const all = (await o.api('GET', base)).projects;
-    project = o.ms
-      ? all.find((p) => p.manuscriptId === o.ms.id) || null
-      : (o.projectId ? all.find((p) => p.id === o.projectId) : null) || all.find((p) => !p.manuscriptId) || all[0] || null;
-    others = all.filter((p) => p.id !== project?.id && p.noteCount > 0);
-    if (project && placeOf(project) !== scopeId) { settleAt(placeOf(project)); await queues.get(scopeId); open = memory.get(scopeId) || open; }
-    if (project) { notes = (await o.api('GET', url())).notes; await named(); }
+    const p = o.ms
+      ? all.find((x) => x.manuscriptId === o.ms.id) || null
+      : (o.projectId ? all.find((x) => x.id === o.projectId) : null) || (project && all.find((x) => x.id === project.id)) || all.find((x) => !x.manuscriptId) || all[0] || null;
+    return [p, all.filter((x) => x.id !== p?.id && x.noteCount > 0), p ? (await o.api('GET', `${base}/${encodeURIComponent(p.id)}/notes`)).notes : []];
+  }
+  try {
+    await queues.get(scopeId); let now = await found();
+    if (now[0] && placeOf(now[0]) !== scopeId) { own(now[0]); await queues.get(scopeId); open = memory.get(scopeId) || open; now = await found(); }
+    [project, others, notes] = now; own(project); await named();
     if (!dead) draw(); if (!dead && o.store?.get('table.' + scopeId, false) && notes.some((n) => n.kind === 'question')) await over();
   }
   catch (e) { if (!dead) { root.classList.add('empty'); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), say)); say.textContent = 'The questions could not be read. ' + e.message; } }
-  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), destroy() { table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
+  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), look() { if (beam) beam.draw(); for (const x of main.querySelectorAll('.ask-small')) x._draw(); }, destroy() { heard(); beam?.stop(); table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
 }

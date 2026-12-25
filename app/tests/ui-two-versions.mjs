@@ -79,7 +79,7 @@ try {
     // One that has come only in part says so, until the rest is here.
     const late = page.locator('.db-day[data-id="h-2026-12-18"] .db-two');
     must((await late.textContent()) === 'Still arriving', await late.textContent());
-    must(parseFloat(await late.evaluate(el => getComputedStyle(el).marginTop)) > 0, 'it stands close under the date');
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.db-day[data-id="h-2026-12-18"] .db-two') || document.head).marginTop) > 0, null, { timeout: 5000 }).catch(() => must(false, 'it stands close under the date'));
     await goTo('#human-memory/h-2026-12-18'); await late.waitFor();
     must((await page.getByText('Still arriving').count()) === 1, 'the day says it, and the bar once more');
     fs.writeFileSync(half, come); await page.evaluate(() => dispatchEvent(new Event('focus'))); await late.waitFor({ state: 'detached' });
@@ -178,7 +178,16 @@ try {
   });
   await runner.check('both versions follow what is written elsewhere, but not while you have taken something', async () => {
     two('Live'); await open('Live');
-    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Six')); await page.waitForFunction(() => /Six feet/.test(document.querySelector('.tw-text').textContent));
+    // Words you have selected stay; the page follows when you let them go.
+    await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('.tw-same p')));
+    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Six')); await page.waitForTimeout(1000); must(!/Six feet/.test(await page.textContent('.tw-text')), 'the words you selected were taken from under you');
+    await page.evaluate(() => getSelection().removeAllRanges()); await page.waitForFunction(() => /Six feet/.test(document.querySelector('.tw-text').textContent));
+    // Two answers in the wrong order: the later question has the last word.
+    let first = true; const slow = async r => { const late = first; first = false; const got = await r.fetch(); if (late) await new Promise(ok => setTimeout(ok, 1500)); await r.fulfill({ response: got }); };
+    await page.route('**/api/sync/conflicts/*', slow);
+    const asks = page.waitForRequest(/api\/sync\/conflicts\/./); fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Eight')); await asks;
+    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Six')); await page.waitForTimeout(1800); await page.unroute('**/api/sync/conflicts/*', slow);
+    must(/Six feet/.test(await page.textContent('.tw-text')), 'an older answer that came late is shown');
     await page.locator('.tw-side').first().click();
     fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Five')); await page.waitForTimeout(1000);
     must(/Six feet/.test(await page.textContent('.tw-text')) && (await page.locator('.tw-side[aria-pressed=true]').count()) === 1, 'what you took is gone');
@@ -197,10 +206,15 @@ try {
     fs.unlinkSync(file(`Settled.${COPY}.md`)); await page.waitForTimeout(600); await button('Keep this').press('Enter');
     await page.waitForFunction(() => /Your words are still here/.test(document.querySelector('#toast').textContent)); must((await page.inputValue('.tw-hand')) === 'Only here.', 'they are gone');
     must(read('Settled.md') === mine, 'the page was written over');
+    // The same after you went back to both.
+    two('Gone'); await open('Gone'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Here too.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
+    fs.unlinkSync(file(`Gone.${COPY}.md`)); await page.waitForTimeout(600); await page.locator('.tw-keep').first().press('Enter');
+    await page.waitForSelector('.tw-hand'); must((await page.inputValue('.tw-hand')) === 'Here too.', 'what you had written by hand is not offered'); must(read('Gone.md') === mine, 'the page was written over');
   });
   await runner.check('when it is settled and then parts again, both come back', async () => {
     two('Again'); await open('Again'); fs.unlinkSync(file(`Again.${COPY}.md`)); await page.getByRole('link', { name: 'Open the page' }).waitFor();
-    two('Again'); await page.waitForSelector('.tw-fork');
+    await page.getByRole('link', { name: 'Open the page' }).focus();
+    two('Again'); await page.waitForSelector('.tw-fork'); must(await page.evaluate(() => document.activeElement.classList.contains('scroller')), 'the keyboard is nowhere, or on something that decides');
   });
   await runner.check('when the last one in the archive is settled elsewhere, the page and the tab know', async () => {
     const all = dir => fs.readdirSync(dir, { recursive: true }).map(x => path.join(dir, String(x))).filter(x => /sync-conflict/.test(x)), copies = () => all(path.join(srv.archiveDir, 'memory')).concat(all(path.join(srv.archiveDir, 'notes')));

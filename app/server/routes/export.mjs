@@ -9,7 +9,7 @@ import { Transform } from 'node:stream';
 import { MAX_DRAFT_BYTES, MAX_UPLOAD_BYTES } from '../http.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
-import { safeResolve } from '../fs-atomic.mjs';
+import { safeResolve, todayIso } from '../fs-atomic.mjs';
 import { getExportOptionsForArchive } from '../export/options.mjs';
 import { exportManuscriptDocx } from '../export/docx.mjs';
 import { exportManuscriptEpub } from '../export/epub.mjs';
@@ -17,12 +17,13 @@ import { exportManuscriptPdf } from '../export/pdf.mjs';
 import { exportManuscriptMarkdown, formatPassageCitation } from '../export/markdown.mjs';
 import { canPreview, previewExport } from '../export/preview.mjs';
 import {
-  previewDraftBuffer,
+  previewDraftWithPictures,
   previewDraftPath,
   importDraftBuffer,
   importDraftPath,
   commitDraftSplit,
 } from '../export/draft-import.mjs';
+import { asForm, fromForm } from '../export/draft-pictures.mjs';
 import {
   MAX_BACKUP_UNCOMPRESSED_BYTES,
   createArchiveBackup,
@@ -429,7 +430,14 @@ export const routes = [
         if (!filename) {
           throw httpError(400, 'Provide x-filename header (with extension .docx, .md, .txt, or .scriv.zip).');
         }
-        result = await previewDraftBuffer(buf, filename, parseDraftQueryOptions(query));
+        const { preview, pictures } = await previewDraftWithPictures(buf, filename, parseDraftQueryOptions(query));
+        if (pictures.size && String(req.headers.accept || '').includes('multipart/form-data')) {
+          const { type, body } = await asForm(preview, pictures);
+          res.writeHead(200, { 'Content-Type': type, 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+          res.end(body);
+          return;
+        }
+        result = preview;
       }
       sendJson(res, 200, result);
     },
@@ -441,13 +449,15 @@ export const routes = [
       assertLocalOrigin(req, httpError);
       const ct = contentTypeOf(req);
       let result;
-      if (ct === 'application/json') {
+      if (ct === 'application/json' || ct === 'multipart/form-data') {
         let body;
+        let pictures = null;
         try {
-          body = await readJsonBody(req, MAX_DRAFT_BYTES);
+          if (ct === 'application/json') body = await readJsonBody(req, MAX_DRAFT_BYTES);
+          else ({ draft: body, pictures } = await fromForm(await readRawBody(req, MAX_DRAFT_BYTES + MAX_UPLOAD_BYTES), req.headers['content-type']));
         } catch (err) {
           if (err && err.statusCode === 413) {
-            throw httpError(413, 'Draft exceeds the 64 MB limit.');
+            throw httpError(413, ct === 'application/json' ? 'Draft exceeds the 64 MB limit.' : 'The draft and its pictures are too large.');
           }
           throw err;
         }
@@ -461,7 +471,7 @@ export const routes = [
               throw httpError(400, `Chapter ${i + 1} must include a text string.`);
             }
           }
-          result = await commitDraftSplit(archiveDir, body);
+          result = await commitDraftSplit(archiveDir, body, pictures);
         } else if (typeof body.path === 'string' && body.path.trim()) {
           result = await importDraftPath(archiveDir, body.path, body);
         } else {
@@ -541,7 +551,7 @@ export const routes = [
       }
 
       // Stream direct downloads via a temporary file so archives of any size (including > 512 MiB) work without buffering in RAM.
-      const dateStr = new Date().toISOString().slice(0, 10);
+      const dateStr = todayIso();
       const tmpZip = path.join(os.tmpdir(), `alex-backup-dl-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.zip`);
       let cleanupDone = false;
       const cleanup = () => {

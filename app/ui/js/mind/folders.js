@@ -27,12 +27,18 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
       .split('/')
       .pop()
       .replace(/\.(md|markdown|txt)$/i, ''),
+  /** The name of a file as you say it: a canvas and a base go without their kind. */
+  called = p => stem(p).replace(/\.(canvas|base)$/i, ''),
   isNote = p => /\.(md|markdown|txt)$/i.test(p);
 
 /* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. */
 let openPage = null;
 export const nowOpen = () => openPage;
 export const setOpen = P => (openPage = P);
+/** A note just made by its name: it opens with the caret in it, once. */
+let made = null;
+export const nowMade = path => (made = path),
+  justMade = path => path != null && path === made && ((made = null), true);
 
 const levels = new Map(); // folder → what is in it, as last read
 /** One folder has changed, or any of them may have. */
@@ -67,13 +73,13 @@ async function afresh() {
   }
   drawing = false;
 }
-/** A change of a note, or of another file among them (a canvas). */
+/** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
   const P = openPage;
-  if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
+  if (P?.path && (!notes || notes.some(c => !c.relPath || c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
   if (own) return;
   clearTimeout(heard);
   heard = setTimeout(afresh, 300); // many files may change at once
@@ -234,11 +240,12 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|new|templates)/.test(day) ? ' on' : ''),
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|words|new|templates)/.test(day) ? ' on' : ''),
               href: HOME,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
         moving || !A.annotations.some(a => a.date && (a.quote || a.note)) ? null : h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null }, 'Marks'),
+        moving || !A.meta.words ? null : h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null }, 'Words'),
         up.length
           ? h(
               'div',
@@ -279,11 +286,11 @@ export function column(P) {
           h(
             'a',
             {
-              class: 'nc-note' + (/\.canvas$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : ''),
+              class: 'nc-note' + (/\.(canvas|base)$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : ''),
               href: toNote(f.path),
               'data-id': f.path,
             },
-            f.name.replace(/\.canvas$/i, ''),
+            called(f.name),
           ),
         ),
       ].filter(Boolean),
@@ -505,7 +512,7 @@ async function putHere(P) {
     await move(from, (P.folder ? P.folder + '/' : '') + name, movingFolder);
   } catch (e) {
     failed(e);
-    drawnAgain();
+    if (P.page.isConnected) drawnAgain(); // else you have gone somewhere else
   }
 }
 /** The buttons for moving are gone: the keyboard goes to what stands in their place. */
@@ -543,28 +550,58 @@ export const opening = s => {
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s =>
   s
+    .replace(/%%[^%]*(?:%%|$)|\[\^[^\]\s]+\]:?/g, '') // a comment, the number of a footnote
+    .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
     .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
-    .replace(/,?\s*!?\[\[?[^\]]*$/, '') // a link the opening was cut off in
-    .replace(/(^|\s)(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?/g, '$1')
-    .replace(/[*_=~]{2}|`/g, '');
+    .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
+    .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
+    .replace(/(^|\s)(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX/-]\]\s+|\[![\w-]+\][+-]?\s*)?/g, '$1')
+    .replace(/[*_=~]{2}|`/g, '')
+    .replace(/(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu, '$1$3')
+    .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '));
+const PART = 200, // so many notes of a folder at a time
+  come = new Map(); // folder → how many of them you had come to
+let back = 0; // where you were in the page that Back has brought you to
+on('route', o => (back = o?.restore || 0));
+/* A row's height is only guessed until it is seen, so a place in a long folder is a row and how far down it stood. */
+const opened = new Map(), // folder → the row you opened
+  spot = (list, row) => row && { href: row.getAttribute('href'), top: row.getBoundingClientRect().top - list.getBoundingClientRect().top },
+  inSight = list => [...list.querySelectorAll('a.fp-row')].find(a => a.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
+function putBack(list, at) {
+  const row = at && [...list.querySelectorAll('a.fp-row')].find(a => a.getAttribute('href') === at.href),
+    put = () => (list.scrollTop += spot(list, row).top - at.top);
+  if (!row) return false;
+  put();
+  requestAnimationFrame(() => row.isConnected && requestAnimationFrame(() => row.isConnected && put())); // the rows round it have their height now
+  return true;
+}
 /** The folder on the page: its notes, the last one written on first. */
 export async function contents(P) {
   P.redrawFolder = async () => {
     const old = P.leaf.firstElementChild;
     if (!old || !getSelection().isCollapsed) return;
     const top = old.scrollTop,
+      at = top ? spot(old, inSight(old)) : null,
       held = old.contains(document.activeElement) && document.activeElement.getAttribute('href');
     await contents(P);
     if (P.leaf.lastElementChild === old) return;
     old.remove();
     const now = P.leaf.firstElementChild;
-    now.scrollTop = top;
+    if (!putBack(now, at)) now.scrollTop = top;
     if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
   };
-  const [at, deep] = await Promise.all([
-    level(P.folder).catch(() => null),
-    ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: 200 }).catch(() => ({ notes: [] })),
-  ]);
+  // As many as you had come to: you may be back from one of them, or something in the folder has changed.
+  const part = offset => ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: PART, offset }),
+    parts = [];
+  let at;
+  // Asked again when you press "more" while this is on its way.
+  for (let need; (need = Math.ceil((come.get(P.folder) || 1) / PART) - parts.length) > 0; ) {
+    const from = Array.from({ length: need }, (_, i) => (parts.length + i) * PART),
+      [there, ...next] = await Promise.all([level(P.folder).catch(() => null), ...from.map(offset => part(offset).catch(() => ({ notes: [] })))]);
+    at = there;
+    parts.push(...next);
+  }
+  const deep = { notes: parts.flatMap(p => p.notes), total: parts[0].total };
   if (!P.page.isConnected) return;
   if (!at || !at.trail.length) {
     P.leaf.append(
@@ -587,6 +624,7 @@ export async function contents(P) {
     asked = 0;
   const rows = ({ notes, total = 0 }) => {
     asked += notes.length;
+    come.set(P.folder, asked);
     const left = total - asked;
     return [
       ...notes
@@ -610,9 +648,17 @@ export async function contents(P) {
         }),
       left > 0 && notes.length
         ? b(`${left.toLocaleString()} more`, async e => {
-            const button = e.currentTarget;
+            const button = e.currentTarget,
+              had = asked;
+            come.set(P.folder, had + 1); // it counts from now on, also for a page that is being drawn afresh
             try {
-              const some = rows(await ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: 200, offset: asked }));
+              const next = await part(had);
+              if (!button.isConnected) {
+                // The page was drawn afresh meanwhile, with these on it.
+                if (document.activeElement === document.body) P.leaf.querySelectorAll('a.fp-row')[had]?.focus({ preventScroll: true });
+                return;
+              }
+              const some = rows(next);
               button.replaceWith(...some);
               some[0]?.focus();
             } catch (x) {
@@ -631,13 +677,21 @@ export async function contents(P) {
   P.leaf.append(
     h(
       'div',
-      { class: 'fp scroller' },
+      {
+        class: 'fp scroller',
+        onclick: e => {
+          const row = e.target.closest('a.fp-row');
+          if (row) opened.set(P.folder, spot(e.currentTarget, row));
+        },
+      },
       h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
       some,
       late,
       some.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
+  if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || (P.leaf.firstElementChild.scrollTop = back);
+  back = 0;
 }
 
 // ---------- the trash ----------
@@ -648,11 +702,12 @@ export async function trash(P) {
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
+  if (!items.length) return P.leaf.append(h('div', { class: 'mind-empty' }, h('h1', null, 'The trash is empty')));
   P.leaf.append(
     h(
       'div',
       { class: 'ns scroller' },
-      h('h1', { class: 'ns-title tr-title' }, items.length ? 'Trash' : 'The trash is empty'),
+      h('h1', { class: 'ns-title tr-title' }, 'Trash'),
       items.map(t =>
         h(
           'div',
