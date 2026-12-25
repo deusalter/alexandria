@@ -744,7 +744,9 @@ function drawn(b, src, ctx) {
         fenceMatch = FENCE.exec(lines[0]),
         closed = lines.length > 1 && shuts(lines.at(-1), fenceMatch[1]),
         lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
-      return h('pre', { 'data-lang': lang || null }, h('code', null, lines.slice(1, closed ? -1 : undefined).join('\n')));
+      const words = lines.slice(1, closed ? -1 : undefined).join('\n');
+      if (lang === 'base' && ctx.base) return ctx.base(words);
+      return h('pre', { 'data-lang': lang || null }, h('code', null, words));
     }
     case 'indented':
       return h('pre', null, h('code', null, text.replace(/^(?: {1,4}|\t)/gm, '')));
@@ -887,4 +889,42 @@ export function sourceOffset(source, drawn) {
     j = k + 1;
   }
   return j;
+}
+
+// Ctrl B and Ctrl I as you type: once for bold, your words, once more and you go on plain. The Studio and the notes ask here.
+// n: how many stars, 1 or 2. before, after: the line on both sides of the caret.
+// -> what goes in for so many letters back and ahead, and how far the caret moves; or null: there is nothing to end here.
+export function ended(before, after, n) {
+  const close = /^\*+/.exec(after)?.[0].length || 0, open = []; // what is open at the caret: { n: its stars, to: where its words begin }
+  let shut = []; // what ended just before the caret, the innermost first
+  for (const m of before.matchAll(/(?<!\\)\*+/g)) {
+    const to = m.index + m[0].length, last = to === before.length, next = last ? after[0] : before[to];
+    let k = m[0].length;
+    if (m.index && !/\s/.test(before[m.index - 1])) {
+      const done = [];
+      for (let t; k && (t = open.at(-1)) && (t.n <= k || t.n === 3);) {
+        const by = Math.min(k, t.n); // bold and italic at once can end one after the other
+        done.push(by), (k -= by);
+        if (by === t.n) open.pop(); else t.n -= by;
+      }
+      if (last && !k) shut = done;
+    }
+    if (k && next && !/\s/.test(next)) open.push({ n: k, to });
+  }
+  const fits = k => k === n || k === 3, top = open.at(-1), sum = l => l.reduce((a, k) => a + k, 0), air = s => /\s*$/.exec(s)[0]; // the space after the last word is plain
+  if (top && fits(top.n) && close >= n && (n === 2 || close !== 2)) {
+    const words = before.slice(top.to), rest = air(words);
+    if (!words) return { back: n, ahead: n, insert: '', caret: -n }; // nothing written: they go again
+    if (rest.length === words.length) return { back: n + rest.length, ahead: n, insert: rest, caret: -n };
+    return { back: rest.length, ahead: n, insert: '*'.repeat(n) + rest, caret: n };
+  }
+  // The other one was begun inside it and is still open: both end.
+  const j = open.slice(0, -1).findLastIndex(x => x.n === n), all = j < 0 ? 0 : sum(open.slice(j).map(x => x.n));
+  if (all && close >= all) {
+    const cut = top.to === before.length ? top.n : 0, rest = air(before.slice(0, before.length - cut));
+    return { back: cut + rest.length, ahead: all, insert: '*'.repeat(all - cut) + rest, caret: all - 2 * cut };
+  }
+  // Straight after bold words, once more: you go on with them.
+  const i = shut.findIndex(fits);
+  return i >= 0 && !/^[\p{L}\p{N}]/u.test(after) && (!close || open.length) ? { back: 0, ahead: 0, insert: '', caret: -Math.min(n, shut[i]) - sum(shut.slice(i + 1)) } : null;
 }
