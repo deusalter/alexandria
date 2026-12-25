@@ -15,6 +15,7 @@ import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
+import { castMoved, castOf, choose, plates } from './cast.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -454,13 +455,14 @@ async function folderMenu(P, button) {
       label: 'Move',
       act: () => startMoving(P.folder, true),
     },
+    P.faces != null && { label: P.faces ? 'Show as a list' : 'Show as portraits', act: () => { choose(P.folder, !P.faces); getSelection().removeAllRanges(); P.redrawFolder?.(); } },
     null,
     { label: 'Private', on: !at.allowAgents, act: () => mayRead(P, false) },
     { label: 'Agents may read', on: !!at.allowAgents, act: () => mayRead(P, true) },
     ...(shut ? [{ label: 'Agents may read all of it', act: () => mayRead(P, true, true) }] : []),
     null,
     { label: 'Move to the trash', act: () => throwAway(P.folder, toFolder(parent(P.folder))) },
-  ], { label: 'This folder' });
+  ].filter(x => x !== false), { label: 'This folder' });
 }
 /** One line in the column to write a name on. */
 function nameIt(P, was, done) {
@@ -511,6 +513,7 @@ async function move(from, to, isFolder) {
   const done = await posted;
   lastWroteMoved(from, to);
   renamed(place => newName(place, { from, to }));
+  castMoved(from, to);
   forget();
   linksFollowed(done);
   // The note on screen takes its new name first: what it saves as it closes goes there.
@@ -588,11 +591,12 @@ const PART = 200, // so many notes of a folder at a time
 let back = 0; // where you were in the page that Back has brought you to
 on('route', o => (back = o?.restore || 0));
 /* A row's height is only guessed until it is seen, so a place in a long folder is a row and how far down it stood. */
+const ROWS = 'a.fp-row, a.cs-one';
 const opened = new Map(), // folder → the row you opened
   spot = (list, row) => row && { href: row.getAttribute('href'), top: row.getBoundingClientRect().top - list.getBoundingClientRect().top },
-  inSight = list => [...list.querySelectorAll('a.fp-row')].find(a => a.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
+  inSight = list => [...list.querySelectorAll(ROWS)].find(a => a.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
 function putBack(list, at) {
-  const row = at && [...list.querySelectorAll('a.fp-row')].find(a => a.getAttribute('href') === at.href),
+  const row = at && [...list.querySelectorAll(ROWS)].find(a => a.getAttribute('href') === at.href),
     put = () => (list.scrollTop += spot(list, row).top - at.top);
   if (!row) return false;
   put();
@@ -614,6 +618,7 @@ export async function contents(P) {
     if (!putBack(now, at)) now.scrollTop = top;
     if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
   };
+  const portraits = castOf(P.folder);
   // As many as you had come to: you may be back from one of them, or something in the folder has changed.
   const part = offset => ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: PART, offset }),
     parts = [];
@@ -625,7 +630,8 @@ export async function contents(P) {
     at = there;
     parts.push(...next);
   }
-  const deep = { notes: parts.flatMap(p => p.notes), total: parts[0].total };
+  const deep = { notes: parts.flatMap(p => p.notes), total: parts[0].total },
+    who = await portraits;
   if (!P.page.isConnected) return;
   if (!at || !at.trail.length) {
     P.leaf.append(
@@ -692,7 +698,9 @@ export async function contents(P) {
         : null,
     ].filter(Boolean);
   };
-  const some = rows(deep), here = new Set(deep.notes.map(n => n.path));
+  P.faces = who ? true : deep.notes.some(n => isNote(n.path)) ? false : null; // null: there is nobody to show
+  const cast = who && plates(P.folder, who),
+    some = rows(cast ? { notes: cast.rest.map(r => deep.notes.find(n => n.path === r.path) || { ...r, folder: parent(r.path) }) } : deep), here = new Set(deep.notes.map(n => n.path));
   // What the other computer has and this one has not got yet.
   const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
     .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
@@ -702,16 +710,17 @@ export async function contents(P) {
     h(
       'div',
       {
-        class: 'fp scroller',
+        class: 'fp scroller' + (cast ? ' cs' : ''),
         onclick: e => {
-          const row = e.target.closest('a.fp-row');
+          const row = e.target.closest(ROWS);
           if (row) opened.set(P.folder, spot(e.currentTarget, row));
         },
       },
       h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
+      cast?.el,
       some,
       late,
-      some.length ? null : b('New note', () => newNote(P), 'main big'),
+      cast || some.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || (P.leaf.firstElementChild.scrollTop = back);

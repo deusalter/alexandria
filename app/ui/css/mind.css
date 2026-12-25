@@ -527,6 +527,33 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fp-opening { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: var(--t-2)/1.5 var(--f-you); color: var(--ink-soft); }
 .fp-in { display: block; margin-top: calc(3 * var(--u)); font: var(--t-1)/1.6 var(--f-label); color: var(--ink-soft); }
 .fp > .mbt { margin-left: calc(116 * var(--u)); }
+/* Characters: each a portrait in its frame. Who has no picture has a letter, engraved. */
+.mind .fp.cs .ns-title { margin-left: 0; }
+.cs-front, .cs-more { display: grid; gap: var(--s-6) var(--s-5); align-items: start; }
+.cs-front { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: calc(1000 * var(--u)); margin: 0 auto var(--s-6); }
+.cs-front .cs-plate { width: min(100%, calc(204 * var(--u))); margin-inline: auto; }
+.cs-more { grid-template-columns: repeat(auto-fill, minmax(calc(118 * var(--u)), 1fr)); margin-bottom: var(--s-6); }
+@media (min-width: 860px) {
+  .fp.cs { padding: var(--s-6); }
+  .nts:has(.cs) { grid-template-columns: calc(240 * var(--u)) minmax(0, 1fr); }
+  .nts:has(.cs) > .nt-side { display: none; }
+}
+.cs-one { display: block; min-width: 0; text-align: center; text-decoration: none; color: inherit; }
+.cs-one span:not(.cs-plate) { unicode-bidi: plaintext; }
+.cs-plate { display: block; aspect-ratio: 3 / 4; margin-bottom: var(--s-3); padding: calc(5 * var(--u)); border: 1px solid color-mix(in srgb, var(--ink) 42%, transparent); box-sizing: border-box; overflow: hidden; }
+.cs-plate img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+.cs-plate svg { display: block; width: 100%; height: 100%; overflow: hidden; fill: none; stroke: color-mix(in srgb, var(--ink) 55%, transparent); stroke-width: .45; }
+.cs-plate text { fill: var(--ink); stroke: none; text-anchor: middle; font: var(--title-weight, 400) 34px var(--f-display); font-style: var(--title-style); }
+.cs-one:is(:hover, :focus-visible) .cs-plate { border-color: var(--ink); }
+.cs-one:hover b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.cs-one b { display: block; font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); overflow-wrap: anywhere; text-wrap: balance; }
+.cs-front b { font-size: var(--t-5); }
+.cs-is { display: block; margin-top: calc(2 * var(--u)); font: var(--t-1)/1.5 var(--f-label); color: var(--ink-soft); }
+.cs-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: var(--s-1); font: var(--t-2)/1.5 var(--f-you); color: var(--ink-soft); text-wrap: balance; }
+.cs-more .cs-says { -webkit-line-clamp: 2; }
+.cs-one span:not(.cs-plate) { overflow-wrap: anywhere; }
+@media (max-width: 520px) { .cs-front { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) { :is(.cs-front, .cs-more) { gap: var(--s-5) var(--s-3); } .cs-front b { font-size: var(--t-4); } }
 .fp > .mbt:not(.main) { margin-left: calc(116 * var(--u) - var(--s-3)); }
 
 /* ---------- moving in ---------- */
