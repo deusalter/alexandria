@@ -138,7 +138,6 @@
                   "studio",
                   "human-memory",
                   "notes",
-                  "agent-memory",
                   "discovery",
                   "graph"
                 ],
@@ -207,7 +206,6 @@
                   "studio",
                   "human-memory",
                   "notes",
-                  "agent-memory",
                   "discovery",
                   "graph"
                 ],
@@ -366,7 +364,7 @@
       }
     },
     "list.arrange": {
-      "description": "Arrange the active list, agent filter, group filter, or sort order on Notes (human-memory or notes), Agents' memory, or Discoveries.",
+      "description": "Arrange the active list, group filter, or sort order on Notes (human-memory or notes) or Discoveries.",
       "targets": {
         "description": "Object specifying which list surface to arrange.",
         "shapes": [
@@ -375,7 +373,7 @@
               "surface": {
                 "type": "enum",
                 "required": true,
-                "values": ["human-memory", "notes", "agent-memory", "discovery"],
+                "values": ["human-memory", "notes", "discovery"],
                 "description": "Target list surface."
               }
             }
@@ -412,26 +410,6 @@
                 "type": "enum",
                 "values": ["chronological", "reverse", "kind", "count", "title"],
                 "description": "Sort order for Notes (chronological = oldest first, reverse = newest first)."
-              }
-            }
-          },
-          "agent-memory": {
-            "requiresAnyParam": true,
-            "params": {
-              "agent": {
-                "type": "enum",
-                "values": ["claude", "codex", "antigravity"],
-                "description": "Filter Agents' memory by agent ('claude-code' is normalized to 'claude')."
-              },
-              "group": {
-                "type": "enum",
-                "values": ["all", "understanding", "hypotheses", "interpretations", "research"],
-                "description": "Filter Agents' memory by record group."
-              },
-              "order": {
-                "type": "enum",
-                "values": ["default", "confidence", "recent"],
-                "description": "Sort order for Agents' memory."
               }
             }
           },
@@ -506,7 +484,8 @@
           "values": ["planet", "celestial", "murmuration", "cloisonne", "pixelfield"],
           "description": "Which graph; the open one if left out."
         },
-        "wish": { "type": "string", "required": false, "description": "What the person asked for, in their own words." }
+        "wish": { "type": "string", "required": false, "description": "What the person asked for, in their own words." },
+        "change": { "type": "boolean", "required": false, "description": "True when they want the painting the graph has on changed (warmer, calmer, larger names) and not another one." }
       }
     },
     "graph.wear": {
@@ -559,7 +538,7 @@
               "surface": {
                 "type": "enum",
                 "required": false,
-                "values": ["reader", "studio", "library", "human-memory", "notes", "agent-memory", "discovery", "graph"]
+                "values": ["reader", "studio", "library", "human-memory", "notes", "discovery", "graph"]
               }
             }
           }
@@ -622,7 +601,7 @@
               "surface": {
                 "type": "enum",
                 "required": false,
-                "values": ["reader", "studio", "library", "human-memory", "notes", "agent-memory", "discovery", "graph"]
+                "values": ["reader", "studio", "library", "human-memory", "notes", "discovery", "graph"]
               }
             }
           }
