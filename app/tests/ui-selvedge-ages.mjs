@@ -32,6 +32,11 @@ try {
     await p.fill('.pp-find', 'carruthers'); alike((await threads(p, ['loose', '0 0'])).long, [1990, 1998]); await p.fill('.pp-find', ''); await threads(p, ['loose', '0 0 0 0 0 2']);
     const ink = () => p.evaluate(() => document.querySelector('.sv-ages path').getAttribute('stroke')), day = await ink(); await p.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight()); await p.waitForFunction((was) => { const l = document.querySelector('.sv-ages path'); return l && l.getAttribute('stroke') !== was; }, day);
   });
+  await runner.check('a work of this year has no thread and takes none from the others, and a day before the year is no year', async () => {
+    const p = await open(), rows = () => p.evaluate(() => document.querySelectorAll('.src.one').length), drawn = () => p.evaluate(() => Math.round(document.querySelector('.sv-ages path[data-dye=raw]').getTotalLength())); await threads(p, ['loose', '0 0 0 0 0 2']); const was = await drawn(), n = await rows(); ok(was > 400, String(was));
+    put('aaa', 'Abbott', 'Ann', 'New', new Date().getFullYear()); await p.waitForFunction((n) => document.querySelectorAll('.src.one').length === n, n + 1); await p.waitForTimeout(200); ok(Math.abs(await drawn() - was) < 60, `${await drawn()} for ${was}`); alike((await threads(p, ['loose', '0 0 0 0 0 2'])).long, [1658, 1990, 1998, -700, 1851, -370]);
+    equal(await p.evaluate(async (now) => { const { ageOf } = await import('/ui/themes/selvedge/ages.js'), a = (x) => ageOf(x, now); return [a('15 May 1999') === a('1999'), a('c. 215') === a('3 March 215'), a('370 BC') > a('215'), a(String(now)), a('n.d.')]; }, new Date().getFullYear()), [true, true, true, 0, null]); fs.rmSync(path.join(dir, 'scholar/sources/aaa.json'));
+  });
   await runner.check('a long name keeps its room, a small window has none for threads, and no other theme has them', async () => {
     put('long', 'Wolfeschlegelsteinhausenbergerdorff', 'Hubert Blaine', 'A long name', 1902); put('names', 'The Society for the Diffusion of Useful Knowledge', '', 'The Penny Magazine', 1832);
     const p = await open(); await p.waitForFunction(() => document.querySelectorAll('.src.one').length === 9); await threads(p); await p.waitForTimeout(300); equal(await touched(p), []); const { long } = await threads(p); ok(long.length >= 6 && Math.max(...long) > 100, long.join(' '));

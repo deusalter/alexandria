@@ -4,9 +4,9 @@
 import * as kit from '../../js/theme-kit.js';
 
 const n = (x) => Math.round(x * 10) / 10, OLDEST = 4000, RAW = [['#7A6642', '#C6AE7C', '#F4E8CC'], ['#6E5F45', '#BFA97C', '#F1E4C6']]; // silk as it is before the dye
-/** How old: 0 for this year, 1 for four thousand years; null when no year is said. */
+/** How old: 0 for this year, 1 for four thousand years; null when no year is said. A day may stand before the year. */
 export function ageOf(said, now = new Date().getFullYear()) {
-  const [, year] = /(\d{1,4})/.exec(said) || []; if (!year || /\d{5}|century|cent\./i.test(said)) return null;
+  const year = /(?<!\d)\d{4}(?!\d)/.exec(said)?.[0] || said.match(/\d{1,4}/g)?.at(-1); if (!year || /\d{5}|century|cent\./i.test(said)) return null;
   const ago = now - (/\bB\.?C/i.test(said) ? 1 - Number(year) : Number(year)); return ago < 0 ? null : Math.min(1, Math.log1p(ago) / Math.log1p(OLDEST));
 }
 
@@ -24,8 +24,8 @@ export function hang(list, tint) {
       const r = document.createRange(); r.selectNodeContents(when); const y = r.getBoundingClientRect(), w = who.getBoundingClientRect(), beside = w.top < y.bottom && w.bottom > y.top && w.right <= y.left, name = !beside ? row.getBoundingClientRect().left : row.classList.contains('again') ? w.left + parseFloat(getComputedStyle(who).fontSize) * 1.9 : endOf(who);
       all.push({ row, age, right: y.left - top.left - 10 * u, y: y.top + y.height / 2 - top.top + list.scrollTop, free: y.left - name - 44 * u, dye: row.querySelector('[data-sv-dye]')?.dataset.svDye || 'raw', shelf: row.previousElementSibling?.matches('.src-shelf') || (all.at(-1)?.shelf && row.previousElementSibling === all.at(-1).row), lacks: row.querySelectorAll('.src-lack > span').length });
     }
-    // One measure for the whole list, so that they can be compared: as long as fits beside every name that leaves room at all.
-    const rooms = all.filter((x) => x.free / x.age >= 130 * u), whole = Math.min(230 * u, ...rooms.map((x) => x.free / x.age)), key = JSON.stringify([whole, night, rooms.map(({ row, ...x }) => x)]); if (key === was && svg.isConnected) return; was = key;
+    // One measure for the whole list, so that they can be compared: as long as fits beside every name that leaves room at all. What is of this year has no age, and no thread.
+    const roomy = all.filter((x) => x.free / x.age >= 130 * u), whole = Math.min(230 * u, ...roomy.map((x) => x.free / x.age)), rooms = roomy.filter((x) => x.age * whole >= 12 * u), key = JSON.stringify([whole, night, rooms.map(({ row, ...x }) => x)]); if (key === was && svg.isConnected) return; was = key;
     const by = new Map(), put = (dye, d) => by.set(dye, (by.get(dye) || '') + d);
     rooms.forEach(({ row, age, right, y, dye, shelf, lacks }, i) => {
       const long = age * whole, left = right - long, rough = kit.wander(i + 3), at = (x) => y + (rough((right - x) / (46 * u)) * 2.2 + Math.sin(Math.PI * (right - x) / long) * 3) * u * Math.min(1, (right - x) / (30 * u)); let d = `M${n(right)} ${n(at(right))}`; for (let x = right - 9 * u; x > left + 5 * u; x -= 9 * u) d += `L${n(x)} ${n(at(x))}`; const e = at(left); d += `L${n(left)} ${n(e)}`;
