@@ -6,7 +6,7 @@ const seedOf = (s) => { let n = 7; for (const c of s) n = (n * 31 + c.codePointA
 const APART = 13;
 let kit = null; const fetched = () => import('../studio/strand.js').then((m) => { kit = m; });      // with the first thread, and not before
 
-// o: { slot(name, el, ctx, plain), coming(name), press(id), go() }. draw(line, { name, wide, knots: [{ id, f, state, label, here }], working }).
+// o: { slot(name, el, ctx, plain), coming(name), press(id), go() }. draw(line, { name, wide, knots: [{ id, f, state, label, here, further }], working }).
 export function makeThread(o) {
   const strand = shape('svg', { class: 'thr-strand', 'aria-hidden': 'true' }), knots = h('div', { class: 'thr-knots' }), el = h('div', { class: 'thr-line' }, strand, knots); let drew = '', at = () => 0, last = null;
   function draw(line, { name = '', wide, knots: list = [], working = false }) {
@@ -19,7 +19,7 @@ export function makeThread(o) {
     // Knots never lie on one another: those that would are moved along the thread, and all of them stay on it.
     const row = [...list].sort((a, b) => a.f - b.f), gap = Math.min(APART, (x1 - x0) / Math.max(1, row.length)), xs = row.map((k) => X(k.f)); for (let i = 1; i < xs.length; i++) xs[i] = Math.max(xs[i], xs[i - 1] + gap); let ceil = x1; for (let i = xs.length - 1; i >= 0; i--) { xs[i] = Math.min(xs[i], ceil); ceil = xs[i] - gap; }
     const held = knots.contains(document.activeElement) && document.activeElement.dataset.id;
-    knots.replaceChildren(...row.map((k, i) => h('button', { type: 'button', class: 'thr-knot is-' + k.state + (k.here ? ' here' : ''), 'data-id': k.id, 'aria-label': k.label, title: k.label, 'aria-pressed': String(!!k.here), style: { left: xs[i] + 'px' }, onmousedown: (e) => e.preventDefault(), onclick: () => o.press(k.id) })), working ? h('span', { class: 'thr-shuttle', style: { '--from': x0 + 'px', '--to': x1 + 'px' } }) : ''); if (held) knots.querySelector(`[data-id="${held}"]`)?.focus({ preventScroll: true });
+    knots.replaceChildren(...row.map((k, i) => h('button', { type: 'button', class: 'thr-knot is-' + k.state + (k.further ? ' further' : '') + (k.here ? ' here' : ''), 'data-id': k.id, 'aria-label': k.label, title: k.label, 'aria-pressed': String(!!k.here), style: { left: xs[i] + 'px' }, onmousedown: (e) => e.preventDefault(), onclick: () => o.press(k.id) })), working ? h('span', { class: 'thr-shuttle', style: { '--from': x0 + 'px', '--to': x1 + 'px' } }) : ''); if (held) knots.querySelector(`[data-id="${held}"]`)?.focus({ preventScroll: true });
   }
   return { el, draw, at: (f) => at(f) };
 }

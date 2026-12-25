@@ -66,7 +66,22 @@ export async function reachOf(archiveDir, novel, about) {
   const own = page || (called && (its.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || its.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
-  return { draft, cast, thread, chapters, notes: its, name: line?.name || about.name || null, page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+  return { draft, cast, thread, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+}
+
+// ---- what goes further than you asked ----
+const whole = (s, text) => { for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) return true; return false; };
+const spoken = (names, text) => names.some((n) => [n, ...n.split(/\s+/).filter((w) => w.length > 2 && w !== 'The' && /^\p{Lu}/u.test(w))].some((s) => whole(s, text)));
+/**
+ * Marks the changes (with their n or path) that go further than what you asked, so that they stand by themselves: 'more' is one the
+ * agent only proposes, or one after which the story is otherwise for somebody whom you neither pointed at nor named. When you pointed
+ * at a chapter, words in it or a page, one that stands elsewhere has the name of that: 'chapter', 'words', 'page'.
+ */
+export function markBeyond({ ask, about }, reach, changes, besideWords) {
+  const asked = [...reach.names, ...(reach.cast.lines || []).flatMap((l) => (spoken([l.name, ...l.also], ask) ? [l.name, ...l.also] : []))], far = [];
+  const from = reach.name ? null : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'page' : null, there = (c) => (about.n ? c.n === about.n && (!about.part || besideWords(c)) : c.path === about.path);
+  for (const c of changes) if (c.proposed || (reach.name && c.story && !spoken(asked, c.story))) c.beyond = 'more'; else if (from && !there(c)) far.push(c);
+  if (changes.some((c) => !c.beyond && !far.includes(c))) for (const c of far) c.beyond = from;       // when all of it stands elsewhere, that is what you asked for
 }
 
 // ---- where it runs ----
