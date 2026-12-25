@@ -30,7 +30,7 @@ export const formFor = (nonce) => [
 <the page, in Markdown, without its title>
 @@${nonce} gone <the reference of a note that should go to the trash, only if the request asks for that>
 @@${nonce} say
-<at most three sentences to the writer: what you did, and what you noticed but did not change>
+<to the writer: what you did, in at most three sentences. Then what you noticed and did not change, the most important first, at most eight, each on a line of its own that begins with "- " and names the chapter>
 @@${nonce} end`,
 ].join('\n\n');
 
@@ -58,7 +58,7 @@ export function readAnswer(raw, nonce) {
     if (['page', 'gone', 'say'].includes(kind)) now = null;
     if (kind === 'page') out.pages.push({ title: tidy(name, 120), text: text.trim() });
     else if (kind === 'gone') out.gone.push({ ref: name.replace(/^[[<]|[\]>]$/g, '') });
-    else if (kind === 'say') out.say = text.trim().slice(0, 1200);
+    else if (kind === 'say') out.say = text.trim().slice(0, 2400);
   }
   out.changes = out.changes.filter((c) => c.ref && typeof c.words === 'string' && typeof c.instead === 'string' && c.words.length <= LONGEST_CHANGE && c.instead.length <= LONGEST_CHANGE).slice(0, MOST_CHANGES);
   out.gone = out.gone.slice(0, MOST_PAGES); out.pages = out.pages.filter((p) => p.title && p.text && p.text.length <= LONGEST_PAGE).slice(0, MOST_PAGES); return out;

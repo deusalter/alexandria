@@ -35,7 +35,7 @@ import { answered, cleaned, lookAround, lookPrompt, mostCalls as callsOnWeb, sea
 import { couldBe, everyNote, foldersOf, inFolders, lineOf, markBeyond, novelOf, placesIn, reachOf, threadOf } from './novel.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, AT_ONCE = 4, TRIES = 4;
-const ROOM = { claude: 60_000, codex: 60_000, antigravity: 12_000 }, LONGEST_LINE = 30_000;      // for what you pointed at; Antigravity takes its prompt on the command line, which ends at 32,767
+const ROOM = { claude: 60_000, codex: 60_000, antigravity: 24_000 }, LONGEST_LINE = 30_000;      // for what you pointed at; Antigravity takes its prompt on the command line, which ends at 32,767
 const ID = /^a-\d{4,}$/, dirOf = (archiveDir, ms) => safeResolve(manuscriptDir(archiveDir, ms), 'asked'), fileOf = (archiveDir, ms, id) => safeResolve(dirOf(archiveDir, ms), `${id}.json`);
 const now = () => new Date().toISOString(), short = (s, n) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
 
@@ -103,9 +103,12 @@ function material(r, reach, novel, was, room) {
   if (page) {
     const ref = `note:${page}`, all = forAgents(was.get(ref) || ''), text = all.slice(0, room), i = part ? locate(was.get(ref) || '', part) : -1; if (part && i < 0) throw httpError(409, 'These words are not in the archive yet.'); if (part) { const words = closed(struck(was.get(ref) || '').slice(i, i + part.words.length)); out.push(`## What the writer pointed at, in [${ref}]\n${words}`); items.push({ ref, kind: 'note', title: page, text: words }); }
     out.push(`## [${ref}]${part ? '' : ', which the writer pointed at'}${text.length < all.length ? ' (its beginning)' : ''}\n${text}`); items.push({ ref, kind: 'note', title: page, text }); }
-  return { text: out.join('\n\n'), items };
+  // What it is to begin with goes along while there is room, so that it need not fetch it page by page.
+  const had = [n && chapters.find((c) => c.n === n)?.ref, page && `note:${page}`], given = []; let left = room - out.reduce((s, x) => s + x.length + 2, 0);
+  for (const ref of listed(r, reach)) { const c = chapters.find((x) => x.ref === ref), text = forAgents(was.get(ref) || '').trim(), head = `## [${ref}]${c ? ' ' + c.title : ''}\n`; if (had.includes(ref) || !(c || notes.some((x) => `note:${x.path}` === ref)) || !text || head.length + text.length + 2 > left) continue; left -= head.length + text.length + 2; out.push(head + text); given.push(ref); items.push({ ref, kind: c ? 'chapter' : 'note', title: c ? c.title : ref.slice(5), text, ...(c && { manuscriptId: novel.id }) }); }
+  return { text: out.join('\n\n'), items, given };
 }
-const listed = (r, reach) => [...r.reads.notes.map((p) => `note:${p}`), ...r.reads.chapters.map((n) => reach.chapters.find((c) => c.n === n)?.ref).filter(Boolean)].join(', ');
+const listed = (r, reach) => [...r.reads.notes.map((p) => `note:${p}`), ...r.reads.chapters.map((n) => reach.chapters.find((c) => c.n === n)?.ref).filter(Boolean)];
 /** What was asked and done before, without what is private now. What the agent said of it may draw on anything that was open to it then, on what it read elsewhere and on its own pages, so it goes along only while all of that still is, and nothing of this novel was closed since. */
 const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, x.slice(5).replace(/#.*$/, '')).catch(() => false)))).every(Boolean);
 async function before(archiveDir, chain, reach, most) {
@@ -121,14 +124,14 @@ async function before(archiveDir, chain, reach, most) {
 }
 const fenced = (nonce) => (name, s) => `<${name}-${nonce}>\n${s.split(nonce).join('')}\n</${name}-${nonce}>`;
 /** One call: the whole of the work, or one step of it when several share it (several.mjs). */
-function promptFor(r, reach, novel, { text, nonce, earlier }, step = null) {
-  const fence = fenced(nonce), first = listed(r, reach), working = !step || step.working;
+function promptFor(r, reach, novel, { text, nonce, earlier, given = [] }, step = null) {
+  const fence = fenced(nonce), first = listed(r, reach).filter((x) => !given.includes(x)).join(', '), working = !step || step.working;
   return [
     `You are ${AGENT_DISPLAY_NAME[r.agent]}, working on a novel for the person who writes it, inside Alexandria. They pointed at ${r.name && r.about.name ? `the name ${r.name}` : r.about.part ? 'some words' : r.about.n ? 'a chapter' : r.about.path ? 'a page of their notes' : 'the whole novel'} and asked for this:`,
     fence('request', r.ask),
     earlier ? `This goes on from work ${step ? 'done' : 'you did'} before:\n${fence('before', earlier)}` : '',
     ['How you work:', ...(step?.how || []),
-      step?.given ? '- All that you need for this stands below. You have no tools.' : `- read_passage with a reference from the list below gives you a whole chapter or note, search_archive finds places, list_notes shows notes. Read what the request needs before you ${working ? 'change anything' : 'answer'}${first ? `, beginning with ${first}` : ''}.`,
+      step?.given ? '- All that you need for this stands below. You have no tools.' : `- read_passage with a reference from the list below gives you a whole chapter or note, search_archive finds places, list_notes shows notes. Read what the request needs before you ${working ? 'change anything' : 'answer'}${first ? `, beginning with ${first}` : ''}.${given.length ? ` These stand below as they are now: ${given.join(', ')}.` : ''}`,
       ...(working || step.kind === 'answers' ? ['- You cannot write files. What you hand in below is put into the novel by the app, with your name on it, and the writer sees every change.',
       '- Do what was asked and no more. "change" is for what the request itself calls for. Whatever goes further, above all another event, another fact, or something else that somebody did or knows, which the writer did not ask about, you hand in as "propose", even when it would serve the request.',
       '- Give what is missing rather than take away what the writer wrote. To take out more than a sentence, when the request does not ask for that, is a proposal too.',
@@ -174,7 +177,7 @@ async function run(archiveDir, ms, id, controller, begun) {
   const was = await textsOf(archiveDir, ms, reach);     // as they stand when it begins to read
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. */
   const call = async (who, step = null) => {
-    let text, items, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room) || null; ({ text, items } = now_?.given ? { text: '', items: [...now_.items] } : material(r, reach, novel, was, room)); const earlier = await before(archiveDir, chain, { ...reach, id: ms }, Math.min(6000, room)); items.push(...earlier.items); prompt = promptFor({ ...r, agent: who }, reach, novel, { text, nonce, earlier: earlier.text }, now_); if (who !== 'antigravity' || roomOf(prompt) < LONGEST_LINE || room < 1000) break; }
+    let text, items, given, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room) || null; ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items] } : material(r, reach, novel, was, room)); const earlier = await before(archiveDir, chain, { ...reach, id: ms }, Math.min(6000, room)); items.push(...earlier.items); prompt = promptFor({ ...r, agent: who }, reach, novel, { text, nonce, earlier: earlier.text, given }, now_); if (who !== 'antigravity' || roomOf(prompt) < LONGEST_LINE || room < 1000) break; }
     if (now_?.work) items.push({ ref: `${id}:work`, kind: 'work', title: 'What another agent did', text: now_.work });
     const seen = await previewOutbound(archiveDir, { agent: who, prompt: r.ask, place: 'novel', contextItems: items }); if (seen.excluded?.length) throw httpError(403, seen.excluded[0].reason || 'This is marked never to be sent to agents.');
     await change(archiveDir, ms, id, (x) => { x.calls += 1; }); if (controller.signal.aborted) throw new Error('Stopped.');        // counted before it is made

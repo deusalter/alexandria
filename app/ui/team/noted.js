@@ -56,7 +56,7 @@ export function makeNoted(room) {
   const back = () => { if (at == null) room.home().focus({ preventScroll: true }); else room.body.back(at); at = null; }, full = (r) => opened.get(r.id) === room.path();
   const title = (n) => (n ? 'Chapter ' + n : novel.title);
   const there = (_, c) => room.go(`#studio/${novel.id}/${String(c.n).padStart(2, '0')}`);
-  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(width()), gloss: room.gloss, go: room.go, at: there, act, answer: (r) => begin(r), there: (_, s) => room.go(s.n ? `#studio/${novel.id}/${String(s.n).padStart(2, '0')}` : '#human-memory/n/' + s.path.split('/').map(encodeURIComponent).join('/')), mend: (_, f) => begin(null, { ...mendsOf(f), words: toMend(f), called: f.who }), point: (r, id) => out.get(r.id)?.thread.show(id), get here() { return room.path(); }, to: toChange });
+  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(width()), gloss: room.gloss, go: room.go, at: there, act, answer: (r, words) => begin(r, words && { about: r.about, words }), there: (_, s) => room.go(s.n ? `#studio/${novel.id}/${String(s.n).padStart(2, '0')}` : '#human-memory/n/' + s.path.split('/').map(encodeURIComponent).join('/')), mend: (_, f) => begin(null, { ...mendsOf(f), words: toMend(f), called: f.who }), point: (r, id) => out.get(r.id)?.thread.show(id), get here() { return room.path(); }, to: toChange });
   function make(r) {
     const it = { r }, open = () => { opened.set(it.r.id, room.path()); draw(); it.el.focus({ preventScroll: true }); };
     it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c?.n) there(it.r, c); } });
