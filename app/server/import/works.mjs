@@ -1006,8 +1006,9 @@ export async function restoreWork(archiveDir, trashId) {
       await atomicWriteJson(filePath, updated);
       updatedTextIds.push(updated.id);
     }
+    const { moved: _of, ...about } = restoredMeta; // where the paragraphs of the other went: here all have new names
     restoredMeta = {
-      ...restoredMeta,
+      ...about,
       id: targetWorkId,
       textIds: updatedTextIds,
       ...(typeof restoredMeta.startTextId === 'string' && textIdMap.has(restoredMeta.startTextId)
@@ -1015,6 +1016,7 @@ export async function restoreWork(archiveDir, trashId) {
         : {}),
       ...(Array.isArray(restoredMeta.toc) ? { toc: rewriteTocTree(restoredMeta.toc, textIdMap) } : {}),
       ...(Array.isArray(restoredMeta.anchorTexts) ? { anchorTexts: updatedTextIds } : {}),
+      ...(Array.isArray(restoredMeta.addedLater?.texts) ? { addedLater: { ...restoredMeta.addedLater, texts: restoredMeta.addedLater.texts.map((t) => ({ ...t, id: textIdMap.get(t.id) || t.id })) } } : {}),
     };
     await atomicWriteJson(destMetaPath, restoredMeta);
   }

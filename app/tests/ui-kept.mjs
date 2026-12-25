@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // What you chose or wrote is still there after a reload, and a book added from the empty Reader opens there.
-import { createSampleEpub, startRealServer, launchBrowser, createRunner, authenticateContext, waitForCondition } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner, authenticateContext, waitForCondition, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner(), errors = [];
 let srv = null, browser = null;
@@ -41,6 +41,7 @@ try {
   await runner.check('a theme and a light you choose outlast the ones named in the address', async () => {
     await at('?theme=mordant&light=day#library');
     await page.waitForSelector('.page.library');
+    await dressAll(page); // a theme is worn once its sheet is here, and this reads it at once
     const worn = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.light].join(' '));
     const before = await worn();
     const press = name => page.evaluate(async n => { (await import('/ui/js/themes.js'))[n](); }, name);

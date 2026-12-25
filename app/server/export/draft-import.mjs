@@ -9,12 +9,12 @@ import {
   safeResolve,
   slugify,
   todayIso,
-  wordCount,
 } from '../fs-atomic.mjs';
 import { equationText } from '../import/docx.mjs';
 import { keepPictures } from '../manuscripts/pictures.mjs';
 import { captioned, FOLDER, pictureIn } from '../../ui/studio/picture.js';
 import { picturesFrom, toldOf, wanted } from './draft-pictures.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 
 const MAX_ZIP_ENTRIES = 2000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -773,7 +773,7 @@ function finalizeChapters(rawChapters, fallbackTitle) {
       title,
       part,
       text,
-      words: wordCount(captioned(text)),
+      words: wordsIn(text),
     };
     if (ch.summary) {
       entry.summary = String(ch.summary).trim();
@@ -1025,6 +1025,8 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
   if (rPr) {
     const rPrKids = nodeChildren(rPr);
     const rStyleEl = findChild(rPrKids, 'rStyle');
+    // The comma the app's own Word file sets between two note marks is not part of what was written.
+    if (getAttr(rStyleEl, 'val') === 'NoteComma' && collectPlainText(children) === ',') return [];
     if (rStyleEl) {
       const charStyle = styles.get(getAttr(rStyleEl, 'val') || '');
       if (charStyle) {
@@ -1898,7 +1900,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
           title: finalTitle,
           part: 1,
           text,
-          words: wordCount(captioned(text)),
+          words: wordsIn(text),
         },
       ],
       pictures: found.all,
@@ -4222,7 +4224,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
     const chTitle = String(ch.title || '').trim() || `Chapter ${n}`;
     const chFile = `${nn}-${slugify(chTitle, 'chapter')}.md`;
     const chText = String(ch.text ?? '');
-    const chWords = wordCount(captioned(chText));
+    const chWords = wordsIn(chText);
     const chPart = Number.isInteger(ch.part) && ch.part >= 1 ? ch.part : 1;
 
     // Preserve the person's prose verbatim, atomically.
