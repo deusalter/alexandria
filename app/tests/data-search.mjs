@@ -282,6 +282,12 @@ async function run() {
       assert.deepEqual((await ask('great shroud of the sea', '&limit=2&offset=2')).hits.map((h) => h.textId), (await ask('great shroud of the sea')).hits.slice(2).map((h) => h.textId), 'the pages follow each other');
       assert.equal((await ask('great shroud of the sea')).hits.find((h) => h.textId === 't-shroud-2').block, 't-shroud-2:1', 'else the paragraph with most of the words');
       assert.deepEqual((await ask('"shroud of the sea" great')).hits.map((h) => h.textId), ['t-shroud-3'], 'words in quotes keep their meaning');
+      // "the" says little: a passage is chosen and cut for the word that tells, where the two never stand together.
+      const the = 'In the court, in the mill, in the barn and in the shed there was no room. ';
+      await writeBook('w-farolim', 'Harbour Lights', 'Nobody', [{ id: 't-farolim-1', title: 'One', blocks: [the.repeat(6), the.repeat(3) + 'Then a farolim was lit.', 'A farolim burns.'] }]);
+      const [far] = (await ask('the farolim')).hits;
+      assert.equal(far.block, 't-farolim-1:2');
+      assert.ok(said(far).includes('farolim'), 'it is cut at a "the": ' + JSON.stringify(far.snippet));
     });
 
     // 6. Filters: kind, workId, author (accent-insensitive), offset pagination, and empty/hostile queries

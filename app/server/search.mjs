@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { COMMON } from '../ui/js/match.js';
+import { COMMON, bestIn, fold, isSmall, termsOf } from '../ui/js/match.js';
 import { bare } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
@@ -511,9 +511,9 @@ function blockPlainText(b) {
   return extra.join(' ');
 }
 
-/** How well a paragraph answers: as typed before all else, then by how many of the words it has, then by how often. */
+/** How well a paragraph answers: as typed before all else, then by how many of the words it has, "the" and its like for less, then by how often. */
 const weigh = (ranges, met) =>
-  (met.has('as typed') ? 1e6 : 0) + met.size * 1000 + Math.min(999, ranges.filter((r) => r.isPhrase).length * 10 + ranges.length);
+  (met.has('as typed') ? 1e6 : 0) + [...met].reduce((sum, x) => sum + (isSmall(x.word || x.text) ? 400 : 1000), 0) + Math.min(999, ranges.filter((r) => r.isPhrase).length * 10 + ranges.length);
 
 function pickBestBlockInChapter(blocks, footnotes, parsed) {
   let best = null;
@@ -857,7 +857,9 @@ function hydrateHit(row, parsed, chapterMap) {
     }
   }
 
-  const main = ranges.find((r) => r.asTyped) || ranges[0]; // the words as typed, where they stand so
+  // The words as typed, where they stand so, or else where those that tell are closest together.
+  const best = ranges.length > 1 && !ranges.some((r) => r.asTyped) && bestIn(fold(matchText), termsOf(parsed.raw));
+  const main = ranges.find((r) => r.asTyped) || (best && ranges.find((r) => r.start <= best[0] && best[0] < r.end)) || ranges[0];
   if (main) {
     hit.start = main.start;
     hit.end = main.end;

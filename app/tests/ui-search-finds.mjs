@@ -14,6 +14,12 @@ const work = book.work.id;
 const { manuscript } = await post('/api/manuscripts', { title: 'Field Notes on Ice', kind: 'essay' });
 await post(`/api/manuscripts/${manuscript.id}/chapters/1`, { title: 'First', text: 'The rope froze.' }, 'PUT');
 await post('/api/notes/file', { path: 'Coast/Ebb.md', content: 'The ebb carries the boats out past the mole.\n' });
+// "the farolim" stands far down in each of them; before it stand many a "the", and a farolim without one.
+const long = 'They would not give me any room in the court house, nor in the mill, nor in the barn, nor in the shed. '.repeat(4), last = long + 'At night I walked out to the farolim and back.';
+await post(`/api/manuscripts/${manuscript.id}/chapters/2`, { title: 'Second', text: 'In the harbour there was no farolim yet.' }, 'PUT');
+await post(`/api/manuscripts/${manuscript.id}/chapters/3`, { title: 'Third', text: 'On the hill a farolim was planned.\n\n' + last }, 'PUT');
+await post('/api/notes/file', { path: 'Coast/Lights.md', content: last + '\n' });
+await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Lights', author: 'Ada Wick', chapters: [{ title: 'Before', body: ['On the hill a farolim was planned.', long] }, { title: 'After', body: ['On the hill a farolim was planned.', last] }] }), 'lights.epub');
 const asked = (id, prompt, anchor, place) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response: ['Because the winter was long.'], anchor, place, surface: place }));
 asked('s-1', 'Which halyard was it?', { ref: 'library', quote: '' }, 'library');
 asked('s-2', 'Who paid the bosun?', { ref: work, quote: '' }, 'library');
@@ -51,6 +57,14 @@ try {
     await type('lantern'); await page.waitForFunction(() => { const e = document.querySelector('.fi-see'); return e.scrollHeight > e.clientHeight + 40; });
     const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - innerWidth }; });
     ok(far.bar >= 20 && Math.abs(far.end) <= 1 && Math.abs(far.out) <= 1, JSON.stringify(far));
+  });
+  await runner.check('with "the" before it, a word is shown where the two stand together: in your own chapters, in notes and in books, and those come first', async () => {
+    await type('the farolim'); const lines = await page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => { const line = r.querySelector('.fi-line'), marks = [...line.querySelectorAll('mark')], box = line.getBoundingClientRect(); return { all: r.innerText.replace(/\s+/g, ' '), marks: marks.map((m) => m.textContent), seen: marks.length > 0 && marks[0].getBoundingClientRect().right <= box.right + 1 }; }));
+    const of = (name) => lines.find((l) => l.all.includes(name)) || { marks: ['nothing in ' + name + ': ' + lines.map((l) => l.all).join(' / ')] };
+    for (const name of ['Third', 'Lights, Coast', 'After']) ok(of(name).marks.join('|') === 'the farolim' && of(name).seen, `${name}: ${JSON.stringify(of(name))}`);
+    for (const name of ['Second', 'Before']) ok(of(name).marks.join('|') === 'farolim' && of(name).seen, `${name}: ${JSON.stringify(of(name))}`);
+    const order = (a, b) => lines.indexOf(of(a)) < lines.indexOf(of(b)); ok(order('Third', 'Second') && order('After', 'Before'), 'not in this order: ' + lines.map((l) => l.all).join(' / '));
+    await page.locator('#finder .fi-hit', { hasText: 'Third' }).click(); ok(await page.locator('.fi-see mark').allInnerTexts().then((all) => all.join('|')) === 'the farolim', 'beside it: ' + await page.locator('.fi-see').innerText()); await page.keyboard.press('Escape');
   });
   await runner.check('books are added from Search, wherever you are, and you stay there', async () => {
     ok(/^Add books/.test((await type('add bo'))[0]), (await rows()).join(' / '));
