@@ -863,7 +863,8 @@ function bookBehindNote(items, before) {   // before: how many words of the book
   if (!isNote(items)) return -1;
   for (let i = items.findIndex((it) => it.kind === 'break'); i > 0; i = items.findIndex((it, k) => k > i && it.kind === 'break')) {
     const note = wordsIn(items.slice(0, i)), rest = wordsIn(items.slice(i));
-    if (note >= 5) return (before < 500 ? rest >= 200 && rest > note * 2 : rest >= 2000 && rest > note * 5) ? i : -1;
+    const drawn = items.slice(i).find((it) => it.kind !== 'break')?.kind === 'image';   // a list of what was mended has no picture over it
+    if (note >= 5) return (rest >= 2000 && rest > note * 5) || (before < 500 && drawn && rest >= 200 && rest > note * 2) ? i : -1;
   }
   return -1;
 }
