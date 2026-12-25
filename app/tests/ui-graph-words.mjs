@@ -307,6 +307,8 @@ try {
   });
 
   await check('A screen reader hands the arrows over, and hears what a thing is, first and once', async () => {
+    await page.locator('.gfoot-which').click(); // its menu, opened once, does not take the arrows from then on
+    await page.keyboard.press('Escape');
     await page.locator('.gfoot-which').focus();
     await ear.said();
     ear.kept.length = 0;
