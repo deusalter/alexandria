@@ -256,23 +256,27 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   if (held) scroll.querySelector('.today .db-write')?.focus({ preventScroll: true });
   /* You came here to write: the caret is at the end of today. Until you do something with it the page is not being
      written on, and what comes from elsewhere, a quick note for one, still finds its place on it (live.js, shell.js). */
-  const ready = is => (is === undefined ? 'ready' in P.leaf.dataset : void P.leaf.toggleAttribute('data-ready', is));
+  const onLine = () => P.leaf.contains(document.activeElement) && document.activeElement.matches('textarea'),
+    ready = is => (is === undefined ? 'ready' in P.leaf.dataset && onLine() : void P.leaf.toggleAttribute('data-ready', is));
   let onIts = false; // the way there: its words are being fetched
   const begin = () => {
       const box = scroll.querySelector('.today .db-write'),
-        there = () => ready(P.leaf.contains(document.activeElement) && document.activeElement.matches('textarea'));
+        there = () => ready(onLine());
       if (!box) {
+        const sheet = scroll.querySelector('.today .sheet');
+        if (!sheet?.goOn) return Promise.resolve();
         onIts = true;
-        return scroll.querySelector('.today .sheet').goOn().then(there).finally(() => (onIts = false));
+        return sheet.goOn().then(there).finally(() => (onIts = false));
       }
       box.focus({ preventScroll: true });
       box.setSelectionRange(box.value.length, box.value.length);
       there();
       return Promise.resolve();
     },
-    touched = e => /^(Shift|Control|Alt|Meta)$/.test(e.key) || ready(false);
+    // A key of the app's own, Alt and a letter, is not writing.
+    touched = e => /^(Shift|Control|Alt|Meta)$/.test(e.key) || (e.type === 'keydown' && e.altKey && !e.ctrlKey) || ready(false);
   for (const over of ['keydown', 'pointerdown', 'input']) P.leaf.addEventListener(over, touched, true);
-  if (waiting === address) begin();
+  if (writing && waiting === address) begin();
   // Left open overnight, the page turns when you come back to it.
   const turn = () => iso() !== today && (ready() || !P.leaf.contains(document.activeElement)) && redraw();
   addEventListener('focus', turn);
@@ -312,7 +316,8 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   };
   P.leaf.addEventListener('focusout', onFocusOut);
   P.stop.push(() => {
-    if (ready() || onIts) {
+    // Not when you have gone to a field elsewhere meanwhile: a question, or Find.
+    if (ready() || (onIts && !document.activeElement?.matches('textarea, input, [contenteditable=true]'))) {
       waiting = address;
       queueMicrotask(() => (waiting = null));
     }
@@ -365,7 +370,8 @@ export const plain = {
 function yours(P, m) {
   const k = kept.get(m.id),
     text = k && (unsaved(k) || !m.text) ? k.text : (m.text || []).join('\n\n');
-  const still = h('div', { class: 'sheet', tabindex: '0', role: 'group', 'aria-label': 'Your words, ' + longDate(m.date || iso()) });
+  const label = 'Your words, ' + longDate(m.date || iso()),
+    still = h('div', { class: 'sheet', tabindex: '0', role: 'group', 'aria-label': label });
   still.append(
     ...blocksOf(text).map(b => {
       const el = draw(b, text, plain);
@@ -388,6 +394,15 @@ function yours(P, m) {
     P.stop.push(() => {
       s.close();
       s.destroy();
+    });
+    // Left with Escape, it is reached and written in again as it was before it was opened.
+    s.el.tabIndex = 0;
+    s.el.setAttribute('role', 'group');
+    s.el.setAttribute('aria-label', label);
+    s.el.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.target !== s.el || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      e.preventDefault();
+      s.el.lastChild.click();
     });
     still.replaceWith(s.el);
     if (box >= 0) {

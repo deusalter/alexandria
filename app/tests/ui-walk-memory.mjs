@@ -82,7 +82,9 @@ try {
 
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(w => document.querySelector('.db-day.today')?.innerText.includes(w), words, { timeout: 6000 });
-    // Going on writing today by keyboard: Tab to today’s words and press Enter. (N on the Daybook makes a note.)
+    // The caret is at the end of today. Left with Escape, Tab and Enter lead back to it. (N on the Daybook makes a note.)
+    await page.waitForSelector('.db-day.today textarea:focus', { timeout: 6000 });
+    await page.keyboard.press('Escape');
     const onToday = () => page.evaluate(() => document.activeElement.matches('.db-day.today .sheet[tabindex="0"]'));
     for (let i = 0; i < 80 && !(await onToday()); i++) await page.keyboard.press('Tab');
     if (!(await onToday())) throw new Error('Tab does not reach today’s words');

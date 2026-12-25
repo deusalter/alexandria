@@ -93,6 +93,31 @@ try {
     await page.keyboard.type('Home again.');
     await waitForCondition(async () => today().endsWith('From my telephone.\n\nHome again.') && files().length === 1, 'not after it: ' + today());
   });
+  await runner.check('a question you ask there keeps the keyboard when the page is drawn again', async () => {
+    await page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }] }));
+    await open('#human-memory');
+    await caret();
+    const was = today();
+    await page.click('#ask');
+    await page.waitForFunction(() => document.activeElement.matches('.dlg textarea'));
+    for (const theme of ['fairsheet', 'mordant']) {
+      await page.evaluate((t) => ((document.querySelector('#main .page').old = true), window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: t }, reason: 'You asked for it.' }])), theme);
+      await page.waitForFunction(() => !document.querySelector('#main .page').old);
+      await page.waitForTimeout(250);
+      await page.keyboard.type('ask ');
+    }
+    must(await page.evaluate(() => document.activeElement.matches('.dlg textarea') && document.activeElement.value === 'ask ask '), 'the question lost the keyboard');
+    must(today() === was, 'it went into today: ' + today());
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('an agent shows your notes instead of your days while the caret stands there', async () => {
+    await open('#human-memory');
+    await caret();
+    const status = await page.evaluate(() => window.alexandria.direct([{ agent: 'claude', verb: 'list.arrange', target: { surface: 'human-memory' }, params: { list: 'notes' }, reason: 'You asked for it.' }])[0].status);
+    must((await status) === 'applied', 'not arranged: ' + status);
+    await page.waitForFunction(() => document.querySelector('.days') && !document.querySelector('.db-day.today'));
+    must(!(await page.locator('#main', { hasText: 'failed to draw' }).count()), 'the page failed');
+  });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   await browser?.close();
