@@ -101,6 +101,7 @@ async function beside(k, gone) {
 
 let fresh = null; // today before it has a file: { date, text, making, timer, late }
 let cursor = null; // the address of the days whose empty box had the keyboard when they were taken down
+let waiting = null; // and of those where the caret stood at the end of today, and nothing had been done there yet
 async function begin() {
   const f = fresh;
   clearTimeout(f.timer);
@@ -158,7 +159,8 @@ keeps(async () => {
 const counted = new Intl.Collator('en', { numeric: true }); // a-1000 comes after a-999
 /* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries', 'notes', or
    'marks', which is every place you marked in any book, with your note or without one.
-   order: as an agent asked for it. */
+   order: as an agent asked for it.
+   → begin(): puts the caret at the end of today, as a promise, or null when today is not here. */
 export function daybook(P, { entry = null, book = null, only = null, order = null } = {}) {
   const today = iso();
   const days = [];
@@ -252,8 +254,27 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     }
   }
   if (held) scroll.querySelector('.today .db-write')?.focus({ preventScroll: true });
+  /* You came here to write: the caret is at the end of today. Until you do something with it the page is not being
+     written on, and what comes from elsewhere, a quick note for one, still finds its place on it (live.js, shell.js). */
+  const ready = is => (is === undefined ? 'ready' in P.leaf.dataset : void P.leaf.toggleAttribute('data-ready', is));
+  let onIts = false; // the way there: its words are being fetched
+  const begin = () => {
+      const box = scroll.querySelector('.today .db-write'),
+        there = () => ready(P.leaf.contains(document.activeElement) && document.activeElement.matches('textarea'));
+      if (!box) {
+        onIts = true;
+        return scroll.querySelector('.today .sheet').goOn().then(there).finally(() => (onIts = false));
+      }
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(box.value.length, box.value.length);
+      there();
+      return Promise.resolve();
+    },
+    touched = e => /^(Shift|Control|Alt|Meta)$/.test(e.key) || ready(false);
+  for (const over of ['keydown', 'pointerdown', 'input']) P.leaf.addEventListener(over, touched, true);
+  if (waiting === address) begin();
   // Left open overnight, the page turns when you come back to it.
-  const turn = () => iso() !== today && !P.leaf.contains(document.activeElement) && redraw();
+  const turn = () => iso() !== today && (ready() || !P.leaf.contains(document.activeElement)) && redraw();
   addEventListener('focus', turn);
 
   // Redraw when an entry is added outside this page (for instance from the quick-note slip),
@@ -262,6 +283,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   // Empty, and never written in since it was drawn: a box you emptied still has your words to undo.
   const emptyBox = () => (document.activeElement?.matches('.db-write:not([data-typed])') && !document.activeElement.value ? document.activeElement : null);
   const editingHere = () =>
+    !ready() &&
     Boolean(
       P.leaf.contains(document.activeElement) &&
       !emptyBox() &&
@@ -270,6 +292,8 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   const offArchive = on('archive:changed', e => {
     const changes = e?.changes || [];
     if (changes.length && !changes.some(c => c.kind === 'memory')) return;
+    // Opened, and not written on: its words are fetched again with the page.
+    if (ready()) for (const c of changes) if (kept.has(c.id) && !unsaved(kept.get(c.id)) && !kept.get(c.id).busy) kept.delete(c.id);
     if (changes.length && changes.every(c => c.kind === 'memory' && (kept.has(c.id) || (fresh && fresh.id === c.id)))) return;
     if (editingHere()) {
       stale = true;
@@ -288,6 +312,10 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   };
   P.leaf.addEventListener('focusout', onFocusOut);
   P.stop.push(() => {
+    if (ready() || onIts) {
+      waiting = address;
+      queueMicrotask(() => (waiting = null));
+    }
     const box = emptyBox();
     if (box && P.leaf.contains(box)) {
       cursor = address;
@@ -297,6 +325,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     offArchive();
     P.leaf.removeEventListener('focusout', onFocusOut);
   });
+  return { begin: writing ? begin : () => null };
 }
 /** Puts days in the order an agent asked for, and says what each is headed by. */
 function grouped(days, order) {
@@ -392,6 +421,13 @@ function yours(P, m) {
     e.preventDefault();
     open();
   });
+  /** Opens it at its end, unless you have gone to something else meanwhile. */
+  still.goOn = async () => {
+    const from = document.activeElement;
+    await opened(m.id).catch(() => null);
+    const at = document.activeElement;
+    if (at === from || !at || at === document.body || at.id === 'main') await open();
+  };
   return h('div', { class: 'db-text' }, titleOf(m), still);
 }
 /** A letter you were sent, or a conversation: whoever said it is named, and nothing in it can be written over. */
