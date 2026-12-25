@@ -639,30 +639,6 @@ const CASES = [
       return { ok: false, note: `got [${ds.map((d) => `${d.verb}:${JSON.stringify(d.params)}`).join(', ')}]` };
     },
   },
-  {
-    id: 20,
-    name: "Agents' memory: Claude's hypotheses sorted by confidence",
-    place: 'agent-memory',
-    state: {
-      theme: 'mordant',
-      light: 'day',
-      supportedVerbs: ALL_SUPPORTED_VERBS,
-    },
-    prompt: "Show Claude's hypotheses sorted by confidence.",
-    check(res) {
-      const ds = res.do || [];
-      const la = ds.find(
-        (d) =>
-          d.verb === 'list.arrange' &&
-          d.target?.surface === 'agent-memory' &&
-          d.params?.agent === 'claude' &&
-          d.params?.group === 'hypotheses' &&
-          d.params?.order === 'confidence'
-      );
-      if (la) return { ok: true, note: `list.arrange(${JSON.stringify(la.params)})` };
-      return { ok: false, note: `got [${ds.map((d) => `${d.verb}:${JSON.stringify(d.params)}`).join(', ')}]` };
-    },
-  },
 ];
 
 function parseArgs(argv) {

@@ -10,7 +10,7 @@ A theme is a folder, `ui/themes/<id>/`, with two files (more if it wants them: `
 
 To add one: copy a folder, set the tokens, style the marks, draw a shelf. Add its stylesheet to `index.html` and its import to `js/main.js`; Settings shows themes in that order. Mordant, Zwischenraum and Progressive Proof are the clearest examples.
 
-A theme uses the app only through `js/theme-kit.js`:
+A theme uses the app only through `js/theme-kit.js`. What draws its day may also take `figure`, `inked`, `shaded` and `written` out of `js/figure.js` (how a number stands at a height, and where its ink is), which is fetched with the first morning page:
 
 ```js
 import * as kit from '../../js/theme-kit.js';
@@ -48,7 +48,7 @@ kit.registerTheme({
   swatch: { ground, leaf, ink, accent, chips },       // hex; agents compare themes by it
   graph: 'cloisonne',                                 // the graph it opens: celestial, cloisonne, murmuration, pixelfield or planet
   reading: 'How to read this theme’s marks.',         // not shown at present
-  slots: { shelf, ornament, furniture, strand },      // optional components
+  slots: { shelf, ornament, furniture, strand, nothing, day, tie },   // optional components
   outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered) in outline
   decorate(main, ctx) {},                             // optional: a pass over each drawn place
 });
@@ -102,6 +102,9 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 | `ornament(el, ctx)` — a fixed layer behind everything | `ctx.surface`, `ctx.light` | `pointer-events: none`; never behind the reading column. |
 | `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. Where there is no room for margins they are still there, without width, close to the text. |
 | `strand(g, ctx)` — a name through a manuscript, on the Studio’s People page | `g`: an SVG group whose zero is the middle of the line. `ctx.from`, `ctx.to`: where the name is first and last. `ctx.hits`: every place it stands. `ctx.half(x)`: how thick the line is there to either side, about 0 to 6 × `ctx.unit`. `ctx.seed`: a number of its own, for `kit.wander(seed)(x)`, which is the same every time. `ctx.unit`: one pixel, scaled. `ctx.kind`: `people`, `places` or `threads` | Draw it in your own material, in `currentColor`; thin where the name is not, thick where it is much on the page, never ending before `to`. Stay within 8 × `unit` of the middle. While the page is open `.writing-page` has the class `names`: a sheet that `furniture` draws for the column must then be as wide as the page |
+| `nothing(el, ctx)` — a page with nothing on it yet (`js/nothing.js`) | `ctx.w`, `ctx.h`, `ctx.u` (one pixel, scaled), `ctx.night`, `ctx.seed` (a number of the page's own, for `dice`). Where things stand, each as `{ x, y, w, h }`: `ctx.words` (all of them), `ctx.title`, `ctx.act` (the one thing to do, or null) and `ctx.ways` (its whole row, or null). Without any words, `ctx.words.w` is 0: then the drawing lies alone under a few lines, as in Settings | One large drawing of what your theme is made of, begun and not finished, off the middle, with the button at its natural place in it. No part of it behind a word, at any size. It is drawn once and does not move. It stands in a file of its own, `nothing.js`, fetched when such a page is opened. `node tests/ui-nothing.mjs` looks at it |
+| `day(el, ctx)` — the number of the day, on the morning page | `el`: stands where the number does, `ctx.tall` high, with the number in it as text. `ctx.number`, `ctx.weekday` (0 is Sunday), `ctx.month`, `ctx.seed`, `ctx.unit` | Draw the number in your own material, as something made and not only set: stitched, engraved, burning. Give `el` the width and height of the figure, at most 1.06 × `tall` wide, so that the weekday has room beside it; what you add may stand up to a third of `tall` past it. It has to be read as that number at once. `figure(text, face, tall, wide, fat)` measures it (`fat` thickens a face whose thin strokes would be lost), `shaded(el, figure, pad, (x, y, d) => [r, g, b, a])` draws it point by point, where `d` is how far a point is from the edge of the number |
+| `tie(el, ctx)` — a line on the morning page: from one book to another (`ctx.kind` is `found`), or what the page stands on (`ground`) | `ctx.way`: its points, evenly apart; `ctx.long`; `ctx.half(x)`: how thick it may be so far along it; `ctx.small`: it stands among small words; `ctx.hits`, `ctx.seed`, `ctx.unit` | Only if your `strand` will not do: without a `tie` the strand is laid along the way, bent as it bends. A find is in the ink of `el`, the agent's |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
 A slot that throws, or is missing, falls back to the skeleton's plain version. One that is drawn only in a part you open now and then stands in a file of its own, so that the app starts without it: `strand: kit.later(() => import('./strand.js').then((m) => m.strand))`.
@@ -113,7 +116,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 - **`kit.stand`**: books that stand. Up to six face you, then one row, then a case of rows, then a case that scrolls. You colour a book in `dress(book, w, b, look)` and draw the shelf in `row(at, look)`; `bend` makes the shelf an arc (Paper Engine).
 - **`kit.grid`**: one drawing for each book, in equal cells as large as the room allows (Habitus, Fair Sheet, Selvedge, Tacet, Glossa, Proof). `draw(w, b, look)` returns what is in a cell of `b.w` by `b.h`; `kit.fitTitle` finds the largest size at which a title fits.
 - Say what a book is by what is true of it: its length, its kind, how far you have read, how much you have marked. Never by chance alone.
-- The morning page shows one book as a picture, with its name beside it. It asks for a shelf with that one book and `ctx.plate` set: draw nothing around it that belongs to the Library's page. When the drawing is a part of its cell, mark that part `data-picture`, so that the empty paper is left out; mark a title under it `data-name`, so that it can go where it would be too small to read.
+- The morning page shows one book as a picture, with its name beside it. It asks for a shelf with that one book and `ctx.plate` set: draw nothing around it that belongs to the Library's page. When the drawing is a part of its cell, mark that part `data-picture`, so that the empty paper is left out; mark a title under it `data-name`, so that it can go where it would be too small to read. A line from another book takes hold of the side of the drawing near its head; if there is something better to hold, a rod or a string, mark that `data-hold`.
 - `node tests/ui-shelves.mjs <theme>` looks at 3, 10, 80 and 500 books in two windows: nothing may overlap, be cut or be out of sight.
 
 ### Things the skeleton does, so a theme must not
@@ -130,7 +133,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 
 ## 5. What a theme may not change
 
-- **Where navigation sits.** The bar is at the top: the seven places by name, in this order, then Search, Ask and Settings at the right. A theme styles it; it does not move, hide, rename or reorder it.
+- **Where navigation sits.** The bar is at the top: the six places by name, in this order, then Search, Ask and Settings at the right. A theme styles it; it does not move, hide, rename or reorder it.
 - **The keys.** One list (`js/everywhere.js`), the same in every theme. A theme adds no keys.
 - **Position is identity.** Your notes on the right of the text (or under their paragraph); agents on the left. No agent word on your side, no word of yours on theirs.
 - **Reading limits.** Body text 17–24 px; leading 1.45–1.8; measure 56–72 characters; body text against its page between 7:1 and 16:1. Nothing behind body text but flat leaf.
@@ -147,7 +150,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 | `tokens.tune` | `params:` any of `size` 17–24, `leading` 1.45–1.8, `measure` 56–72, `warmth` −1…1, `contrast` 0.85–1 | And the result must keep body text at 7:1 or above; the check is computed on the live colours. |
 | `layout.arrange` | `target: { region }`: `notes` `{place: margin \| inline}`, `glosses` `{state: margin \| folded}`, `chrome` `{state: normal \| quiet}`, `chapters` `{state: open \| folded}`, `graph` `{graph: id}` | Your notes never to the left; glosses and chapters folded, never hidden; regions `marks`/`provenance` always refused. |
 | `library.order`, `library.pull` | `{ by: acquired \| author \| title \| year \| marked }`; `{ query }`, `{ ids, label? }`, or `{ clear: true }` | The pulled books are lit on the shelf the way Find lights them. |
-| `list.arrange` | `target: { surface }`: `human-memory` (or `notes`), `agent-memory` or `discovery`; which list or group is open, and in what order | |
+| `list.arrange` | `target: { surface }`: `human-memory` (or `notes`) or `discovery`; which list or group is open, and in what order | |
 | `graph.direct` | `params: { list }` forwarded to the embedded graph (`{type:'graph.direct', list}`) | The graph applies its own rules and answers `{type:'graph.directed', ok, refused}`; its refusals go into the shell's log in its own words. Step back, Revert and hold-U reach the graph through `{type:'graph.control', op:'revert'\|'untouched'}`. |
 | `passages.gather` | `params: { title, passages: [{ ref, quote? }] }`: two to six passages side by side, each on its own leaf (`#gathered`) | Every `ref` opens something in a book, in a chapter the person wrote or on a page of their daybook (not yet a note in a folder). The leaves are the books'; the title and the signature are the agent's. |
 | `thread.follow` | `params: { title, stops: [{ ref, why }] }`: three to twenty-four pages in order, along the foot of the page you are on, with why you are on each | Every `ref` as for `passages.gather`. `]` and `[` go along it, and the arrows do where they do not turn pages. The page is the book's; the reasons are the agent's, in its hand. |

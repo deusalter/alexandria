@@ -32,7 +32,7 @@ const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 // { width(), style(), styles(), restyle(id), works() -> [{ id }], missing() -> [key], uses(key) -> [{ from, to }], see(place), cite(key), read(workId), changed(), say(text, act), onClose(from) }
 export function makeSources(given) {
   const o = { works: () => [], missing: () => [], uses: () => [], changed: async () => {}, onClose() {}, say: tell, ...given };
-  let open = false, unfinished = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false, turn = 0;
+  let open = false, unfinished = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false, turn = 0, shelf = null; // shelf: there were none when you came, so the books of your Library stand below until you leave
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find or add a source', placeholder: 'Find, DOI or ISBN', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'src-list' });
   const styled = h('div', { class: 'src-style' }), top = h('div', { class: 'pp-top' }, field, styled), rows = h('div', { class: 'pp-list', id: 'src-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Sources' });
   const file = h('input', { type: 'file', multiple: true, hidden: true, accept: '.bib,.ris,.json,.zip,.csl,.txt', onchange: () => { bring([...file.files]); file.value = ''; } });
@@ -47,7 +47,7 @@ export function makeSources(given) {
   // The list is asked for in line with what is written: what you add or take away while it is on its way comes after it,
   // and a late answer never puts it back as it was before. (Not through keep(): nothing is being written.)
   let quoted = null; // draws the quotations of the source that is open
-  const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; if (draft) list.push(draft); };
+  const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; shelf ??= !!o.page && !list.length; if (draft) list.push(draft); };
   const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), by: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || [n.family, n.given].filter(Boolean).join(', ')).join('; '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
   const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
 
@@ -56,10 +56,12 @@ export function makeSources(given) {
   const lack = (words) => words.length ? h('span', { class: 'src-lack', 'aria-hidden': 'true' }, caret(), words.map((w) => h('span', null, w, h('i', null, '/')))) : null;
   const bound = new Map(), book = (r) => { const id = r.s.id; if (!r.workId || !o.bound) return null; if (!bound.has(id)) bound.set(id, o.bound(r.workId)); return bound.get(id); };
   const full = (s) => { const l = s.author?.length ? s.author : s.editor || []; return l.length === 1 && l[0].family && l[0].given ? l[0].given : ''; };
+  const spelt = (t) => t.length > 5 ? h('span', { class: 'src-spell', style: { fontSize: Math.min(.62, 4.6 / Math.max(...t.split(/\s/).map((w) => w.length))) + 'em' } }, t) : t; // a year in words, or with a word before it
+  const years = (t) => / BC$/.test(t) ? [spelt(t.slice(0, -3)), h('small', null, ' BC')] : spelt(t);
   const set = (r) => {
-    const gaps = missingIn(r.s), [whole, era] = [String(r.year), / BC$/.test(r.year)], here = (...f) => lack(gaps.filter((g) => f.includes(g))), given = full(r.s), name = who(r.names), long = Math.max(0, ...name.split(/[\s-]/).map((w) => w.length)); // a long word is set smaller, never broken
+    const gaps = r.shelf ? [] : missingIn(r.s), here = (...f) => lack(gaps.filter((g) => f.includes(g))), given = full(r.s), name = who(r.names), long = Math.max(0, ...name.split(/[\s-]/).map((w) => w.length)); // a long word is set smaller, never broken
     return [h('span', { class: 'src-who' }, r.names.length ? h('b', { style: { fontSize: long > 13 ? Math.max(.5, 13 / long) + 'em' : null } }, name) : null, given ? h('small', null, h('span', { class: 'sr-only' }, ', '), given) : null, here('author', 'editor')),
-      h('span', { class: 'src-when' }, era ? [whole.slice(0, -3), h('small', null, ' BC')] : whole.length > 5 ? h('span', { class: 'src-spell', style: { fontSize: Math.min(.62, 4.6 / Math.max(...whole.split(/\s/).map((w) => w.length))) + 'em' } }, whole) : whole, here('year')),
+      h('span', { class: 'src-when' }, years(String(r.year)), here('year')),
       h('span', { class: 'src-what' }, r.title, lack(gaps.filter((g) => !['author', 'editor', 'year'].includes(g)))),
       gaps.length ? h('span', { class: 'src-gaps sr-only' }, 'no ' + gaps.join(', ')) : null, book(r)].filter(Boolean);
   };
@@ -71,6 +73,10 @@ export function makeSources(given) {
 
   // Words that could not be kept wait for you, also when you have gone to another source or the page is drawn anew.
   const leave = () => { entry?.commit(); const l = entry?.left() || []; if (l.length) unsent.set(entry.id, l); entry = null; };
+
+  // The books of your Library that are not sources yet, set as the sources are.
+  const unread = (all) => rowsFrom(all, o.A.works).filter((b) => !b.key && b.title).map((b) => { const names = b.author.split(', ').filter(Boolean); return { shelf: true, s: { id: 'library ' + b.workId }, names, by: b.author, author: names[0]?.trim().split(/\s+/).at(-1) || '', year: b.year, title: b.title, workId: b.workId }; })
+    .sort((a, b) => (a.author || a.title).localeCompare(b.author || b.title) || a.title.localeCompare(b.title));
 
   // ---- the list ----
   function draw(keep) {
@@ -85,24 +91,25 @@ export function makeSources(given) {
       const byKey = new Map(all.map((r) => [r.s.id, r])), found = (q ? match(rowsFrom(all).map((r, i) => ({ ...r, own: all[i] })), q).map((r) => r.own) : all).filter(partial);
       const mine = found.filter((r) => cited.has(r.s.id)).sort((a, b) => cited.get(a.s.id) - cited.get(b.s.id)), others = found.filter((r) => !cited.has(r.s.id)).sort((a, b) => (a.author || a.title).localeCompare(b.author || b.title) || String(a.year).localeCompare(String(b.year)));
       const group = (rs) => rs.forEach((r) => put({ id: r.s.id, r, go: () => expand(r.s.id) }, 'one', ...cells(r)));
-      if (o.page) rows.dataset.many = all.length <= 3 ? 'few' : all.length <= 40 ? 'some' : 'many';
+      const books = shelf && !q && !unfinished ? unread(all) : [], n = all.length + books.length; if (o.page) rows.dataset.many = n <= 3 ? 'few' : n <= 40 ? 'some' : 'many';
       group(mine); if (mine.length && others.length) out.push(h('div', { class: 'src-rest', role: 'presentation' })); group(others);
+      if (books.length) { out.push(h('h2', { class: 'src-shelf', role: 'presentation' }, 'In your Library')); for (const r of books) put({ id: r.s.id, r, go: () => take(r.workId) }, 'one', ...set(r)); }
       // A book in your Library that is not a source yet is made one when it is chosen.
-      if (q && o.page && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author.split(', '))), h('span', { class: 'src-when' }, b.year), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
+      if (q && o.page && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author.split(', '))), h('span', { class: 'src-when' }, years(b.year)), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
       if (q && !unfinished && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
     }
     rows.replaceChildren(...out); same(); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }
-    if (!shown.length) rows.append(h('p', { class: list.length ? 'pp-none' : 'pp-none yet' }, list.length ? 'Nothing found' : 'No sources yet'));
+    if (!shown.length) rows.append(o.nothing && !list.length ? o.nothing(h('p', null, 'No sources yet')) : h('p', { class: 'pp-none' }, list.length ? 'Nothing found' : 'No sources yet'));
   }
   // Several by one author stand under one name. The years stand along one line, broken where an entry is open.
   const line = o.page ? shape('svg', { class: 'src-axis', 'aria-hidden': 'true' }) : null; let drawing = 0;
-  function same() { if (!line) return; let was = null; for (const x of shown) { if (!x.r) { was = null; continue; } x.el.classList.toggle('again', !!x.r.by && x.r.by === was); was = x.r.by; } if (shown.some((x) => x.r)) rows.prepend(line); for (const x of shown) tall.observe(x.el); axis(); }
+  function same() { if (!line) return; let was = null, on = false; for (const x of shown) { if (!x.r) { was = null; continue; } if (!!x.r.shelf !== on) { on = !on; was = null; } x.el.classList.toggle('again', !!x.r.by && x.r.by === was); was = x.r.by; } if (shown.some((x) => x.r)) rows.prepend(line); for (const x of shown) tall.observe(x.el); axis(); }
   function axis() { if (line && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; const c = o.coming?.('strand'); if (c) c.then(axis, () => trace(yarnOnly)); else trace(o.slot); }); }
   const yarnOnly = (_n, g, c, plain) => plain(g, c);
   function trace(slot) {
-    if (dead || !line.isConnected) return; const top = rows.getBoundingClientRect(), wide = line.getBoundingClientRect().width, u = wide / 24, parts = []; let part = null, x = 0;
-    for (const it of shown) { const when = it.r && !it.el.classList.contains('open') && it.el.querySelector('.src-when'), b = it.el.getBoundingClientRect(), y = b.top - top.top + rows.scrollTop; if (!when) { part = null; continue; } if (!part) parts.push(part = { from: y, to: y, hits: [] }); part.to = y + b.height; const w = when.getBoundingClientRect(); x ||= w.right - top.left + wide / 2; if (it.r.year !== '') { const f = document.createRange(); f.selectNodeContents(when); const t = f.getClientRects()[0] || w; part.hits.push(t.top + t.height / 2 - top.top + rows.scrollTop); } }
-    if (rows.dataset.many === 'few' && parts.length === 1 && shown.every((it) => it.r && !it.el.classList.contains('open'))) { parts[0].from = 0; parts[0].to = rows.scrollHeight; }
+    if (dead || !line.isConnected) return; const top = rows.getBoundingClientRect(), wide = line.getBoundingClientRect().width, u = wide / 24, parts = []; let part = null, x = 0, low = false;
+    for (const it of shown) { const when = it.r && !it.el.classList.contains('open') && it.el.querySelector('.src-when'), b = it.el.getBoundingClientRect(), y = b.top - top.top + rows.scrollTop; if (!when) { part = null; continue; } if (!!it.r.shelf !== low) { low = !low; part = null; } if (!part) parts.push(part = { from: y, to: y, hits: [] }); part.to = y + b.height; const w = when.getBoundingClientRect(); x ||= w.right - top.left + wide / 2; if (it.r.year !== '') { const f = document.createRange(); f.selectNodeContents(when); const t = f.getClientRects()[0] || w; part.hits.push(t.top + t.height / 2 - top.top + rows.scrollTop); } }
+    if (rows.dataset.many === 'few' && parts.length === 1 && shown.every((it) => it.r && !it.el.classList.contains('open'))) { if (!low) parts[0].from = 0; parts[0].to = rows.scrollHeight; }
     drawAxis(line, { x: 0, parts, unit: u, slot }); line.style.left = x + 'px';
   }
   const tall = new ResizeObserver(() => { for (const [, b] of bound) if (b?.isConnected) b._settle?.(); axis(); });
@@ -198,6 +205,7 @@ export function makeSources(given) {
   async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'skip' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
   async function bring(files) {
     for (const f of files) try {
+      if (/\.(pdf|epub|docx?|html?|md)$/i.test(f.name)) { o.say(`${f.name} is not a list of sources. Add it to the Library, and it can be cited from there.`); continue; }
       if (/\.csl$/i.test(f.name)) { const { style } = await o.api('POST', '/api/scholar/styles', { xml: await f.text(), filename: f.name }); await o.restyled?.(style.id); draw(chosen); if (!o.restyled || o.page) o.say((style.title || style.name || f.name) + ' added.'); }
       else if (/\.zip$/i.test(f.name)) { const r = await o.api('POST', '/api/scholar/import?onDuplicate=skip', f, { raw: true, headers: { 'Content-Type': 'application/zip' } }); await load(); await o.changed(); draw(); told(r); }
       else await paste(await f.text(), f.name);

@@ -39,6 +39,27 @@ try {
   const item = n => page.locator('.menu-list button', { hasText: n }).first();
   const focused = () => page.evaluate(() => document.activeElement.textContent || document.activeElement.value);
 
+  await runner.check('before there is anything: the first day has a page of its own, and an empty sheet becomes a template', async () => {
+    await at('');
+    await page.locator('.db.is-first .today .db-write').waitFor();
+    await at('/trash');
+    await page.getByRole('heading', { name: 'The trash is empty' }).waitFor();
+    await at('/templates');
+    const sheets = page.getByRole('group', { name: 'New template' }).getByRole('button');
+    await sheets.first().waitFor();
+    must((await sheets.allInnerTexts()).map(x => x.split('\n').pop()).join() === 'Notes,Days,Books,Chapters', 'sheets: ' + await sheets.allInnerTexts());
+    await sheets.nth(3).press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#human-memory/templates/chapter/') && document.activeElement.matches('.ns-title'));
+    must(list(path.join(tpl, 'chapter')).length === 1, 'not one template: ' + list(path.join(tpl, 'chapter')));
+    await at('/templates');
+    await page.locator('.tp-row').waitFor();
+    must(await sheets.count() === 4, 'no sheets under the list');
+    fs.rmSync(path.join(tpl, 'chapter'), { recursive: true });
+    const said = await page.evaluate(async () => { const { api } = await import('/ui/js/archive.js'); await api('POST', '/api/notes/file', { folder: 'Port', title: 'Oil sellers', content: '' }); return api('POST', '/api/notes/move', { from: 'Field walk.md', to: 'Port/Oil sellers.md' }).catch(e => e.message); });
+    must(said === 'There is already a note called Oil sellers in Port.', said);
+    fs.rmSync(path.join(notes, 'Port'), { recursive: true });
+  });
+
   await runner.check('an ordinary note becomes a template by two presses of Enter, without what names that note', async () => {
     await at('/n/Field%20walk.md');
     await page.locator('.ns-head .nc-more').press('Enter');
@@ -423,18 +444,39 @@ try {
     const { work } = await importEpubApi(srv.baseUrl, createSampleEpub());
     fs.mkdirSync(path.join(tpl, 'book'), { recursive: true });
     fs.writeFileSync(path.join(tpl, 'book', 'Verdict.md'), '{{book}}, by {{author}}:\r\n{{cursor}}');
+    for (const other of ['To look up', 'What it argues', 'Where I read it']) fs.writeFileSync(path.join(tpl, 'book', other + '.md'), other + ': ');
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#library/${work.id}/details`).then(() => page.reload());
     const box = page.locator('#det-note');
     await box.waitFor();
     await page.waitForSelector('.det-row .tp-names button', { state: 'attached' });
     must(!(await name('Verdict').isVisible()), 'the names show before you are in the note');
-    const places = () => page.evaluate(() => ['#det-title', '#det-note', '#det-language'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top)).join());
-    const at = await places();
+    const places = () => page.evaluate(() => ['#det-title', '#det-note', '#det-language', '.det-cloth'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top)).join());
+    const rested = async f => {
+      for (let was = '', now = await f(); ; was = now, now = await f()) {
+        if (was === now) return now;
+        await page.waitForTimeout(120);
+      }
+    };
+    const small = { width: 900, height: 700 }, size = page.viewportSize(), sizes = [];
+    for (const s of [small, size]) sizes.push((await page.setViewportSize(s), await rested(places)));
+    const at = sizes[1];
     await box.focus();
     await name('Verdict').waitFor();
     must((await places()) === at, 'going into the note moved what you see: ' + at + ' then ' + await places());
+    const inside = () => page.evaluate(() => { const a = document.querySelector('#det-note').getBoundingClientRect(); return [...document.querySelectorAll('.det-names .tp-names > *')].every(e => { const b = e.getBoundingClientRect(); return b.top > a.top + 20 && b.bottom <= a.bottom && b.left >= a.left && b.right <= a.right; }); });
+    must(await inside(), 'the names do not lie in the note');
+    for (const [i, s] of [small, size].entries()) {
+      await page.setViewportSize(s);
+      must((await rested(places)) === sizes[i], `the window was made ${s.width} wide while you are in the note: ${sizes[i]} then ${await places()}`);
+      must(await inside(), 'the names do not lie in the note, ' + s.width + ' wide');
+    }
     await page.keyboard.press('ArrowDown');
-    must((await focused()) === 'Verdict', 'Down did not reach the names: ' + await focused());
+    must((await focused()) === 'To look up', 'Down did not reach the names: ' + await focused());
+    await page.keyboard.press('ArrowUp');
+    must(await box.evaluate(e => e === document.activeElement), 'Up does not lead back to the note');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    must((await focused()) === 'Verdict', 'Right did not reach the next name: ' + await focused());
     await page.keyboard.press('Enter');
     await page.waitForFunction(t => document.querySelector('#det-note').value === `${t[0]}, by ${t[1]}:\n`, [work.title, work.author]);
     await page.keyboard.press('Control+z');

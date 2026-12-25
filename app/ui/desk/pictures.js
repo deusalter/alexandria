@@ -4,9 +4,8 @@ import { EditorState, Prec, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { altKey } from '../js/commands.js';
 import { h, picture } from '../js/dom.js';
-import { asShown } from '../studio/find.js';
 import { pictureIn, turned } from '../studio/picture.js';
-import { lines } from '../studio/setting.js';
+import { lines, shownName } from '../studio/setting.js';
 import { bodyOf, indexAt, section, sectionOf } from '../studio/text.js';
 import { nameIt, placeIn, spotFor } from './late.js';
 
@@ -92,7 +91,7 @@ export function makePictures(room) {
   // Looked at closely, as a picture in a book is. Pressed once the caret goes to its caption, as anywhere on the page; pressed again it comes nearer.
   let plate = null; const drawnNear = async () => { plate ||= import('../reader/plate.js').then((m) => dead ? null : m.makePlate({ host: room.root, scale: room.scale, onClose: (from) => { const v = from.tagName === 'IMG' ? room.view() : EditorView.findFromDOM(from); if (v) v.focus(); else from.focus({ preventScroll: true }); } }), () => null); return plate = await plate; };
   async function nearer(img, view) {
-    if (!await drawnNear()) return; if (!img.isConnected) img = view.dom.querySelector('.ed-at ' + LARGE); if (!img) return; const p = at(view.state, view.posAtDOM(img)); plate.show(img, { said: p ? asShown(p.line, p.a, p.b).replace(/\[\^[^\]\s]+\]|<!--.*?-->/g, '').trim() : '', lang: view.contentDOM.lang });
+    if (!await drawnNear()) return; if (!img.isConnected) img = view.dom.querySelector('.ed-at ' + LARGE); if (!img) return; const p = at(view.state, view.posAtDOM(img)); plate.show(img, { said: p ? shownName(view.state.sliceDoc(p.a, p.b)) : '', lang: view.contentDOM.lang });
   }
   /** The one whose caption you are in, or else the one in sight. */
   async function look() { const box = document.activeElement?.closest('.cm-scroller') || room.view().scrollDOM; if (!await drawnNear()) return; const img = box.querySelector('.ed-at ' + LARGE) || plate.inSight(box, LARGE); if (img) nearer(img, EditorView.findFromDOM(box)); }

@@ -2,9 +2,10 @@
 // paragraphs, taken away, or left; nothing is kept until it is right. The words are the person's, and are only divided.
 import { h } from '../js/dom.js';
 import { captioned, FOLDER, pictureIn, turned } from '../studio/picture.js';
+import { wordsIn } from '../studio/count.js';
 import { chosen, inFolder, isProjectFile, projectIn } from './scrivener.js';
 
-const count = (t) => captioned(t).match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu)?.length || 0, many = (n) => n.toLocaleString('en');
+const many = (n) => n.toLocaleString('en');
 // ---- the draft and its cuts. A piece: { title, text, part, out, mine }. mine: a cut you made, whose name was not in the file. ----
 /** Where one paragraph ends and the next begins: [[from, to], …] */
 export const gapsOf = (text) => [...text.matchAll(/\r?\n(?:[ \t]*\r?\n)+/g)].filter((m) => m.index > 0 && m.index + m[0].length < text.length).map((m) => [m.index, m.index + m[0].length]);
@@ -62,14 +63,14 @@ export function makeBringIn(o) {
   }
 
   // ---- nothing yet ----
-  const title = h('textarea', { class: 'bring-title', rows: '1', placeholder: 'Title', autocomplete: 'off', oninput: () => { if (/[\r\n]/.test(title.value)) title.value = title.value.replace(/\s*[\r\n]+\s*/g, ' '); d.title = title.value; }, onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); by.focus(); } } }), by = h('input', { class: 'bring-by', type: 'text', 'aria-label': 'Author', placeholder: 'Your name', autocomplete: 'off', spellcheck: 'false', oninput: () => { d.byline = by.value; } });
+  const title = h('textarea', { class: 'bring-title', rows: '1', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', oninput: () => { if (/[\r\n]/.test(title.value)) { const one = (t) => t.replace(/\s*[\r\n]+\s*/g, ' '), was = title.selectionStart, all = one(title.value), on = one(title.value.slice(0, was)).length; title.value = all; title.setSelectionRange(on, on); } d.title = title.value; }, onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); by.focus(); } } }), by = h('input', { class: 'bring-by', type: 'text', 'aria-label': 'Author', placeholder: 'Your name', autocomplete: 'off', spellcheck: 'false', oninput: () => { d.byline = by.value; } });
   const list = h('div', { class: 'bring-list', role: 'list', 'aria-label': 'Chapters' }), text = h('div', { class: 'bring-text', tabindex: '0', role: 'group', 'aria-label': 'The draft' }), mark = h('button', { type: 'button', class: 'bring-cut', tabindex: '-1', hidden: true, onclick: () => line && make(line) }, h('span', null, 'Cut here')), go = h('button', { type: 'button', class: 'primary', onclick: () => bring() }), undo = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => step() }, 'Undo');
   const kinds = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Kind' }, [['novel', 'Novel'], ['essay', 'Essay']].map(([id, name]) => h('button', { type: 'button', role: 'radio', 'data-id': id, onclick: () => { d.kind = id; kind(); } }, name)));
   const kind = () => kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === d.kind; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
   kinds.addEventListener('keydown', (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); d.kind = d.kind === 'novel' ? 'essay' : 'novel'; kind(); kinds.querySelector('[tabindex="0"]').focus(); });
-  const words = (p) => { if (!counted.has(p)) counted.set(p, count(p.text)); return counted.get(p); };
+  const words = (p) => { if (!counted.has(p)) counted.set(p, wordsIn(p.text)); return counted.get(p); };
   function draw() {
-    if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, h('h1', null, 'Your draft'), h('div', { class: 'bring-ways' }, h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), h('button', { type: 'button', class: 'word', onclick: chooseProject }, 'Choose a Scrivener project')), said), file); return; }
+    if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, o.nothing('Your draft', h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), h('button', { type: 'button', class: 'word', onclick: chooseProject }, 'Choose a Scrivener project'), said)), file); return; }
     root.className = 'page bringin even'; title.value = d.title; by.value = d.byline || ''; kind();
     root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.click(); } }, onclick: (e) => o.menu(e.currentTarget, [{ label: 'A file', act: choose }, { label: 'A Scrivener project', act: chooseProject }]) }, 'Another draft'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces(); if (at) show(at);
   }
