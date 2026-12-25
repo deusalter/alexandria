@@ -1086,9 +1086,11 @@ html .dk-pile .leaf p { text-decoration: none; }
   .claim.unopposed > .cm-side.r { display: none; }
 }
 .pp-card .tp-names { margin-top: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
-.det-names { grid-column: 2; }
-.det-row:not(.in) > .det-names { display: none; }
-.det-names > .tp-names { margin: 0; padding: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
+.det-row > :is(.det-names, textarea) { grid-area: 1 / 2; }
+.det-names { padding: calc(42 * var(--u)) var(--s-2) var(--s-2); pointer-events: none; }
+.det-row:not(:focus-within) > .det-names { visibility: hidden; }
+.det-names > .tp-names { flex-flow: row wrap; gap: 0 var(--s-4); margin: 0; font-size: var(--t-3); line-height: 1.55; }
+.det-names > .tp-names > * { max-width: 100%; pointer-events: auto; }
 
 /* ---------- beside a question ---------- */
 .terms { font: var(--t-2)/1.5 var(--f-label); min-height: calc(3em + var(--s-3)); margin-top: var(--s-3); }
