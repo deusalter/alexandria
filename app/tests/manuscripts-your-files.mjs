@@ -194,6 +194,30 @@ try {
     assert.deepEqual(await words(d), [[1, 'First.'], [2, 'The toll.'], [3, YOURS.trim()]]);
   });
 
+  await check('another version of a chapter, from Obsidian or another computer, is beside it again when the chapter comes back, and no chapter too', async () => {
+    const back = {
+      'a version of it': (d) => restoreVersion(d.dir, d.id, d.version, { n: 2 }),
+      'a version of the whole': (d) => restoreVersion(d.dir, d.id, d.version, {}),
+      // Taken back in the Studio, which has not loaded the draft again in between.
+      'Undo in the Studio': async (d) => saveDraft(d.dir, d.id, { base: { '01': (await getDraft(d.dir, d.id)).texts['01'].rev }, order: [{ n: 1, title: 'One' }, { n: 2, title: 'Toll' }], texts: { '02': 'The toll.\n' } }),
+    };
+    for (const copy of ['02-toll (from Obsidian 2025-03-01).md', '02-toll 2.md']) {
+      for (const [how, comes] of Object.entries(back)) {
+        if (how.startsWith('Undo') && copy.endsWith(' 2.md')) continue; // that one had its number meanwhile: the Studio is told so
+        for (const yours of [false, true]) {
+          const d = await draft({ titled: 'Toll' }), what = [copy, how, yours].join(', ');
+          await d.put(copy, 'Theirs.\n');
+          await d.save([[1, 'One']]);
+          assert.deepEqual((await words(d)).map(([, text]) => text), ['First.', 'Theirs.'], what);
+          if (yours) await d.put('epilogue.md', YOURS);
+          await comes(d);
+          assert.deepEqual((await words(d)).map(([, text]) => text), ['First.', 'The toll.', ...(yours ? [YOURS.trim()] : [])], what);
+          assert.equal(await d.read(copy), 'Theirs.\n', what);
+        }
+      }
+    }
+  });
+
   await check('a chapter whose file is gone has the file with its number: its words are in the version made before', async () => {
     const d = await draft();
     await d.remove('02-toll.md');
