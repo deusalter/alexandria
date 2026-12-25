@@ -2,6 +2,7 @@
 // { destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { makeFlow } from './flow.js';
 import { capitals, h, printed } from './set.js';
+import { capitals as legible } from '../js/script.js';
 import { headOf, rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { bring } from './margin.js';
@@ -19,7 +20,7 @@ import { makeReading } from '../aloud/reading.js';
 import { altKey, ariaKeys, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
-export const waiting = (name, whose) => h('div', { class: 'reader-wait', 'aria-hidden': 'true' }, h('span', { class: 'wait-name' }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
+export const waiting = (name, whose) => h('div', { class: 'reader-wait', 'aria-hidden': 'true' }, h('span', { class: 'wait-name', ...legible(name) }, name || ''), h('span', { class: 'wait-whose' }, whose || ''));
 
 const REST = 2400, EDITING = 'input, textarea, select, [contenteditable]';
 

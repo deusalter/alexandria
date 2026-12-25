@@ -22,7 +22,7 @@ const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at
 // Four at a time: each opens the whole app.
 const checks = [
   () => check('undoing all of a new piece leaves its chapter, so that what you type next is kept', async () => {
-    const a = await t.archive(null), p = await open(a); await p.fill('.begin-title', 'Ebb'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    const a = await t.archive(null), p = await open(a); await p.fill('.blank-title', 'Ebb'); await p.focus('.blank-title'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
     await p.keyboard.type('Name'); await p.keyboard.press('Enter'); await p.keyboard.type('One line.'); for (let i = 0; i < 12; i++) await p.keyboard.press('Control+z');
     equal((await words(p)).length, 1, 'the chapter is still there'); await p.keyboard.press('Control+End'); await p.keyboard.type('Typed after it.');
     const kept = () => { try { const d = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0]; return fs.readdirSync(d).filter((f) => /\.(md|json)$/.test(f)).map((f) => fs.readFileSync(d + '/' + f, 'utf8')).join(); } catch { return ''; } };
@@ -31,16 +31,16 @@ const checks = [
     await p.locator('.cm-content').focus(); await p.keyboard.press('Control+End'); await p.keyboard.type('Once more.'); await within(() => kept().includes('Once more.'), 'those words on disk too');
   }),
   () => check('nothing written yet: a title begins a manuscript, and what you type is a file', async () => {
-    const a = await t.archive(null), p = await open(a); equal(await p.getAttribute('.begin-bring', 'href'), '#bring-in', 'the way in for a draft'); await p.fill('.begin-title', 'The Salt Bench'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
-    await p.keyboard.press('Enter'); await p.keyboard.type('Rain'); equal(await words(p), ['\nRain'], 'you begin in the name, and Enter goes on into the text'); await p.keyboard.press('Alt+c'); equal(await p.evaluate(() => document.querySelector('.desk-panel .pp-row.chapter .pp-first')?.textContent), 'Rain', 'an unnamed chapter goes by its first words'); await p.keyboard.press('Escape'); await p.waitForFunction(() => document.activeElement.closest('.cm-content')); await within(() => { const d = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0]; return fs.readdirSync(d).some((f) => f.endsWith('.md') && fs.readFileSync(d + '/' + f, 'utf8').trim() === 'Rain') && JSON.parse(fs.readFileSync(d + '/manuscript.json')).chapters[0].title === ''; }, 'the words in the file, and no name');
+    const a = await t.archive(null), p = await open(a); equal(await p.getAttribute('.begin-bring', 'href'), '#bring-in', 'the way in for a draft'); await p.fill('.blank-title', 'The Salt Bench'); await p.focus('.blank-title'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    await p.keyboard.type('Rain'); equal(await words(p), ['\nRain'], 'you begin in the text, not in the name'); await p.keyboard.press('Alt+c'); equal(await p.evaluate(() => document.querySelector('.desk-panel .pp-row.chapter .pp-first')?.textContent), 'Rain', 'an unnamed chapter goes by its first words'); await p.keyboard.press('Escape'); await p.waitForFunction(() => document.activeElement.closest('.cm-content')); await within(() => { const d = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0]; return fs.readdirSync(d).some((f) => f.endsWith('.md') && fs.readFileSync(d + '/' + f, 'utf8').trim() === 'Rain') && JSON.parse(fs.readFileSync(d + '/manuscript.json')).chapters[0].title === ''; }, 'the words in the file, and no name');
     for (let i = 0; i < 4; i++) await p.keyboard.press('Backspace'); await p.keyboard.press('ArrowUp'); await p.keyboard.type('Low Water'); await p.keyboard.press('Control+Enter'); equal((await words(p)).length, 1, 'Ctrl Enter in a name makes no chapter'); await p.keyboard.type('The "tide" went out.'); await p.keyboard.press('Enter'); await p.keyboard.type('Nobody saw it.');
     await p.waitForFunction(() => document.querySelector('.read-n')?.textContent === '7 words'); const dir = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0], file = () => fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(dir + '/' + f, 'utf8'))[0];
     await within(() => file()?.trim() === 'The “tide” went out.\n\nNobody saw it.', 'the words in the file'); await within(() => JSON.parse(fs.readFileSync(dir + '/manuscript.json')).chapters[0]?.title === 'Low Water', 'its name');
     await p.reload(); await here(p); equal(await caret(p), 'saw it.'.padStart(8), 'the caret where it was'); equal(await p.evaluate(() => location.hash.endsWith('/01')), true, 'the address');
   }),
   () => check('a new piece begins at the name of its chapter, also without a title of its own, which stays open to be written', async () => {
-    const a = await t.archive(null), p = await open(a); await p.click('.begin-go'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content')); await p.keyboard.type('The Assessor'); await p.keyboard.press('Enter'); await p.keyboard.type('He came on a Tuesday.');
-    equal(await words(p), ['The Assessor\nHe came on a Tuesday.'], 'the name, then the words'); const dir = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0], meta = () => JSON.parse(fs.readFileSync(dir + '/manuscript.json', 'utf8')); await within(() => meta().chapters[0].title === 'The Assessor', 'its name'); equal(meta().title, 'Untitled', 'the piece');
+    const a = await t.archive(null); await a.api('POST', '/api/manuscripts', { title: 'Ebb', kind: 'novel' }); const p = await open(a, '/new'); await p.waitForSelector('.begin-go'); await p.click('.begin-go'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content')); await p.keyboard.type('The Assessor'); await p.keyboard.press('Enter'); await p.keyboard.type('He came on a Tuesday.');
+    equal(await words(p), ['The Assessor\nHe came on a Tuesday.'], 'the name, then the words'); const dir = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts').find((x) => x.includes('untitled')), meta = () => JSON.parse(fs.readFileSync(dir + '/manuscript.json', 'utf8')); await within(() => meta().chapters[0].title === 'The Assessor', 'its name'); equal(meta().title, 'Untitled', 'the piece');
     await p.keyboard.press('Alt+c'); await p.waitForSelector('.pp-book'); equal(await p.evaluate(() => { const e = document.querySelector('.pp-book'); return [e.value, e.placeholder, e.ariaLabel]; }), ['', 'Untitled', 'Title of the manuscript'], 'grey, to be written over'); await p.fill('.pp-book', 'The Lamp Tax'); await p.keyboard.press('Enter'); await within(() => meta().title === 'The Lamp Tax', 'its title');
     await p.keyboard.press('Escape'); await p.reload(); await here(p); equal(await caret(p), 'Tuesday.', 'and later the caret is where you left it');
   }),
@@ -188,6 +188,16 @@ const checks = [
     await keys(...Array(4).fill('ArrowDown')); equal(await chosen(), 'Heading: Second', 'gone to'); await keys('Alt+ArrowUp'); equal(await chosen(), 'Heading: Second', 'still chosen'); await file(text(two, one, three), 'before the first'); await keys('Alt+ArrowUp'); equal(await chosen(), 'Heading: Second', 'no further'); await file(text(two, one, three), 'and the scene stays');
     await keys('Alt+ArrowDown'); await file(text(one, two, three), 'and back'); await keys('ArrowUp', 'ArrowUp'); equal(await chosen(), 'Heading: First', 'the first'); await keys('Alt+ArrowDown'); await file(text(two, one, three), 'goes down too');
     const box = async (name) => { const b = await p.locator(`${row}[aria-label="Heading: ${name}"]`).boundingBox(); return [b.x + 60, b.y + b.height / 2]; }, from = await box('C#'), to = await box('Second'); await p.mouse.move(...from); await p.mouse.down(); await p.mouse.move(from[0], from[1] - 8); await p.mouse.move(to[0], to[1] - 4); await p.mouse.up(); await file(text(three, two, one), 'carried before all of them'); equal(await chosen(), 'Heading: C#', 'and chosen there');
+  }),
+  () => check('the Studio opens at the upper edge of the first page, with a part before it too, and at the name of any other chapter', async () => {
+    const long = Array(40).fill('The tide came in over the flats and nobody went down to look.').join('\n\n'), chapters = [{ n: 1, title: 'One', text: long }, { n: 2, title: 'Two', text: long }];
+    for (const ms of [{ title: 'Ebb', chapters }, { title: 'Ebb', parts: [{ n: 1, title: 'Out' }], chapters: chapters.map((c) => ({ ...c, part: 1 })) }]) {
+      const a = await t.archive(ms), p = await open(a); await here(p); await settle(p); equal(await p.evaluate(() => AX.state.page.view.scrollDOM.scrollTop), 0, 'the first page'); await p.close();
+      const q = await open(a, `/${t.MS}/02`); await here(q); await settle(q); const at = await q.evaluate(() => { const v = AX.state.page.view; return [v.scrollDOM.scrollTop, v.coordsAtPos(v.state.doc.toString().indexOf('Two')).top - v.scrollDOM.getBoundingClientRect().top]; });
+      ok(at[0] > 400 && at[1] > 0 && at[1] < 200, 'the second chapter: ' + at);
+      if (ms.parts) { await q.keyboard.press('Alt+c'); await q.locator('.desk-panel .pp-row.part').first().click(); await q.waitForFunction(() => !AX.state.page.view.scrollDOM.scrollTop, null, { timeout: 5000 }).catch(async () => ok(false, 'the part chosen in Contents: ' + await q.evaluate(() => AX.state.page.view.scrollDOM.scrollTop))); }
+      await q.close();
+    }
   }),
   () => check('in a panel Tab goes round, forwards and backwards, and Esc leads back to your words', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p);
@@ -449,6 +459,12 @@ const checks = [
       const a = await t.archive(), p = await open(a, `/${t.MS}/01`, null, { hasTouch }); await here(p); ok(await lies(p), 'there before you write'); await put(p, 'before light'); await p.keyboard.type(', then'); await p.waitForFunction(() => document.querySelector('.desk-host.away')); ok(!(await lies(p)), 'gone while you write');
       if (hasTouch) await p.touchscreen.tap(640, 300); else { await p.mouse.move(300, 300); await p.mouse.move(340, 340); } await p.waitForFunction(() => !document.querySelector('.desk-host:is(.away, .waking)')); ok(await lies(p), (hasTouch ? 'a tap' : 'the mouse') + ' brings it back'); await p.close();
     }
+  }),
+  () => check('a face that comes before your words do is counted: the lines are as long as when the page is set again', async () => {
+    // In Engine no other face comes after it, which would have the page set again anyway.
+    const a = await t.archive(), c = await t.context(); let come; const face = new Promise((r) => { come = r; }); await c.route('**/*.woff2', async (r) => { await face; await r.continue().catch(() => {}); });
+    const p = t.watch(await c.newPage()); await p.route('**/draft', async (r) => { come(); await p.evaluate(() => document.fonts.ready); await r.continue(); }); await p.goto(`${a.base}/ui/index.html?theme=engine&light=day&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await here(p); await settle(p);
+    const long = () => p.evaluate(() => document.querySelector('.writing-page').style.getPropertyValue('--measure')), was = await long(); ok(parseFloat(was) > 0, 'a measure'); await p.setViewportSize({ width: 1280, height: 640 }); await settle(p); equal(was, await long(), 'the length of the lines'); await p.close();
   }),
 ];
 await Promise.all([0, 1, 2, 3].map(async () => { while (checks.length) await checks.shift()(); }));
