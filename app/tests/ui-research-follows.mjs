@@ -188,7 +188,7 @@ try {
 
   await check('the morning page: the one made for today is laid when it comes, and one step takes it back', async () => {
     const p = await open('morning'); await p.waitForSelector('.morning.is-set'); const day = await p.evaluate(async () => (await import('/ui/js/morning.js')).dayOf(new Date()));
-    put(`mornings/${day}.json`, JSON.stringify({ day, agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day, lead: 'question', order: ['writing'], question: { text: 'Why does Ines laugh?', about: 'ms-a/01' } }, why: '' }] }));
+    put(`mornings/${day}.json`, JSON.stringify({ day, agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day, lead: 'question', order: ['writing'], question: { text: 'Why does Ines laugh?', about: 'ms-a/01', words: 'Ines laughed at Reyes, and Will woke.' } }, why: '' }] }));
     await seen(p, '.morning.is-set .mn-lead', 'Why does Ines laugh?'); await p.locator('#stamp').getByText('Step back').click(); await seen(p, '.morning.is-set .mn-lead', 'Why does Ines laugh?', false); await p.close();
   });
 

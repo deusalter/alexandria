@@ -5,6 +5,7 @@ import {
   assertManuscriptId,
   hashBytes,
   listDirSafe,
+  numberInName,
   manuscriptDir,
 } from './paths.mjs';
 
@@ -67,7 +68,7 @@ export async function listTrashedChapterNs(archiveDir, msId) {
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const parsed = parseTrashedChapterName(entry.name, msId);
-    if (parsed) ns.add(parsed.n);
+    if (parsed && numberInName(parsed.originalFile) !== null) ns.add(parsed.n);
   }
   return ns;
 }
