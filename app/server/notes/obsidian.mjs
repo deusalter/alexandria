@@ -23,6 +23,7 @@ import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { withTemplateLock } from './templates.mjs';
 import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { importBuffer } from '../import/index.mjs';
 import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
@@ -76,6 +77,9 @@ export {
   dryRunObsidianVault,
   listObsidianReports,
 };
+
+/** What stands in a source that could not be read, before the name of its file. */
+const NO_WORDS = 'Source file imported verbatim: ';
 
 const HTML_FORBIDDEN_TAGS = new Set([
   'script', 'style', 'noscript', 'svg', 'iframe', 'object', 'embed',
@@ -514,6 +518,15 @@ function computeAuthorSort(author) {
   const parts = s.split(/\s+/);
   if (parts.length <= 1) return s;
   return `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}`;
+}
+
+/** Who wrote it, as people say it in properties: `Ana Marin`, `"[[People/Ana Marin|Ana]]"`, or a list of these. */
+function authorOf(data) {
+  const said = [data?.author, data?.authors].map((x) => (Array.isArray(x) ? x : [x])
+    .filter((name) => typeof name === 'string')
+    .map((name) => name.replace(/\[\[(?:[^\]|]*[|/])?([^\]|/]*)\]\]/g, '$1').trim())
+    .filter(Boolean).join(' & '));
+  return said.find(Boolean) || 'Unknown';
 }
 
 function markdownToBookBlocks(text, name) {
@@ -2261,11 +2274,47 @@ export async function importObsidianVault(
 
       // EPUBs use importEpubBuffer which checks books/ on disk, so keep them sequential;
       // run non-EPUB source documents concurrently with pre-reserved unique work IDs.
-      const epubSources = sourcesBucket.filter((x) => x.file.ext === '.epub');
-      const otherSources = sourcesBucket.filter((x) => x.file.ext !== '.epub');
+      // A PDF and a Word file are read as when you add them in the Library. One that cannot be read comes as the file it is.
+      const read = (file) => (file.ext === '.pdf' || file.ext === '.docx') && file.size <= MAX_TEXT_IMPORT_BYTES;
+      const epubSources = sourcesBucket.filter((x) => x.file.ext === '.epub' || read(x.file));
+      const otherSources = sourcesBucket.filter((x) => !epubSources.includes(x));
+      /** An earlier version brought a PDF without its words. */
+      const cameWithoutWords = async (file, workId) => {
+        if (file.ext !== '.pdf' || !workId) return false;
+        const text = await readJsonIfExists(safeResolve(booksRoot, workId, 'text', '001.json'), null).catch(() => null);
+        return text?.blocks?.length === 1 && text.blocks[0].text === NO_WORDS + file.name;
+      };
+      const readSource = async ({ file, allowAgents }, buf, srcHash, cls) => {
+        const known = cls.prev?.workId && (await statIfExists(safeResolve(booksRoot, cls.prev.workId))) ? cls.prev.workId : null;
+        let privItem = null;
+        const { work } = await importBuffer(archiveDir, buf, file.name, {
+          ...(known ? { workIdOverride: known } : {}),
+          onBeforeWrite: async (meta) => { // closed before anything of it is there
+            meta.sourcePath = file.relPath;
+            if (allowAgents) return;
+            privItem = { ref: meta.id, kind: 'work', label: meta.title, allowAgents: false };
+            await ensureEntityExclusions([privItem]);
+          },
+        });
+        if (privItem) entityPrivacyEntries.push(privItem);
+        reservedWorkIds.add(work.id);
+        if (cls.status === 'new' || !known) copied += 1;
+        else updated += 1;
+        totalWords += (work.pages || 0) * 275;
+        await journalFile(file.relPath, {
+          action: 'sources',
+          sourceSha256: srcHash,
+          destRelPath: `books/${work.id}/source${file.ext}`,
+          destSha256: srcHash,
+          workId: work.id,
+          importedAt: new Date().toISOString(),
+        });
+        if (!sourcesOut.some((x) => x.id === work.id)) sourcesOut.push({ id: work.id, title: work.title, path: file.relPath, format: file.ext.slice(1) });
+      };
 
       const processOneEpubSource = async ({ file, allowAgents }) => {
         if (isStopping()) return;
+        let later = false; // it cannot be read, and comes with the others
         try {
           if (file.size > MAX_TEXT_IMPORT_BYTES) {
             errors.push({ path: file.relPath, error: 'File is too large to read as a book.' });
@@ -2274,6 +2323,22 @@ export async function importObsidianVault(
           const buf = await fsp.readFile(file.absPath);
           const srcHash = sha256(buf);
           const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'sources');
+
+          if (cls.status !== 'conflict' && file.ext !== '.epub') {
+            const wordless = cls.status === 'same' && (await cameWithoutWords(file, cls.prev?.workId));
+            if (cls.status !== 'same' || wordless) {
+              try {
+                return await readSource({ file, allowAgents }, buf, srcHash, cls);
+              } catch (err) {
+                if (!(err?.statusCode >= 400 && err.statusCode < 500)) throw err;
+                if (!wordless) {
+                  later = true;
+                  otherSources.push({ file, allowAgents });
+                  return;
+                }
+              }
+            }
+          }
 
           if (cls.status === 'same') {
             unchanged += 1;
@@ -2492,7 +2557,7 @@ export async function importObsidianVault(
         } catch (err) {
           errors.push({ path: file.relPath, error: formatImportFileError(err) });
         } finally {
-          doneCount += 1;
+          if (!later) doneCount += 1;
           emitProgress(file.folder);
         }
       };
@@ -2570,9 +2635,7 @@ export async function importObsidianVault(
                 const mdRes = markdownToBookBlocks(decoded.text, title);
                 parsed = mdRes.parsed;
                 title = parsed.title || title;
-                if (typeof parsed.frontMatter?.data?.author === 'string' && parsed.frontMatter.data.author.trim()) {
-                  author = parsed.frontMatter.data.author.trim();
-                }
+                author = authorOf(parsed.frontMatter?.data);
                 rawBlocks = mdRes.blocks;
               }
             } else if (file.ext === '.txt') {
@@ -2598,7 +2661,7 @@ export async function importObsidianVault(
             }
 
             if (rawBlocks.length === 0) {
-              rawBlocks = [{ kind: 'p', text: `Source file imported verbatim: ${file.name}` }];
+              rawBlocks = [{ kind: 'p', text: NO_WORDS + file.name }];
             }
 
             const workId =
