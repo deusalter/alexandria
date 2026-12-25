@@ -21,7 +21,7 @@ import {
 import { filesOf } from '../notes/moved-outside.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
-import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
+import { calledAsFile, closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
 
 export const TEXT_NOTE_KINDS = new Set(['markdown', 'text', 'table', 'canvas']);
 
@@ -246,8 +246,9 @@ async function scrubCanvasContent(
     const from = String(sourcePath || '').split('/').slice(0, -1);
     const there = from.concat('').map((_, i) => names.page([...from.slice(0, from.length - i), file].join('/')));
     if (there.includes('closed')) return true;
-    return !there.includes('open') && namesClosed(names, file);
+    return !there.includes('open') && namesClosed(names, file, folder);
   };
+
 
   const droppedIds = new Set();
   const safeNodes = [];
@@ -286,7 +287,7 @@ async function scrubCanvasContent(
     }
     if (typeof node.url === 'string' && names && namesClosed(names, node.url, folder)) nextNode = { ...nextNode, url: '…' };
     if (node.type === 'text' && typeof node.text === 'string') nextNode = { ...nextNode, text: await sent(node.text) };
-    if (typeof nextNode.label === 'string') nextNode = { ...nextNode, label: /[\\/]|\.[a-z0-9]{2,10}$/i.test(node.label) && names && namesClosed(names, node.label, folder) ? '…' : await sent(node.label) }; // a group called as a file is
+    if (typeof nextNode.label === 'string') nextNode = { ...nextNode, label: names && calledAsFile(names, node.label, folder) ? '…' : await sent(node.label) };
     safeNodes.push(nextNode);
   }
 
