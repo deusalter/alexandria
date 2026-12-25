@@ -12,8 +12,8 @@ export function daysAgo(ms, now = new Date()) {
     give a function that is told the number of the row you point at, or null. */
 export function beside(main, which, times, draw) {
   const page = main.querySelector('.nts'), leaf = page?.querySelector('.nt-leaf'), side = page?.querySelector('.nt-side'); if (!side || side.querySelector('.luc-beside')) return;
-  const art = kit.h('div', { class: 'luc-beside', 'aria-hidden': 'true', style: { position: 'absolute', pointerEvents: 'none', overflow: 'clip' } }); let drawn = '', point = null, on = null, asked = null, moments = null, turn = 0;
-  const none = () => { turn++; drawn = ''; point = on = null; art.hidden = true; delete art.dataset.stand; art.replaceChildren(); };
+  const art = kit.h('div', { class: 'luc-beside', 'aria-hidden': 'true', style: { position: 'absolute', pointerEvents: 'none', overflow: 'clip' } }); let drawn = '', point = null, asked = null, moments = null, turn = 0;
+  const none = () => { turn++; drawn = ''; point = null; delete art.dataset.at; art.hidden = true; delete art.dataset.stand; art.replaceChildren(); };
   const now = async () => {
     if (!page.isConnected || !leaf.firstElementChild) return;
     const all = [...leaf.querySelectorAll(which)], names = all.map((r) => r.getAttribute('href') || r.querySelector('b').textContent), what = names.join('\n'); if (!all.length) return none();
@@ -26,13 +26,19 @@ export function beside(main, which, times, draw) {
     drawn = key; art.hidden = false; const mine = ++turn, el = kit.h('div', { style: { position: 'absolute', inset: 0 } }), say = {}, work = draw(el, { w, h, u, night, rows, say });
     for (;;) { // a few milliseconds at a time, so that what you type or press meanwhile does not wait
       const from = performance.now(); let step; do step = work.next(); while (!step.done && performance.now() - from < 8);
-      if (step.done) { on = null; point = step.value || null; art.replaceChildren(el); delete art.dataset.at; Object.assign(art.dataset, say); return; }
+      if (step.done) { point = step.value || null; art.replaceChildren(el); delete art.dataset.at; Object.assign(art.dataset, say); show(); return; }
       await new Promise((go) => setTimeout(go, 0)); if (mine !== turn || !page.isConnected) return;
     }
   };
   let soon = 0; const again = () => { if (!soon) soon = requestAnimationFrame(() => { soon = 0; now(); }); };
-  const at = (e) => { const row = e.type === 'pointerleave' || e.type === 'focusout' ? null : e.target.closest?.(which); if (row === on || !point) return; on = row; const i = row ? [...leaf.querySelectorAll(which)].indexOf(row) : -1; point(i < 0 ? null : i); if (i < 0) delete art.dataset.at; else art.dataset.at = i; };
-  for (const what of ['pointerover', 'pointerleave', 'focusin', 'focusout']) leaf.addEventListener(what, at);
+  // The row that counts is the one the mouse went to last; without one it is the one with the keyboard. A row that slides under a mouse at rest does not count,
+  // and moving on by keyboard takes the mouse out of it. Kept by its name, so that it is the same when the page is drawn again.
+  let over = null, last = '';
+  const name = (row) => row && (row.getAttribute('href') || row.querySelector('b').textContent), rowAt = (el) => (leaf.contains(el) ? el.closest(which) : null);
+  const show = () => { if (!point) return; const all = [...leaf.querySelectorAll(which)], held = rowAt(document.activeElement); let i = over ? all.findIndex((r) => name(r) === over) : -1; if (i < 0) i = all.indexOf(held); if (String(i) === (art.dataset.at ?? '-1')) return; if (i < 0) delete art.dataset.at; else art.dataset.at = i; point(i < 0 ? null : i); };
+  leaf.addEventListener('pointermove', (e) => { const now = e.clientX + ' ' + e.clientY; if (now === last) return; last = now; const to = name(rowAt(e.target)); if (to !== over) { over = to; show(); } }, { passive: true });
+  leaf.addEventListener('pointerleave', () => { over = null; last = ''; show(); });
+  leaf.addEventListener('focusin', () => { over = null; show(); }); leaf.addEventListener('focusout', () => queueMicrotask(show));
   // They end with the page, which is all they hold.
   const size = new ResizeObserver(again); size.observe(page); size.observe(leaf); new MutationObserver(() => { asked = null; again(); }).observe(leaf, { childList: true, subtree: true });
   side.append(art); now();
