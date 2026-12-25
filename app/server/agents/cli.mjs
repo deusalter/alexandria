@@ -1015,7 +1015,9 @@ async function reply({
       const parser = createStreamParser(
         agent,
         (deltaText) => {
-          if (typeof onDelta === 'function') onDelta(deltaText);
+          if (settled || typeof onDelta !== 'function') return;
+          // What goes wrong with one answer ends that answer, and never the app.
+          try { onDelta(deltaText); } catch (err) { killProcessTree(child); detachChild(); finishReject(err); }
         },
         (errMsg) => {
           // The last says why: before it may stand that it tried again.
