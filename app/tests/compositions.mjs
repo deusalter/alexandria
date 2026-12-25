@@ -10,6 +10,8 @@ import { buildAgentInvocation, setConversationRunner } from '../server/agents/cl
 import { startServer } from '../server/index.mjs';
 import { prepareIsolatedMcpInvocation } from '../server/mcp/setup.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
+import { buildArrangePrompt } from '../server/arrange.mjs';
+import { loadVocab, validateDirectives } from '../server/vocab/validate.mjs';
 import { compose, PARTS } from '../ui/graphs/composed.js';
 import { FUNCTIONS } from '../ui/graphs/formula.js';
 import { again, ask, vocabulary } from '../ui/graphs/telling.js';
@@ -141,6 +143,10 @@ try {
     answer = JSON.stringify({ ...MADE, land: { colour: 'glow(fog)' } });
     const [[, first]] = (await events(await look())).slice(-1);
     assert.match(first.refused, /land\.colour.*glow/);
+    answer = JSON.stringify({ ...MADE, sea: { colour: 'mix(fog, lamp, 0.02)' }, land: { colour: 'fog' } });
+    const [[, sunk]] = (await events(await look())).slice(-1);
+    assert.match(sunk.refused, /land\.colour: .*nobody would find them/, 'what hides your things goes back to be mended');
+    assert.equal(sunk.attempt.title, MADE.title);
     answer = JSON.stringify(MADE);
     const [[, mended]] = (await events(await look({ ...first, round: 1, rounds: 2 }))).slice(-1);
     assert.equal(mended.composition.title, MADE.title);
@@ -257,12 +263,28 @@ try {
     assert.match(kept, /harbour-in-fog\.jpg/);
     assert.equal((await keep({ land: { colour: 'glow(fog)' } })).status, 400);
     assert.equal((await keep({ evil: { script: 'x' } })).status, 400);
+    const sunk = await keep({ land: { colour: 'fog' }, sea: { colour: 'fog' } }); // from somebody else, it may hide things here
+    assert.equal(sunk.status, 422);
+    assert.match((await sunk.json()).error, /nobody would find them/);
     for (const id of ['..%2f..%2fstate', 'nothing', '%2e%2e']) assert.ok((await call('GET', `/api/compositions/${id}/file`)).status >= 400);
+  });
+
+  await test('one that is kept can be changed: the agent gets it, without what was said of your things', async () => {
+    answer = JSON.stringify(MADE);
+    const from = 'harbour-in-fog-2',
+      [[kind]] = (await events(await look({ from, wish: 'warmer', nameless: true }))).slice(-1);
+    assert.equal(kind, 'done');
+    assert.match(given.prompt, /want it changed: warmer[\s\S]*"colour":"mix\(c1, c2, n1\)"/);
+    assert.ok(!/burns like a lamp|c-w-pilots|Harbour in Fog/.test(given.prompt), 'its words and titles may name what is private by now');
+    const { records: items } = await (await call('GET', '/api/privacy/outbound')).json();
+    assert.match(JSON.stringify(items[0]), /The picture you want changed/);
+    assert.equal((await look({ from: 'nothing', nameless: true })).status, 404);
+    assert.equal((await look({ from, graph: 'murmuration', nameless: true })).status, 400);
   });
 
   await test('five kept at the same moment under one title are five', async () => {
     const all = await Promise.all(
-      ['#111111', '#222222', '#333333', '#444444', '#555555'].map(fog =>
+      ['#7d99a3', '#8d99a3', '#9d99a3', '#ad99a3', '#bd99a3'].map(fog =>
         call('POST', '/api/compositions', {
           composition: { ...MADE, title: 'Same Name', colours: { ...MADE.colours, fog } },
           agent: 'claude',
@@ -324,6 +346,42 @@ try {
       await session.cleanup();
       await fs.rm(work, { recursive: true, force: true });
     }
+  });
+  await test('asked in words in the Graph, an agent is told that it can paint, if the page that asks can carry it out', async () => {
+    const shellVocab = loadVocab('shell'),
+      vocab = loadVocab('planet'),
+      told = state =>
+        buildArrangePrompt({
+          agent: 'claude',
+          request: 'like the sea at night',
+          place: 'graph',
+          graph: 'planet',
+          state,
+          vocab,
+          shellVocab,
+        });
+    const pictures = [{ id: 'harbour-in-fog', title: 'Harbour in Fog', graph: 'planet' }];
+    const able = told({ supportedVerbs: ['graph.compose', 'graph.wear'], pictures });
+    assert.ok(/graph\.compose/.test(able) && /graph\.wear/.test(able) && able.includes('harbour-in-fog'));
+    assert.ok(!/graph\.(compose|wear)/.test(told({ supportedVerbs: ['theme.switch'] })), 'offered to a page that cannot');
+    assert.ok(!/puts on one of/.test(told({ supportedVerbs: ['graph.compose', 'graph.wear'], pictures: [] })), 'nothing to put on');
+    const elsewhere = pictures =>
+      buildArrangePrompt({
+        agent: 'claude',
+        request: 'put the harbour on my graph',
+        place: 'library',
+        state: { supportedVerbs: ['graph.wear'], ...(pictures ? { pictures } : {}) },
+        vocab: shellVocab,
+        shellVocab,
+      });
+    assert.ok(elsewhere(pictures).includes('harbour-in-fog'), 'from the Library it is not told which are kept');
+    assert.ok(!/graph\.wear":/.test(elsewhere(null)), 'it is offered one where none is kept');
+    const read = (verb, params) => validateDirectives([{ verb, target: {}, params }], { scope: 'shell', agent: 'claude' }).valid;
+    assert.equal(read('graph.compose', { graph: 'planet', wish: 'the sea at night' }).length, 1);
+    assert.equal(read('graph.compose', { wish: 'the sea at night' }).length, 1, 'the open graph needs no name');
+    assert.equal(read('graph.compose', { graph: 'cartography', wish: 'winter' }).length, 0, 'another graph would be painted instead');
+    assert.equal(read('graph.wear', { id: 'harbour-in-fog' })[0].params.id, 'harbour-in-fog');
+    assert.equal(read('graph.wear', {}).length, 0);
   });
 } finally {
   setConversationRunner(null);

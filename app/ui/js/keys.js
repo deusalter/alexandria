@@ -18,11 +18,12 @@ export const clearPlaceKeys = () => { placeKeys = []; };
 
 // Typing with nothing to type into must not drive the interface: a printable key within 0.7 s of
 // another is typing, and is ignored; a slow command waits a moment and is dropped if typing follows.
-let lastPrintable = -1000, pending = null;
+// [ and ] go one on or one back, and nobody types them for words: pressed quickly they are so many steps. Nor is Space twice a word.
+let lastPrintable = -1000, lastKey = '', pending = null;
 function typingBurst(e) {
   if (e.key.length !== 1) { if (!/^(Shift|Alt|Control|Meta|CapsLock)$/.test(e.key)) lastPrintable = -1000; return false; }
-  if (e.repeat) return false;
-  const now = performance.now(), near = now - lastPrintable < 700; lastPrintable = now;
+  if (e.repeat || e.key === '[' || e.key === ']') return false;
+  const now = performance.now(), near = now - lastPrintable < 700 && !(e.key === ' ' && lastKey === ' '); lastPrintable = now; lastKey = e.key;
   if (near && pending) { clearTimeout(pending); pending = null; }
   return near;
 }
