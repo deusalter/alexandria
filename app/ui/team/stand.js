@@ -1,10 +1,10 @@
 // Where an agent's change stands in a text, and how your text and its text become one when both were written at once.
 import { runs } from '../desk/passage.js';
-import { known, placeOf } from './near.js';
+import { placeOf } from './near.js';
 
 /** Where a change stands now, in a text it was put into: from, and the parts of it that are new. Nothing new: a cut. */
 export function stretches(text, c) {
-  if (!c.instead.trim()) { for (const k of known(c)) { const l = k.before.slice(-24), r = k.after.slice(0, 24), i = text.indexOf(l + r); if (i >= 0 && (l + r).trim()) return [{ from: i + l.length, to: i + l.length }]; } return null; }
+  if (!c.instead.trim()) { const i = placeOf(text, c, c.instead); return i < 0 ? null : [{ from: i, to: i }]; }
   const at = placeOf(text, c, c.instead); if (at < 0) return null; let more = 0; const out = [];
   for (const r of runs(c.words, c.instead)) { const from = r.from + more, lead = /^\s*/.exec(r.insert)[0].length, put = r.insert.trim().length; out.push({ from: at + from + (put ? lead : 0), to: at + from + (put ? lead + put : 0) }); more += r.insert.length - (r.to - r.from); } return out;
 }
