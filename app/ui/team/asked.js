@@ -38,7 +38,8 @@ export function makeAsked(room) {
   function mark() {
     const view = room.view(); if (!view || dead) return; const { state } = view, all = [];
     for (const r of list) if (shown(r)) for (const c of r.changes) { const id = r.id + '/' + c.id; if (!c.n || c.state !== 'made' || (c.seen && !looked.has(id))) continue; const s = sectionOf(state, 'chapter', c.n), l = s && stretches(state.doc.sliceString(s.body, s.end), c); for (const x of l || []) all.push({ id, agent: r.agent, from: s.body + x.from, to: s.body + x.to }); }
-    all.push(...state.field(field).filter((x) => x.place || (x.about && asking?.words))); view.dispatch({ effects: put.of(all.sort((a, b) => a.from - b.from || a.to - b.to)) });
+    const old = state.field(field).filter((x) => x.place || (x.about && asking?.words)), { head } = state.selection.main; for (const r of list) if (shown(r) && placeOf(r) === null && !old.some((x) => x.place === r.id)) old.push({ place: r.id, from: head, to: head });       // about the whole novel: it stands where you are
+    all.push(...old); view.dispatch({ effects: put.of(all.sort((a, b) => a.from - b.from || a.to - b.to)) });
   }
 
   const lay = (fn) => { const v = room.view(); v.dispatch({ effects: put.of(fn(v.state.field(field)).sort((a, b) => a.from - b.from || a.to - b.to)) }); };
@@ -70,7 +71,7 @@ export function makeAsked(room) {
   const called = (r) => calledBy(r, room.title);
   function draw() {
     due = false; const view = room.view(), sides = room.sides(); if (dead || !view || !sides) return; const { P } = sides, cur = here(view.state); let changed = false;
-    const want = list.filter((r) => shown(r) && asking?.after?.id !== r.id && (r.about.n || marks().some((x) => x.id.startsWith(r.id + '/')) || mine.has(r.id)));
+    const want = list.filter((r) => shown(r) && asking?.after?.id !== r.id);
     for (const [id, it] of out) if (!want.some((r) => r.id === id)) { P.items.left = P.items.left.filter((i) => i !== it.item); it.el.remove(); out.delete(id); changed = true; }
     for (const r of want) {
       let it = out.get(r.id); if (!it) { out.set(r.id, it = make(r)); P.left.append(it.el); P.items.left.push(it.item); changed = true; } it.r = r; const at = cur?.startsWith(r.id + '/') ? cur.slice(r.id.length + 1) : null, w = Math.round(wide()), key = JSON.stringify([r.state, r.changes.map((c) => [c.id, c.state, c.suggestion]), r.pages.map((p) => [p.id, p.state, p.begins]), r.gone.map((g) => g.state), r.problem, r.say, at, w, called(r), document.documentElement.dataset.theme]);
@@ -96,7 +97,7 @@ export function makeAsked(room) {
   }
   function begin(after = null) {
     const view = room.view(), sides = room.sides(); if (!view || !sides) return; if (asking) { if (!after) return asking.form.focus(); close(); } const p = after ? { about: after.about, from: stands(after) ?? view.state.selection.main.head } : pointed(), it = asking = { after, words: !!p.words };
-    it.form = makeAsking({ api: room.api, id: room.id, about: p.about, near: p.near, after, title: after ? called(after) : room.title(p.about.n), before: after ? [] : list.filter((r) => !shown(r)), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide, open: (id) => { close(); see(id); }, close: () => { close(); view.focus(); }, grown: () => sides.soon(),
+    it.form = makeAsking({ api: room.api, id: room.id, about: p.about, near: p.near, after, title: after ? called(after) : room.title(p.about.n), before: after ? [] : list.filter((r) => !shown(r)), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide, open: (id) => { close(); see(id); }, close: () => { close(); view.focus(); }, grown: () => sides.soon(), ready: room.save,
       async send(body) { if (!await room.save()) throw new Error('These words are not in the archive yet.'); const { asked } = await room.api('POST', url, body); it.form.sent(); if (after) { mine.delete(after.id); shut.add(after.id); room.api('POST', `${url}/${after.id}/seen`, {}).catch(() => {}); } mine.add(asked.id); const from = it.item.from; list = [asked, ...list.filter((r) => r.id !== asked.id)]; close(); lay((l) => [...l, { place: asked.id, from, to: from }]); view.focus(); announce(`${name(asked)} is at work.`); load(); } });
     it.item = { id: 'asking', el: it.form.el, kind: 'agent', agent: null, fold: false, stands: true, from: p.from, rise: sides.P.rise(it.form.el) }; sides.P.left.append(it.form.el); sides.P.items.left.push(it.item); if (p.words) lay((l) => [...l, p.words]); draw(); sides.place(); it.form.focus();
   }
@@ -111,7 +112,8 @@ export function makeAsked(room) {
 
   const watch = ViewPlugin.fromClass(class { update(u) { if (u.docChanged && u.transactions.some((t) => t.annotation(structural))) queueMicrotask(() => { if (!dead) { mark(); soon(); } }); else if (u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged) soon(); } });
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = !e.button && e.target.closest?.('.ed-cut'); if (!el) return false; e.preventDefault(); view.dispatch({ selection: { anchor: view.posAtDOM(el) } }); view.focus(); return true; } });
-  const next = (by) => { const l = [...new Map(marks().map((x) => [x.id, x])).values()]; if (!l.length) return false; const view = room.view(), at = view.state.selection.main.head, cur = here(view.state), i = l.findIndex((x) => x.id === cur), j = i >= 0 ? i + by : by > 0 ? l.findIndex((x) => x.from > at) : l.findLastIndex((x) => x.from < at); room.to(l[(j + l.length) % l.length].from); return true; };
+  const next = (by) => { const l = [...new Map(marks().map((x) => [x.id, x])).values()]; if (!l.length) return false; const view = room.view(), at = view.state.selection.main.head, cur = here(view.state), i = l.findIndex((x) => x.id === cur), j = i >= 0 ? i + by : by > 0 ? Math.max(0, l.findIndex((x) => x.from > at)) : l.findLastIndex((x) => x.from < at); room.to(l[(j + l.length) % l.length].from); return true; };
   const onKey = (e) => { if (!e.defaultPrevented && altKey(e) === 'n' && next(e.shiftKey ? -1 : 1)) { e.preventDefault(); e.stopPropagation(); } }; room.root.addEventListener('keydown', onKey);
-  return { extensions: [field, watch, press], start: load, load, begin, close, meet, kept, get open() { return !!asking; }, again() { asking?.form.redraw(); soon(); }, destroy() { dead = true; leave(room.id, list); clearTimeout(timer); room.root.removeEventListener('keydown', onKey); asking?.form.destroy(); asking = null; } };
+  const onScroll = () => { if (marks().length) { clearTimeout(timer); timer = setTimeout(been, LOOKED); } }; room.root.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  return { extensions: [field, watch, press], start: load, load, begin, close, meet, kept, get open() { return !!asking; }, again() { asking?.form.redraw(); soon(); }, destroy() { dead = true; leave(room.id, list); clearTimeout(timer); room.root.removeEventListener('keydown', onKey); room.root.removeEventListener('scroll', onScroll, { capture: true }); asking?.form.destroy(); asking = null; } };
 }

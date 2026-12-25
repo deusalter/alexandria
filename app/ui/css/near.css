@@ -3,7 +3,7 @@
 .near-thread { width: 1px; background: color-mix(in srgb, var(--ink) 45%, transparent); }
 :where(.desk-sides) > .near { --hand: var(--v-claude, var(--p-claude)); box-sizing: border-box; pointer-events: auto; cursor: pointer; color: var(--ink); padding: calc(3 * var(--u, 1px)) var(--s-3); font: 400 var(--t-1)/1.4 var(--f-text); font-size-adjust: .47; } .near[data-agent=codex] { --hand: var(--v-codex, var(--p-codex)); } .near[data-agent=antigravity] { --hand: var(--v-antigravity, var(--p-antigravity)); }
 :where(.desk-sides) > .near:not(.whole)::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; border-left: calc(3 * var(--u, 1px)) solid currentColor; } .near.against:not(.whole)::before { left: auto; right: 0; } .near.signed:not(.whole)::before { border-left-style: dotted; border-color: var(--hand); }
-.near-words { margin: 0; } .near-words span { color: var(--ink-soft); }
+.near-words { margin: 0; text-wrap: pretty; } .near-words span { color: var(--ink-soft); }
 .near-by { display: flex; justify-content: space-between; gap: var(--s-3); font-family: var(--f-label); color: var(--ink-soft); } .near-by span { min-width: 0; overflow: hidden; white-space: nowrap; } .near-by span.wraps { white-space: normal; } .near-by b { flex: none; font-weight: 400; color: var(--hand); }
 .near:not(.whole):hover .near-words { text-decoration: underline 1px color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: .2em; }
 .near.whole { z-index: 4; cursor: auto; padding: var(--s-3); background: color-mix(in srgb, var(--leaf) 96%, var(--ink)); box-shadow: 0 0 0 1px currentColor; font-size: var(--t-2); outline: none; } html[data-light=night] .near.whole { background: color-mix(in srgb, var(--leaf) 94%, var(--ink)); }
