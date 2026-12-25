@@ -4,18 +4,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
+import { closing, openedContext, openedServer } from './helpers/opened.mjs';
 
-const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-press-')), browser = await launchBrowser(), { check, finish } = createRunner(), errors = [], servers = [];
+const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-press-')), browser = await launchBrowser(), { check, finish } = closing(createRunner()), errors = [], servers = [];
 // Every check has an archive and a server of its own, so that they can run beside each other.
 async function archive(ms) {
   const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS), file = (c) => `${String(c.n).padStart(2, '0')}.md`; fs.mkdirSync(at, { recursive: true }); for (const c of ms.chapters) fs.writeFileSync(path.join(at, file(c)), c.text);
   fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: ms.title, kind: ms.kind || 'novel', parts: [], chapters: ms.chapters.map((c) => ({ id: `${MS}/${String(c.n).padStart(2, '0')}`, n: c.n, title: c.title, file: file(c) })) }));
-  const server = await startRealServer({ archiveDir: dir, keepArchive: true }); servers.push(server); return { server, dir, base: server.baseUrl, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')) };
+  const server = await startRealServer({ archiveDir: dir, keepArchive: true }); openedServer(servers, server); return { server, dir, base: server.baseUrl, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')) };
 }
 const TEXT = 'The river ran on past the mill, and nobody at the mill was awake to hear it go. '.repeat(9);
 const LONG = { title: 'The Long Water', chapters: ['Rain', 'Mill', 'Weir'].map((title, i) => ({ n: i + 1, title, text: Array.from({ length: 14 }, () => TEXT).join('\n\n') })) };
 const ready = (p, format) => p.waitForFunction((f) => { const x = document.querySelector('.press-frame:not(.coming)'); return x && !document.querySelector('.press-frame.coming') && x.src.includes('format=' + f) && AX.state.place.press.info; }, format);
-async function open(ms = LONG, how = {}, hash) { const a = await archive(ms), c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', ...how }); await authenticateContext(c, a.server); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint${hash || '#export/' + MS}`, { timeout: 45000 }); return { a, p }; }
+async function open(ms = LONG, how = {}, hash) { const a = await archive(ms), c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', ...how }); openedContext(c); await authenticateContext(c, a.server); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint${hash || '#export/' + MS}`, { timeout: 45000 }); return { a, p }; }
 const press = (p) => p.evaluate(() => { const { at, info } = AX.state.place.press; return { at, count: info.count, starts: info.starts.map((s) => s.title), over: info.over }; });
 const saved = async (p) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('.press-do .primary')]); return { name: d.suggestedFilename(), head: fs.readFileSync(await d.path()).subarray(0, 5).toString('latin1') }; };
 
