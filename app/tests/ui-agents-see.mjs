@@ -193,6 +193,35 @@ try {
     equal(visits([at(90), at(50), at(40, 'claude', 'in-app-mcp'), at(35, 'codex'), at(25)]).map(v => v.calls?.length ?? 'one'), [1, 2, 'one', 1], 'Half an hour later it is another visit');
   });
 
+  await check('what an agent is sent stands there while you look, and what you read stays open and where it is', async () => {
+    const from = (tool, more = {}, project = 'Harbour', agent = 'claude') => recordOutbound(dir, { agent, purpose: 'mcp:' + tool, place: 'mcp', source: 'external-mcp', tool, project, ...more });
+    const said = (n, text) => ({ ref: 't-x:' + n, workId: work.id, title: 'Soundings · ¶' + n, text }), sent = page.locator('.see-open'), first = () => sent.first().locator('.see-name').innerText();
+    await start(); await sent.first().waitFor(); const count = await sent.count();
+    await from('search_archive', { query: 'the bar at low water', items: [said(3, 'Three fathoms on the bar.')] });
+    await waitForCondition(async () => await first() === '“the bar at low water”', 'the first call is not there'); equal(await sent.count(), count + 1, 'Nothing went for it');
+    await sent.first().focus(); await page.keyboard.press('Enter'); await page.locator('.see-passage', { hasText: 'Three fathoms on the bar.' }).waitFor();
+    await from('read_passage', { items: [said(4, 'Mind the wreck.')] });
+    await page.locator('.see-passage', { hasText: 'Mind the wreck.' }).waitFor();
+    equal([await sent.count(), await sent.first().getAttribute('aria-expanded'), await page.evaluate(() => document.activeElement === document.querySelector('.see-open'))], [count + 1, 'true', true], 'The same visit, open, with the keyboard on it');
+
+    // Further down, with something open, others come above it.
+    const place = page.locator('.see-entry').nth(9), top = () => place_.evaluate(e => Math.round(e.getBoundingClientRect().top)), place_ = await place.elementHandle();
+    await place.locator('.see-open').click(); await place_.evaluate(e => { e.scrollIntoView({ block: 'start' }); e.closest('.scroller').scrollTop += 10; });
+    const was = await top();
+    for (let i = 0; i < 6; i++) await from('search_archive', { query: 'call ' + i, items: [said(i, 'Words.')] }, 'Folder ' + i, 'codex');
+    await waitForCondition(async () => await sent.count() === count + 7, 'the six are not there'); equal([await top(), await place_.evaluate(e => e.isConnected && e.querySelector('.see-open').getAttribute('aria-expanded'))], [was, 'true'], 'What you read');
+
+    // Words you are selecting are not taken from under your hand.
+    await page.evaluate(() => { const p = document.querySelector('.see-entry .see-passage p') || document.querySelector('.see-name'); getSelection().selectAllChildren(p); });
+    await from('search_archive', { query: 'meanwhile', items: [] }, 'Meanwhile'); await page.waitForTimeout(900); equal(await sent.count(), count + 7, 'While you select');
+    await page.evaluate(() => getSelection().removeAllRanges()); await waitForCondition(async () => await first() === '“meanwhile”', 'it does not come afterwards');
+
+    // What never left says so, in the row that is there.
+    const { id } = await recordOutbound(dir, { agent: 'codex', items: [said(5, 'Kept here.')] }); await waitForCondition(async () => await first() === 'Soundings · ¶5', 'the question is not there');
+    await markUnsent(dir, id, 'Codex is not installed on this computer.'); await waitForCondition(async () => await first() === 'Not sent · Soundings · ¶5', 'it does not say that it was not sent');
+    equal(await sent.count(), count + 9, 'One row for it');
+  });
+
   await check('no script failed', () => equal(errors, [], 'Errors'));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(finish() ? 1 : 0);

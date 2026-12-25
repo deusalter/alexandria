@@ -832,6 +832,7 @@ const SOURCES = 'scholar/sources/';
 // What the index itself does not hold, and a window that shows it wants to be told of: the kind of news, by its place.
 const TOLD_OF = [
   ['rules', /^privacy\/exclusions\.json$/],
+  ['sent', /^privacy\/outbound\.jsonl$/],
   ['discovery', /^discoveries\/(d-[^/]+)\.json$/],
   ['errand', /^errands\/(e-[^/]+)\.json$/],
   ['composition', /^compositions\/([^/]+)\.json$/],
