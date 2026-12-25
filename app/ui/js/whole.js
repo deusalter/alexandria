@@ -53,9 +53,15 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
   return { el, again: () => draw(), at(next) { here = next; tell(); place(); } };
 }
 
+const laid = new WeakMap(); let sized = null; // a line is drawn for one width: where it stands gets another, it is drawn again
+function follows(el, again) {
+  sized ||= new ResizeObserver(all => { for (const { target: x } of all) { const was = laid.get(x); if (x.isConnected && Math.abs(x.getBoundingClientRect().width - was.wide) > 1) was.again(); } });
+  laid.set(el, { wide: el.getBoundingClientRect().width, again }); sized.observe(el);
+}
 /** A line in the same hand under what is chosen: a thread, a stem, a rule. It swells under the words of `under`, or where the line ends. size: how large the hand is. */
 export function handLine(el, name, { under = [], size = 2.1 } = {}, plain = false) {
   const wait = toCome(plain); if (wait) { wait.then(() => el.isConnected && handLine(el, name, { under, size }, plain), () => hand && handLine(el, name, { under, size }, true)); return; }
+  follows(el, () => handLine(el, name, { under, size }));
   const svg = shape('svg', { 'aria-hidden': 'true' }), g = shape('g'); el.querySelector('svg')?.remove(); el.append(svg); const { left, width: W, height: H } = svg.getBoundingClientRect(); if (!W) return;
   const scale = parseFloat(getComputedStyle(el).getPropertyValue('--ax-scale')) || 1, u = Math.min(size, Math.max(1.1, W / scale / 70)) * scale, at = W - 16 * u, said = under.map(m => m.getBoundingClientRect()).map(r => [r.left - left, r.right - left]).filter(([a, b]) => a >= 0 && b <= W),
     hits = said.length ? said.flatMap(([a, b]) => { const n = Math.max(1, Math.ceil((b - a) / (5 * u))); return Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n); }).sort((a, b) => a - b) : [at - 7 * u, at, at, at + 5 * u], dens = hand.thickness(hits, 4 * u);
