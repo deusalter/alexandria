@@ -894,7 +894,7 @@ export function sourceOffset(source, drawn) {
 /** The stars round these words, or round more than these, for bold (n: 2) or italics (1): [where the first ones begin, where the last ones do]. */
 export function starred(s, from, to, n) {
   const open = []; // { n: its stars, at: where they begin }
-  for (const m of s.matchAll(/(?<!\\)\*+/g)) {
+  for (const m of s.replace(/(`+)[^`]+\1(?!`)/g, code => 'x'.repeat(code.length)).matchAll(/(?<!\\)\*+/g)) {
     let at = m.index, k = m[0].length;
     const next = s[at + k];
     for (let t; k && at && !/\s/.test(s[m.index - 1]) && (t = open.at(-1)) && (t.n <= k || t.n === 3); ) {
