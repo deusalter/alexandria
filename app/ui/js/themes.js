@@ -2,7 +2,7 @@
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
 import { faces } from './faces.js';
-import { toast } from './pieces.js';
+import { announce, toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
@@ -70,7 +70,7 @@ export function toggleLight() {
 }
 /** The person chooses a theme: it is kept, and it stands above any an agent chose. */
 export function userSetTheme(id, { quiet = false } = {}) {
-  if (setTheme(id, { chosen: true }) && !quiet) toast(themes[id].name);
+  if (setTheme(id, { chosen: true }) && !quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); }
 }
 export const nextTheme = () => userSetTheme(themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length]);
 

@@ -165,6 +165,7 @@ check('a whole book has the newest details, from the backup or from the history'
   await assert.rejects(fs.access(path.join(dir, book)));
   await resolveCheck(dir, { id: item.id });
   await fs.rm(path.join(root, 'details-backups'), { recursive: true });
+  await fs.mkdir(path.join(root, 'details-backups'));
   await lose(dir, `${book}/text`);
   await edit(meta, { textIds: undefined });
   await backUp(dir, 1); // made when the details had lost their chapters
@@ -177,6 +178,19 @@ check('a whole book has the newest details, from the backup or from the history'
   const taken = await resolveCheck(dir, { undo: part.undo });
   assert.deepEqual(taken.items.map((i) => i.file), [book], 'only the book itself, taken back');
   await resolveCheck(dir, { id: taken.items[0].id });
+  await resolveCheck(dir, { id: (await one(dir)).id });
+  assert.deepEqual(await all(path.join(dir, book)), files);
+  await close(dir);
+});
+
+check('details that had lost their chapters are not put into a whole book', async () => {
+  const { dir, book } = await shelf('chapters');
+  await backUp(dir, 4);
+  const files = await all(path.join(dir, book));
+  await edit(path.join(dir, book, 'meta.json'), { textIds: undefined });
+  await captureArchiveSnapshot(dir, { auto: true, now: Date.now(), day: todayIso() });
+  await run(dir);
+  await lose(dir, book);
   await resolveCheck(dir, { id: (await one(dir)).id });
   assert.deepEqual(await all(path.join(dir, book)), files);
   await close(dir);

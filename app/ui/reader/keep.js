@@ -28,7 +28,7 @@ const isNew = (id) => !/^a-/.test(id);
 function print(words) { let a = 7, b = 11; for (let i = 0; i < words.length; i++) { const c = words.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2654435761); } return [words.length, a >>> 0, b >>> 0].join(' '); }
 // Whether a note in the archive may be the new one that some words were kept for: it has words that were sent for it. If it
 // has others, somebody has written in it since. An older version of this page did not keep what it had sent.
-const itsOwn = (w, a) => sameSpot(w, a) && (w.sent ? w.sent.includes(print(a.note || '')) || (a.note || '') === w.note : w.note.startsWith(a.note || ''));
+const itsOwn = (w, a) => sameSpot(w, a) && (w.sent ? w.sent.includes(print(a.note || '')) || (!!w.note && a.note === w.note) : w.note.startsWith(a.note || ''));   // emptied: only what was sent for it
 
 export function makeKeep(ctx) {
   const { local } = ctx;
@@ -45,15 +45,18 @@ export function makeKeep(ctx) {
   function put(id, words, replaceKey) {
     const k = mine(id); if (!local || aside(id, words) === null) return k;
     known.add(k);
-    if (keepEntry(local, k, { ...words, id, from: me, at: Date.now(), ...(isNew(id) ? { sent: said.get(k) || [] } : {}) }) && replaceKey && replaceKey !== k) dropEntry(local, replaceKey);
+    if (keepEntry(local, k, { ...words, id, from: me, at: Date.now(), ...(isNew(id) ? { sent: [...new Set([...(said.get(k) || []), ...(ownEntry(id)?.sent || [])])] } : {}) }) && replaceKey && replaceKey !== k) dropEntry(local, replaceKey);
     ctx.unsaved?.();
     return k;
   }
-  // Told before a new note is sent, for the answer may never come.
+  // Told before a new note is sent, for the answer may never come. Says whether it was sent before.
   function sends(id, note) {
-    const k = mine(id), sent = [...new Set([...(said.get(k) || []), print(note || '')])], w = ownEntry(id);
+    const k = mine(id), w = ownEntry(id), had = [...(said.get(k) || []), ...(w?.sent || [])], sent = [...new Set([...had, print(note || '')])];
     said.set(k, sent); if (w) keepEntry(local, k, { ...w, sent });
+    return had.length > 0;
   }
+  // The same for what is kept under another name, as what another window left. An older version of this page did not say, and that stays so.
+  function told(key, note) { const w = parsed(rawOf(local, key)); if (w?.sent) keepEntry(local, key, { ...w, sent: [...new Set([...w.sent, print(note)])] }); }
   function drop(id, extraKey, spot) {
     if (!local) return;
     const moved = !!spot && aside(id, spot);
@@ -91,6 +94,7 @@ export function makeKeep(ctx) {
     for (let { key, raw, w } of left) {
       // A page that opened meanwhile shows both texts of a note, and has put yours under its own name: they are the same words.
       const still = () => rawOf(local, key) === raw;
+      const since = rawOf(local, key); if (parsed(since)?.at === w.at) { raw = since; w = parsed(since); }   // it may have been sent since
       const taken = !still() && [key, mine(w.id)].map((k) => ({ k, r: rawOf(local, k) })).find(({ r }) => { const x = parsed(r); return x?.conflict && x.note === w.note; }); if (taken) { key = taken.k; raw = taken.r; w = parsed(raw); }
       const same = (list) => list.find((a) => a.id === w.id && sameNote(w, a)) || list.find((a) => itsOwn(w, a));
       const theirs = w.from !== me, whose = { theirs, was: w.id };   // was: the name it had here before the archive gave it one
@@ -103,9 +107,9 @@ export function makeKeep(ctx) {
       try {
         let a = was; const named = w.rev ? `${key} ${w.at}` : key;
         if (!was) {
-          const beside = (w.sent ? w.sent.length : isNew(w.id)) && there.find((x) => sameSpot(w, x))?.id;   // it may have been in that one, until somebody wrote in it
-          if (!theirs && isNew(w.id)) { const unsent = still(); sends(w.id, w.note); if (unsent) { raw = rawOf(local, key); w = parsed(raw); } }
-          a = (await send(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: named, ...(beside ? { beside } : {}) }))).annotation;
+          const again = w.sent ? w.sent.length > 0 : isNew(w.id);   // the archive may have had it, until somebody wrote in it
+          if (isNew(w.id)) { if (key === mine(w.id)) sends(w.id, w.note); else told(key, w.note); raw = rawOf(local, key); w = parsed(raw) || w; }
+          a = (await send(ctx.api('POST', '/api/annotations', { textId: w.textId, block: w.block, start: w.start, end: w.end, quote: w.quote, note: w.note, kind: 'note', key: named, ...(again ? { again } : {}) }))).annotation;
         }
         if ((a.note || '') !== w.note) {
           const kind = w.note ? 'note' : 'mark', id = a.id;

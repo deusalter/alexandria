@@ -76,16 +76,6 @@ export async function readState(archiveDir) {
 
 export const writeState = (archiveDir, state) => atomicWriteFile(path.join(archiveDir, ...STATE_REL), JSON.stringify(state) + '\n');
 
-/** A page and its unfinished save, to be read side by side. Null once the unfinished save has changed or gone. */
-export async function unfinishedPair(archiveDir, id) {
-  const base = path.resolve(archiveDir);
-  const item = (await readState(base)).items.find((i) => i.id === id && i.code === 'differs' && i.fix.kind === 'open');
-  if (!item) return null;
-  const [saved, other] = await Promise.all([statOrNull(path.join(base, item.target)), statOrNull(path.join(base, item.file))]);
-  if (!saved || !other || other.size !== item.stamp[0] || other.mtimeMs !== item.stamp[1]) return null;
-  return { item, saved, other };
-}
-
 // Whole as JSON, these are still nothing when they hold a list, a number or null instead of a record.
 const RECORD = /^(?:state\.json|books\/[^/]+\/meta\.json|manuscripts\/[^/]+\/manuscript\.json|summons\/[^/.][^/]*\.json|scholar\/(?:sources|quotations)\/[^/]+\.json|scholar\/projects\/[^/]+\/project\.json|manuscripts\/[^/]+\/people\.json|(?:discoveries|errands|compositions)\/[^/.][^/]*\.json|privacy\/exclusions\.json)$/;
 const isRecord = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -222,7 +212,8 @@ async function offerFromBackups(items, before, { asked, sound, full, until, back
   const wanted = [];
   for (const item of items) {
     const was = known.get(item.id);
-    if (full || others || !was || was.untried || String(was.stamp) !== String(item.stamp)) wanted.push(item);
+    // One that a day of the history held the last time was not looked for in them.
+    if (full || others || !was || was.untried || was.fix.versionId || String(was.stamp) !== String(item.stamp)) wanted.push(item);
     else if (was.fix.backup) item.fix = was.fix;
   }
   const { found, left } = await findFilesInBackups(wanted.map((i) => i.file), { backups, sound, until });
@@ -242,7 +233,7 @@ function sayPlainly(item, was, marks) {
   item.problem += ` ${copy.replace('n', 'N')} was found.`;
   if (item.code !== 'book') item.head = `${item.head}, and ${copy} was found`;
   if (item.whole) item.lost = marks ? 'Your marks in it are still here.' : undefined;
-  else if (was) item.lost = `It ${was.words ? `had ${was.words.toLocaleString('en')} ${was.words === 1 ? 'word' : 'words'}` : 'was whole'} on ${dayName(todayIso(new Date(was.at)))}.`;
+  else if (was) item.lost = `It ${was.words && !/\.jsonl?$/.test(item.file) ? `had ${was.words.toLocaleString('en')} ${was.words === 1 ? 'word' : 'words'}` : 'was whole'} on ${dayName(todayIso(new Date(was.at)))}.`;
 }
 
 /**

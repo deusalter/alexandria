@@ -112,6 +112,11 @@ function shelve(page, shelf, app, ctx, held, label, more) {
   const { groups } = ctx;
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   page.append(index);
+  index.addEventListener('wheel', e => { // it stands beside the shelf, not in it: the wheel means the shelf
+    if (!e.deltaY || e.ctrlKey) return;
+    shelf.dispatchEvent(new WheelEvent('wheel', { deltaY: e.deltaY }));
+    shelf.scrollBy(0, e.deltaY);
+  }, { passive: true });
   const groupAt = id => groups.findIndex(g => g.ids.includes(id));
   const jump = i => { ctx.first = true; ctx.select(groups[(i + groups.length) % groups.length].ids[0]); ctx.first = false; };
   function showIndex(on) {
@@ -120,6 +125,7 @@ function shelve(page, shelf, app, ctx, held, label, more) {
     Object.assign(index.style, { top: shelf.offsetTop + 'px', height: ctx.room().case + 'px' });
     const every = Math.ceil(groups.length * 19 * U() / index.clientHeight); // as many as there is room to read
     index.replaceChildren(...groups.map((g, i) => [g, i]).filter(([, i]) => i % every === 0).map(([g, i]) => h('button', { type: 'button', tabindex: '-1', 'data-from': i, onclick: () => jump(i) }, g.name)));
+    for (const b of index.children) if (b.scrollWidth > b.clientWidth) b.title = b.textContent; // cut short: the whole name
     markIndex();
     return index.offsetWidth;
   }
@@ -163,6 +169,7 @@ function later(page, load) {
   return { destroy: () => { gone = true; place?.destroy?.(); }, focus: () => place?.focus?.() };
 }
 
+let closed = null; // the book whose details you are just leaving
 export function mount(main, r, app) {
   tellAll();
   const page = h('div', { class: 'page library even' });
@@ -172,7 +179,10 @@ export function mount(main, r, app) {
   if (r.arg === 'calibre') return later(page, import('./calibre.js').then(m => () => m.mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle })));
   if (r.arg === 'classics' || everything().every(x => x.guide)) return mountClassics(page, app, fitTitle);
   const [about, part] = (r.arg || '').split('/');
-  if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) return mountDetails(page, app, A.get(about));
+  if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) {
+    const place = mountDetails(page, app, A.get(about));
+    return { ...place, destroy: () => { place.destroy(); closed = about; setTimeout(() => { closed = null; }); } };
+  }
 
   // ----- what stands on the shelf -----
   const { libraryOrder, libraryPull, laid: { shelves } } = hand.layout; // how an agent set the shelf, if one did
@@ -221,6 +231,7 @@ export function mount(main, r, app) {
     if (on) strip.querySelector(on)?.focus({ preventScroll: true }); // drawn again under your hand
   };
   const { draw, told, leave } = shelve(page, shelf, app, ctx, hold, 'Your books', w => { const { by, of } = linesOf(w); return isManuscript(w) ? joined([by, of]) : of; });
+  if (closed === ctx.selected) strip.querySelector('.primary')?.focus({ preventScroll: true }); // back from its details, you are at the book
   const unhear = on('archive:named', hold); // the chapter you left off at has its name now
 
   // ----- keys -----
