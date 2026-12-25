@@ -16,11 +16,13 @@ function write(view, what) {
     if (!view.state.facet(EditorView.inputHandler).some((f) => f(view, from, to, c, typed))) view.dispatch(typed());
   }
 }
+// The text of the new piece, and not the name of its chapter, wherever the Studio puts the caret.
+const inText = (view) => view.dispatch({ selection: { anchor: view.state.doc.length } });
 const WORDS = 'first.words', NONE = 'Untitled'; let handing = false;   // the words are kept there while they are nowhere else
 /** The window was closed before the Studio had your first words: they go into the piece they began. */
 export function firstWords(view, ms, store) {
   const kept = store.get(WORDS, null); if (!kept || handing || !view || ms.title !== (kept.title.trim() || NONE) || (ms.chapters || []).some((c) => (c.rawText || '').trim())) return;
-  store.set(WORDS, null); write(view, kept.text);
+  store.set(WORDS, null); inText(view); write(view, kept.text);
 }
 
 // o: { ctx, open(id): the Studio over this one, table(all): those there are }
@@ -55,7 +57,7 @@ export function blankSheet(host, { ctx, open, table }) {
   // The Studio stands under the sheet, with the same line at the same place: your words go into it, the caret too, and only the edge of the sheet goes.
   function handed() {
     const { view } = under, at = made.id + '/' + nn(1); if (!view) throw new Error('');
-    dead = true; handing = false; off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); view.focus(); for (const x of all()) write(view, x); ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
+    dead = true; handing = false; off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); view.focus(); inText(view); for (const x of all()) write(view, x); ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
   }
   text.addEventListener('compositionstart', () => { composing = true; }); text.addEventListener('compositionend', () => { composing = false; });
   text.addEventListener('input', () => { high(); keep(); if (text.value.trim()) start(); }); title.addEventListener('input', keep);
