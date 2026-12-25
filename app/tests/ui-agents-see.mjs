@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDiscoverySettings, reserveUsageSlot } from '../server/connections/store.mjs';
 import { isExcluded, markUnsent, recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
-import { visits } from '../ui/js/places/agents-visits.js';
+import { names, visits } from '../ui/js/places/agents-visits.js';
 import { isNoteAllowedForAgents, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, startRealServer, waitForCondition } from './ui-harness.mjs';
 
@@ -156,7 +156,7 @@ try {
     await markUnsent(dir, never.id, 'Codex is not installed on this computer.');
     await recordOutbound(dir, { agent: 'claude', source: 'external-mcp', tool: 'search_archive', query: 'lamps', excluded: [{ ref: 'search_archive', matchedExclusion: 'off', reason: 'Access is off.' }] });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
-    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => x.children[1].textContent)), ['Refused · “lamps”', 'Not sent · The Northern Soundings'], 'Sent');
+    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => x.children[1].textContent.replaceAll('\u00a0', ' '))), ['Refused · “lamps”', 'Not sent · The Northern Soundings'], 'Sent');
     await sent.nth(0).click(); equal(await page.locator('.see-sent:visible > *').allTextContents(), ['Looked for “lamps”', 'Access is off.'], 'Refused'); await sent.nth(0).click();
     await sent.nth(1).click(); ok(/^Codex is not installed on this computer\./.test(await page.locator('.see-sent:visible').innerText()), 'it does not say why it did not leave');
     const air = await page.locator('.see-sent:visible').evaluate(x => x.children[1].getBoundingClientRect().top - x.children[0].getBoundingClientRect().bottom);
@@ -200,12 +200,49 @@ try {
     await from('list_notes', { items: [] }, 'Letters', 'codex'); // another agent, in another folder, meanwhile
     await from('search_archive', { query: 'shingle', items: [] }); await from('add_own_memory', { items: [{ ref: 'cl-u-9', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'You sail in winter.' }] });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
-    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => [...x.children].slice(0, 3).map(y => y.textContent))), [['Claude Code', '“how deep is the bay” · “shingle”', 'Thesis'], ['Codex', 'Nothing sent', 'Letters']], 'Sent');
+    equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => [...x.children].slice(0, 3).map(y => y.textContent.replaceAll('\u00a0', ' ')))), [['Claude Code', '“how deep is the bay” · “shingle”', 'Thesis'], ['Codex', 'Nothing sent', 'Letters']], 'Sent');
     await sent.nth(0).click();
-    equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Not sent: Beds', 'Read', 'Soundings · ¶1 | Twelve fathoms, over shingle.', 'Soundings · ¶2 | Nine, over sand.', 'Not sent: Beds', 'Looked for “shingle”', 'Nothing found'], 'Step by step');
+    equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Not sent: Beds', 'Read', 'Soundings · ¶1–2 | Twelve fathoms, over shingle. | Nine, over sand.', 'Not sent: Beds', 'Looked for “shingle”', 'Nothing found'], 'Step by step');
     await sent.nth(0).click();
     const at = (min, agent = 'claude', source = 'external-mcp') => ({ at: new Date(Date.UTC(2026, 2, 1, 9, min)).toISOString(), agent, source, project: 'Thesis' });
     equal(visits([at(90), at(50), at(40, 'claude', 'in-app-mcp'), at(35, 'codex'), at(25)]).map(v => v.calls?.length ?? 'one'), [1, 2, 'one', 1], 'Half an hour later it is another visit');
+    equal(visits([at(25), at(90), at(50)]).map(v => v.calls.length), [1, 2], 'Written down out of order, by two computers');
+  });
+
+  await check('what was sent has the name you know it by, once, and never a number of ours', async () => {
+    const at = n => ({ ref: 't-x:' + n, workId: work.id, kind: 'block', title: `The Northern Soundings · The Lead · ¶${n}`, text: 'Paragraph ' + n }), note = { ref: 'a-2026-9', workId: work.id, kind: 'note', title: 'Note a-2026-9', text: 'Why sand here?' };
+    await recordOutbound(dir, { agent: 'claude', purpose: 'mcp:read_passage', source: 'external-mcp', tool: 'read_passage', project: 'A history of the northern harbour in four long parts', items: [1, 2, 3, 4].map(at) });
+    await recordOutbound(dir, { agent: 'claude', purpose: 'mcp:read_passage', source: 'external-mcp', tool: 'read_passage', project: 'A history of the northern harbour in four long parts', excluded: [{ ref: 'read_passage', matchedExclusion: 'off', reason: 'Access is off.' }] });
+    await recordOutbound(dir, { agent: 'codex', purpose: 'conversation', items: [at(1), at(2), note, { ref: 'note:Workshop/Bench.md', kind: 'linked-note', title: 'Workshop · Bench', text: 'Words.' }, { ref: 'archive-context', kind: 'archive-context', title: 'Archive index & passage snippets', text: 'One book.' }, { ref: 's-1:turn-1', kind: 'conversation-turn', title: 'Reader (turn-1)', text: 'How deep is it?' }, { ref: 's-1:turn-2', kind: 'conversation-turn', title: 'claude (turn-2)', text: 'Twelve fathoms.' }],
+      excluded: [{ ref: 't-y:1', matchedExclusion: work.id }, { ref: 's-1:turn-3', matchedExclusion: 'w-other' }, { ref: 't-z-9:4', matchedExclusion: 't-z-9:4' }] });
+    await recordOutbound(dir, { agent: 'codex', purpose: 'conversation', items: [{ ref: 's-1:turn-1', kind: 'conversation-turn', title: 'Reader (turn-1)', text: 'How deep is it?' }] });
+    await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
+    equal(await sent.evaluateAll(all => all.slice(0, 3).map(x => x.children[1].textContent.replaceAll('\u00a0', ' '))), ['Only what was said', 'The Northern Soundings · Your note in The Northern Soundings · Bench', 'The Northern Soundings · The Lead · 1 refused'], 'The rows');
+    await sent.nth(1).click(); const opened = () => page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | ')));
+    equal(await opened(), ['The Northern Soundings · The Lead · ¶1–2 | Paragraph 1 | Paragraph 2', 'Your note in The Northern Soundings | Why sand here?', 'Workshop · Bench | Words.', 'From your archive | One book.', 'You | How deep is it?', 'Claude Code | Twelve fathoms.', 'Not sent: The Northern Soundings, What was said before, A passage'], 'Opened');
+    await sent.nth(1).click();
+    equal(names([1, 2, 3, 4, 5, 6].map(n => ({ title: 'Page ' + n })), x => x), ['Page 1', 'Page 2', 'Page 3', 'and 3 more'], 'Many');
+    // In a narrow window the folder goes under what was read, and both can be read whole.
+    await page.setViewportSize({ width: 960, height: 800 });
+    const [what, where] = await sent.nth(2).evaluate(x => [...x.children].slice(1, 3).map(e => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: Math.round(r.left + parseFloat(getComputedStyle(e).paddingLeft)), width: r.width, cut: e.scrollWidth > e.clientWidth + 1 }; }));
+    await page.setViewportSize({ width: 1280, height: 800 });
+    ok(where.top >= what.bottom - 1 && Math.abs(where.left - what.left) <= 2 && what.width > 250 && !where.cut, 'the folder leaves no room for what was read: ' + JSON.stringify([what, where]));
+  });
+
+  await check('a passage that is private is named by where it stands', async () => {
+    const texts = await page.evaluate(id => window.ALEXANDRIA.texts.filter(t => t.workId === id).map(t => [t.id, t.title]), work.id), [id, title] = texts[0];
+    await setExclusion(dir, id + ':1'); await start(); const its = page.locator('.see-row:not(.see-open)').filter({ hasText: 'Passage in The Northern Soundings' }); await its.waitFor();
+    equal(await its.locator('.see-name').textContent(), title || 'A passage', 'Its name'); await setExclusion(dir, id + ':1', false);
+  });
+
+  await check('a long warning of an agent stands in lines as close as other words, clear of the rules, with the choice under it', async () => {
+    await page.unroute('**/api/agents'); await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'codex', installed: true, version: '1.6.3', warning: 'Warning: a setting is old and is not read any more by this version. '.repeat(4).trim() }] }));
+    for (const width of [960, 1280]) {
+      await page.setViewportSize({ width, height: 800 }); await start(); const row = page.locator('.set-agent[data-agent=codex]'); await row.locator('.set-soft', { hasText: 'Warning' }).waitFor();
+      const [lines, line, above, below] = await row.evaluate(x => { const said = x.querySelector('.own-row .set-soft'), r = document.createRange(); r.selectNodeContents(said); const all = [...new Set([...r.getClientRects()].map(q => Math.round(q.top)))], box = x.getBoundingClientRect(), its = r.getBoundingClientRect(); return [all.length, all[1] - all[0], its.top - box.top, box.bottom - its.bottom]; });
+      ok(lines >= 3 && line <= 30 && above >= 10 && below >= 10, `At ${width}: ${[lines, line, above, below]}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await check('what an agent notes for itself is named nowhere, and what it quotes of yours is still shown', async () => {
@@ -250,8 +287,8 @@ try {
     await page.evaluate(() => getSelection().removeAllRanges()); await waitForCondition(async () => await first() === '“meanwhile”', 'it does not come afterwards');
 
     // What never left says so, in the row that is there.
-    const { id } = await recordOutbound(dir, { agent: 'codex', items: [said(5, 'Kept here.')] }); await waitForCondition(async () => await first() === 'Soundings · ¶5', 'the question is not there');
-    await markUnsent(dir, id, 'Codex is not installed on this computer.'); await waitForCondition(async () => await first() === 'Not sent · Soundings · ¶5', 'it does not say that it was not sent');
+    const { id } = await recordOutbound(dir, { agent: 'codex', items: [said(5, 'Kept here.')] }); await waitForCondition(async () => await first() === 'Soundings', 'the question is not there');
+    await markUnsent(dir, id, 'Codex is not installed on this computer.'); await waitForCondition(async () => (await first()).replaceAll('\u00a0', ' ') === 'Not sent · Soundings', 'it does not say that it was not sent');
     equal(await sent.count(), count + 9, 'One row for it');
   });
 

@@ -30,6 +30,10 @@ import { getImportQueue } from './queue.mjs';
 const FORMAT_PRIORITY = [
   'EPUB',
   'KEPUB',
+  'AZW3',
+  'MOBI',
+  'AZW',
+  'PRC',
   'PDF',
   'DOCX',
   'HTML',
