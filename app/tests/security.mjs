@@ -664,6 +664,37 @@ async function run() {
         await new Promise((resolve) => otherServer.close(resolve));
       }
     });
+
+    await check('browser: a start link counts once the server has taken it, and the session you have stays', async () => {
+      const browser = await launchBrowser();
+      try {
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }), page = await ctx.newPage();
+        const base = `http://127.0.0.1:${srv.port}`, kept = () => page.evaluate(() => localStorage.getItem('alexandria.token'));
+        const goes = async (address) => { await page.goto('about:blank'); await page.goto(base + address, { waitUntil: 'load' }); };
+        const isOpen = () => page.waitForSelector('#main .page', { timeout: 8000 });
+        await goes(`/?token=${srv.token}`);
+        await isOpen();
+        assert.equal(await kept(), srv.token);
+        for (const old of ['0'.repeat(64), 'an%20old%0Aone', '%E0%A4%A', '']) {
+          await goes(`/ui/index.html#alexandria-token=${old}&hash=${encodeURIComponent('#settings')}`);
+          await isOpen();
+          assert.equal(await kept(), srv.token, `the session is lost after ${old}`);
+          assert.equal(await page.evaluate(() => location.hash.startsWith('#settings')), true, 'the page that the link names is opened');
+        }
+        // A session of before the app was started anew, and the new link.
+        await page.evaluate(() => localStorage.setItem('alexandria.token', 'f'.repeat(64)));
+        await goes(`/ui/index.html#alexandria-token=${srv.token}`);
+        await isOpen();
+        assert.equal(await kept(), srv.token);
+        // One that no longer counts, and no link.
+        await page.evaluate(() => localStorage.setItem('alexandria.token', 'f'.repeat(64)));
+        await goes('/ui/index.html');
+        await page.getByText('Open this archive using the link').waitFor({ timeout: 8000 });
+        assert.equal(await kept(), null);
+      } finally {
+        await browser.close();
+      }
+    });
   } finally {
     if (srv) {
       await srv.close().catch(() => {});
