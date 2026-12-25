@@ -2728,7 +2728,7 @@ export class ArchiveIndex extends EventEmitter {
             const ext = path.posix.extname(rel).toLowerCase();
             if (LINKED_NOTE_EXTS.has(ext)) {
               touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
-            } else if (/^\.(?:canvas|csv|tsv)$/.test(ext)) {
+            } else if (/^\.(?:canvas|csv|tsv|base)$/.test(ext)) {
               touchedCanvases.add(rel);
             } else {
               scanAllLinkedNotes = true;
@@ -2753,7 +2753,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     const changes = [...syncChanges];
-    // A canvas or a list of values is in no table here, but one that is shown follows its file. Windows also tells of a file that was only
+    // A canvas, a base or a list of values is in no table here, but one that is shown follows its file. Windows also tells of a file that was only
     // read: it is told of again only when it is another than the last time.
     for (const rel of touchedCanvases) {
       const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
