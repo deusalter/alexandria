@@ -8,6 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare } from './bare.mjs';
+import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { wordsOnly } from '../ui/js/mind/drawing-read.js';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
@@ -21,7 +22,7 @@ import { sourceFileChanged } from './scholar/sources.mjs';
 import { madeOf } from './sync/made.mjs';
 import { watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -45,7 +46,6 @@ function saidByTwo(s) {
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 
-const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
 const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 const MEMORY_DIRS = ['memory/yours', 'memory/her'];
@@ -1126,7 +1126,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
   content,
   content='',
   contentless_delete=1,
-  tokenize='unicode61 remove_diacritics 2'
+  tokenize="unicode61 remove_diacritics 2 categories 'L* N* Co Mn Mc'"
 );
 
 CREATE TRIGGER IF NOT EXISTS search_docs_ad AFTER DELETE ON search_docs BEGIN
@@ -1574,9 +1574,9 @@ export class ArchiveIndex extends EventEmitter {
         ? fullContent.slice(0, 520)
         : fullContent;
     const hasCjk =
-      CJK_RE.test(fullContent) ||
-      (typeof ftsTitle === 'string' && CJK_RE.test(ftsTitle)) ||
-      (typeof ftsAuthor === 'string' && CJK_RE.test(ftsAuthor))
+      UNSPACED.test(fullContent) ||
+      (typeof ftsTitle === 'string' && UNSPACED.test(ftsTitle)) ||
+      (typeof ftsAuthor === 'string' && UNSPACED.test(ftsAuthor))
         ? 1
         : 0;
     const prev = this._stmts.getSearchDocId.get(refKey);
