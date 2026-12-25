@@ -76,7 +76,7 @@ try {
     const comes = async (words, first) => { await type(words); await page.waitForFunction((f) => document.querySelector('#finder .fi-hit')?.innerText.replace(/\s+/g, ' ').includes(f), first).catch(async () => { throw new Error(`${words}: ${(await rows()).join(' / ') || 'nothing'}`); }); };
     await comes('paraffin', 'Who filled the paraffin tank? Who kept the light?'); await under('Questions'); ok(/The boy did, on Sundays\./.test(await shown()), 'its claims do not stand beside it: ' + await shown());
     ok(await page.locator('.fi-see .fi-text').evaluateAll((all) => all.map((p) => p.dataset.agent || (p.classList.contains('mk-you') ? 'you' : '')).join()) === 'you,claude', 'whose they are is not said');
-    await comes('widow', 'It was the widow. Claude, Who filled the paraffin tank?');
+    await comes('widow', 'It was the widow. Claude Code, Who filled the paraffin tank?');
     await comes('sundays', 'The boy did, on Sundays. Who filled the paraffin tank?'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'The boy did, on Sundays.'); ok(await at() === '#questions/' + project, 'the address: ' + await at());
     await comes('gallons', 'Two gallons, says the ledger. The boy did'); await page.keyboard.press('Escape');
     await comes('paraffin', 'Who filled'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'Who filled the paraffin tank?'); // from the same page
