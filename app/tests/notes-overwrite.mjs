@@ -335,7 +335,7 @@ try {
     const trashBeforeConfirmed = await listTrash(tmpArchive);
     const confirmed = await api(srv, 'PUT', '/api/notes/file', {
       path: 'journal/watch.md',
-      content: 'Confirmed next revision\n',
+      content: 'Unconfirmed overwrite, then the next line\n',
       expectedRev: unconfirmed.json.note.rev,
     });
     assert.equal(confirmed.status, 200);
