@@ -253,7 +253,7 @@ function one(page, id, chosenId, note) {
       out ? h('p', null, `The answer holds ${e.findings.length - out} of its ${e.findings.length} notes.`) : null,
       e.problem ? h('p', null, e.problem) : null,
       open.length ? h('p', null, 'Not read: ', few(open.map(stretch), 4)) : null,
-      never.length ? h('p', null, 'Kept from it or gone: ', few(never.map(stretch), 4)) : null,
+      never.length ? h('p', null, 'Not sent, or gone: ', few(never.map(stretch), 4)) : null,
       calls
         ? h(
             'div',
