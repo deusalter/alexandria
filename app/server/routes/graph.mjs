@@ -1,5 +1,6 @@
 import { getCachedGraph, getLinksForRef } from '../graph-cache.mjs';
 import { getGraphTimeline } from '../graph-days.mjs';
+import { keepSight, lastSight, MOST_BYTES } from '../graph-sight.mjs';
 
 export const routes = [
   {
@@ -38,6 +39,25 @@ export const routes = [
         return;
       }
       sendJson(res, 200, graph);
+    },
+  },
+  {
+    // What a graph looked like the last time it opened, for while it is being drawn again
+    method: 'GET',
+    path: '/api/graph/sight',
+    async handler(_req, res, { archiveDir, query }) {
+      const picture = await lastSight(archiveDir, query.get('graph'), query.get('light'));
+      if (!picture) return void res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': String(picture.length), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.end(picture);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/graph/sight',
+    async handler(req, res, { archiveDir, query, readRawBody, sendJson }) {
+      await keepSight(archiveDir, query.get('graph'), query.get('light'), await readRawBody(req, MOST_BYTES));
+      sendJson(res, 201, { kept: true });
     },
   },
   {

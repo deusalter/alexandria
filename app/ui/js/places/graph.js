@@ -129,7 +129,10 @@ function wire(f) {
 let card = null,
   days = null, // on #graph/days
   find = null; // while the place is open
-const tell = message => G.post({ type: 'graph.control', ...message });
+const tell = message => {
+  if (G.frames[G.gid]) G.frames[G.gid].asked = true; // it no longer looks as it opens
+  return G.post({ type: 'graph.control', ...message });
+};
 const legendOpen = () => {
   try { return !!G.win()?.graph?.legend?.(); } catch { return false; } // the graph's page is not there yet
 };
@@ -202,6 +205,18 @@ window.addEventListener('message', ev => {
     if (hash) go(hash);
   }
 });
+// ---------- until it is drawn ----------
+/** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
+const firstSight = () => import('../mind/first-sight.js');
+function atFirst(gid) {
+  const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
+  firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: `last-${gid}` }, src)), () => waits() && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name));
+}
+/** Keeps what it looks like now that it is drawn, if it is as it always opens. */
+function keepLook(gid, rec) {
+  const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days;
+  firstSight().then(m => m.keep(gid, rec.frame.contentWindow, plain)).catch(() => {}); // the next first sight is the one before, or the pencil
+}
 // ---------- the picture it wears ----------
 /** The one that is on, if it is of this graph. */
 const due = gid => (dressed()?.graph === gid ? dressed() : null);
@@ -224,12 +239,15 @@ async function putOn(rec, c) {
     takesOff();
   }
 }
-/** Until the graph stands there, its picture does, or its name if it wears none. */
+/** Until the graph stands there, a picture of it does: the one it wears, the last there was, or a sketch in pencil. */
 let shown = null; // the one the veil has
 function veiled(gid) {
   const flown = !due(gid) && shown === `plain-${gid}`; // you chose it from its picture, and that is there still
-  veil.querySelector('.gv-name').textContent = due(gid) || flown ? '' : GRAPHS[gid].name;
-  if (!flown) shows(due(gid));
+  veil.querySelector('.gv-name').textContent = '';
+  veil.querySelector('.gv-sketch')?.remove();
+  if (flown) return;
+  shows(due(gid));
+  if (!due(gid) && !G.frames[gid]?.ready) atFirst(gid);
 }
 function shows(c, src) {
   const old = veil.querySelector('.gv-pic'), id = c && (c.plain ? c.id : pictureOf(c));
@@ -279,6 +297,7 @@ async function markReady(gid) {
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
   days?.ready();
+  keepLook(gid, rec);
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
