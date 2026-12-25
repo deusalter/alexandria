@@ -44,6 +44,10 @@ try {
     const box = await page.evaluate(() => { const e = document.querySelector('.pe-moons[data-month="2023-02"]'), b = e.getBoundingClientRect(), m = e.querySelector('.m-cut').getAttribute('d').split('M')[20].split(' '); return [b.left + +m[0], b.top + 20]; });
     await page.mouse.click(...box); await page.waitForFunction(() => { const list = document.querySelector('.db').getBoundingClientRect(), r = document.querySelector('[data-date="2023-02-20"]').getBoundingClientRect(); return Math.abs(r.top - list.top - 60) < 40; });
   });
+  await runner.check('the hand is shown over the days that lead somewhere, and over no other', async () => {
+    await open(); const found = await page.evaluate(() => { const out = {}; for (const month of ['2024-04', '2023-02']) { const e = document.querySelector(`.pe-moons[data-month="${month}"]`); e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(), pad = [...e.querySelector('.m-long').getAttribute('d').matchAll(/M([\d.]+)/g)].map((m) => +m[1]), days = +e.dataset.days, each = (pad.at(-1) - pad[0]) / days; out[month] = Array.from({ length: days }, (_, i) => i + 1).filter((d) => [8, 20, 40].every((y) => { const at = document.elementFromPoint(b.left + pad[0] + (d - .5) * each, b.top + y); return getComputedStyle(at).cursor === 'pointer'; })).join(' '); } return out; });
+    same(found, { '2024-04': '8 23 30', '2023-02': Array.from({ length: 28 }, (_, i) => i + 1).join(' ') }, 'days with a hand');
+  });
   await runner.check('what you write today has its cut a moment later', async () => {
     await open(); const today = await page.evaluate(() => new Date().getDate()); await page.locator('.today .db-write').fill('A line for today.'); await waitForCondition(async () => Object.values(await tables())[0].wrote === String(today), 'no cut for today', 5000);
     same(await page.evaluate(() => document.activeElement.matches('.db-write')), true, 'you are still writing'); same(await page.locator('.pe-moons .m-now').count(), 1, 'one today');
