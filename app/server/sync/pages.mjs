@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { slugify, todayIso } from '../fs-atomic.mjs';
 import { parseFrontMatter } from '../front-matter.mjs';
-import { buildSiblingLookup, isStructuredArchiveDir, originalNameOf, parseConflictFilename } from './names.mjs';
+import { buildSiblingLookup, isStructuredArchiveDir, numberInName, originalNameOf, parseConflictFilename } from './names.mjs';
 
 const HEAD_BYTES = 16 * 1024;
 
@@ -178,13 +178,12 @@ export function copyOfChapter(name, siblingNames) {
   const m = FROM_OBSIDIAN_RE.exec(name);
   if (!m) {
     const copy = parseConflictFilename(name, siblingNames, { allowAmbiguous: true });
-    const yours = copy && !copy.unambiguous && /\.md$/i.test(name) && !/^\d+(?:-\S*)?\.md$/i.test(copy.originalName);
+    const yours = copy && !copy.unambiguous && /\.md$/i.test(name) && !/^\d{1,3}(?:-\S*)?\.md$/i.test(copy.originalName);
     return yours ? null : copy;
   }
   const named = `${m[1]}${m[3]}`.normalize('NFC').toLowerCase();
-  const numberOf = (file) => /^(\d+)[-.]/.exec(file)?.[1].replace(/^0+(?=\d)/, '');
-  const n = numberOf(named);
-  const its = siblingNames.filter((s) => n && numberOf(s) === n && /\.md$/i.test(s) && !isKeptFromObsidian(s)
+  const n = numberInName(named);
+  const its = siblingNames.filter((s) => n !== null && numberInName(s) === n && !isKeptFromObsidian(s)
     && !copyOfChapter(s, siblingNames));
   const mine = siblingNames.find((s) => s.normalize('NFC').toLowerCase() === named) || (its.length === 1 ? its[0] : null);
   if (!mine) return null;
@@ -204,7 +203,7 @@ export async function copyIn(rel, dirAbs, name, siblingNames) {
   if (rel === 'memory/yours' || rel === 'memory/her') return copyOfEntry(dirAbs, name, siblingNames);
   if (`${rel}/`.startsWith('memory/notes/')) return copyOfNote(name, siblingNames);
   if (/^manuscripts\/[^/]+$/.test(rel)) return copyOfChapter(name, siblingNames);
-  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel) });
+  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel), anyStem: rel === 'compositions' });
 }
 
 /**

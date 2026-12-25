@@ -254,7 +254,7 @@ export function shelf(el, ctx) {
     stage.style.height = ''; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'm-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
-    holdStill(); el.scrollTop = standAgain(p, was, s);
+    el.scrollTop = standAgain(p, was, s); holdStill();
     watch = new IntersectionObserver((seen) => { for (const s of seen) { const r = rows.find((x) => x.el === s.target); if (s.isIntersecting && r && !r.done) paintCase(r); } }, { root: el, rootMargin: '600px 0px' });
     rows.forEach((r) => watch.observe(r.el));
     const from = el.scrollTop, seen = rows.filter((r) => r.i * p.rowH < from + el.clientHeight + 100 && (r.i + 1) * p.rowH > from - 100); seen.forEach(paintCase);
@@ -264,7 +264,7 @@ export function shelf(el, ctx) {
   function bringIn(id, smooth, first) {
     const r = rowOf(id); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
-    if (to != null && Math.abs(to - s) > 1) holdStill(), el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' }); // a long way is a jump: nobody can read what flies past, and it would all be painted
+    if (to != null && Math.abs(to - s) > 1) el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' }), holdStill(); // a long way is a jump: nobody can read what flies past, and it would all be painted
   }
 
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
@@ -279,7 +279,7 @@ export function shelf(el, ctx) {
     const was = now, same = c.all === was.all && c.groups === was.groups; const before = el._chosen;
     now = c; el._chosen = c.selected;
     if (!p) return;
-    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && r.done) paintCase(r); } bringIn(c.selected, true, c.first); } else draw();
+    if (p.mode === 'case' && same) { for (const id of new Set([before, c.selected])) { const r = rowOf(id); if (r && (r.done || id === c.selected)) paintCase(r); } /* the chosen book is there at once, to be said, whether or not its row has been come to */ bringIn(c.selected, true, c.first); } else draw();
   };
   el._chosen = ctx.selected;
   el._beside = (id, by) => (p ? beside(p, id, by) : null);

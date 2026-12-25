@@ -1,3 +1,4 @@
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -8,6 +9,8 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
+import { momentNumber } from '../given-ids.mjs';
+import { chapterFilesOf } from '../manuscripts/paths.mjs';
 
 const ARCHIVE_LOCKS = new Map();
 
@@ -83,6 +86,7 @@ async function moveFileToTrash(archiveDir, targetPath, category) {
   const dest = safeResolve(trashDir, `${stamp}-${suffix}-${path.basename(targetPath)}`);
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(targetPath);
       await fs.rename(targetPath, dest);
       return path.relative(path.resolve(archiveDir), dest).replaceAll('\\', '/');
     } catch (err) {
@@ -530,7 +534,7 @@ async function nextQuotationId(archiveDir) {
     }
   }
 
-  let next = maxNum + 1;
+  let next = Math.max(maxNum + 1, Number(momentNumber())); // not the next one, which another computer would give too
   let candidate = `q-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate.toLowerCase())) {
     next += 1;
@@ -854,40 +858,6 @@ function compareQuoteToBlock(actualQuote, blockText, recordedStart, recordedEnd,
   };
 }
 
-async function resolveManuscriptChapterFiles(msDir, meta) {
-  const mdFiles = (await safeReadDir(msDir))
-    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-    .map((d) => d.name)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-
-  const byNum = new Map();
-  for (const f of mdFiles) {
-    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(f);
-    if (m) {
-      const n = parseInt(m[1], 10);
-      if (!byNum.has(n)) byNum.set(n, f);
-    }
-  }
-
-  const chapters = [];
-  const used = new Set();
-  for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
-    if (!ch || typeof ch !== 'object') continue;
-    const file = (ch.file && mdFiles.includes(ch.file)) ? ch.file : (ch.n != null ? byNum.get(Number(ch.n)) : null);
-    if (file) {
-      used.add(file);
-      chapters.push({ id: ch.id, n: ch.n, file });
-    }
-  }
-  for (const f of mdFiles) {
-    if (used.has(f)) continue;
-    const m = /^(\d+)/.exec(f);
-    const n = m ? parseInt(m[1], 10) : null;
-    chapters.push({ id: `${path.basename(msDir)}/${n != null ? String(n).padStart(2, '0') : f}`, n, file: f });
-  }
-  return chapters;
-}
-
 /**
  * Check quotations in Markdown (and/or saved quotation records / manuscript chapters) against their live sources.
  * Never falls back to a saved quotation record when checking a manuscript marker whose quote could not be extracted.
@@ -1006,7 +976,7 @@ export async function verifyQuotations(
       const msDir = safeResolve(msRoot, msId);
       const metaRes = await safeReadJson(safeResolve(msDir, 'manuscript.json'));
       const meta = metaRes.ok ? metaRes.data : null;
-      const chapters = await resolveManuscriptChapterFiles(msDir, meta);
+      const chapters = (await chapterFilesOf(archiveDir, msId, meta)).filter((ch) => ch.file);
 
       for (const ch of chapters) {
         if (

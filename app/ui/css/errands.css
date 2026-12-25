@@ -7,10 +7,16 @@
 
 /* ---------- one ---------- */
 .eo { position: relative; z-index: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: calc(76 * var(--u)); width: 100%; max-width: calc(1480 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
-.eo-said { min-width: 0; overflow: hidden auto; scrollbar-width: none; margin-left: calc(-1 * var(--s-4)); padding: calc(36 * var(--u)) 0 var(--s-6) var(--s-4); mask-image: linear-gradient(transparent, #000 var(--s-5), #000 calc(100% - var(--s-6)), transparent); }
+.eo-said { min-width: 0; overflow: hidden auto; scrollbar-width: none; margin-left: calc(-1 * var(--s-4)); padding: calc(36 * var(--u)) 0 var(--s-6) var(--s-4); scroll-padding: var(--s-5) 0 var(--s-6); mask-image: linear-gradient(transparent, #000 var(--s-5), #000 calc(100% - var(--s-6)), transparent); }
 .eo-book { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; }
 .mind .eo-q { font: 400 var(--t-6)/1.12 var(--f-you); color: var(--ground-ink); text-wrap: balance; overflow-wrap: anywhere; margin-bottom: var(--s-3); }
 .mind .eo-q.long { font-size: var(--t-5); line-height: 1.24; text-wrap: pretty; }
+/* The words it is asked about, under the question. */
+.mind .eo-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: 400 var(--t-3)/1.45 var(--f-text); color: var(--ground-soft); text-decoration: none; text-wrap: pretty; } h1 + .eo-about { margin-bottom: var(--s-2); }
+.mind .eo-about.mk-you { font-family: var(--f-you); }
+.mind .eo-about:hover { color: var(--ground-ink); text-decoration: underline; text-underline-offset: 4px; }
+.mind .en-about:empty { display: none; }
+.mind .en-about { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); margin: var(--s-4) 0 var(--s-2); } .mind .en-about .eo-about { -webkit-line-clamp: 3; } .en-about .mbt { margin: calc((1.45 * var(--t-3) - var(--control-h)) / 2) calc(-1 * var(--s-3)) 0 0; }
 .eo-by { display: flex; align-items: center; gap: var(--s-3); min-height: var(--control-h); font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); }
 .eo-by .mbt { color: var(--ground-ink); }
 .ec { margin: 0 0 var(--s-2) calc(-1 * var(--s-4)); }
@@ -44,19 +50,19 @@ html .errands .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-4); line-hei
 .errands .fd-foot .fd-step { font: var(--t-2)/1 var(--f-label); }
 
 /* the edges of the leaves it turns: a stroke for every chapter */
-.eg { --thread: var(--p-claude); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-4); align-items: end; margin: var(--s-3) 0 var(--s-5); }
-.eg.long { row-gap: calc(3 * var(--u)); }
-.eg.long .eg-leaves { height: calc(14 * var(--u)); }
-.eg[data-agent=codex] { --thread: var(--p-codex); }
-.eg[data-agent=antigravity] { --thread: var(--p-antigravity); }
-.eg-book { display: contents; }
-.eg-name { font: var(--t-1)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
-.eg-leaves { display: flex; align-items: flex-end; gap: min(calc(4 * var(--u)), calc(50% / var(--n))); height: calc(18 * var(--u)); min-width: 0; }
-.eg i { flex: 0 1 calc(3 * var(--u)); min-width: 0; height: 64%; background: color-mix(in srgb, var(--ground-ink) 26%, transparent); }
-.eg i.read { background: var(--thread); }
-.eg i.part { background: linear-gradient(to top, var(--thread) 50%, color-mix(in srgb, var(--ground-ink) 26%, transparent) 50%); }
-.eg i:is(.private, .gone, .failed) { height: 20%; }
-.eg i:is(.now, .lit) { height: 100%; }
+.lvs { --thread: var(--p-claude); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-4); align-items: end; margin: var(--s-3) 0 var(--s-5); }
+.lvs.long { row-gap: calc(3 * var(--u)); }
+.lvs.long .lvs-all { height: calc(14 * var(--u)); }
+.lvs[data-agent=codex] { --thread: var(--p-codex); }
+.lvs[data-agent=antigravity] { --thread: var(--p-antigravity); }
+.lvs-book { display: contents; }
+.lvs-name { font: var(--t-1)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+.lvs-all { display: flex; align-items: flex-end; gap: min(calc(4 * var(--u)), calc(50% / var(--n))); height: calc(18 * var(--u)); min-width: 0; }
+.lvs i { flex: 0 1 calc(3 * var(--u)); min-width: 0; height: 64%; background: color-mix(in srgb, var(--ground-ink) 26%, transparent); }
+.lvs i.read { background: var(--thread); }
+.lvs i.part { background: linear-gradient(to top, var(--thread) 50%, color-mix(in srgb, var(--ground-ink) 26%, transparent) 50%); }
+.lvs i:is(.private, .gone, .failed) { height: 20%; }
+.lvs i:is(.now, .lit) { height: 100%; }
 
 /* ---------- all ---------- */
 .ea { grid-row: 1 / -1; overflow: hidden auto; padding: calc(36 * var(--u)) max(var(--edge), calc((100% - 1240 * var(--u)) / 2)) var(--s-7); }
@@ -74,14 +80,17 @@ time.ea-do { color: var(--ground-soft); }
 .ea-row > .mbt.ea-do { margin-right: calc(-1 * var(--s-3)); }
 .ea-row.new .ea-is { font-weight: 600; }
 .ea-row.new::before { content: ""; position: absolute; left: calc(-20 * var(--u)); top: calc(34 * var(--u)); width: calc(8 * var(--u)); height: calc(8 * var(--u)); background: var(--accent); }
-.ea-row > .eg { grid-column: 1 / -1; margin: var(--s-2) 0 0; }
+.ea-row > .lvs { grid-column: 1 / -1; margin: var(--s-2) 0 0; }
 
 /* ---------- a new one ---------- */
-.errands > .en { grid-row: 1 / -1; }
+.errands > .en { grid-row: 1 / -1; padding-block: var(--s-4); }
 .join.choosing.en { grid-template: minmax(0, max-content) / minmax(0, 1fr) minmax(0, 1fr); gap: calc(96 * var(--u)); }
 .en > .pick { justify-self: end; max-height: 100%; }
-.en-ask { align-self: center; min-width: 0; z-index: 2; }
-.en-q { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--ground-soft); background: none; color: var(--ground-ink); font: 400 var(--t-6)/1.16 var(--f-you); padding: 0 0 var(--s-2); resize: none; overflow: hidden; }
+/* However long the question, what sending it means and Send off stay in sight: the question scrolls. */
+.en-ask { align-self: center; min-width: 0; max-height: 100%; z-index: 2; display: flex; flex-direction: column; } .en-ask > :not(.en-q) { flex: none; }
+.en-q { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--ground-soft); background: none; color: var(--ground-ink); font: 400 var(--t-6)/1.16 var(--f-you); padding: 0 0 var(--s-2); resize: none; overflow: hidden auto; scrollbar-width: thin; flex: 0 1 auto; min-height: 0; box-sizing: border-box; }
+.en-q.long { font-size: var(--t-5); line-height: 1.24; }
+.en-q.cut { mask-image: linear-gradient(transparent, #000 1.6em); }
 .errands .en-q:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; border-color: var(--focus, var(--accent)); }
 .en-q::placeholder { color: var(--ground-soft); opacity: 1; }
 .en-acts { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-4); }
@@ -91,7 +100,12 @@ time.ea-do { color: var(--ground-soft); }
 @media (max-width: 859px) {
   .eo { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); gap: 0; }
   .eo > .threads { display: none; }
-  .join.choosing.en { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); gap: var(--s-5); align-content: stretch; }
-  .en > .pick { justify-self: stretch; }
-  .en-ask { padding-bottom: var(--s-5); }
+  /* The books above, the question under them. The books give way first, down to a few of them; then the question scrolls. */
+  .join.choosing.en { grid-template: minmax(calc(120 * var(--u)), 1fr) minmax(0, max-content) / minmax(0, 1fr); gap: var(--s-5); align-content: stretch; }
+  .choosing.en > .pick { grid-row: 1; justify-self: stretch; }
 }
+
+/* ---------- notes agents proposed ---------- */
+.mind .pn-h { font: var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); font-style: var(--title-style); margin-bottom: var(--s-5); }
+.pn-by { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); padding: 0 var(--s-4); font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
+.proposed .ec { margin-bottom: var(--s-4); }
