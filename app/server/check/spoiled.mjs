@@ -73,7 +73,7 @@ export async function findSpoiled(base, { files, past, known = {}, own = {}, lef
     if (versions.length === 1 && stat.size === versions[0].size && Math.round(stat.mtimeMs) === versions[0].mtimeMs) continue;
     const after = before?.after || 0;
     const since = (was) => Math.max(Date.parse(was.at) || 0, after);
-    const entry = (was) => ({ sha: was.sha, size: was.size, obj: was.obj, at: was.at });
+    const entry = (was) => ({ sha: was.sha, size: was.size, obj: was.obj, at: was.at, ...(was.words ? { words: was.words } : {}) });
     if (MARKS.test(rel)) {
       const now = await fs.readFile(at(rel)).catch(() => null);
       const lost = now ? await lostMarks({ rel, versions, now, since, entry }) : [];
@@ -92,7 +92,7 @@ export async function findSpoiled(base, { files, past, known = {}, own = {}, lef
       if (!then || (page ? !hasWords(then) : nothing(then))) continue;
       const code = await compare({ rel, page, was, now, is, then });
       // Written over by you, with a copy kept. One that is older than what the app wrote last says nothing of what came after.
-      if (!code || (await past.trash()).knows(rel, Math.max(since(was), when + 1))) continue;
+      if (!code || (await past.trash()).knows(rel, Math.max(since(was), when + 1), { copies: true })) continue;
       spoiled[rel] = { code, ...entry(was), stamp, ...(after ? { after } : {}) };
       break;
     }
