@@ -43,10 +43,12 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: var(--initial, 3); margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
 
 .book .blk-h { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: calc(var(--line) * 1.1); text-align: start; text-indent: 0; margin: calc(var(--line) * 1.6) 0 calc(var(--line) * .4); break-after: avoid; }
-.book h3.blk-h { font-size: var(--t-4); } .book .blk-h.capitals { font-size: calc(var(--t-5) * .8); } .book h3.blk-h.capitals { font-size: calc(var(--t-4) * .84); } :is(.pp-t, .read-name).capitals { font-size: .9em; }
+.book h3.blk-h { font-size: var(--t-4); } .book .blk-h.capitals { font-size: calc(var(--t-5) * .8); } .book h3.blk-h.capitals { font-size: calc(var(--t-4) * .84); } .pp-t.capitals { font-size: .9em; }
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
 .book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; }
+/* A long one goes on over the turn, with three of its lines at least on either side: whole, it would leave the page before it empty. */
+.book .stanza:has(> .line:nth-child(12 of .line)) { break-inside: auto; } .book .stanza > .line { break-inside: avoid-column; } .book .stanza > .line:nth-child(-n+2 of .line) { break-after: avoid-column; } .book .stanza > .line:nth-last-child(-n+2 of .line) { break-before: avoid-column; }
 .book .unbroken .line { white-space: nowrap; } .book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; } .book .stanza .line.quoted { text-indent: calc(-2.4em - var(--hang, .34em)); }
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
@@ -57,6 +59,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 /* EB Garamond has a German f and a Latin u and v of its own, without small capitals: here they keep the common form. */
 .book :is(.sc, .led, .speaker, .dateline, .signature):is(:lang(de), :lang(la)) { font-feature-settings: "locl" 0; }
 .book .salutation { text-align: start; }
+.book p:is(.address, .dateline, .salutation, .signature) { text-indent: 0; break-after: avoid; } .book p.dateline { margin-bottom: var(--line); } .book p.signature { break-before: avoid; break-after: auto; }
 .book .break { height: calc(var(--line) * 2); display: grid; place-items: center; text-indent: 0; color: var(--ink-soft); }
 .book .break.bare::after { content: var(--break, "⁂"); font-family: var(--f-text); font-size: 1.05em; line-height: 1; }
 .book .plate { --pic-h: 78vh; text-indent: 0; margin: var(--line) 0; text-align: center; text-align-last: center; break-inside: avoid; }
@@ -174,7 +177,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot button[aria-pressed=true] { color: var(--p-you); }
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.read-name { unicode-bidi: isolate; font-style: italic; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
+.read-name { unicode-bidi: isolate; font-style: italic; } .read-name.capitals { font-family: var(--f-sc, var(--f-text)); font-style: normal; font-variant-caps: all-small-caps; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
 .read-foot.saying.tall { z-index: 24; } .read-foot.tall .read-status { position: absolute; inset: auto 0 100% 0; justify-content: center; white-space: normal; padding: var(--s-1) 0; background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }

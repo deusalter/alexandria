@@ -101,7 +101,7 @@ const OPENS = /^\s*([“"«„]|[‘'])/, hangs = (t) => { const m = OPENS.exec(
 
 // A dash ends a line and does not begin one: it stands with the word before it. One that brings in a name (… upon the sea. —Hackluyt)
 // stands with the name, and in a note also one that follows a quotation (“… our own wealth.”—EMERSON). From one year to another is one word.
-const DASH = /(?<=\s)[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+|\d+–\d+[—―]*/gu, NAMED = /(?<=[\s"'”’])[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―"'”’][—―]+|\d+–\d+[—―]*/gu;
+const DASH = /(?<=\s\u2060{0,2})[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+|\d+–\d+[—―]*/gu, NAMED = /(?<=[\s"'”’]\u2060{0,2})[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―"'”’][—―]+|\d+–\d+[—―]*/gu;
 const dashes = (text, re = DASH) => [...text.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, tag: 'span', cls: 'dash', holds: true }));
 
 // b: a block. o: { marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
@@ -213,7 +213,8 @@ function entire(el, left = Infinity, own = el.dataset.shy === 'own') {
   for (let n; left > 0 && (n = walk.nextNode());) { const i = upTo(n.data); if (!n.parentNode.hidden) all.push([n, n.data.slice(0, i), n.data.slice(i)]); }
   for (const [n, s, rest] of all) if (s.includes(SHY)) { if (own) n.replaceWith(...s.split(SHY).flatMap((x, i) => i ? [h('span', { hidden: '' }, SHY), x] : [x]).concat(rest).filter((x) => x !== '')); else n.data = s.replaceAll(SHY, '') + rest; }
 }
-export function opening(el, ...is) { el.classList.add(...is); if (el.matches('p') && is.includes('first')) lead(el); }
+export const PARTS = ['first', 'drop', 'address', 'dateline', 'salutation', 'signature'];
+export function opening(el, ...is) { el.classList.add(...is); if (el.matches('p') && is.includes('first')) lead(el); if (is.includes('dateline') || is.includes('signature')) entire(el); }
 // A chapter begins in small capitals, after its first letter. Old books have those words in capitals (CERTAINLY that man was): then it is
 // those. Not a number (IV. Of), not initials (J. R.), and not what is in capitals to its end.
 const LED = /^\P{L}{0,3}\p{Lu}[\p{Lu}\p{M}’'-]*(?:,? \p{Lu}[\p{Lu}\p{M}’'-]*)*(?![\p{L}\p{M}])/u;
@@ -237,13 +238,25 @@ function lead(el) {
   const walk = lettersOf(el), all = []; for (let n, at = 0; at < to && (n = walk.nextNode()); at += n.data.length) all.push([n, at]);
   for (const [n, at] of all) { const a = Math.max(from - at, 0), b = Math.min(to - at, n.data.length); if (b <= a) continue; const own = a ? n.splitText(a) : n; if (b - a < own.data.length) own.splitText(b - a); const s = h('span', { class: cls }); own.replaceWith(s); s.append(own); }
 }
+// A letter in plain paragraphs, or a day of a journal: over it a short line that ends in a year, or has a number and a greeting under it. The
+// date stands at the right, as it was written, and the name under the letter too. Says with which paragraph the letter itself begins.
+const DATED = /\p{L}.*(?:^|\P{N})(?:[12]\p{N}{3}|1\p{N}[—–-]{1,3})[^\p{L}\p{N}]*$/u, GREETS = /[,:!][—–-]*$/, NAMED_BY = /[^.!?…”"]$|^(?:\p{Lu}[\p{L}’'-]*\.? ?){1,4}$/u;
+const dated = (s) => DATED.test(s) && (s.match(/(?<!\p{L})\p{Ll}{4,}/gu) || []).length < 3 && (/,|\p{N}.*\P{N}\p{N}/u.test(s) || s.split(' ').length < 4);   // not: He was born in 1803.
+function letter(blocks, at) {
+  const short = (i, n) => blocks[i]?.matches('p.blk:not(.speech)') && blocks[i]._text.length < n ? blocks[i]._text.trim() : '', head = blocks.slice(at, at + 4).map((_, k) => short(at + k, 90)), n = head.includes('') ? head.indexOf('') : head.length;
+  const d = head.slice(0, n).findIndex((s, k) => dated(s) || (s.length < 40 && /\p{N}/u.test(s) && /\p{L}/u.test(s) && GREETS.test(head[k + 1] || ''))); if (d < 0) return null;
+  const greets = GREETS.test(head[d + 1] || ''), body = blocks[at + d + 1 + greets]; if (!body?.matches('p.blk:not(.speech)')) return null;
+  for (let k = 0; k < d; k++) opening(blocks[at + k], 'address'); opening(blocks[at + d], 'dateline'); if (greets) opening(blocks[at + d + 1], 'salutation');
+  for (let i = blocks.length - 1, k = 0; k < 2 && blocks[i] !== body && short(i, 60) && NAMED_BY.test(short(i, 60)); i--, k++) opening(blocks[i], 'signature');
+  return body;
+}
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return; first = letter(blocks, blocks.indexOf(first)) || first;
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
-  if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
+  if (i > blocks.indexOf(first) && above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
   opening(first, 'first');
   if (blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('.plate'))) return;   // it may be its first letter
   if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’']/u.test(first._text)) first.classList.add('drop');
@@ -279,7 +292,16 @@ function goesOn(a, b, before) {
 // Whether the next mark after this one closes what was said: then this one, after a number, stands for inches ("He was 6' 2" tall.").
 const shuts = (text, i) => { const n = text.indexOf('"', i + 1); return n > 0 && !BEFORE.test(text[n - 1]); };
 
+// Two hyphens are the dash of a typewriter, and four its long one (Mr. B----). The dash takes the last of their places, and what holds it to the word
+// before it, unseen, the others. Not an option (--help), and not a row of them.
+const TYPED = /(?<!-)(?:--){1,2}(?!-)/g;
 export function printed(text, lang = 'en') {
+  const typed = []; if (text.includes('--')) text = text.replace(TYPED, (m, at) => {
+    const before = text[at - 1] || ' ', after = text[at + m.length] || ' '; if (/[\s([`]/.test(before) && /\p{Ll}/u.test(after)) return m;
+    for (let i = 0; i < m.length / 2; i++) typed.push(at + i); return (/\d/.test(before) && /\d/.test(after) ? '–' : '—').repeat(m.length); });
+  if (typed.length) { const out = drawn(text, lang).split(''); for (const i of typed) out[i] = '\u2060'; return out.join(''); } return drawn(text, lang);
+}
+function drawn(text, lang) {
   if (text.includes('-')) text = text.replace(SPAN, (m, a, b, before) => goesOn(a, b, before) ? a + '–' + b : m);
   if (!/["']/.test(text)) return text;
   const english = /^en\b/i.test(lang || 'en'), out = text.split(''); let double = 0, single = 0, begun = 0;
