@@ -2,8 +2,11 @@
 import { runs } from '../desk/passage.js';
 import { placeOf } from './near.js';
 
+/** What was written into an empty chapter ends with the end of its file, which is not there while you write in it. */
+const written = (text, c) => (/\n$/.test(c.instead) && !text.includes(c.instead) ? { ...c, instead: c.instead.trimEnd() } : c);
 /** Where a change stands now, in a text it was put into: from, and the parts of it that are new. Nothing new: a cut. */
-export function stretches(text, c) {
+export function stretches(text, change) {
+  const c = written(text, change);
   if (!c.instead.trim()) { const i = placeOf(text, c, c.instead); return i < 0 ? null : [{ from: i, to: i }]; }
   const at = placeOf(text, c, c.instead); if (at < 0) return null; let more = 0; const out = [];
   for (const r of runs(c.words, c.instead)) { const from = r.from + more, lead = /^\s*/.exec(r.insert)[0].length, put = r.insert.trim().length; out.push({ from: at + from + (put ? lead : 0), to: at + from + (put ? lead + put : 0) }); more += r.insert.length - (r.to - r.from); } return out;
@@ -17,7 +20,7 @@ function untouched(text, whole) {
  * whatever order it can be; one that was written into the words of another is one piece with it. null: more than that happened.
  */
 export function pieces(was, theirs, changes) {
-  let rest = theirs, left = [...changes].reverse(), out = [];
+  let rest = theirs, left = [...changes].reverse().map((c) => written(theirs, c)), out = [];
   for (let more = true; more && left.length;) { more = false; left = left.filter((c) => {
     const s = placeOf(rest, c, c.instead); if (s < 0) return true; const e = s + c.instead.length, by = c.words.length - c.instead.length, ends = (p) => p.at + p.len, over = out.filter((p) => p.at < e && ends(p) > s || (!p.len && p.at > s && p.at < e)), from = Math.min(s, ...over.map((p) => p.at)), to = Math.max(e, ...over.map(ends));
     let put = rest.slice(from, to); for (const p of over.sort((a, b) => b.at - a.at)) put = put.slice(0, p.at - from) + p.put + put.slice(ends(p) - from);
