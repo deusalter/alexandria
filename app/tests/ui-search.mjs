@@ -133,6 +133,12 @@ try {
     }
     await page.setViewportSize(was); ok(!wrong.length, wrong.join('; '));
   });
+  await runner.check('the line under the chosen row is as long as the row, also when the window gets another width', async () => {
+    const was = page.viewportSize(), off = () => page.evaluate(() => { const r = document.querySelector('.fi-hit[aria-selected=true] .fi-hand'), line = r?.querySelector('svg g'); return line ? Math.abs(line.getBoundingClientRect().width - r.getBoundingClientRect().width) : 1e3; });
+    await type('lantern'); await waitForCondition(async () => await off() < 24, 'it is not as long as its row');
+    for (const width of [900, 700, 1600]) { await page.setViewportSize({ width, height: 800 }); await waitForCondition(async () => await off() < 24, `${width} wide it is not as long as its row`); }
+    await page.setViewportSize(was);
+  });
   await runner.check('Enter straight after typing opens what was typed, not what was there before', async () => {
     await type('field notes'); await page.locator('#finder input').evaluate((i) => { i.value = 'cafe'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     await page.waitForSelector('.page.reader'); ok(/cafe/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));

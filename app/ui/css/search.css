@@ -12,9 +12,9 @@
 .fi-body { --page: calc((100vw - 2 * var(--edge) - var(--s-5)) * .64); display: grid; grid-template-columns: minmax(0, 1fr) var(--page); gap: var(--s-5); min-height: 0; padding: 0 var(--edge); }
 
 /* Before you type and where you have been nowhere yet: a page of names. */
-.fi-body.alone { display: block; overflow-y: auto; scrollbar-width: thin; } .alone > .fi-see { display: none; } .alone > .fi-list { overflow: visible; columns: calc(300 * var(--u)); column-gap: var(--s-6); padding-top: var(--s-4); }
+.fi-body.alone { display: block; overflow-y: auto; scrollbar-width: thin; -webkit-mask-image: linear-gradient(transparent, #000 var(--s-3)); mask-image: linear-gradient(transparent, #000 var(--s-3)); } .alone > .fi-see { display: none; } .alone > .fi-list { overflow: visible; -webkit-mask-image: none; mask-image: none; columns: calc(300 * var(--u)); column-gap: var(--s-6); padding-top: var(--s-4); }
 .alone .fi-group { display: none; } .alone .fi-hit { break-inside: avoid; min-height: calc(50 * var(--u)); } .alone .fi-name { font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); }
-.fi-list { overflow-y: auto; min-height: 0; margin-left: calc(var(--s-3) * -1); padding: var(--s-2) 0 var(--s-5); scrollbar-width: thin; }
+.fi-list { overflow-y: auto; min-height: 0; margin-left: calc(var(--s-3) * -1); padding: var(--s-3) 0 var(--s-5); scrollbar-width: thin; scroll-padding: var(--s-3) 0 var(--s-4); --m: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-4)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); } /* a row that is half past the edge fades, and is not cut */
 .fi-group { margin: 0; padding: var(--s-4) var(--s-3) var(--s-1); font: var(--title-style) var(--title-weight) var(--t-4)/var(--l-4) var(--f-display); } .fi-group:first-child { padding-top: var(--s-2); }
 .fi-hit { display: flex; align-items: center; gap: var(--s-3); min-height: calc(var(--row-h) + 6 * var(--u)); padding: var(--s-1) var(--s-3) calc(10 * var(--u)); box-sizing: border-box; cursor: pointer; position: relative; scroll-margin: var(--s-3) 0; }
 .fi-hit:hover { background: var(--wash-1); } /* The chosen one is underlined in the hand of the theme. */
