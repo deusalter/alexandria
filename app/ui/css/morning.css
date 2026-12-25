@@ -27,7 +27,7 @@
 .mn-lead > .mn-of { margin-top: var(--s-4); }
 .mn-writing .mn-fit { line-height: clamp(1.04, 1.34 - var(--fit) * .002, 1.26); letter-spacing: -.02em; margin-inline-start: -.03em; }
 .mn-lead.mn-writing > .mn-before { max-width: 44em; margin-bottom: var(--s-4); font-size: var(--t-4); line-height: 1.45; }
-.mn-question .mn-fit { line-height: 1.12; letter-spacing: -.016em; text-wrap: balance; }
+.mn-question .mn-fit { line-height: 1.12; letter-spacing: -.016em; text-wrap: balance; } .mn-writing .mn-fit { text-wrap: balance; }
 /* The words an agent's question is about, before it. */
 .mn-beside { max-width: 44em; } .mn-beside[hidden] { display: none; } .mn-beside > .mn-of { margin-top: var(--s-1); }
 .mn-lead > .mn-beside { margin-bottom: var(--s-5); } .mn-lead > .mn-beside .mn-words { font-size: var(--t-4); line-height: 1.45; }

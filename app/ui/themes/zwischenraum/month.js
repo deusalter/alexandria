@@ -11,7 +11,7 @@ function view(canvas, night, seed, d) {
     const a = x / W * 1.5, away = Math.hypot(x - sx * W, y - sy); let v;
     if (y < line) { const q = y / line; v = bright * (.55 + .6 * q ** 1.6) + cloud * ((n(a * 3 + q * 2, q * 7) - .5) * 1.1 + (n(a * 9, q * 22) - .5) * .5) * (1 - q * .4); if (sun) v += .42 * Math.exp(-((away / (R * 4.4)) ** 2)) + (away < R ? .6 : 0); if (kind === 3) v -= .16 * (n(a * 40 + q * 8, q * 3) > .62 ? 1 : 0) * q; }
     else { const q = (y - line) / (H - line), far = 1 + q * 30 * H / 300; v = bright * (.62 * (1 - q) ** 1.6 + .1); const wave = n(x / (3 + far * 1.5), (y - line) / (.8 + far * .2)) * .6 + n(x / (1.5 + far * .5), (y - line) / (.5 + far * .09)) * .4; v *= 1 - (.2 + .5 * (1 - calm)) + (.4 + 1 * (1 - calm)) * wave; if (sun) v += (low ? .42 : .3) * Math.exp(-(((x / W - sx) / (.035 + .15 * q)) ** 2)) * (1 - q) ** 1.1 * (.3 + 1.5 * wave); }
-    v += (fog * .72 * bright + .1 * fog - v * fog * .8) * Math.exp(-(((y - line) / (H * .3)) ** 2)); v += (Math.random() - .5) * .08; const edge = 1 - .34 * (Math.hypot(x / W - .5, y / H - .5) * 1.35) ** 2.4; v = Math.max(0, Math.min(1, v * edge)) * (night ? .74 : 1);
+    v += (fog * .72 * bright + .1 * fog - v * fog * .8) * Math.exp(-(((y - line) / (H * .3)) ** 2)); v += (r() - .5) * .08; const edge = 1 - .34 * (Math.hypot(x / W - .5, y / H - .5) * 1.35) ** 2.4; v = Math.max(0, Math.min(1, v * edge)) * (night ? .74 : 1);
     const i = (y * W + x) * 4; px[i] = 14 + v * 226; px[i + 1] = 13 + v * 220; px[i + 2] = 12 + v * 204; px[i + 3] = 255;
   }
   pen.putImageData(img, 0, 0);

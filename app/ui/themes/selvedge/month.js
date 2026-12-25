@@ -34,7 +34,7 @@ export const month = (tint) => (el, { w, h, u, night, seed, day, days, month: m,
   const picks = []; bands.slice(0, day).forEach((b, i) => { for (let y = 0; y < b.picks; y++) picks.push({ b, y, day: i + 1 }); picks.push({ b, y: -1, day: i + 1, line: true }); if (b.gold) picks.push({ b, y: -2, day: i + 1, gold: true }); });
   // How near: the cloth reaches higher every day, and the threads are finer.
   const fringe = last ? 58 * u : 0, high = last ? h * .9 - fringe : h * (.43 + .43 * ((day - 1) / (days - 1)) ** .8), g = high / picks.length, x0 = left ? free.x + 46 * u : free.w - 46 * u, foot = h - fringe, wide = left ? w - x0 : x0, count = Math.ceil(wide / g) + 1, fell = foot - high;
-  const X = (i) => x0 + dir * i * g, tone = (c, t) => tint(c, Math.max(.04, Math.min(.98, t))), edge = (k) => (far(k * .21) - .5) * Math.min(g, 5 * u) * .9;
+  const X = (i) => x0 + dir * i * g, mixed = new Map(), tone = (c, t) => { const q = Math.round(Math.max(.04, Math.min(.98, t)) * 60), k = c + q; if (!mixed.has(k)) mixed.set(k, tint(c, q / 60)); return mixed.get(k); }, edge = (k) => (far(k * .21) - .5) * Math.min(g, 5 * u) * .9;
   // The warp is mostly one dye, with narrow stripes; those next to the edge stand close and dark.
   const plan = Array.from({ length: count + 2 }, (_, i) => (i < 3 ? 'ink' : mod(i, 23) === 9 || mod(i, 23) === 11 ? wefts[0] : mod(i, 23) === 10 ? 'sun' : warp));
   pen.lineCap = 'round';
@@ -45,7 +45,8 @@ export const month = (tint) => (el, { w, h, u, night, seed, day, days, month: m,
   // Every thread that lies on top is one long bead, brightest in its middle.
   const bead = (x, y, long, across, c, t, flat) => {
     const W = across ? long : g * .92, H = across ? g * .92 : long, cx = x + (across ? long / 2 : g / 2), cy = y + (across ? g / 2 : long / 2);
-    if (g < 5 * u) { const grad = across ? pen.createLinearGradient(cx - W / 2, 0, cx + W / 2, 0) : pen.createLinearGradient(0, cy - H / 2, 0, cy + H / 2); if (long > g * 1.5) { grad.addColorStop(0, tone(c, t - .16)); grad.addColorStop(.5, tone(c, t + .18)); grad.addColorStop(1, tone(c, t - .16)); pen.fillStyle = grad; } else pen.fillStyle = tone(c, t); pen.fillRect(cx - W / 2, cy - H / 2, W, H); return; }
+    // From far off it is three flat pieces: there are many thousand of them.
+    if (g < 5 * u) { for (const [q, d] of long > g * 1.5 ? [[1, -.1], [.72, .03], [.36, .15]] : [[1, 0]]) { pen.fillStyle = tone(c, t + d); pen.fillRect(cx - W / 2 * (across ? q : 1), cy - H / 2 * (across ? 1 : q), W * (across ? q : 1), H * (across ? 1 : q)); } return; }
     const grad = across ? pen.createLinearGradient(0, cy - H / 2, 0, cy + H / 2) : pen.createLinearGradient(cx - W / 2, 0, cx + W / 2, 0); [[0, -.2], [.22, .04], [.42, .24], [.62, .06], [1, -.24]].forEach(([q, d]) => grad.addColorStop(q, tone(c, t + d)));
     pen.fillStyle = grad; pen.beginPath(); const R = Math.min(W, H) * (flat ? .3 : .46); pen.roundRect(cx - W / 2 - g * .06, cy - H / 2 - g * .06, W + g * .12, H + g * .12, R); pen.fill();
     // The fibres of the thread, when it is seen from near.

@@ -37,7 +37,7 @@ kit.registerTheme({
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
-    shelf(el, ctx) { shelf(el, ctx); if (!ctx.plate) washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
+    shelf(el, ctx) { shelf(el, ctx); washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
     ornament(el, ctx) { if (!['graph', 'agent-memory', 'library'].includes(ctx.surface)) washes(el); },
     // Page furniture: one vine down the outside of your margin, a leaf at every note that stands in it.
     furniture(el, ctx) {

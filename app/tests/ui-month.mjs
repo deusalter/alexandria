@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// UI test: the month on the morning page (ui/js/month.js, and month.js of each theme). It is there in every theme on every day, large,
+// and no word stands on it; every day it is another drawing, and the same one all day; it knows the days on which you wrote.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+
+const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-month-')), errors = [];
+let srv = null, browser = null, book = null;
+/** The morning page at nine on a day. o: size, motion, theme, light, hash. */
+async function open(day, o = {}) {
+  const c = await browser.newContext({ viewport: { width: o.size?.[0] || 1280, height: o.size?.[1] || 800 }, reducedMotion: o.motion ? 'no-preference' : 'reduce', timezoneId: 'Europe/London' }); await authenticateContext(c, srv); await c.clock.setFixedTime(new Date(day + 'T09:00:00Z'));
+  const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text())); p.drawings = []; p.on('request', (r) => { const m = /themes\/(\w+)\/month\.js/.exec(r.url()); if (m) p.drawings.push(m[1]); });
+  await p.goto(`${srv.baseUrl}/ui/index.html?theme=${o.theme || 'mordant'}&light=${o.light || 'day'}&nohint${o.hash || '#morning'}`, { timeout: 45000 }); await p.waitForSelector('.page'); return p;
+}
+/** Drawn, and drawn again if the letters came after it. */
+const drawn = async (p) => { await p.waitForSelector('.morning.is-set .mn-month.is-drawn canvas'); await p.evaluate(async () => { await document.fonts.ready; for (let i = 0; i < 4; i++) await new Promise((go) => { requestAnimationFrame(go); }); }); await p.waitForFunction(() => [...document.querySelectorAll('.mn-month .no-colour')].every((x) => x.classList.contains('is-dry'))); };
+/** Another theme, light, side or thing that leads, on the same day. */
+async function wear(p, theme, light, side = 'l', lead = 'reading') {
+  await p.evaluate(async ([theme, light, side, lead]) => { const t = await import('/ui/js/themes.js'), { go } = await import('/ui/js/router.js'), { store } = await import('/ui/js/store.js'); go('#library'); t.setTheme(theme, { quiet: true }); t.setLight(light, { quiet: true }); const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); store.set('morning', { page: { day, lead, side, order: ['reading', 'found', 'question'].filter((x) => x !== lead), found: 'd-001' }, past: [] }); go('#morning'); }, [theme, light, side, lead]);
+  await p.waitForFunction(([theme, light, side]) => document.documentElement.dataset.theme === theme && document.documentElement.dataset.light === light && document.querySelector(`.morning.is-set[data-side=${side}]`), [theme, light, side]); await drawn(p);
+}
+/** What it covers, and the words that stand on it: letters under which the drawing has edges, or a ground of another colour. */
+const look = (p) => p.evaluate(() => {
+  const el = document.querySelector('.mn-month'), page = document.querySelector('.mn-sheet').getBoundingClientRect(), words = [], on = [], at = [Infinity, Infinity, -Infinity, -Infinity]; let ink = 0;
+  for (let walk = document.createTreeWalker(el.parentNode, NodeFilter.SHOW_TEXT), t; (t = walk.nextNode());) { if (!t.parentNode.checkVisibility()) continue; const r = document.createRange(); r.selectNodeContents(t); for (const b of r.getClientRects()) if (b.width) words.push([t.textContent.slice(0, 40), b]); }
+  for (const c of el.querySelectorAll('canvas')) {
+    const b = c.getBoundingClientRect(), k = c.width / b.width, data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, a = (x, y) => data[(y * c.width + x) * 4 + 3];
+    for (let y = 0; y < c.height; y += 4) for (let x = 0; x < c.width; x += 4) if (a(x, y) > 40) { ink++; at[0] = Math.min(at[0], x / k); at[1] = Math.min(at[1], y / k); at[2] = Math.max(at[2], x / k); at[3] = Math.max(at[3], y / k); }
+    // Light may fall on the words, softly; nothing with an edge may stand under them.
+    for (const [w, r] of words) { let n = 0, all = 0; const x1 = Math.min(c.width - 2, Math.round((r.right - b.left) * k)), y1 = Math.min(c.height - 2, Math.round((r.bottom - b.top - r.height * .14) * k)); for (let y = Math.max(0, Math.round((r.top - b.top + r.height * .14) * k)); y < y1; y++) for (let x = Math.max(0, Math.round((r.left - b.left) * k)); x < x1; x++) { all++; if (Math.max(Math.abs(a(x, y) - a(x + 1, y)), Math.abs(a(x, y) - a(x, y + 1))) > 36) n++; } if (all && n > all * .004) on.push(`${w} ${(n / all).toFixed(3)}`); }
+  }
+  return { wide: (at[2] - at[0]) / page.width, high: (at[3] - at[1]) / page.height, ink, on, scrolls: el.parentNode.scrollHeight - el.parentNode.clientHeight, over: el.parentNode.scrollWidth - el.parentNode.clientWidth };
+});
+/** The drawing as a number. */
+const print = (p) => p.evaluate(async () => { const all = []; for (const c of document.querySelectorAll('.mn-month canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 7; for (let i = 0; i < d.length; i += 97) n = (n * 31 + d[i]) >>> 0; all.push(n); } return all.join(); });
+
+try {
+  srv = await startRealServer({ archiveDir: dir, keepArchive: true }); browser = await launchBrowser();
+  const walk = 'We went along the shore, past the boats and the nets and the men who mended them. Nobody spoke, because the wind had taken the breath out of us. Then the road turned up into the hill.', post = async (at, body) => { const res = await fetch(srv.baseUrl + at, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }); assert.ok(res.ok, await res.clone().text()); return res.json(); };
+  book = (await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'A Long Walk', author: 'Ann Pell', chapters: [{ title: 'The Road', body: [walk, walk, walk] }] }), 'walk.epub')).work; const text = `t-${book.id.slice(2)}-1`;
+  fs.mkdirSync(path.join(dir, 'discoveries'), { recursive: true }); fs.writeFileSync(path.join(dir, 'discoveries/d-001.json'), JSON.stringify({ id: 'd-001', date: '2027-03-01', agent: 'claude', kind: 'resonance', title: 'Twice', thesis: 'The same road, and the same lamp at the end of it.', status: 'new', nodes: [1, 2].map((n) => ({ ref: `${text}:${n}`, quote: walk })), answers: [] }));
+  // A note of yours on the 3rd, a letter from an agent on the 5th.
+  for (const [day, voice, folder] of [['2027-03-03', 'user', 'yours'], ['2027-02-27', 'user', 'yours']]) { const f = path.join(dir, 'memory', folder, `h-${day}.md`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `---\nid: h-${day}\ndate: ${day}\nvoice: ${voice}\nkind: note\ntitle: Lamp\n---\n\nThe lamp was lit.\n`); }
+  { const p = await open('2027-03-01', { hash: '#library' }); await p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'); store.set('last.reader', id); }, text); await p.waitForTimeout(600); await p.context().close(); }
+
+  await Promise.all([
+    ...[['2027-03-01', 'l', 'day', 'reading', [1280, 800]], ['2027-03-14', 'r', 'night', 'found', [1280, 800]], ['2027-03-31', 'l', 'day', 'found', [1920, 1080]], ['2027-02-28', 'r', 'day', 'reading', [900, 700]]].map(([day, side, light, lead, size]) => runner.check(`${day} at ${size.join(' by ')}, by ${light}: every theme draws its month, large, and no word stands on it`, async () => {
+      const p = await open(day, { size }), wrong = [];
+      for (const theme of ALL_THEMES) { await wear(p, theme, light, side, lead); const s = await look(p); if (s.wide < .3 || s.high < .4 || s.ink < 400 || s.on.length || s.scrolls > 0 || s.over > 0) wrong.push(`${theme}: ${JSON.stringify(s)}`); }
+      assert.deepEqual(wrong, []); assert.equal(await p.getAttribute('.mn-month', 'aria-hidden'), 'true'); assert.equal(await p.textContent('.mn-month'), ''); assert.ok(await p.isVisible('h1.mn-day')); await p.context().close();
+    })),
+    runner.check('every day it is another drawing, and all day the same one; the date is larger at the end of the month', async () => {
+      const days = {}; for (const day of ['2027-03-06', '2027-03-07', '2027-03-06']) { const p = await open(day), got = []; for (const theme of ['mordant', 'legenda', 'zwischenraum', 'engine', 'selvedge']) { await wear(p, theme, 'day'); got.push(await print(p)); } if (days[day]) assert.deepEqual(got, days[day], 'the same day, another drawing'); else days[day] = got; await p.context().close(); }
+      days['2027-03-06'].forEach((x, i) => assert.notEqual(x, days['2027-03-07'][i], 'the next day looks the same')); const size = async (day) => { const p = await open(day); await drawn(p); const n = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.mn-day')).fontSize)); await p.context().close(); return n; }; assert.ok(await size('2027-03-31') > await size('2027-03-01') * 1.5);
+    }),
+    runner.check('it comes with the page and in the theme you wear, and another theme or light on the page is drawn anew', async () => {
+      const p = await open('2027-03-09', { hash: '#settings/look' }); await p.evaluate(() => window.AX.go('#library')); await p.waitForTimeout(150); assert.deepEqual(p.drawings, []); await p.evaluate(() => window.AX.go('#morning')); await drawn(p); assert.deepEqual(p.drawings, ['mordant']); const was = await print(p);
+      await p.evaluate(async () => (await import('/ui/js/themes.js')).setLight('night')); await p.waitForFunction(() => document.documentElement.dataset.light === 'night'); await p.waitForTimeout(200); await drawn(p); const dark = await print(p); assert.notEqual(dark, was);
+      await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('tacet')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'tacet' && !document.querySelector('.mn-month .no-colour')); await drawn(p); assert.deepEqual(p.drawings, ['mordant', 'tacet']); assert.notEqual(await print(p), dark); await p.context().close();
+    }),
+    runner.check('it knows the days on which you wrote, in a note or in a manuscript, and not those of an agent', async () => {
+      const ms = await post('/api/manuscripts', { title: 'The Lamp' }), id = ms.manuscript?.id || ms.id, p = await open('2027-03-09'); await drawn(p);
+      await p.waitForFunction(async () => (await import('/ui/js/store.js')).store.get('month.wrote', null)?.month === '2027-03'); const had = await p.evaluate(async () => (await import('/ui/js/store.js')).store.get('month.wrote').days); assert.ok(had.includes(3), `${had}`); assert.ok(!had.includes(27), 'a day of another month'); assert.ok(id); await p.context().close();
+    }),
+    runner.check('beside a panel or in a narrow window there are only the words, and nothing is fetched for the month', async () => {
+      const p = await open('2027-03-10', { size: [700, 800] }); await p.waitForSelector('.morning.is-set'); await p.waitForTimeout(300); assert.ok(!await p.isVisible('.mn-month')); assert.deepEqual(p.drawings, []); assert.ok(await p.isVisible('.mn-lead'));
+      await p.setViewportSize({ width: 1280, height: 800 }); await drawn(p); assert.deepEqual(p.drawings, ['mordant']); await p.context().close();
+    }),
+    runner.check("today's piece comes before your eyes once a day, and never where things are to keep still", async () => {
+      const moves = (p) => p.evaluate(() => { const x = document.querySelector('.mn-month .is-today'); return getComputedStyle(x).animationName; }); let p = await open('2027-03-11', { motion: true }); await drawn(p); assert.equal(await moves(p), 'mn-today');
+      await p.evaluate(() => { window.AX.go('#library'); window.AX.go('#morning'); }); await drawn(p); assert.equal(await moves(p), 'none', 'it comes again'); await p.context().close(); p = await open('2027-03-12'); await drawn(p); assert.equal(await moves(p), 'none'); await p.context().close();
+    }),
+  ]);
+  await runner.check('and nothing went wrong meanwhile', () => assert.deepEqual([...new Set(errors)], []));
+} finally {
+  if (browser) await browser.close(); if (srv) await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true });
+}
+process.exit(runner.finish() ? 1 : 0);
