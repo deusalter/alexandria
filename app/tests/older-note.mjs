@@ -67,6 +67,17 @@ try {
     for (let i = 1; i < 9; i++) assert.deepEqual((await ask(many, `2027-04-0${i}`)).sort(), ['One.md', 'Two.md']);
   });
 
+  await check('notes of short lines and fields do not stand in the way, however many there are', async () => {
+    const list = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [note(`List ${i}`), [`- bread and milk and eggs for week ${i}\n`.repeat(6), `Status:: draft for the second part of the book, begun in the spring.\nWith:: the harbourmaster and his two brothers from the island\n`, 'the boat again\nnobody at the pier\nask Ann'][i % 3]]));
+    const dir = archive({ ...list, [note('One')]: SAID, [note('Two')]: `Status:: draft\n\n- ${SAID} #sea` }); for (let i = 10; i < 30; i++) assert.deepEqual((await ask(dir, `2027-04-${i}`)).sort(), ['One.md', 'Two.md'], String(i));
+  });
+
+  await check('what a reading app wrote out of a book is not yours', async () => {
+    const line = 'I went to the woods because I wished to live deliberately, to front only the essential facts of life.', dir = archive({ [note('Books/Walden')]: `# Walden\n\n## Metadata\n- Author: [[Henry David Thoreau]]\n- Category: #books\n\n## Highlights\n- ${line} ([Location 12](https://example.org/12))\n`, [note('Books/Walden 2')]: `---\nkindle-sync:\n  title: Walden\n  author: Henry David Thoreau\n---\n## Highlights\n${line}\n`, [note('Books/Walden 3')]: `**Author:** Henry David Thoreau\n\n${line}\n`,
+      'memory/notes/My Clippings.txt': SAID, 'memory/notes/from the reader.txt': `Walden (Thoreau)\r\n- Your Highlight on page 5 | Location 60-62 | Added on Monday, March 1, 2027\r\n\r\n${line}\r\n==========\r\n`.repeat(3), [note('Own')]: `## Highlights\n\n${SAID}`, [note('Drawn')]: `The pier\n==========\n\n${SAID}` });
+    assert.deepEqual((await ask(dir)).sort(), ['Drawn.md', 'Own.md']); assert.deepEqual(await ask(dir, DAY, { id: 'note:Books/Walden.md' }), []);
+  });
+
   await check('the page asks for them over the wire, and a note that is gone is none', async () => {
     const dir = archive({ [note('One')]: SAID }), srv = await startServer({ archiveDir: dir, port: 0 }), get = async (q) => (await (await fetch(`http://127.0.0.1:${srv.port}/api/morning/note?${q}`, { headers: { 'X-Alexandria-Token': srv.token } })).json()).notes;
     try { assert.deepEqual((await get(`day=${DAY}`)).map((n) => n.content), [SAID]); fs.rmSync(path.join(dir, note('One'))); assert.deepEqual(await get(`day=${DAY}&id=note:One.md`), []); } finally { await srv.close(); }
