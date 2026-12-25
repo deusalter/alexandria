@@ -23,7 +23,9 @@ export function month(el, { w, h, u, night, seed, day, days, left, free, rule, w
     pen.drawImage(all, 0, 0, w, h);
     fade.addColorStop(0, 'rgba(92,48,22,0)'); fade.addColorStop(1, 'rgba(92,48,22,.62)'); pen.fillStyle = fade; pen.fillRect(0, table, w, h);
   } else {
-    daylight(pen, { w, h, u, r, left: left ? x0 - 40 * u : -160 * u, high: -120 });
+    // The light of the window ends before the words.
+    const room = document.createElement('canvas'); room.width = pen.canvas.width; room.height = pen.canvas.height; const light = room.getContext('2d'); light.scale(room.width / w, room.height / h); daylight(light, { w, h, u, r, left: left ? x0 - 40 * u : -160 * u, high: -120 });
+    const ends = left ? light.createLinearGradient(x0 - 30 * u, 0, x0 + 90 * u, 0) : light.createLinearGradient(x0 + wide + 20 * u, 0, x0 + wide - 130 * u, 0); ends.addColorStop(0, 'rgba(0,0,0,0)'); ends.addColorStop(1, '#000'); light.globalCompositeOperation = 'destination-in'; light.fillStyle = ends; light.fillRect(0, 0, w, h); pen.drawImage(room, 0, 0, w, h);
     fade.addColorStop(0, 'rgba(122,92,58,0)'); fade.addColorStop(1, 'rgba(122,92,58,.3)'); pen.fillStyle = fade; pen.fillRect(0, table, w, h);
   }
   // Its edge, which is the line under your words.
