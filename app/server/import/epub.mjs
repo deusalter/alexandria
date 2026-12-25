@@ -252,11 +252,12 @@ function resolveRelativePath(baseDir, href, opts) {
   return resolveSafeZipPath(baseDir, href, opts);
 }
 
-// A picture whose address leads out of the book (from the root, up past it, or a file: address) is left
-// out: it is never read, and the book is not refused for it.
+// A picture whose address leads out of the book (up past it, or a file: address) is left out: it is never read,
+// and the book is not refused for it. One addressed from a root ("/OEBPS/a.png") is looked for from the book's own.
 function picturePath(baseDir, src) {
   try {
-    return resolveRelativePath(baseDir, src).fullPath;
+    const from = String(src);
+    return (from.startsWith('/') ? resolveRelativePath('', from.replace(/^\/+/, '')) : resolveRelativePath(baseDir, from)).fullPath;
   } catch {
     return null;
   }
@@ -1449,7 +1450,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const rawLang = extractXmlText(getMetadataField(metaNode, 'language'));
   const language = normalizeLanguage(rawLang);
   const subjects = [...new Set(extractXmlTextList(getMetadataField(metaNode, 'subject')).map(collapseProseWhitespace).filter(Boolean))];
-  const sourceHash = computeSourceHash(buf);
+  // A Kindle file is read as the EPUB it would be: what is kept and compared is the file itself.
+  const source = options.source || { buffer: buf, format: 'epub' };
+  const sourceHash = computeSourceHash(source.buffer);
   const baseSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
   const { workSlug, workId } = await resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, options);
 
@@ -2395,8 +2398,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     progress: 0,
     timesRead: 0,
     note: '',
-    edition: 'EPUB',
-    sourceFormat: 'epub',
+    edition: source.format.toUpperCase(),
+    sourceFormat: source.format,
     sourceFilename: filename,
     sourceHash,
     fingerprint: computeFingerprint(title, author),
@@ -2414,8 +2417,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
   return writeImportedWork(archiveDir, {
     workMeta,
-    sourceBuffer: buf,
-    sourceExt: '.epub',
+    sourceBuffer: source.buffer,
+    sourceExt: `.${source.format}`,
     cover: coverImg,
     assets: extractedAssets,
     builtTexts: builtTexts.map(({ filename: fn, data }) => ({ filename: fn, data })),
