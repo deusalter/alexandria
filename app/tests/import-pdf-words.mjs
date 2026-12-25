@@ -73,6 +73,18 @@ try {
     assert.deepEqual((await read(archive, typed([page]))).blocks.map((b) => [b.kind, b.text]), said.map((t) => ['p', t]));
   });
 
+  await runner.check('prose beside a picture and in a quotation set in from both sides is prose, however short its lines', async () => {
+    const words = PROSE.join(' ').split(/ +/), wrap = (n, wide) => {
+      const out = ['Then'];
+      for (let k = 0; k < n; k++) { const w = k === n - 1 ? 'home.' : words[k % words.length]; if (`${out.at(-1)} ${w}`.length <= wide(out.length - 1)) out[out.length - 1] += ` ${w}`; else out.push(w); }
+      return out;
+    };
+    const full = wrap(50, () => 48), beside = wrap(70, (i) => (i < 8 ? 26 : 48)), narrow = wrap(40, () => 27), quoted = wrap(34, () => 34);
+    let y = 60; const page = [];
+    for (const [list, x] of [[full, LEFT], [narrow, LEFT], [beside, LEFT], [quoted, LEFT + 42], [full, LEFT]]) { page.push(...lines(list, y, { x })); y += list.length * STEP + 10; }
+    assert.deepEqual((await read(archive, typed([page]))).blocks.map((b) => [b.kind, b.text]), [full, narrow, beside, quoted, full].map((l) => ['p', l.join(' ')]));
+  });
+
   await runner.check('short speeches are paragraphs, not verse', async () => {
     const said = ['“Is it far?”', '“It is not.”', '“Then we will go.”', '“When the rain stops.”', '“It has stopped.”', '“So it has.”'];
     const { blocks } = await read(archive, typed([[...lines(PROSE), ...said.map((t, i) => [t, LEFT + 14, 80 + (3 + i) * STEP])]]));

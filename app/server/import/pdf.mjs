@@ -2251,28 +2251,48 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   }
 
   // Prose goes to a new line only where the next word has no room. A line that ends sooner, and not with its sentence, was
-  // ended by whoever wrote it.
-  const endedByHand = (line, next, spare = 1.5) => {
-    const margin = colMargins.get(`${line.page}:${line.col}`);
-    if (!margin || /\p{L}[-\u00AD\u2010\u2011]$/u.test(line.text) || line.endsWithSoftHyphen) return false;
+  // ended by whoever wrote it. The room is that of the lines around it: beside a picture, and in a quotation set in from
+  // both sides, prose has less of it than the page.
+  const roomNeeded = (line, next, spare) => {
     const letter = (next.x1 - next.x0) / Math.max(1, next.text.length);
     const word = CJK_NO_SPACE_START_RE.test(next.text) ? 2 : next.text.search(/\s|$/);
-    return line.x1 + (word + spare) * letter < margin.end;
+    return line.x1 - line.x0 + (word < 0 ? next.text.length : word + spare) * letter;
   };
-  let wasVerse = false;
+  const widest = (lines) => Math.max(...lines.map((l) => l.x1 - l.x0));
+  const endedByHand = (lines, i, spare = 1.5) => {
+    const line = lines[i];
+    if (/\p{L}[-\u00AD\u2010\u2011]$/u.test(line.text) || line.endsWithSoftHyphen) return false;
+    const before = lines.slice(Math.max(0, i - 5), i);
+    const after = lines.slice(i + 1, i + 6);
+    const room = before.length > 1 ? Math.min(widest([...before, line]), widest(after)) : widest([...lines.slice(0, i + 1), ...after.slice(0, 3)]);
+    return roomNeeded(line, lines[i + 1], spare) < room;
+  };
   for (const pg of pages) {
-    for (const [key, margin] of colMargins) {
-      if (!key.startsWith(`${pg.page}:`)) continue;
-      const own = pg.lines.filter((l) => String(l.col) === key.slice(key.indexOf(':') + 1) && Math.abs(l.height - bodyFontSize) <= bodyFontSize * 0.2);
-      let asked = 0;
-      let byHand = 0;
-      own.slice(1).forEach((next, i) => {
-        const line = own[i];
-        if (next.y - line.y > normalLeading * 1.35 || next.y <= line.y || /[.!?:…؟۔।。！？：]["'”’)\]»」』）]*$/.test(line.text) || TOC_DOT_LEADER_RE.test(line.text)) return;
-        asked++;
-        if (endedByHand(line, next, 4)) byHand++;
-      });
-      margin.verse = wasVerse = asked >= 4 ? byHand >= asked * 0.3 : wasVerse && byHand === asked;
+    const groups = [];
+    let last = null;
+    for (const line of pg.lines) {
+      if (Math.abs(line.height - bodyFontSize) > bodyFontSize * 0.2) { last = null; continue; }
+      if (last && last.col === line.col && line.y > last.y && line.y - last.y <= normalLeading * 1.35) groups.at(-1).push(line);
+      else groups.push([line]);
+      last = line;
+    }
+    const counts = groups.map((lines) => {
+      const asked = lines.slice(1).map((_, i) => i).filter((i) => !/[.!?:…؟۔।。！？：]["'”’)\]»」』）]*$/.test(lines[i].text) && !TOC_DOT_LEADER_RE.test(lines[i].text));
+      return { lines, asked, byHand: asked.filter((i) => endedByHand(lines, i, 4)).length };
+    });
+    // Three lines tell little alone. Stanzas do together: most of them have a line that ends well before the longest line of
+    // all, and some one that ends before the longest of its own. Paragraphs, quotations and text beside a picture do not.
+    const small = counts.filter((c) => c.asked.length && c.asked.length < 6);
+    const longest = Math.max(0, ...small.map((c) => widest(c.lines)));
+    for (const c of small) c.free = c.asked.some((i) => roomNeeded(c.lines[i], c.lines[i + 1], 2) < longest);
+    const free = small.filter((c) => c.free);
+    const sum = (list, of) => list.reduce((n, c) => n + of(c), 0);
+    const stanzas = free.length > 1 && free.length >= small.length * 0.6 && sum(free, (c) => c.asked.filter((i) => endedByHand(c.lines, i)).length) >= sum(free, (c) => c.asked.length) * 0.1;
+    for (const c of counts) {
+      const verse = c.asked.length >= 6 ? c.byHand >= Math.max(3, c.asked.length * 0.3) : stanzas && (c.free || !c.asked.length);
+      for (const line of c.lines) line.verse = verse && (c.asked.length >= 6 ? 'long' : 'stanza');
+      const margin = colMargins.get(`${pg.page}:${c.lines[0].col}`);
+      if (margin && verse) margin.verse = true;
     }
   }
 
@@ -2303,9 +2323,10 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       return;
     }
     const { lines, kind } = curBlock;
-    const free = (spare) => lines.slice(1).filter((l, i) => endedByHand(lines[i], l, spare)).length;
-    const byHand = kind === 'p' && lines.length > 1 && lines[0].scanLevel === undefined && !lines.some((l) => TOC_DOT_LEADER_RE.test(l.text)) && (
-      (colMargins.get(`${lines[0].page}:${lines[0].col}`)?.verse && (poems || lines.length < 3 || free() > 0)) || free(lines.length > 2 ? 4 : 10) === lines.length - 1);
+    const breaks = lines.length - 1;
+    const free = lines.slice(1).filter((_, i) => endedByHand(lines, i, 2)).length;
+    const byHand = kind === 'p' && breaks > 0 && lines[0].scanLevel === undefined && !lines.some((l) => TOC_DOT_LEADER_RE.test(l.text)) && (
+      (lines.every((l) => l.verse || poems) && (poems || lines[0].verse === 'stanza' || free >= breaks * 0.25)) || (breaks > 1 && free >= breaks * 0.6));
     const joined = joinLinesIntoParagraph(lines, documentHyphenWords, true, byHand);
     if (joined.text) {
       const left = Math.min(...lines.map((l) => l.x0));
@@ -2381,7 +2402,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const prevShort = prevMargin.right - prev.x1 > Math.max(bodyFontSize * 2.5, prevMargin.width * 0.22);
       if (gapBreak) {
         startNewParagraph = true;
-      } else if (margin.verse && endedByHand(prev, line)) {
+      } else if (line.verse && endedByHand([prev, line], 0)) {
         startNewParagraph = false;
       } else if (isIndented && !prevEndedHyphen && (prevEndedTerminal || !startsLower)) {
         startNewParagraph = true;
