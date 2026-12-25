@@ -79,6 +79,25 @@ try {
       assert.ok(back.seen && back.name === last.name, `${width}, back: ${JSON.stringify(back)}`);
     }
   });
+  await runner.check('where several may be chosen, the one you press or reach is in sight, not the first chosen', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&fresh=1#errands/new`);
+    await page.waitForSelector('.en > .pick .sp[data-by]');
+    const focused = () => page.evaluate(() => { const it = document.activeElement, pick = it.closest('.pick'), box = pick.getBoundingClientRect(), r = it.getBoundingClientRect(); return { name: it.textContent, top: pick.scrollTop, seen: r.top >= box.top - 1 && r.bottom <= box.bottom + 1 }; });
+    await page.locator('.en > .pick button').first().focus();
+    for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowDown');
+    const reached = await focused();
+    assert.ok(reached.seen && reached.top > 0, `by the arrows: ${JSON.stringify(reached)}`);
+    await page.locator('.en > .pick button').nth(3).click();
+    await page.evaluate(() => { document.querySelector('.en > .pick').scrollTop = 2500; });
+    await page.waitForTimeout(100); // what came into sight is laid out
+    const at = await page.evaluate(() => { const pick = document.querySelector('.en > .pick'), box = pick.getBoundingClientRect(), b = [...pick.children].find((x) => x.getBoundingClientRect().top > box.top + 100), r = b.getBoundingClientRect(); return [r.left + 40, r.top + r.height / 2, b.textContent]; });
+    await page.mouse.click(at[0], at[1]);
+    const pressed = await focused();
+    assert.ok(pressed.seen && pressed.name === at[2] && pressed.top > 2000, `by the mouse: ${JSON.stringify(pressed)}`);
+    assert.equal(await page.locator('.en > .pick .on').count(), 2);
+  });
 } finally {
   await browser?.close();
   await srv?.stop?.();
