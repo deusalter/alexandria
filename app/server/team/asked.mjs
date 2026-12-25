@@ -151,7 +151,7 @@ async function begin(archiveDir, ms, id) {
   })(); await ready;
 }
 async function run(archiveDir, ms, id, controller, begun) {
-  let r = await change(archiveDir, ms, id, (x) => { x.state = 'running'; delete x.problem; delete x.moved; }); begun();
+  let r = await change(archiveDir, ms, id, (x) => { x.state = 'running'; delete x.problem; for (const [from, to] of x.moved || []) sharesNow(x, from, to); delete x.moved; }); begun();
   const { agent, agents, novel, reach } = await prepared(archiveDir, ms, r), nonce = crypto.randomBytes(6).toString('hex'), chain = []; for (let a = r.after; a && chain.length < 6;) { const b = await read(archiveDir, ms, a).catch(() => null); if (!b) break; chain.unshift(b); a = b.after; }
   const all = (old = [], now) => [...new Set([...old, ...now])];
   await change(archiveDir, ms, id, (x) => { x.within = { chapters: all(x.within?.chapters, reach.chapters.filter((c) => c.open).map((c) => c.n)), notes: all(x.within?.notes, reach.notes.filter((n) => n.open).map((n) => n.path)), closed: [...reach.chapters, ...reach.notes].filter((c) => !c.open).map((c) => c.ref || `note:${c.path}`), read: x.within?.read || [] }; });       // what it may read, so that one knows later whether that is still so
@@ -218,7 +218,7 @@ const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words:
 async function put(archiveDir, ms, id, got, was) {
   await apart(archiveDir, ms, async () => {
     const r = await read(archiveDir, ms, id), novel = await novelOf(archiveDir, ms), reach = await reachOf(archiveDir, novel, r.about), { showFirst } = novel, next = (list, sign) => sign + (1 + Math.max(0, ...list.map((x) => Number(x.id.slice(1)) || 0)));
-    const since = (ref) => (ref.startsWith('note:') ? 'note:' + (r.moved || []).reduce((p, [from, to]) => renamed(p, from, to), ref.slice(5)) : ref); if (r.moved) { was = new Map([...was].map(([ref, text]) => [since(ref), text])); for (const c of [...got.changes, ...got.gone]) c.ref = since(c.ref); delete r.moved; }       // it read them under the names they had
+    const since = (ref) => r.moved.reduce((x, [from, to]) => refNow(x, from, to), ref); if (r.moved) { was = new Map([...was].map(([ref, text]) => [since(ref), text])); for (const [from, to] of r.moved) { sharesNow(r, from, to); refsNow([...got.changes, ...got.pages, ...got.gone], from, to); } delete r.moved; }       // it read them under the names they had
     const chapters = new Map(), notes = new Map(), into = (map, key, e) => map.set(key, [...(map.get(key) || []), e]);
     for (const c of got.changes) {
       const e = { id: next(r.changes, 'c'), ref: c.ref, where: c.ref, why: c.why, ...told(c), ...(c.story && { story: c.story }), ...(c.proposed && { proposed: true }), asked: { words: c.words, instead: c.instead } }; r.changes.push(e);
@@ -285,13 +285,21 @@ export async function leaveAsked(archiveDir, ms, id, only) { await locked(archiv
 
 // ---- a note or a folder of notes with another name ----
 const stem = (path) => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+const refNow = (ref, from, to) => (ref.startsWith('note:') ? 'note:' + renamed(ref.slice(5), from, to) : ref);
+function refsNow(list, from, to) { for (const e of list || []) { if (e.ref) e.ref = refNow(e.ref, from, to); refsNow(e.doubts, from, to); } }
+/** The shares of several, which are kept between their steps, and what they said of one another. */
+function sharesNow(r, from, to) {
+  const each = (l) => refsNow(l, from, to);
+  for (const p of r.parts || []) { each(p.got?.changes); each(p.got?.pages); each(p.got?.gone); each(p.doubts); if (p.read) p.read = Object.fromEntries(Object.entries(p.read).map(([k, v]) => [refNow(k, from, to), v])); }
+  each(r.dropped); for (const e of [...r.changes, ...r.pages, ...r.gone]) each(e.doubts);
+}
 /** You have given it one: the work on it goes along, so that it stands there and can be taken back, and a page that is private by its new place is no longer sent on. */
 export async function renamedInAsked(archiveDir, from, to) {
-  const now = (path) => renamed(path, from, to), ref = (x) => (x.startsWith('note:') ? 'note:' + now(x.slice(5)) : x);
+  const now = (path) => renamed(path, from, to), ref = (x) => refNow(x, from, to);
   for (const m of await fs.readdir(safeResolve(archiveDir, 'manuscripts'), { withFileTypes: true }).catch(() => [])) if (m.isDirectory()) try {
     const ms = m.name; await folderRenamed(archiveDir, ms, from, to); const ids = (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => f.replace(/\.json$/, '')).filter((id) => ID.test(id));
     if (ids.length) await locked(archiveDir, ms, async () => { for (const id of ids) {
-      const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue; if (r.about?.path) r.about.path = now(r.about.path);
+      const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue; sharesNow(r, from, to); if (r.about?.path) r.about.path = now(r.about.path);
       for (const e of [...r.changes, ...r.pages, ...r.gone.filter((g) => g.state !== 'made')]) if (e.path) { const was = e.path; e.path = now(was); if (e.ref) e.ref = ref(e.ref); for (const k of ['where', 'title']) if (e[k] === stem(was)) e[k] = stem(e.path); }
       if (r.within) { r.within.notes = (r.within.notes || []).map(now); for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref); } if (r.state === 'running') r.moved = [...(r.moved || []), [from, to]];
       if (JSON.stringify(r) !== old) await keep(archiveDir, ms, r);
