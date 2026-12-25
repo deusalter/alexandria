@@ -340,6 +340,7 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     out: () => openOut(o),
     close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
+    chosen: () => wear(o),
     typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
@@ -356,11 +357,15 @@ function show(o) {
   draw(o);
   return o;
 }
+/** The words wear the colour of the agent that answers, every piece of them. */
+function wear(o) {
+  if (o.at && o.at.item) o.at.item.agent = o.view.agent;
+  if (o.mark && o.view.agent) for (const m of [o.mark, ...(o.mark.rest || [])]) m.dataset.agent = o.view.agent;
+}
 const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice) {
   o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice }) });
-  if (o.at && o.at.item) o.at.item.agent = o.view.agent;
-  if (o.mark && o.view.agent) for (const m of [o.mark, ...(o.mark.rest || [])]) m.dataset.agent = o.view.agent;
+  wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
 }
