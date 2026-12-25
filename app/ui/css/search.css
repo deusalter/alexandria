@@ -12,7 +12,7 @@
 .fi-body { --page: calc((100vw - 2 * var(--edge) - var(--s-5)) * .64); display: grid; grid-template-columns: minmax(0, 1fr) var(--page); gap: var(--s-5); min-height: 0; padding: 0 var(--edge); }
 
 /* Before you type and where you have been nowhere yet: a page of names. */
-.fi-body.alone { grid-template-columns: minmax(0, 1fr); } .alone > .fi-see { display: none; } .alone > .fi-list { columns: calc(300 * var(--u)); column-gap: var(--s-6); padding-top: var(--s-4); }
+.fi-body.alone { display: block; overflow-y: auto; scrollbar-width: thin; } .alone > .fi-see { display: none; } .alone > .fi-list { overflow: visible; columns: calc(300 * var(--u)); column-gap: var(--s-6); padding-top: var(--s-4); }
 .alone .fi-group { display: none; } .alone .fi-hit { break-inside: avoid; min-height: calc(50 * var(--u)); } .alone .fi-name { font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); }
 .fi-list { overflow-y: auto; min-height: 0; margin-left: calc(var(--s-3) * -1); padding: var(--s-2) 0 var(--s-5); scrollbar-width: thin; }
 .fi-group { margin: 0; padding: var(--s-4) var(--s-3) var(--s-1); font: var(--title-style) var(--title-weight) var(--t-4)/var(--l-4) var(--f-display); } .fi-group:first-child { padding-top: var(--s-2); }

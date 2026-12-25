@@ -442,10 +442,10 @@ function toPlace(w, chapter, hit) {
 }
 let aside = null; // the place you went to on the line, while the list still says another
 let standing = null; // { x, typed, at }: what is shown, what was typed then, and how far down it was put
-/** Brings the first of your words into view in what stands beside the list, when they are further down than it shows. Where you have moved in it yourself, it stays. */
+/** Brings the first of your words into view in what stands beside the list, when they are further down than it shows. What was found by its name has it at the top. Where you have moved in it yourself, it stays. */
 function inSight() {
   const telling = terms.filter(t => !COMMON.has(t.s)), by = telling.length ? telling : terms, says = m => { const s = fold(m.textContent); return by.some(t => seek(s, t) >= 0); };
-  const word = ([...see.querySelectorAll('mark:not(.hl)')].find(says) || see.querySelector('mark.hl'))?.getClientRects()[0], box = see.getBoundingClientRect();
+  const word = !['books', 'chapters'].includes(standing.x.group) && ([...see.querySelectorAll('mark:not(.hl)')].find(says) || see.querySelector('mark.hl') || null)?.getClientRects()[0], box = see.getBoundingClientRect();
   if (word) see.scrollTop += Math.max(0, Math.min(word.bottom + word.height - box.bottom, word.top - box.top));
   standing.at = see.scrollTop;
 }
