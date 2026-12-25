@@ -774,7 +774,7 @@ async function standsNow(shelf, block, ref, rec, said) {
   if (!ref.workId || !isSafeId(ref.workId) || !ref.blockId) return null;
   const quote = samePlace(ref, rec) ? rec.quote : block.exists ? '' : said; if (!String(quote || '').trim()) return null;
   if (block.exists && ref.start != null && block.blockId === ref.blockId && block.text.startsWith(quote, ref.start)) return null; // where it was
-  const p = passageNow({ block: ref.blockId, start: ref.start, quote }, await shelf(ref.workId)); if (!p) return { gone: true };
+  const p = passageNow({ block: ref.blockId, start: ref.start, quote }, await shelf(ref.workId)); if (!p || p.table) return { gone: true }; // of a table nothing is quoted
   const there = await loadSourceBlock(shelf.archiveDir, { workId: ref.workId, textId: p.textId, blockId: p.target }); if (!there.exists) return { gone: true };
   if (p.apart) return { ...p, block: { ...there, text: p.quote, whole: there.text }, start: 0, end: p.quote.length, at: p.start };
   // The paragraphs of a printed note are further apart here.

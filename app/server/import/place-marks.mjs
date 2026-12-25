@@ -34,7 +34,7 @@ async function eachMark(archiveDir, id, change) {
 
 const SHORT = 60; // a paragraph of so few signs may stand more than once, and its number be given to another
 /** What is read, in its order, and then the printed notes. */
-export const partsOf = (texts) => ['blocks', 'footnotes'].flatMap((part) => texts.flatMap((t) => (t[part] || []).map((b) => ({ textId: t.id, id: b.id, words: wordsOf(b) })).filter((b) => b.id && b.words)));
+export const partsOf = (texts) => ['blocks', 'footnotes'].flatMap((part) => texts.flatMap((t) => (t[part] || []).map((b) => ({ textId: t.id, id: b.id, words: wordsOf(b), ...(b.kind === 'table' ? { table: true } : {}) })).filter((b) => b.id && b.words)));
 const put = (a, p) => ({ ...a, textId: p.textId, ...(a.target ? { target: p.target } : {}), ...(a.block ? { block: p.target } : {}), start: p.start, end: p.end, quote: p.quote });
 /** The place of a mark, to be kept beside another; its quote only where that is written otherwise. */
 const placeOf = (a, quote) => ({ textId: a.textId, target: a.target || a.block, start: a.start, end: a.end, ...(a.quote !== quote ? { quote: a.quote } : {}) });

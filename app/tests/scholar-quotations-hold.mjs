@@ -43,10 +43,16 @@ await check('a mended word where the first and the last of the quotation stand e
   }
 });
 await check('words that go on in the next paragraph: after a dash, after a quotation mark, where they stand twice, and with a table between', () => {
-  const parts = ['He began to speak of the harbour—', '“and of the lamps,” she said, “of the lamps again.”', 'Nobody knew the way home', 'and nobody asked for it.', 'Nobody knew the way home', 'and nobody asked for it.', 'The tides of that week were these.', 'And so it was until the spring.'].map((words, i) => ({ id: `t:${i}`, textId: 't', words })), blocks = new Map(parts.map((p) => [p.id, p])), book = wordsOfBook(parts);
-  for (const [block, quote, to, until] of [['t:0', 'of the harbour—\n“and of the lamps,”', 't:1', '“and of the lamps,”'], ['t:4', 'the way home\n\nand nobody asked', 't:5', 'and nobody asked'], ['t:6', 'that week were these.\nMonday\t6.10\nTuesday\t6.55\nAnd so it was', 't:7', 'And so it was']]) {
+  const parts = ['He began to speak of the harbour—', '“and of the lamps,” she said, “of the lamps again.”', 'Nobody knew the way home', 'and nobody asked for it.', 'Nobody knew the way home', 'and nobody asked for it.', 'The tides of that week were these.', 'Day Hour Monday 6.10 Tuesday 6.55', 'And so it was until the spring.'].map((words, i) => ({ id: `t:${i}`, textId: 't', words, table: words.startsWith('Day') })), blocks = new Map(parts.map((p) => [p.id, p])), book = wordsOfBook(parts);
+  for (const [block, quote, to, until] of [['t:0', 'of the harbour—\n“and of the lamps,”', 't:1', '“and of the lamps,”'], ['t:4', 'the way home\n\nand nobody asked', 't:5', 'and nobody asked'], ['t:6', 'that week were these.\nMonday\t6.10\nTuesday\t6.55\nAnd so it was', 't:8', 'And so it was']]) {
     const p = passageNow({ block, start: blocks.get(block).words.indexOf(quote.split('\n')[0]), quote }, { blocks, all: () => book }); assert.ok(p?.apart, quote); assert.deepEqual([p.target, blocks.get(block).words.slice(p.start), p.to, blocks.get(p.to).words.slice(0, p.until)], [block, quote.split('\n')[0], to, until]);
   }
+});
+await check('a verse with a line that was mended is not said to be as it was', () => {
+  const quote = 'The lamps go out along the quay,\nThe tyde is at the door,\nAnd nobody will ask of me\nWhat I was waiting for.', here = quote.replace('tyde', 'tide'), look = (words) => { const parts = words.map((w, i) => ({ id: `t:${i}`, textId: 't', words: w })); return passageNow({ block: 't:0', start: 0, quote }, { blocks: new Map(parts.map((p) => [p.id, p])), all: () => wordsOfBook(parts) }); };
+  const p = look([here, 'Another stanza stands here.']); assert.ok(p.mended && !p.apart); assert.equal(p.quote, here.slice(0, -1) + '.');
+  const again = look([here, 'Another one,\nWhat I was waiting for.']); assert.ok(again.mended && !again.apart, 'nor where the next stanza ends with the same line');
+  assert.equal(look([here.split('\n')[0], 'Something else.', 'What I was waiting for.']), null, 'the first line and the last, far from each other, are not the verse');
 });
 await check('words that stand twice in the book are the book’s, though their own paragraph has them no more', async () => {
   const r = await after([[PAGE[0], 'Of that night nothing else is known to anybody who was there.', PAGE[2], PAGE[3], 'Eleven lamps along the quay.', 'He dreamt of eleven lamps along the quay.']]); assert.notEqual(r.status[1], 'source_missing');
