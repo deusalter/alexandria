@@ -74,7 +74,7 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const context = shell => ({
   A, store, local: window.localStorage, api, voice, remarks, go, announce,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
+  reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, slot, coming, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
   scale: () => scale * textZoom(), slot, coming,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],

@@ -24,7 +24,7 @@ function ink(el) {
   const m = pen.measureText(el.value || el.placeholder || el.textContent || 'x'), up = m.fontBoundingBoxAscent * z, down = m.fontBoundingBoxDescent * z, air = ((px(c.lineHeight) || up + down) - up - down) / 2;
   return { top: r.top + px(c.paddingTop) + px(c.borderTopWidth) + air + up - m.actualBoundingBoxAscent * z, bottom: r.bottom - px(c.paddingBottom) - px(c.borderBottomWidth) - air - down + Math.max(m.actualBoundingBoxDescent * z, px(c.fontSize) * .2) };
 }
-const lines = (el) => { if (!el.matches('.ask-one')) return [el, el]; const all = [...el.querySelectorAll(':is(.ask-words, blockquote, .ask-body, .ask-foot > :is(a, span, b):not(.ask-do, .ask-take))')].filter((x) => x.offsetHeight); return all.length ? [all[0], all.at(-1)] : [el, el]; };
+const lines = (el) => { if (!el.matches('.ask-one')) return [el, el]; const all = [...el.querySelectorAll(':is(.ask-words, blockquote, .ask-body, .ask-foot > :is(a, span, b, .word):not(.ask-do, .ask-take))')].filter((x) => x.offsetHeight); return all.length ? [all[0], all.at(-1)] : [el, el]; };
 /** One mark for each passage, for a theme whose thread bears marks and does not swell: n of them around the middle, or from one end on. More than there is room for stand on each other. */
 const marks = (n, long, u, from = 0) => { const step = 4.2 * u, room = Math.max(1, Math.floor(long / step) - 1), first = from || Math.max(1, Math.round((long / step - Math.min(n, room) + 1) / 2)); return Array.from({ length: n }, (_, i) => (first + i % room) * step); };
 const thick = (n) => (n ? Math.min(6.6, 1 + 1.2 * Math.pow(n, .82)) : 0), knot = (n, long, u) => (n ? [[long / 2, thick(n), Math.min(9, long / u / 5.5)]] : []), AIR = 8;
